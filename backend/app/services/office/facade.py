@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+import os
+import shutil
 import tempfile
 from dataclasses import dataclass
 from functools import lru_cache
@@ -36,6 +38,7 @@ PREVIEW_CSP = "; ".join(
 )
 
 _TEXT_EXTRACT_MAX_CHARS = 60_000
+_MAX_CONCURRENT_RENDERS = 2
 
 
 @dataclass
@@ -73,6 +76,11 @@ class OfficeService:
         # Commands on one workspace run one at a time: without resident mode
         # every command rewrites the file, so overlapping writes would race.
         self._locks: dict[str, asyncio.Lock] = {}
+        # Previews render from a snapshot outside the workspace lock, so a slow
+        # render never stalls the agent; one render per document version, and
+        # a few at a time per process.
+        self._render_locks: dict[str, asyncio.Lock] = {}
+        self._render_slots = asyncio.Semaphore(_MAX_CONCURRENT_RENDERS)
 
     # ---------------------------------------------------------------- status
 
@@ -157,21 +165,39 @@ class OfficeService:
         safe_workspace_name(name, extensions={".docx", ".xlsx", ".pptx"})
         if path.stat().st_size > self.max_file_bytes:
             raise OfficeArgumentError(message="Document is too large to preview.")
-        async with self._lock(workspace):
-            cache = self.workspaces.preview_cache_path(workspace, name)
-            if not cache.exists():
-                out = cache.relative_to(workspace)
-                result = await cli.run(["view", name, "html", "-o", str(out)], cwd=workspace)
-                if not result.ok or not cache.exists():
+
+        cache = self.workspaces.preview_cache_path(workspace, name)
+        if cache.exists():
+            return inject_csp(cache.read_text(encoding="utf-8", errors="replace"))
+
+        render_lock = self._render_locks.setdefault(str(cache), asyncio.Lock())
+        async with render_lock:
+            if cache.exists():  # rendered while we waited
+                return inject_csp(cache.read_text(encoding="utf-8", errors="replace"))
+            scratch = Path(tempfile.mkdtemp(prefix="render-", dir=cache.parent))
+            try:
+                # Snapshot under the workspace lock (a quick copy), so the render
+                # never reads a file the agent is rewriting — and never blocks it.
+                async with self._lock(workspace):
+                    shutil.copy2(path, scratch / name)
+                async with self._render_slots:
+                    result = await cli.run(
+                        ["view", name, "html", "-o", "preview.html"], cwd=scratch
+                    )
+                rendered = scratch / "preview.html"
+                if not result.ok or not rendered.exists():
                     raise OfficeUnavailableError(
                         message="Could not render a preview of this document.",
                         details={
-                            "output": self._redact(result.stderr or result.stdout, workspace)[:500]
+                            "output": self._redact(result.stderr or result.stdout, scratch)[:500]
                         },
                     )
+                os.replace(rendered, cache)
                 self.workspaces.drop_stale_previews(workspace, name, keep=cache)
-            html = cache.read_text(encoding="utf-8", errors="replace")
-        return inject_csp(html)
+            finally:
+                shutil.rmtree(scratch, ignore_errors=True)
+                self._render_locks.pop(str(cache), None)
+        return inject_csp(cache.read_text(encoding="utf-8", errors="replace"))
 
     # ---------------------------------------------------------- text extract
 

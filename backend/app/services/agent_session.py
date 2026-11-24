@@ -4,6 +4,7 @@ import contextlib
 import json
 import logging
 from typing import Any, ClassVar
+from uuid import UUID
 
 from fastapi import WebSocket, WebSocketDisconnect
 from pydantic_ai import (
@@ -152,6 +153,9 @@ class AgentSession:
             action = data.get("action")
             user_message = format_ui_action(action) if isinstance(action, dict) else ""
             file_ids = []
+        # File ids come from the client: keep only this user's own uploads before
+        # they are linked to the message or copied into the document workspace.
+        file_ids = await self._owned_file_ids(file_ids)
         self._update_a2ui(data.get("a2ui_capabilities"))
 
         if not user_message and not file_ids:
@@ -246,6 +250,26 @@ class AgentSession:
         except Exception as e:
             logger.exception("Error processing agent request")
             await send_event(self.websocket, "error", {"message": str(e)})
+
+    async def _owned_file_ids(self, file_ids: Any) -> list[str]:
+        """The subset of ``file_ids`` that are valid ids of files this user uploaded."""
+        if not isinstance(file_ids, list) or not file_ids:
+            return []
+        valid: list[str] = []
+        for fid in file_ids:
+            try:
+                valid.append(str(UUID(str(fid))))
+            except ValueError:
+                continue
+        if not valid:
+            return []
+        async with get_db_context() as db:
+            files = await get_conversation_service(db).list_attached_files(valid)
+        owned = {str(f.id) for f in files if str(f.user_id) == str(self.user.id)}
+        dropped = len(valid) - len(owned)
+        if dropped:
+            logger.warning("Ignoring %d attached file id(s) not owned by the user", dropped)
+        return [fid for fid in valid if fid in owned]
 
     def _update_a2ui(self, capabilities: Any) -> None:
         """(Re)negotiate the A2UI processor when the client's capabilities change."""

@@ -232,3 +232,40 @@ async def test_demo_model_builds_report_then_deck_from_ui_action(tmp_path: Path)
     assert "deck.pptx" in second.output
     outline = await get_office_service().run(tmp_path, ["view", "deck.pptx", "outline"])
     assert "4 slides" in outline.output
+
+
+@pytest.mark.anyio
+async def test_review_attacks_do_not_touch_files_outside_the_workspace(tmp_path: Path) -> None:
+    from app.services.office import OfficeArgumentError
+
+    service = get_office_service()
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    await service.run(outside, ["create", "secret.docx"])
+    await service.run(
+        outside, ["add", "secret.docx", "/body", "--type", "paragraph", "--prop", "text=TOPSECRET"]
+    )
+    before = (outside / "secret.docx").read_bytes()
+    await service.run(workspace, ["create", "a.docx"])
+
+    attacks = [
+        ["create", "--force", "--type", "a.docx", str(outside / "secret.docx")],
+        ["view", "--cols", "a.docx", str(outside / "secret.docx"), "text"],
+        ["view", "a.docx", "html", "--out:../outside/x.html"],
+        [
+            "add",
+            "a.docx",
+            "/body",
+            "--type",
+            "picture",
+            "--prop",
+            f"src={outside / 'secret.docx'}\n",
+        ],
+    ]
+    for args in attacks:
+        with pytest.raises(OfficeArgumentError):
+            await service.run(workspace, args)
+    assert (outside / "secret.docx").read_bytes() == before
+    assert not (outside / "x.html").exists()

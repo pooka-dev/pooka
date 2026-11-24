@@ -150,12 +150,15 @@ hostile arguments:
 | Layer | Guard | Code |
 |---|---|---|
 | Process | `create_subprocess_exec` (no shell), cwd = workspace, timeout + kill, env reduced to `PATH/LANG/TZ/TMPDIR` (no API keys or DB credentials), private `HOME`, `OFFICECLI_SKIP_UPDATE`, `NO_AUTO_INSTALL`, `NO_AUTO_RESIDENT` | `services/office/cli.py` |
-| Verbs | Allow-list: document verbs only. `install`, `mcp`, `skills`, `plugins`, `watch`, resident `open/close/save` are refused | `services/office/guard.py` |
-| Files | Documents, `-o`, `--save`, `--input`, `--file`, merge outputs, import sources: plain names inside the workspace only | `safe_workspace_name` |
-| Property values | officecli reads `src=`, `data=`, media and 3D-model values from local paths. Values that resolve outside the workspace to something that exists are refused, also inside `batch --commands` JSON | `ArgumentGuard.check_value` |
+| Verbs | Allow-list: document verbs only. `install`, `mcp`, `skills`, `plugins`, `watch`, resident `open/close/save` are refused; `view` only in text/HTML/SVG modes (no screenshot or PDF) | `services/office/guard.py` |
+| Options | Parsed like officecli parses them: a per-verb option table, values after a space, `=` or `:` (`--out:x`), unknown options refused, no `--`, no `@` response files, no extra positionals | `VERB_OPTIONS` |
+| Files | Documents, `-o/--out`, `--save`, `--input`, `--file`, merge outputs, import sources: plain names inside the workspace only; `batch --input` files are read and checked like inline commands | `safe_workspace_name` |
+| Property values | officecli reads `src=`, `data=`, media and 3D-model values from local paths. For those keys any path resolving outside the workspace is refused; for other keys, paths that resolve to something real outside it. Checked after trimming the whitespace officecli ignores, also inside `batch` JSON | `ArgumentGuard.check_value` |
+| Raw XML | `raw-set --xml` may not contain `file:` URIs, `TargetMode` (external relationships) or DTDs | `_check_xml` |
 | Network | `http(s)://` values refused unless `OFFICE_ALLOW_REMOTE_RESOURCES=true` (officecli itself then still refuses private / loopback / metadata addresses) | same |
+| Attachments | `file_ids` from the client are filtered to the user's own uploads before they are linked or copied into the workspace | `AgentSession._owned_file_ids` |
 | Output | Absolute server paths redacted, output truncated to `OFFICE_MAX_OUTPUT_CHARS` | `OfficeService._format` |
-| Concurrency | One command at a time per workspace (no resident mode, so each command rewrites the file) | `OfficeService._lock` |
+| Concurrency | One command at a time per workspace (no resident mode, so each command rewrites the file). Previews render from a snapshot outside that lock, one per document version, two at a time | `OfficeService._lock`, `render_preview` |
 | Preview | `officecli view html`, cached by mtime. Served with `Content-Security-Policy: sandbox allow-scripts; connect-src 'none'; img-src data: blob: …` and framed in `<iframe sandbox="allow-scripts">` → opaque origin, no cookies, no API access | `facade.py`, `next.config.ts`, `office-catalog.tsx` |
 | Access | Workspace endpoints check that the user owns the conversation or it is shared with them; the agent writes only to conversations the user may write | `services/workspace.py` |
 
