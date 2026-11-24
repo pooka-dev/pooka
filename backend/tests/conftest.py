@@ -68,3 +68,14 @@ def api_key_headers() -> dict[str, str]:
 # Note: For integration tests requiring authenticated users,
 # use dependency overrides with mock users instead of test_user fixture.
 # See tests/api/test_auth.py and tests/api/test_users.py for examples.
+
+
+@pytest.fixture(autouse=True)
+def _isolated_office_workspaces(tmp_path_factory, monkeypatch):
+    """Keep document workspaces created during tests out of ./media."""
+    from app.services.office import facade
+
+    monkeypatch.setattr(settings, "OFFICE_WORKSPACE_DIR", tmp_path_factory.mktemp("workspaces"))
+    facade.get_office_service.cache_clear()
+    yield
+    facade.get_office_service.cache_clear()
