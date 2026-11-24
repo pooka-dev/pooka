@@ -123,3 +123,56 @@ describe("A2uiSurfaces", () => {
     expect(await screen.findByText(/could not be displayed/)).toBeInTheDocument();
   });
 });
+
+describe("Diagram component", () => {
+  // Same shape the backend's diagram_surface() produces.
+  const diagramMessages = [
+    {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "diagram_test",
+        catalogId: BASIC_CATALOG_ID,
+        components: [
+          {
+            id: "root",
+            component: "Column",
+            "@catalogId": BASIC_CATALOG_ID,
+            children: ["diagram"],
+          },
+          {
+            id: "diagram",
+            component: "Diagram",
+            "@catalogId": OFFICE_CATALOG_ID,
+            file: "checkout-flow.html",
+            image: "checkout-flow.svg",
+            title: "Checkout flow",
+          },
+        ],
+      },
+    },
+  ];
+
+  it("frames the viewer in a sandbox and offers SVG + HTML downloads", async () => {
+    render(
+      <A2uiHostProvider value={{ conversationId: "conv-1", onAction: vi.fn(), busy: false }}>
+        <A2uiSurfaces messages={diagramMessages} />
+      </A2uiHostProvider>,
+    );
+    const card = await screen.findByTestId("diagram");
+    expect(card).toHaveTextContent("Checkout flow");
+    const frame = card.querySelector("iframe");
+    expect(frame).toHaveAttribute(
+      "src",
+      "/api/conversations/conv-1/workspace/checkout-flow.html/preview",
+    );
+    expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+    expect(screen.getByLabelText("Download SVG image")).toHaveAttribute(
+      "href",
+      "/api/conversations/conv-1/workspace/checkout-flow.svg",
+    );
+    expect(screen.getByText("HTML").closest("a")).toHaveAttribute(
+      "href",
+      "/api/conversations/conv-1/workspace/checkout-flow.html",
+    );
+  });
+});

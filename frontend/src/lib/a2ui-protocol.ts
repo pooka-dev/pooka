@@ -29,13 +29,13 @@ export interface A2uiToolResult {
 }
 
 /** Tools whose results the backend validated as A2UI. Nothing else renders as UI. */
-export const UI_TOOL_NAMES: ReadonlySet<string> = new Set(["show_ui", "show_document"]);
+export const UI_TOOL_NAMES: ReadonlySet<string> = new Set(["show_ui", "show_document", "diagram"]);
 
 const parseCache = new Map<string, A2uiToolResult | null>();
 
 /**
- * The UI carried by a tool call's result, or null. Only `show_ui` /
- * `show_document` results count — any other tool's output that merely looks
+ * The UI carried by a tool call's result, or null. Only `show_ui` / `show_document` /
+ * `diagram` results count — any other tool's output that merely looks
  * like A2UI (e.g. text read from a document) stays text. Parsed results are
  * cached per result string, since messages re-render on every streamed token.
  */

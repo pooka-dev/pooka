@@ -8,8 +8,8 @@ the browser in the tool result, where ``@a2ui/react`` renders them.
 
 Catalogs:
 * the A2UI basic catalog (Text, Column, Card, Button, TextField, …);
-* ``catalogs/office_v1.json`` — the ``OfficeDocument`` component, implemented
-  by the frontend, that previews a workspace document.
+* ``catalogs/office_v1.json`` — the ``OfficeDocument`` and ``Diagram``
+  components, implemented by the frontend, that preview workspace files.
 """
 
 import json
@@ -55,6 +55,7 @@ __all__ = [
     "A2uiError",
     "compile_ui",
     "create_processor",
+    "diagram_surface",
     "document_surface",
     "format_ui_action",
 ]
@@ -184,12 +185,12 @@ def check_ui_policy(messages: list[dict[str, Any]]) -> None:
                         )
 
 
-def document_surface(
-    file: str, title: str | None = None, summary: str | None = None
+def _file_surface(
+    prefix: str, component: dict[str, Any], summary: str | None
 ) -> list[dict[str, Any]]:
-    """A ready-made surface: optional summary text + an OfficeDocument card."""
-    surface_id = f"doc_{uuid.uuid4().hex[:10]}"
-    children = []
+    """A ready-made surface: optional summary text + one workspace-file component."""
+    surface_id = f"{prefix}_{uuid.uuid4().hex[:10]}"
+    children: list[str] = []
     components: list[dict[str, Any]] = [
         {"id": "root", "component": "Column", "@catalogId": BASIC_CATALOG_ID, "children": children},
     ]
@@ -198,16 +199,8 @@ def document_surface(
         components.append(
             {"id": "summary", "component": "Text", "@catalogId": BASIC_CATALOG_ID, "text": summary}
         )
-    children.append("document")
-    doc: dict[str, Any] = {
-        "id": "document",
-        "component": "OfficeDocument",
-        "@catalogId": OFFICE_CATALOG_ID,
-    }
-    doc["file"] = file
-    if title:
-        doc["title"] = title
-    components.append(doc)
+    children.append(component["id"])
+    components.append(component)
     return [
         {
             "version": PROTOCOL_VERSION,
@@ -218,6 +211,38 @@ def document_surface(
             },
         }
     ]
+
+
+def document_surface(
+    file: str, title: str | None = None, summary: str | None = None
+) -> list[dict[str, Any]]:
+    """Summary text + an OfficeDocument card."""
+    doc: dict[str, Any] = {
+        "id": "document",
+        "component": "OfficeDocument",
+        "@catalogId": OFFICE_CATALOG_ID,
+        "file": file,
+    }
+    if title:
+        doc["title"] = title
+    return _file_surface("doc", doc, summary)
+
+
+def diagram_surface(
+    file: str, image: str | None = None, title: str | None = None, summary: str | None = None
+) -> list[dict[str, Any]]:
+    """Summary text + a Diagram card (interactive viewer, HTML/SVG downloads)."""
+    diagram: dict[str, Any] = {
+        "id": "diagram",
+        "component": "Diagram",
+        "@catalogId": OFFICE_CATALOG_ID,
+        "file": file,
+    }
+    if image:
+        diagram["image"] = image
+    if title:
+        diagram["title"] = title
+    return _file_surface("diagram", diagram, summary)
 
 
 def format_ui_action(action: dict[str, Any]) -> str:

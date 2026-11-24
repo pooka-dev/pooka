@@ -35,6 +35,15 @@ COPY scripts/install-officecli.sh /tmp/install-officecli.sh
 RUN OFFICECLI_VERSION=$OFFICECLI_VERSION sh /tmp/install-officecli.sh /opt/officecli
 
 
+# Archify stage — pinned, checksum-verified package (Apache-2.0,
+# https://github.com/tt-a1i/archify). Runs on Node.js; no browser needed.
+FROM python:3.12-slim AS archify
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/install-archify.sh /tmp/install-archify.sh
+RUN sh /tmp/install-archify.sh /opt
+
+
 # Runtime stage
 FROM python:3.12-slim
 
@@ -58,6 +67,19 @@ RUN OFFICECLI_SKIP_UPDATE=1 OFFICECLI_NO_AUTO_INSTALL=1 officecli --version
 ENV OFFICECLI_BIN=/usr/local/bin/officecli \
     OFFICECLI_SKIP_UPDATE=1 \
     OFFICECLI_NO_AUTO_INSTALL=1
+
+# Archify (diagram tools) needs Node.js 18+; Debian's package is enough.
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nodejs \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=archify /opt/archify /opt/archify
+# Fail the build, not the first request, if Node cannot render a diagram here.
+RUN node -e 'process.exit(+process.versions.node.split(".")[0] >= 18 ? 0 : 1)' \
+    && cd /tmp && ARCHIFY_UPDATE_CHECK_DISABLED=1 node /opt/archify/bin/archify.mjs deliver architecture \
+       /opt/archify/examples/web-app.architecture.json /tmp/archify-check.html --json --quality standard >/dev/null \
+    && rm -f /tmp/archify-check.*
+ENV ARCHIFY_DIR=/opt/archify \
+    ARCHIFY_UPDATE_CHECK_DISABLED=1
 
 # Add venv to path
 ENV PATH="/app/.venv/bin:$PATH"

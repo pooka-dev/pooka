@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * The "office" A2UI catalog: components for documents the agent made with
- * OfficeCLI. The schema mirrors `backend/app/agents/catalogs/office_v1.json`
+ * The "office" A2UI catalog: components for workspace files the agent made —
+ * Office documents (OfficeCLI) and diagrams (Archify). The schema mirrors `backend/app/agents/catalogs/office_v1.json`
  * (catalog id https://agent-kit.local/catalogs/office/v1/catalog.json) —
  * change both together.
  */
@@ -17,9 +17,11 @@ import {
   ExternalLink,
   FileSpreadsheet,
   FileText,
+  Image as ImageIcon,
   Presentation,
   Eye,
   EyeOff,
+  Workflow,
 } from "lucide-react";
 import { OFFICE_CATALOG_ID, workspaceFileUrl, workspacePreviewUrl } from "@/lib/a2ui-protocol";
 import { useConversationStore } from "@/stores";
@@ -135,4 +137,118 @@ export const OfficeDocument = createComponentImplementation(OfficeDocumentApi, (
   />
 ));
 
-export const officeCatalog = new Catalog(OFFICE_CATALOG_ID, "1.0", [OfficeDocument]);
+export const DiagramApi = {
+  name: "Diagram",
+  schema: z.object({
+    file: CommonSchemas.DynamicString,
+    image: CommonSchemas.DynamicString.optional(),
+    title: CommonSchemas.DynamicString.optional(),
+  }),
+};
+
+const iconButton =
+  "hover:bg-foreground/5 text-foreground/70 inline-flex h-8 w-8 items-center justify-center rounded-md";
+
+export function DiagramCard({
+  file,
+  image,
+  title,
+}: {
+  file: string;
+  image?: string;
+  title?: string;
+}) {
+  const host = useA2uiHost();
+  const storeConversationId = useConversationStore((s) => s.currentConversationId);
+  const conversationId = host.conversationId ?? storeConversationId;
+  const [open, setOpen] = useState(true);
+  const isHtml = file.toLowerCase().endsWith(".html");
+  const svg = image && image.toLowerCase().endsWith(".svg") ? image : undefined;
+
+  if (!conversationId || !isHtml) {
+    return (
+      <div className="text-muted-foreground rounded-xl border px-3 py-2 text-sm">
+        {file} {isHtml ? "(open the conversation to view this diagram)" : "(not a diagram file)"}
+      </div>
+    );
+  }
+
+  const viewerUrl = workspacePreviewUrl(conversationId, file);
+
+  return (
+    <div className="bg-card overflow-hidden rounded-xl border" data-testid="diagram">
+      <div className="flex items-center gap-3 px-3 py-2.5">
+        <span className="bg-brand/10 text-brand flex h-9 w-9 shrink-0 items-center justify-center rounded-lg">
+          <Workflow className="h-4.5 w-4.5" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium">{title || file}</div>
+          <div className="text-muted-foreground truncate font-mono text-[10px] tracking-wider uppercase">
+            {title ? `${file} · ` : ""}Diagram
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            className={iconButton}
+            title={open ? "Hide diagram" : "Show diagram"}
+            aria-label={open ? "Hide diagram" : "Show diagram"}
+          >
+            {open ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+          </button>
+          <a
+            href={viewerUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={iconButton}
+            title="Open the diagram in a new tab"
+            aria-label="Open the diagram in a new tab"
+          >
+            <ExternalLink className="h-4 w-4" />
+          </a>
+          {svg && (
+            <a
+              href={workspaceFileUrl(conversationId, svg)}
+              download={svg}
+              className={iconButton}
+              title="Download SVG image"
+              aria-label="Download SVG image"
+            >
+              <ImageIcon className="h-4 w-4" />
+            </a>
+          )}
+          <a
+            href={workspaceFileUrl(conversationId, file)}
+            download={file}
+            className="bg-foreground text-background inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium"
+          >
+            <Download className="h-3.5 w-3.5" />
+            HTML
+          </a>
+        </div>
+      </div>
+      {open && (
+        <iframe
+          title={`Diagram ${title || file}`}
+          src={viewerUrl}
+          // Archify's self-contained viewer (pan/zoom, themes, export). Same
+          // opaque-origin sandbox and backend CSP as document previews.
+          sandbox="allow-scripts"
+          loading="lazy"
+          className="block h-[480px] w-full border-t bg-white"
+        />
+      )}
+    </div>
+  );
+}
+
+export const Diagram = createComponentImplementation(DiagramApi, ({ props }) => (
+  <DiagramCard
+    file={props.file ?? ""}
+    image={props.image ?? undefined}
+    title={props.title ?? undefined}
+  />
+));
+
+export const officeCatalog = new Catalog(OFFICE_CATALOG_ID, "1.0", [OfficeDocument, Diagram]);

@@ -73,9 +73,12 @@ def api_key_headers() -> dict[str, str]:
 @pytest.fixture(autouse=True)
 def _isolated_office_workspaces(tmp_path_factory, monkeypatch):
     """Keep document workspaces created during tests out of ./media."""
+    from app.services.diagram import facade as diagram_facade
     from app.services.office import facade
 
     monkeypatch.setattr(settings, "OFFICE_WORKSPACE_DIR", tmp_path_factory.mktemp("workspaces"))
     facade.get_office_service.cache_clear()
+    diagram_facade.get_diagram_service.cache_clear()
     yield
     facade.get_office_service.cache_clear()
+    diagram_facade.get_diagram_service.cache_clear()

@@ -1,12 +1,13 @@
 # Full-Stack Agent Kit
 
-A full-stack AI agent template that **answers with native UI and real Office files**.
+A full-stack AI agent template that **answers with native UI, real Office files and checked diagrams**.
 
-It stitches together three open-source projects:
+It stitches together four open-source projects:
 
 - **[full-stack-ai-agent-template](https://github.com/vstorm-co/full-stack-ai-agent-template)** (MIT) — FastAPI + PydanticAI backend, Next.js 15 chat frontend, auth, conversations, Docker.
 - **[A2UI](https://github.com/a2ui-project/a2ui)** (Apache-2.0) — the agent composes cards, forms and buttons that render natively in the chat; button presses come back to the agent as the next turn.
 - **[OfficeCLI](https://github.com/iOfficeAI/OfficeCLI)** (Apache-2.0) — the agent creates and edits .docx / .xlsx / .pptx in a per-conversation workspace, and the chat shows a live preview with a download button.
+- **[Archify](https://github.com/tt-a1i/archify)** (Apache-2.0) — the agent draws validated architecture, workflow, sequence, dataflow, state, ERD, class, tree, timeline and waterfall diagrams: an interactive viewer in the chat plus an SVG it can drop into documents.
 
 ```mermaid
 flowchart LR
@@ -14,7 +15,9 @@ flowchart LR
     S --> A["PydanticAI agent"]
     A -- "show_ui / show_document" --> G["A2UI SDK<br/>compile + validate"]
     A -- "office(args)" --> O["OfficeService<br/>guard → officecli"]
+    A -- "diagram(spec)" --> D["DiagramService<br/>sanitise → archify (Node)"]
     O --> W[("workspace/<br/>{conversation_id}")]
+    D --> W
     U -- "preview · download" --> W
 ```
 
@@ -25,6 +28,7 @@ flowchart LR
 ```bash
 cp backend/.env.example backend/.env    # local defaults (DB password "postgres")
 make officecli                          # pinned OfficeCLI → backend/.bin/
+make archify                            # pinned Archify → backend/.bin/ (optional, needs Node 18+)
 make install
 docker compose -f docker-compose.dev.yml up -d db && make db-upgrade
 uv run --directory backend agent_kit user create --email you@example.com --password changeme123 --superuser
@@ -33,9 +37,10 @@ cd frontend && bun install && bun dev   # http://localhost:3000
 ```
 
 Log in, send any message: the demo "model" writes `report.docx` with OfficeCLI, shows it
-with a preview, and offers **Make slides** — press it and it builds `deck.pptx`. Then set
+with a preview, and offers **Make slides** — press it and it builds `deck.pptx` — and
+**Show how this works**, which draws an architecture diagram with Archify. Then set
 `AI_MODEL` (e.g. `anthropic/claude-opus-5-5`) and its API key in `backend/.env` for real work.
-With Docker (`make dev`), put `AI_MODEL=demo` in `backend/.env` instead — the image ships its own officecli.
+With Docker (`make dev`), put `AI_MODEL=demo` in `backend/.env` instead — the image ships its own officecli, Node.js and Archify.
 
 ## What the agent can do
 
@@ -45,10 +50,17 @@ With Docker (`make dev`), put `AI_MODEL=demo` in `backend/.env` instead — the 
 | `office_files()` | List workspace files |
 | `show_document(file)` | Preview card + download for a .docx / .xlsx / .pptx |
 | `show_ui(payload)` | Native UI from an A2UI block (validated; errors go back to the model) |
-| `load_capability` | Vendored OfficeCLI skills: pitch deck, financial model, dashboard, academic paper, Word forms, docx/xlsx/pptx guides |
+| `diagram_reference(type)` | Schema, rules and example for one of ten diagram types |
+| `diagram(type, spec, name)` | Validate + render a diagram → interactive viewer card in the chat, `<name>.html` + `<name>.svg` in the workspace (errors with JSON paths go back to the model) |
+| `diagram_source(name)` | The spec of an earlier diagram, for revisions |
+| `load_capability` | On-demand skills: vendored OfficeCLI guides (pitch deck, financial model, dashboard, academic paper, Word forms, docx/xlsx/pptx) and the adapted `archify` diagram guide |
 | `ask_user` | Ask clarifying questions mid-run (from the template) |
 
 Office files the user attaches are copied into the workspace so the agent can edit them.
+
+Every capability has an on/off switch — `OFFICE_TOOLS_ENABLED`, `ARCHIFY_ENABLED`,
+`A2UI_ENABLED`, `PII_MODE` (see [ENV_VARS.md](ENV_VARS.md)). A switched-off or
+uninstalled capability disappears from the tool list, the prompt and the skill catalog.
 
 ## Stack
 
@@ -57,6 +69,7 @@ Office files the user attaches are copied into the workspace so the agent can ed
 | **Backend** | FastAPI + Pydantic v2, PydanticAI 2.x (Anthropic · OpenAI · Google · OpenRouter) |
 | **Generative UI** | A2UI v1.0 — `a2ui-agent-sdk` / `@a2ui/react` |
 | **Documents** | OfficeCLI v1.0.163 (single binary, no Office needed) |
+| **Diagrams** | Archify v3.3.0 on Node.js 18+ (no browser needed on the server) |
 | **Database** | PostgreSQL (async via asyncpg) |
 | **Auth** | JWT + refresh tokens + API keys |
 | **Frontend** | Next.js 15 + React 19 + Tailwind v4 |

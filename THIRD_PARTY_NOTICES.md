@@ -74,3 +74,33 @@ notice.
 
 The full text of the Apache License 2.0 is in `backend/skills/OFFICECLI-LICENSE`
 and at <https://www.apache.org/licenses/LICENSE-2.0>.
+
+## Archify — Apache License 2.0
+
+<https://github.com/tt-a1i/archify>, release v3.3.0 (commit `af3aaf3c3676`).
+
+- The Archify package (`archify.zip`) is downloaded at install / image build
+  time (`backend/scripts/install-archify.sh`, sha256-pinned) and is not stored
+  in this repository. It runs under Node.js to render diagrams; its own
+  `LICENSE`, `LICENSE-MIT`, `NOTICE` and `THIRD_PARTY_NOTICES.md` (bundled
+  fonts, brand marks) ship inside the package.
+- `backend/skills/archify/SKILL.md` is adapted from Archify's `SKILL.md` and
+  `references/authoring-defaults.md` (modified: rewritten for this server's
+  `diagram` tools; CLI, browser and repository steps removed). The rules
+  embedded in `backend/app/services/diagram/spec.py` are condensed from the
+  same reference. Archify's LICENSE and NOTICE are included as
+  `backend/skills/ARCHIFY-LICENSE` and `backend/skills/ARCHIFY-NOTICE`.
+
+Archify NOTICE (excerpt; full text in `backend/skills/ARCHIFY-NOTICE`):
+
+```
+Archify
+Copyright (c) 2026 tt-a1i (Archify)
+Copyright (c) 2025 Cocoon AI
+
+Archify is distributed under the Apache License, Version 2.0 (LICENSE),
+except where a file, package manifest, or third-party notice specifies otherwise.
+
+Archify originated from Cocoon-AI/architecture-diagram-generator:
+https://github.com/Cocoon-AI/architecture-diagram-generator
+```

@@ -259,7 +259,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                     );
                   }
                   if (part.type === "tool" && part.toolCall) {
-                    // Tools that answer with A2UI (show_ui, show_document) render as
+                    // Tools that answer with A2UI (show_ui, show_document, diagram) render as
                     // native UI instead of a collapsed tool card.
                     const ui =
                       part.toolCall.status === "completed"

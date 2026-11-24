@@ -3,7 +3,7 @@
 /**
  * Renders the A2UI messages of one tool result as native UI.
  *
- * Each `show_ui` / `show_document` call creates its own surface, so every
+ * Each `show_ui` / `show_document` / `diagram` call creates its own surface, so every
  * result gets its own MessageProcessor — surfaces from different turns never
  * interfere, and a reloaded conversation renders exactly what was shown live.
  *

@@ -17,6 +17,7 @@ from app.agents import assistant as assistant_mod
 from app.agents.a2ui import BASIC_CATALOG_ID, OFFICE_CATALOG_ID, create_processor
 from app.agents.assistant import Deps, get_agent
 from app.services.agent_session import AgentSession
+from app.services.diagram import get_diagram_service
 from app.services.office import get_office_service
 
 pytestmark = pytest.mark.skipif(
@@ -121,7 +122,7 @@ async def test_scripted_run_builds_document_and_streams_a2ui(tmp_path: Path) -> 
         await session._stream_agent_run(run, "Write a Q4 report", tool_calls, [])
 
     assert run.result is not None and run.result.output == "Your report is ready."
-    assert seen["tools"] == [
+    expected = {
         "ask_user",
         "current_datetime",
         "load_capability",
@@ -129,7 +130,10 @@ async def test_scripted_run_builds_document_and_streams_a2ui(tmp_path: Path) -> 
         "office_files",
         "show_document",
         "show_ui",
-    ]
+    }
+    if get_diagram_service().available:
+        expected |= {"diagram", "diagram_reference", "diagram_source"}
+    assert seen["tools"] == sorted(expected)
     assert "# Office documents" in seen["instructions"]
     assert "# Showing UI" in seen["instructions"]
     assert "OfficeDocument" in seen["instructions"]

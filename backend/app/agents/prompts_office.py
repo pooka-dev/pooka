@@ -1,4 +1,4 @@
-"""Prompt sections for the OfficeCLI document tools and A2UI generative UI.
+"""Prompt sections for the OfficeCLI document tools, Archify diagrams and A2UI generative UI.
 
 Kept apart from ``prompts.py`` because both depend on what this request can
 actually do (is officecli installed? does the client render A2UI?) and are
@@ -43,7 +43,7 @@ right now. If the user asks for one, say so and offer the content as text instea
 
 A2UI_GUIDANCE = """# Showing UI
 Besides text you can put native UI on screen with the `show_ui` tool: cards, forms, choice
-buttons, tabs, lists and document previews (`OfficeDocument`). Reach for it when structure helps
+buttons, tabs, lists, document previews (`OfficeDocument`) and diagrams (`Diagram`). Reach for it when structure helps
 the user act — collecting several inputs, offering choices, presenting a document with follow-up
 actions, a compact summary card. Plain explanations stay as text.
 - Pass exactly one UI block in the notation described below as the `payload` argument. Never write
@@ -56,6 +56,26 @@ actions, a compact summary card. Plain explanations stay as text.
   password fields are blocked.
 - If `show_ui` returns an error, fix the block as the message says and call it again.
 - After the UI is shown, add at most one short sentence of text; don't repeat what it shows."""
+
+
+DIAGRAM_GUIDANCE = """# Diagrams
+You can draw checked, interactive diagrams: architecture, workflow, sequence, dataflow, lifecycle
+(state machine), erd, class, tree, timeline and waterfall.
+- Draw one when a picture explains structure, flow or timing better than prose, or when asked.
+  Short answers and simple lists stay as text.
+- Call `diagram_reference` with the type first: it returns the schema, rules and an example.
+  Then call `diagram` with a complete JSON spec. If it reports errors, fix exactly those and call
+  it again (at most three attempts, then explain what blocks it).
+- The result is `<name>.html` (interactive viewer, shown to the user) and `<name>.svg` (image).
+  To put the diagram in a document, insert the .svg as a picture with the office tool.
+- To revise a diagram from an earlier turn, read its spec with `diagram_source`, change it and
+  render it again under the same name.
+- The `archify` skill (load it with `load_capability`) has type selection and layout guidance
+  for larger or harder diagrams."""
+
+DIAGRAM_UNAVAILABLE = """# Diagrams
+The diagram renderer is not installed on this server. If the user asks for a diagram, say so and
+describe the structure in text (or a Markdown table) instead."""
 
 
 PII_GUIDANCE = """# Protected personal data

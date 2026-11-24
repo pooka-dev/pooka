@@ -241,9 +241,17 @@ class OfficeService:
     # --------------------------------------------------------------- preview
 
     async def render_preview(self, workspace: Path, name: str) -> str:
-        """Render a document to standalone HTML (cached until the file changes)."""
-        cli = self._require_cli()
+        """Render a document to standalone HTML (cached until the file changes).
+
+        A workspace ``.html`` file (e.g. an Archify diagram viewer) is already
+        standalone: it is returned as is, under the same sandboxing CSP.
+        """
         path = self.resolve_file(workspace, name)
+        if path.suffix.lower() == ".html":
+            if path.stat().st_size > self.max_file_bytes:
+                raise OfficeArgumentError(message="File is too large to preview.")
+            return inject_csp(path.read_text(encoding="utf-8", errors="replace"))
+        cli = self._require_cli()
         safe_workspace_name(name, extensions={".docx", ".xlsx", ".pptx"})
         if path.stat().st_size > self.max_file_bytes:
             raise OfficeArgumentError(message="Document is too large to preview.")

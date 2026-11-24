@@ -174,6 +174,19 @@ class Settings(BaseSettings):
     # can carry conversation data to another server when the browser loads it.
     A2UI_ALLOW_REMOTE_MEDIA: bool = False
 
+    # === Archify (native diagrams) ===
+    # Off: no diagram tools, no Node processes, no diagram guidance or skill.
+    ARCHIFY_ENABLED: bool = True
+    # Package directory holding bin/archify.mjs. Empty: backend/.bin/archify
+    # (installed by `make archify`, pinned and checksum-verified).
+    ARCHIFY_DIR: str = ""
+    # Node.js 18+ binary name or path.
+    NODE_BIN: str = "node"
+    ARCHIFY_TIMEOUT_SECONDS: float = 60.0
+    # "standard" is lenient enough for chat; "showcase" adds stricter
+    # composition checks (more model retries, more polished output).
+    ARCHIFY_QUALITY: Literal["standard", "showcase"] = "standard"
+
     # === Personal data protection (pseudonymisation before the cloud model) ===
     # off   — nothing is masked (default)
     # rules — regex + checksums find structured IDs (phone, e-mail, RRN, card, …);

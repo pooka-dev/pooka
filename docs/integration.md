@@ -1,12 +1,13 @@
-# Architecture: agent + generative UI + Office documents
+# Architecture: agent + generative UI + Office documents + diagrams
 
-This kit combines three open-source projects:
+This kit combines four open-source projects:
 
 | Project | License | Role here | How it is consumed |
 |---|---|---|---|
 | [full-stack-ai-agent-template](https://github.com/vstorm-co/full-stack-ai-agent-template) 0.2.21 | MIT | The application: FastAPI + PydanticAI backend, Next.js chat frontend, auth, conversations, Docker | Generated once (see `.fastapi-fullstack.json`), then edited in place |
 | [A2UI](https://github.com/a2ui-project/a2ui) protocol v1.0 | Apache-2.0 | The agent answers with native UI (cards, forms, buttons) instead of only text | `a2ui-agent-sdk` (PyPI) on the backend, `@a2ui/react` + `@a2ui/web_core` (npm) on the frontend |
 | [OfficeCLI](https://github.com/iOfficeAI/OfficeCLI) v1.0.163 | Apache-2.0 | The agent creates, edits and renders .docx / .xlsx / .pptx | Pinned binary (`backend/scripts/install-officecli.sh`, Docker stage) + vendored skills in `backend/skills/` |
+| [Archify](https://github.com/tt-a1i/archify) v3.3.0 | Apache-2.0 | The agent draws checked diagrams (10 types) as an interactive viewer + SVG | Pinned package run by Node.js (`backend/scripts/install-archify.sh`, Docker stage) + an adapted skill in `backend/skills/archify/` |
 
 ## The big picture
 
@@ -15,7 +16,7 @@ flowchart LR
     subgraph Browser["Browser — Next.js 15"]
         Chat["Chat UI<br/>use-chat.ts"]
         Render["A2UI renderer<br/>@a2ui/react + basic catalog"]
-        OfficeComp["OfficeDocument component<br/>(office catalog)"]
+        OfficeComp["OfficeDocument · Diagram<br/>(office catalog)"]
         Frame["Sandboxed preview iframe<br/>sandbox=allow-scripts"]
         Chat --> Render --> OfficeComp --> Frame
     end
@@ -27,13 +28,15 @@ flowchart LR
     subgraph API["FastAPI backend"]
         WS["/ws/agent<br/>AgentSession"]
         Agent["PydanticAI agent<br/>assistant.py"]
-        Tools["Tools: office · office_files ·<br/>show_document · show_ui · ask_user · load_capability"]
+        Tools["Tools: office · office_files · show_document ·<br/>diagram_reference · diagram · diagram_source ·<br/>show_ui · ask_user · load_capability"]
         A2UIMod["agents/a2ui.py<br/>negotiate · compile · validate"]
         OfficeSvc["services/office<br/>guard · runner · workspaces · previews"]
+        DiagramSvc["services/diagram<br/>sanitise · runner · references"]
         WSApi["/api/v1/conversations/{id}/workspace<br/>list · download · preview"]
         WS --> Agent --> Tools
         Tools --> A2UIMod
         Tools --> OfficeSvc
+        Tools --> DiagramSvc
         WSApi --> OfficeSvc
     end
 
@@ -41,11 +44,13 @@ flowchart LR
     PG[("PostgreSQL<br/>conversations · messages · tool_calls")]
     FS[("Workspace folders<br/>media/workspaces/{conversation_id}")]
     Bin["officecli binary<br/>(subprocess, no shell)"]
+    Node["node archify.mjs<br/>deliver · export-svg"]
 
     Chat <-- "JSON frames<br/>+ a2ui_capabilities" --> WS
     Agent <--> LLM
     WS --> PG
     OfficeSvc --> Bin --> FS
+    DiagramSvc --> Node --> FS
     Frame -- "GET preview" --> Proxy --> WSApi
     OfficeComp -- "GET download" --> Proxy
 ```
@@ -104,7 +109,7 @@ sequenceDiagram
 | Catalog | Id | Where |
 |---|---|---|
 | A2UI basic v1 | `https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json` | Shipped by `a2ui-core` (Python) and `@a2ui/web_core/catalogs/basic/v1` (TS) |
-| Office v1 | `https://agent-kit.local/catalogs/office/v1/catalog.json` | Schema: `backend/app/agents/catalogs/office_v1.json`. Implementation: `frontend/src/components/a2ui/office-catalog.tsx` |
+| Office v1 | `https://agent-kit.local/catalogs/office/v1/catalog.json` | `OfficeDocument` and `Diagram`. Schema: `backend/app/agents/catalogs/office_v1.json`. Implementation: `frontend/src/components/a2ui/office-catalog.tsx` |
 
 The catalog id is an identifier, not a URL that has to resolve. Both sides
 must agree on it — `backend/tests/test_a2ui.py` and
@@ -162,7 +167,7 @@ hostile arguments:
 | Attachments | `file_ids` from the client are filtered to the user's own uploads before they are linked or copied into the workspace | `AgentSession._owned_file_ids` |
 | Output | Absolute server paths redacted, output truncated to `OFFICE_MAX_OUTPUT_CHARS` | `OfficeService._format` |
 | Concurrency | One command at a time per workspace (no resident mode, so each command rewrites the file). Previews render from a snapshot outside that lock, one per document version, two at a time | `OfficeService._lock`, `render_preview` |
-| Preview | `officecli view html`, cached by mtime. Served with `Content-Security-Policy: sandbox allow-scripts; connect-src 'none'; img-src data: blob: …` and framed in `<iframe sandbox="allow-scripts">` → opaque origin, no cookies, no API access | `facade.py`, `next.config.ts`, `office-catalog.tsx` |
+| Preview | `officecli view html`, cached by mtime; a workspace `.html` (Archify viewer) is served as is. Served with `Content-Security-Policy: sandbox allow-scripts; connect-src 'none'; img-src data: blob: …` and framed in `<iframe sandbox="allow-scripts">` → opaque origin, no cookies, no API access | `facade.py`, `next.config.ts`, `office-catalog.tsx` |
 | Access | Workspace endpoints check that the user owns the conversation or it is shared with them; the agent writes only to conversations the user may write | `services/workspace.py` |
 
 `backend/tests/test_office_guard.py` lists the refused cases.
@@ -185,7 +190,7 @@ stored results) add:
 | `openUrl` removed from the catalog | buttons opening arbitrary sites are a phishing primitive |
 | No `obscured` (password) TextFields | fake login forms |
 | Surfaces framed and labelled "Built by the assistant" | agent UI cannot pass for the app's own |
-| Only `show_ui` / `show_document` results render as UI | other tool output (e.g. document text) that looks like A2UI stays text |
+| Only `show_ui` / `show_document` / `diagram` results render as UI | other tool output (e.g. document text) that looks like A2UI stays text |
 | Action context shown in the user's bubble and marked as UI data for the model | hidden instructions cannot be sent in the user's name |
 | Payloads over 200k characters refused | stored in `tool_calls.result` |
 
@@ -200,6 +205,47 @@ with `officecli view text`, so the model can read them before editing).
 Rendered previews are cached in a hidden `.preview/` folder. Deleting a
 conversation does not yet delete its folder — add a cleanup job (see
 `app/commands/cleanup.py`) if you keep many conversations.
+
+## Archify diagrams
+
+Archify's upstream form is an agent skill that drives a CLI and a browser. Here it
+is split into three layers, so it costs nothing until a diagram is wanted:
+
+| Layer | What | Loaded |
+|---|---|---|
+| Switch | `ARCHIFY_ENABLED` + is Node/Archify installed | Off or missing → tools, prompt section and skill all disappear (the prompt says diagrams are unavailable) |
+| Prompt | `DIAGRAM_GUIDANCE` (~250 tokens): when to draw, the reference → render → repair loop | Every turn with a workspace |
+| Tools | `diagram_reference(type)` → schema + rules + example (~1.5–3.5k tokens, only the requested type). `diagram(type, spec, name, title?, summary?)` → renders and shows. `diagram_source(name)` → saved spec for revisions | Called on demand |
+| Skill | `backend/skills/archify/SKILL.md`: type choice, composition and label rules, repair, embedding into documents | `load_capability` when the model wants it |
+
+`diagram` runs `node archify.mjs deliver` (schema + composition checks, then the
+self-contained HTML viewer) and `export-svg` (static light-theme SVG). On a
+failure the model gets Archify's diagnostics — JSON path, allowed values,
+suggested fix — and retries; nothing is written. On success the workspace gets
+`<name>.html`, `<name>.svg` and `<name>.archify.json` (the spec, so a later turn
+can revise it), and the chat gets a `Diagram` card: the viewer in a sandboxed
+iframe, open-in-tab, SVG and HTML downloads. The SVG embeds into Office files
+with `office add … --type picture --prop src=<name>.svg`.
+
+Archify's browser gates (`finalize`, `browser-check`, captures), code analysis,
+stories, explainers and PR diagrams are not exposed.
+
+**Security.** Same stance as officecli — hostile arguments assumed:
+
+| Concern | Handling | Code |
+|---|---|---|
+| Process | `create_subprocess_exec` (no shell), per-render temp dir inside the workspace, own process group killed on timeout/cancel, env reduced to `PATH/LANG/LC_ALL/TZ` + private `HOME`/`TMPDIR`, `NODE_OPTIONS=--max-old-space-size=512`, two renders at a time per worker | `services/diagram/runner.py`, `facade.py` |
+| Network | Rendering never fetches, except brand marks given as URLs: those (and object forms) are removed; bundled mark ids such as `postgresql` stay. `ARCHIFY_UPDATE_CHECK_DISABLED=1`, `ARCHIFY_CHROME=/nonexistent` | `spec.py` |
+| Paths | `name` is a plain stem (`[A-Za-z0-9_-]`, ≤ 64); `meta.output` is always overwritten with `<name>.html`; files are moved into the workspace with `os.replace` | `diagram_name`, `prepare_spec` |
+| Links | `sources`, `repository`, `href`, `drilldowns`, `parentHref` removed (they point the viewer at other files); `feedback_links` forced off | `prepare_spec` |
+| Size | Spec ≤ 150k characters | `MAX_SPEC_CHARS` |
+| Viewer | Served by the preview endpoint under `PREVIEW_CSP` (`sandbox allow-scripts`, `connect-src 'none'`, `img-src data: blob:`) in `<iframe sandbox="allow-scripts">`. Archify's HTML is self-contained (inline scripts, styles, fonts); verified to render with zero CSP errors | `OfficeService.render_preview`, `office-catalog.tsx` |
+| Skills | `SkillsCapability(..., scripts=False)`: skill files are instructions only, never executed on the server | `assistant.py` |
+
+**Cost.** Measured on an M2 Pro: one render ≈ 0.3–0.5 s and ≈ 105–125 MB peak
+for the Node process, gone when it exits; the package is 22 MB on disk. The
+Docker image adds Debian's `nodejs` package. The model pays for the reference
+only when it draws.
 
 ## Personal-data protection (optional)
 
@@ -228,7 +274,8 @@ Images cannot be masked and are withheld while the mode is on
 | `local` | + names, addresses, organisations | a local model server | estimate: 3–4B model ≈ 3 GB RAM, 7–8B ≈ 5–6 GB, 20B ≈ 13–16 GB; seconds per message on Apple Silicon, much slower on CPU-only servers |
 
 For comparison, the rest of the stack measured on an M2 Pro: backend process
-≈ 210 MB, each officecli call ≈ 26 MB and 0.1–0.2 s. The agent's heavy lifting
+≈ 210 MB, each officecli call ≈ 26 MB and 0.1–0.2 s, each Archify render
+≈ 120 MB and 0.3–0.5 s. The agent's heavy lifting
 runs at the cloud model provider, so `local` is the only tier that changes the
 hardware you need.
 
@@ -236,19 +283,22 @@ hardware you need.
 
 ```bash
 make officecli                 # pinned officecli → backend/.bin/ (sha256 verified)
+make archify                   # pinned Archify → backend/.bin/archify (sha256 verified, Node 18+)
 make install                   # backend deps
 make run-demo                  # key-free scripted demo of the whole flow (AI_MODEL=demo)
 cd frontend && bun install && bun dev
 ```
 
 `AI_MODEL=demo` is a scripted `FunctionModel` (`app/agents/demo_model.py`) that
-builds a report, shows it, offers buttons, and builds a deck when you press
-"Make slides". It is refused when `ENVIRONMENT=production`. Use a real model
+builds a report, shows it, offers buttons, builds a deck when you press
+"Make slides" and draws an architecture diagram for "Show how this works". It is refused when `ENVIRONMENT=production`. Use a real model
 (`anthropic/claude-opus-5-5`, `openai/gpt-5.5`, …) with its API key for actual
 work.
 
 Docker images install officecli in a separate build stage
-(`backend/Dockerfile`, build arg `OFFICECLI_VERSION`) plus ICU for .NET.
+(`backend/Dockerfile`, build arg `OFFICECLI_VERSION`) plus ICU for .NET, and
+Archify in another stage plus Debian's `nodejs`; the build renders a sample
+diagram so a broken Node install fails the build, not the first request.
 
 ## Tests
 
@@ -257,8 +307,9 @@ Docker images install officecli in a separate build stage
 | `backend/tests/test_office_guard.py` | Allowed and refused officecli argument lists |
 | `backend/tests/test_a2ui.py` | Negotiation, Express/JSON compile, validation errors, document surfaces, action formatting, catalog id sync |
 | `backend/tests/test_office_agent.py` | Real officecli binary: scripted agent run through `AgentSession` streaming, guard refusal, A2UI results, preview CSP, upload text extraction, demo model (skipped without the binary) |
+| `backend/tests/test_diagram.py` | Name/spec sanitising, diagnostics formatting, references, real renders (files, failure, timeout), HTML preview CSP, agent tool loop with A2UI `Diagram` card, switch-off and missing-renderer behaviour, demo diagram (render tests skip without Archify) |
 | `frontend/src/lib/a2ui-protocol.test.ts` | Result parsing, capability parity with a real `MessageProcessor` |
-| `frontend/src/components/a2ui/a2ui-surfaces.test.tsx` | Rendering backend-shaped surfaces, OfficeDocument URLs + sandbox, action round-trip, busy state, re-render stability |
+| `frontend/src/components/a2ui/a2ui-surfaces.test.tsx` | Rendering backend-shaped surfaces, OfficeDocument and Diagram URLs + sandbox, action round-trip, busy state, re-render stability |
 
 ## Staying current with upstream
 

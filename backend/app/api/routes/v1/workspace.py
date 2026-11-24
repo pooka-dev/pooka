@@ -54,7 +54,8 @@ async def preview_workspace_file(
     service: WorkspaceSvc,
     user: CurrentUser,
 ) -> Any:
-    """Rendered HTML preview of a .docx/.xlsx/.pptx (OfficeCLI's renderer).
+    """Rendered HTML preview of a .docx/.xlsx/.pptx (OfficeCLI's renderer), or a
+    workspace .html such as an Archify diagram viewer, served as is.
 
     Served with a sandboxing CSP: the page runs in an opaque origin, cannot
     call the API and may only be framed by the app itself.

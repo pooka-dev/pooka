@@ -4,14 +4,16 @@
   "catalogId": "https://agent-kit.local/catalogs/office/v1/catalog.json",
   "protocolVersion": "1.0",
   "title": "Agent Kit Office Catalog",
-  "description": "Components that show Office documents (.docx, .xlsx, .pptx) from the conversation workspace. The frontend implements them in frontend/src/components/a2ui/office-catalog.tsx; keep both in sync.",
-  "instructions": "Use OfficeDocument to put a workspace document on screen: a live preview plus open and download buttons. Set `file` to the workspace file name exactly as the office tools report it (e.g. report.docx). Combine it with basic components, e.g. a Column holding a short Text summary, the OfficeDocument and Buttons for follow-up actions.",
+  "description": "Components that show files from the conversation workspace: Office documents (.docx, .xlsx, .pptx) and Archify diagrams (.html viewer + .svg image). The frontend implements them in frontend/src/components/a2ui/office-catalog.tsx; keep both in sync.",
+  "instructions": "Use OfficeDocument to put a workspace document on screen: a live preview plus open and download buttons. Set `file` to the workspace file name exactly as the office tools report it (e.g. report.docx). Use Diagram for a diagram the `diagram` tool rendered: `file` is its .html viewer (e.g. checkout-flow.html) and `image` its .svg (e.g. checkout-flow.svg). Combine them with basic components, e.g. a Column holding a short Text summary, the document or diagram and Buttons for follow-up actions.",
   "components": {
     "OfficeDocument": {
       "type": "object",
       "description": "Preview card for an Office document in the conversation workspace, with a download button.",
       "properties": {
-        "component": {"const": "OfficeDocument"},
+        "component": {
+          "const": "OfficeDocument"
+        },
         "file": {
           "$ref": "common_types.json#/$defs/DynamicString",
           "description": "Workspace file name, e.g. report.docx."
@@ -25,14 +27,53 @@
           "description": "Show the rendered preview. Defaults to true; false shows a compact file row."
         }
       },
-      "required": ["component", "file"]
+      "required": [
+        "component",
+        "file"
+      ]
+    },
+    "Diagram": {
+      "type": "object",
+      "description": "Interactive diagram viewer (Archify HTML) from the conversation workspace, with download buttons for the HTML and the SVG image.",
+      "properties": {
+        "component": {
+          "const": "Diagram"
+        },
+        "file": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Workspace .html file the diagram tool produced, e.g. checkout-flow.html."
+        },
+        "image": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Optional workspace .svg of the same diagram, offered as an image download."
+        },
+        "title": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Optional heading. Defaults to the file name."
+        }
+      },
+      "required": [
+        "component",
+        "file"
+      ]
     }
   },
   "$defs": {
     "anyComponent": {
-      "oneOf": [{"$ref": "#/components/OfficeDocument"}],
-      "discriminator": {"propertyName": "component"}
+      "oneOf": [
+        {
+          "$ref": "#/components/OfficeDocument"
+        },
+        {
+          "$ref": "#/components/Diagram"
+        }
+      ],
+      "discriminator": {
+        "propertyName": "component"
+      }
     },
-    "anyFunction": {"not": {}}
+    "anyFunction": {
+      "not": {}
+    }
   }
 }

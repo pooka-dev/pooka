@@ -1,4 +1,4 @@
-.PHONY: install format lint test run clean help officecli run-demo db-init dev dev-down dev-logs dev-rebuild dev-frontend docker-clean stage stage-down prod prod-down upgrade upgrade-dry-run upgrade-new-features upgrade-finalize
+.PHONY: install format lint test run clean help officecli archify run-demo db-init dev dev-down dev-logs dev-rebuild dev-frontend docker-clean stage stage-down prod prod-down upgrade upgrade-dry-run upgrade-new-features upgrade-finalize
 
 # === Environments ===========================================================
 # `make dev`   — local development (docker-compose.dev.yml + bind-mounted source)
@@ -120,6 +120,11 @@ quickstart: dev
 # Docker images install their own copy (see backend/Dockerfile).
 officecli:
 	backend/scripts/install-officecli.sh
+
+# === Archify (diagram tools) ===
+# Pinned, sha256-verified package into backend/.bin/archify (needs Node.js 18+).
+archify:
+	backend/scripts/install-archify.sh
 
 # Key-free scripted walkthrough of the document + A2UI tools (dev only).
 run-demo:
@@ -321,6 +326,7 @@ help:
 	@echo ""
 	@echo "📄 Documents + generative UI:"
 	@echo "  make officecli     Install the pinned OfficeCLI binary into backend/.bin/"
+	@echo "  make archify       Install the pinned Archify package into backend/.bin/ (Node 18+)"
 	@echo "  make run-demo      Run the backend with the key-free scripted demo model"
 	@echo ""
 	@echo "🚀 Bootstrap (first-time setup):"

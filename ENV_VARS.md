@@ -64,6 +64,16 @@ group is for and which are required vs optional.
 | `A2UI_INFERENCE_FORMAT` | optional | `express` | Notation the model writes UI in: `express` (compact DSL) or `json` |
 | `A2UI_ALLOW_REMOTE_MEDIA` | optional | `false` | Allow `https://` images/video/audio in agent-built UI. Off: only `data:` URIs and same-origin paths |
 
+## Archify diagrams
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `ARCHIFY_ENABLED` | optional | `true` | `false` removes the diagram tools, their prompt section, the `archify` skill and every Node process |
+| `ARCHIFY_DIR` | optional | *(empty)* | Archify package directory (holds `bin/archify.mjs`). Empty: `backend/.bin/archify` (`make archify`); Docker sets `/opt/archify` |
+| `NODE_BIN` | optional | `node` | Node.js 18+ binary name or path |
+| `ARCHIFY_TIMEOUT_SECONDS` | optional | `60` | Per-render timeout (a render normally takes well under a second) |
+| `ARCHIFY_QUALITY` | optional | `standard` | Archify quality profile: `standard`, or `showcase` for stricter composition checks (more model retries) |
+
 ## Personal-data protection
 
 | Variable | Required | Default | Description |

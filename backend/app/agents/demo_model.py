@@ -3,7 +3,8 @@
 Set ``AI_MODEL=demo`` (development only) to try the stack without an LLM API
 key: the "model" builds a Word report with the real `office` tool, shows it
 with `show_document`, offers next steps with `show_ui`, and answers the
-"Make slides" button by building a PowerPoint deck. It is also what the
+"Make slides" button by building a PowerPoint deck (and "Show how this works"
+by drawing an architecture diagram with `diagram`). It is also what the
 end-to-end tests drive. It is not an LLM — it ignores what you type.
 """
 
@@ -94,9 +95,43 @@ root = Card(Column([
   Text("Pick a follow-up and I will build it from the report."),
   Row([
     Button(Text("Make slides"), action=Event("make_slides", {source: "report.docx"}, userMessage="Turn the report into slides")),
+    Button(Text("Show how this works"), action=Event("draw_architecture", {}, userMessage="Draw how this demo works")),
     Button(Text("Done for now"), action=Event("finish", {}, userMessage="That's all, thanks"))
   ])
 ]))"""
+
+_ARCHITECTURE = {
+    "schema_version": 1,
+    "diagram_type": "architecture",
+    "meta": {"title": "How this demo works", "locale": "en"},
+    "layout": {"mode": "auto"},
+    "components": [
+        {"id": "browser", "type": "frontend", "label": "Chat UI", "sublabel": "Next.js + A2UI"},
+        {"id": "agent", "type": "backend", "label": "Agent", "sublabel": "FastAPI + PydanticAI"},
+        {"id": "officecli", "type": "backend", "label": "OfficeCLI", "sublabel": "docx/xlsx/pptx"},
+        {"id": "archify", "type": "backend", "label": "Archify", "sublabel": "diagrams"},
+        {
+            "id": "workspace",
+            "type": "database",
+            "label": "Workspace",
+            "sublabel": "per conversation",
+        },
+    ],
+    "connections": [
+        {"from": "browser", "to": "agent", "label": "WebSocket"},
+        {"from": "agent", "to": "officecli", "label": "office"},
+        {"from": "agent", "to": "archify", "label": "diagram"},
+        {"from": "officecli", "to": "workspace", "label": "writes"},
+        {"from": "archify", "to": "workspace", "label": "writes"},
+    ],
+    "boundaries": [
+        {
+            "kind": "security-group",
+            "label": "Backend",
+            "wraps": ["agent", "officecli", "archify", "workspace"],
+        }
+    ],
+}
 
 _Step = tuple[str, dict[str, object]] | str
 
@@ -118,6 +153,23 @@ _DECK_SCRIPT: list[_Step] = [
     ("show_document", {"file": "deck.pptx", "title": "Q4 Business Review — slides"}),
     "Here is **deck.pptx**, four slides built from the report.",
 ]
+
+_DIAGRAM_SCRIPT: list[_Step] = [
+    (
+        "diagram",
+        {
+            "diagram_type": "architecture",
+            "spec": _ARCHITECTURE,
+            "name": "how-it-works",
+            "summary": "The agent drives OfficeCLI and Archify; files land in this conversation's workspace.",
+        },
+    ),
+    "That's the setup: one agent, two document engines, one workspace per conversation.",
+]
+
+_NO_DIAGRAMS = (
+    "The diagram tools are not installed on this server (run `make archify`, needs Node.js 18+)."
+)
 
 _FINISH: list[_Step] = [
     "Great — the files stay in this conversation's workspace whenever you need them."
@@ -156,6 +208,10 @@ def _next_step(messages: list[ModelMessage], info: AgentInfo) -> _Step:
         return _NO_TOOLS
     if prompt.startswith("[UI action: make_slides]"):
         script = _DECK_SCRIPT
+    elif prompt.startswith("[UI action: draw_architecture]"):
+        if "diagram" not in tools:
+            return _NO_DIAGRAMS
+        script = _DIAGRAM_SCRIPT
     elif prompt.startswith("[UI action: finish]"):
         script = _FINISH
     else:

@@ -20,6 +20,9 @@ const EXACT_CAPTIONS: Record<string, string> = {
   office_files: "Checking the workspace files",
   show_document: "Preparing the document preview",
   show_ui: "Building an interface",
+  diagram_reference: "Reading the diagram format",
+  diagram: "Drawing a diagram",
+  diagram_source: "Opening the diagram",
 };
 
 /** Prefix-based fallbacks for tools like `generate_*`. */
@@ -59,6 +62,9 @@ const DISPLAY_NAMES: Record<string, string> = {
   office_files: "Workspace Files",
   show_document: "Document",
   show_ui: "Interface",
+  diagram_reference: "Diagram Format",
+  diagram: "Diagram",
+  diagram_source: "Diagram Source",
 };
 
 export function toolDisplayName(toolName: string): string {
