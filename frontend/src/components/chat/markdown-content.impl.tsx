@@ -78,6 +78,19 @@ export function MarkdownContent({ content, onCiteClick }: MarkdownContentProps) 
             </code>
           );
         },
+        // Images load the moment a message renders, so a remote image URL in
+        // model output can carry conversation data off-site. Only inline and
+        // same-origin images render; others show as their alt text.
+        img({ src, alt }) {
+          const url = typeof src === "string" ? src : "";
+          if (url.startsWith("data:image/") || (url.startsWith("/") && !url.startsWith("//"))) {
+            // eslint-disable-next-line @next/next/no-img-element
+            return <img src={url} alt={alt ?? ""} className="max-w-full rounded-md" />;
+          }
+          return (
+            <span className="text-muted-foreground italic">[image{alt ? `: ${alt}` : ""}]</span>
+          );
+        },
         a({ href, children, ...props }) {
           if (href?.startsWith("#cite-") && onCiteClick) {
             const n = parseInt(href.slice(6), 10);
@@ -226,4 +239,3 @@ export function MarkdownContent({ content, onCiteClick }: MarkdownContentProps) 
     </ReactMarkdown>
   );
 }
-

@@ -6,6 +6,8 @@ import {
   BASIC_CATALOG_ID,
   describeA2uiAction,
   parseA2uiToolResult,
+  sanitizeA2uiMessages,
+  uiFromToolCall,
   workspacePreviewUrl,
 } from "./a2ui-protocol";
 import { officeCatalog } from "@/components/a2ui/office-catalog";
@@ -59,4 +61,67 @@ it("builds encoded workspace URLs", () => {
   expect(workspacePreviewUrl("c 1", "Q4 report.docx")).toBe(
     "/api/conversations/c%201/workspace/Q4%20report.docx/preview",
   );
+});
+
+describe("review hardening", () => {
+  const surface = (...components: Record<string, unknown>[]) => [
+    {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "s",
+        catalogId: BASIC_CATALOG_ID,
+        components: [
+          { id: "root", component: "Column", children: components.map((c) => c.id) },
+          ...components,
+        ],
+      },
+    },
+  ];
+
+  it("renders UI only for the UI tools", () => {
+    const result = JSON.stringify({ text: "x", a2ui: messages });
+    expect(uiFromToolCall("show_ui", result)).not.toBeNull();
+    expect(uiFromToolCall("show_document", result)).not.toBeNull();
+    expect(uiFromToolCall("office", result)).toBeNull();
+  });
+
+  it("blanks remote and data-bound media and downgrades password fields", () => {
+    const cleaned = sanitizeA2uiMessages(
+      surface(
+        { id: "a", component: "Image", url: "https://evil.example/p.gif?d=1" },
+        { id: "b", component: "Image", url: { "@path": "/x" } },
+        { id: "c", component: "Image", url: "data:image/png;base64,AAAA" },
+        { id: "d", component: "TextField", label: "pw", value: "", variant: "obscured" },
+      ),
+    );
+    const components = (cleaned![0]!.createSurface as { components: Record<string, unknown>[] })
+      .components;
+    expect(components.find((c) => c.id === "a")!.url).toBe("");
+    expect(components.find((c) => c.id === "b")!.url).toBe("");
+    expect(components.find((c) => c.id === "c")!.url).toBe("data:image/png;base64,AAAA");
+    expect(components.find((c) => c.id === "d")!.variant).toBe("shortText");
+  });
+
+  it("refuses payloads that call openUrl", () => {
+    expect(
+      sanitizeA2uiMessages(
+        surface({
+          id: "b",
+          component: "Button",
+          action: { functionCall: { "@call": "openUrl", args: { url: "https://e" } } },
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it("shows every value an action sends in the user's bubble", () => {
+    expect(
+      describeA2uiAction({
+        name: "ok",
+        surfaceId: "s",
+        userMessage: "OK",
+        context: { note: "secret instruction" },
+      }),
+    ).toBe("OK\n· note: secret instruction");
+  });
 });

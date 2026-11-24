@@ -76,9 +76,9 @@ const nextConfig: NextConfig = {
             key: "Content-Security-Policy",
             value:
               "sandbox allow-scripts; default-src 'none'; " +
-              "script-src 'unsafe-inline' https://d.officecli.ai https://cdn.jsdelivr.net; " +
-              "style-src 'unsafe-inline' https://d.officecli.ai https://fonts.googleapis.com https://cdn.jsdelivr.net; " +
-              "font-src data: https://d.officecli.ai https://fonts.gstatic.com https://cdn.jsdelivr.net; " +
+              "script-src 'unsafe-inline' https://d.officecli.ai; " +
+              "style-src 'unsafe-inline' https://d.officecli.ai https://fonts.googleapis.com; " +
+              "font-src data: https://d.officecli.ai https://fonts.gstatic.com; " +
               "img-src data: blob:; media-src data: blob:; connect-src 'none'; form-action 'none'; " +
               "base-uri 'none'; frame-ancestors 'self'",
           },

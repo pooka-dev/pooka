@@ -28,6 +28,27 @@ export interface A2uiToolResult {
   messages: A2uiWireMessage[];
 }
 
+/** Tools whose results the backend validated as A2UI. Nothing else renders as UI. */
+export const UI_TOOL_NAMES: ReadonlySet<string> = new Set(["show_ui", "show_document"]);
+
+const parseCache = new Map<string, A2uiToolResult | null>();
+
+/**
+ * The UI carried by a tool call's result, or null. Only `show_ui` /
+ * `show_document` results count — any other tool's output that merely looks
+ * like A2UI (e.g. text read from a document) stays text. Parsed results are
+ * cached per result string, since messages re-render on every streamed token.
+ */
+export function uiFromToolCall(toolName: string, result: unknown): A2uiToolResult | null {
+  if (!UI_TOOL_NAMES.has(toolName)) return null;
+  if (typeof result !== "string") return parseA2uiToolResult(result);
+  if (parseCache.has(result)) return parseCache.get(result) ?? null;
+  const parsed = parseA2uiToolResult(result);
+  if (parseCache.size > 200) parseCache.clear();
+  parseCache.set(result, parsed);
+  return parsed;
+}
+
 /**
  * Tool results that carry UI look like `{"text": "...", "a2ui": [...]}` — the
  * backend packs them in `AgentSession._stream_tool_events`. Anything else
@@ -65,11 +86,73 @@ export interface A2uiAction {
   userMessage?: string;
 }
 
-/** The text shown in the user's bubble for an action. */
+/**
+ * The text shown in the user's bubble for an action: the label plus every
+ * value the action sends, so nothing reaches the model in the user's name
+ * that the user cannot see.
+ */
 export function describeA2uiAction(action: A2uiAction): string {
-  if (action.userMessage?.trim()) return action.userMessage.trim();
-  const label = action.name.replace(/[_-]+/g, " ").trim();
-  return label ? label.charAt(0).toUpperCase() + label.slice(1) : "Action";
+  const label = action.userMessage?.trim()
+    ? action.userMessage.trim()
+    : (() => {
+        const words = action.name.replace(/[_-]+/g, " ").trim();
+        return words ? words.charAt(0).toUpperCase() + words.slice(1) : "Action";
+      })();
+  const context = Object.entries(action.context ?? {}).map(
+    ([key, value]) => `· ${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`,
+  );
+  return [label, ...context].join("\n");
+}
+
+const MEDIA_KINDS: Record<string, string> = {
+  Image: "image",
+  Video: "video",
+  AudioPlayer: "audio",
+};
+
+function mediaUrlAllowed(url: unknown, kind: string): boolean {
+  if (typeof url !== "string") return false;
+  return url.startsWith(`data:${kind}/`) || (url.startsWith("/") && !url.startsWith("//"));
+}
+
+function callsOpenUrl(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(callsOpenUrl);
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    if (record["@call"] === "openUrl") return true;
+    return Object.values(record).some(callsOpenUrl);
+  }
+  return false;
+}
+
+/**
+ * Client-side copy of the backend's UI policy (`check_ui_policy`), for
+ * persisted results and defence in depth: remote or data-bound media URLs are
+ * blanked, password fields become plain text fields, and a payload that calls
+ * openUrl is refused. Returns the cleaned messages, or null when refused.
+ */
+export function sanitizeA2uiMessages(messages: A2uiWireMessage[]): A2uiWireMessage[] | null {
+  if (callsOpenUrl(messages)) return null;
+  return messages.map((message) => {
+    const next = structuredClone(message) as Record<string, unknown>;
+    for (const key of ["createSurface", "updateComponents"]) {
+      const body = next[key] as { components?: unknown } | undefined;
+      if (!body || !Array.isArray(body.components)) continue;
+      for (const component of body.components as Record<string, unknown>[]) {
+        if (!component || typeof component !== "object") continue;
+        const kind = MEDIA_KINDS[String(component.component)];
+        if (kind) {
+          for (const prop of ["url", "posterUrl"]) {
+            if (prop in component && !mediaUrlAllowed(component[prop], kind)) component[prop] = "";
+          }
+        }
+        if (component.component === "TextField" && component.variant === "obscured") {
+          component.variant = "shortText";
+        }
+      }
+    }
+    return next as A2uiWireMessage;
+  });
 }
 
 /** Workspace file URLs (Next.js proxies → backend `/api/v1/conversations/{id}/workspace`). */

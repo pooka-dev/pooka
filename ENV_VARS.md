@@ -61,6 +61,7 @@ group is for and which are required vs optional.
 |---|---|---|---|
 | `A2UI_ENABLED` | optional | `true` | Offer the `show_ui` tool when the client sends renderer capabilities |
 | `A2UI_INFERENCE_FORMAT` | optional | `express` | Notation the model writes UI in: `express` (compact DSL) or `json` |
+| `A2UI_ALLOW_REMOTE_MEDIA` | optional | `false` | Allow `https://` images/video/audio in agent-built UI. Off: only `data:` URIs and same-origin paths |
 
 ## Frontend (`frontend/.env.local`)
 

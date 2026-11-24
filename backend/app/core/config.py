@@ -167,6 +167,10 @@ class Settings(BaseSettings):
     A2UI_ENABLED: bool = True
     # "express" (compact DSL, fewer tokens) or "json" (A2UI JSON messages).
     A2UI_INFERENCE_FORMAT: Literal["express", "json"] = "express"
+    # Let agent-built UI load images/video/audio from https:// URLs. Off by
+    # default: a URL the model writes (or a prompt injection makes it write)
+    # can carry conversation data to another server when the browser loads it.
+    A2UI_ALLOW_REMOTE_MEDIA: bool = False
 
     CORS_ORIGINS: list[str] = [
         "http://localhost:3000",

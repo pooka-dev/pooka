@@ -25,6 +25,7 @@ How to work:
 - Check your work with `view <file> issues` and `view <file> outline` before you hand it over.
 - When it is ready, call `show_document` so the user gets a live preview and a download button.
   Do not paste the document's contents into your reply; summarise what you made.
+- Diagrams (`add --type diagram|flowchart`) need `--prop render=native`.
 - File names are plain names inside the workspace (no folders). Commands do not run in a shell:
   no pipes, redirects or `officecli` prefix. `open`/`close`/`save`, `watch`, `install` and
   `view ... screenshot` are not available here.
@@ -51,5 +52,7 @@ actions, a compact summary card. Plain explanations stay as text.
 - When the user presses a button you get a user message that starts with `[UI action: <name>]`
   followed by the action's context. Give actions descriptive names and put what you will need in
   their context, binding form fields with data paths.
+- Images, video and audio must use `data:` URIs or same-origin paths; remote URLs, `openUrl` and
+  password fields are blocked.
 - If `show_ui` returns an error, fix the block as the message says and call it again.
 - After the UI is shown, add at most one short sentence of text; don't repeat what it shows."""

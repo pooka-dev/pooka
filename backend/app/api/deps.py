@@ -238,6 +238,13 @@ async def get_current_user_ws(
 
     if not auth_token:
         raise WebSocketException(code=4001, reason="Missing authentication token")
+    if not subprotocol_token:
+        # Browsers attach cookies to cross-site WebSocket handshakes (CSWSH),
+        # so cookie auth only counts from the app's own origins.
+        origin = websocket.headers.get("origin")
+        allowed = {o.rstrip("/") for o in [*settings.CORS_ORIGINS, settings.FRONTEND_URL]}
+        if origin is not None and origin.rstrip("/") not in allowed:
+            raise WebSocketException(code=4003, reason="Origin not allowed")
     payload = verify_token(auth_token)
     if payload is None:
         raise WebSocketException(code=4001, reason="Invalid or expired token")

@@ -156,6 +156,9 @@ hostile arguments:
 | Property values | officecli reads `src=`, `data=`, media and 3D-model values from local paths. For those keys any path resolving outside the workspace is refused; for other keys, paths that resolve to something real outside it. Checked after trimming the whitespace officecli ignores, also inside `batch` JSON | `ArgumentGuard.check_value` |
 | Raw XML | `raw-set --xml` may not contain `file:` URIs, `TargetMode` (external relationships) or DTDs | `_check_xml` |
 | Network | `http(s)://` values refused unless `OFFICE_ALLOW_REMOTE_RESOURCES=true` (officecli itself then still refuses private / loopback / metadata addresses) | same |
+| Batch items | Field names matched case-insensitively and `props` checked whether given as `{"k": "v"}` or `["k=v"]`, as officecli parses them | `_check_batch_item` |
+| Diagrams | `add --type diagram/flowchart` must use `render=native`: other modes render attacker text in a headless browser | `_check_diagram` |
+| Runner | Own process group (kills browser/mmdc children), per-run `TMPDIR` inside the workspace, cross-process `flock`, document snapshot restored if a run is killed | `cli.py`, `facade.py` |
 | Attachments | `file_ids` from the client are filtered to the user's own uploads before they are linked or copied into the workspace | `AgentSession._owned_file_ids` |
 | Output | Absolute server paths redacted, output truncated to `OFFICE_MAX_OUTPUT_CHARS` | `OfficeService._format` |
 | Concurrency | One command at a time per workspace (no resident mode, so each command rewrites the file). Previews render from a snapshot outside that lock, one per document version, two at a time | `OfficeService._lock`, `render_preview` |
@@ -163,6 +166,31 @@ hostile arguments:
 | Access | Workspace endpoints check that the user owns the conversation or it is shared with them; the agent writes only to conversations the user may write | `services/workspace.py` |
 
 `backend/tests/test_office_guard.py` lists the refused cases.
+
+The guard is an allow-list of options and a deny-list of reference patterns;
+it can only know the property keys officecli reads today. For untrusted users
+in production, also run officecli where only the workspace is visible and
+there is no network — a separate container or a `bwrap`/`nsjail` wrapper
+around `OFFICECLI_BIN` — so an unknown bypass fails closed.
+
+### Agent-built UI policy
+
+The schema alone allows UI that leaks or deceives, so `check_ui_policy`
+(backend, model gets the error) and `sanitizeA2uiMessages` (frontend, also for
+stored results) add:
+
+| Rule | Why |
+|---|---|
+| Image/Video/AudioPlayer URLs and markdown images: literal `data:` URIs or same-origin paths only (`A2UI_ALLOW_REMOTE_MEDIA=true` allows https) | a remote or data-bound URL loads on render and can carry conversation or form data off-site |
+| `openUrl` removed from the catalog | buttons opening arbitrary sites are a phishing primitive |
+| No `obscured` (password) TextFields | fake login forms |
+| Surfaces framed and labelled "Built by the assistant" | agent UI cannot pass for the app's own |
+| Only `show_ui` / `show_document` results render as UI | other tool output (e.g. document text) that looks like A2UI stays text |
+| Action context shown in the user's bubble and marked as UI data for the model | hidden instructions cannot be sent in the user's name |
+| Payloads over 200k characters refused | stored in `tool_calls.result` |
+
+The chat's markdown renderer also stops loading remote images in ordinary
+assistant replies.
 
 ### Workspaces
 

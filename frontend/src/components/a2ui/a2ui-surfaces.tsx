@@ -24,7 +24,7 @@ import { A2uiSurface, MarkdownComponentContext, type ReactCatalogComponent } fro
 import { MessageProcessor, type SurfaceModel } from "@a2ui/web_core";
 import { basicCatalog, injectBasicCatalogStyles } from "@a2ui/web_core/catalogs/basic/v1";
 import { MarkdownContent } from "@/components/chat/markdown-content";
-import type { A2uiAction, A2uiWireMessage } from "@/lib/a2ui-protocol";
+import { sanitizeA2uiMessages, type A2uiAction, type A2uiWireMessage } from "@/lib/a2ui-protocol";
 import { useA2uiHost } from "./a2ui-context";
 import { officeCatalog } from "./office-catalog";
 
@@ -97,8 +97,12 @@ export default function A2uiSurfaces({ messages }: A2uiSurfacesProps) {
         onAction(action as unknown as A2uiAction);
       },
     );
+    const safe = sanitizeA2uiMessages(JSON.parse(payloadKey) as A2uiWireMessage[]);
+    if (safe === null) {
+      return { processor: p, error: "it tries to open external links." };
+    }
     try {
-      p.processMessages(JSON.parse(payloadKey) as never);
+      p.processMessages(safe as never);
       return { processor: p, error: null };
     } catch (e) {
       return { processor: p, error: e instanceof Error ? e.message : String(e) };
@@ -135,14 +139,20 @@ export default function A2uiSurfaces({ messages }: A2uiSurfacesProps) {
   return (
     <SurfaceErrorBoundary>
       <MarkdownComponentContext.Provider value={SurfaceMarkdown}>
-        <div
-          className="a2ui-host space-y-3 data-[busy=true]:pointer-events-none data-[busy=true]:opacity-60"
-          data-busy={host.busy ? "true" : "false"}
-          data-testid="a2ui-surfaces"
-        >
-          {surfaces.map((surface) => (
-            <A2uiSurface key={surface.id} surface={surface} />
-          ))}
+        {/* Labelled and framed so agent-built UI cannot pass for the app's own. */}
+        <div className="border-foreground/15 rounded-xl border border-dashed p-2">
+          <div className="text-muted-foreground mb-1.5 px-1 font-mono text-[10px] tracking-wider uppercase">
+            Built by the assistant
+          </div>
+          <div
+            className="a2ui-host space-y-3 data-[busy=true]:pointer-events-none data-[busy=true]:opacity-60"
+            data-busy={host.busy ? "true" : "false"}
+            data-testid="a2ui-surfaces"
+          >
+            {surfaces.map((surface) => (
+              <A2uiSurface key={surface.id} surface={surface} />
+            ))}
+          </div>
         </div>
       </MarkdownComponentContext.Provider>
     </SurfaceErrorBoundary>

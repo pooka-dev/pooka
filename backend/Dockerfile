@@ -48,10 +48,13 @@ COPY --from=builder /app /app
 
 # OfficeCLI is a self-contained .NET binary; it needs ICU for globalization.
 RUN apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        $(apt-cache search --names-only '^libicu[0-9]+$' | cut -d' ' -f1 | head -n1) \
+    && ICU_PKG="$(apt-cache search --names-only '^libicu[0-9]+$' | cut -d' ' -f1 | head -n1)" \
+    && test -n "$ICU_PKG" || { echo "No libicu package found" >&2; exit 1; } \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$ICU_PKG" \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=officecli /opt/officecli/officecli /usr/local/bin/officecli
+# Fail the build, not the first request, if the binary cannot start here.
+RUN OFFICECLI_SKIP_UPDATE=1 OFFICECLI_NO_AUTO_INSTALL=1 officecli --version
 ENV OFFICECLI_BIN=/usr/local/bin/officecli \
     OFFICECLI_SKIP_UPDATE=1 \
     OFFICECLI_NO_AUTO_INSTALL=1

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { nanoid } from "nanoid";
+import { toast } from "sonner";
 import { useWebSocket } from "./use-websocket";
 import { useChatStore, useAuthStore } from "@/stores";
 import type {
@@ -236,9 +237,16 @@ export function useChat(options: UseChatOptions = {}) {
               isStreaming: false,
             }));
           }
-          setIsProcessing(false);
+          // Stay "processing" until the server's `complete`: it is still
+          // persisting the turn and drops frames sent before then.
           // Don't clear currentMessageId yet - we need it for message_saved event
           currentGroupIdRef.current = null;
+          break;
+        }
+
+        case "busy": {
+          const { message } = (wsEvent.data ?? {}) as { message?: string };
+          toast.warning(message || "Still working on the previous message.");
           break;
         }
 
@@ -361,6 +369,8 @@ export function useChat(options: UseChatOptions = {}) {
     // The hook only calls this on genuine drops (not deliberate disconnects),
     // and the ref keeps concurrent reconnect attempts from stampeding /me.
     onClose: () => {
+      // The turn (if any) died with the socket; don't keep the UI "processing".
+      setIsProcessing(false);
       if (refreshingRef.current) return;
       refreshingRef.current = true;
       void (async () => {
@@ -527,7 +537,8 @@ export function useChat(options: UseChatOptions = {}) {
     }
     setCurrentMessageId(null);
     currentGroupIdRef.current = null;
-    setIsProcessing(false);
+    // isProcessing clears on the server's `complete` (sent once the cancelled
+    // turn has unwound), so nothing is sent while it is still running.
     setPendingApproval(null);
     setPendingQuestions(null);
   }, [sendMessage, updateMessage, setCurrentMessageId]);

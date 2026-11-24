@@ -131,6 +131,7 @@ export type WSEventType =
   | "final_result_start"
   | "final_result"
   | "complete"
+  | "busy"
   | "error"
   | "conversation_created"
   | "message_saved"

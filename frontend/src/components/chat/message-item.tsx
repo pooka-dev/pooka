@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 import type { ChatMessage, ChatMessageFile } from "@/types";
 import { ToolCallCard } from "./tool-call-card";
 import { A2uiSurfaces } from "@/components/a2ui";
-import { parseA2uiToolResult } from "@/lib/a2ui-protocol";
+import { uiFromToolCall } from "@/lib/a2ui-protocol";
 import { MarkdownContent } from "./markdown-content";
 import { CopyButton } from "./copy-button";
 import { RatingButtons } from "./rating-buttons";
@@ -263,7 +263,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                     // native UI instead of a collapsed tool card.
                     const ui =
                       part.toolCall.status === "completed"
-                        ? parseA2uiToolResult(part.toolCall.result)
+                        ? uiFromToolCall(part.toolCall.name, part.toolCall.result)
                         : null;
                     if (ui) {
                       return (
@@ -314,7 +314,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                       {message.toolCalls.map((toolCall) => {
                         const ui =
                           toolCall.status === "completed"
-                            ? parseA2uiToolResult(toolCall.result)
+                            ? uiFromToolCall(toolCall.name, toolCall.result)
                             : null;
                         return ui ? (
                           <A2uiSurfaces key={toolCall.id} messages={ui.messages} />
