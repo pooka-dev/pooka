@@ -154,6 +154,14 @@ class OfficeService:
     def existing_workspace(self, conversation_id: object) -> Path:
         return self.workspaces.path_for(conversation_id, create=False)
 
+    def delete_workspace(self, conversation_id: object) -> None:
+        """Remove a conversation's documents (called when it is deleted)."""
+        try:
+            path = self.workspaces.path_for(conversation_id, create=False)
+        except Exception:
+            return
+        shutil.rmtree(path, ignore_errors=True)
+
     def list_files(self, workspace: Path) -> list[WorkspaceFile]:
         return self.workspaces.list_files(workspace)
 

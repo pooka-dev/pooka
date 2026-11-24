@@ -1,0 +1,164 @@
+"""Access rules tightened after the adversarial review (conversations, sessions, models)."""
+
+import contextlib
+import uuid
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from app.core.config import settings
+from app.core.exceptions import AuthorizationError, NotFoundError
+from app.services import agent_session as session_mod
+from app.services.agent import persist_user_turn
+from app.services.agent_session import AgentSession, allowed_model
+from app.services.conversation import ConversationService
+
+OWNER = uuid.uuid4()
+OTHER = uuid.uuid4()
+CONV = uuid.uuid4()
+
+
+def _service() -> ConversationService:
+    return ConversationService(MagicMock())
+
+
+def _repos(share_permission: str | None):
+    conv = SimpleNamespace(id=CONV, user_id=OWNER, messages=[])
+    repo = MagicMock()
+    repo.get_conversation_by_id = AsyncMock(return_value=conv)
+    repo.delete_conversation = AsyncMock()
+    repo.archive_conversation = AsyncMock(return_value=conv)
+    repo.update_conversation = AsyncMock(return_value=conv)
+    repo.get_messages_by_conversation = AsyncMock(return_value=[])
+    repo.count_messages = AsyncMock(return_value=0)
+    share_repo = MagicMock()
+    share = SimpleNamespace(permission=share_permission) if share_permission else None
+    share_repo.get_share = AsyncMock(return_value=share)
+    return (
+        patch("app.services.conversation.conversation_repo", repo),
+        patch("app.services.conversation.conversation_share_repo", share_repo),
+        repo,
+    )
+
+
+@pytest.mark.anyio
+async def test_list_messages_refuses_users_without_access() -> None:
+    p_repo, p_share, _ = _repos(share_permission=None)
+    with p_repo, p_share, pytest.raises(NotFoundError):
+        await _service().list_messages(CONV, user_id=OTHER)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("permission", ["view", "edit"])
+async def test_shared_users_cannot_delete_or_archive(permission: str) -> None:
+    p_repo, p_share, repo = _repos(share_permission=permission)
+    with p_repo, p_share:
+        with pytest.raises(AuthorizationError):
+            await _service().delete_conversation(CONV, user_id=OTHER)
+        with pytest.raises(AuthorizationError):
+            await _service().archive_conversation(CONV, user_id=OTHER)
+    repo.delete_conversation.assert_not_called()
+    repo.archive_conversation.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_rename_needs_an_edit_share() -> None:
+    from app.schemas.conversation import ConversationUpdate
+
+    p_repo, p_share, repo = _repos(share_permission="view")
+    with p_repo, p_share, pytest.raises(AuthorizationError):
+        await _service().update_conversation(CONV, ConversationUpdate(title="x"), user_id=OTHER)
+    p_repo, p_share, repo = _repos(share_permission="edit")
+    with p_repo, p_share:
+        await _service().update_conversation(CONV, ConversationUpdate(title="x"), user_id=OTHER)
+    repo.update_conversation.assert_called_once()
+
+
+@pytest.mark.anyio
+async def test_owner_delete_also_removes_the_workspace() -> None:
+    p_repo, p_share, repo = _repos(share_permission=None)
+    office = MagicMock()
+    with p_repo, p_share, patch("app.services.office.get_office_service", return_value=office):
+        assert await _service().delete_conversation(CONV, user_id=OWNER)
+    office.delete_workspace.assert_called_once_with(CONV)
+
+
+@contextlib.asynccontextmanager
+async def _db():
+    yield MagicMock()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("failure", [RuntimeError("db down"), None])
+async def test_persist_user_turn_never_adopts_an_unchecked_conversation(failure) -> None:
+    service = MagicMock()
+    service.get_conversation = AsyncMock(side_effect=failure or RuntimeError("unused"))
+    service.add_message = AsyncMock()
+    requested = "not-a-uuid" if failure is None else str(uuid.uuid4())
+    with (
+        patch("app.services.agent.get_db_context", _db),
+        patch("app.services.agent.get_conversation_service", return_value=service),
+        pytest.raises(NotFoundError),
+    ):
+        await persist_user_turn(
+            MagicMock(id=OTHER),
+            "hi",
+            [],
+            requested_conversation_id=requested,
+            current_conversation_id=None,
+        )
+    service.add_message.assert_not_called()
+
+
+def test_allowed_model_only_accepts_offered_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "AI_MODEL", "anthropic/claude-opus-5-5")
+    monkeypatch.setattr(settings, "AI_AVAILABLE_MODELS", ["openai/gpt-5.5"])
+    assert allowed_model("openai/gpt-5.5") == "openai/gpt-5.5"
+    assert allowed_model("anthropic/claude-opus-5-5") == "anthropic/claude-opus-5-5"
+    assert allowed_model("openrouter/openai/o1-pro") is None
+    assert allowed_model("demo") is None
+    assert allowed_model(None) is None
+
+
+class _Socket:
+    def __init__(self) -> None:
+        self.events: list[dict] = []
+
+    async def send_json(self, data: dict) -> None:
+        self.events.append(data)
+
+
+@pytest.mark.anyio
+async def test_turn_that_fails_early_still_completes() -> None:
+    ws = _Socket()
+    session = AgentSession(ws, MagicMock(id=OWNER))  # type: ignore[arg-type]
+    with patch.object(session, "_owned_file_ids", AsyncMock(side_effect=RuntimeError("boom"))):
+        await session._run_turn({"message": "hi"})
+    assert [e["type"] for e in ws.events] == ["error", "complete"]
+
+
+@pytest.mark.anyio
+async def test_explicit_null_conversation_starts_a_new_chat() -> None:
+    ws = _Socket()
+    session = AgentSession(ws, MagicMock(id=OWNER))  # type: ignore[arg-type]
+    session.current_conversation_id = str(CONV)
+    seen: dict = {}
+
+    async def fake_persist(
+        user, message, file_ids, *, requested_conversation_id, current_conversation_id
+    ):
+        seen["current"] = current_conversation_id
+        raise NotFoundError(message="stop here")
+
+    with patch.object(session_mod, "persist_user_turn", fake_persist):
+        await session.process_message({"message": "hi", "conversation_id": None})
+    assert seen["current"] is None
+
+
+@pytest.mark.anyio
+async def test_oversized_messages_are_refused() -> None:
+    ws = _Socket()
+    session = AgentSession(ws, MagicMock(id=OWNER))  # type: ignore[arg-type]
+    await session.process_message({"message": "x" * (session_mod.MAX_MESSAGE_CHARS + 1)})
+    assert ws.events[0]["type"] == "error"

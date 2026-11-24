@@ -288,16 +288,44 @@ class ConversationService:
             title=data.title,
         )
 
+    async def _get_for_write(
+        self,
+        conversation_id: UUID,
+        user_id: UUID | None,
+        *,
+        owner_only: bool,
+    ) -> Conversation:
+        """The conversation, if ``user_id`` may change it.
+
+        Reading needs any share (``get_conversation``); renaming needs an
+        ``edit`` share; archiving and deleting stay with the owner. ``user_id``
+        None means an internal/admin caller.
+        """
+        conversation = await self.get_conversation(conversation_id, user_id=user_id)
+        if (
+            user_id is None
+            or getattr(conversation, "user_id", None) is None
+            or str(conversation.user_id) == str(user_id)
+        ):
+            return conversation
+        if not owner_only:
+            share = await conversation_share_repo.get_share(self.db, conversation_id, user_id)
+            if share and share.permission == "edit":
+                return conversation
+        raise AuthorizationError(
+            message="Only the owner can do this"
+            if owner_only
+            else "You do not have edit permission for this conversation",
+            details={"conversation_id": str(conversation_id)},
+        )
+
     async def update_conversation(
         self,
         conversation_id: UUID,
         data: ConversationUpdate,
         user_id: UUID | None = None,
     ) -> Conversation:
-        conversation = await self.get_conversation(
-            conversation_id,
-            user_id=user_id,
-        )
+        conversation = await self._get_for_write(conversation_id, user_id, owner_only=False)
         update_data = data.model_dump(exclude_unset=True)
         if (
             "active_knowledge_base_ids" in update_data
@@ -315,10 +343,7 @@ class ConversationService:
         conversation_id: UUID,
         user_id: UUID | None = None,
     ) -> Conversation:
-        conversation = await self.get_conversation(
-            conversation_id,
-            user_id=user_id,
-        )
+        conversation = await self._get_for_write(conversation_id, user_id, owner_only=True)
         return await conversation_repo.archive_conversation(self.db, db_conversation=conversation)
 
     async def delete_conversation(
@@ -326,11 +351,12 @@ class ConversationService:
         conversation_id: UUID,
         user_id: UUID | None = None,
     ) -> bool:
-        conversation = await self.get_conversation(
-            conversation_id,
-            user_id=user_id,
-        )
+        conversation = await self._get_for_write(conversation_id, user_id, owner_only=True)
         await conversation_repo.delete_conversation(self.db, db_conversation=conversation)
+        # The conversation's documents go with it.
+        from app.services.office import get_office_service
+
+        get_office_service().delete_workspace(conversation_id)
         return True
 
     async def get_conversation_with_messages(
@@ -389,8 +415,11 @@ class ConversationService:
         include_tool_calls: bool = False,
         user_id: UUID | None = None,
     ) -> tuple[list[Message | MessageRead], int]:
-        """When user_id is provided, messages are enriched with user_rating and rating_count."""
-        await self.get_conversation(conversation_id)
+        """Messages of a conversation ``user_id`` may read (None: admin/internal caller).
+
+        When user_id is provided, messages are enriched with user_rating and rating_count.
+        """
+        await self.get_conversation(conversation_id, user_id=user_id)
         items = await conversation_repo.get_messages_by_conversation(
             self.db,
             conversation_id,

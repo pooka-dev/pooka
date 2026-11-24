@@ -65,8 +65,8 @@ def _build_model(
     lowered = name.lower()
     if lowered == "demo":
         # Scripted walkthrough of the document + UI tools; no API key needed.
-        if settings.ENVIRONMENT == "production":
-            raise ValueError("The scripted 'demo' model is disabled in production.")
+        if settings.ENVIRONMENT not in ("local", "development"):
+            raise ValueError("The scripted 'demo' model only runs with ENVIRONMENT=local or development.")
         from app.agents.demo_model import build_demo_model
 
         return build_demo_model()  # type: ignore[return-value]

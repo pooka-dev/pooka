@@ -125,18 +125,27 @@ async def persist_user_turn(
     """
     newly_created = False
     organization_id: str | None = None
+    requested_uuid: UUID | None = None
+    if requested_conversation_id:
+        try:
+            requested_uuid = UUID(str(requested_conversation_id))
+        except ValueError:
+            raise NotFoundError(message="Conversation not found") from None
+    # A requested conversation is adopted only once the access check passed;
+    # any failure before that refuses the turn instead of binding the session
+    # (and its document workspace) to a conversation nobody verified.
+    access_checked = requested_uuid is None
     try:
         async with get_db_context() as db:
             conv_service = get_conversation_service(db)
 
-            if requested_conversation_id:
-                current_conversation_id = requested_conversation_id
-                conv = await conv_service.get_conversation(
-                    UUID(requested_conversation_id), user_id=user.id
-                )
+            if requested_uuid is not None:
+                conv = await conv_service.get_conversation(requested_uuid, user_id=user.id)
+                access_checked = True
+                current_conversation_id = str(requested_uuid)
                 if not conv.title and user_message:
                     await conv_service.update_conversation(
-                        UUID(requested_conversation_id),
+                        requested_uuid,
                         ConversationUpdate(title=truncate_title(user_message)),
                         user_id=user.id,
                     )
@@ -164,6 +173,9 @@ async def persist_user_turn(
         # Access decisions are not persistence hiccups: the caller refuses the turn.
         raise
     except Exception as e:
+        if not access_checked:
+            logger.warning("Could not check access to conversation: %s", e)
+            raise NotFoundError(message="Conversation not found") from e
         logger.warning("Failed to persist conversation: %s", e)
 
     return current_conversation_id, newly_created, organization_id

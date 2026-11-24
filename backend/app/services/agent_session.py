@@ -27,6 +27,7 @@ from pydantic_ai.messages import (
 from app.agents.a2ui import create_processor, format_ui_action
 from app.agents.assistant import Deps, get_agent
 from app.api.deps import get_conversation_service
+from app.core.config import settings
 from app.core.exceptions import AuthorizationError, NotFoundError
 from app.db.models.user import User
 from app.db.session import get_db_context
@@ -41,6 +42,23 @@ from app.services.file_storage import get_file_storage
 from app.services.office import get_office_service
 
 logger = logging.getLogger(__name__)
+
+# Upper bound for one user message (characters); larger frames are refused.
+MAX_MESSAGE_CHARS = 100_000
+
+
+def allowed_model(requested: Any) -> str | None:
+    """The client's model choice if the server offers it, else None (server default).
+
+    The model list sent to the browser is the allow-list: a client cannot pick
+    an arbitrary (expensive) model on the server's API keys.
+    """
+    if not isinstance(requested, str) or not requested:
+        return None
+    if requested == settings.AI_MODEL or requested in settings.AI_AVAILABLE_MODELS:
+        return requested
+    logger.warning("Ignoring model not in AI_AVAILABLE_MODELS: %s", requested[:80])
+    return None
 
 
 class AgentSession:
@@ -100,6 +118,11 @@ class AgentSession:
 
         if self._turn_task is not None and not self._turn_task.done():
             logger.warning("Ignoring message received while a turn is already in progress")
+            await send_event(
+                self.websocket,
+                "busy",
+                {"message": "Still working on the previous message. Try again when it finishes."},
+            )
             return
         task = asyncio.create_task(self._run_turn(data))
         self._turn_task = task
@@ -130,6 +153,19 @@ class AgentSession:
                 },
             )
             raise
+        except WebSocketDisconnect:
+            raise
+        except Exception:
+            # Anything that fails before the agent streams (history load, file
+            # checks, a malformed conversation id) still ends the turn for the
+            # client, so it never waits forever on "processing".
+            logger.exception("Agent turn failed before completing")
+            await send_event(
+                self.websocket, "error", {"message": "Something went wrong. Please try again."}
+            )
+            await send_event(
+                self.websocket, "complete", {"conversation_id": self.current_conversation_id}
+            )
 
     async def _cancel_turn(self) -> None:
         """Cancel the in-flight turn task and wait for it to unwind."""
@@ -147,7 +183,20 @@ class AgentSession:
     async def process_message(self, data: dict[str, Any]) -> None:
         """Process one user turn: persist input, run the agent, stream events, persist output."""
         user_message = data.get("message", "")
+        if not isinstance(user_message, str):
+            user_message = ""
+        if len(user_message) > MAX_MESSAGE_CHARS:
+            await send_event(
+                self.websocket,
+                "error",
+                {"message": f"Message too long (max {MAX_MESSAGE_CHARS} characters)."},
+            )
+            return
         file_ids = data.get("file_ids", [])
+        if "conversation_id" in data and data.get("conversation_id") is None:
+            # An explicit null is the client's "new chat": don't keep writing
+            # into the conversation this socket used before.
+            self.current_conversation_id = None
         if data.get("type") == "a2ui_action":
             # A button/form on an A2UI surface fired: the action becomes the user turn.
             action = data.get("action")
@@ -192,14 +241,18 @@ class AgentSession:
             )
             self._history_conversation_id = self.current_conversation_id
 
-        if self.current_conversation_id:
-            self.deps.workspace = get_office_service().workspace_for(self.current_conversation_id)
+        # Never keep a previous conversation's workspace bound to this turn.
+        self.deps.workspace = (
+            get_office_service().workspace_for(self.current_conversation_id)
+            if self.current_conversation_id
+            else None
+        )
 
         await send_event(self.websocket, "user_prompt", {"content": user_message})
 
         try:
             assistant = get_agent(
-                model_name=data.get("model"),
+                model_name=allowed_model(data.get("model")),
                 thinking_effort=data.get("thinking_effort"),
             )
             model_history = build_message_history(self.conversation_history)
