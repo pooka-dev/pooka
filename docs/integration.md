@@ -1,0 +1,212 @@
+# Architecture: agent + generative UI + Office documents
+
+This kit combines three open-source projects:
+
+| Project | License | Role here | How it is consumed |
+|---|---|---|---|
+| [full-stack-ai-agent-template](https://github.com/vstorm-co/full-stack-ai-agent-template) 0.2.21 | MIT | The application: FastAPI + PydanticAI backend, Next.js chat frontend, auth, conversations, Docker | Generated once (see `.fastapi-fullstack.json`), then edited in place |
+| [A2UI](https://github.com/a2ui-project/a2ui) protocol v1.0 | Apache-2.0 | The agent answers with native UI (cards, forms, buttons) instead of only text | `a2ui-agent-sdk` (PyPI) on the backend, `@a2ui/react` + `@a2ui/web_core` (npm) on the frontend |
+| [OfficeCLI](https://github.com/iOfficeAI/OfficeCLI) v1.0.163 | Apache-2.0 | The agent creates, edits and renders .docx / .xlsx / .pptx | Pinned binary (`backend/scripts/install-officecli.sh`, Docker stage) + vendored skills in `backend/skills/` |
+
+## The big picture
+
+```mermaid
+flowchart LR
+    subgraph Browser["Browser — Next.js 15"]
+        Chat["Chat UI<br/>use-chat.ts"]
+        Render["A2UI renderer<br/>@a2ui/react + basic catalog"]
+        OfficeComp["OfficeDocument component<br/>(office catalog)"]
+        Frame["Sandboxed preview iframe<br/>sandbox=allow-scripts"]
+        Chat --> Render --> OfficeComp --> Frame
+    end
+
+    subgraph Next["Next.js server (BFF)"]
+        Proxy["/api/conversations/[id]/workspace/*<br/>cookie → Bearer proxy"]
+    end
+
+    subgraph API["FastAPI backend"]
+        WS["/ws/agent<br/>AgentSession"]
+        Agent["PydanticAI agent<br/>assistant.py"]
+        Tools["Tools: office · office_files ·<br/>show_document · show_ui · ask_user · load_capability"]
+        A2UIMod["agents/a2ui.py<br/>negotiate · compile · validate"]
+        OfficeSvc["services/office<br/>guard · runner · workspaces · previews"]
+        WSApi["/api/v1/conversations/{id}/workspace<br/>list · download · preview"]
+        WS --> Agent --> Tools
+        Tools --> A2UIMod
+        Tools --> OfficeSvc
+        WSApi --> OfficeSvc
+    end
+
+    LLM[("LLM provider<br/>Anthropic · OpenAI · Google · OpenRouter")]
+    PG[("PostgreSQL<br/>conversations · messages · tool_calls")]
+    FS[("Workspace folders<br/>media/workspaces/{conversation_id}")]
+    Bin["officecli binary<br/>(subprocess, no shell)"]
+
+    Chat <-- "JSON frames<br/>+ a2ui_capabilities" --> WS
+    Agent <--> LLM
+    WS --> PG
+    OfficeSvc --> Bin --> FS
+    Frame -- "GET preview" --> Proxy --> WSApi
+    OfficeComp -- "GET download" --> Proxy
+```
+
+## One turn, end to end
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as User (browser)
+    participant S as AgentSession (WebSocket)
+    participant A as PydanticAI agent
+    participant O as OfficeService
+    participant X as officecli
+    participant R as @a2ui/react
+
+    U->>S: {message, a2ui_capabilities: {"1.0": {supportedCatalogIds: [basic, office]}}}
+    S->>S: negotiate A2UI processor · resolve workspace for the conversation
+    S->>A: run (instructions = base prompt + Office guide + A2UI catalog prompt)
+    A->>O: office(["create","report.docx"]) … office(["batch", …])
+    O->>O: ArgumentGuard: verb allow-list, workspace-only files, no URLs
+    O->>X: subprocess in workspace dir (scrubbed env)
+    X-->>O: output (server paths redacted, truncated)
+    A->>O: show_document("report.docx")
+    O-->>S: ToolReturn(text for model, metadata.a2ui = surface with OfficeDocument)
+    A->>A: show_ui(payload in A2UI Express) → compile + validate (errors go back to the model)
+    S-->>U: tool_result {"text": …, "a2ui": [createSurface …]}
+    U->>R: render surfaces (basic catalog web components + OfficeDocument)
+    R->>U: preview iframe → GET …/workspace/report.docx/preview (HTML from officecli view html)
+    U->>S: {type: "a2ui_action", action: {name: "make_slides", context: {…}}}
+    S->>A: next turn: "[UI action: make_slides] …"
+```
+
+### What travels where
+
+* **Renderer capabilities** — every chat frame carries
+  `a2ui_capabilities` (`frontend/src/lib/a2ui-protocol.ts`). The backend
+  negotiates an `A2uiRequestProcessor` from them (`app/agents/a2ui.py`). No
+  capabilities (an API client, Slack) → no `show_ui` tool, no A2UI prompt.
+* **Model-facing vs. UI-facing results** — UI tools return a pydantic-ai
+  `ToolReturn`: the model sees one short sentence (`return_value`), while the
+  validated A2UI messages ride in `metadata`. `AgentSession` packs them into
+  the tool result as `{"text": …, "a2ui": [...]}`, which is both streamed and
+  persisted in `tool_calls.result`, so a reloaded conversation renders the
+  same UI with no extra table or migration.
+* **One surface per tool call** — chat mode: each `show_ui` /
+  `show_document` call creates a new surface, and the frontend gives each
+  result its own `MessageProcessor` keyed by payload content.
+* **Actions** — buttons and forms fire A2UI actions. The browser sends
+  `{type: "a2ui_action", action}`; the backend turns it into a user turn
+  (`format_ui_action`): `[UI action: <name>]`, the user message, then the
+  action context as `- key: value` lines.
+
+## The two catalogs
+
+| Catalog | Id | Where |
+|---|---|---|
+| A2UI basic v1 | `https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json` | Shipped by `a2ui-core` (Python) and `@a2ui/web_core/catalogs/basic/v1` (TS) |
+| Office v1 | `https://agent-kit.local/catalogs/office/v1/catalog.json` | Schema: `backend/app/agents/catalogs/office_v1.json`. Implementation: `frontend/src/components/a2ui/office-catalog.tsx` |
+
+The catalog id is an identifier, not a URL that has to resolve. Both sides
+must agree on it — `backend/tests/test_a2ui.py` and
+`frontend/src/lib/a2ui-protocol.test.ts` check that.
+
+**Add a component** (e.g. a `Chart` backed by your design system):
+
+1. Add it to `office_v1.json` (or a new catalog file registered in
+   `_generator()` in `app/agents/a2ui.py`) with a JSON-schema `properties`
+   block using `common_types.json#/$defs/Dynamic*` types.
+2. Implement it with `createComponentImplementation` in the frontend catalog
+   and add it to the `Catalog` constructor.
+3. If you add a new catalog, list its id in `A2UI_RENDERER_CAPABILITIES`.
+
+The agent learns the component from the catalog's `description` and
+`instructions` — the prompt snippet is generated from the schema.
+
+**Inference format** — `A2UI_INFERENCE_FORMAT=express` (default) has the model
+write the compact Express DSL (~25k characters of prompt for both catalogs);
+`json` uses raw A2UI JSON messages (~43k). Prompt caching makes either cheap
+after the first turn.
+
+## OfficeCLI integration
+
+### Tools the agent gets
+
+| Tool | What it does |
+|---|---|
+| `office(args)` | Runs one officecli command — the same tokens a human types after `officecli`. Sequential per workspace. |
+| `office_files()` | Lists the conversation's workspace. |
+| `show_document(file, title?, summary?)` | Puts a document on screen: A2UI surface with `OfficeDocument` (preview + download). Without a renderer it just reports the file. |
+| `load_capability` | Loads one of the vendored OfficeCLI skills (pitch deck, financial model, dashboard, academic paper, Word forms, docx/xlsx/pptx guides). |
+
+Tools appear only when they can work: no officecli binary → document tools
+are hidden and the prompt says so; no workspace (no conversation) → hidden.
+
+### Security model
+
+The agent is driven by model output, and model output can be steered by
+prompt injection in an uploaded document. The command runner therefore assumes
+hostile arguments:
+
+| Layer | Guard | Code |
+|---|---|---|
+| Process | `create_subprocess_exec` (no shell), cwd = workspace, timeout + kill, env reduced to `PATH/LANG/TZ/TMPDIR` (no API keys or DB credentials), private `HOME`, `OFFICECLI_SKIP_UPDATE`, `NO_AUTO_INSTALL`, `NO_AUTO_RESIDENT` | `services/office/cli.py` |
+| Verbs | Allow-list: document verbs only. `install`, `mcp`, `skills`, `plugins`, `watch`, resident `open/close/save` are refused | `services/office/guard.py` |
+| Files | Documents, `-o`, `--save`, `--input`, `--file`, merge outputs, import sources: plain names inside the workspace only | `safe_workspace_name` |
+| Property values | officecli reads `src=`, `data=`, media and 3D-model values from local paths. Values that resolve outside the workspace to something that exists are refused, also inside `batch --commands` JSON | `ArgumentGuard.check_value` |
+| Network | `http(s)://` values refused unless `OFFICE_ALLOW_REMOTE_RESOURCES=true` (officecli itself then still refuses private / loopback / metadata addresses) | same |
+| Output | Absolute server paths redacted, output truncated to `OFFICE_MAX_OUTPUT_CHARS` | `OfficeService._format` |
+| Concurrency | One command at a time per workspace (no resident mode, so each command rewrites the file) | `OfficeService._lock` |
+| Preview | `officecli view html`, cached by mtime. Served with `Content-Security-Policy: sandbox allow-scripts; connect-src 'none'; img-src data: blob: …` and framed in `<iframe sandbox="allow-scripts">` → opaque origin, no cookies, no API access | `facade.py`, `next.config.ts`, `office-catalog.tsx` |
+| Access | Workspace endpoints check that the user owns the conversation or it is shared with them; the agent writes only to conversations the user may write | `services/workspace.py` |
+
+`backend/tests/test_office_guard.py` lists the refused cases.
+
+### Workspaces
+
+`{OFFICE_WORKSPACE_DIR}/{conversation_id}/` — flat folder per conversation.
+Office attachments the user uploads are copied in (and their text is extracted
+with `officecli view text`, so the model can read them before editing).
+Rendered previews are cached in a hidden `.preview/` folder. Deleting a
+conversation does not yet delete its folder — add a cleanup job (see
+`app/commands/cleanup.py`) if you keep many conversations.
+
+## Running it
+
+```bash
+make officecli                 # pinned officecli → backend/.bin/ (sha256 verified)
+make install                   # backend deps
+make run-demo                  # key-free scripted demo of the whole flow (AI_MODEL=demo)
+cd frontend && bun install && bun dev
+```
+
+`AI_MODEL=demo` is a scripted `FunctionModel` (`app/agents/demo_model.py`) that
+builds a report, shows it, offers buttons, and builds a deck when you press
+"Make slides". It is refused when `ENVIRONMENT=production`. Use a real model
+(`anthropic/claude-opus-5-5`, `openai/gpt-5.5`, …) with its API key for actual
+work.
+
+Docker images install officecli in a separate build stage
+(`backend/Dockerfile`, build arg `OFFICECLI_VERSION`) plus ICU for .NET.
+
+## Tests
+
+| Test | Covers |
+|---|---|
+| `backend/tests/test_office_guard.py` | Allowed and refused officecli argument lists |
+| `backend/tests/test_a2ui.py` | Negotiation, Express/JSON compile, validation errors, document surfaces, action formatting, catalog id sync |
+| `backend/tests/test_office_agent.py` | Real officecli binary: scripted agent run through `AgentSession` streaming, guard refusal, A2UI results, preview CSP, upload text extraction, demo model (skipped without the binary) |
+| `frontend/src/lib/a2ui-protocol.test.ts` | Result parsing, capability parity with a real `MessageProcessor` |
+| `frontend/src/components/a2ui/a2ui-surfaces.test.tsx` | Rendering backend-shaped surfaces, OfficeDocument URLs + sandbox, action round-trip, busy state, re-render stability |
+
+## Staying current with upstream
+
+* **Template** — `.fastapi-fullstack.json` records the generator version and
+  options; `make upgrade-dry-run` / `make upgrade` use the upstream
+  three-way-merge upgrader. Expect conflicts in `agents/assistant.py`,
+  `services/agent_session.py`, `agents/prompts.py`, `message-item.tsx`,
+  `use-chat.ts`, `chat-container.tsx` — the files this kit extends.
+* **A2UI** — bump `a2ui-agent-sdk` (backend) and `@a2ui/react` /
+  `@a2ui/web_core` (frontend) together; run both test suites.
+* **OfficeCLI** — change `OFFICECLI_VERSION` in
+  `backend/scripts/install-officecli.sh` and `backend/Dockerfile`, re-copy the
+  skills (`backend/skills/README.md`), run `backend/tests/test_office_agent.py`.

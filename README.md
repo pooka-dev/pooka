@@ -1,20 +1,67 @@
-# agent_kit
+# Full-Stack Agent Kit
 
-A FastAPI project
+A full-stack AI agent template that **answers with native UI and real Office files**.
 
-> Generated with [Full-Stack AI Agent Template](https://github.com/vstorm-co/full-stack-ai-agent-template).
+It stitches together three open-source projects:
 
----
+- **[full-stack-ai-agent-template](https://github.com/vstorm-co/full-stack-ai-agent-template)** (MIT) — FastAPI + PydanticAI backend, Next.js 15 chat frontend, auth, conversations, Docker.
+- **[A2UI](https://github.com/a2ui-project/a2ui)** (Apache-2.0) — the agent composes cards, forms and buttons that render natively in the chat; button presses come back to the agent as the next turn.
+- **[OfficeCLI](https://github.com/iOfficeAI/OfficeCLI)** (Apache-2.0) — the agent creates and edits .docx / .xlsx / .pptx in a per-conversation workspace, and the chat shows a live preview with a download button.
+
+```mermaid
+flowchart LR
+    U["Chat UI<br/>Next.js + @a2ui/react"] <-- "WebSocket<br/>text · tool results · A2UI · actions" --> S["AgentSession<br/>FastAPI"]
+    S --> A["PydanticAI agent"]
+    A -- "show_ui / show_document" --> G["A2UI SDK<br/>compile + validate"]
+    A -- "office(args)" --> O["OfficeService<br/>guard → officecli"]
+    O --> W[("workspace/<br/>{conversation_id}")]
+    U -- "preview · download" --> W
+```
+
+**Architecture, security model and extension guide: [docs/integration.md](docs/integration.md).**
+
+## Try it in two minutes (no API key)
+
+```bash
+cp backend/.env.example backend/.env    # local defaults (DB password "postgres")
+make officecli                          # pinned OfficeCLI → backend/.bin/
+make install
+docker compose -f docker-compose.dev.yml up -d db && make db-upgrade
+uv run --directory backend agent_kit user create --email you@example.com --password changeme123 --superuser
+make run-demo                           # backend with the scripted demo model
+cd frontend && bun install && bun dev   # http://localhost:3000
+```
+
+Log in, send any message: the demo "model" writes `report.docx` with OfficeCLI, shows it
+with a preview, and offers **Make slides** — press it and it builds `deck.pptx`. Then set
+`AI_MODEL` (e.g. `anthropic/claude-opus-5-5`) and its API key in `backend/.env` for real work.
+With Docker (`make dev`), put `AI_MODEL=demo` in `backend/.env` instead — the image ships its own officecli.
+
+## What the agent can do
+
+| Tool | |
+|---|---|
+| `office(args)` | Any OfficeCLI document command — create, view, get/query, add/set/remove, batch, merge, dump, help — sandboxed to the conversation workspace |
+| `office_files()` | List workspace files |
+| `show_document(file)` | Preview card + download for a .docx / .xlsx / .pptx |
+| `show_ui(payload)` | Native UI from an A2UI block (validated; errors go back to the model) |
+| `load_capability` | Vendored OfficeCLI skills: pitch deck, financial model, dashboard, academic paper, Word forms, docx/xlsx/pptx guides |
+| `ask_user` | Ask clarifying questions mid-run (from the template) |
+
+Office files the user attaches are copied into the workspace so the agent can edit them.
 
 ## Stack
 
 | Component | Technology |
 |-----------|-----------|
-| **Backend** | FastAPI + Pydantic v2 |
+| **Backend** | FastAPI + Pydantic v2, PydanticAI 2.x (Anthropic · OpenAI · Google · OpenRouter) |
+| **Generative UI** | A2UI v1.0 — `a2ui-agent-sdk` / `@a2ui/react` |
+| **Documents** | OfficeCLI v1.0.163 (single binary, no Office needed) |
 | **Database** | PostgreSQL (async via asyncpg) |
 | **Auth** | JWT + refresh tokens + API keys |
-| **AI Framework** | pydantic_ai (all) |
 | **Frontend** | Next.js 15 + React 19 + Tailwind v4 |
+
+Licenses and attributions: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ---
 

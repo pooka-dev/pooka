@@ -1,4 +1,4 @@
-.PHONY: install format lint test run clean help db-init dev dev-down dev-logs dev-rebuild dev-frontend docker-clean stage stage-down prod prod-down upgrade upgrade-dry-run upgrade-new-features upgrade-finalize
+.PHONY: install format lint test run clean help officecli run-demo db-init dev dev-down dev-logs dev-rebuild dev-frontend docker-clean stage stage-down prod prod-down upgrade upgrade-dry-run upgrade-new-features upgrade-finalize
 
 # === Environments ===========================================================
 # `make dev`   — local development (docker-compose.dev.yml + bind-mounted source)
@@ -114,6 +114,16 @@ prod-logs:
 
 # Legacy alias
 quickstart: dev
+
+# === OfficeCLI (document tools) ===
+# Pinned, sha256-verified binary into backend/.bin/ (picked up automatically).
+# Docker images install their own copy (see backend/Dockerfile).
+officecli:
+	backend/scripts/install-officecli.sh
+
+# Key-free scripted walkthrough of the document + A2UI tools (dev only).
+run-demo:
+	AI_MODEL=demo uv run --directory backend agent_kit server run --reload
 
 # === Setup ===
 install:
@@ -308,6 +318,10 @@ help:
 	@echo ""
 	@echo "agent_kit - Available Commands"
 	@echo "======================================"
+	@echo ""
+	@echo "📄 Documents + generative UI:"
+	@echo "  make officecli     Install the pinned OfficeCLI binary into backend/.bin/"
+	@echo "  make run-demo      Run the backend with the key-free scripted demo model"
 	@echo ""
 	@echo "🚀 Bootstrap (first-time setup):"
 	@echo "  make bootstrap      'make dev' + 'make seed' — full setup from a fresh clone"
