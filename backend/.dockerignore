@@ -30,6 +30,8 @@ htmlcov/
 docs/_build/
 *.md
 !README.md
+# Agent skills are Markdown and must ship with the image.
+!skills/**/*.md
 
 # Build artifacts
 dist/
@@ -55,3 +57,7 @@ docker-compose*.yml
 .DS_Store
 Thumbs.db
 *.log
+
+# Local OfficeCLI build (the image downloads its own Linux binary) and media
+.bin/
+media/

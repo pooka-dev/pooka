@@ -1,0 +1,225 @@
+"""OfficeService — the one entry point the rest of the app uses for documents."""
+
+import asyncio
+import logging
+import tempfile
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+from app.core.config import settings
+from app.services.office.cli import OfficeCli, OfficeResult, resolve_binary
+from app.services.office.errors import OfficeArgumentError, OfficeUnavailableError
+from app.services.office.guard import ArgumentGuard, safe_workspace_name
+from app.services.office.workspace import WorkspaceFile, WorkspaceManager
+
+logger = logging.getLogger(__name__)
+
+# Applied to every rendered preview. The preview HTML is OfficeCLI's own
+# renderer output, but the document it renders may come from an untrusted
+# upload, so it runs in an opaque-origin sandbox that cannot reach the app or
+# make network requests beyond the renderer's KaTeX/font CDNs.
+PREVIEW_CSP = "; ".join(
+    [
+        "sandbox allow-scripts",
+        "default-src 'none'",
+        "script-src 'unsafe-inline' https://d.officecli.ai https://cdn.jsdelivr.net",
+        "style-src 'unsafe-inline' https://d.officecli.ai https://fonts.googleapis.com https://cdn.jsdelivr.net",
+        "font-src data: https://d.officecli.ai https://fonts.gstatic.com https://cdn.jsdelivr.net",
+        "img-src data: blob:",
+        "media-src data: blob:",
+        "connect-src 'none'",
+        "form-action 'none'",
+        "base-uri 'none'",
+        "frame-ancestors 'self'",
+    ]
+)
+
+_TEXT_EXTRACT_MAX_CHARS = 60_000
+
+
+@dataclass
+class OfficeRun:
+    """A command's outcome, formatted for the model."""
+
+    ok: bool
+    output: str
+    result: OfficeResult
+
+
+class OfficeService:
+    """Run officecli inside conversation workspaces."""
+
+    def __init__(
+        self,
+        *,
+        binary: str | None,
+        workspace_root: Path,
+        timeout: float,
+        max_output_chars: int,
+        allow_remote: bool,
+        max_file_bytes: int,
+    ) -> None:
+        self.binary = binary
+        self.workspaces = WorkspaceManager(workspace_root)
+        self.max_output_chars = max_output_chars
+        self.allow_remote = allow_remote
+        self.max_file_bytes = max_file_bytes
+        self._cli = (
+            OfficeCli(binary, timeout=timeout, home=workspace_root / ".officecli-home")
+            if binary
+            else None
+        )
+        # Commands on one workspace run one at a time: without resident mode
+        # every command rewrites the file, so overlapping writes would race.
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    # ---------------------------------------------------------------- status
+
+    @property
+    def available(self) -> bool:
+        return self._cli is not None
+
+    def _require_cli(self) -> OfficeCli:
+        if self._cli is None:
+            raise OfficeUnavailableError(
+                message="officecli is not installed on this server. Run `make officecli` "
+                "(or set OFFICECLI_BIN) and restart the backend."
+            )
+        return self._cli
+
+    def _lock(self, workspace: Path) -> asyncio.Lock:
+        key = str(workspace)
+        lock = self._locks.get(key)
+        if lock is None:
+            lock = self._locks[key] = asyncio.Lock()
+        return lock
+
+    # ------------------------------------------------------------- workspace
+
+    def workspace_for(self, conversation_id: object) -> Path:
+        return self.workspaces.path_for(conversation_id)
+
+    def existing_workspace(self, conversation_id: object) -> Path:
+        return self.workspaces.path_for(conversation_id, create=False)
+
+    def list_files(self, workspace: Path) -> list[WorkspaceFile]:
+        return self.workspaces.list_files(workspace)
+
+    def resolve_file(self, workspace: Path, name: str) -> Path:
+        return self.workspaces.resolve_file(workspace, name)
+
+    def import_file(self, workspace: Path, filename: str, data: bytes) -> str:
+        return self.workspaces.add_file(workspace, filename, data)
+
+    # -------------------------------------------------------------- commands
+
+    def _redact(self, text: str, workspace: Path) -> str:
+        """Hide server paths: the model only ever sees workspace-relative names."""
+        for root in {str(workspace.resolve()), str(workspace.absolute()), str(workspace)}:
+            text = text.replace(root + "/", "").replace(root, ".")
+        return text
+
+    def _format(self, result: OfficeResult, workspace: Path) -> str:
+        if result.timed_out:
+            return f"officecli timed out after {self._require_cli().timeout:.0f}s. Split the work into smaller steps."
+        parts = [result.stdout.strip()]
+        if result.stderr.strip():
+            parts.append(f"[stderr]\n{result.stderr.strip()}")
+        text = self._redact("\n".join(p for p in parts if p), workspace) or "(no output)"
+        if not result.ok:
+            text = f"[exit code {result.exit_code}]\n{text}"
+        if len(text) > self.max_output_chars:
+            omitted = len(text) - self.max_output_chars
+            text = (
+                text[: self.max_output_chars]
+                + f"\n… [{omitted} more characters truncated — narrow the query, e.g. --max-lines, "
+                "--start/--end, a path, or --range]"
+            )
+        return text
+
+    async def run(self, workspace: Path, args: list[str]) -> OfficeRun:
+        """Validate and run one officecli command inside ``workspace``."""
+        cli = self._require_cli()
+        args = ArgumentGuard(workspace, allow_remote=self.allow_remote).check(list(args))
+        workspace.mkdir(parents=True, exist_ok=True)
+        async with self._lock(workspace):
+            result = await cli.run(args, cwd=workspace)
+        logger.info("officecli %s → exit %s", args[0], result.exit_code)
+        return OfficeRun(ok=result.ok, output=self._format(result, workspace), result=result)
+
+    # --------------------------------------------------------------- preview
+
+    async def render_preview(self, workspace: Path, name: str) -> str:
+        """Render a document to standalone HTML (cached until the file changes)."""
+        cli = self._require_cli()
+        path = self.resolve_file(workspace, name)
+        safe_workspace_name(name, extensions={".docx", ".xlsx", ".pptx"})
+        if path.stat().st_size > self.max_file_bytes:
+            raise OfficeArgumentError(message="Document is too large to preview.")
+        async with self._lock(workspace):
+            cache = self.workspaces.preview_cache_path(workspace, name)
+            if not cache.exists():
+                out = cache.relative_to(workspace)
+                result = await cli.run(["view", name, "html", "-o", str(out)], cwd=workspace)
+                if not result.ok or not cache.exists():
+                    raise OfficeUnavailableError(
+                        message="Could not render a preview of this document.",
+                        details={
+                            "output": self._redact(result.stderr or result.stdout, workspace)[:500]
+                        },
+                    )
+                self.workspaces.drop_stale_previews(workspace, name, keep=cache)
+            html = cache.read_text(encoding="utf-8", errors="replace")
+        return inject_csp(html)
+
+    # ---------------------------------------------------------- text extract
+
+    async def extract_text(self, data: bytes, filename: str) -> str | None:
+        """Plain-text view of an Office file (used to give uploads to the model)."""
+        if self._cli is None:
+            return None
+        suffix = Path(filename).suffix.lower()
+        if suffix not in {".docx", ".xlsx", ".pptx"}:
+            return None
+        with tempfile.TemporaryDirectory(prefix="officecli-extract-") as tmp:
+            target = Path(tmp) / f"upload{suffix}"
+            target.write_bytes(data)
+            result = await self._cli.run(
+                ["view", target.name, "text", "--max-lines", "2000"], cwd=Path(tmp)
+            )
+        if not result.ok:
+            return None
+        text = result.stdout.strip()
+        return text[:_TEXT_EXTRACT_MAX_CHARS] if text else None
+
+
+def inject_csp(html: str) -> str:
+    """Add the preview CSP as a <meta> tag too (defence in depth for srcdoc use)."""
+    meta_csp = PREVIEW_CSP.replace("sandbox allow-scripts; ", "").replace(
+        "; frame-ancestors 'self'", ""
+    )
+    meta = f'<meta http-equiv="Content-Security-Policy" content="{meta_csp}">'
+    lower = html[:2000].lower()
+    idx = lower.find("<head>")
+    if idx != -1:
+        return html[: idx + 6] + meta + html[idx + 6 :]
+    return meta + html
+
+
+@lru_cache
+def get_office_service() -> OfficeService:
+    binary = resolve_binary(settings.OFFICECLI_BIN)
+    if binary is None:
+        logger.warning(
+            "officecli not found (OFFICECLI_BIN=%s). Document tools are disabled — run `make officecli`.",
+            settings.OFFICECLI_BIN,
+        )
+    return OfficeService(
+        binary=binary,
+        workspace_root=settings.OFFICE_WORKSPACE_DIR,
+        timeout=settings.OFFICECLI_TIMEOUT_SECONDS,
+        max_output_chars=settings.OFFICE_MAX_OUTPUT_CHARS,
+        allow_remote=settings.OFFICE_ALLOW_REMOTE_RESOURCES,
+        max_file_bytes=settings.OFFICE_MAX_FILE_MB * 1024 * 1024,
+    )

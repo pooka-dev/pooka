@@ -25,6 +25,16 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev
 
 
+# OfficeCLI stage — pinned, checksum-verified Linux binary (Apache-2.0,
+# https://github.com/iOfficeAI/OfficeCLI). Override with --build-arg.
+FROM python:3.12-slim AS officecli
+ARG OFFICECLI_VERSION=v1.0.163
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/install-officecli.sh /tmp/install-officecli.sh
+RUN OFFICECLI_VERSION=$OFFICECLI_VERSION sh /tmp/install-officecli.sh /opt/officecli
+
+
 # Runtime stage
 FROM python:3.12-slim
 
@@ -36,12 +46,22 @@ WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app /app
 
+# OfficeCLI is a self-contained .NET binary; it needs ICU for globalization.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        $(apt-cache search --names-only '^libicu[0-9]+$' | cut -d' ' -f1 | head -n1) \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=officecli /opt/officecli/officecli /usr/local/bin/officecli
+ENV OFFICECLI_BIN=/usr/local/bin/officecli \
+    OFFICECLI_SKIP_UPDATE=1 \
+    OFFICECLI_NO_AUTO_INSTALL=1
+
 # Add venv to path
 ENV PATH="/app/.venv/bin:$PATH"
 
 # Create non-root user and writable directories
 RUN adduser --disabled-password --gecos "" appuser && \
-    mkdir -p /app/media /app/data /app/chroma_data /app/models_cache && \
+    mkdir -p /app/media/workspaces /app/data /app/chroma_data /app/models_cache && \
     chown -R appuser:appuser /app
 USER appuser
 

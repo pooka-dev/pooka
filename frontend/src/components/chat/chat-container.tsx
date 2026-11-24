@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef, useCallback, useMemo } from "react";
 import { useTranslations } from "next-intl";
 import { useChat } from "@/hooks";
 import { ChatControls } from "./chat-controls";
@@ -9,6 +9,7 @@ import { ChatInput } from "./chat-input";
 import { FilePreviewPanel } from "./file-preview-panel";
 import { SourcesPanel } from "./sources-panel";
 import { MessageList } from "./message-list";
+import { A2uiHostProvider } from "@/components/a2ui";
 import { PendingMessages } from "./pending-messages";
 import { ToolApprovalDialog } from "./tool-approval-dialog";
 import { QuestionPrompt } from "@/components/ui";
@@ -39,6 +40,7 @@ export function ChatContainer() {
     isConnected,
     isProcessing,
     sendMessage,
+    sendUiAction,
     stopGeneration,
     clearMessages,
     queuedMessages,
@@ -102,10 +104,7 @@ export function ChatContainer() {
           args: tc.args,
           result: tc.result,
           status: (tc.status === "failed" ? "error" : tc.status) as
-            | "pending"
-            | "running"
-            | "completed"
-            | "error",
+            "pending" | "running" | "completed" | "error",
         }));
         // Reconstruct an ordered timeline for assistant turns via the shared builder
         // (same one the demo replay uses), so thinking + reconstructed research +
@@ -137,8 +136,7 @@ export function ChatContainer() {
     const container = scrollContainerRef.current;
     if (!container) return;
     const handleScroll = () => {
-      const distFromBottom =
-        container.scrollHeight - container.scrollTop - container.clientHeight;
+      const distFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
       userScrolledUpRef.current = distFromBottom > SCROLL_NEAR_BOTTOM_THRESHOLD_PX;
     };
     container.addEventListener("scroll", handleScroll, { passive: true });
@@ -185,31 +183,42 @@ export function ChatContainer() {
     },
   };
 
+  const a2uiHost = useMemo(
+    () => ({
+      conversationId: currentConversationId,
+      onAction: sendUiAction,
+      busy: isProcessing || !isConnected,
+    }),
+    [currentConversationId, sendUiAction, isProcessing, isConnected],
+  );
+
   return (
-    <ChatUI
-      messages={messages}
-      isConnected={isConnected}
-      isProcessing={isProcessing}
-      isLoadingConversation={
-        currentConversationId !== null && isConversationLoading && messages.length === 0
-      }
-      sendMessage={sendMessage}
-      onModelChange={setModel}
-      onTemperatureChange={setTemperature}
-      onThinkingEffortChange={setThinkingEffort}
-      onRegenerate={handleRegenerate}
-      slashContext={slashContext}
-      slashCommands={slashCommands}
-      queuedMessages={queuedMessages}
-      onCancelQueued={cancelQueued}
-      messagesEndRef={messagesEndRef}
-      scrollContainerRef={scrollContainerRef}
-      pendingApproval={pendingApproval}
-      onResumeDecisions={sendResumeDecisions}
-      pendingQuestions={pendingQuestions}
-      onAnswerQuestions={sendAskUserResponses}
-      onStop={stopGeneration}
-    />
+    <A2uiHostProvider value={a2uiHost}>
+      <ChatUI
+        messages={messages}
+        isConnected={isConnected}
+        isProcessing={isProcessing}
+        isLoadingConversation={
+          currentConversationId !== null && isConversationLoading && messages.length === 0
+        }
+        sendMessage={sendMessage}
+        onModelChange={setModel}
+        onTemperatureChange={setTemperature}
+        onThinkingEffortChange={setThinkingEffort}
+        onRegenerate={handleRegenerate}
+        slashContext={slashContext}
+        slashCommands={slashCommands}
+        queuedMessages={queuedMessages}
+        onCancelQueued={cancelQueued}
+        messagesEndRef={messagesEndRef}
+        scrollContainerRef={scrollContainerRef}
+        pendingApproval={pendingApproval}
+        onResumeDecisions={sendResumeDecisions}
+        pendingQuestions={pendingQuestions}
+        onAnswerQuestions={sendAskUserResponses}
+        onStop={stopGeneration}
+      />
+    </A2uiHostProvider>
   );
 }
 

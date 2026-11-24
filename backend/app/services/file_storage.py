@@ -31,6 +31,8 @@ ALLOWED_MIME_TYPES = {
     "application/json",
     "application/pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     "application/x-yaml",
 }
 
@@ -48,6 +50,10 @@ def classify_file(mime_type: str, filename: str) -> str:
     ext = filename.lower().rsplit(".", 1)[-1] if "." in filename else ""
     if ext == "docx" or "wordprocessingml" in mime_type:
         return "docx"
+    if ext == "xlsx" or "spreadsheetml" in mime_type:
+        return "xlsx"
+    if ext == "pptx" or "presentationml" in mime_type:
+        return "pptx"
     return "text"
 
 

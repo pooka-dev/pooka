@@ -121,11 +121,15 @@ class Settings(BaseSettings):
     # provider name (`openai/gpt-5.5`, `anthropic/claude-opus-4-7`,
     # `google/gemini-2.5-flash`, `openrouter/anthropic/claude-opus-4-7`)
     # so the dispatcher in agents/assistant.py routes to the right backend.
-    AI_MODEL: str = "openai/gpt-5.5"
+    AI_MODEL: str = "anthropic/claude-opus-5-5"
     AI_TEMPERATURE: float = 0.7
     AI_THINKING_ENABLED: bool = False
     AI_THINKING_EFFORT: str = "medium"  # "low", "medium", "high"
     AI_AVAILABLE_MODELS: list[str] = [
+        "anthropic/claude-opus-5-5",
+        "anthropic/claude-fable-5-2",
+        "anthropic/claude-sonnet-5-5",
+        "anthropic/claude-haiku-5-5",
         "openai/gpt-5.5",
         "openai/gpt-5.5-pro",
         "openai/gpt-5.4",
@@ -142,6 +146,27 @@ class Settings(BaseSettings):
     ]
     AI_FRAMEWORK: str = "pydantic_ai"
     LLM_PROVIDER: str = "all"
+
+    # === OfficeCLI (document tools) ===
+    # Binary name or path. `make officecli` installs a pinned, checksum-verified
+    # build into backend/.bin/, which is picked up automatically when this is
+    # left at the default and `officecli` is not on PATH.
+    OFFICECLI_BIN: str = "officecli"
+    OFFICECLI_TIMEOUT_SECONDS: float = 120.0
+    # Per-conversation document workspaces live under this directory:
+    # {OFFICE_WORKSPACE_DIR}/{conversation_id}/
+    OFFICE_WORKSPACE_DIR: Path = Path("./media/workspaces")
+    OFFICE_MAX_FILE_MB: int = 50
+    # Max characters of command output returned to the model per tool call.
+    OFFICE_MAX_OUTPUT_CHARS: int = 20_000
+    # Let documents pull images/models from http(s) URLs. Off by default: the
+    # server would fetch any URL the model writes into a property (SSRF).
+    OFFICE_ALLOW_REMOTE_RESOURCES: bool = False
+
+    # === A2UI (agent-generated UI) ===
+    A2UI_ENABLED: bool = True
+    # "express" (compact DSL, fewer tokens) or "json" (A2UI JSON messages).
+    A2UI_INFERENCE_FORMAT: Literal["express", "json"] = "express"
 
     CORS_ORIGINS: list[str] = [
         "http://localhost:3000",

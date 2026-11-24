@@ -4,7 +4,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from pydantic_ai import Agent, RunContext
+from a2ui.core import A2uiError
+from a2ui.processor import A2uiRequestProcessor
+from pydantic_ai import Agent, RunContext, ToolReturn
 from pydantic_ai.capabilities import (
     ReinjectSystemPrompt,
     Thinking,
@@ -26,12 +28,22 @@ from pydantic_ai.providers.google import GoogleProvider
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.providers.openrouter import OpenRouterProvider
 from pydantic_ai.settings import ModelSettings
+from pydantic_ai.tools import ToolDefinition
 from pydantic_ai_skills import SkillsCapability
 
+from app.agents.a2ui import compile_ui, document_surface
 from app.agents.prompts import DEFAULT_SYSTEM_PROMPT
+from app.agents.prompts_office import (
+    A2UI_GUIDANCE,
+    OFFICE_GUIDANCE,
+    OFFICE_REMOTE_DISABLED,
+    OFFICE_UNAVAILABLE,
+)
 from app.agents.tools.ask_user_tool import MAX_QUESTIONS, QuestionItem, format_answers
+from app.agents.tools.office import check_document, list_workspace, run_office_command
 from app.agents.utils import get_current_datetime
 from app.core.config import settings
+from app.services.office import get_office_service
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +96,23 @@ class Deps:
     user_name: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
     ask_user: AskUserCallback | None = None
+    # Conversation document workspace (OfficeCLI tools); None outside a conversation.
+    workspace: Path | None = None
+    # A2UI processor negotiated from the client's renderer capabilities; None
+    # when the client renders no A2UI (the `show_ui` tool is then hidden).
+    a2ui: A2uiRequestProcessor | None = None
+
+
+async def _needs_workspace(
+    ctx: RunContext[Deps], tool_def: ToolDefinition
+) -> ToolDefinition | None:
+    """Offer document tools only when officecli is installed and a workspace exists."""
+    return tool_def if ctx.deps.workspace is not None and get_office_service().available else None
+
+
+async def _needs_a2ui(ctx: RunContext[Deps], tool_def: ToolDefinition) -> ToolDefinition | None:
+    """Offer `show_ui` only to clients that render A2UI."""
+    return tool_def if ctx.deps.a2ui is not None else None
 
 
 class AssistantAgent:
@@ -139,7 +168,24 @@ class AssistantAgent:
             capabilities=capabilities,
         )
 
+        @agent.instructions
+        def capability_instructions(ctx: RunContext[Deps]) -> str:
+            """Per-request guidance for the document and UI tools this turn can use."""
+            sections: list[str] = []
+            if ctx.deps.workspace is not None:
+                if get_office_service().available:
+                    sections.append(OFFICE_GUIDANCE)
+                    if not settings.OFFICE_ALLOW_REMOTE_RESOURCES:
+                        sections.append(OFFICE_REMOTE_DISABLED)
+                else:
+                    sections.append(OFFICE_UNAVAILABLE)
+            if ctx.deps.a2ui is not None:
+                sections.append(A2UI_GUIDANCE)
+                sections.append(ctx.deps.a2ui.prompt_snippet)
+            return "\n\n".join(sections)
+
         self._register_tools(agent)
+        self._register_document_tools(agent)
 
         return agent
 
@@ -181,6 +227,82 @@ class AssistantAgent:
             payload = [q.model_dump() for q in questions[:MAX_QUESTIONS]]
             answers = await ctx.deps.ask_user(payload)
             return format_answers(payload, answers)
+
+    def _register_document_tools(self, agent: Agent[Deps, str]) -> None:
+        """OfficeCLI document tools + A2UI `show_ui`."""
+
+        @agent.tool(prepare=_needs_workspace, sequential=True)
+        async def office(ctx: RunContext[Deps], args: list[str]) -> str:
+            """Run one OfficeCLI command in this conversation's document workspace.
+
+            Pass the arguments you would type after `officecli`, one list item per
+            argument, e.g. ["add", "report.docx", "/body", "--type", "paragraph",
+            "--prop", "text=Hello"]. Supports create, view, get, query, set, add,
+            remove, move, swap, batch, dump, import, merge, validate, raw, raw-set,
+            add-part and help. Use ["help", "<docx|xlsx|pptx>", "<element>"] to look
+            up properties before guessing.
+
+            Args:
+                args: The command and its arguments, without the `officecli` prefix.
+
+            Returns:
+                The command output (JSON when you pass --json), or why it was refused.
+            """
+            assert ctx.deps.workspace is not None
+            return await run_office_command(get_office_service(), ctx.deps.workspace, args)
+
+        @agent.tool(prepare=_needs_workspace)
+        async def office_files(ctx: RunContext[Deps]) -> str:
+            """List the files in this conversation's document workspace (newest first)."""
+            assert ctx.deps.workspace is not None
+            return list_workspace(get_office_service(), ctx.deps.workspace)
+
+        @agent.tool(prepare=_needs_workspace)
+        async def show_document(
+            ctx: RunContext[Deps], file: str, title: str | None = None, summary: str | None = None
+        ) -> ToolReturn | str:
+            """Show a finished workspace document to the user: live preview + download button.
+
+            Call this once a .docx/.xlsx/.pptx is ready (and again after later revisions).
+
+            Args:
+                file: Workspace file name, e.g. report.docx.
+                title: Optional heading for the preview card.
+                summary: Optional one or two sentences shown above the preview.
+            """
+            assert ctx.deps.workspace is not None
+            error = check_document(get_office_service(), ctx.deps.workspace, file)
+            if error:
+                return error
+            messages = document_surface(file, title=title, summary=summary)
+            if ctx.deps.a2ui is None:
+                return f"{file} is ready in the workspace; the user can download it from the files panel."
+            return ToolReturn(
+                return_value=f"{file} is now shown to the user with a preview and a download button.",
+                metadata={"a2ui": messages},
+            )
+
+        @agent.tool(prepare=_needs_a2ui)
+        async def show_ui(ctx: RunContext[Deps], payload: str) -> ToolReturn | str:
+            """Render native UI for the user from one A2UI block (see "Showing UI").
+
+            Args:
+                payload: One UI block in the notation from the instructions, with or
+                    without its sentinel tags. It must create a new surface.
+
+            Returns:
+                A confirmation, or the validator's error to fix before calling again.
+            """
+            assert ctx.deps.a2ui is not None
+            try:
+                messages = compile_ui(ctx.deps.a2ui, payload)
+            except A2uiError as e:
+                return f"UI not shown — the block is invalid: {e}\nFix it and call show_ui again."
+            surfaces = [m["createSurface"]["surfaceId"] for m in messages if "createSurface" in m]
+            return ToolReturn(
+                return_value=f"Shown to the user: surface {', '.join(surfaces)}.",
+                metadata={"a2ui": messages},
+            )
 
     @staticmethod
     def _build_model_history(

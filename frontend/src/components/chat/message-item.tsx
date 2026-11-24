@@ -3,6 +3,8 @@
 import { cn } from "@/lib/utils";
 import type { ChatMessage, ChatMessageFile } from "@/types";
 import { ToolCallCard } from "./tool-call-card";
+import { A2uiSurfaces } from "@/components/a2ui";
+import { parseA2uiToolResult } from "@/lib/a2ui-protocol";
 import { MarkdownContent } from "./markdown-content";
 import { CopyButton } from "./copy-button";
 import { RatingButtons } from "./rating-buttons";
@@ -15,7 +17,15 @@ import { getFileUrl } from "@/lib/file-api";
 import { extractSources } from "@/lib/chat-sources";
 import type { SourceItem } from "@/lib/chat-sources";
 
-function ThinkingBlock({ text, open, isStreaming }: { text: string; open: boolean; isStreaming: boolean }) {
+function ThinkingBlock({
+  text,
+  open,
+  isStreaming,
+}: {
+  text: string;
+  open: boolean;
+  isStreaming: boolean;
+}) {
   return (
     <details
       className="border-foreground/10 bg-muted/40 group rounded-2xl rounded-tl-sm border px-3 py-2 sm:px-4"
@@ -50,9 +60,7 @@ function TextBubble({
     <div
       className={cn(
         "relative rounded-2xl px-3 py-2 sm:px-4 sm:py-2.5",
-        isUser
-          ? "bg-foreground text-background rounded-tr-sm"
-          : "bg-muted rounded-tl-sm",
+        isUser ? "bg-foreground text-background rounded-tr-sm" : "bg-muted rounded-tl-sm",
       )}
     >
       {isUser ? (
@@ -69,13 +77,7 @@ function TextBubble({
   );
 }
 
-function SourcesButton({
-  sources,
-  onClick,
-}: {
-  sources: SourceItem[];
-  onClick: () => void;
-}) {
+function SourcesButton({ sources, onClick }: { sources: SourceItem[]; onClick: () => void }) {
   const ragCount = sources.filter((s) => s.type === "rag").length;
   const webCount = sources.filter((s) => s.type === "web").length;
 
@@ -120,9 +122,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
 
   const sources = !isUser ? extractSources(message) : [];
   const hasSources = sources.length > 0 && !message.isStreaming;
-  const onCiteClick = hasSources
-    ? (index: number) => openSources(sources, index)
-    : undefined;
+  const onCiteClick = hasSources ? (index: number) => openSources(sources, index) : undefined;
 
   return (
     <div
@@ -131,9 +131,11 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
         isGrouped ? "py-2 sm:py-3" : "py-3 sm:py-4",
         isUser && "flex-row-reverse",
       )}
-    >      {isGrouped && !isUser && (
+    >
+      {" "}
+      {isGrouped && !isUser && (
         <div
-          className="absolute left-[15px] w-0.5 bg-border sm:left-[17px]"
+          className="bg-border absolute left-[15px] w-0.5 sm:left-[17px]"
           style={
             groupPosition === "first"
               ? { top: "24px", bottom: "0" }
@@ -143,7 +145,6 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
           }
         />
       )}
-
       <div
         className={cn(
           "z-10 flex h-8 w-8 flex-shrink-0 items-center justify-center overflow-hidden rounded-full sm:h-9 sm:w-9",
@@ -166,7 +167,6 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
           <Bot className="h-4 w-4 sm:h-5 sm:w-5" />
         )}
       </div>
-
       <div
         className={cn(
           "max-w-[88%] flex-1 space-y-2 overflow-hidden sm:max-w-[85%]",
@@ -259,6 +259,19 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                     );
                   }
                   if (part.type === "tool" && part.toolCall) {
+                    // Tools that answer with A2UI (show_ui, show_document) render as
+                    // native UI instead of a collapsed tool card.
+                    const ui =
+                      part.toolCall.status === "completed"
+                        ? parseA2uiToolResult(part.toolCall.result)
+                        : null;
+                    if (ui) {
+                      return (
+                        <div key={part.id} className="w-full">
+                          <A2uiSurfaces messages={ui.messages} />
+                        </div>
+                      );
+                    }
                     return (
                       <div key={part.id} className="w-full">
                         <ToolCallCard toolCall={part.toolCall} />
@@ -298,10 +311,17 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                   )}
                   {message.toolCalls && message.toolCalls.length > 0 && (
                     <div className="w-full space-y-2">
-                      {message.toolCalls
-                        .map((toolCall) => (
+                      {message.toolCalls.map((toolCall) => {
+                        const ui =
+                          toolCall.status === "completed"
+                            ? parseA2uiToolResult(toolCall.result)
+                            : null;
+                        return ui ? (
+                          <A2uiSurfaces key={toolCall.id} messages={ui.messages} />
+                        ) : (
                           <ToolCallCard key={toolCall.id} toolCall={toolCall} />
-                        ))}
+                        );
+                      })}
                     </div>
                   )}
                 </>

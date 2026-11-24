@@ -108,3 +108,8 @@ Thumbs.db
 .fastapi-fullstack.json.candidate
 
 # Project specific
+# OfficeCLI binary installed by `make officecli`
+backend/.bin/
+# Uploaded files and agent document workspaces
+media/
+backend/media/

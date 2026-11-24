@@ -66,6 +66,24 @@ const nextConfig: NextConfig = {
       // Relax framing for the file endpoint so the chat preview panel can
       // embed PDFs/HTML in an iframe from the same origin. Listed AFTER the
       // catch-all so its values win for matching headers.
+      // Document previews (OfficeDocument A2UI component) are framed by the
+      // app; the route itself sets the sandboxing CSP from the backend.
+      {
+        source: "/api/conversations/:id/workspace/:name/preview",
+        headers: [
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          {
+            key: "Content-Security-Policy",
+            value:
+              "sandbox allow-scripts; default-src 'none'; " +
+              "script-src 'unsafe-inline' https://d.officecli.ai https://cdn.jsdelivr.net; " +
+              "style-src 'unsafe-inline' https://d.officecli.ai https://fonts.googleapis.com https://cdn.jsdelivr.net; " +
+              "font-src data: https://d.officecli.ai https://fonts.gstatic.com https://cdn.jsdelivr.net; " +
+              "img-src data: blob:; media-src data: blob:; connect-src 'none'; form-action 'none'; " +
+              "base-uri 'none'; frame-ancestors 'self'",
+          },
+        ],
+      },
       {
         source: "/api/files/:path*",
         headers: [

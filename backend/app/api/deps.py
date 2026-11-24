@@ -67,6 +67,15 @@ def get_file_upload_service(db: DBSession) -> FileUploadService:
 
 
 FileUploadSvc = Annotated[FileUploadService, Depends(get_file_upload_service)]
+from app.services.workspace import WorkspaceService
+
+
+def get_workspace_service(db: DBSession) -> WorkspaceService:
+    """Create WorkspaceService instance with database session."""
+    return WorkspaceService(db)
+
+
+WorkspaceSvc = Annotated[WorkspaceService, Depends(get_workspace_service)]
 from app.core.exceptions import AuthenticationError, AuthorizationError, NotFoundError
 from app.core.security import verify_token
 from app.db.models.user import User, UserRole

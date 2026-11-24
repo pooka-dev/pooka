@@ -60,8 +60,15 @@ class FileUploadService:
             return self._parse_text_content(data, mime_type)
         elif file_type == "pdf":
             return self._parse_pdf_content(data)
-        elif file_type == "docx":
-            return self._parse_docx_content(data)
+        elif file_type in {"docx", "xlsx", "pptx"}:
+            # OfficeCLI's text view covers all three formats; fall back to
+            # python-docx (if installed) for .docx when officecli is missing.
+            from app.services.office import get_office_service
+
+            text = await get_office_service().extract_text(data, f"upload.{file_type}")
+            if text is None and file_type == "docx":
+                text = self._parse_docx_content(data)
+            return text
         return None
 
     @staticmethod

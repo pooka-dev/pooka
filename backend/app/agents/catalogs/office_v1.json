@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-kit.local/catalogs/office/v1/catalog.json",
+  "catalogId": "https://agent-kit.local/catalogs/office/v1/catalog.json",
+  "protocolVersion": "1.0",
+  "title": "Agent Kit Office Catalog",
+  "description": "Components that show Office documents (.docx, .xlsx, .pptx) from the conversation workspace. The frontend implements them in frontend/src/components/a2ui/office-catalog.tsx; keep both in sync.",
+  "instructions": "Use OfficeDocument to put a workspace document on screen: a live preview plus open and download buttons. Set `file` to the workspace file name exactly as the office tools report it (e.g. report.docx). Combine it with basic components, e.g. a Column holding a short Text summary, the OfficeDocument and Buttons for follow-up actions.",
+  "components": {
+    "OfficeDocument": {
+      "type": "object",
+      "description": "Preview card for an Office document in the conversation workspace, with a download button.",
+      "properties": {
+        "component": {"const": "OfficeDocument"},
+        "file": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Workspace file name, e.g. report.docx."
+        },
+        "title": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Optional heading shown above the preview. Defaults to the file name."
+        },
+        "showPreview": {
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "description": "Show the rendered preview. Defaults to true; false shows a compact file row."
+        }
+      },
+      "required": ["component", "file"]
+    }
+  },
+  "$defs": {
+    "anyComponent": {
+      "oneOf": [{"$ref": "#/components/OfficeDocument"}],
+      "discriminator": {"propertyName": "component"}
+    },
+    "anyFunction": {"not": {}}
+  }
+}

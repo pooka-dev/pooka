@@ -11,7 +11,7 @@ export interface ChatMessageFile {
   id: string;
   filename: string;
   mime_type: string;
-  /** "image" | "pdf" | "docx" | "text" — derived from MIME on upload. */
+  /** "image" | "pdf" | "docx" | "xlsx" | "pptx" | "text" — derived from MIME on upload. */
   file_type: string;
 }
 

@@ -38,6 +38,7 @@ dependencies = [
     "tabulate>=0.9.0",
     "tqdm>=4.66.0",
     "pydantic-ai-skills>=2.0.0",
+    "a2ui-agent-sdk>=0.12.1,<0.13",
 ]
 
 # PEP 735 dependency group — installed by `uv sync` / `uv sync --dev` and

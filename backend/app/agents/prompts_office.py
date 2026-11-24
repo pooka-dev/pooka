@@ -1,0 +1,55 @@
+"""Prompt sections for the OfficeCLI document tools and A2UI generative UI.
+
+Kept apart from ``prompts.py`` because both depend on what this request can
+actually do (is officecli installed? does the client render A2UI?) and are
+injected per request through ``@agent.instructions``.
+"""
+
+OFFICE_GUIDANCE = """# Office documents
+You can create, read and edit Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) files.
+Each conversation has its own workspace folder; files the user attaches are copied
+into it. Use `office_files` to see what is there.
+
+`office` runs one OfficeCLI command. Pass the arguments you would type after
+`officecli`, as a list of strings:
+- ["create", "report.docx"]
+- ["add", "report.docx", "/body", "--type", "paragraph", "--prop", "text=Summary", "--prop", "style=Heading1"]
+- ["batch", "deck.pptx", "--commands", "[{\\"command\\":\\"add\\",\\"parent\\":\\"/\\",\\"type\\":\\"slide\\",\\"props\\":{\\"title\\":\\"Q4\\"}}]"]
+- ["view", "report.docx", "outline"]  (modes: text, annotated, outline, stats, issues)
+- ["get", "budget.xlsx", "/Sheet1/A1:C5", "--json"]
+- ["help", "pptx", "shape"]  — the property reference. Check it instead of guessing names or value formats.
+
+How to work:
+- Plan the document, then build it in a few `batch` calls rather than dozens of single edits.
+  A batch is atomic: if one item fails nothing is applied, and the error says which item and why.
+- Check your work with `view <file> issues` and `view <file> outline` before you hand it over.
+- When it is ready, call `show_document` so the user gets a live preview and a download button.
+  Do not paste the document's contents into your reply; summarise what you made.
+- File names are plain names inside the workspace (no folders). Commands do not run in a shell:
+  no pipes, redirects or `officecli` prefix. `open`/`close`/`save`, `watch`, `install` and
+  `view ... screenshot` are not available here.
+- The officecli skills (load them with `load_capability`) hold detailed recipes for decks, reports,
+  spreadsheets, dashboards and financial models. They are written as shell commands:
+  `officecli add deck.pptx / --type slide` means office(args=["add", "deck.pptx", "/", "--type", "slide"]).
+  Ignore their install, screenshot and resident-mode steps."""
+
+OFFICE_REMOTE_DISABLED = """- Remote URLs in properties (e.g. src=https://...) are disabled on this server. Use workspace
+  files or data: URIs for images."""
+
+OFFICE_UNAVAILABLE = """# Office documents
+Document tools are not installed on this server, so you cannot create or edit Office files
+right now. If the user asks for one, say so and offer the content as text instead."""
+
+A2UI_GUIDANCE = """# Showing UI
+Besides text you can put native UI on screen with the `show_ui` tool: cards, forms, choice
+buttons, tabs, lists and document previews (`OfficeDocument`). Reach for it when structure helps
+the user act — collecting several inputs, offering choices, presenting a document with follow-up
+actions, a compact summary card. Plain explanations stay as text.
+- Pass exactly one UI block in the notation described below as the `payload` argument. Never write
+  UI blocks in your text reply; they only render through `show_ui`.
+- Every call creates a new surface with its own unique id; earlier surfaces stay on screen.
+- When the user presses a button you get a user message that starts with `[UI action: <name>]`
+  followed by the action's context. Give actions descriptive names and put what you will need in
+  their context, binding form fields with data paths.
+- If `show_ui` returns an error, fix the block as the message says and call it again.
+- After the UI is shown, add at most one short sentence of text; don't repeat what it shows."""

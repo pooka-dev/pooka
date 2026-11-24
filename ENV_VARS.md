@@ -39,10 +39,28 @@ group is for and which are required vs optional.
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `OPENAI_API_KEY` | **required** | — | From platform.openai.com |
-| `AI_MODEL` | optional | `gpt-5.5` | Default model used by agent (provider-specific) |
+| `AI_MODEL` | optional | `anthropic/claude-opus-5-5` | Default model, `<provider>/<model>` |
 | `ANTHROPIC_API_KEY` | **required** | — | From console.anthropic.com |
 | `GOOGLE_API_KEY` | **required** | — | From aistudio.google.com |
 | `OPENROUTER_API_KEY` | **required** | — | From openrouter.ai |
+
+## OfficeCLI document tools
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `OFFICECLI_BIN` | optional | `officecli` | Binary name or path. Falls back to `backend/.bin/officecli` (`make officecli`) |
+| `OFFICECLI_TIMEOUT_SECONDS` | optional | `120` | Per-command timeout |
+| `OFFICE_WORKSPACE_DIR` | optional | `./media/workspaces` | Root of per-conversation document workspaces |
+| `OFFICE_MAX_FILE_MB` | optional | `50` | Largest workspace file the API serves or imports |
+| `OFFICE_MAX_OUTPUT_CHARS` | optional | `20000` | Command output returned to the model per call |
+| `OFFICE_ALLOW_REMOTE_RESOURCES` | optional | `false` | Allow `http(s)://` values in document properties (server fetches them) |
+
+## A2UI generative UI
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `A2UI_ENABLED` | optional | `true` | Offer the `show_ui` tool when the client sends renderer capabilities |
+| `A2UI_INFERENCE_FORMAT` | optional | `express` | Notation the model writes UI in: `express` (compact DSL) or `json` |
 
 ## Frontend (`frontend/.env.local`)
 

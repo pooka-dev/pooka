@@ -1,6 +1,7 @@
 # Thin session wrapper — the route is lifecycle plumbing only; orchestration lives here.
 import asyncio
 import contextlib
+import json
 import logging
 from typing import Any, ClassVar
 
@@ -22,6 +23,7 @@ from pydantic_ai.messages import (
     ThinkingPartDelta,
 )
 
+from app.agents.a2ui import create_processor, format_ui_action
 from app.agents.assistant import Deps, get_agent
 from app.api.deps import get_conversation_service
 from app.core.exceptions import AuthorizationError, NotFoundError
@@ -35,6 +37,7 @@ from app.services.agent import (
     send_event,
 )
 from app.services.file_storage import get_file_storage
+from app.services.office import get_office_service
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +47,9 @@ class AgentSession:
 
     # Control frames this session implements, beyond `stop`. Anything else with
     # a `type` is ignored rather than treated as a prompt.
-    _HANDLED_FRAME_TYPES: ClassVar[frozenset[str]] = frozenset({"message", "ask_user_response"})
+    _HANDLED_FRAME_TYPES: ClassVar[frozenset[str]] = frozenset(
+        {"message", "ask_user_response", "a2ui_action"}
+    )
 
     def __init__(
         self,
@@ -61,6 +66,8 @@ class AgentSession:
         self._history_conversation_id: str | None = None
         self._turn_task: asyncio.Task[None] | None = None
         self._ask_user_future: asyncio.Future[list[dict[str, Any]]] | None = None
+        # A2UI processor cache: clients send the same capabilities every turn.
+        self._a2ui_caps_key: str | None = None
 
     async def handle_frame(self, data: dict[str, Any]) -> None:
         """Dispatch one incoming WebSocket frame.
@@ -140,6 +147,12 @@ class AgentSession:
         """Process one user turn: persist input, run the agent, stream events, persist output."""
         user_message = data.get("message", "")
         file_ids = data.get("file_ids", [])
+        if data.get("type") == "a2ui_action":
+            # A button/form on an A2UI surface fired: the action becomes the user turn.
+            action = data.get("action")
+            user_message = format_ui_action(action) if isinstance(action, dict) else ""
+            file_ids = []
+        self._update_a2ui(data.get("a2ui_capabilities"))
 
         if not user_message and not file_ids:
             await send_event(self.websocket, "error", {"message": "Empty message"})
@@ -174,6 +187,9 @@ class AgentSession:
                 else []
             )
             self._history_conversation_id = self.current_conversation_id
+
+        if self.current_conversation_id:
+            self.deps.workspace = get_office_service().workspace_for(self.current_conversation_id)
 
         await send_event(self.websocket, "user_prompt", {"content": user_message})
 
@@ -231,6 +247,14 @@ class AgentSession:
             logger.exception("Error processing agent request")
             await send_event(self.websocket, "error", {"message": str(e)})
 
+    def _update_a2ui(self, capabilities: Any) -> None:
+        """(Re)negotiate the A2UI processor when the client's capabilities change."""
+        key = json.dumps(capabilities, sort_keys=True) if capabilities else None
+        if key == self._a2ui_caps_key:
+            return
+        self._a2ui_caps_key = key
+        self.deps.a2ui = create_processor(capabilities)
+
     async def _ask_user(self, questions: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Pause the run: ask the client questions and block until they answer.
 
@@ -261,7 +285,23 @@ class AgentSession:
             attached_files = await get_conversation_service(file_db).list_attached_files(file_ids)
             for chat_file in attached_files:
                 try:
-                    if chat_file.file_type == "image":
+                    if chat_file.file_type in {"docx", "xlsx", "pptx"} and self.deps.workspace:
+                        # Office attachments land in the conversation workspace so the
+                        # agent can edit them with OfficeCLI, not just read their text.
+                        file_data = await storage.load(chat_file.storage_path)
+                        name = get_office_service().import_file(
+                            self.deps.workspace, chat_file.filename, file_data
+                        )
+                        file_context_parts.append(
+                            f"\n---\nAttached file `{chat_file.filename}` is in your document "
+                            f"workspace as `{name}`."
+                            + (
+                                f"\n```\n{chat_file.parsed_content}\n```"
+                                if chat_file.parsed_content
+                                else ""
+                            )
+                        )
+                    elif chat_file.file_type == "image":
                         file_data = await storage.load(chat_file.storage_path)
                         image_parts.append(
                             BinaryContent(data=file_data, media_type=chat_file.mime_type)
@@ -377,14 +417,21 @@ class AgentSession:
                 pending[tool_event.part.tool_call_id] = tc
                 await send_event(self.websocket, "tool_call", tc)
             elif isinstance(tool_event, FunctionToolResultEvent):
+                content = str(tool_event.part.content)
+                metadata = getattr(tool_event.part, "metadata", None)
+                if isinstance(metadata, dict) and metadata.get("a2ui"):
+                    # Validated A2UI messages ride along in the result (the model only
+                    # saw the short confirmation). The frontend renders them; persisting
+                    # them in the result lets reloaded conversations render them again.
+                    content = json.dumps({"text": content, "a2ui": metadata["a2ui"]})
                 tc = pending.get(tool_event.tool_call_id)
                 if tc is not None:
-                    tc["result"] = str(tool_event.part.content)
+                    tc["result"] = content
                 await send_event(
                     self.websocket,
                     "tool_result",
                     {
                         "tool_call_id": tool_event.tool_call_id,
-                        "content": str(tool_event.part.content),
+                        "content": content,
                     },
                 )

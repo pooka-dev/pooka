@@ -14,6 +14,11 @@ import type {
   WSEvent,
 } from "@/types";
 import { WS_URL } from "@/lib/constants";
+import {
+  A2UI_RENDERER_CAPABILITIES,
+  describeA2uiAction,
+  type A2uiAction,
+} from "@/lib/a2ui-protocol";
 import { setUrlParam } from "@/lib/utils";
 import { useConversationStore } from "@/stores";
 /** A message the user typed while the agent was busy / socket offline.
@@ -401,6 +406,8 @@ export function useChat(options: UseChatOptions = {}) {
       const payload: Record<string, unknown> = {
         message: content,
         conversation_id: conversationId || null,
+        // Tells the backend this client renders A2UI (enables the show_ui tool).
+        a2ui_capabilities: A2UI_RENDERER_CAPABILITIES,
       };
       if (fileIds?.length) payload.file_ids = fileIds;
       if (modelRef.current) payload.model = modelRef.current;
@@ -425,6 +432,32 @@ export function useChat(options: UseChatOptions = {}) {
       doSend(content, fileIds, files);
     },
     [isProcessing, isConnected, doSend],
+  );
+
+  /** A button/form on an A2UI surface fired: send it to the agent as the next turn. */
+  const sendUiAction = useCallback(
+    (action: A2uiAction): boolean => {
+      if (isProcessing || !isConnected) return false;
+      addMessage({
+        id: nanoid(),
+        role: "user",
+        content: describeA2uiAction(action),
+        timestamp: new Date(),
+        conversationId: conversationId || undefined,
+      });
+      setIsProcessing(true);
+      const payload: Record<string, unknown> = {
+        type: "a2ui_action",
+        action,
+        conversation_id: conversationId || null,
+        a2ui_capabilities: A2UI_RENDERER_CAPABILITIES,
+      };
+      if (modelRef.current) payload.model = modelRef.current;
+      if (thinkingEffortRef.current !== null) payload.thinking_effort = thinkingEffortRef.current;
+      sendMessage(payload);
+      return true;
+    },
+    [isProcessing, isConnected, addMessage, sendMessage, conversationId],
   );
 
   const cancelQueued = useCallback((id: string) => {
@@ -521,6 +554,7 @@ export function useChat(options: UseChatOptions = {}) {
     connect,
     disconnect,
     sendMessage: sendChatMessage,
+    sendUiAction,
     stopGeneration,
     clearMessages,
     queuedMessages,

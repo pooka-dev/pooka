@@ -16,6 +16,10 @@ const EXACT_CAPTIONS: Record<string, string> = {
   create_map_tool: "Drawing a map",
   ask_user: "Asking you a question",
   load_capability: "Loading a skill",
+  office: "Working on the document",
+  office_files: "Checking the workspace files",
+  show_document: "Preparing the document preview",
+  show_ui: "Building an interface",
 };
 
 /** Prefix-based fallbacks for tools like `generate_*`. */
@@ -51,6 +55,10 @@ const DISPLAY_NAMES: Record<string, string> = {
   search_documents: "Knowledge Base Search",
   ask_user: "Question",
   load_capability: "Load Skill",
+  office: "OfficeCLI",
+  office_files: "Workspace Files",
+  show_document: "Document",
+  show_ui: "Interface",
 };
 
 export function toolDisplayName(toolName: string): string {
