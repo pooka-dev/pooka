@@ -201,6 +201,37 @@ Rendered previews are cached in a hidden `.preview/` folder. Deleting a
 conversation does not yet delete its folder — add a cleanup job (see
 `app/commands/cleanup.py`) if you keep many conversations.
 
+## Personal-data protection (optional)
+
+`PII_MODE` decides whether personal data is replaced with tokens such as
+`[PII_PHONE_1]` before anything reaches the cloud model, and put back
+afterwards. The pieces (`backend/app/services/pii/`, `app/agents/pii_capability.py`):
+
+| Step | Where | What happens |
+|---|---|---|
+| Detect | `AgentSession._protect_input` | Rules always; the local model too in `local` mode, on the message and attachment text |
+| Store | `PiiVault` | Token ↔ value, per conversation, Fernet-encrypted in `<workspace>/.pii-vault` |
+| Mask | `PiiCapability.before_model_request` | Every request copy: message, history, earlier replies, tool output (e.g. a document read back). Stored history keeps real values |
+| Restore for tools | `PiiCapability.before_tool_execute` | Tool arguments get real values, so documents contain them |
+| Restore for the user | `AgentSession` stream | Text/thinking deltas (tokens split across chunks are buffered), final output, stored message, tool-call args |
+| Tell the user | `pii_masked` event | Toast: how many items were masked, images withheld, degraded tier |
+
+Images cannot be masked and are withheld while the mode is on
+(`PII_BLOCK_IMAGES`). Unknown or altered tokens are never guessed.
+
+### Tiers and what they cost
+
+| `PII_MODE` | Finds | Extra resources | Measured / expected |
+|---|---|---|---|
+| `off` | — | none | — |
+| `rules` | phone, e-mail, resident/foreigner number, card (Luhn), business number (checksum), account and passport (next to a keyword), IPv4 | none (no model) | measured: 1.4 ms per 10 KB, 140 ms per 1 MB, < 4 MB RAM |
+| `local` | + names, addresses, organisations | a local model server | estimate: 3–4B model ≈ 3 GB RAM, 7–8B ≈ 5–6 GB, 20B ≈ 13–16 GB; seconds per message on Apple Silicon, much slower on CPU-only servers |
+
+For comparison, the rest of the stack measured on an M2 Pro: backend process
+≈ 210 MB, each officecli call ≈ 26 MB and 0.1–0.2 s. The agent's heavy lifting
+runs at the cloud model provider, so `local` is the only tier that changes the
+hardware you need.
+
 ## Running it
 
 ```bash

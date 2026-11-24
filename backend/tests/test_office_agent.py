@@ -316,3 +316,26 @@ async def test_runs_leave_no_temp_dirs_and_restore_documents_on_timeout(tmp_path
     assert (workspace / "x.docx").read_bytes() == before
     assert not [p for p in workspace.iterdir() if p.name.startswith(".tmp-")]
     assert [f.name for f in service.list_files(workspace)] == ["x.docx"]
+
+
+@pytest.mark.anyio
+async def test_office_tools_switch_off_hides_tools_and_guidance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "OFFICE_TOOLS_ENABLED", False)
+    seen: dict[str, Any] = {}
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen["tools"] = sorted(t.name for t in info.function_tools)
+        seen["instructions"] = info.instructions or ""
+        return ModelResponse(parts=[TextPart("hi")])
+
+    deps = Deps(workspace=tmp_path, a2ui=create_processor(CAPS))
+    await get_agent(model_name="openai/unused").agent.run(
+        "hi", deps=deps, model=FunctionModel(respond)
+    )
+    assert not {"office", "office_files", "show_document"} & set(seen["tools"])
+    assert "show_ui" in seen["tools"]
+    assert "# Office documents" not in seen["instructions"]

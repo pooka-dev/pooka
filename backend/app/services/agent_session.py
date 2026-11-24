@@ -40,6 +40,7 @@ from app.services.agent import (
 )
 from app.services.file_storage import get_file_storage
 from app.services.office import get_office_service
+from app.services.pii import PiiUnavailableError, StreamUnmasker, build_guard
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +88,10 @@ class AgentSession:
         self._ask_user_future: asyncio.Future[list[dict[str, Any]]] | None = None
         # A2UI processor cache: clients send the same capabilities every turn.
         self._a2ui_caps_key: str | None = None
+        # The conversation the PII guard (deps.pii) belongs to.
+        self._pii_conversation_id: str | None = None
+        # Per-part streaming restorers for the model request being streamed.
+        self._unmaskers: dict[tuple[str, int], StreamUnmasker] = {}
 
     async def handle_frame(self, data: dict[str, Any]) -> None:
         """Dispatch one incoming WebSocket frame.
@@ -248,6 +253,11 @@ class AgentSession:
             else None
         )
 
+        if self.deps.pii is None or self._pii_conversation_id != self.current_conversation_id:
+            # One guard (and encrypted vault) per conversation; None when PII_MODE=off.
+            self.deps.pii = build_guard(self.deps.workspace)
+            self._pii_conversation_id = self.current_conversation_id
+
         await send_event(self.websocket, "user_prompt", {"content": user_message})
 
         try:
@@ -257,6 +267,8 @@ class AgentSession:
             )
             model_history = build_message_history(self.conversation_history)
             user_input = await self._build_multimodal_input(user_message, file_ids)
+            if not await self._protect_input(user_input):
+                return
 
             collected_tool_calls: list[dict[str, Any]] = []
             collected_thinking: list[str] = []
@@ -267,17 +279,17 @@ class AgentSession:
                     agent_run, user_message, collected_tool_calls, collected_thinking
                 )
 
+            # The model answered with tokens; history and storage keep real values.
+            output = self._restore(agent_run.result.output) if agent_run.result is not None else ""
             # Update in-memory history only after a complete agent run
             if agent_run.result is not None:
                 self.conversation_history.append({"role": "user", "content": user_message})
-                self.conversation_history.append(
-                    {"role": "assistant", "content": agent_run.result.output}
-                )
+                self.conversation_history.append({"role": "assistant", "content": output})
             assistant_msg_id: str | None = None
             if self.current_conversation_id and agent_run.result is not None:
                 assistant_msg_id = await persist_assistant_turn(
                     self.current_conversation_id,
-                    agent_run.result.output,
+                    output,
                     getattr(assistant, "model_name", None),
                     collected_tool_calls,
                     thinking="".join(collected_thinking) or None,
@@ -323,6 +335,70 @@ class AgentSession:
         if dropped:
             logger.warning("Ignoring %d attached file id(s) not owned by the user", dropped)
         return [fid for fid in valid if fid in owned]
+
+    def _restore(self, text: str) -> str:
+        """Put real values back into model text (no-op when PII protection is off)."""
+        return self.deps.pii.unmask(text) if self.deps.pii is not None and text else text
+
+    def _stream_text(self, kind: str, index: int, chunk: str) -> str:
+        guard = self.deps.pii
+        if guard is None:
+            return chunk
+        unmasker = self._unmaskers.setdefault((kind, index), guard.stream())
+        return unmasker.feed(chunk)
+
+    async def _flush_streams(self) -> None:
+        for (kind, index), unmasker in self._unmaskers.items():
+            rest = unmasker.flush()
+            if rest:
+                event = "text_delta" if kind == "text" else "thinking_delta"
+                await send_event(self.websocket, event, {"index": index, "content": rest})
+        self._unmaskers = {}
+
+    async def _protect_input(self, user_input: Any) -> bool:
+        """Find personal data in this turn's input before the model sees it.
+
+        Returns False (turn refused) only in strict mode when detection cannot run.
+        """
+        guard = self.deps.pii
+        if guard is None:
+            return True
+        texts = (
+            [user_input]
+            if isinstance(user_input, str)
+            else [p for p in user_input if isinstance(p, str)]
+        )
+        try:
+            await guard.prepare(texts)
+        except PiiUnavailableError as e:
+            logger.warning("PII protection unavailable, turn refused: %s", e)
+            await send_event(
+                self.websocket,
+                "error",
+                {
+                    "message": "Personal-data protection is unavailable (local model unreachable), "
+                    "so nothing was sent to the model."
+                },
+            )
+            return False
+        kinds = guard.tokens_in(" ".join(guard.mask(t) for t in texts))
+        images = (
+            0
+            if isinstance(user_input, str)
+            else sum(1 for p in user_input if not isinstance(p, str))
+        )
+        if kinds or (images and guard.block_images) or guard.degraded:
+            await send_event(
+                self.websocket,
+                "pii_masked",
+                {
+                    "count": sum(kinds.values()),
+                    "kinds": dict(kinds),
+                    "images_withheld": images if guard.block_images else 0,
+                    "degraded": guard.degraded,
+                },
+            )
+        return True
 
     def _update_a2ui(self, capabilities: Any) -> None:
         """(Re)negotiate the A2UI processor when the client's capabilities change."""
@@ -413,13 +489,16 @@ class AgentSession:
                 await send_event(self.websocket, "model_request_start", {})
                 async with node.stream(agent_run.ctx) as request_stream:
                     await self._stream_request_events(request_stream, collected_thinking)
+                await self._flush_streams()
             elif Agent.is_call_tools_node(node):
                 await send_event(self.websocket, "call_tools_start", {})
                 async with node.stream(agent_run.ctx) as handle_stream:
                     await self._stream_tool_events(handle_stream, collected_tool_calls)
             elif Agent.is_end_node(node) and agent_run.result is not None:
                 await send_event(
-                    self.websocket, "final_result", {"output": agent_run.result.output}
+                    self.websocket,
+                    "final_result",
+                    {"output": self._restore(agent_run.result.output)},
                 )
 
     async def _stream_request_events(
@@ -437,31 +516,50 @@ class AgentSession:
                     await send_event(
                         self.websocket,
                         "text_delta",
-                        {"index": event.index, "content": event.part.content},
+                        {
+                            "index": event.index,
+                            "content": self._stream_text("text", event.index, event.part.content),
+                        },
                     )
                 elif isinstance(event.part, ThinkingPart) and event.part.content:
+                    thinking = self._restore(event.part.content)
                     if collected_thinking:
                         collected_thinking.append(" ")
-                    collected_thinking.append(event.part.content)
+                    collected_thinking.append(thinking)
                     await send_event(
                         self.websocket,
                         "thinking_delta",
-                        {"index": event.index, "content": event.part.content},
+                        {
+                            "index": event.index,
+                            "content": self._stream_text(
+                                "thinking", event.index, event.part.content
+                            ),
+                        },
                     )
             elif isinstance(event, PartDeltaEvent):
                 if isinstance(event.delta, TextPartDelta):
                     await send_event(
                         self.websocket,
                         "text_delta",
-                        {"index": event.index, "content": event.delta.content_delta},
+                        {
+                            "index": event.index,
+                            "content": self._stream_text(
+                                "text", event.index, event.delta.content_delta
+                            ),
+                        },
                     )
                 elif isinstance(event.delta, ThinkingPartDelta):
                     if event.delta.content_delta:
-                        collected_thinking.append(event.delta.content_delta)
+                        collected_thinking.append(self._restore(event.delta.content_delta))
                         await send_event(
                             self.websocket,
                             "thinking_delta",
-                            {"index": event.index, "content": event.delta.content_delta},
+                            {
+                                "index": event.index,
+                                "content": self._stream_text(
+                                    "thinking", event.index, event.delta.content_delta
+                                ),
+                            },
                         )
                 elif isinstance(event.delta, ToolCallPartDelta):
                     await send_event(
@@ -488,7 +586,11 @@ class AgentSession:
                 tc = {
                     "tool_call_id": tool_event.part.tool_call_id,
                     "tool_name": tool_event.part.tool_name,
-                    "args": tool_event.part.args_as_dict(raise_if_invalid=False),
+                    "args": self.deps.pii.unmask_obj(
+                        tool_event.part.args_as_dict(raise_if_invalid=False)
+                    )
+                    if self.deps.pii is not None
+                    else tool_event.part.args_as_dict(raise_if_invalid=False),
                 }
                 collected_tool_calls.append(tc)
                 pending[tool_event.part.tool_call_id] = tc

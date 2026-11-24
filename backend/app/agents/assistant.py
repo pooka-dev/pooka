@@ -32,18 +32,21 @@ from pydantic_ai.tools import ToolDefinition
 from pydantic_ai_skills import SkillsCapability
 
 from app.agents.a2ui import compile_ui, document_surface
+from app.agents.pii_capability import PiiCapability
 from app.agents.prompts import DEFAULT_SYSTEM_PROMPT
 from app.agents.prompts_office import (
     A2UI_GUIDANCE,
     OFFICE_GUIDANCE,
     OFFICE_REMOTE_DISABLED,
     OFFICE_UNAVAILABLE,
+    PII_GUIDANCE,
 )
 from app.agents.tools.ask_user_tool import MAX_QUESTIONS, QuestionItem, format_answers
 from app.agents.tools.office import check_document, list_workspace, run_office_command
 from app.agents.utils import get_current_datetime
 from app.core.config import settings
 from app.services.office import get_office_service
+from app.services.pii import PiiGuard
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +69,9 @@ def _build_model(
     if lowered == "demo":
         # Scripted walkthrough of the document + UI tools; no API key needed.
         if settings.ENVIRONMENT not in ("local", "development"):
-            raise ValueError("The scripted 'demo' model only runs with ENVIRONMENT=local or development.")
+            raise ValueError(
+                "The scripted 'demo' model only runs with ENVIRONMENT=local or development."
+            )
         from app.agents.demo_model import build_demo_model
 
         return build_demo_model()  # type: ignore[return-value]
@@ -108,13 +113,17 @@ class Deps:
     # A2UI processor negotiated from the client's renderer capabilities; None
     # when the client renders no A2UI (the `show_ui` tool is then hidden).
     a2ui: A2uiRequestProcessor | None = None
+    # Personal-data guard for this conversation; None when PII_MODE=off.
+    pii: PiiGuard | None = None
 
 
 async def _needs_workspace(
     ctx: RunContext[Deps], tool_def: ToolDefinition
 ) -> ToolDefinition | None:
-    """Offer document tools only when officecli is installed and a workspace exists."""
-    return tool_def if ctx.deps.workspace is not None and get_office_service().available else None
+    """Offer document tools only when enabled, officecli is installed and a workspace exists."""
+    if not settings.OFFICE_TOOLS_ENABLED or ctx.deps.workspace is None:
+        return None
+    return tool_def if get_office_service().available else None
 
 
 async def _needs_a2ui(ctx: RunContext[Deps], tool_def: ToolDefinition) -> ToolDefinition | None:
@@ -164,6 +173,9 @@ class AssistantAgent:
         if self.thinking_effort:
             model_settings["openai_reasoning_summary"] = "auto"  # type: ignore[typeddict-unknown-key]  # ty: ignore[invalid-key]
 
+        if settings.PII_MODE != "off":
+            capabilities.append(PiiCapability())
+
         skills_dir = Path(__file__).parent.parent.parent / "skills"
         if skills_dir.exists():
             capabilities.append(SkillsCapability(skills_dir))
@@ -179,7 +191,9 @@ class AssistantAgent:
         def capability_instructions(ctx: RunContext[Deps]) -> str:
             """Per-request guidance for the document and UI tools this turn can use."""
             sections: list[str] = []
-            if ctx.deps.workspace is not None:
+            if ctx.deps.pii is not None:
+                sections.append(PII_GUIDANCE)
+            if ctx.deps.workspace is not None and settings.OFFICE_TOOLS_ENABLED:
                 if get_office_service().available:
                     sections.append(OFFICE_GUIDANCE)
                     if not settings.OFFICE_ALLOW_REMOTE_RESOURCES:

@@ -244,6 +244,29 @@ export function useChat(options: UseChatOptions = {}) {
           break;
         }
 
+        case "pii_masked": {
+          // Personal data was replaced with tokens before reaching the model.
+          const info = (wsEvent.data ?? {}) as {
+            count?: number;
+            kinds?: Record<string, number>;
+            images_withheld?: number;
+            degraded?: boolean;
+          };
+          const kinds = Object.entries(info.kinds ?? {})
+            .map(([kind, n]) => `${kind.toLowerCase()} ${n}`)
+            .join(", ");
+          const parts: string[] = [];
+          if (info.count)
+            parts.push(`Masked ${info.count} personal-data item(s) before sending (${kinds}).`);
+          if (info.images_withheld) parts.push(`${info.images_withheld} image(s) withheld.`);
+          if (info.degraded)
+            parts.push("Local model unavailable: only rule-based masking was applied.");
+          if (parts.length) {
+            (info.degraded ? toast.warning : toast.info)(parts.join(" "));
+          }
+          break;
+        }
+
         case "busy": {
           const { message } = (wsEvent.data ?? {}) as { message?: string };
           toast.warning(message || "Still working on the previous message.");

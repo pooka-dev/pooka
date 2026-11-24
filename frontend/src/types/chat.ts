@@ -132,6 +132,7 @@ export type WSEventType =
   | "final_result"
   | "complete"
   | "busy"
+  | "pii_masked"
   | "error"
   | "conversation_created"
   | "message_saved"

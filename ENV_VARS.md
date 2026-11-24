@@ -48,6 +48,7 @@ group is for and which are required vs optional.
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
+| `OFFICE_TOOLS_ENABLED` | optional | `true` | `false` removes the document tools, their prompt section and every officecli process |
 | `OFFICECLI_BIN` | optional | `officecli` | Binary name or path. Falls back to `backend/.bin/officecli` (`make officecli`) |
 | `OFFICECLI_TIMEOUT_SECONDS` | optional | `120` | Per-command timeout |
 | `OFFICE_WORKSPACE_DIR` | optional | `./media/workspaces` | Root of per-conversation document workspaces |
@@ -62,6 +63,17 @@ group is for and which are required vs optional.
 | `A2UI_ENABLED` | optional | `true` | Offer the `show_ui` tool when the client sends renderer capabilities |
 | `A2UI_INFERENCE_FORMAT` | optional | `express` | Notation the model writes UI in: `express` (compact DSL) or `json` |
 | `A2UI_ALLOW_REMOTE_MEDIA` | optional | `false` | Allow `https://` images/video/audio in agent-built UI. Off: only `data:` URIs and same-origin paths |
+
+## Personal-data protection
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `PII_MODE` | optional | `off` | `off`, `rules` (regex + checksums, no model) or `local` (rules + a local model for names, addresses, organisations) |
+| `PII_LOCAL_BASE_URL` | for `local` | `http://localhost:11434/v1` | OpenAI-compatible endpoint on this machine (Ollama, LM Studio, vLLM) |
+| `PII_LOCAL_MODEL` | for `local` | — | Model name at that endpoint |
+| `PII_LOCAL_TIMEOUT_SECONDS` | optional | `30` | Per request to the local model |
+| `PII_STRICT` | optional | `false` | `true` refuses a turn when the configured tier cannot run; `false` falls back to rules and tells the user |
+| `PII_BLOCK_IMAGES` | optional | `true` | Withhold attached images from the model while PII mode is on (they cannot be masked) |
 
 ## Frontend (`frontend/.env.local`)
 

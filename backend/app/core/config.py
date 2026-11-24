@@ -148,6 +148,8 @@ class Settings(BaseSettings):
     LLM_PROVIDER: str = "all"
 
     # === OfficeCLI (document tools) ===
+    # Off: no document tools, no officecli processes, no Office guidance in the prompt.
+    OFFICE_TOOLS_ENABLED: bool = True
     # Binary name or path. `make officecli` installs a pinned, checksum-verified
     # build into backend/.bin/, which is picked up automatically when this is
     # left at the default and `officecli` is not on PATH.
@@ -171,6 +173,22 @@ class Settings(BaseSettings):
     # default: a URL the model writes (or a prompt injection makes it write)
     # can carry conversation data to another server when the browser loads it.
     A2UI_ALLOW_REMOTE_MEDIA: bool = False
+
+    # === Personal data protection (pseudonymisation before the cloud model) ===
+    # off   — nothing is masked (default)
+    # rules — regex + checksums find structured IDs (phone, e-mail, RRN, card, …);
+    #         no model, negligible CPU/RAM
+    # local — rules + a local OpenAI-compatible model (Ollama, LM Studio, vLLM)
+    #         that also finds names, addresses and organisations
+    PII_MODE: Literal["off", "rules", "local"] = "off"
+    PII_LOCAL_BASE_URL: str = "http://localhost:11434/v1"
+    PII_LOCAL_MODEL: str = ""
+    PII_LOCAL_TIMEOUT_SECONDS: float = 30.0
+    # True: refuse the turn when the configured tier cannot run (e.g. the local
+    # model is down). False: fall back to rules and tell the user.
+    PII_STRICT: bool = False
+    # Images cannot be masked; withhold them from the model while PII mode is on.
+    PII_BLOCK_IMAGES: bool = True
 
     CORS_ORIGINS: list[str] = [
         "http://localhost:3000",

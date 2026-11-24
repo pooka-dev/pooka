@@ -56,3 +56,13 @@ actions, a compact summary card. Plain explanations stay as text.
   password fields are blocked.
 - If `show_ui` returns an error, fix the block as the message says and call it again.
 - After the UI is shown, add at most one short sentence of text; don't repeat what it shows."""
+
+
+PII_GUIDANCE = """# Protected personal data
+Personal data in this conversation (phone numbers, e-mail addresses, ID numbers, and with a local
+model also names and addresses) reaches you as tokens such as [PII_PHONE_1] or [PII_PERSON_2].
+- Treat each token as the value it stands for. Copy it exactly, brackets included, wherever that
+  value belongs: in your reply, in document content and in tool arguments. The server puts the real
+  value back before the user or a tool sees it.
+- Never guess, reconstruct, ask for or comment on the real values or the tokens themselves.
+- Images are withheld while this protection is on; say so if the user refers to one."""
