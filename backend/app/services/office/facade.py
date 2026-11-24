@@ -1,15 +1,24 @@
 """OfficeService — the one entry point the rest of the app uses for documents."""
 
 import asyncio
+import contextlib
 import logging
 import os
 import shutil
 import tempfile
+import uuid
+import weakref
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
 from app.core.config import settings
+
+try:  # POSIX: serialize officecli runs across worker processes too
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
 from app.services.office.cli import OfficeCli, OfficeResult, resolve_binary
 from app.services.office.errors import OfficeArgumentError, OfficeUnavailableError
 from app.services.office.guard import ArgumentGuard, safe_workspace_name
@@ -39,6 +48,8 @@ PREVIEW_CSP = "; ".join(
 
 _TEXT_EXTRACT_MAX_CHARS = 60_000
 _MAX_CONCURRENT_RENDERS = 2
+_MAX_CONCURRENT_EXTRACTS = 2
+_EXTRACT_TIMEOUT_SECONDS = 30.0
 
 
 @dataclass
@@ -75,12 +86,16 @@ class OfficeService:
         )
         # Commands on one workspace run one at a time: without resident mode
         # every command rewrites the file, so overlapping writes would race.
-        self._locks: dict[str, asyncio.Lock] = {}
+        # Weak maps: an entry lives only while someone holds or waits on it.
+        self._locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
         # Previews render from a snapshot outside the workspace lock, so a slow
         # render never stalls the agent; one render per document version, and
         # a few at a time per process.
-        self._render_locks: dict[str, asyncio.Lock] = {}
+        self._render_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = (
+            weakref.WeakValueDictionary()
+        )
         self._render_slots = asyncio.Semaphore(_MAX_CONCURRENT_RENDERS)
+        self._extract_slots = asyncio.Semaphore(_MAX_CONCURRENT_EXTRACTS)
 
     # ---------------------------------------------------------------- status
 
@@ -100,8 +115,36 @@ class OfficeService:
         key = str(workspace)
         lock = self._locks.get(key)
         if lock is None:
-            lock = self._locks[key] = asyncio.Lock()
+            lock = asyncio.Lock()
+            self._locks[key] = lock
         return lock
+
+    @contextlib.asynccontextmanager
+    async def _workspace_lock(self, workspace: Path) -> AsyncIterator[None]:
+        """One officecli run per workspace — in this process and across workers.
+
+        Without resident mode every command rewrites the document, so two
+        overlapping runs (a second tab, another worker) would corrupt it.
+        """
+        async with self._lock(workspace):
+            if fcntl is None:
+                yield
+                return
+            workspace.mkdir(parents=True, exist_ok=True)
+            fd = os.open(workspace / ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                while True:  # non-blocking polling keeps cancellation safe
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        await asyncio.sleep(0.05)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
 
     # ------------------------------------------------------------- workspace
 
@@ -149,12 +192,43 @@ class OfficeService:
     async def run(self, workspace: Path, args: list[str]) -> OfficeRun:
         """Validate and run one officecli command inside ``workspace``."""
         cli = self._require_cli()
-        args = ArgumentGuard(workspace, allow_remote=self.allow_remote).check(list(args))
+        guard = ArgumentGuard(workspace, allow_remote=self.allow_remote)
+        args = guard.check(list(args))
         workspace.mkdir(parents=True, exist_ok=True)
-        async with self._lock(workspace):
-            result = await cli.run(args, cwd=workspace)
+        async with self._workspace_lock(workspace):
+            tmp = workspace / f".tmp-{uuid.uuid4().hex}"
+            tmp.mkdir()
+            try:
+                snapshot = self._snapshot(workspace, guard, tmp)
+                try:
+                    result = await cli.run(args, cwd=workspace, tmpdir=tmp)
+                except asyncio.CancelledError:
+                    self._restore(workspace, guard, snapshot)
+                    raise
+                if result.timed_out:
+                    self._restore(workspace, guard, snapshot)
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
         logger.info("officecli %s → exit %s", args[0], result.exit_code)
         return OfficeRun(ok=result.ok, output=self._format(result, workspace), result=result)
+
+    @staticmethod
+    def _snapshot(workspace: Path, guard: ArgumentGuard, tmp: Path) -> Path | None:
+        """Copy the document before a write, so a killed run cannot leave it half-saved."""
+        if not guard.mutates or not guard.document:
+            return None
+        doc = workspace / guard.document
+        if not doc.is_file() or doc.is_symlink():
+            return None
+        backup = tmp / "snapshot"
+        shutil.copy2(doc, backup)
+        return backup
+
+    @staticmethod
+    def _restore(workspace: Path, guard: ArgumentGuard, snapshot: Path | None) -> None:
+        if snapshot is not None and guard.document and snapshot.exists():
+            os.replace(snapshot, workspace / guard.document)
+            logger.warning("officecli run interrupted; restored %s", guard.document)
 
     # --------------------------------------------------------------- preview
 
@@ -170,7 +244,10 @@ class OfficeService:
         if cache.exists():
             return inject_csp(cache.read_text(encoding="utf-8", errors="replace"))
 
-        render_lock = self._render_locks.setdefault(str(cache), asyncio.Lock())
+        render_lock = self._render_locks.get(str(cache))
+        if render_lock is None:
+            render_lock = asyncio.Lock()
+            self._render_locks[str(cache)] = render_lock
         async with render_lock:
             if cache.exists():  # rendered while we waited
                 return inject_csp(cache.read_text(encoding="utf-8", errors="replace"))
@@ -178,11 +255,11 @@ class OfficeService:
             try:
                 # Snapshot under the workspace lock (a quick copy), so the render
                 # never reads a file the agent is rewriting — and never blocks it.
-                async with self._lock(workspace):
+                async with self._workspace_lock(workspace):
                     shutil.copy2(path, scratch / name)
                 async with self._render_slots:
                     result = await cli.run(
-                        ["view", name, "html", "-o", "preview.html"], cwd=scratch
+                        ["view", name, "html", "-o", "preview.html"], cwd=scratch, tmpdir=scratch
                     )
                 rendered = scratch / "preview.html"
                 if not result.ok or not rendered.exists():
@@ -196,7 +273,6 @@ class OfficeService:
                 self.workspaces.drop_stale_previews(workspace, name, keep=cache)
             finally:
                 shutil.rmtree(scratch, ignore_errors=True)
-                self._render_locks.pop(str(cache), None)
         return inject_csp(cache.read_text(encoding="utf-8", errors="replace"))
 
     # ---------------------------------------------------------- text extract
@@ -208,12 +284,20 @@ class OfficeService:
         suffix = Path(filename).suffix.lower()
         if suffix not in {".docx", ".xlsx", ".pptx"}:
             return None
-        with tempfile.TemporaryDirectory(prefix="officecli-extract-") as tmp:
-            target = Path(tmp) / f"upload{suffix}"
-            target.write_bytes(data)
-            result = await self._cli.run(
-                ["view", target.name, "text", "--max-lines", "2000"], cwd=Path(tmp)
-            )
+        if len(data) > self.max_file_bytes:
+            return None
+        # Bounded: uploads run this on the request path, so cap concurrency
+        # and time rather than starting one .NET process per upload.
+        async with self._extract_slots:
+            with tempfile.TemporaryDirectory(prefix="officecli-extract-") as tmp:
+                target = Path(tmp) / f"upload{suffix}"
+                target.write_bytes(data)
+                result = await self._cli.run(
+                    ["view", target.name, "text", "--max-lines", "2000"],
+                    cwd=Path(tmp),
+                    tmpdir=Path(tmp),
+                    timeout=_EXTRACT_TIMEOUT_SECONDS,
+                )
         if not result.ok:
             return None
         text = result.stdout.strip()

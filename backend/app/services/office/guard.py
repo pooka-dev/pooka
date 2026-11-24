@@ -26,6 +26,7 @@ Positional DOM paths such as ``/slide[1]/shape[2]`` are document addresses,
 not file paths, and pass through untouched.
 """
 
+import html
 import json
 import re
 from collections.abc import Iterable
@@ -141,6 +142,7 @@ _MAX_POSITIONALS = {
     "merge": 2,
 }
 _TRAILING_PROPS_VERBS = frozenset({"set", "add"})
+_READ_ONLY_VERBS = frozenset({"view", "get", "query", "raw", "validate", "dump"})
 
 # `view` modes that only read the document and print text/HTML/SVG.
 VIEW_MODES = frozenset({"text", "annotated", "outline", "stats", "issues", "html", "svg"})
@@ -187,7 +189,7 @@ _DOM_FIELDS = frozenset(
         "index",
         "depth",
         "compact",
-        "dumpVersion",
+        "dumpversion",
     }
 )
 # Keys that always name a file officecli writes or reads: workspace names only.
@@ -213,10 +215,18 @@ _SOURCE_KEYS = frozenset(
         "fallback",
         "preview",
         "svg",
+        "background",
+        "bg",
+        "imagefill",
+        "fill",
     }
 )
+# `add --type diagram|flowchart` renders mermaid in a headless browser unless
+# render=native; that browser loads attacker-written HTML from file://.
+_DIAGRAM_TYPES = frozenset({"diagram", "flowchart"})
+_SAFE_DIAGRAM_RENDER = frozenset({"native", "shapes"})
 
-_URL_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
+_SCHEME_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*):(.*)$", re.DOTALL)
 _WINDOWS_DRIVE_RE = re.compile(r"^[a-zA-Z]:[\\/]")
 _SAFE_NAME_RE = re.compile(r"^[^/\\\x00-\x1f\x7f]+$")
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -285,73 +295,99 @@ class ArgumentGuard:
     def __init__(self, workspace: Path, *, allow_remote: bool = False) -> None:
         self.workspace = workspace
         self.allow_remote = allow_remote
+        # Set by check(): the document the command operates on, and whether
+        # the verb may write to it.
+        self.document: str | None = None
+        self.mutates = False
 
     # ------------------------------------------------------------------ values
 
     def check_value(self, value: str, *, key: str | None = None) -> None:
-        """Refuse a property / field value that reaches outside the workspace."""
+        """Refuse a property / field value that reaches outside the workspace.
+
+        Reading a file needs the file to exist, so for most keys a reference
+        is refused when it resolves outside the workspace to something that
+        exists. For keys officecli is known to open as sources, any outside
+        reference is refused. Candidates are what officecli may see: the value
+        trimmed, without control characters, and with ``scheme:`` prefixes
+        such as ``image:`` peeled off.
+        """
         if not isinstance(value, str) or not value:
             return
-        lowered_key = key.lower().strip() if key else None
-        # officecli trims surrounding whitespace before resolving a path, so
-        # check what it will see, and the value with control characters gone.
-        candidates = {value, value.strip(), _CONTROL_RE.sub("", value).strip()}
-        for candidate in candidates:
+        k = (key or "").strip().lower()
+        if "xml" in k:
+            self._check_xml(value)
+        for candidate in {value, value.strip(), _CONTROL_RE.sub("", value).strip()}:
             if not candidate:
                 continue
-            self._check_url(candidate, lowered_key)
-            if lowered_key in _STRICT_FILE_KEYS:
+            if k in _STRICT_FILE_KEYS:
                 safe_workspace_name(candidate)
                 continue
-            if not _looks_like_path(candidate):
-                continue
-            resolved = (self.workspace / Path(candidate).expanduser()).resolve()
-            if _inside(self.workspace, resolved):
-                continue
-            if lowered_key in _SOURCE_KEYS:
-                raise self._outside(key)
-            # Other keys: refuse when the path names something real (a file to
-            # read, a directory to write into). Text that merely starts with
-            # "/" (e.g. "/ Q4 summary") does not resolve and passes.
-            parent_exists = " " not in candidate and resolved.parent.exists()
-            if resolved.exists() or parent_exists:
-                raise self._outside(key)
+            self._check_reference(candidate, k)
 
-    def _check_url(self, value: str, key: str | None) -> None:
-        if not _URL_RE.match(value) or _WINDOWS_DRIVE_RE.match(value):
-            return
-        scheme = value.split(":", 1)[0].lower()
-        if scheme == "data":
-            return
-        if scheme in {"http", "https"} and value[len(scheme) :].startswith("://"):
-            if not self.allow_remote:
+    def _check_reference(self, text: str, key: str) -> None:
+        for _ in range(4):  # peel nested prefixes such as image:file:/x
+            match = _SCHEME_RE.match(text)
+            if not match or _WINDOWS_DRIVE_RE.match(text):
+                break
+            scheme, rest = match.group(1).lower(), match.group(2)
+            if scheme == "data":
+                return
+            if scheme in {"http", "https"} and rest.startswith("//"):
+                if not self.allow_remote:
+                    raise _refuse(
+                        "Remote URLs are disabled on this server (OFFICE_ALLOW_REMOTE_RESOURCES=false). "
+                        "Use a file from the workspace or a data: URI instead.",
+                        key=key,
+                    )
+                return
+            if scheme == "file" or rest.lstrip().startswith("//"):
                 raise _refuse(
-                    "Remote URLs are disabled on this server (OFFICE_ALLOW_REMOTE_RESOURCES=false). "
-                    "Use a file from the workspace or a data: URI instead.",
-                    key=key,
+                    f"'{scheme}:' references are not allowed in document properties.", key=key
                 )
+            text = rest.strip()
+        if not text or not _looks_like_path(text):
             return
-        if key in _SOURCE_KEYS or key in _STRICT_FILE_KEYS or scheme == "file":
-            raise _refuse(f"'{scheme}:' sources are not allowed in document properties.", key=key)
+        resolved = (self.workspace / Path(text).expanduser()).resolve()
+        if _inside(self.workspace, resolved):
+            return
+        # DOM addresses such as /slide[2] (slide-jump links, connector ends)
+        # do not exist on disk and pass for ordinary keys.
+        if key in _SOURCE_KEYS or resolved.exists():
+            raise self._outside(key)
 
     @staticmethod
     def _outside(key: str | None) -> OfficeArgumentError:
         return _refuse(
             "Property values may only reference files inside the conversation workspace "
-            "(use a bare file name such as logo.png).",
+            "(use a bare file name such as logo.png). Text values must not start with '/' or '~' "
+            "followed by a path outside it.",
             key=key,
         )
 
-    def _check_prop(self, raw: str) -> None:
+    def _check_prop(self, raw: str, collected: dict[str, str] | None = None) -> None:
         key, sep, value = raw.partition("=")
         if not sep:
             return  # officecli reports malformed props itself
+        if collected is not None:
+            collected[key.strip().lower()] = value
         self.check_value(value, key=key)
 
     @staticmethod
     def _check_xml(xml: str) -> None:
-        if _XML_FORBIDDEN_RE.search(xml):
-            raise _refuse("Raw XML may not contain file: URIs, external relationships or DTDs.")
+        for text in (xml, html.unescape(xml)):
+            if _XML_FORBIDDEN_RE.search(text):
+                raise _refuse("Raw XML may not contain file: URIs, external relationships or DTDs.")
+
+    @staticmethod
+    def _check_diagram(item_type: str | None, props: dict[str, str]) -> None:
+        if (item_type or "").strip().lower() not in _DIAGRAM_TYPES or "runxml" in props:
+            return
+        if props.get("render", "").strip().lower() not in _SAFE_DIAGRAM_RENDER:
+            raise _refuse(
+                "Diagrams use the built-in renderer here: add render=native "
+                "(e.g. --prop render=native). Browser rendering is disabled."
+            )
 
     # ------------------------------------------------------------------- batch
 
@@ -365,30 +401,56 @@ class ArgumentGuard:
         for index, item in enumerate(items):
             if not isinstance(item, dict):
                 raise _refuse("Each batch item must be a JSON object.", index=index)
-            command = str(item.get("command") or item.get("op") or "")
-            if command not in _BATCH_COMMANDS:
-                raise _refuse(
-                    f"Batch item {index}: command '{command}' is not allowed. "
-                    f"Allowed: {', '.join(sorted(_BATCH_COMMANDS))}.",
-                    index=index,
-                )
-            if command == "view" and str(item.get("mode", "")).strip().lower() not in VIEW_MODES:
-                raise _refuse(
-                    f"Batch item {index}: view mode must be one of {', '.join(sorted(VIEW_MODES))}.",
-                    index=index,
-                )
-            for field, value in item.items():
-                if field == "props":
-                    if isinstance(value, dict):
-                        for prop_key, prop_value in value.items():
-                            self._check_nested(prop_value, key=str(prop_key))
-                elif field == "xml":
-                    if isinstance(value, str):
-                        self._check_xml(value)
-                elif field == "mode":
-                    continue
-                elif field not in _DOM_FIELDS:
-                    self._check_nested(value, key=str(field))
+            self._check_batch_item(index, item)
+
+    def _check_batch_item(self, index: int, item: dict[str, Any]) -> None:
+        # officecli matches field names case-insensitively (BatchTypes.cs).
+        fields = [(str(name).lower(), value) for name, value in item.items()]
+        lowered = dict(fields)
+        command = str(lowered.get("command") or lowered.get("op") or "").strip().lower()
+        if command not in _BATCH_COMMANDS:
+            raise _refuse(
+                f"Batch item {index}: command '{command}' is not allowed. "
+                f"Allowed: {', '.join(sorted(_BATCH_COMMANDS))}.",
+                index=index,
+            )
+        if command == "view" and str(lowered.get("mode", "")).strip().lower() not in VIEW_MODES:
+            raise _refuse(
+                f"Batch item {index}: view mode must be one of {', '.join(sorted(VIEW_MODES))}.",
+                index=index,
+            )
+        props: dict[str, str] = {}
+        for name, value in fields:
+            if name == "props":
+                self._check_batch_props(index, value, props)
+            elif "xml" in name:
+                if isinstance(value, str):
+                    self._check_xml(value)
+            elif name == "mode" or name in _DOM_FIELDS:
+                continue
+            else:
+                self._check_nested(value, key=name)
+        if command == "add":
+            self._check_diagram(str(lowered.get("type") or ""), props)
+
+    def _check_batch_props(self, index: int, value: Any, collected: dict[str, str]) -> None:
+        # officecli accepts {"k": "v"} and ["k=v", ...] (LenientStringDictionaryConverter).
+        if value is None:
+            return
+        if isinstance(value, dict):
+            for prop_key, prop_value in value.items():
+                if isinstance(prop_value, str):
+                    collected[str(prop_key).strip().lower()] = prop_value
+                self._check_nested(prop_value, key=str(prop_key))
+        elif isinstance(value, list):
+            for entry in value:
+                if not isinstance(entry, str):
+                    raise _refuse(f'Batch item {index}: props entries must be "key=value" strings.')
+                self._check_prop(entry, collected)
+        else:
+            raise _refuse(
+                f'Batch item {index}: props must be an object or a list of "key=value" strings.'
+            )
 
     def _check_nested(self, value: Any, *, key: str) -> None:
         if isinstance(value, str):
@@ -440,6 +502,8 @@ class ArgumentGuard:
 
         options = {**_COMMON_OPTIONS, **VERB_OPTIONS[verb]}
         positionals: list[str] = []
+        props: dict[str, str] = {}
+        add_type: str | None = None
         i = 1
         while i < len(args):
             token = args[i]
@@ -466,12 +530,19 @@ class ArgumentGuard:
                         raise _refuse(f"Option {name} needs a value.", option=name)
                     value = args[i + 1]
                     i += 1
-                self._check_option(kind, value)
+                if kind == "prop":
+                    self._check_prop(value, props)
+                else:
+                    self._check_option(kind, value)
+                if name == "--type":
+                    add_type = value
             else:
                 positionals.append(token)
             i += 1
 
-        self._check_positionals(verb, positionals)
+        self._check_positionals(verb, positionals, props)
+        if verb == "add":
+            self._check_diagram(add_type, props)
         return args
 
     def _check_option(self, kind: OptionKind, value: str) -> None:
@@ -493,10 +564,12 @@ class ArgumentGuard:
         # "value" options (--type, --xpath, --find, --range, …) are document
         # addresses, text or numbers; officecli never opens them as files.
 
-    def _check_positionals(self, verb: str, positionals: list[str]) -> None:
+    def _check_positionals(self, verb: str, positionals: list[str], props: dict[str, str]) -> None:
         if not positionals:
             raise _refuse(f"'{verb}' needs a document file name, e.g. {verb} report.docx ...")
         safe_workspace_name(positionals[0], extensions=DOCUMENT_EXTENSIONS)
+        self.document = positionals[0]
+        self.mutates = verb not in _READ_ONLY_VERBS
         limit = _MAX_POSITIONALS[verb]
         extra = positionals[limit:]
         if extra:
@@ -506,7 +579,7 @@ class ArgumentGuard:
                     "Pass options with their -- names; see ['help', ...].",
                 )
             for token in extra:
-                self._check_prop(token)
+                self._check_prop(token, props)
         if (
             verb == "view"
             and len(positionals) > 1

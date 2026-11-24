@@ -269,3 +269,50 @@ async def test_review_attacks_do_not_touch_files_outside_the_workspace(tmp_path:
             await service.run(workspace, args)
     assert (outside / "secret.docx").read_bytes() == before
     assert not (outside / "x.html").exists()
+
+
+@pytest.mark.anyio
+async def test_adversarial_reads_through_batch_props_are_refused(tmp_path: Path) -> None:
+    from app.services.office import OfficeArgumentError
+
+    service = get_office_service()
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    secret = tmp_path / "secret.md"
+    secret.write_text("TOPSECRET")
+    await service.run(workspace, ["create", "x.docx"])
+    attacks = [
+        [{"command": "add", "parent": "/body", "type": "markdown", "props": ["src=../secret.md"]}],
+        [{"command": "add", "parent": "/body", "type": "markdown", "Props": {"src": str(secret)}}],
+    ]
+    for items in attacks:
+        with pytest.raises(OfficeArgumentError):
+            await service.run(workspace, ["batch", "x.docx", "--commands", json.dumps(items)])
+    text = await service.run(workspace, ["view", "x.docx", "text"])
+    assert "TOPSECRET" not in text.output
+
+
+@pytest.mark.anyio
+async def test_runs_leave_no_temp_dirs_and_restore_documents_on_timeout(tmp_path: Path) -> None:
+    service = get_office_service()
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    await service.run(workspace, ["create", "x.docx"])
+    await service.run(
+        workspace, ["add", "x.docx", "/body", "--type", "paragraph", "--prop", "text=Keep me"]
+    )
+    before = (workspace / "x.docx").read_bytes()
+
+    cli = service._require_cli()
+    original = cli.timeout
+    cli.timeout = 0.001  # every run times out → officecli is killed mid-run
+    try:
+        run = await service.run(
+            workspace, ["add", "x.docx", "/body", "--type", "paragraph", "--prop", "text=Lost"]
+        )
+    finally:
+        cli.timeout = original
+    assert run.result.timed_out
+    assert (workspace / "x.docx").read_bytes() == before
+    assert not [p for p in workspace.iterdir() if p.name.startswith(".tmp-")]
+    assert [f.name for f in service.list_files(workspace)] == ["x.docx"]

@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import shutil
+import signal
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -28,7 +29,9 @@ _FIXED_ENV = {
 }
 # Only these variables of the server's environment reach the child process —
 # API keys and database credentials never do.
-_PASSTHROUGH_ENV = ("PATH", "LANG", "LC_ALL", "TZ", "TMPDIR", "OFFICECLI_MMDC")
+# OFFICECLI_MMDC is left out on purpose: it would enable browser-based diagram
+# rendering, and the guard only allows render=native.
+_PASSTHROUGH_ENV = ("PATH", "LANG", "LC_ALL", "TZ")
 
 
 def resolve_binary(configured: str) -> str | None:
@@ -79,7 +82,7 @@ class OfficeCli:
         self.timeout = timeout
         self.home = home
 
-    def _env(self) -> dict[str, str]:
+    def _env(self, tmpdir: Path | None) -> dict[str, str]:
         env = {k: os.environ[k] for k in _PASSTHROUGH_ENV if k in os.environ}
         env.update(_FIXED_ENV)
         # officecli keeps config/state under $HOME/.officecli; keep it out of
@@ -87,34 +90,54 @@ class OfficeCli:
         self.home.mkdir(parents=True, exist_ok=True)
         env["HOME"] = str(self.home)
         env["OFFICECLI_STATE_DIR"] = str(self.home / "state")
+        # Temp files (large batch output, screenshots, mermaid HTML) go to a
+        # per-run folder the caller deletes, never to the shared system temp.
+        if tmpdir is not None:
+            env["TMPDIR"] = env["TMP"] = env["TEMP"] = str(tmpdir)
         return env
 
-    async def run(self, args: list[str], *, cwd: Path, stdin: bytes | None = None) -> OfficeResult:
+    @staticmethod
+    async def _kill(proc: asyncio.subprocess.Process) -> None:
+        """Kill officecli and anything it started (browsers, mmdc)."""
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(proc.wait(), timeout=5)
+
+    async def run(
+        self,
+        args: list[str],
+        *,
+        cwd: Path,
+        tmpdir: Path | None = None,
+        timeout: float | None = None,
+    ) -> OfficeResult:
         try:
             proc = await asyncio.create_subprocess_exec(
                 self.binary,
                 *args,
                 cwd=str(cwd),
-                env=self._env(),
-                stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
+                env=self._env(tmpdir),
+                stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,  # own process group → killpg reaches children
             )
         except OSError as e:
             raise OfficeUnavailableError(
                 message=f"Could not start officecli: {e}", details={"binary": self.binary}
             ) from e
         try:
-            stdout, stderr = await asyncio.wait_for(proc.communicate(stdin), timeout=self.timeout)
+            stdout, stderr = await asyncio.wait_for(
+                proc.communicate(), timeout=timeout or self.timeout
+            )
         except TimeoutError:
-            with contextlib.suppress(ProcessLookupError):
-                proc.kill()
-            with contextlib.suppress(Exception):
-                await proc.wait()
+            await self._kill(proc)
             return OfficeResult(exit_code=-1, stdout="", stderr="", timed_out=True)
         except asyncio.CancelledError:
-            with contextlib.suppress(ProcessLookupError):
-                proc.kill()
+            await asyncio.shield(self._kill(proc))
             raise
         return OfficeResult(
             exit_code=proc.returncode if proc.returncode is not None else -1,
