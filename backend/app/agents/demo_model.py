@@ -70,7 +70,7 @@ _DECK = json.dumps(
             "command": "add",
             "parent": "/",
             "type": "slide",
-            "props": {"title": "Q4 Business Review", "background": "1A1A2E"},
+            "props": {"title": "Q4 Business Review"},
         },
         {"command": "add", "parent": "/", "type": "slide", "props": {"title": "Revenue +25% QoQ"}},
         {
