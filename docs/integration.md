@@ -202,9 +202,10 @@ assistant replies.
 `{OFFICE_WORKSPACE_DIR}/{conversation_id}/` — flat folder per conversation.
 Office attachments the user uploads are copied in (and their text is extracted
 with `officecli view text`, so the model can read them before editing).
-Rendered previews are cached in a hidden `.preview/` folder. Deleting a
-conversation does not yet delete its folder — add a cleanup job (see
-`app/commands/cleanup.py`) if you keep many conversations.
+Diagrams add `<name>.html`, `<name>.svg` and `<name>.archify.json`. Rendered
+previews are cached in a hidden `.preview/` folder, and the PII vault (when
+`PII_MODE` is on) is the hidden `.pii-vault`. Deleting a conversation deletes
+its folder; archived conversations keep theirs.
 
 ## Archify diagrams
 
