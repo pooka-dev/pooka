@@ -29,7 +29,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # https://github.com/iOfficeAI/OfficeCLI). Override with --build-arg.
 FROM python:3.12-slim AS officecli
 ARG OFFICECLI_VERSION=v1.0.163
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY scripts/install-officecli.sh /tmp/install-officecli.sh
 RUN OFFICECLI_VERSION=$OFFICECLI_VERSION sh /tmp/install-officecli.sh /opt/officecli
@@ -48,7 +48,7 @@ COPY --from=builder /app /app
 
 # OfficeCLI is a self-contained .NET binary; it needs ICU for globalization.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         $(apt-cache search --names-only '^libicu[0-9]+$' | cut -d' ' -f1 | head -n1) \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=officecli /opt/officecli/officecli /usr/local/bin/officecli
