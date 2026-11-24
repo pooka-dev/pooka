@@ -83,7 +83,7 @@ describe("A2uiSurfaces", () => {
     });
     fireEvent.click(button);
     await waitFor(() => expect(onAction).toHaveBeenCalledTimes(1));
-    expect(onAction.mock.calls[0][0]).toMatchObject({
+    expect(onAction.mock.calls[0]?.[0]).toMatchObject({
       name: "make_shorter",
       surfaceId: "doc_test",
       context: { file: "deck.pptx" },
@@ -97,6 +97,21 @@ describe("A2uiSurfaces", () => {
     fireEvent.click(host.querySelector("button")!);
     await new Promise((r) => setTimeout(r, 50));
     expect(onAction).not.toHaveBeenCalled();
+  });
+
+  it("survives re-renders that pass an equal but new messages array", async () => {
+    const tree = () => (
+      <A2uiHostProvider value={{ conversationId: "conv-1" }}>
+        <A2uiSurfaces messages={structuredClone(messages)} />
+      </A2uiHostProvider>
+    );
+    const view = render(tree());
+    await screen.findByTestId("office-document");
+    view.rerender(tree());
+    view.rerender(tree());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText(/could not be displayed/)).toBeNull();
+    expect(screen.getAllByTestId("office-document")).toHaveLength(1);
   });
 
   it("shows an error for messages the renderer rejects", async () => {

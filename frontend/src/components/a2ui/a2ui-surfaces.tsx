@@ -74,7 +74,6 @@ export interface A2uiSurfacesProps {
 
 export default function A2uiSurfaces({ messages }: A2uiSurfacesProps) {
   const host = useA2uiHost();
-  const [error, setError] = useState<string | null>(null);
 
   // The action handler reads the latest host through a ref, so the processor
   // (and the rendered surface state) survives `busy` flipping between turns.
@@ -83,9 +82,14 @@ export default function A2uiSurfaces({ messages }: A2uiSurfacesProps) {
     hostRef.current = host;
   }, [host]);
 
-  const processor = useMemo(() => {
+  // Parents re-parse tool results on every render, so `messages` is a new
+  // array each time. Key the processor by content: a surface is created once,
+  // and re-renders never replay `createSurface` ("Surface … already exists").
+  const payloadKey = useMemo(() => JSON.stringify(messages), [messages]);
+
+  const { processor, error } = useMemo(() => {
     ensureStyles();
-    return new MessageProcessor<ReactCatalogComponent>(
+    const p = new MessageProcessor<ReactCatalogComponent>(
       [basicCatalog as never, officeCatalog as never],
       (action) => {
         const { onAction, busy } = hostRef.current;
@@ -93,28 +97,32 @@ export default function A2uiSurfaces({ messages }: A2uiSurfacesProps) {
         onAction(action as unknown as A2uiAction);
       },
     );
-  }, [hostRef]);
+    try {
+      p.processMessages(JSON.parse(payloadKey) as never);
+      return { processor: p, error: null };
+    } catch (e) {
+      return { processor: p, error: e instanceof Error ? e.message : String(e) };
+    }
+  }, [payloadKey]);
 
-  const [surfaces, setSurfaces] = useState<SurfaceModel<ReactCatalogComponent>[]>([]);
+  const [surfaces, setSurfaces] = useState<SurfaceModel<ReactCatalogComponent>[]>(() =>
+    Array.from(processor.model.surfacesMap.values()),
+  );
 
   useEffect(() => {
     const sync = () => setSurfaces(Array.from(processor.model.surfacesMap.values()));
+    sync();
     const created = processor.onSurfaceCreated(sync);
     const deleted = processor.onSurfaceDeleted(sync);
-    try {
-      processor.processMessages(messages as never);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-    sync();
     return () => {
       created.unsubscribe();
       deleted.unsubscribe();
     };
-  }, [processor, messages]);
+  }, [processor]);
 
-  useEffect(() => () => processor.dispose(), [processor]);
+  // No dispose() on unmount: StrictMode's simulated unmount would dispose the
+  // memoized processor while it is still in use. An unreferenced processor
+  // is garbage-collected with its surfaces.
 
   if (error) {
     return (

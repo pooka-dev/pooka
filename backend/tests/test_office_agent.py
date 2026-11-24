@@ -199,3 +199,36 @@ async def test_extract_text_reads_uploaded_xlsx(tmp_path: Path) -> None:
     await service.run(tmp_path, ["set", "book.xlsx", "/Sheet1/A1", "--prop", "text=Revenue"])
     text = await service.extract_text((tmp_path / "book.xlsx").read_bytes(), "upload.xlsx")
     assert text is not None and "Revenue" in text
+
+
+@pytest.mark.anyio
+async def test_demo_model_builds_report_then_deck_from_ui_action(tmp_path: Path) -> None:
+    from app.agents.a2ui import format_ui_action
+    from app.agents.demo_model import build_demo_model
+
+    deps = Deps(workspace=tmp_path, a2ui=create_processor(CAPS))
+    assistant = get_agent(model_name="openai/unused")
+    model = build_demo_model()
+
+    first = await assistant.agent.run("anything", deps=deps, model=model)
+    assert "report.docx" in first.output
+    assert (tmp_path / "report.docx").is_file()
+    ui_returns = [
+        p
+        for m in first.all_messages()
+        for p in getattr(m, "parts", [])
+        if isinstance(p, ToolReturnPart) and p.tool_name == "show_ui"
+    ]
+    assert ui_returns and ui_returns[0].metadata and ui_returns[0].metadata["a2ui"]
+
+    action = {
+        "name": "make_slides",
+        "surfaceId": "next_steps",
+        "context": {"source": "report.docx"},
+    }
+    second = await assistant.agent.run(
+        format_ui_action(action), deps=deps, model=model, message_history=first.all_messages()
+    )
+    assert "deck.pptx" in second.output
+    outline = await get_office_service().run(tmp_path, ["view", "deck.pptx", "outline"])
+    assert "4 slides" in outline.output

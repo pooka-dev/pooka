@@ -63,6 +63,13 @@ def _build_model(
     """
     name = model_name or settings.AI_MODEL
     lowered = name.lower()
+    if lowered == "demo":
+        # Scripted walkthrough of the document + UI tools; no API key needed.
+        if settings.ENVIRONMENT == "production":
+            raise ValueError("The scripted 'demo' model is disabled in production.")
+        from app.agents.demo_model import build_demo_model
+
+        return build_demo_model()  # type: ignore[return-value]
     if "/" in lowered:
         prefix, _, rest = lowered.partition("/")
         if prefix == "openai":
