@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>공지 목록 · 한빛테크 파트너 포털</title>
+  <style>
+    :root { color-scheme: light; font-family: "Inter", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; color: #172b37; background: #f3f6f8; line-height: 1.65; }
+    * { box-sizing: border-box; }
+    body { margin: 0; word-break: keep-all; }
+    a { color: #145774; text-underline-offset: .22em; }
+    a:hover { color: #0c3447; }
+    a:focus-visible { outline: 3px solid #e2a528; outline-offset: 4px; }
+    header { background: #153f52; color: white; border-bottom: 4px solid #68a6a5; }
+    .inner { width: min(900px, calc(100% - 40px)); margin-inline: auto; }
+    header .inner { padding-block: 20px; display: flex; align-items: baseline; gap: 14px; }
+    header strong { font-size: 23px; letter-spacing: -.06em; }
+    header span { color: #d9e9ec; font-size: 15px; }
+    main { margin-top: clamp(32px, 7vh, 72px); }
+    .back { display: inline-block; margin-bottom: 14px; font-size: 14px; }
+    h1 { font-size: clamp(26px, 3.2vw, 38px); letter-spacing: -.055em; line-height: 1.26; margin: 0 0 24px; }
+    table { border-collapse: collapse; width: 100%; background: white; text-align: left; border-top: 2px solid #395563; }
+    th, td { padding: 17px clamp(10px, 2.2vw, 26px); border-bottom: 1px solid #d6dfe3; }
+    th { background: #edf2f4; color: #475a64; font-size: 13px; }
+    td { font-size: 16px; }
+    .date { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .article { background: white; border-top: 2px solid #395563; padding: clamp(20px, 4vw, 42px); }
+    .article h1 { margin-bottom: 12px; }
+    .byline { margin: 0; color: #546671; font-size: 14px; }
+    .article-body { border-top: 1px solid #dbe3e6; margin-top: 24px; padding-top: 4px; }
+    .article-body p { margin: 16px 0; }
+    .change th, .change td { width: 50%; }
+    footer { margin-top: 32px; padding-bottom: 24px; font-size: 13px; color: #536771; }
+    @media (max-width: 540px) {
+      .inner { width: calc(100% - 28px); }
+      td { font-size: 14px; }
+      .department { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <header><div class="inner"><strong>한빛테크</strong><span>파트너 포털</span></div></header>
+  <main class="inner">
+    <section id="notice-list" aria-labelledby="list-title">
+      <h1 id="list-title">공지 목록</h1>
+      <table aria-label="파트너 공지">
+        <thead><tr><th scope="col">제목</th><th scope="col" class="department">담당 부서</th><th scope="col">게시일</th></tr></thead>
+        <tbody><tr>
+          <td><a id="open-notice" href="#november-delivery">11월 납품 일정 변경</a></td>
+          <td class="department">납품관리팀</td><td class="date"><time datetime="2026-11-25">2026.11.25</time></td>
+        </tr></tbody>
+      </table>
+    </section>
+    <section id="notice-detail" aria-labelledby="detail-title" hidden>
+      <a class="back" href="#notices">← 공지 목록</a>
+      <article class="article">
+        <h1 id="detail-title" tabindex="-1">11월 납품 일정 변경</h1>
+        <p class="byline">납품관리팀　·　<time datetime="2026-11-25">2026.11.25</time></p>
+        <div class="article-body">
+          <p>한빛테크의 11월 정기 납품 1건에 대해 아래와 같이 납품일을 변경합니다.</p>
+          <table class="change" aria-label="변경 전후 납품일">
+            <thead><tr><th scope="col">기존 납품일</th><th scope="col">변경 납품일</th></tr></thead>
+            <tbody><tr><td>11월 28일</td><td><strong>12월 5일</strong></td></tr></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+  </main>
+  <footer class="inner">화면 시연용 합성 자료</footer>
+  <script>
+    const list = document.getElementById("notice-list");
+    const detail = document.getElementById("notice-detail");
+    function showRoute(focus) {
+      const showDetail = location.hash === "#november-delivery";
+      list.hidden = showDetail;
+      detail.hidden = !showDetail;
+      document.title = (showDetail ? "11월 납품 일정 변경" : "공지 목록") + " · 한빛테크 파트너 포털";
+      if (focus) document.getElementById(showDetail ? "detail-title" : "open-notice").focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+    window.addEventListener("hashchange", () => showRoute(true));
+    showRoute(false);
+  </script>
+</body>
+</html>
