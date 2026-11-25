@@ -13,13 +13,13 @@ needed, then run:
 make install
 make db-upgrade
 make create-admin
-make run-demo
+make run
 ```
 
 Start the frontend in a second terminal with `cd frontend && bun install && bun dev`.
 Open the [local UI](http://127.0.0.1:3000) or check
 [backend readiness](http://127.0.0.1:8000/api/v1/health/ready).
-Use `make run` to start with the configured model. For a local production frontend
+For chat, sign in to Claude Code or Codex on the same computer. For a local production frontend
 build over HTTP, set `COOKIE_SECURE=false` when starting it on loopback.
 
 ## Data and updates

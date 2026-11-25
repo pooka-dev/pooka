@@ -1,188 +1,106 @@
+import { randomUUID } from "node:crypto";
+import { expect, test } from "@playwright/test";
 
-import { test, expect } from "@playwright/test";
+const doctor = {
+  runtimes: [
+    { id: "claude", label: "Claude Code", model: "claude-opus-5-5", available: true },
+    { id: "codex", label: "Codex CLI", model: "gpt-6.2-astra", available: true },
+  ],
+  priorities: { chat: ["claude", "codex"], document: [], web: [] },
+};
 
-test.describe("AI Chat", () => {
-  // Use authenticated state
-  test.use({
-    storageState: ".playwright/.auth/user.json",
-  });
-
-  test.beforeEach(async ({ page }) => {
-    await page.goto("/chat");
-  });
-
-  test.describe("Chat Interface", () => {
-    test("should display chat container", async ({ page }) => {
-      // Chat container should be visible
-      await expect(page.getByRole("main")).toBeVisible();
-
-      // Input should be present
-      const input = page.getByRole("textbox", { name: /message|type|ask/i }).or(
-        page.getByPlaceholder(/message|type|ask/i)
-      );
-      await expect(input).toBeVisible();
-    });
-
-    test("should have send button", async ({ page }) => {
-      const sendButton = page.getByRole("button", { name: /send|submit/i }).or(
-        page.locator('button[type="submit"]')
-      );
-      await expect(sendButton).toBeVisible();
-    });
-
-    test("should allow typing a message", async ({ page }) => {
-      const input = page.getByRole("textbox").first();
-      await input.fill("Hello, AI assistant!");
-      await expect(input).toHaveValue("Hello, AI assistant!");
-    });
-  });
-
-  test.describe("Chat Functionality", () => {
-    test("should send message and receive response", async ({ page }) => {
-      const input = page.getByRole("textbox").first();
-      const sendButton = page.getByRole("button", { name: /send|submit/i }).or(
-        page.locator('button[type="submit"]')
-      );
-
-      // Send a message
-      await input.fill("Hello!");
-      await sendButton.click();
-
-      // User message should appear in chat
-      await expect(page.getByText("Hello!")).toBeVisible();
-
-      // Wait for AI response (with reasonable timeout)
-      await expect(
-        page.locator("[data-role='assistant']").or(
-          page.getByText(/thinking|processing/i)
-        )
-      ).toBeVisible({ timeout: 30000 });
-    });
-
-    test("should show loading state while waiting for response", async ({ page }) => {
-      const input = page.getByRole("textbox").first();
-      const sendButton = page.getByRole("button", { name: /send|submit/i }).or(
-        page.locator('button[type="submit"]')
-      );
-
-      // Send a message
-      await input.fill("What is 2 + 2?");
-      await sendButton.click();
-
-      // Should show some loading indicator
-      await expect(
-        page.getByText(/thinking|loading|processing/i).or(
-          page.locator(".animate-pulse, .animate-spin")
-        )
-      ).toBeVisible();
-    });
-
-    test("should clear input after sending", async ({ page }) => {
-      const input = page.getByRole("textbox").first();
-      const sendButton = page.getByRole("button", { name: /send|submit/i }).or(
-        page.locator('button[type="submit"]')
-      );
-
-      await input.fill("Test message");
-      await sendButton.click();
-
-      // Input should be cleared
-      await expect(input).toHaveValue("");
-    });
-  });
-
-  test.describe("Message Display", () => {
-    test("should display user messages correctly", async ({ page }) => {
-      const input = page.getByRole("textbox").first();
-      const sendButton = page.getByRole("button", { name: /send|submit/i }).or(
-        page.locator('button[type="submit"]')
-      );
-
-      await input.fill("My test message");
-      await sendButton.click();
-
-      // Message should be styled as user message
-      const userMessage = page.locator("[data-role='user']").or(
-        page.getByText("My test message")
-      );
-      await expect(userMessage).toBeVisible();
-    });
-
-    test("should support multiple messages", async ({ page }) => {
-      const input = page.getByRole("textbox").first();
-      const sendButton = page.getByRole("button", { name: /send|submit/i }).or(
-        page.locator('button[type="submit"]')
-      );
-
-      // Send first message
-      await input.fill("First message");
-      await sendButton.click();
-      await expect(page.getByText("First message")).toBeVisible();
-
-      // Wait for response
-      await page.waitForTimeout(1000);
-
-      // Send second message
-      await input.fill("Second message");
-      await sendButton.click();
-      await expect(page.getByText("Second message")).toBeVisible();
-
-      // Both messages should be visible
-      await expect(page.getByText("First message")).toBeVisible();
-      await expect(page.getByText("Second message")).toBeVisible();
-    });
-  });
-
-  test.describe("Keyboard Navigation", () => {
-    test("should send message on Enter key", async ({ page }) => {
-      const input = page.getByRole("textbox").first();
-
-      await input.fill("Keyboard test");
-      await input.press("Enter");
-
-      // Message should be sent
-      await expect(page.getByText("Keyboard test")).toBeVisible();
-    });
-
-    test("should support Shift+Enter for new line", async ({ page }) => {
-      const input = page.getByRole("textbox").first();
-
-      await input.fill("Line 1");
-      await input.press("Shift+Enter");
-      await input.type("Line 2");
-
-      // Should contain multiline text (behavior may vary)
-      const value = await input.inputValue();
-      expect(value).toContain("Line 1");
-    });
-  });
+test.beforeEach(async ({ page }) => {
+  const credentials = { email: `cli-${randomUUID()}@example.com`, password: randomUUID() + "Aa1!" };
+  expect((await page.request.post("/api/auth/register", { data: credentials })).status()).toBe(201);
+  expect((await page.request.post("/api/auth/login", { data: credentials })).ok()).toBeTruthy();
+  await page.route("**/api/workbench/runtime/doctor", (r) => r.fulfill({ json: doctor }));
+  // Every CLI endpoint is intercepted. Tests run without a provider account.
+  await page.route("**/cli-chat", (r) => r.fulfill({ json: { messages: [] } }));
+  await page.goto("/chat");
+  await page.getByRole("button", { name: "Reject optional" }).click();
 });
 
-test.describe("Conversation Persistence", () => {
-  test.use({
-    storageState: ".playwright/.auth/user.json",
+test("the primary composer uses the selected account CLI with per-message permission", async ({
+  page,
+}) => {
+  const input = page.getByRole("textbox", { name: "CLI 입력" });
+  const consent = page.getByRole("checkbox", { name: "이번 입력의 외부 CLI 전송을 허용합니다." });
+  const send = page.getByRole("button", { name: "CLI에 보내기" });
+  const selected = page.getByRole("combobox", { name: "실행기", exact: true });
+  await expect(selected).toHaveValue("claude");
+  await expect(selected.locator("option")).toHaveCount(2);
+  await expect(page.getByLabel("노력 수준")).toHaveValue("medium");
+  await expect(send).toBeDisabled();
+
+  let release!: () => void;
+  const firstAnswer = new Promise<void>((resolve) => {
+    release = resolve;
   });
-
-  test("should show conversation list", async ({ page }) => {
-    await page.goto("/chat");
-
-    // Should have some way to view conversation history.
-    // List may or may not be visible depending on UI — just ensure the
-    // locator resolves without throwing.
-    void page.getByRole("list").or(page.locator("[data-testid='conversation-list']"));
+  let count = 0;
+  await page.route("**/cli-chat", async (r) => {
+    if (r.request().method() === "GET") return r.fulfill({ json: { messages: [] } });
+    count++;
+    if (count === 1) await firstAnswer;
+    const text = `실행 결과 ${count}`;
+    return r.fulfill({
+      contentType: "application/x-ndjson",
+      body: [{ type: "start" }, { type: "text", text }, { type: "done" }]
+        .map((o) => JSON.stringify(o))
+        .join("\n"),
+    });
   });
+  await input.fill("첫 줄");
+  await input.press("Shift+Enter");
+  await input.pressSequentially("second line");
+  await expect(input).toHaveValue("첫 줄\nsecond line");
+  await consent.check();
+  await input.press("Enter");
+  await expect(page.getByRole("button", { name: "실행 중지" })).toBeVisible();
+  await expect(input).toHaveValue("");
+  release();
+  await expect(page.getByText("실행 결과 1", { exact: true })).toBeVisible();
+  await expect(consent).not.toBeChecked();
+  await input.fill("두 번째 질문");
+  await consent.check();
+  await send.click();
+  await expect(page.getByText("실행 결과 2", { exact: true })).toBeVisible();
+  await expect(page.getByText("실행 결과 1", { exact: true })).toBeVisible();
+  expect(count).toBe(2);
+});
 
-  test("should create new conversation", async ({ page }) => {
-    await page.goto("/chat");
+test("an unavailable installation can still open local room tools", async ({ page }) => {
+  await page.route("**/api/workbench/runtime/doctor", (r) =>
+    r.fulfill({
+      json: {
+        ...doctor,
+        runtimes: doctor.runtimes.map((item) => ({
+          ...item,
+          available: false,
+          detail: "로그인 필요",
+        })),
+      },
+    }),
+  );
+  await page.reload();
+  await expect(page.getByRole("combobox", { name: "실행기", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "CLI에 보내기" })).toBeDisabled();
+  await page.getByRole("button", { name: "방 작업" }).click();
+  await expect(page.getByRole("button", { name: "작업용 채팅방 만들기" })).toBeVisible();
+});
 
-    // Find new conversation button
-    const newChatButton = page.getByRole("button", { name: /new|create/i }).or(
-      page.getByText(/new chat/i)
-    );
-
-    if (await newChatButton.isVisible()) {
-      await newChatButton.click();
-      // Should start a new conversation
-    }
+test("a rejected CLI request shows its error without retrying another provider", async ({
+  page,
+}) => {
+  const attempts: string[] = [];
+  await page.route("**/cli-chat", (r) => {
+    attempts.push(r.request().postDataJSON().engine);
+    return r.fulfill({ status: 503, json: { detail: "CLI 계정 로그인이 필요합니다." } });
   });
+  await page.getByRole("textbox", { name: "CLI 입력" }).fill("합성 입력");
+  await page.getByRole("checkbox", { name: /이번 입력의 외부/ }).check();
+  await page.getByRole("button", { name: "CLI에 보내기" }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "CLI 계정 로그인이 필요합니다." }),
+  ).toBeVisible();
+  expect(attempts).toEqual(["claude"]);
 });

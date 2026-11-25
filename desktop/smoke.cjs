@@ -179,7 +179,7 @@ test(
     t.after(() =>
       fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }),
     );
-    const env = { ...process.env, DEBUG: "false", AI_MODEL: "demo" };
+    const env = { ...process.env, DEBUG: "false" };
     delete env.ELECTRON_RUN_AS_NODE;
     const source =
       (process.env.POOKA_SMOKE_SOURCE ?? process.env.AGENT_KIT_SMOKE_SOURCE) ===
@@ -213,6 +213,13 @@ test(
         const page = await app.firstWindow({ timeout: 60000 });
         await page.waitForURL(/\/chat\/?$/, { timeout: 60000 });
         await page.getByRole("button", { name: "방 작업" }).first().waitFor();
+        const effort = page.getByRole("combobox", { name: "노력 수준" });
+        await effort.waitFor();
+        assert.equal(await effort.inputValue(), "medium");
+        assert.deepEqual(
+          await effort.locator("option").evaluateAll((options) => options.map((o) => o.value)),
+          ["low", "medium", "high"],
+        );
         const profileInfo = await page.evaluate(async () => {
           const r = await fetch("/api/auth/me");
           const user = await r.json();

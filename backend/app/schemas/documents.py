@@ -102,7 +102,7 @@ class RunApprove(Contract):
 
 class RunExecute(Contract):
     engine: Literal[
-        "local", "managed", "codex", "claude", "gemini", "claude-local", "claude-managed", "company"
+        "local", "managed", "codex", "claude", "claude-local", "claude-managed", "company"
     ]
     allow_external: bool = False
     preview_id: str | None = Field(default=None, min_length=1, max_length=128)

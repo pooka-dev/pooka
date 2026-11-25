@@ -1,5 +1,7 @@
 # Architecture Guide
 
+The desktop app owns the workflow, its privacy policy and its local records. The [agent runtime proposal](adr/0003-agent-runtime-contract.md) describes the boundary with interchangeable execution engines. [Current runtime behavior](specs/protected-runtime.md) covers the CLI and document paths available today.
+
 This project follows a **Repository + Service** layered architecture.
 Every feature — users, conversations, files, RAG documents, sync sources — uses
 the same pattern: **Models → Schemas → Repositories → Services → Endpoints**.

@@ -10,6 +10,7 @@
 | 채팅 첨부파일, HWP·HWPX, 원본 다운로드 | [파일 처리](../file-processing.md) |
 | Electron 트레이·로컬 저장·시간대 예약·로그인 인계 | [데스크톱 사용과 웹 수집](desktop-runtime.md) |
 | 문서 정규화·셀 변경·출처·버전 승인 및 복원 | [문서 검토](document-review.md) |
+| Claude Code·Codex 일반 채팅, 모델·노력 수준과 전송 | [구독형 CLI 실행](protected-runtime.md#채팅방의-실행기) |
 | 채팅의 PII 탐지와 복원 | [보호 방식과 로컬 탐지 모델](../integration.md#personal-data-protection-optional) |
 | 문서 모델 선택·발신 미리보기·한국어 NER·터미널 프록시 | [보호 실행과 검증 결과](protected-runtime.md) |
 | 계정과 리소스 접근 | [권한](../permissions.md) |

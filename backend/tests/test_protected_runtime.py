@@ -32,6 +32,7 @@ from app.services.protected_runtime import (
     save_alias,
     update_priority,
 )
+from app.services.protected_runtime.models import CliTurn, RuntimePriority
 from app.services.protected_runtime.privacy import RestoredStream
 
 
@@ -112,7 +113,7 @@ def test_stream_roundtrip_at_every_character_boundary():
 
 @pytest.mark.anyio
 async def test_real_serialized_http_request_contains_only_masked_fields(monkeypatch):
-    monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "synthetic-model")
+    monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "gpt-6.2-astra")
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "unit-test-key")
     captured = []
 
@@ -161,6 +162,10 @@ async def test_real_serialized_http_request_contains_only_masked_fields(monkeypa
     ):
         with pytest.raises(ProtectionError):
             await run_protected_document(**(args | overrides))
+    assert len(captured) == 1
+    monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "retired-model")
+    with pytest.raises(ProtectionError):
+        await run_protected_document(**args)
     assert len(captured) == 1
 
 
@@ -275,6 +280,20 @@ async def test_real_sqlite_room_alias_and_priorities_survive_restart_and_do_not_
             db.add_all([room, other])
             await db.flush()
             await save_alias(db, room.id, AliasChoice(alias="가람", canonical="가람기업"))
+            db.add(
+                RuntimePriority(
+                    user_id=a.id, task="chat", engines=["gemini", "local", "codex", "claude"]
+                )
+            )
+            for i in range(4):
+                db.add(
+                    CliTurn(conversation_id=room.id, engine="codex", prompt=str(i), answer=str(i))
+                )
+            db.add(
+                CliTurn(
+                    conversation_id=other.id, engine="claude", prompt="private", answer="private"
+                )
+            )
             await update_priority(
                 db, a.id, PriorityUpdate(task="document", order=["claude", "local"])
             )
@@ -283,15 +302,70 @@ async def test_real_sqlite_room_alias_and_priorities_survive_restart_and_do_not_
             assert await room_dictionary(db, other.id) == ({}, {})
             assert (await read_priorities(db, a.id))["document"] == ["claude", "local"]
             assert (await read_priorities(db, b.id))["document"][0] == "local"
+            assert (await read_priorities(db, b.id))["chat"] == ["claude", "codex"]
+            assert (await read_priorities(db, a.id))["chat"] == ["codex", "claude"]
+            assert await cli.recent_cli_turns(db, room.id) == [
+                (str(i), str(i)) for i in range(1, 4)
+            ]
+            db.add(
+                CliTurn(
+                    conversation_id=room.id, engine="claude", prompt="oversized", answer="a" * 12000
+                )
+            )
+            await db.flush()
+            assert await cli.recent_cli_turns(db, room.id) == []
+    finally:
+        await dbengine.dispose()
+
+
+@pytest.mark.anyio
+async def test_completed_cli_turn_updates_room_recency_and_cannot_revive_a_deleted_room(
+    tmp_path, monkeypatch
+):
+    from uuid import uuid4
+
+    dbengine = create_sqlite_engine(
+        URL.create("sqlite+aiosqlite", database=str(tmp_path / "rooms.sqlite3"))
+    )
+    sessions = async_sessionmaker(dbengine, expire_on_commit=False)
+
+    async def reply(binary, cwd, text, effort):
+        yield "완료"
+
+    monkeypatch.setattr(cli, "_claude", reply)
+    monkeypatch.setattr(cli, "get_db_context", sessions.begin)
+    req = cli.CliRequest(engine="claude", text="합성", allow_external=True, protected=False)
+    try:
+        async with dbengine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with sessions.begin() as db:
+            room = Conversation(title="임시 방")
+            db.add(room)
+            await db.flush()
+            assert room.updated_at is None
+
+        async def run(target):
+            return [
+                json.loads(line)["type"]
+                async for line in cli.stream_cli(target, req, "fake", {}, {}, [])
+            ]
+
+        assert (await run(room.id))[-1] == "done"
+        async with sessions.begin() as db:
+            saved = await db.get(Conversation, room.id)
+            assert saved.updated_at is not None and await cli.recent_cli_turns(db, room.id) == [
+                ("합성", "완료")
+            ]
+        assert (await run(uuid4()))[-1] == "error"
     finally:
         await dbengine.dispose()
 
 
 @pytest.mark.anyio
 async def test_doctor_distinguishes_missing_protocol_and_logged_out(monkeypatch):
-    monkeypatch.setattr(doctor.shutil, "which", lambda name: None)
+    monkeypatch.setattr(doctor, "resolve_cli", lambda name: None)
     assert not (await doctor._cli("codex")).installed
-    monkeypatch.setattr(doctor.shutil, "which", lambda name: "/test/bin/codex")
+    monkeypatch.setattr(doctor, "resolve_cli", lambda name: "/test/bin/codex")
     monkeypatch.setattr(doctor, "_probe", AsyncMock(return_value=(0, "old help")))
     assert (await doctor._cli("codex")).protocol == "unsupported"
     monkeypatch.setattr(
@@ -312,12 +386,24 @@ def send(event): print(json.dumps(event),flush=True)
 assert read()['method']=='initialize'
 send({'id':1,'result':{}})
 assert read()['method']=='initialized'
+assert 'model_provider="openai"' in sys.argv
+auth=read()
+assert auth['method']=='account/read'
+send({'id':auth['id'],'result':{'account':{'type':'chatgpt'}}})
+catalog=read()
+assert catalog['method']=='model/list' and not catalog['params']['includeHidden']
+send({'id':catalog['id'],'result':{'data':[{'model':'gpt-5','isDefault':True}],'nextCursor':'page2'}})
+catalog=read()
+assert catalog['params']['cursor']=='page2'
+send({'id':catalog['id'],'result':{'data':[{'model':'gpt-6.2-astra','supportedReasoningEfforts':[{'reasoningEffort':'high'}]}]}})
 start=read()
+assert start['params']['model']=='gpt-6.2-astra' and start['params']['modelProvider']=='openai'
 assert start['params']['ephemeral'] and start['params']['sandbox']=='read-only'
-send({'id':2,'result':{'thread':{'id':'t'}}})
+send({'id':start['id'],'result':{'thread':{'id':'t'},'model':'gpt-6.2-astra','modelProvider':'openai'}})
 turn=read()
+assert turn['params']['model']=='gpt-6.2-astra' and turn['params']['effort']=='high'
 assert turn['params']['input']==[{'type':'text','text':'synthetic'}]
-send({'id':3,'result':{'turn':{'id':'new'}}})
+send({'id':turn['id'],'result':{'turn':{'id':'new'}}})
 for ident in ('other','new'):
  send({'method':'item/agentMessage/delta','params':{'threadId':'t','turnId':ident,'delta':ident}})
 send({'method':'turn/completed','params':{'threadId':'t','turn':{'id':'new','status':'completed'}}})
@@ -325,7 +411,10 @@ send({'method':'turn/completed','params':{'threadId':'t','turn':{'id':'new','sta
     else:
         program = """import sys,json
 assert '--no-session-persistence' in sys.argv and sys.argv[sys.argv.index('--tools')+1]==''
+assert sys.argv[sys.argv.index('--model')+1]=='claude-opus-5-5'
+assert sys.argv[sys.argv.index('--effort')+1]=='high'
 assert sys.stdin.read()=='synthetic'
+print(json.dumps({'type':'stream_event','event':{'type':'message_start','message':{'model':'claude-opus-5-5'}}}))
 print(json.dumps({'type':'stream_event','event':{'type':'content_block_delta','delta':{'type':'text_delta','text':'new'}}}))
 print(json.dumps({'type':'result','subtype':'success','result':'new'}))
 """
@@ -334,11 +423,93 @@ print(json.dumps({'type':'result','subtype':'success','result':'new'}))
     binary.write_text("#!" + sys.executable + "\n" + program)
     binary.chmod(0o700)
     runner = cli._codex if engine == "codex" else cli._claude
-    assert [part async for part in runner(str(binary), str(tmp_path), "synthetic")] == ["new"]
+    assert [part async for part in runner(str(binary), str(tmp_path), "synthetic", "high")] == [
+        "new"
+    ]
     with pytest.raises(SchemaError):
         cli.CliRequest.model_validate(
             {"engine": engine, "text": "hello", "allow_external": True, "protected": True}
         )
+
+
+@pytest.mark.anyio
+async def test_cli_doctor_requires_subscriber_login_and_current_claude(monkeypatch):
+    monkeypatch.setattr(doctor, "resolve_cli", lambda command: "/tmp/" + command)
+    monkeypatch.setattr(doctor, "_probe", AsyncMock(return_value=(0, "2.1.71 (Claude Code)")))
+    stale = await doctor._cli("claude")
+    assert not stale.available and "2.1.280" in stale.detail
+    flags = (
+        "--effort --model --tools --strict-mcp-config --no-session-persistence --setting-sources"
+    )
+    for method, ready in [("api_key", False), ("claude.ai", True)]:
+        status = json.dumps({"loggedIn": True, "authMethod": method, "apiProvider": "firstParty"})
+        monkeypatch.setattr(
+            doctor, "_probe", AsyncMock(side_effect=[(0, "2.1.280"), (0, flags), (0, status)])
+        )
+        assert (await doctor._cli("claude")).available is ready
+    monkeypatch.setattr(
+        doctor,
+        "_probe",
+        AsyncMock(side_effect=[(0, "stdio://"), (0, "Logged in using an API key")]),
+    )
+    assert not (await doctor._cli("codex")).available
+
+
+def test_cli_request_offers_only_supported_models_and_efforts_and_masks_opt_in_context():
+    data = {"engine": "claude", "text": "010-1234-9876", "allow_external": True, "protected": False}
+    req = cli.CliRequest.model_validate(data)
+    assert req.effort == "medium" and not req.include_recent
+    for invalid in [
+        {"engine": "gemini"},
+        {"effort": "max"},
+        {"temperature": 1},
+        {"model": "gpt-4o"},
+    ]:
+        with pytest.raises(SchemaError):
+            cli.CliRequest.model_validate(data | invalid)
+    with DocumentVault() as vault:
+        body = cli._chat_prompt(vault, req.text, [("지난 번호 010-1234-9876", "010-1234-9876")])
+        assert "010-1234-9876" not in body
+        messages = json.loads(body.split("\n", 1)[1])
+        assert (
+            messages[1]["content"] == messages[2]["content"]
+            and messages[1]["content"] in messages[0]["content"]
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("model", ["older-model", None])
+async def test_claude_never_emits_text_for_another_or_unidentified_model(tmp_path, model):
+    import sys
+
+    binary = tmp_path / "claude"
+    events = []
+    if model is not None:
+        events.append(
+            {
+                "type": "stream_event",
+                "event": {"type": "message_start", "message": {"model": model}},
+            }
+        )
+    events.append(
+        {
+            "type": "stream_event",
+            "event": {
+                "type": "content_block_delta",
+                "delta": {"type": "text_delta", "text": "unexpected"},
+            },
+        }
+    )
+    binary.write_text(
+        "#!"
+        + sys.executable
+        + "\nimport sys\nsys.stdin.read()\nprint("
+        + repr("\n".join(json.dumps(event) for event in events))
+        + ")"
+    )
+    binary.chmod(0o700)
+    with pytest.raises(ExternalServiceError):
+        await anext(cli._claude(str(binary), str(tmp_path), "synthetic", "low"))
 
 
 @pytest.mark.anyio
@@ -457,6 +628,7 @@ async def test_terminal_proxy_rejects_media_tools_origins_and_restores_only_to_c
         ).status_code == 403
         for body in (
             base | {"tools": []},
+            base | {"temperature": 0.7},
             base
             | {
                 "messages": [

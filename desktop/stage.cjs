@@ -153,3 +153,16 @@ for (const family of ["inter", "bricolage-grotesque", "geist-mono"]) {
     path.join(stage, "notices", "fonts", family + ".txt"),
   );
 }
+
+// Import the real sidecar with only packaged dependencies before building an installer.
+run(interpreter, ["-B", "-c", "import runpy; runpy.run_path('../sidecar.py')"], {
+  cwd: path.join(stage, "backend"),
+  env: {
+    ...process.env,
+    PYTHONNOUSERSITE: "1",
+    PYTHONPATH: "",
+    ENVIRONMENT: "local",
+    DEBUG: "false",
+    AI_MODEL: "cli",
+  },
+});

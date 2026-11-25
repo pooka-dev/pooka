@@ -16,7 +16,6 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ChatMessageFile } from "@/types";
 import { DocumentPanel } from "./document-panel";
-import { CliThread } from "./cli-thread";
 import { MonitorPanel } from "./monitor-panel";
 import { RuntimePanel } from "./runtime-panel";
 import { Notice, hintClass } from "./shared";
@@ -33,9 +32,6 @@ function RoomContent({ roomId, files }: { roomId: string; files: ChatMessageFile
         <TabsTrigger value="monitors" className="flex-1">
           웹 모니터링
         </TabsTrigger>
-        <TabsTrigger value="cli" className="flex-1">
-          CLI 채팅
-        </TabsTrigger>
         <TabsTrigger value="runtime" className="flex-1">
           실행 환경
         </TabsTrigger>
@@ -51,9 +47,6 @@ function RoomContent({ roomId, files }: { roomId: string; files: ChatMessageFile
             setTab("documents");
           }}
         />
-      </TabsContent>
-      <TabsContent value="cli">
-        <CliThread roomId={roomId} />
       </TabsContent>
       <TabsContent value="runtime">
         <RuntimePanel roomId={roomId} />

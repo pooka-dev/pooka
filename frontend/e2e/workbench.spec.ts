@@ -131,18 +131,53 @@ test("one-turn CLI consent only forwards the selected text through the AG-UI bri
         .join("\n"),
     });
   });
-  await page.getByRole("tab", { name: "CLI 채팅" }).click();
+  await expect(page).toHaveURL(/\?id=/);
+  await page.reload();
   await expect(page.getByText("이전 답변", { exact: true })).toBeVisible();
   await page.getByRole("combobox", { name: "실행기", exact: true }).selectOption("codex");
   await page.getByLabel("CLI 입력").fill("합성 질문");
   await expect(page.getByRole("button", { name: "CLI에 보내기" })).toBeDisabled();
   await page.getByRole("checkbox", { name: /이번 입력의 외부/ }).check();
+  await page.getByLabel("노력 수준").selectOption("high");
+  await expect(page.getByRole("button", { name: "CLI에 보내기" })).toBeDisabled();
+  await page.getByRole("checkbox", { name: /이번 입력의 외부/ }).check();
+  await page.getByRole("checkbox", { name: /최근 CLI 대화 최대 3턴 포함/ }).check();
+  await expect(page.getByRole("button", { name: "CLI에 보내기" })).toBeDisabled();
+  await page.getByRole("checkbox", { name: /이번 입력과 최근 CLI 대화의 외부/ }).check();
   await page.getByRole("button", { name: "CLI에 보내기" }).click();
   await expect(page.getByText("합성 답변", { exact: true })).toBeVisible();
-  await expect(page.getByRole("checkbox", { name: /이번 입력의 외부/ })).not.toBeChecked();
+  await expect(
+    page.getByRole("checkbox", { name: /이번 입력과 최근 CLI 대화의 외부/ }),
+  ).not.toBeChecked();
   expect(requests).toEqual([
-    { engine: "codex", text: "합성 질문", allow_external: true, protected: false },
+    {
+      engine: "codex",
+      effort: "high",
+      include_recent: true,
+      text: "합성 질문",
+      allow_external: true,
+      protected: false,
+    },
   ]);
+
+  // Sending the first message creates a durable room and preserves the active stream.
+  await page.getByRole("button", { name: "New Chat" }).click();
+  await expect(page).not.toHaveURL(/\?id=/);
+  await page.getByLabel("CLI 입력").fill("새 방 첫 질문");
+  await expect(page.getByLabel("노력 수준")).toHaveValue("medium");
+  await page.getByRole("checkbox", { name: /이번 입력의 외부/ }).check();
+  await page.getByRole("button", { name: "CLI에 보내기" }).click();
+  await expect(page).toHaveURL(/\?id=/);
+  await expect(page.getByText("합성 답변", { exact: true })).toBeVisible();
+  expect(requests[1]).toEqual({
+    engine: "codex",
+    effort: "medium",
+    include_recent: false,
+    text: "새 방 첫 질문",
+    allow_external: true,
+    protected: false,
+  });
+  expect(requests).toHaveLength(2);
 });
 
 test("a YAML schedule stays editable and a new chat leaves a document-only room", async ({

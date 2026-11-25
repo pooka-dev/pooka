@@ -1,100 +1,150 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { HttpAgent, type Message } from "@ag-ui/client";
 import {
   AssistantRuntimeProvider,
   ComposerPrimitive,
   ExportedMessageRepository,
-  type ThreadHistoryAdapter,
   MessagePrimitive,
   ThreadPrimitive,
   useAuiState,
+  type ThreadHistoryAdapter,
 } from "@assistant-ui/react";
 import { fromAgUiMessages, useAgUiRuntime } from "@assistant-ui/react-ag-ui";
+import { MarkdownContent } from "@/components/chat/markdown-content";
+import { ChatControls, type Effort } from "@/components/chat/chat-controls";
 import { Button } from "@/components/ui/button";
 import { cliEventStream } from "@/lib/cli-agui";
 import {
   Notice,
   orderedRuntimes,
-  fieldClass,
-  hintClass,
-  sectionClass,
-  selectClass,
+  safeLink,
   useWorkbenchData,
   type Doctor,
+  type RuntimeInfo,
 } from "./shared";
 
 type CliMessage = { role: "user" | "assistant"; content: string };
-export function CliThread({ roomId }: { roomId: string }) {
+type CreateRoom = (prompt: string, signal?: AbortSignal | null) => Promise<string>;
+const EMPTY_HISTORY: CliMessage[] = [];
+const markdownParts = { Text: ({ text }: { text: string }) => <MarkdownContent content={text} /> };
+
+interface CliThreadProps {
+  initialRoom: string | null;
+  createRoom: CreateRoom;
+  children: ReactNode;
+}
+
+export function CliThread({ initialRoom, createRoom, children }: CliThreadProps) {
+  const [openedRoom] = useState(initialRoom);
   const doctor = useWorkbenchData<Doctor>("runtime/doctor");
   const history = useWorkbenchData<{ messages: CliMessage[] }>(
-    "runtime/rooms/" + roomId + "/cli-chat",
+    openedRoom ? "runtime/rooms/" + openedRoom + "/cli-chat" : "",
+    false,
+    !!openedRoom,
   );
-  const engines = orderedRuntimes(doctor.data, "chat").filter(
-    (r) => ["codex", "claude"].includes(r.id) && r.available,
+  const candidates = orderedRuntimes(doctor.data, "chat").filter(
+    (r) => r.id === "claude" || r.id === "codex",
   );
+  const historyError = openedRoom && history.error;
+  if ((openedRoom && history.isPending) || historyError) {
+    return (
+      <div className="p-4" role="status">
+        {children}
+        {historyError ? (
+          <>
+            <Notice error={historyError} />
+            <Button variant="outline" onClick={() => history.refetch()}>
+              대화 기록 다시 읽기
+            </Button>
+          </>
+        ) : (
+          "대화 기록을 불러오는 중…"
+        )}
+      </div>
+    );
+  }
   return (
-    <section className={sectionClass}>
-      <h3 className="font-semibold">구독 CLI 채팅</h3>
-      <p className={hintClass}>
-        실행할 때마다 이번 입력 한 건을 선택한 CLI에 전달합니다. 탐지된 개인정보는 기기에서
-        가립니다. 문서의 파일·네트워크 접근 경계를 적용하려면 문서 탭에서 실행하세요.
-      </p>
-      <Notice error={doctor.error ?? history.error} />
-      {history.isPending || doctor.isPending ? (
-        <p role="status" className={hintClass}>
-          연결 상태 확인 중…
-        </p>
-      ) : (
-        history.data && (
-          <InteractiveThread
-            key={roomId}
-            roomId={roomId}
-            history={history.data.messages}
-            engines={engines}
-          />
-        )
-      )}
-    </section>
+    <InteractiveThread
+      initialRoom={openedRoom}
+      createRoom={createRoom}
+      history={history.data?.messages ?? EMPTY_HISTORY}
+      engines={candidates}
+      checking={doctor.isPending || doctor.isFetching}
+      doctorError={doctor.error}
+      refresh={() => doctor.refetch()}
+    >
+      {children}
+    </InteractiveThread>
   );
 }
 
 function InteractiveThread({
-  roomId,
+  initialRoom,
   history,
   engines,
-}: {
-  roomId: string;
+  createRoom,
+  children,
+  checking,
+  doctorError,
+  refresh,
+}: CliThreadProps & {
   history: CliMessage[];
-  engines: Doctor["runtimes"];
+  engines: RuntimeInfo[];
+  checking: boolean;
+  doctorError: unknown;
+  refresh: () => void;
 }) {
-  const [engine, setEngine] = useState(engines[0]?.id ?? "");
-  const [consent, setConsent] = useState(false);
+  const activeRoom = useRef(initialRoom);
+  const create = useRef(createRoom);
+  create.current = createRoom;
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [effort, setEffort] = useState<Effort>("medium");
+  const [includeRecent, setIncludeRecent] = useState(false);
+  const available = engines.filter((item) => item.available);
+  const selected = chosen ?? available[0]?.id ?? "";
+  const engine = available.some((item) => item.id === selected) ? selected : "";
   const [error, setError] = useState<Error | null>(null);
-  const permit = useRef<string | null>(null);
-  const previous = useRef(history);
+  const [permit, setPermit] = useState<{
+    engine: string;
+    effort: Effort;
+    includeRecent: boolean;
+  } | null>(null);
+  const consent =
+    !!engine &&
+    permit?.engine === engine &&
+    permit.effort === effort &&
+    permit.includeRecent === includeRecent;
+  const approved = useRef<typeof permit>(null);
+  approved.current = consent ? permit : null;
   const agent = useMemo(
     () =>
       new HttpAgent({
-        url: "/api/workbench/runtime/rooms/" + roomId + "/cli-chat",
-        threadId: roomId,
+        url: "/api/workbench/runtime/rooms",
+        threadId: initialRoom ?? crypto.randomUUID(),
         fetch: async (url, init) => {
-          const id = permit.current;
-          permit.current = null;
-          setConsent(false);
+          const pick = approved.current;
+          approved.current = null;
+          setPermit(null);
           setError(null);
-          if (!id) throw new Error("이번 입력의 외부 전송에 동의해 주세요.");
+          if (!pick) throw new Error("이번 입력의 외부 CLI 전송을 허용해 주세요.");
           const run = JSON.parse(String(init.body));
           const last = run.messages.at(-1);
           if (last?.role !== "user" || typeof last.content !== "string" || !last.content.trim())
             throw new Error("텍스트 메시지를 입력하세요.");
-          const res = await fetch(url, {
+          const room =
+            activeRoom.current ?? (await create.current(last.content.trim(), init.signal));
+          activeRoom.current = room;
+          init.signal?.throwIfAborted();
+          const res = await fetch(url + "/" + encodeURIComponent(room) + "/cli-chat", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             signal: init.signal,
             body: JSON.stringify({
-              engine: id,
+              engine: pick.engine,
+              effort: pick.effort,
+              include_recent: pick.includeRecent,
               text: last.content,
               allow_external: true,
               protected: false,
@@ -102,124 +152,192 @@ function InteractiveThread({
           });
           if (!res.ok || !res.body) {
             const detail = await res.json().catch(() => null);
-            throw new Error(detail?.detail || "CLI 연결에 실패했습니다.");
+            throw new Error(
+              typeof detail?.detail === "string" ? detail.detail : "CLI 연결에 실패했습니다.",
+            );
           }
           return new Response(cliEventStream(res.body, run.threadId, run.runId), {
             headers: { "Content-Type": "text/event-stream" },
           });
         },
       }),
-    [roomId],
+    [initialRoom],
   );
   useEffect(
     () => () => {
-      permit.current = null;
+      approved.current = null;
       agent.abortRun();
     },
     [agent],
   );
-  const adapters = useMemo(() => {
-    const messages = previous.current.map((m, i): Message => ({
+
+  const [adapters] = useState(() => {
+    const saved = history.map((m, i): Message => ({
       id: "history-" + i,
       role: m.role,
       content: m.content,
     }));
-    const snapshot = ExportedMessageRepository.fromArray(fromAgUiMessages(messages));
-    // FastAPI persists completed turns atomically before emitting done.
-    const history: ThreadHistoryAdapter = { load: async () => snapshot, append: async () => {} };
-    return { history };
-  }, []);
+    const snapshot = ExportedMessageRepository.fromArray(fromAgUiMessages(saved));
+    const adapter: ThreadHistoryAdapter = { load: async () => snapshot, append: async () => {} };
+    return { history: adapter };
+  });
   const runtime = useAgUiRuntime({ agent, adapters, onError: setError });
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <ThreadPrimitive.Root className="space-y-3">
-        <ThreadPrimitive.Viewport className="max-h-80 space-y-2 overflow-auto" aria-live="polite">
+      <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
+        <ThreadPrimitive.Viewport
+          className="flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-7"
+          aria-live="polite"
+        >
+          {children}
           <ThreadPrimitive.Messages>
             {({ message }) => (
-              <MessagePrimitive.Root className="rounded border px-3 py-2 text-sm">
-                <b>{message.role === "user" ? "나" : "CLI"}</b>
-                <div className="break-words whitespace-pre-wrap">
-                  <MessagePrimitive.Parts />
+              <MessagePrimitive.Root
+                className={
+                  message.role === "user"
+                    ? "bg-muted ml-auto w-fit max-w-[86%] rounded-2xl px-4 py-2.5"
+                    : "max-w-prose px-1 py-2"
+                }
+              >
+                <span className="sr-only">{message.role === "user" ? "나" : "에이전트"}</span>
+                <div className="text-sm leading-relaxed break-words whitespace-pre-wrap">
+                  <MessagePrimitive.Parts
+                    components={message.role === "assistant" ? markdownParts : undefined}
+                  />
                 </div>
               </MessagePrimitive.Root>
             )}
           </ThreadPrimitive.Messages>
         </ThreadPrimitive.Viewport>
-        <Controls
-          engines={engines}
-          engine={engine}
-          selectEngine={(v) => {
-            setEngine(v);
-            setConsent(false);
-            permit.current = null;
-          }}
-          consent={consent}
-          setConsent={(checked) => {
-            setConsent(checked);
-            permit.current = checked ? engine : null;
-          }}
-        />
-        <Notice error={error} />
+        <div className="mx-3 mb-3 space-y-2 sm:mx-6">
+          <Notice error={doctorError || error} />
+          {!engine && (
+            <div className="rounded border p-3 text-sm" role="status">
+              {checking ? (
+                "설치된 CLI와 로그인 상태를 확인하고 있습니다…"
+              ) : (
+                <>
+                  <p>이 컴퓨터에 Claude Code 또는 Codex를 설치하고 해당 계정으로 로그인하세요.</p>
+                  {engines
+                    .filter((r) => !r.available)
+                    .map((r) => (
+                      <p className="mt-1" key={r.id}>
+                        {r.label} · {r.detail}{" "}
+                        {safeLink(r.install_url) && (
+                          <a
+                            href={safeLink(r.install_url)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="underline"
+                          >
+                            설치 안내
+                          </a>
+                        )}
+                      </p>
+                    ))}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="mt-2"
+                    onClick={refresh}
+                  >
+                    다시 점검
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+          <Composer
+            engines={available}
+            engine={engine}
+            effort={effort}
+            consent={consent}
+            includeRecent={includeRecent}
+            onRecent={(yes) => {
+              setIncludeRecent(yes);
+              setPermit(null);
+            }}
+            onConsent={(yes) => setPermit(yes ? { engine, effort, includeRecent } : null)}
+            onEngine={(id) => {
+              setChosen(id);
+              setPermit(null);
+            }}
+            onEffort={(value) => {
+              setEffort(value);
+              setPermit(null);
+            }}
+          />
+        </div>
       </ThreadPrimitive.Root>
     </AssistantRuntimeProvider>
   );
 }
 
-function Controls({
+function Composer({
   engines,
   engine,
-  selectEngine,
+  effort,
   consent,
-  setConsent,
+  includeRecent,
+  onRecent,
+  onConsent,
+  onEngine,
+  onEffort,
 }: {
-  engines: Doctor["runtimes"];
+  engines: RuntimeInfo[];
   engine: string;
-  selectEngine: (id: string) => void;
+  effort: Effort;
   consent: boolean;
-  setConsent: (v: boolean) => void;
+  includeRecent: boolean;
+  onRecent: (yes: boolean) => void;
+  onConsent: (yes: boolean) => void;
+  onEngine: (id: string) => void;
+  onEffort: (value: Effort) => void;
 }) {
   const running = useAuiState((s) => s.thread.isRunning);
   return (
-    <div className="space-y-3">
-      <label className={fieldClass}>
-        실행기
-        <select
-          className={selectClass}
-          value={engine}
+    <ComposerPrimitive.Root className="bg-card space-y-3 rounded-2xl border p-3.5">
+      <ComposerPrimitive.Input
+        className="w-full resize-none bg-transparent p-0.5 text-sm outline-none"
+        aria-label="CLI 입력"
+        placeholder="에이전트에게 보낼 메시지"
+        submitMode={consent && engine ? "enter" : "none"}
+        onChange={() => onConsent(false)}
+        disabled={running}
+      />
+      <ChatControls
+        engines={engines}
+        engine={engine}
+        effort={effort}
+        disabled={running}
+        onEngineChange={onEngine}
+        onEffortChange={onEffort}
+      />
+      <label className="flex items-center gap-2 text-xs">
+        <input
+          type="checkbox"
+          checked={includeRecent}
           disabled={running}
-          onChange={(e) => selectEngine(e.target.value)}
-        >
-          <option value="">
-            {engines.length ? "사용할 CLI 선택" : "실행 환경에서 CLI 설치·인증 상태를 확인하세요"}
-          </option>
-          {engines.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <ComposerPrimitive.Root className="space-y-2">
-        <ComposerPrimitive.Input
-          className="w-full rounded border p-2 text-sm"
-          aria-label="CLI 입력"
-          placeholder="CLI에서 실행할 텍스트"
-          submitMode="none"
-          onChange={() => setConsent(false)}
-          disabled={running || !engine}
+          onChange={(e) => onRecent(e.target.checked)}
         />
-        <label className="flex gap-2 text-sm">
+        이 방의 최근 CLI 대화 최대 3턴 포함
+      </label>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
+        <label className="flex items-center gap-2 text-xs">
           <input
             type="checkbox"
             checked={consent}
             disabled={running || !engine}
-            onChange={(e) => setConsent(e.target.checked)}
+            onChange={(e) => onConsent(e.target.checked)}
           />
-          이번 입력의 외부 CLI 전송을 허용합니다.
+          {includeRecent
+            ? "이번 입력과 최근 CLI 대화의 외부 전송을 허용합니다."
+            : "이번 입력의 외부 CLI 전송을 허용합니다."}
         </label>
         {running ? (
           <ComposerPrimitive.Cancel asChild>
-            <Button variant="outline" size="sm">
+            <Button size="sm" variant="outline">
               실행 중지
             </Button>
           </ComposerPrimitive.Cancel>
@@ -230,7 +348,10 @@ function Controls({
             </Button>
           </ComposerPrimitive.Send>
         )}
-      </ComposerPrimitive.Root>
-    </div>
+      </div>
+      <p className="text-muted-foreground text-xs">
+        전송할 텍스트에서 탐지한 개인정보는 기기에서 가립니다. 첨부 문서는 방 작업에서 검토하세요.
+      </p>
+    </ComposerPrimitive.Root>
   );
 }

@@ -3,37 +3,63 @@
 import asyncio
 import json
 import os
-import shutil
 import signal
 import tempfile
 from collections.abc import AsyncGenerator
 from contextlib import aclosing, asynccontextmanager, suppress
-from pathlib import Path
+from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppException, ExternalServiceError
+from app.db.models.conversation import Conversation
 from app.db.session import get_db_context
-from app.services.protected_runtime.doctor import _cli, cli_environment
+from app.services.protected_runtime.chat_models import CLI_MODELS
 from app.services.protected_runtime.engines import protected_projection
 from app.services.protected_runtime.models import CliTurn
 from app.services.protected_runtime.ner import ner_spans
-from app.services.protected_runtime.privacy import RestoredStream
+from app.services.protected_runtime.privacy import DocumentVault, RestoredStream
+
+Effort = Literal["low", "medium", "high"]
 
 
 class CliRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     engine: Literal["codex", "claude"]
+    effort: Effort = "medium"
     text: str = Field(min_length=1, max_length=12000)
+    include_recent: bool = False
     allow_external: Literal[True]
     protected: Literal[False]
 
 
 _LIMIT = 512 * 1024
+
+
+def cli_environment() -> dict[str, str]:
+    # Existing CLI account credentials are managed by the CLI. Do not inherit
+    # the application's provider keys, database settings or desktop session token.
+    allowed = (
+        "HOME",
+        "USERPROFILE",
+        "PATH",
+        "SystemRoot",
+        "SYSTEMROOT",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "CODEX_HOME",
+        "CLAUDE_CONFIG_DIR",
+    )
+    return {key: os.environ[key] for key in allowed if key in os.environ}
 
 
 @asynccontextmanager
@@ -101,11 +127,19 @@ async def _rpc(
     raise ExternalServiceError()
 
 
-async def _codex(binary: str, cwd: str, text: str) -> AsyncGenerator[str]:
+@asynccontextmanager
+async def codex_session(
+    binary: str, cwd: str
+) -> AsyncGenerator[tuple[asyncio.subprocess.Process, set[str]]]:
+    """Open the signed-in app server and check its flagship model and supported efforts."""
     opts = [
         "app-server",
         "--listen",
         "stdio://",
+        "-c",
+        'model_provider="openai"',
+        "-c",
+        'forced_login_method="chatgpt"',
         "-c",
         'web_search="disabled"',
         "-c",
@@ -125,26 +159,59 @@ async def _codex(binary: str, cwd: str, text: str) -> AsyncGenerator[str]:
     async with _child(binary, opts, cwd) as proc:
         await _rpc(proc, 1, "initialize", {"clientInfo": {"name": "pooka", "version": "1"}})
         await _send(proc, {"method": "initialized"})
+        account = await _rpc(proc, 2, "account/read", {"refreshToken": False})
+        if (account.get("account") or {}).get("type") != "chatgpt":
+            raise ExternalServiceError(message="codex login으로 ChatGPT 계정에 로그인하세요.")
+        params: dict[str, Any] = {"modelProvider": "openai", "includeHidden": False, "limit": 100}
+        for page in range(16):
+            catalog = await _rpc(proc, 10 + page, "model/list", params)
+            for row in catalog["data"]:
+                if row.get("model") == CLI_MODELS["codex"] and not row.get("hidden", False):
+                    yield (
+                        proc,
+                        {item["reasoningEffort"] for item in row["supportedReasoningEfforts"]},
+                    )
+                    return
+            if not catalog.get("nextCursor"):
+                break
+            params["cursor"] = catalog["nextCursor"]
+        raise ExternalServiceError(
+            message="Codex와 계정 모델 목록을 갱신해 GPT-6.2 Astra 접근을 확인하세요."
+        )
+
+
+async def _codex(binary: str, cwd: str, text: str, effort: Effort) -> AsyncGenerator[str]:
+    async with codex_session(binary, cwd) as (proc, efforts):
+        if effort not in efforts:
+            raise ExternalServiceError(
+                message="선택한 노력 수준을 이 Codex 모델에서 지원하지 않습니다."
+            )
         session = await _rpc(
             proc,
-            2,
+            30,
             "thread/start",
             {
                 "cwd": cwd,
+                "model": CLI_MODELS["codex"],
+                "modelProvider": "openai",
                 "ephemeral": True,
                 "sandbox": "read-only",
                 "approvalPolicy": "on-request",
                 "developerInstructions": "Answer this text only. Do not use any tools, files or actions.",
             },
         )
+        if session.get("model") != CLI_MODELS["codex"] or session.get("modelProvider") != "openai":
+            raise ExternalServiceError(message="Codex가 선택한 모델을 확인할 수 없습니다.")
         thread = session["thread"]["id"]
         turn = (
             await _rpc(
                 proc,
-                3,
+                31,
                 "turn/start",
                 {
                     "threadId": thread,
+                    "model": CLI_MODELS["codex"],
+                    "effort": effort,
                     "input": [{"type": "text", "text": text}],
                     "sandboxPolicy": {"type": "readOnly", "networkAccess": False},
                 },
@@ -160,6 +227,10 @@ async def _codex(binary: str, cwd: str, text: str) -> AsyncGenerator[str]:
             params = frame.get("params", {})
             if params.get("threadId") != thread:
                 continue
+            if method == "model/rerouted" and params.get("turnId") == turn:
+                raise ExternalServiceError(
+                    message="Codex가 다른 모델로 전환해 실행을 중단했습니다."
+                )
             if method == "item/agentMessage/delta" and params.get("turnId") == turn:
                 yield params["delta"]
             if method == "turn/completed" and params["turn"]["id"] == turn:
@@ -169,9 +240,13 @@ async def _codex(binary: str, cwd: str, text: str) -> AsyncGenerator[str]:
         raise ExternalServiceError()
 
 
-async def _claude(binary: str, cwd: str, text: str) -> AsyncGenerator[str]:
+async def _claude(binary: str, cwd: str, text: str, effort: Effort) -> AsyncGenerator[str]:
     opts = [
         "--print",
+        "--model",
+        CLI_MODELS["claude"],
+        "--effort",
+        effort,
         "--verbose",
         "--output-format",
         "stream-json",
@@ -195,16 +270,36 @@ async def _claude(binary: str, cwd: str, text: str) -> AsyncGenerator[str]:
         await proc.stdin.drain()
         proc.stdin.close()
         emitted = False
+        verified = False
+
+        def verify(model: object) -> None:
+            if model != CLI_MODELS["claude"]:
+                raise ExternalServiceError(
+                    message="Claude Code 응답의 모델을 확인할 수 없어 실행을 중단했습니다."
+                )
+
         for _ in range(8192):
             frame = await _read(proc)
+            if frame.get("type") == "system" and frame.get("subtype") == "init":
+                verify(frame.get("model"))
+            if frame.get("type") == "assistant":
+                verify(frame.get("message", {}).get("model"))
+                verified = True
             if frame.get("type") == "stream_event":
                 event = frame.get("event", {})
+                if event.get("type") == "message_start":
+                    verify(event.get("message", {}).get("model"))
+                    verified = True
                 delta = event.get("delta", {})
                 if event.get("type") == "content_block_delta" and delta.get("type") == "text_delta":
+                    if not verified:
+                        raise ExternalServiceError(
+                            message="Claude 응답에서 모델 정보를 찾을 수 없습니다."
+                        )
                     emitted = True
                     yield delta["text"]
             if frame.get("type") == "result":
-                if frame.get("is_error") or frame.get("subtype") != "success":
+                if frame.get("is_error") or frame.get("subtype") != "success" or not verified:
                     raise ExternalServiceError()
                 if not emitted:
                     yield frame["result"]
@@ -229,23 +324,63 @@ async def cli_history(db: AsyncSession, room: UUID) -> dict[str, list[dict[str, 
     return {"messages": messages}
 
 
-async def check_cli(request: CliRequest) -> str:
-    state = await _cli(request.engine)
-    path = shutil.which(request.engine)
-    if not path or not state.available:
-        raise ExternalServiceError(message="CLI 설치·프로토콜 및 계정 로그인을 확인하세요.")
-    return str(Path(path).resolve())
+async def recent_cli_turns(db: AsyncSession, room: UUID) -> list[tuple[str, str]]:
+    """Take a contiguous suffix of complete turns, within a 12k-character context budget."""
+    turns = []
+    remaining = 12000
+    rows = await db.execute(
+        select(CliTurn.prompt, CliTurn.answer)
+        .where(CliTurn.conversation_id == room)
+        .order_by(CliTurn.id.desc())
+        .limit(3)
+    )
+    for prompt, answer in rows:
+        size = len(prompt) + len(answer)
+        if size > remaining:
+            break
+        turns.append((prompt, answer))
+        remaining -= size
+    return list(reversed(turns))
+
+
+def _chat_prompt(vault: DocumentVault, text: str, history: list[tuple[str, str]]) -> str:
+    def mask(value: str) -> str:
+        return vault.mask(value, entities=ner_spans(value))
+
+    if not history:
+        return mask(text)
+    messages = []
+    for prompt, answer in history:
+        messages.extend(
+            [
+                {"role": "user", "content": mask(prompt)},
+                {"role": "assistant", "content": mask(answer)},
+            ]
+        )
+    messages.append({"role": "user", "content": mask(text)})
+    return "Answer the final user message in this conversation.\n" + json.dumps(
+        messages, ensure_ascii=False
+    )
 
 
 async def stream_cli(
-    room: UUID, request: CliRequest, binary: str, terms: dict[str, str], aliases: dict[str, str]
+    room: UUID,
+    request: CliRequest,
+    binary: str,
+    terms: dict[str, str],
+    aliases: dict[str, str],
+    history: list[tuple[str, str]],
 ) -> AsyncGenerator[bytes]:
     def event(kind: str, text: str = "") -> bytes:
         return (json.dumps({"type": kind, "text": text}, ensure_ascii=False) + "\n").encode()
 
     try:
         async with protected_projection(
-            lambda vault: vault.mask(request.text, entities=ner_spans(request.text)), terms, aliases
+            lambda vault: _chat_prompt(
+                vault, request.text, history if request.include_recent else []
+            ),
+            terms,
+            aliases,
         ) as (vault, prompt):
             stream = RestoredStream(vault)
             with tempfile.TemporaryDirectory(prefix="pooka-turn-") as cwd:
@@ -253,7 +388,10 @@ async def stream_cli(
                 chunks = []
                 total = 0
                 yield event("start")
-                async with asyncio.timeout(120), aclosing(runner(binary, cwd, prompt)) as output:
+                async with (
+                    asyncio.timeout(120),
+                    aclosing(runner(binary, cwd, prompt, request.effort)) as output,
+                ):
                     async for chunk in output:
                         if not isinstance(chunk, str):
                             raise ExternalServiceError()
@@ -271,6 +409,16 @@ async def stream_cli(
                 if not chunks:
                     raise ExternalServiceError()
                 async with get_db_context() as db:
+                    saved_room = await db.scalar(
+                        update(Conversation)
+                        .where(Conversation.id == room)
+                        .values(updated_at=datetime.now(UTC))
+                        .returning(Conversation.id)
+                    )
+                    if saved_room is None:
+                        raise ExternalServiceError(
+                            message="채팅방이 삭제되어 이 응답을 저장할 수 없습니다."
+                        )
                     db.add(
                         CliTurn(
                             conversation_id=room,
@@ -280,5 +428,12 @@ async def stream_cli(
                         )
                     )
                 yield event("done")
+    except ExternalServiceError as exc:
+        yield event(
+            "error",
+            exc.message
+            if exc.message != ExternalServiceError.message
+            else "CLI 실행이 중단됐습니다. 모델과 계정 상태를 확인하세요.",
+        )
     except (AppException, OSError, TimeoutError, ValueError, KeyError, TypeError):
         yield event("error", "실행이 중단됐습니다. 설치·로그인 상태를 확인하고 다시 요청하세요.")

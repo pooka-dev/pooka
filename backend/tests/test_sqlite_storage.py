@@ -12,7 +12,7 @@ from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import settings
-from app.db.models import ChatFile, Conversation, Message, ToolCall, User
+from app.db.models import ChatFile, CliTurn, Conversation, Message, ToolCall, User
 from app.db.session import create_sqlite_engine
 from app.repositories import conversation as conversation_repo
 from app.services import storage_budget
@@ -237,3 +237,47 @@ async def test_conversation_search_and_export_cursor_use_canonical_uuid_and_time
         assert len(page) == 2
         assert len(next_page) == 1
         assert len({row.id for row in page + next_page}) == 3
+
+
+@pytest.mark.anyio
+async def test_cli_turn_counts_match_in_owner_and_admin_views_but_stay_private(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    async with session_factory.begin() as db:
+        owner = User(email="count-owner@example.com")
+        db.add(owner)
+        await db.flush()
+        room = Conversation(user_id=owner.id, title="Mixed history", is_demo=True)
+        db.add(room)
+        await db.flush()
+        db.add_all(
+            [
+                Message(conversation_id=room.id, role="user", content="legacy message"),
+                CliTurn(conversation_id=room.id, engine="codex", prompt="one", answer="two"),
+                CliTurn(conversation_id=room.id, engine="claude", prompt="three", answer="four"),
+            ]
+        )
+        room_id, user_id = room.id, owner.id
+
+    async with session_factory() as db:
+        rooms = await conversation_repo.get_conversations_by_user(db, user_id)
+        assert [row.message_count for row in rooms] == [5]
+        for read_list in (
+            conversation_repo.get_all_conversations_with_count,
+            conversation_repo.admin_list_with_users,
+        ):
+            rows, total = await read_list(db)
+            assert total == 1
+            assert rows[0][1] == 5
+        for options, expected in (
+            ({"include_cli_count": True, "viewer_id": user_id}, 5),
+            ({"include_cli_count": True, "viewer_id": UUID(int=7)}, 1),
+            ({}, 1),
+        ):
+            detail = await conversation_repo.get_conversation_by_id(
+                db, room_id, include_messages=True, **options
+            )
+            assert detail is not None and detail.message_count == expected
+            assert [message.content for message in detail.messages] == ["legacy message"]
+        demo, _ = await conversation_repo.get_demo_conversations_with_count(db)
+        assert demo[0][1] == 1

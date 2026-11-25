@@ -21,6 +21,12 @@ Use [current specs](docs/specs/README.md) for implemented behavior and the
 [desktop epic](agent-work/2611-desktop-first/README.md) for implementation tasks.
 Apply only the work authorized in the current request.
 
+## UI/UX design
+
+For a UI/UX design or review request, use the [pooka-ux-plan skill](.claude/skills/pooka-ux-plan/SKILL.md). Start from the [design index](plans/README.md) and update the existing topic or create `plans/<slug>/README.md`. Keep requested wireframes and interaction decisions with that topic. A design-only request ends with the plan and its open questions.
+
+When implementing a planned interaction, read the linked design and its acceptance scenarios from the `agent-work/` task. Record verified behavior in the current specs after implementation.
+
 ## Current runtime
 
 pooka started from Vstorm's full-stack AI agent template. The
@@ -29,7 +35,7 @@ backend uses Pydantic v2, PydanticAI, SQLAlchemy/SQLite and JWT authentication. 
 tool results in chat. OfficeCLI handles Office documents, kordoc reads HWP/HWPX
 attachments, and Archify renders diagrams. [Runtime integration](docs/integration.md)
 
-The product ships as a local desktop app. SQLite and the app data directory
+Ordinary chat uses the installed Claude Code or Codex account and a release-selected model. Preserve the CLI model and effort policy and fail closed on unsupported clients. The product ships as a local desktop app. SQLite and the app data directory
 are the storage boundary. Electron manages the loopback services and the tray.
 Read [desktop behavior](docs/specs/desktop-runtime.md), [document review](docs/specs/document-review.md) and [protected execution](docs/specs/protected-runtime.md) before changing those routes.
 

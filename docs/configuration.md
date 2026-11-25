@@ -78,28 +78,7 @@ file. Initialize it with `make db-upgrade`.
 
 ## AI Agent
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `OPENAI_API_KEY` | (empty) | OpenAI API key |
-| `AI_MODEL` | `anthropic/claude-opus-5-5` | Default provider and model for chat |
-| `ANTHROPIC_API_KEY` | (empty) | Anthropic API key, read from the server process environment |
-| `GOOGLE_API_KEY` | (empty) | Google AI API key |
-| `OPENROUTER_API_KEY` | (empty) | OpenRouter API key |
-| `AI_TEMPERATURE` | `0.7` | LLM temperature (0.0 = deterministic, 1.0 = creative) |
-| `AI_AVAILABLE_MODELS` | (auto-configured) | JSON list of models shown in the UI model selector |
-| `AI_FRAMEWORK` | `pydantic_ai` | AI framework (informational) |
-| `LLM_PROVIDER` | `all` | LLM provider (informational) |
-
-See [model configuration](../ENV_VARS.md#llm--ai) for provider credentials
-and the key-free demo.
-
-### Customizing Available Models
-
-Override `AI_AVAILABLE_MODELS` in `.env` to customize the model selector:
-
-```bash
-AI_AVAILABLE_MODELS=["gpt-5.5","gpt-5.4","claude-opus-4-7"]
-```
+Ordinary chat uses the local Claude Code or Codex executable and its signed-in account. Pick a CLI and low, medium (default), or high effort in the composer. Model IDs are part of the application release. `AI_MODEL` defaults to `cli`. The explicit `demo` option enables the scripted developer WebSocket in local or development mode. [Chat model policy](specs/protected-runtime.md) · [Environment variables](../ENV_VARS.md#llm--ai)
 
 ## CORS
 
@@ -117,4 +96,4 @@ Production validation: `CORS_ORIGINS` cannot contain `"*"` in
 
 Use the [local operation guide](deploy.md) for current commands and data paths.
 Set app-specific signing and API keys, keep the frontend and backend on loopback,
-and configure credentials only for the model provider you choose.
+and sign in using your preferred CLI.

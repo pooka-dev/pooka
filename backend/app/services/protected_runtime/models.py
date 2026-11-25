@@ -28,7 +28,7 @@ class RoomAlias(Base):
 
 
 class CliTurn(Base):
-    """Local transcript, never selected as history by another runner."""
+    """A completed local CLI turn. Sharing recent turns requires an explicit request."""
 
     __tablename__ = "cli_turns"
     id: Mapped[int] = mapped_column(primary_key=True)

@@ -1,6 +1,14 @@
 # pooka
 
-An open-source desktop workspace for turning a Korean notice or a monitored web page into an approved Excel update. Attach an HWP/HWPX notice and a workbook, select the evidence and target cells, and review the proposed changes in the same chat. Approval creates a new representative file. Earlier versions remain available for restoration.
+Privacy-Oriented Orchestration for Knowledge Agents
+
+**Bring your agent. Own your workflow.**<br>
+An open-source, local-first AI workspace.
+
+**AI는 자유롭게, 업무는 나의 방식대로.**<br>
+내 컴퓨터에서 시작하는 오픈소스 AI 업무 공간.
+
+Chat using the Claude Code or Codex account on your computer. When a supplier changes a delivery date, use its HWP/HWPX notice or a monitored web page as evidence for an update to your Excel tracker. In the same room, choose the passage and cells, preview the excerpt if you use an external model, and decide whether to approve the update. You can restore an earlier workbook version there.
 
 ![HWPX evidence, Excel change review and approval in the local chat](frontend/public/document-workflow.gif)
 
@@ -15,11 +23,11 @@ Open **방 작업** in a chat to review documents, schedule a page check, choose
 | [OfficeCLI](https://github.com/iOfficeAI/OfficeCLI) | Apache-2.0 | The agent calls the pinned binary through the guarded `office` tool to read, create and edit `.docx`, `.xlsx` and `.pptx` files. OfficeCLI also renders their HTML previews. |
 | [kordoc](https://github.com/chrisryugj/kordoc) | MIT | The backend extracts Markdown from attached `.hwp` and `.hwpx` files so the agent can read Korean documents and tables. |
 | [Archify](https://github.com/tt-a1i/archify) | Apache-2.0 for the software; see [asset notices](THIRD_PARTY_NOTICES.md#archify--apache-license-20) | The `diagram` tool runs the pinned Node.js package to validate and render 10 diagram types, including architecture, sequence and ERD diagrams. It produces an interactive HTML viewer, an editable spec and, when export succeeds, an SVG that can be embedded in Office files. |
-| [assistant-ui](https://github.com/assistant-ui/assistant-ui) and [AG-UI](https://github.com/ag-ui-protocol/ag-ui) | MIT | Render one-turn CLI output in the room workbench and handle run, message and cancellation events. |
+| [assistant-ui](https://github.com/assistant-ui/assistant-ui) and [AG-UI](https://github.com/ag-ui-protocol/ag-ui) | MIT | Render streamed CLI output in the chat room and handle run, message and cancellation events. |
 | [Electron](https://github.com/electron/electron) | MIT | Runs the local UI, API and system tray and isolates the app session from websites. |
 | [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) | MIT | The optional `archify-mcp` extra exposes the local diagram tools to other CLI agents over stdio. |
 
-pooka also integrates with user-installed software. [ego-lite](https://lite.ego.app/) reads the page selected for a room and hands control to the user for login. Runtime Doctor checks the installed [Claude Code](https://code.claude.com/docs/en/setup), [Codex CLI](https://developers.openai.com/codex/cli/) and [Gemini CLI](https://geminicli.com/docs/get-started/installation/) clients. [Supported execution modes](docs/specs/protected-runtime.md)
+Runtime Doctor checks the installed Claude Code and Codex clients and their login state. The chat composer offers one model per CLI and low, medium (default), or high effort. ego-lite handles monitored pages and login handoff. [Claude Code setup](https://code.claude.com/docs/en/setup) · [Codex setup](https://developers.openai.com/codex/cli/) · [Supported execution modes](docs/specs/protected-runtime.md)
 
 pooka stores generated files in a workspace for each conversation. In chat,
 `show_document` and `diagram` present those files as A2UI cards with previews and
@@ -28,44 +36,23 @@ download links. Upstream attribution and redistribution notices are in
 
 ```mermaid
 flowchart LR
-    U["Chat UI<br/>Next.js + @a2ui/react"] <-- "WebSocket<br/>text · tool results · A2UI · actions" --> S["AgentSession<br/>FastAPI"]
-    S --> A["PydanticAI agent"]
-    A -- "UI and preview cards" --> G["A2UI SDK<br/>compile + validate"]
-    A -- "office(args)" --> O["OfficeService<br/>guard → officecli"]
-    A -- "diagram(spec)" --> D["DiagramService<br/>sanitise → archify (Node)"]
-    O --> W[("workspace/<br/>{conversation_id}")]
-    D --> W
-    U -- "preview · download" --> P["Workspace API<br/>via Next.js proxy"] --> W
+    U["Room chat · Next.js"] --> G["Local PII check · FastAPI"]
+    G --> C["Claude Code or Codex · user account"]
+    C --> R["Restore text locally"]
+    R --> U
+    U --> D["Document workbench · review and approve"]
+    D --> W[("SQLite and conversation files")]
 ```
 
-For the architecture, security model and extension points, see the [integration guide](docs/integration.md).
+## Start a chat
 
-## Try the local demo (no API key)
-
-```bash
-cp backend/.env.example backend/.env    # local settings
-make officecli                          # pinned OfficeCLI → backend/.bin/
-make archify                            # pinned Archify → backend/.bin/ (optional, needs Node 18+)
-make kordoc                             # HWP/HWPX attachments (optional, needs Node 20+ and npm)
-make install
-make db-upgrade
-uv run --directory backend pooka user create --email you@example.com --password changeme123 --superuser
-make run-demo                           # backend with the scripted demo model
-```
-
-In a second terminal, run `cd frontend && bun install && bun dev`, then open
-[the local UI](http://127.0.0.1:3000).
-
-Log in, send any message: the demo "model" writes `report.docx` with OfficeCLI, shows it
-with a preview, and offers **Make slides** — press it and it builds `deck.pptx` — and
-**Show how this works**, which draws an architecture diagram with Archify. For
-real work, choose a model and configure its provider key. See [Configuration](#configuration).
+Install Claude Code or Codex on this computer and sign in with your subscription. Open pooka, choose the CLI and effort in chat, enter your message and confirm the external send. The supported chat models are Claude Opus 5.5 and GPT-6.2 Astra. Use **방 작업** for HWP and Excel files. [Desktop quick start](docs/specs/desktop-runtime.md) · [Local development](#local-development)
 
 Local CLI agents can use the same Archify renderer through the optional
 [Archify MCP server](docs/integration.md#local-cli-agents), built with the
 [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk).
 
-## What the agent can do
+## Document tools and scripted agent demo
 
 | Tool | |
 |---|---|
@@ -91,7 +78,7 @@ catalog reflect the available runtimes. See [ENV_VARS.md](ENV_VARS.md).
 
 | Component | Technology |
 |-----------|-----------|
-| **Backend** | FastAPI + Pydantic v2, PydanticAI 2.x (Anthropic · OpenAI · Google · OpenRouter) |
+| **Backend** | FastAPI + Pydantic v2, installed CLI adapters and PydanticAI document demo |
 | **Generative UI** | A2UI v1.0 — `a2ui-agent-sdk` / `@a2ui/react` |
 | **Documents** | OfficeCLI v1.0.163 (single binary, no Office needed) |
 | **Hancom attachments** | kordoc 4.25.14 on Node.js 20+ |
@@ -191,14 +178,15 @@ New installations use `backend/media/pooka.sqlite3`. Existing installations
 reopen their database and conversation files. Set `SQLITE_DB_PATH` to use
 another file. [Desktop storage and upgrades](docs/specs/desktop-runtime.md#저장과-통신)
 
-`AI_MODEL=demo` needs no provider key. A provider-backed model uses its
-corresponding API key. See [environment variables](ENV_VARS.md).
+Desktop chat uses the CLI account. The optional `AI_MODEL=demo` WebSocket is available to local development tools. See [environment variables](ENV_VARS.md).
 
 ## Development
 
 The [desktop implementation plan](agent-work/2611-desktop-first/README.md) and
 tasks live in [agent-work](agent-work/README.md). Claude Code, Codex and Gemini CLI
 share the repository instructions in [AGENTS.md](AGENTS.md).
+
+Start a UI/UX design or continue a review in [plans/](plans/README.md).
 
 | Command | What it does |
 |---|---|

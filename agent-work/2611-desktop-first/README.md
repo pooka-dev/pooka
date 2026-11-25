@@ -14,7 +14,7 @@
 
 ## 사용자 흐름
 
-1. 실행 환경 점검(Runtime Doctor)이 Claude Code·Codex CLI·Gemini CLI와 ego-lite의 설치·연결 상태를 표시한다. 앱에 포함된 OfficeCLI·kordoc·Archify·ego-browser 스킬은 필요한 도구가 준비됐을 때 활성화한다. 외부 프로그램이 필요한 경우 공식 설치 링크를 안내한다.
+1. 실행 환경 점검(Runtime Doctor)이 Claude Code·Codex CLI와 ego-lite의 설치·연결 상태를 표시한다. 앱에 포함된 OfficeCLI·kordoc·Archify·ego-browser 스킬은 필요한 도구가 준비됐을 때 활성화한다. 외부 프로그램이 필요한 경우 공식 설치 링크를 안내한다.
 2. 사용자는 `문서 검토`, `웹 조사` 같은 작업 유형별로 실행기와 모델의 순서를 저장한다. 이번 작업에서 직접 고른 실행기는 저장된 순서보다 우선한다. 앱은 필요한 도구와 보호 모드 조건을 충족하는지 확인하고 최종 선택과 이유를 표시한다.
 3. HWP/HWPX를 첨부하면 로컬 kordoc이 본문과 표를 추출한다. 기본 경로에서는 사용자가 연결한 로컬 모델이 허용된 원문을 기기 안에서 처리한다. 외부 실행을 허용한 작업은 선택된 문맥을 기기에서 검사·가명처리한 뒤 전송한다. 보호 모드에서는 격리와 실제 전송을 검증한 CLI를 사용한다.
 4. 승인 작업은 원본에서 새 XLSX 사본을 만들고 지정한 셀 값만 교체한다. 일반 Office 편집과 미리보기는 OfficeCLI가 담당한다. 외부 응답의 토큰은 앱이 기기에서 복원한다. 사용자는 결과 카드에서 변경 내용과 출처를 확인하고 초안을 확정한다. 대표 파일 카드에 확정본 하나를 표시하고, 이전 초안·확정본은 버전 기록에서 열거나 복원할 수 있다.
@@ -32,7 +32,7 @@ flowchart LR
     E --> G[L3 개인정보 전송 검사]
     G <-->|작업별 토큰 대응표| V[(RAM 금고)]
     G -->|실행 정책과 문맥| R[L4 실행기 조정]
-    R <-->|기본 추론| M[로컬 LLM]
+    R <-->|보호 문서 선택| M[로컬 LLM]
     R --> D[L5 검증·복원·로컬 초안]
     D -->|초안 저장 · 승인 후 확정| S[L6 SQLite·확정본·피드백]
     S -.->|승인한 별칭과 보호 설정| E
@@ -52,14 +52,14 @@ flowchart LR
 
 ### 실행기와 스킬
 
-- 로컬 FastAPI에서 앱 내 에이전트와 CLI 실행 어댑터를 선택한다. 첫 CLI 검증은 Codex App Server를 사용한다. 채팅 응답, 도구 진행, 승인, 중단, 세션 재개를 기존 WebSocket 이벤트와 연결한다. Claude Code와 Gemini 계열은 지원하는 기능과 인증 방식에 맞춰 순서대로 추가한다. [007 로컬 CLI 실행 태스크](progress/261125_007_cli-agent-runtime.md) · [Codex App Server](https://learn.chatgpt.com/docs/app-server)
+- 일반 채팅은 FastAPI에서 Claude Code 또는 Codex를 실행한다. 채팅 설정에서 실행기와 노력 수준을 고른다. 응답·취소·오류를 같은 방에 표시한다. [구독형 CLI 정책](../../docs/specs/protected-runtime.md)
 - 실행기와 모델을 별도로 표시한다. 선택한 실행기가 모델 지정을 지원할 때만 모델을 고를 수 있다. 작업 요청 전에는 사용자가 정한 우선순위와 해당 작업에서 승인한 전송 범위에 따라 다음 후보를 검토한다. 요청을 보낸 뒤에는 실행기·모델·세션을 고정하고 오류를 표시한다.
 - 스킬은 앱이 관리하는 지시 파일이다. 현재 앱의 OfficeCLI·Archify 스킬을 재사용하고 HWP/HWPX 추출과 ego-lite 읽기·로그인 인계를 추가한다. 외부 CLI에는 어댑터를 통해 필요한 스킬 지시와 작업에 허용된 도구만 연결한다. 받은 파일, 추출본, 로컬 복원 결과의 접근 범위는 역할에 맞춰 분리한다. [008 기본 스킬과 문서 작업](progress/261125_008_bundled-skills-and-office-workflow.md)
 - 첫 연결 도구는 Archify다. 로컬 stdio MCP에서 기존 렌더러와 기본 스킬을 제공하고 결과를 지정한 폴더에 저장한다. CLI 선택과 채팅 이벤트 연동은 007에서 진행한다. [009 로컬 Archify](progress/261125_009_local-archify-mcp.md)
 
 ### 모델과 개인정보
 
-- 데스크톱의 기본 추론은 사용자가 연결한 로컬 LLM에서 수행한다. 로컬 모델이 준비되지 않은 경우 상태와 연결 방법을 표시한다. 지원되는 구독형 CLI는 사용자가 직접 연결하고 작업에 허용한 경우에 선택한다.
+- 일반 채팅은 구독형 CLI를 기본으로 실행한다. 기기 내 모델은 보호 문서 작업에서 별도 연결한다.
 - 로컬 LLM을 실행하기 어려운 Windows PC는 루프백 FastAPI에 경량 PII 게이트웨이를 두는 경로를 검증한다. 문서 구조·규칙·사전과 CPU NER로 기기에서 검사하고, 사용자가 허용한 외부 추론 결과를 로컬에서 복원한다. [경량 게이트웨이 설계와 성능 목표](lightweight-pii-gateway.md)
 - 보호 모드는 기기 내 탐지 결과를 `[PII_PERSON_1]` 같은 번호 토큰으로 치환한다. 작업 안에서 동일성이 확인된 대상에 토큰을 재사용하고, 모델이 응답에서 토큰을 보존하도록 지시한다. 현재 로컬 모델 연결은 범용 답변 생성과 분리된 개인정보 탐지용이다. [PII 탐지기](../../backend/app/services/pii/local.py) · [토큰 금고](../../backend/app/services/pii/vault.py) · [현재 모델 선택](../../backend/app/agents/assistant.py)
 - 클라우드 추론을 선택한 보호 모드에서는 입력·첨부·대화 이력·도구 결과를 전송 직전에 검사한다. 필수 탐지기가 응답하지 않거나 결과가 잘못되면 전송을 중단한다. 제품에서는 탐지한 개인정보에 대한 가명처리로 안내하고, 한글 자료에서 누락과 오탐을 평가한다.
@@ -88,7 +88,7 @@ flowchart LR
 
 문서 E2E는 합성 HWP 공지 한 건과 Excel 현황표에서 시작한다. 016의 계약과 011의 평가 자료를 재사용해 기능별로 결과를 확인한다.
 
-- 깨끗한 macOS Apple Silicon 환경에 설치하고 열 수 있다. `AI_MODEL=demo`로 로컬 채팅·추출·미리보기·다운로드를 검증할 수 있다.
+- 깨끗한 macOS Apple Silicon 환경에 설치하고 열 수 있다. 설치본에서 CLI 준비 상태와 노력 수준 선택, 파일 추출·미리보기·다운로드를 검증한다.
 - 실제 HWP 또는 HWPX 첨부에서 한글 본문·표를 읽고, 사용자가 선택한 모델로 만든 요약을 Word로 저장한다. 앱 재시작과 업데이트 후 대화·원본·결과물에 접근할 수 있다.
 - 검증한 외부 CLI에 가명 자료를 보내고 JSON 변경안을 받아 Excel 사본에 적용한다. 합성 자료에 심은 개인정보의 실제 송신 누출은 0건이며 기준 파일의 수식을 모두 보존한다. 같은 양식에서 초안 두 개를 검토하고 승인한 한 파일을 조회한다. 실패·취소 시 직전 확정본을 보존하고 이전 판을 복원한다.
 - 설정한 저장 한도에 도달했을 때 새 저장을 차단하고, 기존 원본과 확정본 조회·내보내기·사용자 정리가 가능한지 확인한다.
@@ -118,7 +118,8 @@ flowchart LR
 | [261125_015_local-only-runtime](progress/261125_015_local-only-runtime.md) | 로컬 전용 실행과 SQLite 기반 | progress |
 | [261125_016_document-contracts](progress/261125_016_document-contracts.md) | 공용 Unified IR과 Excel JSON Patch 계약 | progress |
 | [261125_017_pooka-project-name](progress/261125_017_pooka-project-name.md) | pooka 프로젝트 명칭과 기존 설치 호환 | progress |
-| [261125_018_subscription-cli-chat](progress/261125_018_subscription-cli-chat.md) | Claude Code·Codex 계정 채팅과 노력 수준 | progress |
+| [261125_018_subscription-cli-chat](done/261125_018_subscription-cli-chat.md) | Claude Code·Codex 계정 채팅과 노력 수준 | done |
+| [261125_019_ui-ux-planning-workspace](done/261125_019_ui-ux-planning-workspace.md) | UI/UX 설계 작업공간과 공용 스킬 | done |
 | [261125_020_current-screen-inventory](pending/261125_020_current-screen-inventory.md) | 현재 화면 역기획과 캡처 | pending |
 | [261125_021_schedule-prompt-result](pending/261125_021_schedule-prompt-result.md) | 예약시간·프롬프트·결과로 단순화하는 화면 설계 | pending |
 | [261125_022_agent-runtime-contract](pending/261125_022_agent-runtime-contract.md) | 실행기 교체 시 업무 상태와 보호 정책을 유지하는 공통 계약 | pending |

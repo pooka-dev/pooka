@@ -3398,7 +3398,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       body { background: #ffffff !important; padding: 0; }
       .container { max-width: none; }
       .toolbar, .diagram-nav, .focus-chip, .archify-toast, .no-print { display: none !important; }
-      
+
       .diagram-container, .card { box-shadow: none; border-color: #e2e8f0; }
       .diagram-container { --archify-nav-reserve: 0px !important; }
       html[data-preset="signal-flow"] .diagram-container,
@@ -4823,24 +4823,24 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       .route-journey-controls button { min-height: 2.75rem; }
       .route-probe-status { padding: 0.05rem 0.48rem 0.38rem; }
       .route-probe-node { max-width: 7.5rem; }
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
-      
+
+
+
+
+
+
+
+
+
+
+
       html[data-embed="true"][data-share-playback="true"] .diagram-container {
         padding-top: 4.25rem;
       }
       html[data-embed="true"][data-share-moment="true"] .diagram-container {
         padding-top: 4.25rem;
       }
-      
+
       .cards {
         grid-template-columns: 1fr;
         margin-top: 1rem;
@@ -4883,7 +4883,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         text-overflow: ellipsis;
         white-space: nowrap;
       }
-      
+
       html[data-present="true"]:not([data-embed="true"]) .diagram-container { padding: 0.5rem 0.5rem 3.75rem; }
       html[data-present="true"]:not([data-embed="true"]) .diagram-container[data-wide-diagram="true"] > svg {
         width: 720px;
@@ -5905,7 +5905,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       .semantic-lens,
       .diagram-guide,
       .overview-map-live { animation: none !important; }
-      
+
       .intent-trace-flow {
         animation: none !important;
         stroke-dasharray: none;
@@ -6203,8 +6203,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <path data-edge-from="local_agent" data-edge-to="pii_detector" data-edge-label="개인정보 검사" data-edge-key="5" data-edge-id="detect-pii" data-composition-points="726.8,420;853.5,420" data-composition-crossover="halo" data-composition-independent="true" d="M 726.8 420 L 853.5 420" class="a-security" data-animate="edge" style="--step:5" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:6">
-          <path data-graph-role="automatic-crossover-underlay" d="M 710.8 450 L 710.8 554 Q 710.8 562 718.8 562 L 853.5 562" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="local_agent" data-edge-to="local_model" data-edge-label="로컬 추론 선택" data-edge-key="6" data-edge-id="local-inference" data-composition-points="710.8,450;710.8,562;853.5,562" data-composition-crossover="halo" data-composition-independent="true" d="M 710.8 450 L 710.8 554 Q 710.8 562 718.8 562 L 853.5 562" class="a-dashed" data-animate="edge" style="--step:6" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 710.8 450 L 710.8 554 Q 710.8 562 718.8 562 L 850 562" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="local_agent" data-edge-to="local_model" data-edge-label="로컬 추론 선택" data-edge-key="6" data-edge-id="local-inference" data-composition-points="710.8,450;710.8,562;850,562" data-composition-crossover="halo" data-composition-independent="true" d="M 710.8 450 L 710.8 554 Q 710.8 562 718.8 562 L 850 562" class="a-dashed" data-animate="edge" style="--step:6" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:7">
           <path data-graph-role="automatic-crossover-underlay" d="M 659.3 450 L 659.3 864 Q 659.3 872 651.3 872 L 615 872" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
@@ -6302,26 +6302,26 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="context" x="924.5" y="434" class="t-muted" font-size="10.5" text-anchor="middle">규칙 · 탐지 모델</text>
         </g>
 
-        <g id="node-local_model" data-node-id="local_model" data-node-label="로컬 메인 LLM" tabindex="0" role="button" aria-label="로컬 메인 LLM 포커스, 선택형 기기 추론, 사용자 Mac" aria-pressed="false" data-node-kind="backend" data-node-sublabel="선택형 기기 추론" data-node-context="사용자 Mac">
-          <title>로컬 메인 LLM · 선택형 기기 추론 · 사용자 Mac</title>
-          <rect x="853.5" y="546" width="142" height="60" rx="8" class="c-mask"/>
-          <rect x="853.5" y="546" width="142" height="60" rx="8" class="c-backend" data-animate="node" style="--step:7" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(859.5 552) scale(0.6875)">
+        <g id="node-local_model" data-node-id="local_model" data-node-label="로컬 문서 모델" tabindex="0" role="button" aria-label="로컬 문서 모델 포커스, 선택형 기기 추론, 사용자 Mac" aria-pressed="false" data-node-kind="backend" data-node-sublabel="선택형 기기 추론" data-node-context="사용자 Mac">
+          <title>로컬 문서 모델 · 선택형 기기 추론 · 사용자 Mac</title>
+          <rect x="850" y="546" width="149" height="60" rx="8" class="c-mask"/>
+          <rect x="850" y="546" width="149" height="60" rx="8" class="c-backend" data-animate="node" style="--step:7" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(856 552) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="924.5" y="574" class="t-primary" font-size="12" font-weight="600" text-anchor="middle">로컬 메인 LLM</text>
+          <text data-node-label="" data-detail-anchor="" x="924.5" y="574" class="t-primary" font-size="12" font-weight="600" text-anchor="middle">로컬 문서 모델</text>
         <text data-detail="context" x="924.5" y="590" class="t-muted" font-size="10.5" text-anchor="middle">선택형 기기 추론</text>
         </g>
 
-        <g id="node-cloud_model" data-node-id="cloud_model" data-node-label="클라우드 LLM" tabindex="0" role="button" aria-label="클라우드 LLM 포커스, 선택형 외부 추론, 아키텍처 구성요소" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="선택형 외부 추론" data-node-context="아키텍처 구성요소">
-          <title>클라우드 LLM · 선택형 외부 추론 · 아키텍처 구성요소</title>
+        <g id="node-cloud_model" data-node-id="cloud_model" data-node-label="클라우드 LLM" tabindex="0" role="button" aria-label="클라우드 LLM 포커스, CLI 구독 · 외부 추론, 아키텍처 구성요소" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="CLI 구독 · 외부 추론" data-node-context="아키텍처 구성요소">
+          <title>클라우드 LLM · CLI 구독 · 외부 추론 · 아키텍처 구성요소</title>
           <rect x="480" y="842" width="135" height="60" rx="8" class="c-mask"/>
           <rect x="480" y="842" width="135" height="60" rx="8" class="c-cloud" data-animate="node" style="--step:8" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(486 848) scale(0.6875)">
             <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="547.5" y="870" class="t-primary" font-size="12" font-weight="600" text-anchor="middle">클라우드 LLM</text>
-        <text data-detail="context" x="547.5" y="886" class="t-muted" font-size="10.5" text-anchor="middle">선택형 외부 추론</text>
+        <text data-detail="context" x="547.5" y="886" class="t-muted" font-size="10.5" text-anchor="middle">CLI 구독 · 외부 추론</text>
         </g>
 
         <g id="node-hosted_app" data-node-id="hosted_app" data-node-label="호스팅 웹" tabindex="0" role="button" aria-label="호스팅 웹 포커스, Next.js · FastAPI, 독립 호스팅 서버" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="Next.js · FastAPI" data-node-context="독립 호스팅 서버">
@@ -6402,8 +6402,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <text x="790.15" y="410" class="t-edge-security" font-size="9.5" font-weight="500" text-anchor="middle">개인정보 검사</text>
         </g>
         <g data-detail="context" data-edge-from="local_agent" data-edge-to="local_model" data-edge-label="로컬 추론 선택" data-edge-key="6" data-edge-id="local-inference">
-          <rect x="743.55" y="542" width="77.2" height="14" rx="3" class="c-mask"/>
-          <text x="782.15" y="552" class="t-edge-dashed" font-size="9.3" font-weight="500" text-anchor="middle">로컬 추론 선택</text>
+          <rect x="741.8" y="542" width="77.2" height="14" rx="3" class="c-mask"/>
+          <text x="780.4" y="552" class="t-edge-dashed" font-size="9.3" font-weight="500" text-anchor="middle">로컬 추론 선택</text>
         </g>
         <g data-detail="context" data-edge-from="local_agent" data-edge-to="cloud_model" data-edge-label="보호 모드 가명 문맥" data-edge-key="7" data-edge-id="masked-request">
           <rect x="552.0999999999999" y="654" width="101.2" height="14" rx="3" class="c-mask"/>

@@ -3,7 +3,8 @@ id: 261125_018_subscription-cli-chat
 date: 2026-11-25
 task: subscription-cli-chat
 epic: 2611-desktop-first
-status: progress
+status: done
+completed-at: 2026-11-25
 started-at: 2026-11-25
 related-code: [frontend/src/components/chat/chat-container.tsx, backend/app/services/protected_runtime/cli.py, desktop/main.cjs]
 spec: [docs/specs/protected-runtime.md, docs/specs/desktop-runtime.md]

@@ -40,7 +40,6 @@ class _InferenceRequest(_Strict):
     model: str = Field(min_length=1, max_length=256)
     messages: list[_Message] = Field(min_length=1, max_length=64)
     stream: bool = False
-    temperature: float | None = Field(default=None, ge=0, le=2)
 
 
 class _Chat(_InferenceRequest):
@@ -193,8 +192,6 @@ def create_proxy(*, engine: str, key: str, allow_external: bool = False) -> Fast
                     ],
                     "stream": False,
                 }
-                if spec.temperature is not None:
-                    data["temperature"] = spec.temperature
                 completion_limit = spec.max_completion_tokens if isinstance(spec, _Chat) else None
                 if spec.max_tokens and completion_limit:
                     raise ValueError

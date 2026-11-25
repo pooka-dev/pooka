@@ -38,17 +38,11 @@ variable to a fresh path when testing migrations or running a second instance.
 
 ## LLM / AI
 
-| Variable | Required | Default | Description |
-|---|---|---|---|
-| `AI_MODEL` | optional | `anthropic/claude-opus-5-5` | Default `<provider>/<model>`. The key-free `demo` model runs in `local` or `development`. |
-| `OPENAI_API_KEY` | for `openai` | — | OpenAI API key |
-| `ANTHROPIC_API_KEY` | for `anthropic` | — | Anthropic API key, read from the server process environment |
-| `GOOGLE_API_KEY` | for `google` | — | Google API key |
-| `OPENROUTER_API_KEY` | for `openrouter` | — | OpenRouter API key |
+| Variable | Default | Use |
+|---|---|---|
+| `AI_MODEL` | `cli` | Account-based desktop chat. Developers can explicitly enable the scripted WebSocket demo with `demo` in a local or development environment. |
 
-Compose passes `backend/.env` into the backend process environment. For a native
-backend using Anthropic, inject `ANTHROPIC_API_KEY` into the server environment
-or load the file explicitly with `cd backend && uv run --env-file .env pooka server run --reload`.
+Sign in to Claude Code or Codex on this computer. The chat composer sends the selected effort to the CLI. Optional document processing endpoints have separate settings below. [Supported chat models](docs/specs/protected-runtime.md)
 
 ## OfficeCLI document tools
 
@@ -100,7 +94,7 @@ or load the file explicitly with `cd backend && uv run --env-file .env pooka ser
 | `PII_BLOCK_IMAGES` | optional | `true` | Withhold attached images from the model while PII mode is on (they cannot be masked) |
 
 `PII_MODE=local` uses a local detection model. The chat model is selected
-separately by `AI_MODEL`.
+by the selected CLI in ordinary chat.
 
 ## Frontend (`frontend/.env.local`)
 
@@ -127,7 +121,7 @@ and provider credentials are checked when those services are used.
 | --- | --- | --- |
 | `DOCUMENT_LOCAL_BASE_URL` | `http://127.0.0.1:11434/v1` | Loopback OpenAI-compatible model service. Proxy environment variables and redirects are disabled. |
 | `DOCUMENT_LOCAL_MODEL` | empty | Model ID reported by the local service’s models endpoint. |
-| `DOCUMENT_EXTERNAL_MODEL` | empty | Optional OpenAI model. Requires `OPENAI_API_KEY` and the user’s explicit approval for each selected document request. |
+| `DOCUMENT_EXTERNAL_MODEL` | empty | Optional protected document inference. Set to `gpt-6.2-astra`. Requires `OPENAI_API_KEY` and the user’s explicit approval for each selected document request. |
 | `DOCUMENT_NER_MANIFEST` | empty | Path to the optional offline token-classifier manifest. Install with `uv sync --directory backend --extra korean-ner`. |
 | `DOCUMENT_NER_MANIFEST_SHA256` | empty | Expected SHA-256 of the manifest. Missing dependencies, mismatched hashes and timeouts block the configured NER path. |
 

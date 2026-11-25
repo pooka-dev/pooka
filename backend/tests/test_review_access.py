@@ -7,11 +7,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.core.config import settings
+from app.agents.assistant import _build_model
+from app.api.routes.v1.agent import agent_websocket, list_models
+from app.core.config import Settings, settings
 from app.core.exceptions import AuthorizationError, NotFoundError
 from app.services import agent_session as session_mod
 from app.services.agent import persist_user_turn
-from app.services.agent_session import AgentSession, allowed_model
+from app.services.agent_session import AgentSession
 from app.services.conversation import ConversationService
 
 OWNER = uuid.uuid4()
@@ -112,14 +114,32 @@ async def test_persist_user_turn_never_adopts_an_unchecked_conversation(failure)
     service.add_message.assert_not_called()
 
 
-def test_allowed_model_only_accepts_offered_models(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "AI_MODEL", "anthropic/claude-opus-5-5")
-    monkeypatch.setattr(settings, "AI_AVAILABLE_MODELS", ["openai/gpt-5.5"])
-    assert allowed_model("openai/gpt-5.5") == "openai/gpt-5.5"
-    assert allowed_model("anthropic/claude-opus-5-5") == "anthropic/claude-opus-5-5"
-    assert allowed_model("openrouter/openai/o1-pro") is None
-    assert allowed_model("demo") is None
-    assert allowed_model(None) is None
+@pytest.mark.anyio
+@pytest.mark.parametrize("legacy_name", ["openai/gpt-4.1", "google/gemini-2.5-pro"])
+async def test_legacy_websocket_cannot_fall_back_to_provider_keys(monkeypatch, legacy_name):
+    monkeypatch.setenv("AI_MODEL", legacy_name)
+    mode = Settings(_env_file=None).AI_MODEL
+    assert mode == "cli"
+    monkeypatch.setattr(settings, "AI_MODEL", mode)
+    ws = AsyncMock()
+    await agent_websocket(ws, MagicMock(id=OWNER))
+    ws.close.assert_awaited_once()
+    ws.accept.assert_not_awaited()
+    with pytest.raises(ValueError, match="CLI"):
+        _build_model()
+    assert await list_models() == {
+        "default": "claude-opus-5-5",
+        "models": ["claude-opus-5-5", "gpt-6.2-astra"],
+    }
+
+
+def test_scripted_demo_requires_local_environment(monkeypatch):
+    monkeypatch.setattr(settings, "AI_MODEL", "demo")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "local")
+    assert _build_model().model_name == "demo"
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    with pytest.raises(ValueError, match="CLI"):
+        _build_model()
 
 
 class _Socket:

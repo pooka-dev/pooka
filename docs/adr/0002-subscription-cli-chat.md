@@ -15,4 +15,4 @@
 
 대화와 원본 파일은 기기에 남는다. 일반 채팅에서 전송에 동의한 텍스트를 가명처리한 후 해당 계정으로 보내고 응답은 로컬에서 복원한다. 문서 직접 수정과 승인, 보호 문서 전용 실행기는 별도의 방 작업으로 제공한다. 저장된 CLI 우선순위와 대화 기록은 기존 사용자도 계속 열 수 있다.
 
-[018 구독형 CLI 채팅](../../agent-work/2611-desktop-first/progress/261125_018_subscription-cli-chat.md)
+[018 구독형 CLI 채팅](../../agent-work/2611-desktop-first/done/261125_018_subscription-cli-chat.md)

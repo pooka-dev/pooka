@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text, Uuid
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, query_expression, relationship
 
 from app.db.base import Base, TimestampMixin, UTCDateTime
 
@@ -37,6 +37,9 @@ class Conversation(Base, TimestampMixin):
     title: Mapped[str | None] = mapped_column(String(255), nullable=True)
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+
+    # Populated for list/detail reads according to the viewer's access.
+    message_count: Mapped[int | None] = query_expression()
 
     messages: Mapped[list["Message"]] = relationship(
         "Message",

@@ -287,7 +287,7 @@ async def test_external_approval_sends_exactly_the_selected_one_use_preview(work
             {"alias": "010-0000-0000", "canonical": "가상 연락처", "kind": "TERM"}
         ],
     }
-    monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "synthetic")
+    monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "gpt-6.2-astra")
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "dummy-test-credential")
     captured = []
 

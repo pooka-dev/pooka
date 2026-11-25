@@ -24,6 +24,7 @@ from app.services.protected_runtime import (
     read_aliases,
     read_local_model,
     read_priorities,
+    recent_cli_turns,
     room_dictionary,
     save_alias,
     save_local_model,
@@ -135,8 +136,9 @@ async def cli_chat(
     await _owner(room, user, conversations)
     binary = await check_cli(body)
     terms, aliases = await room_dictionary(db, room)
+    history = await recent_cli_turns(db, room) if body.include_recent else []
     return _CliStream(
-        stream_cli(room, body, binary, terms, aliases),
+        stream_cli(room, body, binary, terms, aliases, history),
         media_type="application/x-ndjson",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )

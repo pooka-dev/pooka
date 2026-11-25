@@ -2,14 +2,18 @@
 
 ## 채팅방의 실행기
 
-실행 환경 점검은 Claude Code·Codex CLI·Gemini CLI·ego-browser 명령의 설치 여부와 지원 프로토콜을 표시한다. Codex와 Claude는 도구가 제공하는 계정 상태 명령을 사용한다. Gemini는 설치 감지만 지원한다. 사용자별로 문서·웹·채팅 실행기 우선순위를 SQLite에 저장한다.
+일반 채팅은 기기에 설치하고 구독 계정에 로그인한 두 CLI를 실행한다. Claude Code는 Claude Opus 5.5(`claude-opus-5-5`, CLI 2.1.280 이상), Codex는 GPT-6.2 Astra(`gpt-6.2-astra`)를 요청한다. 사용자는 낮음(`low`), 보통(`medium`, 기본), 높음(`high`) 중 하나를 고른다. 앱이 선택한 노력 수준을 매 요청 CLI에 전달한다. [Claude 모델과 노력 수준](https://code.claude.com/docs/en/model-config) · [Codex 모델](https://developers.openai.com/codex/models)
+
+Runtime Doctor에서 설치·프로토콜·로그인을 점검한다. Codex 모델 목록은 해당 CLI의 카탈로그이며 실제 계정 권한은 실행 결과로 확인한다. 모델을 쓸 수 없으면 오류를 표시하고 사용자가 다시 선택한다. 앱이 개인 API 키나 다른 모델로 자동 재시도하는 경로는 없다. 기존 채팅 우선순위는 지원되는 CLI만 남겨 읽는다. 기기의 파일과 작업 설정은 유지한다.
+
+외부 전송에 동의한 텍스트를 로컬에서 가명처리한 뒤 CLI에 입력하고, 응답을 복원해 방에 저장한다. 최근 대화를 포함하도록 선택하면 같은 방의 완료된 CLI 대화 최대 세 턴도 함께 검사한다. 과거의 첨부 원본과 문서 도구 결과는 일반 채팅에 전달하지 않는다. 아래의 보호 문서 실행기는 별도 방 작업에서만 사용한다.
 
 로컬 모델 설정에서 기기 내 OpenAI 호환 서버의 `/v1` 주소를 입력하고 설치된 모델 목록을 조회해 하나를 고른다. 저장할 때 목록에서 다시 확인한다. 선택은 사용자별 SQLite 설정으로 유지하며 최초 기본값은 `DOCUMENT_LOCAL_BASE_URL`, `DOCUMENT_LOCAL_MODEL`이다. 루프백 호스트에 직접 연결하고 리디렉션과 환경 HTTP 프록시를 끈다.
 
 | 문서 실행기 | 실제 추론과 전송 조건 |
 | --- | --- |
 | `local` | 기기 내 선택한 모델로 발췌를 보낸다. |
-| `managed` | 설정된 `DOCUMENT_EXTERNAL_MODEL`과 `OPENAI_API_KEY`로 OpenAI에 한 번 요청한다. 실행별 외부 전송 동의를 확인한다. |
+| `managed` | `DOCUMENT_EXTERNAL_MODEL=gpt-6.2-astra`와 `OPENAI_API_KEY`로 OpenAI에 한 번 요청한다. 실행별 외부 전송 동의를 확인한다. |
 | `company` | `DOCUMENT_COMPANY_BASE_URL`의 HTTPS OpenAI 호환 엔드포인트에 `DOCUMENT_COMPANY_MODEL`을 요청한다. 사내 vLLM·Ollama를 HTTPS 게이트웨이 뒤에 연결할 수 있다. `DOCUMENT_COMPANY_API_KEY`는 선택 사항이다. 사용자에게 외부 경로로 표시하고 실행별 동의를 확인한다. |
 | `claude-local`, `claude-managed` | 설치된 Claude Code를 macOS 샌드박스에서 실행하고 각각 기기 내 모델 또는 앱 관리 OpenAI 경로를 사용한다. 호환성을 확인한 네이티브 조합에서 활성화한다. 계정 로그인 정보는 프로세스에 전달하지 않는다. |
 | `codex`, `claude` 일반 텍스트 채팅 | 사용자가 외부 전송을 선택한 한 턴의 입력을 별도 CLI에서 실행한다. 대화·첨부 경로를 전달하지 않는다. Codex App Server와 Claude의 출력 이벤트를 NDJSON으로 중계한다. 완료한 대화는 방에 저장한다. CLI 설정·공급자 연결에서 전체 발신을 통제할 수 없어 보호 문서 실행은 차단한다. |

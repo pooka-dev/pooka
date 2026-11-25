@@ -2,24 +2,32 @@
 
 import asyncio
 import json
-import os
+import re
 import shutil
 import tempfile
+from pathlib import Path
 from typing import Literal
 
 import httpx
 from pydantic import BaseModel
 
 from app.core.config import settings
+from app.core.exceptions import ExternalServiceError
+from app.services.protected_runtime.chat_models import CLI_MODELS
+from app.services.protected_runtime.cli import (
+    CliRequest,
+    cli_environment,
+    codex_session,
+)
 from app.services.protected_runtime.connection import LocalModelConfig, loopback
-from app.services.protected_runtime.engines import connection, read_json
+from app.services.protected_runtime.engines import connection, managed_model_ready, read_json
+from app.services.protected_runtime.executables import resolve_cli
 from app.services.protected_runtime.isolated_claude import supported_binary
 from app.services.protected_runtime.privacy import ProtectionError
 
 _CATALOG = {
-    "codex": ("Codex CLI", "codex", "https://developers.openai.com/codex/cli/"),
     "claude": ("Claude Code", "claude", "https://code.claude.com/docs/en/setup"),
-    "gemini": ("Gemini CLI", "gemini", "https://geminicli.com/docs/get-started/installation/"),
+    "codex": ("Codex CLI", "codex", "https://developers.openai.com/codex/cli/"),
     "ego-lite": ("ego lite", "ego-browser", "https://lite.ego.app/"),
 }
 
@@ -41,28 +49,6 @@ class RuntimeInfo(BaseModel):
 class DoctorReport(BaseModel):
     runtimes: list[RuntimeInfo]
     priorities: dict[str, list[str]]
-
-
-def cli_environment() -> dict[str, str]:
-    # Existing CLI account credentials are managed by the CLI. Do not inherit
-    # the application's provider keys, database settings or desktop session token.
-    allowed = (
-        "HOME",
-        "USERPROFILE",
-        "PATH",
-        "SystemRoot",
-        "SYSTEMROOT",
-        "APPDATA",
-        "LOCALAPPDATA",
-        "TEMP",
-        "TMP",
-        "TMPDIR",
-        "LANG",
-        "LC_ALL",
-        "CODEX_HOME",
-        "CLAUDE_CONFIG_DIR",
-    )
-    return {key: os.environ[key] for key in allowed if key in os.environ}
 
 
 async def _probe(binary: str, *args: str) -> tuple[int, str]:
@@ -92,16 +78,19 @@ async def _probe(binary: str, *args: str) -> tuple[int, str]:
                 await proc.wait()
 
 
-async def _cli(engine: str) -> RuntimeInfo:
+async def _cli(
+    engine: str, *, executable: str | None = None, probe_catalog: bool = True
+) -> RuntimeInfo:
     label, command, url = _CATALOG[engine]
-    path = shutil.which(command)
+    path = executable or (resolve_cli(command) if engine in CLI_MODELS else shutil.which(command))
     base = RuntimeInfo(
         id=engine,
         label=label,
         installed=bool(path),
         location="local" if engine == "ego-lite" else "external",
         install_url=url,
-        detail="명령을 찾을 수 없습니다.",
+        model=CLI_MODELS.get(engine),
+        detail=f"{command} 실행 파일을 찾을 수 없습니다. 공식 CLI를 설치하고 pooka를 다시 여세요.",
     )
     if not path:
         return base
@@ -116,34 +105,75 @@ async def _cli(engine: str) -> RuntimeInfo:
             _, help_text = await _probe(path, "app-server", "--help")
             if "stdio://" not in help_text:
                 base.protocol = "unsupported"
+                base.detail = (
+                    "CLI 프로토콜이 호환되지 않습니다. 공식 CLI를 최신 버전으로 업데이트하세요."
+                )
                 return base
             base.protocol = "ready"
             code, msg = await _probe(path, "login", "status")
-            if code == 0 and "logged in" in msg.lower():
-                base.auth = "configured"
-            elif "not logged in" in msg.lower():
+            if code or "logged in using chatgpt" not in msg.lower():
                 base.auth = "not_configured"
+                base.detail = "codex login으로 ChatGPT 계정에 로그인하세요."
+                return base
+            base.auth = "configured"
+            if probe_catalog:
+                with tempfile.TemporaryDirectory(prefix="pooka-doctor-") as cwd:
+                    async with asyncio.timeout(8), codex_session(path, cwd) as (_, efforts):
+                        if not {"low", "medium", "high"}.issubset(efforts):
+                            base.protocol = "unsupported"
+                            base.detail = "Codex 모델의 낮음·보통·높음 노력 지원을 확인하세요."
+                            return base
         elif engine == "claude":
+            code, version = await _probe(path, "--version")
+            match = re.search(r"\b(\d+)\.(\d+)\.(\d+)\b", version)
+            if code or not match or tuple(map(int, match.groups())) < (2, 1, 280):
+                base.protocol = "unsupported"
+                base.detail = (
+                    "Claude Opus 5.5를 사용하려면 Claude Code 2.1.280 이상으로 업데이트하세요."
+                )
+                return base
             _, help_text = await _probe(path, "--help")
             if any(
                 flag not in help_text
                 for flag in (
                     "--tools",
+                    "--effort",
+                    "--model",
                     "--strict-mcp-config",
                     "--no-session-persistence",
                     "--setting-sources",
                 )
             ):
                 base.protocol = "unsupported"
+                base.detail = (
+                    "CLI 프로토콜이 호환되지 않습니다. 공식 CLI를 최신 버전으로 업데이트하세요."
+                )
                 return base
             base.protocol = "ready"
             _, msg = await _probe(path, "auth", "status")
             status = json.loads(msg)
-            if isinstance(status.get("loggedIn"), bool):
-                base.auth = "configured" if status["loggedIn"] else "not_configured"
+            if (
+                status.get("loggedIn") is True
+                and status.get("authMethod") == "claude.ai"
+                and status.get("apiProvider") == "firstParty"
+            ):
+                base.auth = "configured"
+            else:
+                base.auth = "not_configured"
+                base.detail = "claude auth login으로 Claude 구독 계정에 로그인하세요."
         base.available = base.protocol == "ready" and base.auth == "configured"
+        if base.available:
+            base.detail = "사용자 CLI 계정 · 일반 텍스트 채팅"
         return base
-    except (OSError, TimeoutError, ValueError, TypeError, AttributeError):
+    except ExternalServiceError as exc:
+        base.detail = (
+            exc.message
+            if exc.message != ExternalServiceError.message
+            else "Codex 계정과 모델 목록을 읽을 수 없습니다. CLI를 업데이트하고 다시 확인하세요."
+        )
+        return base
+    except (OSError, TimeoutError, ValueError, TypeError, AttributeError, KeyError):
+        base.detail = "CLI 상태를 확인할 수 없습니다. 설치 버전과 계정 연결을 점검하세요."
         return base
 
 
@@ -194,7 +224,7 @@ async def discover(local_model: LocalModelConfig | None = None) -> list[RuntimeI
     local, *executables = await asyncio.gather(
         _local(local_model), *(_cli(name) for name in _CATALOG)
     )
-    ready = bool(settings.DOCUMENT_EXTERNAL_MODEL and settings.OPENAI_API_KEY)
+    ready = managed_model_ready()
     managed = RuntimeInfo(
         id="managed",
         label="OpenAI · 앱 관리",
@@ -204,10 +234,10 @@ async def discover(local_model: LocalModelConfig | None = None) -> list[RuntimeI
         available=ready,
         protocol="ready",
         location="external",
-        model=settings.DOCUMENT_EXTERNAL_MODEL or None,
+        model=CLI_MODELS["codex"],
         detail="전송 승인 필요 · 계정 상태는 실제 요청 시 확인"
         if ready
-        else "DOCUMENT_EXTERNAL_MODEL과 OpenAI 인증 설정이 필요합니다.",
+        else f"보호 문서 전용 설정에서 {CLI_MODELS['codex']}와 OpenAI 인증을 확인하세요.",
     )
     verified = await asyncio.to_thread(supported_binary) is not None
     isolated = [
@@ -247,4 +277,14 @@ async def discover(local_model: LocalModelConfig | None = None) -> list[RuntimeI
         if company_ready
         else "사내 HTTPS 모델 주소와 모델 ID 설정이 필요합니다.",
     )
-    return [local, *executables, managed, *isolated, company]
+    return [*executables, local, managed, *isolated, company]
+
+
+async def check_cli(request: CliRequest) -> str:
+    path = resolve_cli(request.engine)
+    if not path:
+        raise ExternalServiceError(message="공식 CLI를 설치하고 pooka를 다시 여세요.")
+    state = await _cli(request.engine, executable=path, probe_catalog=False)
+    if not state.available:
+        raise ExternalServiceError(message=state.detail)
+    return str(Path(path).resolve())

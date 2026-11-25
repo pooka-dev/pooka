@@ -63,7 +63,7 @@ def _rules_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         assistant_mod,
         "_build_model",
-        lambda name: FunctionModel(lambda m, i: ModelResponse(parts=[])),
+        lambda: FunctionModel(lambda m, i: ModelResponse(parts=[])),
     )
 
 
@@ -109,7 +109,7 @@ async def test_cloud_model_sees_only_tokens_while_documents_and_user_get_real_va
     assert await session._protect_input(USER)
     assert ws.events[-1]["type"] == "pii_masked" and ws.events[-1]["data"]["count"] == 2
 
-    assistant = get_agent(model_name="openai/unused")
+    assistant = get_agent()
     async with assistant.agent.iter(
         USER, deps=session.deps, model=FunctionModel(stream_function=stream)
     ) as run:

@@ -19,7 +19,12 @@ repos:
         args: [--fix]
       - id: ruff-format
 
-  - repo: https://github.com/astral-sh/ty-pre-commit
-    rev: v0.0.29
+  - repo: local
     hooks:
       - id: ty
+        name: ty
+        entry: uv run --frozen --directory backend ty check
+        language: system
+        files: ^backend/
+        types: [python]
+        pass_filenames: false

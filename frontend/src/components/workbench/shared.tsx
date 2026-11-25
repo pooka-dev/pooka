@@ -8,10 +8,12 @@ import { useAuthStore } from "@/stores";
 export function useWorkbenchData<T>(
   path: string,
   poll: number | false | ((data: T | undefined) => number | false) = false,
+  enabled = true,
 ) {
   const userId = useAuthStore((state) => state.user?.id);
   return useQuery({
     queryKey: ["workbench", userId, path],
+    enabled,
     queryFn: ({ signal }) => apiClient.get<T>("/workbench/" + path, { signal }),
     staleTime: 0,
     gcTime: 0,

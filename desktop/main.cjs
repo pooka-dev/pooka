@@ -63,7 +63,7 @@ async function start() {
     API_KEY: accountKey.slice(0, 42),
     DEBUG: "false",
     ENVIRONMENT: "local",
-    AI_MODEL: process.env.AI_MODEL || "demo",
+    AI_MODEL: "cli",
     PII_MODE: "rules",
     PII_STRICT: "true",
     MEDIA_DIR: path.join(data, "media"),
@@ -77,10 +77,11 @@ async function start() {
     ARCHIFY_DIR: path.join(bin, "archify"),
     PATH: [
       path.join(os.homedir(), ".local", "bin"),
-      "/opt/homebrew/bin",
-      "/usr/local/bin",
+      ...(process.platform === "win32"
+        ? [process.env.APPDATA && path.join(process.env.APPDATA, "npm")]
+        : ["/opt/homebrew/bin", "/usr/local/bin"]),
       process.env.PATH,
-    ].join(path.delimiter),
+    ].filter(Boolean).join(path.delimiter),
     PYTHONDONTWRITEBYTECODE: "1",
     PYTHONUTF8: "1",
     NEXT_TELEMETRY_DISABLED: "1",

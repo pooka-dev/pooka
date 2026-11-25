@@ -66,7 +66,7 @@ async def _turn(
     newly_created: bool = False,
 ) -> None:
     with (
-        patch("app.agents.assistant._build_model", lambda _name: model.model()),
+        patch("app.agents.assistant._build_model", lambda: model.model()),
         patch(
             "app.services.agent_session.persist_user_turn",
             AsyncMock(return_value=(conversation_id, newly_created, None)),

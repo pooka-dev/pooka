@@ -1,6 +1,6 @@
-from app.services.protected_runtime.cli import CliRequest, check_cli, cli_history, stream_cli
+from app.services.protected_runtime.cli import CliRequest, cli_history, recent_cli_turns, stream_cli
 from app.services.protected_runtime.connection import LocalModelConfig, until_disconnect
-from app.services.protected_runtime.doctor import DoctorReport, discover
+from app.services.protected_runtime.doctor import DoctorReport, check_cli, discover
 from app.services.protected_runtime.engines import (
     preview_protected_document,
     run_protected_document,
@@ -40,6 +40,7 @@ __all__ = [
     "read_aliases",
     "read_local_model",
     "read_priorities",
+    "recent_cli_turns",
     "room_dictionary",
     "run_protected_document",
     "save_alias",

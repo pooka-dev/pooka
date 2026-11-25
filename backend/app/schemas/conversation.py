@@ -140,6 +140,7 @@ class ConversationRead(ConversationBase, TimestampSchema):
     user_id: UUID | None = None
     is_archived: bool = False
     is_demo: bool = False
+    message_count: int | None = None
 
 
 class ConversationReadWithMessages(ConversationRead):
@@ -166,7 +167,6 @@ class ConversationWithLatestMessage(ConversationRead):
     """Conversation with its latest message for list views."""
 
     latest_message: MessageReadSimple | None = None
-    message_count: int = 0
 
 
 class ConversationAdminList(BaseSchema):

@@ -13,6 +13,7 @@ import httpx
 
 from app.core.config import settings
 from app.core.exceptions import ExternalServiceError
+from app.services.protected_runtime.chat_models import CLI_MODELS
 from app.services.protected_runtime.connection import LocalModelConfig, loopback
 from app.services.protected_runtime.isolated_claude import run_isolated
 from app.services.protected_runtime.ner import active_profile, ner_spans
@@ -33,6 +34,10 @@ def local_endpoint() -> str:
     return loopback(settings.DOCUMENT_LOCAL_BASE_URL)
 
 
+def managed_model_ready() -> bool:
+    return bool(settings.OPENAI_API_KEY) and CLI_MODELS["codex"] == settings.DOCUMENT_EXTERNAL_MODEL
+
+
 def connection(
     engine: str, allow_external: bool, local_model: LocalModelConfig | None = None
 ) -> tuple[str, str, dict[str, str]]:
@@ -42,12 +47,7 @@ def connection(
         )
         if cfg.model:
             return loopback(cfg.base_url), cfg.model, {}
-    if (
-        engine == "managed"
-        and allow_external
-        and settings.DOCUMENT_EXTERNAL_MODEL
-        and settings.OPENAI_API_KEY
-    ):
+    if engine == "managed" and allow_external and managed_model_ready():
         return (
             "https://api.openai.com/v1",
             settings.DOCUMENT_EXTERNAL_MODEL,

@@ -27,7 +27,6 @@ from pydantic_ai.messages import (
 from app.agents.a2ui import create_processor, format_ui_action
 from app.agents.assistant import Deps, get_agent
 from app.api.deps import get_conversation_service
-from app.core.config import settings
 from app.core.exceptions import AuthorizationError, NotFoundError
 from app.db.models.user import User
 from app.db.session import get_db_context
@@ -46,20 +45,6 @@ logger = logging.getLogger(__name__)
 
 # Upper bound for one user message (characters); larger frames are refused.
 MAX_MESSAGE_CHARS = 100_000
-
-
-def allowed_model(requested: Any) -> str | None:
-    """The client's model choice if the server offers it, else None (server default).
-
-    The model list sent to the browser is the allow-list: a client cannot pick
-    an arbitrary (expensive) model on the server's API keys.
-    """
-    if not isinstance(requested, str) or not requested:
-        return None
-    if requested == settings.AI_MODEL or requested in settings.AI_AVAILABLE_MODELS:
-        return requested
-    logger.warning("Ignoring model not in AI_AVAILABLE_MODELS: %s", requested[:80])
-    return None
 
 
 class AgentSession:
@@ -254,10 +239,7 @@ class AgentSession:
         try:
             self.deps.pii = build_guard(self.deps.workspace)
             await send_event(self.websocket, "user_prompt", {"content": user_message})
-            assistant = get_agent(
-                model_name=allowed_model(data.get("model")),
-                thinking_effort=data.get("thinking_effort"),
-            )
+            assistant = get_agent()
             model_history = build_message_history(self.conversation_history)
             user_input = await self._build_multimodal_input(user_message, file_ids)
             if not await self._protect_input(user_input):
