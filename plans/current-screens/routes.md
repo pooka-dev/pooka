@@ -1,6 +1,6 @@
 # 화면 경로와 진입 조건
 
-**배포 앱의 시작 화면은 `/chat`이다.** Electron은 기기 세션을 준비한 뒤 이 경로를 연다. 웹 소스에는 랜딩, 가입, 요금, 팀 온보딩과 관리자 화면도 있다. 이 경로들은 템플릿에서 이어진 기능이므로 로컬 앱의 첫 실행 순서나 유료 서비스 제공 근거로 쓰지 않는다. 아래 주소는 주소창에 보이는 경로다. Next.js가 내부에서 기본 언어 `en`을 붙이며, `/en/…`을 직접 열면 짧은 주소로 돌려보낸다. 로컬 빌드에서 `/en/dashboard`는 307로 `/dashboard`를 가리켰다. [Electron 진입점](../../desktop/main.cjs) · [주소 규칙](../../frontend/next.config.ts) · [제품 목표](../../docs/product-plan.md#제품-목표)
+**배포 앱의 시작 화면은 `/chat`이다.** Electron은 기기 세션을 준비한 뒤 이 경로를 연다. 웹 홈은 pooka 제품을 소개한다. 웹 소스에 있는 가입, 요금, 팀 온보딩과 관리자 화면은 템플릿에서 이어졌다. 아래 주소는 주소창에 보이는 경로다. Next.js가 내부에서 기본 언어 `en`을 붙이며, `/en/…`을 직접 열면 짧은 주소로 돌려보낸다. 로컬 빌드에서 `/en/dashboard`는 307로 `/dashboard`를 가리켰다. [Electron 진입점](../../desktop/main.cjs) · [주소 규칙](../../frontend/next.config.ts) · [제품 목표](../../docs/product-plan.md#제품-목표)
 
 ## 데스크톱 작업과 목업
 
@@ -13,7 +13,8 @@
 
 | 경로 | 진입 조건과 화면 역할 |
 |---|---|
-| `/`, `/pricing` | 웹 주소로 직접 연다. 랜딩은 기능 소개, 가입, 요금표와 FAQ를 제공한다. 요금 화면에서 월·연 주기를 바꿀 수 있고 청구 API에 활성 요금이 없으면 예시 카드가 표시된다. [랜딩](../../frontend/src/app/%5Blocale%5D/page.tsx) · [요금](../../frontend/src/app/%5Blocale%5D/pricing/page.tsx) |
+| `/` | 비로그인 상태에서 제품 소개와 업무 사례를 읽고 미리보기나 설치 안내를 연다. 상단 메뉴에서 한국어와 영어를 전환한다. 기존에 촬영한 [템플릿 홈](screenshots/web-home.png)은 개편 전 화면이다. [현재 랜딩](../../frontend/src/app/%5Blocale%5D/page.tsx) · [서비스 사례 편집](../landing/README.md) |
+| `/pricing` | 웹 주소로 직접 연다. 월·연 주기를 바꿀 수 있고 청구 API에 활성 요금이 없으면 예시 카드가 표시된다. [요금](../../frontend/src/app/%5Blocale%5D/pricing/page.tsx) |
 | `/login`, `/register` | 이메일·비밀번호로 로그인하거나 계정을 만든다. 가입 성공 → 로그인, 로그인 성공 → 일반 사용자는 채팅, 관리자는 대시보드로 이동한다. 소셜 로그인 버튼은 빌드에 지정된 공급자만 표시한다. [로그인](../../frontend/src/components/auth/login-form.tsx) · [가입](../../frontend/src/components/auth/register-form.tsx) · [역할별 이동](../../frontend/src/hooks/use-auth.ts) |
 | `/forgot-password`, `/reset-password` | 이메일 입력 후 재설정 안내를 받는다. 재설정 주소에 토큰이 없으면 만료·누락 안내에서 다시 요청하거나 로그인할 수 있다. 실제 메일 전달과 토큰 사용은 별도의 메일 환경이 필요한 검증 대상이다. [요청 폼](../../frontend/src/components/auth/forgot-password-form.tsx) · [재설정 페이지](../../frontend/src/app/%5Blocale%5D/%28auth%29/reset-password/page.tsx) |
 | `/magic-link-sent`, `/auth/magic-link`, `/auth/callback` | 순서대로 메일 확인 안내, 매직 링크 토큰 확인, OAuth 결과 수신 화면이다. 링크 발급 상태와 콜백 입력에 따라 성공·실패·로그인 복귀로 갈린다. [메일 안내](../../frontend/src/app/%5Blocale%5D/%28auth%29/magic-link-sent/page.tsx) · [토큰 확인](../../frontend/src/app/%5Blocale%5D/auth/magic-link/page.tsx) · [콜백](../../frontend/src/app/%5Blocale%5D/auth/callback/page.tsx) |

@@ -1,4 +1,3 @@
-
 import { test, expect } from "@playwright/test";
 
 test.describe("Home Page", () => {
@@ -39,12 +38,30 @@ test.describe("Navigation", () => {
     await expect(loginLink).toBeVisible();
   });
 
-  test("should navigate between pages", async ({ page }) => {
+  test("opens the public demo from the product home", async ({ page }) => {
     await page.goto("/");
+    await page.locator("main a[href='/prototype']").click();
+    await expect(page).toHaveURL(/\/prototype$/);
+  });
 
-    // Test navigation to different sections
-    const links = await page.getByRole("link").all();
-    expect(links.length).toBeGreaterThan(0);
+  test("shows service examples from the current catalog and switches page language", async ({
+    page,
+  }) => {
+    await page.goto("/?lang=ko");
+    await expect(page.locator("#top")).toHaveAttribute("lang", "ko");
+    const tabs = page.getByRole("tab");
+    const count = await tabs.count();
+    if (count > 0) {
+      await page.locator("nav a[href='#services']").click();
+      await tabs.first().focus();
+      await page.keyboard.press("End");
+      await expect(tabs.last()).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByRole("tabpanel")).toBeVisible();
+    } else {
+      await expect(page.locator("nav a[href='#services']")).toHaveCount(0);
+    }
+    await page.getByRole("link", { name: /English/ }).click();
+    await expect(page.locator("#top")).toHaveAttribute("lang", "en");
   });
 });
 

@@ -4,6 +4,7 @@
 
 | 흐름 | 사양 |
 | --- | --- |
+| 웹 홈의 제품 소개·업무 사례·미리보기 진입 | [랜딩 경로와 언어](../../plans/current-screens/routes.md#로그인-전후와-첫-사용) · [서비스 사례 구성](../../plans/landing/README.md) |
 | 루프백 FastAPI·Next.js, SQLite와 로컬 파일 | [애플리케이션 구조](../architecture.md) · [로컬 실행](../deploy.md) |
 | 문서와 다이어그램 도구, A2UI 렌더링 | [통합과 보안 경계](../integration.md) |
 | 로컬 CLI가 호출하는 Archify 도구 | [stdio MCP와 실행 조건](../integration.md#local-cli-agents) |

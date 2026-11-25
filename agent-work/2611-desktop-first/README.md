@@ -124,6 +124,7 @@ flowchart LR
 | [261125_021_schedule-prompt-result](pending/261125_021_schedule-prompt-result.md) | 예약시간·프롬프트·결과로 단순화하는 화면 설계 | pending |
 | [261125_022_agent-runtime-contract](pending/261125_022_agent-runtime-contract.md) | 실행기 교체 시 업무 상태와 보호 정책을 유지하는 공통 계약 | pending |
 | [261125_023_zero-ui-workspace](pending/261125_023_zero-ui-workspace.md) | 전체 화면의 채팅·선택·스케줄 중심 설계 | pending |
+| [261125_026_product-landing](done/261125_026_product-landing.md) | 제품 랜딩과 교체 가능한 서비스 소개 | done |
 
 **016 문서 계약**의 합성 픽스처와 응답 검증을 다른 작업에서 함께 사용한다. 012와 013은 002·003·007·008의 필요한 부분을 합성 HWP·Excel 한 쌍의 추출→가명처리→CLI→사본 패치→승인으로 연결한다. 011의 폭넓은 평가와 005·010의 웹 수집·반복은 같은 계약을 재사용한다. 001과 004의 설치 검증은 015의 SQLite 개발 실행을 사용한다.
 
