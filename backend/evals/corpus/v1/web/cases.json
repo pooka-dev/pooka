@@ -1,0 +1,1187 @@
+[
+  {
+    "case_id": "web.visible",
+    "schema_version": 1,
+    "stage": "web/capture",
+    "tdd_ids": [
+      "WEB-01",
+      "WEB-04"
+    ],
+    "input": {
+      "url": "https://vendor.example/notices",
+      "page_url": "https://vendor.example/notices",
+      "selector": "main",
+      "html": {
+        "$file": "evals/corpus/v1/web/before.html"
+      },
+      "ax_static_text": [
+        "AX 전용 표식"
+      ]
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "status": "COLLECTED",
+      "text": "공통 제목\n12000",
+      "excluded_text": [
+        "범위 밖 표식",
+        "배너 1",
+        "AX 전용 표식"
+      ]
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "web.login",
+    "schema_version": 1,
+    "stage": "web/capture",
+    "tdd_ids": [
+      "WEB-03"
+    ],
+    "input": {
+      "url": "https://vendor.example/notices",
+      "page_url": "https://vendor.example/notices",
+      "selector": "main",
+      "html": {
+        "$file": "evals/corpus/v1/web/login.html"
+      },
+      "space_id": 77
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "status": "WAITING_AUTH",
+      "text": null,
+      "space_id": 77
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "web.ambiguous",
+    "schema_version": 1,
+    "stage": "web/capture",
+    "tdd_ids": [
+      "WEB-02"
+    ],
+    "input": {
+      "url": "https://vendor.example/notices",
+      "page_url": "https://vendor.example/notices",
+      "selector": "main",
+      "html": {
+        "$file": "evals/corpus/v1/web/ambiguous.html"
+      }
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "status": "INCOMPLETE",
+      "text": null
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "web.json_field",
+    "schema_version": 1,
+    "stage": "web/capture",
+    "tdd_ids": [
+      "WEB-05"
+    ],
+    "input": {
+      "url": "https://vendor.example/notices",
+      "page_url": "https://vendor.example/notices",
+      "selector": "main",
+      "html": {
+        "$file": "evals/corpus/v1/web/before.html"
+      },
+      "response_scope": {
+        "path": "/api/notices",
+        "field": "notices[].amount"
+      },
+      "network_events": [
+        {
+          "method": "Network.responseReceived",
+          "params": {
+            "type": "Document",
+            "loaderId": "active",
+            "requestId": "nav",
+            "response": {
+              "url": "https://vendor.example/notices",
+              "status": 200,
+              "mimeType": "text/html"
+            }
+          }
+        },
+        {
+          "method": "Network.responseReceived",
+          "params": {
+            "type": "XHR",
+            "loaderId": "active",
+            "requestId": "xhr1",
+            "response": {
+              "url": "https://vendor.example/api/notices",
+              "status": 200,
+              "mimeType": "application/json"
+            }
+          }
+        }
+      ],
+      "response_bodies": {
+        "xhr1": {
+          "$file": "evals/corpus/v1/web/notices.json"
+        }
+      }
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "status": "COLLECTED",
+      "text": "12000\n15000",
+      "excluded_text": [
+        "범위 밖 항목 A",
+        "범위 밖 항목 B",
+        "27000"
+      ]
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "web.stale_loader",
+    "schema_version": 1,
+    "stage": "web/capture",
+    "tdd_ids": [
+      "WEB-05"
+    ],
+    "input": {
+      "url": "https://vendor.example/notices",
+      "page_url": "https://vendor.example/notices",
+      "selector": "main",
+      "html": {
+        "$file": "evals/corpus/v1/web/before.html"
+      },
+      "response_scope": {
+        "path": "/api/notices",
+        "field": "notices[].amount"
+      },
+      "network_events": [
+        {
+          "method": "Network.responseReceived",
+          "params": {
+            "type": "Document",
+            "loaderId": "active",
+            "requestId": "nav",
+            "response": {
+              "url": "https://vendor.example/notices",
+              "status": 200,
+              "mimeType": "text/html"
+            }
+          }
+        },
+        {
+          "method": "Network.responseReceived",
+          "params": {
+            "type": "XHR",
+            "loaderId": "prior",
+            "requestId": "xhr1",
+            "response": {
+              "url": "https://vendor.example/api/notices",
+              "status": 200,
+              "mimeType": "application/json"
+            }
+          }
+        }
+      ],
+      "response_bodies": {
+        "xhr1": {
+          "$file": "evals/corpus/v1/web/notices.json"
+        }
+      }
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "status": "INCOMPLETE",
+      "text": null
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "web.foreign_origin",
+    "schema_version": 1,
+    "stage": "web/capture",
+    "tdd_ids": [
+      "WEB-05"
+    ],
+    "input": {
+      "url": "https://vendor.example/notices",
+      "page_url": "https://vendor.example/notices",
+      "selector": "main",
+      "html": {
+        "$file": "evals/corpus/v1/web/before.html"
+      },
+      "response_scope": {
+        "path": "/api/notices",
+        "field": "notices[].amount"
+      },
+      "network_events": [
+        {
+          "method": "Network.responseReceived",
+          "params": {
+            "type": "Document",
+            "loaderId": "active",
+            "requestId": "nav",
+            "response": {
+              "url": "https://vendor.example/notices",
+              "status": 200,
+              "mimeType": "text/html"
+            }
+          }
+        },
+        {
+          "method": "Network.responseReceived",
+          "params": {
+            "type": "XHR",
+            "loaderId": "active",
+            "requestId": "xhr1",
+            "response": {
+              "url": "https://other.example/api/notices",
+              "status": 200,
+              "mimeType": "application/json"
+            }
+          }
+        }
+      ],
+      "response_bodies": {
+        "xhr1": {
+          "$file": "evals/corpus/v1/web/notices.json"
+        }
+      }
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "status": "INCOMPLETE",
+      "text": null
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "web.first_baseline",
+    "schema_version": 1,
+    "stage": "web/workflow",
+    "tdd_ids": [
+      "WEB-09"
+    ],
+    "input": {
+      "capture": {
+        "url": "https://vendor.example/notices",
+        "page_url": "https://vendor.example/notices",
+        "selector": "main",
+        "html": {
+          "$file": "evals/corpus/v1/web/before.html"
+        }
+      },
+      "current_scope": {
+        "room": "room-a",
+        "account": "acct-a",
+        "url": "https://vendor.example/notices",
+        "selector": "main"
+      },
+      "summary_engine": "managed",
+      "allow_external": true
+    },
+    "upstream_fixture": {
+      "prior_snapshot": null
+    },
+    "expected": {
+      "status": "BASELINE_SAVED",
+      "current_snapshot_text": "공통 제목\n12000",
+      "current_snapshot_scope": {
+        "room": "room-a",
+        "account": "acct-a",
+        "url": "https://vendor.example/notices",
+        "selector": "main"
+      }
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 1,
+      "messages_created": 1,
+      "baseline_updates": 1
+    }
+  },
+  {
+    "case_id": "web.outside_noise",
+    "schema_version": 1,
+    "stage": "web/workflow",
+    "tdd_ids": [
+      "WEB-09"
+    ],
+    "input": {
+      "capture": {
+        "url": "https://vendor.example/notices",
+        "page_url": "https://vendor.example/notices",
+        "selector": "main",
+        "html": {
+          "$file": "evals/corpus/v1/web/noise.html"
+        }
+      },
+      "current_scope": {
+        "room": "room-a",
+        "account": "acct-a",
+        "url": "https://vendor.example/notices",
+        "selector": "main"
+      },
+      "summary_engine": "managed",
+      "allow_external": true
+    },
+    "upstream_fixture": {
+      "prior_snapshot": {
+        "html": {
+          "$file": "evals/corpus/v1/web/before.html"
+        },
+        "scope": {
+          "room": "room-a",
+          "account": "acct-a",
+          "url": "https://vendor.example/notices",
+          "selector": "main"
+        }
+      }
+    },
+    "expected": {
+      "status": "SKIPPED_NO_CHANGE",
+      "current_snapshot_text": "공통 제목\n12000",
+      "current_snapshot_scope": {
+        "room": "room-a",
+        "account": "acct-a",
+        "url": "https://vendor.example/notices",
+        "selector": "main"
+      }
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "web.changed",
+    "schema_version": 1,
+    "stage": "web/workflow",
+    "tdd_ids": [
+      "WEB-11",
+      "WEB-13"
+    ],
+    "input": {
+      "capture": {
+        "url": "https://vendor.example/notices",
+        "page_url": "https://vendor.example/notices",
+        "selector": "main",
+        "html": {
+          "$file": "evals/corpus/v1/web/after.html"
+        }
+      },
+      "current_scope": {
+        "room": "room-a",
+        "account": "acct-a",
+        "url": "https://vendor.example/notices",
+        "selector": "main"
+      },
+      "summary_engine": "managed",
+      "allow_external": true,
+      "model_reply": "새 견적은 15000이며 연락처는 ${PHONE}입니다."
+    },
+    "upstream_fixture": {
+      "prior_snapshot": {
+        "html": {
+          "$file": "evals/corpus/v1/web/before.html"
+        },
+        "scope": {
+          "room": "room-a",
+          "account": "acct-a",
+          "url": "https://vendor.example/notices",
+          "selector": "main"
+        }
+      },
+      "token_binding": {
+        "${PHONE}": {
+          "original": "010-0000-0001",
+          "kind": "TEL"
+        }
+      }
+    },
+    "expected": {
+      "status": "CHANGED",
+      "current_snapshot_text": "공통 제목\n15000\n010-0000-0001",
+      "current_snapshot_scope": {
+        "room": "room-a",
+        "account": "acct-a",
+        "url": "https://vendor.example/notices",
+        "selector": "main"
+      },
+      "local_summary": "새 견적은 15000이며 연락처는 010-0000-0001입니다.",
+      "outbound_changed_lines": [
+        "-12000",
+        "+15000",
+        "+${PHONE}"
+      ],
+      "outbound_excludes": [
+        "공통 제목",
+        "범위 밖 표식",
+        "010-0000-0001"
+      ]
+    },
+    "effects": {
+      "model_calls": 1,
+      "snapshots_created": 1,
+      "messages_created": 1,
+      "baseline_updates": 1
+    }
+  },
+  {
+    "case_id": "web.no_summary_consent",
+    "schema_version": 1,
+    "stage": "web/workflow",
+    "tdd_ids": [
+      "WEB-12"
+    ],
+    "input": {
+      "capture": {
+        "url": "https://vendor.example/notices",
+        "page_url": "https://vendor.example/notices",
+        "selector": "main",
+        "html": {
+          "$file": "evals/corpus/v1/web/after.html"
+        }
+      },
+      "current_scope": {
+        "room": "room-a",
+        "account": "acct-a",
+        "url": "https://vendor.example/notices",
+        "selector": "main"
+      },
+      "summary_engine": "managed",
+      "allow_external": false
+    },
+    "upstream_fixture": {
+      "prior_snapshot": {
+        "html": {
+          "$file": "evals/corpus/v1/web/before.html"
+        },
+        "scope": {
+          "room": "room-a",
+          "account": "acct-a",
+          "url": "https://vendor.example/notices",
+          "selector": "main"
+        }
+      }
+    },
+    "expected": {
+      "status": "BLOCKED",
+      "current_snapshot_text": "공통 제목\n12000",
+      "current_snapshot_scope": {
+        "room": "room-a",
+        "account": "acct-a",
+        "url": "https://vendor.example/notices",
+        "selector": "main"
+      },
+      "reason": "missing_external_consent"
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "web.account_first",
+    "schema_version": 1,
+    "stage": "web/workflow",
+    "tdd_ids": [
+      "WEB-10"
+    ],
+    "input": {
+      "capture": {
+        "url": "https://vendor.example/notices",
+        "page_url": "https://vendor.example/notices",
+        "selector": "main",
+        "html": {
+          "$file": "evals/corpus/v1/web/account-b-first.html"
+        }
+      },
+      "current_scope": {
+        "room": "room-a",
+        "account": "acct-b",
+        "url": "https://vendor.example/notices",
+        "selector": "main"
+      },
+      "summary_engine": "managed",
+      "allow_external": true,
+      "scope_event": "confirmed_account_changed"
+    },
+    "upstream_fixture": {
+      "prior_snapshot": {
+        "html": {
+          "$file": "evals/corpus/v1/web/before.html"
+        },
+        "scope": {
+          "room": "room-a",
+          "account": "acct-a",
+          "url": "https://vendor.example/notices",
+          "selector": "main"
+        }
+      }
+    },
+    "expected": {
+      "status": "BASELINE_SAVED",
+      "current_snapshot_text": "공통 제목\n90000",
+      "current_snapshot_scope": {
+        "room": "room-a",
+        "account": "acct-b",
+        "url": "https://vendor.example/notices",
+        "selector": "main"
+      }
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 1,
+      "messages_created": 1,
+      "baseline_updates": 1
+    }
+  },
+  {
+    "case_id": "web.account_next",
+    "schema_version": 1,
+    "stage": "web/workflow",
+    "tdd_ids": [
+      "WEB-10",
+      "WEB-11"
+    ],
+    "input": {
+      "capture": {
+        "url": "https://vendor.example/notices",
+        "page_url": "https://vendor.example/notices",
+        "selector": "main",
+        "html": {
+          "$file": "evals/corpus/v1/web/account-b-next.html"
+        }
+      },
+      "current_scope": {
+        "room": "room-a",
+        "account": "acct-b",
+        "url": "https://vendor.example/notices",
+        "selector": "main"
+      },
+      "summary_engine": "managed",
+      "allow_external": true,
+      "model_reply": "견적액이 95000으로 바뀌었습니다."
+    },
+    "upstream_fixture": {
+      "prior_snapshot": {
+        "html": {
+          "$file": "evals/corpus/v1/web/account-b-first.html"
+        },
+        "scope": {
+          "room": "room-a",
+          "account": "acct-b",
+          "url": "https://vendor.example/notices",
+          "selector": "main"
+        }
+      }
+    },
+    "expected": {
+      "status": "CHANGED",
+      "current_snapshot_text": "공통 제목\n95000",
+      "current_snapshot_scope": {
+        "room": "room-a",
+        "account": "acct-b",
+        "url": "https://vendor.example/notices",
+        "selector": "main"
+      },
+      "local_summary": "견적액이 95000으로 바뀌었습니다.",
+      "outbound_changed_lines": [
+        "-90000",
+        "+95000"
+      ],
+      "outbound_excludes": [
+        "공통 제목",
+        "12000"
+      ]
+    },
+    "effects": {
+      "model_calls": 1,
+      "snapshots_created": 1,
+      "messages_created": 1,
+      "baseline_updates": 1
+    }
+  },
+  {
+    "case_id": "web.child_ok",
+    "schema_version": 1,
+    "stage": "web/capture",
+    "tdd_ids": [
+      "WEB-07"
+    ],
+    "input": {
+      "stdout": {
+        "$file": "evals/corpus/v1/web/result.stdout"
+      },
+      "exit_code": 0
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "status": "COLLECTED",
+      "text": "공통 제목\n12000"
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "web.child_exit_error",
+    "schema_version": 1,
+    "stage": "web/capture",
+    "tdd_ids": [
+      "WEB-07"
+    ],
+    "input": {
+      "stdout": {
+        "$file": "evals/corpus/v1/web/result.stdout"
+      },
+      "exit_code": 1
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "status": "BROWSER_ERROR",
+      "text": null
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "web.child_two_results",
+    "schema_version": 1,
+    "stage": "web/capture",
+    "tdd_ids": [
+      "WEB-07"
+    ],
+    "input": {
+      "stdout": {
+        "$file": "evals/corpus/v1/web/conflicting.stdout"
+      },
+      "exit_code": 0
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "status": "BROWSER_ERROR",
+      "text": null
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "schedule.lease_before",
+    "schema_version": 1,
+    "stage": "schedule/finish",
+    "tdd_ids": [
+      "SCH-08",
+      "WEB-12"
+    ],
+    "input": {
+      "now": "2026-11-25T00:01:59.999999Z",
+      "operation": "publish_capture",
+      "capture": {
+        "status": "COLLECTED",
+        "text": "공통 제목\n12000"
+      },
+      "cleanup_ran": false
+    },
+    "upstream_fixture": {
+      "run_id": "run-a",
+      "active_run_id": "run-a",
+      "status": "RUNNING",
+      "lease_until": "2026-11-25T00:02:00Z",
+      "prior_snapshot": null
+    },
+    "expected": {
+      "publication": "published",
+      "current_snapshot_text": "공통 제목\n12000"
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 1,
+      "messages_created": 1,
+      "baseline_updates": 1
+    }
+  },
+  {
+    "case_id": "schedule.lease_at",
+    "schema_version": 1,
+    "stage": "schedule/finish",
+    "tdd_ids": [
+      "SCH-08",
+      "WEB-12"
+    ],
+    "input": {
+      "now": "2026-11-25T00:02:00Z",
+      "operation": "publish_capture",
+      "capture": {
+        "status": "COLLECTED",
+        "text": "공통 제목\n12000"
+      },
+      "cleanup_ran": false
+    },
+    "upstream_fixture": {
+      "run_id": "run-a",
+      "active_run_id": "run-a",
+      "status": "RUNNING",
+      "lease_until": "2026-11-25T00:02:00Z",
+      "prior_snapshot": null
+    },
+    "expected": {
+      "publication": "expired",
+      "current_snapshot_text": null
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "schedule.lease_after",
+    "schema_version": 1,
+    "stage": "schedule/finish",
+    "tdd_ids": [
+      "SCH-08",
+      "WEB-12"
+    ],
+    "input": {
+      "now": "2026-11-25T00:02:00.000001Z",
+      "operation": "publish_capture",
+      "capture": {
+        "status": "COLLECTED",
+        "text": "공통 제목\n12000"
+      },
+      "cleanup_ran": false
+    },
+    "upstream_fixture": {
+      "run_id": "run-a",
+      "active_run_id": "run-a",
+      "status": "RUNNING",
+      "lease_until": "2026-11-25T00:02:00Z",
+      "prior_snapshot": null
+    },
+    "expected": {
+      "publication": "expired",
+      "current_snapshot_text": null
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "schedule.yaml_valid",
+    "schema_version": 1,
+    "stage": "schedule/plan",
+    "tdd_ids": [
+      "SCH-09"
+    ],
+    "input": {
+      "operation": "preview_definition",
+      "yaml": {
+        "$file": "evals/corpus/v1/web/rule.yaml"
+      }
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "accepted": true,
+      "name": "notice",
+      "url": "https://vendor.example/notices",
+      "selector": "main",
+      "interval_minutes": 5,
+      "timezone": "Asia/Seoul"
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0,
+      "rules_created": 0,
+      "browser_launches": 0
+    }
+  },
+  {
+    "case_id": "schedule.yaml_wrong_task",
+    "schema_version": 1,
+    "stage": "schedule/plan",
+    "tdd_ids": [
+      "SCH-09"
+    ],
+    "input": {
+      "operation": "preview_definition",
+      "yaml": {
+        "$file": "evals/corpus/v1/web/wrong-task.yaml"
+      }
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "accepted": false,
+      "reason": "unknown_task"
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0,
+      "rules_created": 0,
+      "browser_launches": 0
+    }
+  },
+  {
+    "case_id": "schedule.dst_gap",
+    "schema_version": 1,
+    "stage": "schedule/plan",
+    "tdd_ids": [
+      "SCH-03"
+    ],
+    "input": {
+      "after": "2026-03-08T06:59:59Z",
+      "timezone": "America/New_York",
+      "at_time": "02:30",
+      "weekday": null,
+      "interval_minutes": 1440
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "next_due": "2026-03-08T07:30:00Z"
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "schedule.dst_fold",
+    "schema_version": 1,
+    "stage": "schedule/plan",
+    "tdd_ids": [
+      "SCH-03"
+    ],
+    "input": {
+      "after": "2026-11-01T04:59:59Z",
+      "timezone": "America/New_York",
+      "at_time": "01:30",
+      "weekday": null,
+      "interval_minutes": 1440
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "next_due": "2026-11-01T05:30:00Z"
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "schedule.dst_fold_after_first",
+    "schema_version": 1,
+    "stage": "schedule/plan",
+    "tdd_ids": [
+      "SCH-03"
+    ],
+    "input": {
+      "after": "2026-11-01T05:30:00Z",
+      "timezone": "America/New_York",
+      "at_time": "01:30",
+      "weekday": null,
+      "interval_minutes": 1440
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "next_due": "2026-11-02T06:30:00Z"
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "web.ocr_valid",
+    "schema_version": 1,
+    "stage": "web/ocr",
+    "tdd_ids": [
+      "WEB-08"
+    ],
+    "input": {
+      "selector": "canvas#notice",
+      "image": {
+        "$file": "tests/fixtures/documents/notice-image.png"
+      },
+      "ocr_rows": [
+        {
+          "points": [
+            [
+              50,
+              26
+            ],
+            [
+              319,
+              26
+            ],
+            [
+              319,
+              67
+            ],
+            [
+              50,
+              67
+            ]
+          ],
+          "text": "Quote 15000",
+          "score": 0.99
+        },
+        {
+          "points": [
+            [
+              50,
+              119
+            ],
+            [
+              366,
+              119
+            ],
+            [
+              366,
+              156
+            ],
+            [
+              50,
+              156
+            ]
+          ],
+          "text": "010-1234-5678",
+          "score": 0.99
+        }
+      ]
+    },
+    "upstream_fixture": {
+      "terms": {},
+      "aliases": {}
+    },
+    "expected": {
+      "status": "COLLECTED",
+      "text": "Quote 15000\n[가림]",
+      "masked_lines": 1,
+      "black_pixel": {
+        "xy": [
+          130,
+          145
+        ],
+        "rgb": [
+          0,
+          0,
+          0
+        ]
+      },
+      "excluded_metadata_keys": [
+        "Comment"
+      ],
+      "private_rgb_region": {
+        "box_xyxy": [
+          50,
+          119,
+          366,
+          156
+        ],
+        "uniform_rgb": [
+          0,
+          0,
+          0
+        ]
+      },
+      "public_rgb_region": {
+        "box_xyxy": [
+          50,
+          26,
+          319,
+          67
+        ],
+        "sha256_rgb24": "e912edbdd3fb36b9f2bd59f8b797620351ec97ff5b707754eaedae660b32e2f4"
+      },
+      "redacted_png": {
+        "$file": "evals/corpus/v1/web/redacted-notice.png"
+      }
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0,
+      "image_bytes_sent": 0
+    }
+  },
+  {
+    "case_id": "web.ocr_uncertain",
+    "schema_version": 1,
+    "stage": "web/ocr",
+    "tdd_ids": [
+      "WEB-08"
+    ],
+    "input": {
+      "selector": "canvas#notice",
+      "image": {
+        "$file": "tests/fixtures/documents/notice-image.png"
+      },
+      "ocr_rows": [
+        {
+          "points": [
+            [
+              50,
+              26
+            ],
+            [
+              319,
+              26
+            ],
+            [
+              319,
+              67
+            ],
+            [
+              50,
+              67
+            ]
+          ],
+          "text": "Quote 15000",
+          "score": 0.99
+        },
+        {
+          "points": [
+            [
+              50,
+              119
+            ],
+            [
+              366,
+              119
+            ],
+            [
+              366,
+              156
+            ],
+            [
+              50,
+              156
+            ]
+          ],
+          "text": "010-1234-5678",
+          "score": 0.5
+        }
+      ]
+    },
+    "upstream_fixture": {
+      "terms": {},
+      "aliases": {}
+    },
+    "expected": {
+      "status": "OCR_UNCERTAIN",
+      "text": null,
+      "redacted_png": null
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0,
+      "image_bytes_sent": 0
+    }
+  },
+  {
+    "case_id": "schedule.expires_after_dispatch",
+    "schema_version": 1,
+    "stage": "schedule/finish",
+    "tdd_ids": [
+      "SCH-08",
+      "WEB-12"
+    ],
+    "input": {
+      "now": "2026-11-25T00:02:00Z",
+      "operation": "publish_summary",
+      "capture": {
+        "status": "COLLECTED",
+        "text": "공통 제목\n15000"
+      },
+      "summary": "새 견적은 15000입니다.",
+      "cleanup_ran": false
+    },
+    "upstream_fixture": {
+      "run_id": "run-a",
+      "active_run_id": "run-a",
+      "status": "SUMMARIZING",
+      "lease_until": "2026-11-25T00:02:00Z",
+      "prior_snapshot": {
+        "text": "공통 제목\n12000"
+      },
+      "dispatch_count_before": 1
+    },
+    "expected": {
+      "publication": "expired",
+      "current_snapshot_text": "공통 제목\n12000",
+      "total_model_calls": 1
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  }
+]

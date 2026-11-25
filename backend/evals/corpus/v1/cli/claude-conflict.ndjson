@@ -1,0 +1,2 @@
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"표 2행의 금액은 "}}}
+{"type":"result","subtype":"success","is_error":false,"result":"표 3행의 금액은 16000원입니다."}

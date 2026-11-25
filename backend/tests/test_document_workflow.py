@@ -81,9 +81,22 @@ def test_copy_verifier_blocks_neighboring_formula_corruption(monkeypatch):
         patch(BOOK, inspect_target(BOOK, "Sheet1", "B4"), 15000)
 
 
-def test_long_numeric_identifiers_require_a_text_target():
-    with pytest.raises(BadRequestError, match="15 significant"):
-        patch(BOOK, inspect_target(BOOK, "Sheet1", "B4"), 1234567890123456)
+@pytest.mark.parametrize(
+    ("value", "accepted"),
+    [
+        (123456789012345, True),
+        (1000000000000000, True),
+        (1234567890123456, False),
+    ],
+)
+def test_excel_significant_digit_limit(value: int, accepted: bool) -> None:
+    target = inspect_target(BOOK, "Sheet1", "B4")
+    if accepted:
+        written = patch(BOOK, target, value)
+        assert inspect_target(written, "Sheet1", "B4").expected_value == value
+    else:
+        with pytest.raises(BadRequestError, match="15 significant"):
+            patch(BOOK, target, value)
 
 
 def test_source_coordinates_and_kordoc_fallback_are_explicit() -> None:

@@ -1,0 +1,2 @@
+# Preserve the bytes used by the fixture hashes, including deliberate CRLF and BOM.
+* -text

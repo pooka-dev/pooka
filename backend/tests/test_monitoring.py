@@ -87,21 +87,48 @@ async def test_capture_checkpoints_approval_and_delta(database):
 
 
 @pytest.mark.anyio
-async def test_recovery_coalesces_and_requires_a_decision(database):
+@pytest.mark.parametrize(
+    ("decision", "interval_minutes", "minutes_asleep", "next_minute"),
+    [
+        pytest.param("confirm", 5, 12, 15, id="confirm"),
+        pytest.param("skip", 5, 12, 15, id="skip"),
+        pytest.param("confirm", None, 2880, 4320, id="two-days-asleep"),
+    ],
+)
+async def test_recovery_coalesces_and_requires_a_decision(
+    database, decision, interval_minutes, minutes_asleep, next_minute
+):
     factory, room, rule = database
-    now = datetime.now(UTC)
+    first_due = datetime(2026, 11, 25, tzinfo=UTC)
+    now = first_due + timedelta(minutes=minutes_asleep)
+    following = first_due + timedelta(minutes=next_minute)
     async with factory.begin() as db:
         current = await service.get_rule(db, room.id, rule.id)
-        current.next_due = now - timedelta(days=2)
+        if interval_minutes is not None:
+            current.interval_minutes = interval_minutes
+        current.next_due = first_due
         await db.flush()
+        await service.advance_due(db, first_due - timedelta(microseconds=1))
+        await db.refresh(current)
+        assert current.missed_count == 0 and current.next_due == first_due
+        assert not current.active_id
         await service.advance_due(db, now, recovered_at=now)
         await db.refresh(current)
-        assert current.missed_count == 3
+        assert current.missed_count == 3 and current.next_due == following
         assert not current.active_id
         await service.advance_due(db, now)
-        await service.act(db, current, "confirm")
-        assert current.active_id and current.missed_count == 0
-        assert await db.scalar(select(func.count()).select_from(MonitorRun)) == 1
+        assert await service.claim_job(db, now) is None
+        assert await db.scalar(select(func.count()).select_from(MonitorRun)) == 0
+        await service.act(db, current, decision)
+        assert current.missed_count == 0 and current.next_due == following
+        run = (await db.scalars(select(MonitorRun))).one()
+        if decision == "confirm":
+            job = await service.claim_job(db, now)
+            assert job and job[:2] == (run.id, current.url)
+            assert run.id == current.active_id
+        else:
+            assert run.status == "SKIPPED_MISSED" and current.active_id is None
+        assert await service.claim_job(db, now) is None
 
 
 def test_concurrent_reservations_and_existing_files(tmp_path: Path, monkeypatch):

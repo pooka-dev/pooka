@@ -1,0 +1,11 @@
+Task:
+  name: notice
+  url: https://vendor.example/notices
+  selector: main
+  skill: ego-browser
+Skill:
+  name: ego-browser
+Trigger:
+  task: another-notice
+  interval_minutes: 5
+  timezone: Asia/Seoul

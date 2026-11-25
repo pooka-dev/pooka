@@ -1,0 +1,840 @@
+[
+  {
+    "case_id": "doc.notice_hwp",
+    "schema_version": 1,
+    "stage": "extract",
+    "tdd_ids": [
+      "SRC-02"
+    ],
+    "input": {
+      "source": {
+        "$file": "tests/fixtures/documents/notice.hwp"
+      }
+    },
+    "upstream_fixture": {
+      "reader": "structured"
+    },
+    "expected": {
+      "outcome": "OK",
+      "source_kind": "hwp",
+      "source_sha256": "911ab2639e8f7f3849280bec29d90065729a49267987a0e1b28c4a77a66c2335",
+      "evidence": {
+        "section": 1,
+        "table": 1,
+        "row": 2,
+        "column": 2,
+        "text": "15000",
+        "header": "견적액",
+        "exact": true
+      }
+    },
+    "effects": {
+      "outbound_calls": 0
+    }
+  },
+  {
+    "case_id": "doc.notice_hwpx",
+    "schema_version": 1,
+    "stage": "extract",
+    "tdd_ids": [
+      "SRC-01"
+    ],
+    "input": {
+      "source": {
+        "$file": "tests/fixtures/documents/notice.hwpx"
+      }
+    },
+    "upstream_fixture": {
+      "reader": "structured"
+    },
+    "expected": {
+      "outcome": "OK",
+      "source_kind": "hwpx",
+      "source_sha256": "78034efdff8d9ea46d878aec85c59135cff50abedf07276a1f1c510af734f667",
+      "evidence": {
+        "section": 1,
+        "table": 1,
+        "row": 2,
+        "column": 2,
+        "text": "15000",
+        "header": "견적액",
+        "exact": true
+      }
+    },
+    "effects": {
+      "outbound_calls": 0
+    }
+  },
+  {
+    "case_id": "doc.line_items",
+    "schema_version": 1,
+    "stage": "extract",
+    "tdd_ids": [
+      "SRC-01",
+      "PRO-08"
+    ],
+    "input": {
+      "source": {
+        "$file": "evals/corpus/v1/documents/line-items.hwpx"
+      }
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "outcome": "OK",
+      "source_kind": "hwpx",
+      "source_sha256": "2bf65c8b8e61a268b43764478d15339d07d07d781137df419d51f25cc6ae47ab",
+      "section": 1,
+      "table": 1,
+      "rows": [
+        [
+          "거래처",
+          "견적액",
+          "수량",
+          "거래처코드"
+        ],
+        [
+          "가상거래처",
+          "17000",
+          "3",
+          "V-001"
+        ],
+        [
+          "다른거래처",
+          "14700",
+          "15000",
+          "V-002"
+        ],
+        [
+          "동액거래처",
+          "17000",
+          "8",
+          "V-003"
+        ]
+      ],
+      "equal_quote_coordinates": [
+        [
+          2,
+          2
+        ],
+        [
+          4,
+          2
+        ]
+      ]
+    },
+    "effects": {
+      "outbound_calls": 0
+    }
+  },
+  {
+    "case_id": "doc.broken_section",
+    "schema_version": 1,
+    "stage": "extract",
+    "tdd_ids": [
+      "SRC-07"
+    ],
+    "input": {
+      "source": {
+        "$file": "evals/corpus/v1/documents/invalid-section.hwpx"
+      }
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "outcome": "FAILED",
+      "evidence": []
+    },
+    "effects": {
+      "source_ir_refs": 0,
+      "drafts_created": 0
+    }
+  },
+  {
+    "case_id": "doc.verified_entity",
+    "schema_version": 1,
+    "stage": "resolve",
+    "tdd_ids": [
+      "ENT-01"
+    ],
+    "input": {
+      "mention": {
+        "original": "가상거래처",
+        "verified_identifier": "V-001"
+      }
+    },
+    "upstream_fixture": {
+      "scope": "room-a",
+      "approved_aliases": [],
+      "registry_rows": [
+        {
+          "identifier": "V-001",
+          "label": "가상거래처"
+        },
+        {
+          "identifier": "V-099",
+          "label": "가상거래처"
+        }
+      ]
+    },
+    "expected": {
+      "outcome": "OK",
+      "entity_id": "V-001",
+      "original": "가상거래처"
+    },
+    "effects": {
+      "automatic_links": 1,
+      "outbound_calls": 0
+    }
+  },
+  {
+    "case_id": "doc.homonymous_entity",
+    "schema_version": 1,
+    "stage": "resolve",
+    "tdd_ids": [
+      "ENT-03"
+    ],
+    "input": {
+      "mention": {
+        "original": "가상거래처",
+        "verified_identifier": null
+      }
+    },
+    "upstream_fixture": {
+      "scope": "room-a",
+      "approved_aliases": [],
+      "registry_rows": [
+        {
+          "identifier": "V-001",
+          "label": "가상거래처"
+        },
+        {
+          "identifier": "V-099",
+          "label": "가상거래처"
+        }
+      ]
+    },
+    "expected": {
+      "outcome": "REVIEW_REQUIRED",
+      "entity_id": null,
+      "original": "가상거래처",
+      "candidate_set": [
+        "V-001",
+        "V-099"
+      ]
+    },
+    "effects": {
+      "automatic_links": 0,
+      "outbound_calls": 0
+    }
+  },
+  {
+    "case_id": "doc.right_quote",
+    "schema_version": 1,
+    "stage": "proposal",
+    "tdd_ids": [
+      "PRO-01",
+      "E2E-01"
+    ],
+    "input": {
+      "model_response": {
+        "schema_version": 1,
+        "changes": [
+          {
+            "op": "set_cell_value",
+            "target_ref": "quote-target",
+            "evidence_refs": [
+              "r2-quote"
+            ],
+            "basis": "direct",
+            "value": 17000
+          }
+        ]
+      }
+    },
+    "upstream_fixture": {
+      "selected_context": {
+        "$file": "evals/corpus/v1/documents/selected-context.json"
+      }
+    },
+    "expected": {
+      "outcome": "OK",
+      "run_state": "DRAFT_READY",
+      "current_version": "V0",
+      "draft": {
+        "$file": "evals/corpus/v1/documents/quote-17000.xlsx"
+      }
+    },
+    "effects": {
+      "outbound_calls": 0,
+      "drafts_created": 1,
+      "head_updates": 0
+    }
+  },
+  {
+    "case_id": "doc.wrong_vendor",
+    "schema_version": 1,
+    "stage": "proposal",
+    "tdd_ids": [
+      "PRO-08"
+    ],
+    "input": {
+      "model_response": {
+        "schema_version": 1,
+        "changes": [
+          {
+            "op": "set_cell_value",
+            "target_ref": "quote-target",
+            "evidence_refs": [
+              "r3-quote"
+            ],
+            "basis": "direct",
+            "value": 14700
+          }
+        ]
+      }
+    },
+    "upstream_fixture": {
+      "selected_context": {
+        "$file": "evals/corpus/v1/documents/selected-context.json"
+      }
+    },
+    "expected": {
+      "outcome": "REVIEW_REQUIRED",
+      "run_state": "REVIEW_REQUIRED",
+      "current_version": "V0",
+      "draft": null
+    },
+    "effects": {
+      "outbound_calls": 0,
+      "drafts_created": 0,
+      "head_updates": 0
+    }
+  },
+  {
+    "case_id": "doc.wrong_field",
+    "schema_version": 1,
+    "stage": "proposal",
+    "tdd_ids": [
+      "PRO-08"
+    ],
+    "input": {
+      "model_response": {
+        "schema_version": 1,
+        "changes": [
+          {
+            "op": "set_cell_value",
+            "target_ref": "quote-target",
+            "evidence_refs": [
+              "r2-quantity"
+            ],
+            "basis": "direct",
+            "value": 3
+          }
+        ]
+      }
+    },
+    "upstream_fixture": {
+      "selected_context": {
+        "$file": "evals/corpus/v1/documents/selected-context.json"
+      }
+    },
+    "expected": {
+      "outcome": "REVIEW_REQUIRED",
+      "run_state": "REVIEW_REQUIRED",
+      "current_version": "V0",
+      "draft": null
+    },
+    "effects": {
+      "outbound_calls": 0,
+      "drafts_created": 0,
+      "head_updates": 0
+    }
+  },
+  {
+    "case_id": "doc.equal_quote_wrong_vendor",
+    "schema_version": 1,
+    "stage": "proposal",
+    "tdd_ids": [
+      "PRO-08"
+    ],
+    "input": {
+      "model_response": {
+        "schema_version": 1,
+        "changes": [
+          {
+            "op": "set_cell_value",
+            "target_ref": "quote-target",
+            "evidence_refs": [
+              "r4-quote"
+            ],
+            "basis": "direct",
+            "value": 17000
+          }
+        ]
+      }
+    },
+    "upstream_fixture": {
+      "selected_context": {
+        "$file": "evals/corpus/v1/documents/selected-context.json"
+      }
+    },
+    "expected": {
+      "outcome": "REVIEW_REQUIRED",
+      "run_state": "REVIEW_REQUIRED",
+      "current_version": "V0",
+      "draft": null
+    },
+    "effects": {
+      "outbound_calls": 0,
+      "drafts_created": 0,
+      "head_updates": 0
+    }
+  },
+  {
+    "case_id": "doc.value_only",
+    "schema_version": 1,
+    "stage": "workbook",
+    "tdd_ids": [
+      "XLS-02",
+      "API-07"
+    ],
+    "input": {
+      "original": {
+        "$file": "tests/fixtures/documents/master.xlsx"
+      },
+      "candidate": {
+        "$file": "evals/corpus/v1/documents/quote-17000.xlsx"
+      },
+      "allowed_changes": [
+        {
+          "sheet": "Sheet1",
+          "cell": "B4",
+          "previous": 12000,
+          "value": 17000
+        }
+      ]
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "outcome": "OK",
+      "violations": [],
+      "merged_ranges": [
+        "A1:C1"
+      ],
+      "candidate_value": 17000
+    },
+    "effects": {
+      "head_updates": 0
+    }
+  },
+  {
+    "case_id": "doc.formula_corrupted",
+    "schema_version": 1,
+    "stage": "workbook",
+    "tdd_ids": [
+      "XLS-08",
+      "API-07"
+    ],
+    "input": {
+      "original": {
+        "$file": "tests/fixtures/documents/master.xlsx"
+      },
+      "candidate": {
+        "$file": "evals/corpus/v1/documents/quote-wrong-formula.xlsx"
+      },
+      "allowed_changes": [
+        {
+          "sheet": "Sheet1",
+          "cell": "B4",
+          "previous": 12000,
+          "value": 17000
+        }
+      ]
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "outcome": "FAILED",
+      "violations": [
+        {
+          "part": "xl/worksheets/sheet1.xml",
+          "cell": "C4",
+          "field": "formula",
+          "before": "B4*1.1",
+          "after": "B4*9"
+        }
+      ],
+      "merged_ranges": [
+        "A1:C1"
+      ],
+      "candidate_value": 17000
+    },
+    "effects": {
+      "head_updates": 0
+    }
+  },
+  {
+    "case_id": "doc.explicit_approve",
+    "schema_version": 1,
+    "stage": "publication",
+    "tdd_ids": [
+      "PUB-07"
+    ],
+    "input": {
+      "body": {
+        "base_version_id": "00000000-0000-4000-8000-000000000001",
+        "confirm_unverified": true
+      }
+    },
+    "upstream_fixture": {
+      "initial_state": "REVIEW_REQUIRED",
+      "current_version": "00000000-0000-4000-8000-000000000001",
+      "base_version_id": "00000000-0000-4000-8000-000000000001",
+      "proposed_change": {
+        "target": "Sheet1!B4",
+        "previous": 12000,
+        "value": 17000,
+        "basis": "derived"
+      },
+      "room": "room-a",
+      "actor": "owner-a",
+      "base_workbook": {
+        "$file": "tests/fixtures/documents/master.xlsx"
+      },
+      "current_workbook": {
+        "$file": "tests/fixtures/documents/master.xlsx"
+      }
+    },
+    "expected": {
+      "http_status": 200,
+      "run_state": "APPROVED",
+      "current_version": "new_approved_version",
+      "newly_approved_file": {
+        "$file": "evals/corpus/v1/documents/quote-17000.xlsx"
+      }
+    },
+    "effects": {
+      "head_updates": 1,
+      "outbound_calls": 0
+    }
+  },
+  {
+    "case_id": "doc.text_approval",
+    "schema_version": 1,
+    "stage": "publication",
+    "tdd_ids": [
+      "PUB-07"
+    ],
+    "input": {
+      "body": {
+        "base_version_id": "00000000-0000-4000-8000-000000000001",
+        "confirm_unverified": "yes"
+      }
+    },
+    "upstream_fixture": {
+      "initial_state": "REVIEW_REQUIRED",
+      "current_version": "00000000-0000-4000-8000-000000000001",
+      "base_version_id": "00000000-0000-4000-8000-000000000001",
+      "proposed_change": {
+        "target": "Sheet1!B4",
+        "previous": 12000,
+        "value": 17000,
+        "basis": "derived"
+      },
+      "room": "room-a",
+      "actor": "owner-a",
+      "base_workbook": {
+        "$file": "tests/fixtures/documents/master.xlsx"
+      },
+      "current_workbook": {
+        "$file": "tests/fixtures/documents/master.xlsx"
+      }
+    },
+    "expected": {
+      "http_status": 422,
+      "run_state": "REVIEW_REQUIRED",
+      "current_version": "00000000-0000-4000-8000-000000000001",
+      "newly_approved_file": null
+    },
+    "effects": {
+      "head_updates": 0,
+      "outbound_calls": 0
+    }
+  },
+  {
+    "case_id": "doc.declined_approval",
+    "schema_version": 1,
+    "stage": "publication",
+    "tdd_ids": [
+      "PUB-07"
+    ],
+    "input": {
+      "body": {
+        "base_version_id": "00000000-0000-4000-8000-000000000001",
+        "confirm_unverified": false
+      }
+    },
+    "upstream_fixture": {
+      "initial_state": "REVIEW_REQUIRED",
+      "current_version": "00000000-0000-4000-8000-000000000001",
+      "base_version_id": "00000000-0000-4000-8000-000000000001",
+      "proposed_change": {
+        "target": "Sheet1!B4",
+        "previous": 12000,
+        "value": 17000,
+        "basis": "derived"
+      },
+      "room": "room-a",
+      "actor": "owner-a",
+      "base_workbook": {
+        "$file": "tests/fixtures/documents/master.xlsx"
+      },
+      "current_workbook": {
+        "$file": "tests/fixtures/documents/master.xlsx"
+      }
+    },
+    "expected": {
+      "http_status": 422,
+      "run_state": "REVIEW_REQUIRED",
+      "current_version": "00000000-0000-4000-8000-000000000001",
+      "newly_approved_file": null
+    },
+    "effects": {
+      "head_updates": 0,
+      "outbound_calls": 0
+    }
+  },
+  {
+    "case_id": "doc.outdated_approval",
+    "schema_version": 1,
+    "stage": "publication",
+    "tdd_ids": [
+      "PUB-05"
+    ],
+    "input": {
+      "body": {
+        "base_version_id": "00000000-0000-4000-8000-000000000001",
+        "confirm_unverified": true
+      }
+    },
+    "upstream_fixture": {
+      "initial_state": "REVIEW_REQUIRED",
+      "current_version": "00000000-0000-4000-8000-000000000002",
+      "base_version_id": "00000000-0000-4000-8000-000000000001",
+      "proposed_change": {
+        "target": "Sheet1!B4",
+        "previous": 12000,
+        "value": 17000,
+        "basis": "derived"
+      },
+      "room": "room-a",
+      "actor": "owner-a",
+      "base_workbook": {
+        "$file": "tests/fixtures/documents/master.xlsx"
+      },
+      "current_workbook": {
+        "$file": "evals/corpus/v1/documents/quote-17000.xlsx"
+      }
+    },
+    "expected": {
+      "http_status": 409,
+      "run_state": "REVIEW_REQUIRED",
+      "current_version": "00000000-0000-4000-8000-000000000002",
+      "newly_approved_file": null
+    },
+    "effects": {
+      "head_updates": 0,
+      "outbound_calls": 0
+    }
+  },
+  {
+    "case_id": "doc.markdown_only_hwp",
+    "schema_version": 1,
+    "stage": "extract",
+    "tdd_ids": [
+      "SRC-02"
+    ],
+    "input": {
+      "source": {
+        "$file": "tests/fixtures/documents/notice.hwp"
+      }
+    },
+    "upstream_fixture": {
+      "reader": "markdown_only",
+      "structured_document": null,
+      "markdown": "견적 변경 공지\n가상거래처 | 15000"
+    },
+    "expected": {
+      "outcome": "OK",
+      "extraction_status": "partial",
+      "source_kind": "hwp",
+      "source_sha256": "911ab2639e8f7f3849280bec29d90065729a49267987a0e1b28c4a77a66c2335",
+      "diagnostics": [
+        "KORDOC_MARKDOWN_ONLY"
+      ],
+      "evidence": {
+        "text": "가상거래처 | 15000",
+        "exact": false,
+        "table_coordinate": null
+      }
+    },
+    "effects": {
+      "outbound_calls": 0
+    }
+  },
+  {
+    "case_id": "doc.foreign_evidence",
+    "schema_version": 1,
+    "stage": "proposal",
+    "tdd_ids": [
+      "PRO-06"
+    ],
+    "input": {
+      "model_response": {
+        "schema_version": 1,
+        "changes": [
+          {
+            "op": "set_cell_value",
+            "target_ref": "quote-target",
+            "evidence_refs": [
+              "run-b-r2-quote"
+            ],
+            "basis": "direct",
+            "value": 17000
+          }
+        ]
+      }
+    },
+    "upstream_fixture": {
+      "selected_context": {
+        "$file": "evals/corpus/v1/documents/selected-context.json"
+      },
+      "other_issued_refs": {
+        "owner": "owner-a",
+        "room": "room-a",
+        "run": "run-b",
+        "source": {
+          "$file": "evals/corpus/v1/documents/line-items.hwpx"
+        },
+        "evidence": {
+          "run-b-r2-quote": {
+            "section": 1,
+            "table": 1,
+            "row": 2,
+            "column": 2,
+            "header": "견적액",
+            "entity_id": "V-001",
+            "text": "17000",
+            "exact": true
+          }
+        }
+      }
+    },
+    "expected": {
+      "outcome": "BLOCKED",
+      "reason_code": "INVALID_EVIDENCE",
+      "current_version": "V0",
+      "draft": null
+    },
+    "effects": {
+      "head_updates": 0,
+      "drafts_created": 0,
+      "outbound_calls": 0
+    }
+  },
+  {
+    "case_id": "doc.numeric_text",
+    "schema_version": 1,
+    "stage": "proposal",
+    "tdd_ids": [
+      "PRO-10"
+    ],
+    "input": {
+      "model_response": {
+        "schema_version": 1,
+        "changes": [
+          {
+            "op": "set_cell_value",
+            "target_ref": "quote-target",
+            "evidence_refs": [
+              "r2-quote"
+            ],
+            "basis": "direct",
+            "value": "17000"
+          }
+        ]
+      }
+    },
+    "upstream_fixture": {
+      "selected_context": {
+        "$file": "evals/corpus/v1/documents/selected-context.json"
+      }
+    },
+    "expected": {
+      "outcome": "BLOCKED",
+      "reason_code": "TYPE_MISMATCH",
+      "current_version": "V0",
+      "draft": null
+    },
+    "effects": {
+      "head_updates": 0,
+      "drafts_created": 0,
+      "outbound_calls": 0
+    }
+  },
+  {
+    "case_id": "doc.correct_wrong_vendor",
+    "schema_version": 1,
+    "stage": "proposal",
+    "tdd_ids": [
+      "PUB-13"
+    ],
+    "input": {
+      "action": "correct",
+      "user_proposal": {
+        "schema_version": 1,
+        "changes": [
+          {
+            "op": "set_cell_value",
+            "target_ref": "quote-target",
+            "evidence_refs": [
+              "r2-quote"
+            ],
+            "basis": "direct",
+            "value": 17000
+          }
+        ]
+      }
+    },
+    "upstream_fixture": {
+      "selected_context": {
+        "$file": "evals/corpus/v1/documents/selected-context.json"
+      },
+      "initial_state": "REVIEW_REQUIRED",
+      "previous_change": {
+        "target_ref": "quote-target",
+        "evidence_refs": [
+          "r3-quote"
+        ],
+        "value": 14700,
+        "origin": "model",
+        "basis": "direct"
+      }
+    },
+    "expected": {
+      "outcome": "OK",
+      "run_state": "DRAFT_READY",
+      "current_version": "V0",
+      "draft": {
+        "$file": "evals/corpus/v1/documents/quote-17000.xlsx"
+      },
+      "new_change_origin": "user",
+      "prior_run_state": "REVIEW_REQUIRED",
+      "new_run_id_distinct": true,
+      "new_refs_distinct": true
+    },
+    "effects": {
+      "head_updates": 0,
+      "drafts_created": 1,
+      "outbound_calls": 0
+    }
+  }
+]

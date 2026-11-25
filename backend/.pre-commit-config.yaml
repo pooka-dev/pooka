@@ -3,8 +3,11 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
     hooks:
+      # Corpus fixtures are byte-pinned by SHA-256 (deliberate CRLF, BOM, missing final newline).
       - id: trailing-whitespace
+        exclude: ^backend/evals/corpus/
       - id: end-of-file-fixer
+        exclude: ^backend/evals/corpus/
       - id: check-yaml
       - id: check-toml
       - id: check-added-large-files
@@ -13,7 +16,7 @@ repos:
       - id: detect-private-key
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.0
+    rev: v0.17.6
     hooks:
       - id: ruff
         args: [--fix]

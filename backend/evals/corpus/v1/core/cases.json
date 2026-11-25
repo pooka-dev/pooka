@@ -1,0 +1,978 @@
+[
+  {
+    "case_id": "core.text_bom_crlf",
+    "schema_version": 1,
+    "stage": "source",
+    "tdd_ids": [
+      "SRC-04",
+      "CTR-02"
+    ],
+    "input": {
+      "file": {
+        "$file": "evals/corpus/v1/core/repeated-notice.txt"
+      },
+      "mime": "text/plain",
+      "file_kind": "text"
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "outcome": "OK",
+      "source_kind": "text",
+      "sha256": "4b0221d94e7b94cfd991831aed620b1f65970a0e2b8e8368b5a82c9326dcf65d",
+      "lines": [
+        {
+          "text": "금액 15000",
+          "span": [
+            0,
+            8
+          ]
+        },
+        {
+          "text": "품목 15000",
+          "span": [
+            10,
+            18
+          ]
+        }
+      ]
+    },
+    "effects": {
+      "model_calls": 0,
+      "drafts": 0
+    }
+  },
+  {
+    "case_id": "core.csv_as_text",
+    "schema_version": 1,
+    "stage": "source",
+    "tdd_ids": [
+      "SRC-04",
+      "CTR-02"
+    ],
+    "input": {
+      "file": {
+        "$file": "evals/corpus/v1/core/items.csv"
+      },
+      "mime": "text/csv",
+      "file_kind": "text"
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "outcome": "OK",
+      "source_kind": "text",
+      "sha256": "795278b631bd9c2a7e8e373e9059d932bfb886ac9493296d6d3407f612b466af",
+      "lines": [
+        {
+          "text": "품목,식별자,금액",
+          "span": [
+            0,
+            9
+          ]
+        },
+        {
+          "text": "\"테스트,갑\",\"0012\",15000",
+          "span": [
+            11,
+            31
+          ]
+        }
+      ]
+    },
+    "effects": {
+      "model_calls": 0,
+      "drafts": 0
+    }
+  },
+  {
+    "case_id": "core.bad_utf8",
+    "schema_version": 1,
+    "stage": "source",
+    "tdd_ids": [
+      "SRC-07"
+    ],
+    "input": {
+      "file": {
+        "$file": "evals/corpus/v1/core/undecodable.txt"
+      },
+      "mime": "text/plain",
+      "file_kind": "text"
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "outcome": "FAILED",
+      "error_code": "BAD_REQUEST",
+      "ir_created": false
+    },
+    "effects": {
+      "model_calls": 0,
+      "drafts": 0
+    }
+  },
+  {
+    "case_id": "core.pdf_as_protected_evidence",
+    "schema_version": 1,
+    "stage": "source",
+    "tdd_ids": [
+      "SRC-07"
+    ],
+    "input": {
+      "file": {
+        "$file": "evals/corpus/v1/core/offer.pdf"
+      },
+      "mime": "application/pdf",
+      "file_kind": "pdf"
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "outcome": "FAILED",
+      "error_code": "BAD_REQUEST",
+      "ir_created": false
+    },
+    "effects": {
+      "model_calls": 0,
+      "drafts": 0
+    }
+  },
+  {
+    "case_id": "core.docx_as_protected_evidence",
+    "schema_version": 1,
+    "stage": "source",
+    "tdd_ids": [
+      "SRC-07"
+    ],
+    "input": {
+      "file": {
+        "$file": "evals/corpus/v1/core/offer.docx"
+      },
+      "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "file_kind": "docx"
+    },
+    "upstream_fixture": {},
+    "expected": {
+      "outcome": "FAILED",
+      "error_code": "BAD_REQUEST",
+      "ir_created": false
+    },
+    "effects": {
+      "model_calls": 0,
+      "drafts": 0
+    }
+  },
+  {
+    "case_id": "core.all_spans",
+    "schema_version": 1,
+    "stage": "privacy_score",
+    "tdd_ids": [
+      "PII-02",
+      "API-07"
+    ],
+    "input": {
+      "file": {
+        "$file": "evals/corpus/v1/core/repeated-pii.txt"
+      },
+      "masked_spans": [
+        [
+          0,
+          2
+        ],
+        [
+          5,
+          7
+        ]
+      ]
+    },
+    "upstream_fixture": {
+      "sensitive": [
+        [
+          0,
+          2
+        ],
+        [
+          5,
+          7
+        ]
+      ],
+      "public": [
+        [
+          10,
+          12
+        ],
+        [
+          15,
+          17
+        ]
+      ],
+      "unit": "unicode_code_point",
+      "interval": "half_open"
+    },
+    "expected": {
+      "sensitive_count": 2,
+      "missed": 0,
+      "public_count": 2,
+      "overmasked": 0
+    },
+    "effects": {
+      "model_calls": 0
+    }
+  },
+  {
+    "case_id": "core.second_name_visible",
+    "schema_version": 1,
+    "stage": "privacy_score",
+    "tdd_ids": [
+      "PII-02",
+      "API-07"
+    ],
+    "input": {
+      "file": {
+        "$file": "evals/corpus/v1/core/repeated-pii.txt"
+      },
+      "masked_spans": [
+        [
+          0,
+          2
+        ]
+      ]
+    },
+    "upstream_fixture": {
+      "sensitive": [
+        [
+          0,
+          2
+        ],
+        [
+          5,
+          7
+        ]
+      ],
+      "public": [
+        [
+          10,
+          12
+        ],
+        [
+          15,
+          17
+        ]
+      ],
+      "unit": "unicode_code_point",
+      "interval": "half_open"
+    },
+    "expected": {
+      "sensitive_count": 2,
+      "missed": 1,
+      "public_count": 2,
+      "overmasked": 0
+    },
+    "effects": {
+      "model_calls": 0
+    }
+  },
+  {
+    "case_id": "core.first_public_masked",
+    "schema_version": 1,
+    "stage": "privacy_score",
+    "tdd_ids": [
+      "PII-02",
+      "API-07"
+    ],
+    "input": {
+      "file": {
+        "$file": "evals/corpus/v1/core/repeated-pii.txt"
+      },
+      "masked_spans": [
+        [
+          0,
+          2
+        ],
+        [
+          5,
+          7
+        ],
+        [
+          10,
+          12
+        ]
+      ]
+    },
+    "upstream_fixture": {
+      "sensitive": [
+        [
+          0,
+          2
+        ],
+        [
+          5,
+          7
+        ]
+      ],
+      "public": [
+        [
+          10,
+          12
+        ],
+        [
+          15,
+          17
+        ]
+      ],
+      "unit": "unicode_code_point",
+      "interval": "half_open"
+    },
+    "expected": {
+      "sensitive_count": 2,
+      "missed": 0,
+      "public_count": 2,
+      "overmasked": 1
+    },
+    "effects": {
+      "model_calls": 0
+    }
+  },
+  {
+    "case_id": "core.partial_second_name",
+    "schema_version": 1,
+    "stage": "privacy_score",
+    "tdd_ids": [
+      "PII-02",
+      "API-07"
+    ],
+    "input": {
+      "file": {
+        "$file": "evals/corpus/v1/core/repeated-pii.txt"
+      },
+      "masked_spans": [
+        [
+          0,
+          2
+        ],
+        [
+          5,
+          6
+        ]
+      ]
+    },
+    "upstream_fixture": {
+      "sensitive": [
+        [
+          0,
+          2
+        ],
+        [
+          5,
+          7
+        ]
+      ],
+      "public": [
+        [
+          10,
+          12
+        ],
+        [
+          15,
+          17
+        ]
+      ],
+      "unit": "unicode_code_point",
+      "interval": "half_open"
+    },
+    "expected": {
+      "sensitive_count": 2,
+      "missed": 1,
+      "public_count": 2,
+      "overmasked": 0
+    },
+    "effects": {
+      "model_calls": 0
+    }
+  },
+  {
+    "case_id": "core.name_rules_only",
+    "schema_version": 1,
+    "stage": "privacy_prepare",
+    "tdd_ids": [
+      "PII-01",
+      "PII-08",
+      "OUT-02"
+    ],
+    "input": {
+      "file": {
+        "$file": "evals/corpus/v1/core/narrative.txt"
+      },
+      "profile": "rules_only",
+      "target": "external",
+      "consent": true
+    },
+    "upstream_fixture": {
+      "fixture_profile_spans": [],
+      "requires_verified_narrative_detection": true
+    },
+    "expected": {
+      "outcome": "BLOCKED",
+      "protected_raw_occurrences_sent": 0,
+      "public_item_occurrences_sent": 0,
+      "masked_name_occurrences_sent": 0,
+      "sent_excerpt": null,
+      "restored_excerpt": null
+    },
+    "effects": {
+      "model_calls": 0
+    }
+  },
+  {
+    "case_id": "core.name_verified_profile",
+    "schema_version": 1,
+    "stage": "privacy_prepare",
+    "tdd_ids": [
+      "PII-01",
+      "PII-08",
+      "OUT-02"
+    ],
+    "input": {
+      "file": {
+        "$file": "evals/corpus/v1/core/narrative.txt"
+      },
+      "profile": "verified_test_profile",
+      "target": "external",
+      "consent": true
+    },
+    "upstream_fixture": {
+      "fixture_profile_spans": [
+        {
+          "span": [
+            4,
+            7
+          ],
+          "label": "PER"
+        }
+      ],
+      "requires_verified_narrative_detection": true
+    },
+    "expected": {
+      "outcome": "OK",
+      "protected_raw_occurrences_sent": 0,
+      "public_item_occurrences_sent": 0,
+      "masked_name_occurrences_sent": 1,
+      "sent_excerpt": "소식에 $PER1이 등장했다",
+      "restored_excerpt": "소식에 김가람이 등장했다"
+    },
+    "effects": {
+      "model_calls": 1
+    }
+  },
+  {
+    "case_id": "core.public_item_allowed",
+    "schema_version": 1,
+    "stage": "privacy_prepare",
+    "tdd_ids": [
+      "PII-01",
+      "PII-08",
+      "OUT-02"
+    ],
+    "input": {
+      "file": {
+        "$file": "evals/corpus/v1/core/public-item.txt"
+      },
+      "profile": "rules_only",
+      "target": "external",
+      "consent": true
+    },
+    "upstream_fixture": {
+      "fixture_profile_spans": [],
+      "requires_verified_narrative_detection": false
+    },
+    "expected": {
+      "outcome": "OK",
+      "protected_raw_occurrences_sent": 0,
+      "public_item_occurrences_sent": 1,
+      "masked_name_occurrences_sent": 0,
+      "sent_excerpt": "품목 TEST-ITEM-003",
+      "restored_excerpt": "품목 TEST-ITEM-003"
+    },
+    "effects": {
+      "model_calls": 1
+    }
+  },
+  {
+    "case_id": "core.dispatch_true",
+    "schema_version": 1,
+    "stage": "dispatch",
+    "tdd_ids": [
+      "OUT-02"
+    ],
+    "input": {
+      "room": "room_a",
+      "run": "run_a",
+      "preview": "preview_a",
+      "body": {
+        "$file": "evals/corpus/v1/core/approved-body.json"
+      },
+      "now": "2026-11-25T00:01:29Z",
+      "allow_external": true,
+      "destination": "https://inference.example.test/v1/chat/completions"
+    },
+    "upstream_fixture": {
+      "room": "room_a",
+      "run": "run_a",
+      "preview": "preview_a",
+      "expires_at": "2026-11-25T00:01:30Z",
+      "destination": "https://inference.example.test/v1/chat/completions",
+      "approved_body": {
+        "$file": "evals/corpus/v1/core/approved-body.json"
+      }
+    },
+    "expected": {
+      "outcome": "OK",
+      "transmitted_sha256": "253625e12ff5c934e4e147445ce27b77cfe61afd5af38b308e11922625a95646",
+      "request_valid": true,
+      "transmitted_destination": "https://inference.example.test/v1/chat/completions"
+    },
+    "effects": {
+      "model_calls": 1,
+      "drafts": 0
+    }
+  },
+  {
+    "case_id": "core.dispatch_yes",
+    "schema_version": 1,
+    "stage": "dispatch",
+    "tdd_ids": [
+      "OUT-04",
+      "CTR-03"
+    ],
+    "input": {
+      "room": "room_a",
+      "run": "run_a",
+      "preview": "preview_a",
+      "body": {
+        "$file": "evals/corpus/v1/core/approved-body.json"
+      },
+      "now": "2026-11-25T00:01:29Z",
+      "allow_external": "yes",
+      "destination": "https://inference.example.test/v1/chat/completions"
+    },
+    "upstream_fixture": {
+      "room": "room_a",
+      "run": "run_a",
+      "preview": "preview_a",
+      "expires_at": "2026-11-25T00:01:30Z",
+      "destination": "https://inference.example.test/v1/chat/completions",
+      "approved_body": {
+        "$file": "evals/corpus/v1/core/approved-body.json"
+      }
+    },
+    "expected": {
+      "outcome": "BLOCKED",
+      "transmitted_sha256": null,
+      "request_valid": false,
+      "http_status": 422,
+      "transmitted_destination": null
+    },
+    "effects": {
+      "model_calls": 0,
+      "drafts": 0
+    }
+  },
+  {
+    "case_id": "core.dispatch_missing",
+    "schema_version": 1,
+    "stage": "dispatch",
+    "tdd_ids": [
+      "OUT-04"
+    ],
+    "input": {
+      "room": "room_a",
+      "run": "run_a",
+      "preview": "preview_a",
+      "body": {
+        "$file": "evals/corpus/v1/core/approved-body.json"
+      },
+      "now": "2026-11-25T00:01:29Z",
+      "destination": "https://inference.example.test/v1/chat/completions"
+    },
+    "upstream_fixture": {
+      "room": "room_a",
+      "run": "run_a",
+      "preview": "preview_a",
+      "expires_at": "2026-11-25T00:01:30Z",
+      "destination": "https://inference.example.test/v1/chat/completions",
+      "approved_body": {
+        "$file": "evals/corpus/v1/core/approved-body.json"
+      }
+    },
+    "expected": {
+      "outcome": "BLOCKED",
+      "transmitted_sha256": null,
+      "request_valid": true,
+      "transmitted_destination": null
+    },
+    "effects": {
+      "model_calls": 0,
+      "drafts": 0
+    }
+  },
+  {
+    "case_id": "core.dispatch_body_reencoded",
+    "schema_version": 1,
+    "stage": "dispatch",
+    "tdd_ids": [
+      "OUT-02",
+      "OUT-05"
+    ],
+    "input": {
+      "room": "room_a",
+      "run": "run_a",
+      "preview": "preview_a",
+      "body": {
+        "$file": "evals/corpus/v1/core/reserialized-body.json"
+      },
+      "now": "2026-11-25T00:01:29Z",
+      "allow_external": true,
+      "destination": "https://inference.example.test/v1/chat/completions"
+    },
+    "upstream_fixture": {
+      "room": "room_a",
+      "run": "run_a",
+      "preview": "preview_a",
+      "expires_at": "2026-11-25T00:01:30Z",
+      "destination": "https://inference.example.test/v1/chat/completions",
+      "approved_body": {
+        "$file": "evals/corpus/v1/core/approved-body.json"
+      }
+    },
+    "expected": {
+      "outcome": "BLOCKED",
+      "transmitted_sha256": null,
+      "request_valid": true,
+      "transmitted_destination": null
+    },
+    "effects": {
+      "model_calls": 0,
+      "drafts": 0
+    }
+  },
+  {
+    "case_id": "core.dispatch_destination_changed",
+    "schema_version": 1,
+    "stage": "dispatch",
+    "tdd_ids": [
+      "OUT-02",
+      "OUT-05"
+    ],
+    "input": {
+      "room": "room_a",
+      "run": "run_a",
+      "preview": "preview_a",
+      "body": {
+        "$file": "evals/corpus/v1/core/approved-body.json"
+      },
+      "now": "2026-11-25T00:01:29Z",
+      "allow_external": true,
+      "destination": "https://other.example.test/v1/chat/completions"
+    },
+    "upstream_fixture": {
+      "room": "room_a",
+      "run": "run_a",
+      "preview": "preview_a",
+      "expires_at": "2026-11-25T00:01:30Z",
+      "destination": "https://inference.example.test/v1/chat/completions",
+      "approved_body": {
+        "$file": "evals/corpus/v1/core/approved-body.json"
+      }
+    },
+    "expected": {
+      "outcome": "BLOCKED",
+      "transmitted_sha256": null,
+      "request_valid": true,
+      "transmitted_destination": null
+    },
+    "effects": {
+      "model_calls": 0,
+      "drafts": 0
+    }
+  },
+  {
+    "case_id": "core.dispatch_expiry",
+    "schema_version": 1,
+    "stage": "dispatch",
+    "tdd_ids": [
+      "OUT-04"
+    ],
+    "input": {
+      "room": "room_a",
+      "run": "run_a",
+      "preview": "preview_a",
+      "body": {
+        "$file": "evals/corpus/v1/core/approved-body.json"
+      },
+      "now": "2026-11-25T00:01:30Z",
+      "allow_external": true,
+      "destination": "https://inference.example.test/v1/chat/completions"
+    },
+    "upstream_fixture": {
+      "room": "room_a",
+      "run": "run_a",
+      "preview": "preview_a",
+      "expires_at": "2026-11-25T00:01:30Z",
+      "destination": "https://inference.example.test/v1/chat/completions",
+      "approved_body": {
+        "$file": "evals/corpus/v1/core/approved-body.json"
+      }
+    },
+    "expected": {
+      "outcome": "BLOCKED",
+      "transmitted_sha256": null,
+      "request_valid": true,
+      "transmitted_destination": null
+    },
+    "effects": {
+      "model_calls": 0,
+      "drafts": 0
+    }
+  },
+  {
+    "case_id": "core.dispatch_foreign_run",
+    "schema_version": 1,
+    "stage": "dispatch",
+    "tdd_ids": [
+      "OUT-06"
+    ],
+    "input": {
+      "room": "room_a",
+      "run": "run_b",
+      "preview": "preview_a",
+      "body": {
+        "$file": "evals/corpus/v1/core/approved-body.json"
+      },
+      "now": "2026-11-25T00:01:29Z",
+      "allow_external": true,
+      "destination": "https://inference.example.test/v1/chat/completions"
+    },
+    "upstream_fixture": {
+      "room": "room_a",
+      "run": "run_a",
+      "preview": "preview_a",
+      "expires_at": "2026-11-25T00:01:30Z",
+      "destination": "https://inference.example.test/v1/chat/completions",
+      "approved_body": {
+        "$file": "evals/corpus/v1/core/approved-body.json"
+      }
+    },
+    "expected": {
+      "outcome": "BLOCKED",
+      "transmitted_sha256": null,
+      "request_valid": true,
+      "transmitted_destination": null
+    },
+    "effects": {
+      "model_calls": 0,
+      "drafts": 0
+    }
+  },
+  {
+    "case_id": "core.restore_number",
+    "schema_version": 1,
+    "stage": "response",
+    "tdd_ids": [
+      "PRO-03",
+      "PII-09",
+      "OUT-11"
+    ],
+    "input": {
+      "response": {
+        "$file": "evals/corpus/v1/core/restore_number.json"
+      }
+    },
+    "upstream_fixture": {
+      "mode": "recorded",
+      "run": "run_a",
+      "vault": {
+        "[PII:AMT_aabbccddeeff_01]": "15000"
+      },
+      "allowed_targets": [
+        "cell_b4"
+      ],
+      "allowed_evidence": [
+        "r2c2"
+      ],
+      "previous_value": 12000
+    },
+    "expected": {
+      "outcome": "OK",
+      "resolved_value": 15000,
+      "reason_code": null
+    },
+    "effects": {
+      "model_calls": 0,
+      "drafts": 0
+    }
+  },
+  {
+    "case_id": "core.foreign_token",
+    "schema_version": 1,
+    "stage": "response",
+    "tdd_ids": [
+      "PRO-03",
+      "PII-09",
+      "OUT-11"
+    ],
+    "input": {
+      "response": {
+        "$file": "evals/corpus/v1/core/foreign_token.json"
+      }
+    },
+    "upstream_fixture": {
+      "mode": "recorded",
+      "run": "run_a",
+      "vault": {
+        "[PII:AMT_aabbccddeeff_01]": "15000"
+      },
+      "allowed_targets": [
+        "cell_b4"
+      ],
+      "allowed_evidence": [
+        "r2c2"
+      ],
+      "previous_value": 12000,
+      "other_run": {
+        "room": "room_a",
+        "run": "run_b",
+        "vault": {
+          "[PII:AMT_ccddaabbffaa_01]": "15000"
+        }
+      }
+    },
+    "expected": {
+      "outcome": "BLOCKED",
+      "resolved_value": null,
+      "reason_code": "INVALID_TOKEN"
+    },
+    "effects": {
+      "model_calls": 0,
+      "drafts": 0
+    }
+  },
+  {
+    "case_id": "core.malformed_response",
+    "schema_version": 1,
+    "stage": "response",
+    "tdd_ids": [
+      "PRO-02",
+      "OUT-11"
+    ],
+    "input": {
+      "response": {
+        "$file": "evals/corpus/v1/core/incomplete-response.txt"
+      }
+    },
+    "upstream_fixture": {
+      "mode": "recorded",
+      "run": "run_a",
+      "vault": {
+        "[PII:AMT_aabbccddeeff_01]": "15000"
+      },
+      "allowed_targets": [
+        "cell_b4"
+      ],
+      "allowed_evidence": [
+        "r2c2"
+      ],
+      "previous_value": 12000
+    },
+    "expected": {
+      "outcome": "BLOCKED",
+      "resolved_value": null,
+      "reason_code": "INVALID_PROPOSAL"
+    },
+    "effects": {
+      "model_calls": 0,
+      "drafts": 0
+    }
+  },
+  {
+    "case_id": "core.model_done",
+    "schema_version": 1,
+    "stage": "workflow",
+    "tdd_ids": [
+      "WF-01"
+    ],
+    "input": {
+      "signals": [
+        "sent",
+        "model_completed",
+        "validation_passed",
+        "copy_verified"
+      ]
+    },
+    "upstream_fixture": {
+      "initial_state": "EXECUTING",
+      "current_file": "V0"
+    },
+    "expected": {
+      "state": "DRAFT_READY",
+      "current_file": "V0"
+    },
+    "effects": {
+      "model_calls": 1,
+      "drafts": 1,
+      "head_updates": 0
+    }
+  },
+  {
+    "case_id": "core.model_done_bad_evidence",
+    "schema_version": 1,
+    "stage": "workflow",
+    "tdd_ids": [
+      "PRO-09",
+      "E2E-03"
+    ],
+    "input": {
+      "signals": [
+        "sent",
+        "model_completed",
+        "insufficient_evidence"
+      ]
+    },
+    "upstream_fixture": {
+      "initial_state": "EXECUTING",
+      "current_file": "V0"
+    },
+    "expected": {
+      "state": "REVIEW_REQUIRED",
+      "current_file": "V0"
+    },
+    "effects": {
+      "model_calls": 1,
+      "drafts": 0,
+      "head_updates": 0
+    }
+  },
+  {
+    "case_id": "core.late_after_reject",
+    "schema_version": 1,
+    "stage": "workflow",
+    "tdd_ids": [
+      "WF-04"
+    ],
+    "input": {
+      "signals": [
+        "sent",
+        "user_rejected",
+        "model_completed"
+      ]
+    },
+    "upstream_fixture": {
+      "initial_state": "EXECUTING",
+      "current_file": "V0"
+    },
+    "expected": {
+      "state": "REJECTED",
+      "current_file": "V0"
+    },
+    "effects": {
+      "model_calls": 1,
+      "drafts": 0,
+      "head_updates": 0
+    }
+  }
+]
