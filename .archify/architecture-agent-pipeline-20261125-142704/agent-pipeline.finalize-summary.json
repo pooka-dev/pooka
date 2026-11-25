@@ -1,0 +1,183 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-agent-pipeline-20261125-142704/candidate.json",
+    "sha256": "6c3490c290019c6c2a4e018af08875acff06bf472f912ef6d6bc3eeb135a5b34",
+    "bytes": 8246
+  },
+  "artifact": {
+    "path": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-agent-pipeline-20261125-142704/agent-pipeline.html",
+    "sha256": "d6e4ad155b7f4050644e9993954678b2be052867c628d0471de66291d9ad2325",
+    "bytes": 951294
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-agent-pipeline-20261125-142704/agent-pipeline.finalize.json",
+    "summaryReceipt": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-agent-pipeline-20261125-142704/agent-pipeline.finalize-summary.json",
+    "browserCheckReceipt": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-agent-pipeline-20261125-142704/agent-pipeline.browser-check.json"
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.3.0",
+    "availableVersion": "3.3.0",
+    "releaseNotes": null,
+    "checkedAt": "2026-11-24T13:41:23.280Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 2674,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  },
+  "visualReviewRecommendation": {
+    "action": "inspect-route-readability",
+    "signals": {
+      "resolvedCrossovers": 5
+    },
+    "reason": "Automated gates passed, but crossings or detours still need perceptual review before claiming visual quality.",
+    "affectedRoutes": {
+      "crossings": [
+        {
+          "left": {
+            "id": "external-choice",
+            "from": "chat",
+            "to": "gate",
+            "label": "외부 전송 허용",
+            "collectionIndex": 4,
+            "artifactIndex": 5
+          },
+          "right": {
+            "id": "approve",
+            "from": "chat",
+            "to": "patch",
+            "label": "Diff 확인·승인",
+            "collectionIndex": 9,
+            "artifactIndex": 10
+          },
+          "point": [
+            57.5,
+            491.08300524425835
+          ],
+          "sharedNode": "chat"
+        },
+        {
+          "left": {
+            "id": "external-choice",
+            "from": "chat",
+            "to": "gate",
+            "label": "외부 전송 허용",
+            "collectionIndex": 4,
+            "artifactIndex": 5
+          },
+          "right": {
+            "id": "alias-feedback",
+            "from": "state",
+            "to": "resolve",
+            "label": "승인한 별칭",
+            "collectionIndex": 11,
+            "artifactIndex": 12
+          },
+          "point": [
+            72,
+            492
+          ]
+        },
+        {
+          "left": {
+            "id": "remote-request",
+            "from": "route",
+            "to": "external",
+            "label": "허용된 가명 요청",
+            "collectionIndex": 6,
+            "artifactIndex": 7
+          },
+          "right": {
+            "id": "pii-feedback",
+            "from": "state",
+            "to": "gate",
+            "label": "탐지 보정",
+            "collectionIndex": 12,
+            "artifactIndex": 13
+          },
+          "point": [
+            288,
+            606
+          ]
+        },
+        {
+          "left": {
+            "id": "remote-response",
+            "from": "external",
+            "to": "route",
+            "label": "수정안 초안",
+            "collectionIndex": 7,
+            "artifactIndex": 8
+          },
+          "right": {
+            "id": "pii-feedback",
+            "from": "state",
+            "to": "gate",
+            "label": "탐지 보정",
+            "collectionIndex": 12,
+            "artifactIndex": 13
+          },
+          "point": [
+            288,
+            627
+          ]
+        },
+        {
+          "left": {
+            "id": "approve",
+            "from": "chat",
+            "to": "patch",
+            "label": "Diff 확인·승인",
+            "collectionIndex": 9,
+            "artifactIndex": 10
+          },
+          "right": {
+            "id": "alias-feedback",
+            "from": "state",
+            "to": "resolve",
+            "label": "승인한 별칭",
+            "collectionIndex": 11,
+            "artifactIndex": 12
+          },
+          "point": [
+            72,
+            748
+          ]
+        }
+      ],
+      "detours": [],
+      "truncated": false
+    },
+    "hints": [
+      "chat → gate and chat → patch cross next to chat: move node gate or patch so the two reach chat from different sides (for example one level with it, one directly above or below it).",
+      "chat → gate crosses state → resolve: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "route → external crosses state → gate: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "external → route crosses state → gate: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "chat → patch crosses state → resolve: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor."
+    ],
+    "repair": "Trace these relationships at the desktop viewport. For Architecture, use references/architecture-layout-repair.md: reflow a blocked main path or tangled connected scene, and repair an isolated defect locally only when the surrounding composition is accepted. Preserve all semantic content and user-fixed geometry. Rerun finalize once after the edit."
+  }
+}

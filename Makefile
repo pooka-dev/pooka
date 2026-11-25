@@ -1,118 +1,42 @@
-.PHONY: install format lint test run clean help officecli archify run-demo db-init dev dev-down dev-logs dev-rebuild dev-frontend docker-clean stage stage-down prod prod-down upgrade upgrade-dry-run upgrade-new-features upgrade-finalize
+.PHONY: install format lint test run clean help officecli archify kordoc run-demo db-init dev seed bootstrap dev-down dev-logs dev-rebuild dev-frontend docker-clean upgrade upgrade-dry-run upgrade-new-features upgrade-finalize
 
-# === Environments ===========================================================
-# `make dev`   — local development (docker-compose.dev.yml + bind-mounted source)
-# `make stage` — staging (docker-compose.yml — built images, no live reload)
-# `make prod`  — production (docker-compose.prod.yml — needs backend/.env + nginx)
-# Each env has matching -down / -logs / -rebuild siblings.
+# The containers are optional local development tools. SQLite migrations run
+# before the backend starts and the data volume survives container restarts.
+LOCAL_COMPOSE = docker compose -f docker-compose.yml -f docker-compose.frontend.yml
 
-# Wait for postgres to accept connections. Polls pg_isready instead of a
-# fixed sleep — handles slow startups and cold-start image pulls.
-define _wait_for_db
-	@echo "Waiting for PostgreSQL ($(1))..."
-	@for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do \
-		if docker compose -f $(1) exec -T db pg_isready -U postgres >/dev/null 2>&1; then \
-			echo "  ✅ DB ready"; exit 0; \
-		fi; \
-		printf '.'; sleep 2; \
-	done; \
-	echo "  ❌ DB not ready after 30s — check 'make dev-logs'"; exit 1
-endef
-
-# === Local dev: build → up → migrate ===
-# Idempotent — re-run anytime. Migrations are no-ops when already at head;
-# admin seeding is a separate target (`make seed`) so re-running `make dev`
-# doesn't keep retrying user creation.
 dev:
-	@echo "▶ Building backend image…"
-	docker compose -f docker-compose.dev.yml build app
-	@echo "▶ Starting services…"
-	@if ! docker compose -f docker-compose.dev.yml $(COMPOSE_DEV_PROFILES) up -d; then \
-		echo ""; \
-		echo "⚠ First start failed. Tearing down stale containers and retrying once…"; \
-		echo "  (volumes preserved — DB data is safe; use 'make clean' for a full wipe)"; \
-		docker compose -f docker-compose.dev.yml down --remove-orphans; \
-		docker compose -f docker-compose.dev.yml $(COMPOSE_DEV_PROFILES) up -d; \
-	fi
-	$(call _wait_for_db,docker-compose.dev.yml)
-	@echo "▶ Applying migrations…"
-	docker compose -f docker-compose.dev.yml exec -T app agent_kit db upgrade
-	@echo ""
-	@echo "🚀 Dev stack ready:"
-	@echo "   API:      http://localhost:8000"
-	@echo "   Docs:     http://localhost:8000/docs"
-	@echo "   Admin:    http://localhost:8000/admin"
-	@echo "   Frontend: http://localhost:3000  (run 'make dev-frontend' or 'cd frontend && bun dev')"
-	@echo ""
-	@echo "First time? Run 'make seed' to create the default admin user."
+	$(LOCAL_COMPOSE) up -d --build --wait app
+	@echo "API: http://127.0.0.1:8000"
+	@echo "First time? Run 'make seed' to create the development admin."
 
-# === First-time setup: seed default admin user (one-shot) ===
-# Skipped when admin@example.com already exists. Safe to run again — exits
-# clean either way. Replace email/password before deploying anywhere real.
 seed:
-	@echo "▶ Seeding admin user (admin@example.com / admin123)…"
-	@if docker compose -f docker-compose.dev.yml exec -T app \
-		agent_kit user list 2>/dev/null \
-		| grep -q "admin@example.com"; then \
-		echo "  (admin@example.com already exists — nothing to do)"; \
+	@if $(LOCAL_COMPOSE) exec -T app pooka user list | grep -q "admin@example.com"; then \
+		echo "Admin already exists"; \
 	else \
-		docker compose -f docker-compose.dev.yml exec -T app \
-			agent_kit user create \
-				--email admin@example.com --password admin123 --superuser \
-		&& echo "  ✅ Admin created. Login at http://localhost:8000/admin"; \
+		$(LOCAL_COMPOSE) exec -T app pooka user create \
+			--email admin@example.com --password admin123 --superuser; \
 	fi
 
-# Convenience: bootstrap a fresh checkout end-to-end.
 bootstrap: dev seed
 
 dev-down:
-	docker compose -f docker-compose.dev.yml $(COMPOSE_DEV_PROFILES) down
+	$(LOCAL_COMPOSE) down
 
-# Full wipe — containers, networks, AND volumes. Use after a corrupted state
-# (e.g. detached networks, port conflicts that left orphans). DESTROYS DB data.
 docker-clean:
-	@echo "▶ Removing containers, networks, AND volumes for the dev stack…"
-	@echo "  ⚠️  This deletes all local DB data and uploaded files."
-	docker compose -f docker-compose.dev.yml $(COMPOSE_DEV_PROFILES) down -v --remove-orphans
-	@echo "✅ Cleaned. Run 'make dev' to start fresh."
+	@echo "Removing development containers and the local database and media volume."
+	$(LOCAL_COMPOSE) down -v --remove-orphans
 
 dev-logs:
-	docker compose -f docker-compose.dev.yml $(COMPOSE_DEV_PROFILES) logs -f
+	$(LOCAL_COMPOSE) logs -f
 
 dev-rebuild:
-	docker compose -f docker-compose.dev.yml build --no-cache app
-	docker compose -f docker-compose.dev.yml up -d --force-recreate app
+	$(LOCAL_COMPOSE) build --no-cache app
+	$(LOCAL_COMPOSE) up -d --force-recreate --wait app
+
 dev-frontend:
-	docker compose -f docker-compose.frontend.yml up -d
-	@echo ""
-	@echo "✅ Frontend at http://localhost:3000  (backend must be up — 'make dev')"
+	$(LOCAL_COMPOSE) up -d --build --wait frontend
+	@echo "Frontend: http://127.0.0.1:3000"
 
-# === Staging: built images, no bind mounts (production-like, local DB) ===
-stage:
-	docker compose -f docker-compose.yml up -d --build
-	$(call _wait_for_db,docker-compose.yml)
-	docker compose -f docker-compose.yml exec -T app agent_kit db upgrade
-	@echo "✅ Staging stack at http://localhost:8000"
-
-stage-down:
-	docker compose -f docker-compose.yml down
-
-# === Production: external Nginx, real secrets in backend/.env ===
-prod:
-	@test -f backend/.env || (echo "❌ backend/.env missing — run 'cp backend/.env.example backend/.env' and fill in real secrets" && exit 1)
-	docker compose --env-file backend/.env -f docker-compose.prod.yml up -d --build
-	@echo "▶ Waiting for DB then running migrations…"
-	@sleep 5
-	docker compose --env-file backend/.env -f docker-compose.prod.yml exec -T app agent_kit db upgrade
-	@echo "✅ Production stack up. Configure your nginx host with nginx/nginx.conf"
-
-prod-down:
-	docker compose --env-file backend/.env -f docker-compose.prod.yml down
-
-prod-logs:
-	docker compose --env-file backend/.env -f docker-compose.prod.yml logs -f
-
-# Legacy alias
 quickstart: dev
 
 # === OfficeCLI (document tools) ===
@@ -126,9 +50,22 @@ officecli:
 archify:
 	backend/scripts/install-archify.sh
 
+# === kordoc (HWP / HWPX text extraction) ===
+kordoc:
+	mkdir -p backend/.bin
+	@set -e; \
+		stage=$$(mktemp -d backend/.bin/kordoc.XXXXXX); \
+		trap 'rm -rf "$$stage"' EXIT; \
+		cp backend/kordoc/package.json backend/kordoc/package-lock.json backend/kordoc/extract.mjs "$$stage/"; \
+		npm ci --prefix "$$stage" --omit=optional --ignore-scripts; \
+		"$$stage/node_modules/.bin/kordoc" --version; \
+		node --check "$$stage/extract.mjs"; \
+		rm -rf backend/.bin/kordoc; \
+		mv "$$stage" backend/.bin/kordoc
+
 # Key-free scripted walkthrough of the document + A2UI tools (dev only).
-run-demo:
-	AI_MODEL=demo uv run --directory backend agent_kit server run --reload
+run-demo: db-upgrade
+	AI_MODEL=demo uv run --directory backend pooka server run --reload
 
 # === Setup ===
 install:
@@ -143,7 +80,6 @@ install:
 	@echo "✅ Installation complete!"
 	@echo ""
 	@echo "Next steps:"
-	@echo "  • make docker-db        # Start PostgreSQL"
 	@echo "  • make db-upgrade       # Apply migrations"
 	@echo "  • make run              # Start development server"
 	@echo ""
@@ -182,133 +118,65 @@ test-cov:
 
 
 # === Database ===
-db-init: docker-db
-	@echo "Waiting for PostgreSQL to be ready..."
-	@sleep 8
-	cd backend && uv run agent_kit db migrate -m "initial" || true
-	cd backend && uv run agent_kit db upgrade
-	@echo ""
-	@echo "✅ Database initialized!"
+db-init: db-upgrade
 
 db-migrate:
 	@read -p "Migration message: " msg; \
-	uv run --directory backend agent_kit db migrate -m "$$msg"
+	uv run --directory backend pooka db migrate -m "$$msg"
 
 db-upgrade:
-	uv run --directory backend agent_kit db upgrade
+	uv run --directory backend pooka db upgrade
 
 db-downgrade:
-	uv run --directory backend agent_kit db downgrade
+	uv run --directory backend pooka db downgrade
 
 db-current:
-	uv run --directory backend agent_kit db current
+	uv run --directory backend pooka db current
 
 db-history:
-	uv run --directory backend agent_kit db history
+	uv run --directory backend pooka db history
 
 # === Server ===
-run:
-	uv run --directory backend agent_kit server run --reload
-
-run-prod:
-	uv run --directory backend agent_kit server run --host 0.0.0.0 --port 8000
+run: db-upgrade
+	uv run --directory backend pooka server run --reload
 
 routes:
-	uv run --directory backend agent_kit server routes
+	uv run --directory backend pooka server routes
 
 # === Users ===
 create-admin:
 	@echo "Creating admin user..."
-	uv run --directory backend agent_kit user create-admin
+	uv run --directory backend pooka user create-admin
 
 user-create:
-	uv run --directory backend agent_kit user create
+	uv run --directory backend pooka user create
 
 user-list:
-	uv run --directory backend agent_kit user list
+	uv run --directory backend pooka user list
 
-# === Docker: Backend (Development) ===
-docker-up:
-	docker compose build app
-	docker compose up -d
-	@echo ""
-	@echo "✅ Backend services started!"
-	@echo "   API: http://localhost:8000"
-	@echo "   Docs: http://localhost:8000/docs"
-	@echo "   PostgreSQL: localhost:5432"
+# === Docker: Local development aliases ===
+docker-up: dev
 
-docker-down:
-	docker compose down
-	docker compose -f docker-compose.frontend.yml down 2>/dev/null || true
+docker-down: dev-down
 
-docker-logs:
-	docker compose logs -f
+docker-logs: dev-logs
 
 docker-build:
-	docker compose build
+	$(LOCAL_COMPOSE) build app
 
 docker-shell:
-	docker compose exec app /bin/bash
+	$(LOCAL_COMPOSE) exec app /bin/bash
 
-# === Docker: Frontend (Development) ===
-docker-frontend:
-	docker compose -f docker-compose.frontend.yml up -d
-	@echo ""
-	@echo "✅ Frontend started!"
-	@echo "   URL: http://localhost:3000"
-	@echo ""
-	@echo "Note: Backend must be running (make docker-up)"
+docker-frontend: dev-frontend
 
 docker-frontend-down:
-	docker compose -f docker-compose.frontend.yml down
+	$(LOCAL_COMPOSE) stop frontend
 
 docker-frontend-logs:
-	docker compose -f docker-compose.frontend.yml logs -f
+	$(LOCAL_COMPOSE) logs -f frontend
 
 docker-frontend-build:
-	docker compose -f docker-compose.frontend.yml build
-
-# === Docker: Production (with Traefik) ===
-docker-prod:
-	docker compose -f docker-compose.prod.yml up -d
-	@echo ""
-	@echo "✅ Production services started with Traefik!"
-	@echo ""
-	@echo "Endpoints (replace DOMAIN with your domain):"
-	@echo "   Frontend: https://$$DOMAIN"
-	@echo "   API: https://api.$$DOMAIN"
-	@echo "   Traefik: https://traefik.$$DOMAIN"
-
-docker-prod-down:
-	docker compose -f docker-compose.prod.yml down
-
-docker-prod-logs:
-	docker compose -f docker-compose.prod.yml logs -f
-
-docker-prod-build:
-	docker compose -f docker-compose.prod.yml build
-
-
-# === Docker: Individual Services ===
-docker-db:
-	docker compose up -d db
-	@echo ""
-	@echo "✅ PostgreSQL started on port 5432"
-	@echo "   Connection: postgresql://postgres:postgres@localhost:5432/agent_kit"
-
-docker-db-stop:
-	docker compose stop db
-
-# === Vercel (Frontend Deployment) ===
-vercel-deploy:
-	cd frontend && npx vercel --prod
-	@echo ""
-	@echo "✅ Frontend deployed to Vercel!"
-	@echo "   Set environment variables in Vercel dashboard:"
-	@echo "   BACKEND_URL=https://api.your-domain.com"
-	@echo "   NEXT_PUBLIC_API_URL=https://api.your-domain.com"
-	@echo "   NEXT_PUBLIC_WS_URL=wss://api.your-domain.com"
-	@echo "   NEXT_PUBLIC_SITE_URL=https://your-domain.com"
+	$(LOCAL_COMPOSE) build frontend
 
 # === Cleanup ===
 clean:
@@ -321,12 +189,13 @@ clean:
 # === Help ===
 help:
 	@echo ""
-	@echo "agent_kit - Available Commands"
+	@echo "pooka - Available Commands"
 	@echo "======================================"
 	@echo ""
 	@echo "📄 Documents + generative UI:"
 	@echo "  make officecli     Install the pinned OfficeCLI binary into backend/.bin/"
 	@echo "  make archify       Install the pinned Archify package into backend/.bin/ (Node 18+)"
+	@echo "  make kordoc        Install the pinned HWP / HWPX parser into backend/.bin/ (Node 20+)"
 	@echo "  make run-demo      Run the backend with the key-free scripted demo model"
 	@echo ""
 	@echo "🚀 Bootstrap (first-time setup):"
@@ -341,10 +210,6 @@ help:
 	@echo "  make docker-clean   Wipe containers + networks + volumes (DESTROYS data)"
 	@echo "  make dev-frontend   Start frontend container (after 'make dev')"
 	@echo ""
-	@echo "📦 Other environments:"
-	@echo "  make stage          Production-like stack on localhost (no bind mounts)"
-	@echo "  make prod           Production stack (requires backend/.env + nginx)"
-	@echo ""
 	@echo "Setup (without Docker):"
 	@echo "  make install       Install Python deps + pre-commit hooks"
 	@echo ""
@@ -355,7 +220,7 @@ help:
 	@echo "  make format        Auto-format code"
 	@echo ""
 	@echo "Database:"
-	@echo "  make db-init       Initialize database (start + migrate)"
+	@echo "  make db-init       Create or upgrade the local SQLite database"
 	@echo "  make db-migrate    Create new migration"
 	@echo "  make db-upgrade    Apply migrations"
 	@echo "  make db-downgrade  Rollback last migration"
@@ -373,12 +238,6 @@ help:
 	@echo "  make docker-build         Build backend images"
 	@echo "  make docker-frontend      Start frontend (separate)"
 	@echo "  make docker-frontend-down Stop frontend"
-	@echo "  make docker-db            Start only PostgreSQL"
-	@echo ""
-	@echo "Docker (Production with Traefik):"
-	@echo "  make docker-prod          Start production stack"
-	@echo "  make docker-prod-down     Stop production stack"
-	@echo "  make docker-prod-logs     View production logs"
 	@echo ""
 	@echo "Template upgrade:"
 	@echo "  make upgrade-dry-run       Preview template updates (no changes)"
@@ -390,3 +249,12 @@ help:
 	@echo "  make routes        Show all API routes"
 	@echo "  make clean         Clean cache files"
 	@echo ""
+
+.PHONY: desktop desktop-package
+desktop:
+	cd frontend && npm ci && npm run build
+	cd desktop && npm ci && npm start
+
+desktop-package:
+	cd frontend && npm ci && npm run build
+	cd desktop && npm ci && npm run package

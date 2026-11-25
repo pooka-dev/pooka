@@ -1,0 +1,50 @@
+from app.services.protected_runtime.cli import CliRequest, check_cli, cli_history, stream_cli
+from app.services.protected_runtime.connection import LocalModelConfig, until_disconnect
+from app.services.protected_runtime.doctor import DoctorReport, discover
+from app.services.protected_runtime.engines import (
+    preview_protected_document,
+    run_protected_document,
+)
+from app.services.protected_runtime.preferences import (
+    AliasChoice,
+    PriorityUpdate,
+    forget_alias,
+    probe_models,
+    read_aliases,
+    read_local_model,
+    read_priorities,
+    room_dictionary,
+    save_alias,
+    save_local_model,
+    update_priority,
+)
+from app.services.protected_runtime.preview import PreviewExpiredError
+from app.services.protected_runtime.privacy import DocumentVault, ProtectionError, alias_candidates
+
+__all__ = [
+    "AliasChoice",
+    "CliRequest",
+    "DoctorReport",
+    "DocumentVault",
+    "LocalModelConfig",
+    "PreviewExpiredError",
+    "PriorityUpdate",
+    "ProtectionError",
+    "alias_candidates",
+    "check_cli",
+    "cli_history",
+    "discover",
+    "forget_alias",
+    "preview_protected_document",
+    "probe_models",
+    "read_aliases",
+    "read_local_model",
+    "read_priorities",
+    "room_dictionary",
+    "run_protected_document",
+    "save_alias",
+    "save_local_model",
+    "stream_cli",
+    "until_disconnect",
+    "update_priority",
+]

@@ -1,141 +1,44 @@
-# Deployment
+# Local operation
 
-This project was generated with the following deployment-related flags:
+pooka runs on the user's device. The current source checkout starts a
+Next.js UI and FastAPI on loopback. Desktop build, launch and tray instructions are in the [desktop guide](specs/desktop-runtime.md). Installer verification is tracked in
+the [desktop release task](../agent-work/2611-desktop-first/progress/261125_004_macos-desktop-release.md).
 
-- ✅ Docker / `docker-compose.yml`
-- ❌ No Kubernetes manifests
-- CI: `github`
+## Start from source
 
-
-
----
-
-
-## Docker Compose (single host)
-
-For staging or small production:
+From the repository root, copy `backend/.env.example` to `backend/.env` if
+needed, then run:
 
 ```bash
-# 1. Configure
-cp backend/.env.example backend/.env
-# Edit backend/.env with production values (see ENV_VARS.md)
-
-# 2. Build + start
-docker compose up -d --build
-
-# 3. Apply migrations
-docker compose exec app uv run alembic upgrade head
-
-
-# 4. Verify
-curl http://localhost:8000/api/v1/health
-# Frontend: http://localhost:3000
+make install
+make db-upgrade
+make create-admin
+make run-demo
 ```
 
+Start the frontend in a second terminal with `cd frontend && bun install && bun dev`.
+Open the [local UI](http://127.0.0.1:3000) or check
+[backend readiness](http://127.0.0.1:8000/api/v1/health/ready).
+Use `make run` to start with the configured model. For a local production frontend
+build over HTTP, set `COOKIE_SECURE=false` when starting it on loopback.
 
-### Serving from a host that isn't localhost
+## Data and updates
 
-The defaults assume the browser runs on the Docker host. Opening the app from
-another machine (a LAN IP, a staging box, a tunnel) needs two things set, and
-both fail in a way that looks like something else:
+SQLite defaults to `backend/media/pooka.sqlite3`. To use another file,
+set `SQLITE_DB_PATH` before running the app, migration commands and user
+management commands. Uploaded originals and conversation workspaces use the
+local media directory. Stop the app before copying the database and its
+companion files together with the media directory. Run `make db-upgrade` after
+updating and before reopening the app. See [configuration](configuration.md#database-sqlite).
 
-```bash
-# In the .env next to docker-compose.prod.yml
-PUBLIC_HOST=10.0.0.5     # an address the BROWSER can reach
-COOKIE_SECURE=false      # ONLY if you serve over plain http:// (see below)
-```
+## Optional local containers
 
-```bash
-# NEXT_PUBLIC_* is inlined into the bundle, so this needs a real rebuild
-docker compose -f docker-compose.prod.yml build --no-cache frontend
-docker compose -f docker-compose.prod.yml up -d frontend
-```
+With Docker Compose, `make dev` starts the backend and applies migrations at
+startup. Use `make seed` once to create the development admin, and
+`make dev-frontend` to start the UI in the same stack. Both published ports
+are bound to loopback. The backend stores SQLite and files in the
+`media_data` volume. `make dev-down` stops the stack and retains data.
 
-1. **`NEXT_PUBLIC_*` is baked in at build time.** Next.js inlines those values
-   into the JavaScript the browser downloads, so a runtime env var cannot change
-   them — `docker-compose.prod.yml` passes them as `build:` args instead. Miss
-   this and the chat socket dials `ws://localhost:8000` from
-   the visitor's own machine and the input stays disabled ("Offline").
-2. **The auth cookies are `Secure` in production, and a browser silently drops a
-   `Secure` cookie that arrives over `http://`.** Login looks like it worked (the
-   user comes back in the response body) and then every request carrying no
-   cookie answers 401, `/api/auth/me` included, so the token never refreshes.
-   TLS is the real fix; `COOKIE_SECURE=false` is the escape hatch for a trusted
-   network.
-
-Reaching the backend matters too: the chat socket is opened by the browser
-directly against `NEXT_PUBLIC_WS_URL`, so either publish the backend port or
-route `/api/v1/ws` through your proxy with the `Upgrade` headers set.
-
-### Reverse proxy
-Front this with your own reverse proxy (Caddy / Nginx / ALB). The backend listens on `:8000` and frontend on `:3000`.
-
-
-
-
-## Platform-specific quickstarts
-
-### Fly.io
-
-```bash
-fly launch --name agent_kit-backend --region waw
-fly postgres create --name agent_kit-db
-fly postgres attach agent_kit-db
-
-fly secrets set $(cat backend/.env | grep -v '^#' | xargs)
-fly deploy
-```
-
-### Railway
-
-1. Connect repo, pick Dockerfile-based deploy.
-2. Add env vars from `backend/.env` to Railway service.
-3. Provision PostgreSQL plugin → `DATABASE_URL` auto-injected.
-5. Deploy.
-
-### Render
-
-1. Create Web Service → docker, point at `backend/Dockerfile`.
-2. Create Static Site for frontend (build cmd: `bun install && bun run build`, output dir: `.next`).
-3. Create PostgreSQL → copy DATABASE_URL.
-4. Add env vars; deploy.
-
-### Vercel (frontend only)
-
-The frontend is a Next.js app — works on Vercel out of the box.
-
-```bash
-cd frontend
-vercel
-```
-
-Set `BACKEND_URL`, `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` (`wss://…`) and
-`NEXT_PUBLIC_SITE_URL` in the Vercel dashboard, pointing at your backend host,
-then redeploy — the `NEXT_PUBLIC_*` ones are only picked up by a fresh build.
-
-
----
-
-## Environment validation in production
-
-Before promoting to prod, run:
-
-```bash
-docker compose exec app uv run python -c "from app.core.config import settings; print('OK')"
-```
-
-Catches missing required env vars early. See `ENV_VARS.md` for the full list.
-
-## Post-deploy checks
-
-- [ ] `/api/v1/health` returns `{"status": "ok"}`
-- [ ] `alembic current` matches expected revision
-- [ ] Frontend renders, login flow works end-to-end
-- [ ] Logs flowing to your aggregator
-- [ ] Reverse proxy enforces HTTPS
-
-## Rollback
-
-- **Schema:** `alembic downgrade -1` rolls back one migration. Test on staging first.
-- **Code:** redeploy previous image tag. Pin tags (`v1.2.3`), never deploy `latest` to prod.
-- **Data:** restore from your most recent backup; verify `alembic current` matches the data version.
+The frontend container uses Node.js and the checked-in npm lockfile. The source-run frontend is available with Bun
+or npm. See the
+[desktop release verification](../agent-work/2611-desktop-first/progress/261125_004_macos-desktop-release.md).

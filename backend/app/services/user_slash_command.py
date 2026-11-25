@@ -1,4 +1,4 @@
-"""Business logic for user-scoped slash command settings (PostgreSQL async).
+"""Business logic for user-scoped slash command settings.
 
 Two flavors of row live in the same table:
   - **Custom** commands (``prompt`` set) — user-defined `/<name>` shortcuts

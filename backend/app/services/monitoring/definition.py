@@ -1,0 +1,76 @@
+"""Import declarative monitor definitions without evaluating YAML tags or aliases."""
+
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from yaml.events import AliasEvent
+
+from app.core.exceptions import BadRequestError
+from app.schemas.monitor import MonitorInput, ResponseScope
+
+
+class Task(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    url: str
+    selector: str
+    response_scope: ResponseScope | None = None
+    skill: Literal["ego-browser"]
+
+
+class Skill(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: Literal["ego-browser"]
+
+
+class Trigger(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    task: str
+    at_time: str | None = None
+    weekday: int | None = None
+    interval_minutes: int
+    timezone: str
+
+
+class Definition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    task: Task = Field(alias="Task")
+    skill: Skill = Field(alias="Skill")
+    trigger: Trigger = Field(alias="Trigger")
+
+
+class YamlInput(BaseModel):
+    content: str = Field(min_length=1, max_length=8192)
+
+
+def preview(value: str) -> MonitorInput:
+    try:
+        # Bound nesting and reject YAML graph expansion before constructing any object.
+        depth = 0
+        for event in yaml.parse(value, Loader=yaml.SafeLoader):
+            if isinstance(event, AliasEvent) or getattr(event, "anchor", None):
+                raise ValueError
+            if isinstance(event, (yaml.events.MappingStartEvent, yaml.events.SequenceStartEvent)):
+                depth += 1
+            if isinstance(event, (yaml.events.MappingEndEvent, yaml.events.SequenceEndEvent)):
+                depth -= 1
+            if depth > 4:
+                raise ValueError
+        definition = Definition.model_validate(yaml.safe_load(value))
+        if definition.task.name != definition.trigger.task:
+            raise ValueError
+        return MonitorInput(
+            name=definition.task.name,
+            url=definition.task.url,
+            selector=definition.task.selector,
+            response_scope=definition.task.response_scope,
+            interval_minutes=definition.trigger.interval_minutes,
+            timezone=definition.trigger.timezone,
+            at_time=definition.trigger.at_time,
+            weekday=definition.trigger.weekday,
+        )
+    except (ValueError, ValidationError, yaml.YAMLError) as exc:
+        raise BadRequestError(
+            "Task·Skill·Trigger 이름, 읽기 범위와 실행 주기를 확인하세요."
+        ) from exc

@@ -14,6 +14,7 @@ from pathlib import Path
 
 from app.core.exceptions import NotFoundError
 from app.services.office.guard import safe_workspace_name
+from app.services.storage_budget import reserve_bytes
 
 _UNSAFE_CHARS = re.compile(r"[^\w.\- ]+", re.UNICODE)
 
@@ -121,7 +122,8 @@ class WorkspaceManager:
         while (workspace / candidate).exists():
             candidate = f"{stem}-{n}{suffix}"
             n += 1
-        (workspace / candidate).write_bytes(data)
+        with reserve_bytes(len(data)):
+            (workspace / candidate).write_bytes(data)
         return candidate
 
     def preview_cache_path(self, workspace: Path, name: str) -> Path:

@@ -30,14 +30,16 @@ openssl rand -hex 32
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `PROJECT_NAME` | `agent_kit` | Display name for the project |
+| `PROJECT_NAME` | `pooka` | Display name for the project |
 | `API_V1_STR` | `/api/v1` | API version prefix |
 | `DEBUG` | `false` | Enable debug mode (verbose errors, auto-reload) |
 | `ENVIRONMENT` | `local` | One of: `development`, `local`, `staging`, `production` |
 | `TIMEZONE` | `UTC` | IANA timezone (e.g. `UTC`, `Europe/Warsaw`, `America/New_York`) |
 | `MODELS_CACHE_DIR` | `./models_cache` | Directory for cached ML models |
 | `MEDIA_DIR` | `./media` | Directory for uploaded files |
-| `MAX_UPLOAD_SIZE_MB` | `50` | Maximum file upload size in megabytes |
+
+The chat upload API uses a separate 10 MiB limit. See
+[chat file size limits](file-processing.md#size-limits).
 
 ## Authentication
 
@@ -64,39 +66,32 @@ Production validation: `API_KEY` cannot use the default value in
 `ENVIRONMENT=production`.
 
 
-## Database (PostgreSQL)
+## Database (SQLite)
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `POSTGRES_HOST` | `localhost` | PostgreSQL host |
-| `POSTGRES_PORT` | `5432` | PostgreSQL port |
-| `POSTGRES_USER` | `postgres` | PostgreSQL user |
-| `POSTGRES_PASSWORD` | (empty) | PostgreSQL password |
-| `POSTGRES_DB` | `agent_kit` | Database name |
-| `DB_POOL_SIZE` | `5` | Connection pool size |
-| `DB_MAX_OVERFLOW` | `10` | Max overflow connections |
-| `DB_POOL_TIMEOUT` | `30` | Pool timeout in seconds |
+| `SQLITE_DB_PATH` | `<MEDIA_DIR>/pooka.sqlite3` | Path to the local SQLite file |
 
-Computed properties:
-- `DATABASE_URL` -- async connection string (`postgresql+asyncpg://...`)
-- `DATABASE_URL_SYNC` -- sync connection string for Alembic
+Relative paths resolve from the backend working directory. The application
+uses aiosqlite and Alembic uses Python's sqlite3 driver. Both use the same
+file. Initialize it with `make db-upgrade`.
 
 ## AI Agent
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `OPENAI_API_KEY` | (empty) | OpenAI API key |
-| `AI_MODEL` | `gpt-5.5` | Default LLM model for chat |
-| `ANTHROPIC_API_KEY` | (empty) | Anthropic API key |
-| `AI_MODEL` | `claude-opus-4-7` | Default LLM model for chat |
+| `AI_MODEL` | `anthropic/claude-opus-5-5` | Default provider and model for chat |
+| `ANTHROPIC_API_KEY` | (empty) | Anthropic API key, read from the server process environment |
 | `GOOGLE_API_KEY` | (empty) | Google AI API key |
-| `AI_MODEL` | `gemini-2.5-flash` | Default LLM model for chat |
 | `OPENROUTER_API_KEY` | (empty) | OpenRouter API key |
-| `AI_MODEL` | `anthropic/claude-opus-4-7` | Default LLM model for chat |
 | `AI_TEMPERATURE` | `0.7` | LLM temperature (0.0 = deterministic, 1.0 = creative) |
 | `AI_AVAILABLE_MODELS` | (auto-configured) | JSON list of models shown in the UI model selector |
 | `AI_FRAMEWORK` | `pydantic_ai` | AI framework (informational) |
 | `LLM_PROVIDER` | `all` | LLM provider (informational) |
+
+See [model configuration](../ENV_VARS.md#llm--ai) for provider credentials
+and the key-free demo.
 
 ### Customizing Available Models
 
@@ -110,7 +105,7 @@ AI_AVAILABLE_MODELS=["gpt-5.5","gpt-5.4","claude-opus-4-7"]
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `CORS_ORIGINS` | `["http://localhost:3000","http://localhost:8080"]` | Allowed origins (JSON array) |
+| `CORS_ORIGINS` | `["http://localhost:3000","http://127.0.0.1:3000","http://localhost:8080"]` | Allowed origins (JSON array) |
 | `CORS_ALLOW_CREDENTIALS` | `true` | Allow credentials (cookies) |
 | `CORS_ALLOW_METHODS` | `["*"]` | Allowed HTTP methods |
 | `CORS_ALLOW_HEADERS` | `["*"]` | Allowed HTTP headers |
@@ -118,23 +113,8 @@ AI_AVAILABLE_MODELS=["gpt-5.5","gpt-5.4","claude-opus-4-7"]
 Production validation: `CORS_ORIGINS` cannot contain `"*"` in
 `ENVIRONMENT=production`.
 
-## Docker / Production
+## Local run
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `DOMAIN` | `example.com` | Production domain (for Traefik) |
-| `ACME_EMAIL` | `admin@example.com` | Let's Encrypt email for SSL certs |
-
-## Production Checklist
-
-Before deploying to production, ensure these variables are properly set:
-1. `SECRET_KEY` -- Generate a unique 64-character hex key: `openssl rand -hex 32`
-2. `API_KEY` -- Generate a unique key: `openssl rand -hex 32`
-3. `ENVIRONMENT` -- Set to `production`
-4. `DEBUG` -- Set to `false`
-5. `POSTGRES_PASSWORD` -- Use a strong, unique password
-6. `CORS_ORIGINS` -- List only your actual frontend domain(s)
-8. `OPENAI_API_KEY` -- Your production API key
-8. `ANTHROPIC_API_KEY` -- Your production API key
-8. `GOOGLE_API_KEY` -- Your production API key
-8. `OPENROUTER_API_KEY` -- Your production API key
+Use the [local operation guide](deploy.md) for current commands and data paths.
+Set app-specific signing and API keys, keep the frontend and backend on loopback,
+and configure credentials only for the model provider you choose.

@@ -1,0 +1,56 @@
+const uuid = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+const room = `conversations/${uuid}`;
+const runs = `${room}/documents/runs`;
+const columns = `${runs}/${uuid}/column-rules`;
+const column = `${columns}/[a-fA-F0-9]{32}`;
+const monitors = `${room}/monitors`;
+
+// Only these operations may receive the session's bearer token from this proxy.
+const allowed = {
+  GET: [
+    "pages",
+    `runtime/rooms/${uuid}/cli-chat`,
+    `runtime/rooms/${uuid}/aliases`,
+    "storage",
+    `runtime/doctor`,
+    "runtime/local-model",
+    runs,
+    `${runs}/${uuid}`,
+    columns,
+    monitors,
+    `${monitors}/${uuid}/history`,
+  ],
+  POST: [
+    "runtime/local-model/probe",
+    "pages",
+    `runtime/rooms/${uuid}/alias-candidates`,
+    `${room}/documents/image-redactions`,
+    `runtime/rooms/${uuid}/cli-chat`,
+    runs,
+    `${runs}/${uuid}/(?:preview|propose|correct|approve|reject|execute|restore)`,
+    monitors,
+    `${monitors}/(?:preview|search)`,
+    `${monitors}/${uuid}/(?:run|resume|confirm|skip|cancel)`,
+  ],
+  PUT: [
+    column,
+    `pages/${uuid}`,
+    `runtime/rooms/${uuid}/aliases`,
+    "runtime/priorities",
+    "runtime/local-model",
+    "storage",
+  ],
+  PATCH: [`${monitors}/${uuid}`],
+  DELETE: [column, `pages/${uuid}`, `runtime/rooms/${uuid}/aliases`, `${monitors}/${uuid}`],
+};
+const routes = new Map(
+  Object.entries(allowed).map(([method, paths]) => [
+    method,
+    new RegExp(`^(?:${paths.join("|")})$`),
+  ]),
+);
+export function workbenchBackendPath(method: string, segments: string[]): string | undefined {
+  if (segments.some((part) => !/^[a-zA-Z0-9-]+$/.test(part))) return;
+  const path = segments.join("/");
+  if (routes.get(method)?.test(path)) return "/api/v1/" + path;
+}

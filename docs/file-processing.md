@@ -1,7 +1,6 @@
 # File Processing
 
-This document covers how files are handled in two contexts: chat file uploads
-(user-facing) and RAG document ingestion (admin/CLI).
+This document covers file validation, text extraction and downloads in web chat.
 
 ## Chat File Uploads
 
@@ -14,11 +13,11 @@ When a user uploads a file in the chat interface, the following pipeline runs:
                |
 2. Validate    Check MIME type against allowed list + enforce size limit
                |
-3. Classify    Determine file_type: "image", "pdf", "docx", "text"
+3. Classify    Determine file_type, such as "image", "docx", "hwp" or "hwpx"
                |
 4. Parse       Extract text content (images skip this step)
                |
-5. Store       Save file to media/{user_id}/ via FileStorageService
+5. Store       Save the original with LocalFileStorage
                |
 6. Record      Create ChatFile row in database
                |
@@ -31,30 +30,48 @@ When a user uploads a file in the chat interface, the following pipeline runs:
 
 | Category | MIME Types | Extensions | Processing |
 |----------|-----------|------------|------------|
-| **Images** | image/jpeg, image/png, image/webp, image/gif | .jpg, .png, .webp, .gif | Stored as-is. Sent to LLM as `BinaryContent` for vision analysis. |
-| **PDF** | application/pdf | .pdf | Text extracted via configured PDF parser. Appended to prompt as context. |
-| **DOCX** | application/vnd.openxmlformats-officedocument.wordprocessingml.document | .docx | Paragraphs extracted via `python-docx`. Appended to prompt as context. |
-| **Text** | text/plain, text/markdown | .txt, .md | UTF-8 decoded directly. Appended to prompt as context. |
+| **Images** | image/jpeg, image/png, image/webp, image/gif | .jpg, .png, .webp, .gif | Stored as-is. Sent as `BinaryContent` for vision when allowed by [PII settings](integration.md#personal-data-protection-optional). |
+| **PDF** | application/pdf | .pdf | Extracts text using PyMuPDF when installed. |
+| **Office** | Open XML Word, spreadsheet and presentation MIME types | .docx, .xlsx, .pptx | Extracts a text view with OfficeCLI. DOCX can fall back to `python-docx` when installed. |
+| **Hancom** | application/x-hwp, application/hwp+zip and matching aliases | .hwp, .hwpx | Markdown extracted locally by kordoc and passed to the agent as attachment context. |
+| **Text** | text/plain, text/markdown, text/csv, application/json and other supported text MIME types | .txt, .md, .csv, .json and others | UTF-8 decoded directly. |
 
-### PDF Parser Selection (Chat)
+Extracted text is passed to the agent as attachment context. If extraction is
+unavailable or fails for an Office file or PDF, the original is stored without
+extracted text. PyMuPDF and the DOCX fallback are optional dependencies.
 
-PDFs are processed using PyMuPDF. This is a local parser that requires no API
-key and handles text extraction, table detection, and block-level parsing.
+### Hancom Attachments
+
+The backend Docker image includes kordoc. For a local backend, use `make kordoc`
+with Node.js 20 or newer and npm. The upload service accepts generic multipart
+MIME types only for the matching `.hwp` and `.hwpx` extensions and stores the
+original document under the user's account. The agent receives the extracted
+Markdown through the same path as other text attachments. [Configuration](../ENV_VARS.md#kordoc-for-hwp-and-hwpx-uploads)
+
+kordoc runs in offline mode in a private temporary directory. The runner checks
+the actual file format, extracts text and tables with image extraction and OCR
+disabled, and caps Markdown output at 256 KiB. The default extraction timeout is
+30 seconds. An invalid document, a timeout or excess extracted text returns
+`400`. A disabled or unavailable parser returns `503`. In both cases, the upload
+is rejected before the original is saved.
 
 ### Size Limits
 
-- Maximum file size: `MAX_UPLOAD_SIZE_MB` environment variable (default: **50 MB**)
-- The limit is enforced server-side after reading the file content.
+- The chat upload API accepts files up to **10 MiB** (`MAX_UPLOAD_SIZE`).
+- The server enforces this limit after reading the content. The frontend's
+  `NEXT_PUBLIC_MAX_UPLOAD_SIZE_MB` setting only controls its precheck. The
+  separate `OFFICE_MAX_FILE_MB` setting applies to document workspaces.
 
 ### Storage
 
-Files are saved by `FileStorageService` to the `media/` directory:
+`LocalFileStorage` saves originals under `MEDIA_DIR` (default `./media`). Each
+stored filename has a unique prefix. The original filename remains in `ChatFile`.
 
 ```
 media/
   {user_id}/
-    document.pdf
-    screenshot.png
+    <prefix>_document.pdf
+    <prefix>_screenshot.png
     ...
 ```
 
@@ -70,15 +87,17 @@ The `ChatFile` database model tracks uploaded files:
 | `mime_type` | String | MIME type (e.g. `application/pdf`) |
 | `size` | Integer | File size in bytes |
 | `storage_path` | String | Relative path in storage |
-| `file_type` | String | Classified type: `image`, `pdf`, `docx`, `text` |
-| `parsed_content` | Text | Extracted text content (NULL for images) |
+| `file_type` | String | `image`, `pdf`, `docx`, `xlsx`, `pptx`, `hwp`, `hwpx` or `text` |
+| `parsed_content` | Text | Extracted text when available |
 | `message_id` | UUID/FK | Linked message (set when message is sent) |
 | `created_at` | DateTime | Upload timestamp |
 
 ### Ownership & Access
 
-- Only the file owner can download their files (`GET /files/{id}`).
-- The `FileUploadService.get_user_file()` method compares `chat_file.user_id`
-  against the requesting user's ID. Returns `NotFoundError` on mismatch.
-- There is no admin override -- admins cannot access other users' chat files
-  through the file API.
+- `GET /api/v1/files/{file_id}` serves the original inline to its authenticated
+  owner. `?disposition=attachment` requests a download with the original filename.
+- The file API returns `404` if the requester differs from the owner or if the
+  file is missing. The same ownership check applies to admin accounts.
+- Deleting a conversation removes its database records and generated-file
+  workspace. Original attachments can remain on disk under `MEDIA_DIR`.
+  [Desktop storage deletion requirements](../agent-work/2611-desktop-first/progress/261125_002_sqlite-desktop-storage.md)

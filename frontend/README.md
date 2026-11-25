@@ -1,18 +1,18 @@
-# agent_kit — Frontend
+# pooka — Frontend
 
 Next.js 15 (App Router) + React 19 + TypeScript + Tailwind CSS, with the AI chat
-interface, auth, and dashboard for **agent_kit**.
+interface, auth, and dashboard for **pooka**.
 
 ## Prerequisites
 
 - [Bun](https://bun.sh) (recommended) or Node.js 18+
-- The backend running at `http://localhost:8000` (see the project root `README.md` — `make dev`)
+- The backend running at `http://127.0.0.1:8000` (see the project root `README.md` — `make run`)
 
 ## Getting Started
 
 ```bash
 bun install        # install dependencies
-bun dev            # start the dev server on http://localhost:3000
+bun dev            # start the dev server on http://127.0.0.1:3000
 ```
 
 Or run it in Docker from the project root: `make dev-frontend`.
@@ -24,12 +24,12 @@ Copy `.env.example` to `.env.local` and adjust as needed:
 | Variable | Read by | Description |
 |----------|---------|-------------|
 | `BACKEND_URL` | server | Backend HTTP base URL used by the route handlers in `src/app/api/*` |
-| `COOKIE_SECURE` | server | `Secure` flag on the auth cookies. Unset follows `NODE_ENV`; set `false` only for an `http://` deployment on a trusted network |
-| `NEXT_PUBLIC_WS_URL` | browser | Backend WebSocket origin for the chat stream (e.g. `wss://api.example.com`) |
+| `COOKIE_SECURE` | server | `Secure` flag on the auth cookies. Unset follows `NODE_ENV`; set `false` only for a local production build over HTTP on loopback |
+| `NEXT_PUBLIC_WS_URL` | browser | Backend WebSocket origin for the chat stream (`ws://127.0.0.1:8000` by default) |
 | `NEXT_PUBLIC_API_URL` | browser | Public API URL (OAuth redirects, links to the API docs) |
 | `NEXT_PUBLIC_SITE_URL` | browser | Canonical site origin for SEO metadata, OG tags, `sitemap.xml` |
 
-Two rules that cause most of the deployment confusion:
+The UI and API use these settings on different sides of the connection.
 
 - **`NEXT_PUBLIC_*` is inlined into the browser bundle at build time.** Setting one
   at runtime does nothing — you have to set it before `bun run build`, which in
@@ -71,14 +71,11 @@ src/
 Routes are locale-prefixed (`/{locale}/…`) via [next-intl](https://next-intl-docs.vercel.app/).
 Add a locale by extending `i18n.ts` and providing its message catalog.
 
-## Deployment (Vercel)
+## Local production build
 
 ```bash
-npx vercel --prod
+bun run build
+COOKIE_SECURE=false bun run start
 ```
 
-In the Vercel dashboard set `BACKEND_URL=https://api.your-domain.com`,
-`NEXT_PUBLIC_API_URL=https://api.your-domain.com`, `NEXT_PUBLIC_WS_URL=wss://api.your-domain.com`
-and `NEXT_PUBLIC_SITE_URL=https://your-domain.com`, then redeploy — the
-`NEXT_PUBLIC_*` ones only take effect on a fresh build. See the project root
-`docs/deploy.md` for details.
+The UI listens only on loopback. See the [local operation guide](../docs/deploy.md).

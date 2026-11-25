@@ -1,6 +1,6 @@
 """Tests for core modules."""
 
-from app.core.config import settings
+from app.core.config import Settings, settings
 from app.core.exceptions import (
     AlreadyExistsError,
     AppException,
@@ -15,9 +15,13 @@ from app.core.middleware import RequestIDMiddleware
 class TestSettings:
     """Tests for settings configuration."""
 
-    def test_project_name_is_set(self):
-        """Test project name is configured."""
-        assert settings.PROJECT_NAME == "agent_kit"
+    def test_project_name_is_set(self, monkeypatch):
+        monkeypatch.delenv("PROJECT_NAME", raising=False)
+        assert Settings(_env_file=None).PROJECT_NAME == "pooka"
+        monkeypatch.setenv("PROJECT_NAME", "agent_kit")
+        assert Settings(_env_file=None).PROJECT_NAME == "pooka"
+        monkeypatch.setenv("PROJECT_NAME", "Custom")
+        assert Settings(_env_file=None).PROJECT_NAME == "Custom"
 
     def test_api_v1_str_is_set(self):
         """Test API version string is set."""

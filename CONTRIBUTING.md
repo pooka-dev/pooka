@@ -1,22 +1,19 @@
-# Contributing to agent_kit
+# Contributing to pooka
 
 ## Development setup
 
-```bash
-# Backend (uv-based)
-cd backend
-uv sync                    # install all deps including dev extras
-cp .env.example .env       # then fill in required vars (see ENV_VARS.md)
-uv run uvicorn app.main:app --reload --port 8000
-uv run alembic upgrade head  # apply migrations
-# Frontend (bun-based)
-cd ../frontend
-bun install
-bun dev                    # http://localhost:3000
+From the repository root:
 
-# Or everything in Docker
-docker compose up
+```bash
+cp backend/.env.example backend/.env
+make install
+make db-upgrade
+make create-admin
+make run
 ```
+
+Start the UI in a second terminal with `cd frontend && bun install && bun dev`.
+See the [local operation guide](docs/deploy.md) for storage and container commands.
 
 ## Code style
 

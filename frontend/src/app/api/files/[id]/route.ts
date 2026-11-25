@@ -1,6 +1,7 @@
+import { desktopBackendFetch } from "@/lib/desktop-backend-fetch";
 import { NextRequest, NextResponse } from "next/server";
 
-const BACKEND_URL = process.env.BACKEND_URL || "http://localhost:8000";
+const BACKEND_URL = process.env.BACKEND_URL || "http://127.0.0.1:8000";
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -19,7 +20,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     // force a save dialog. Default (inline) lets the preview iframe render.
     const qs = request.nextUrl.searchParams.toString();
     const url = `${BACKEND_URL}/api/v1/files/${encodeURIComponent(id)}${qs ? `?${qs}` : ""}`;
-    const response = await fetch(url, {
+    const response = await desktopBackendFetch(url, {
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },

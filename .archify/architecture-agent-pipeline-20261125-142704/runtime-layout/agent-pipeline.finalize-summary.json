@@ -1,0 +1,163 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-agent-pipeline-20261125-142704/candidate.json",
+    "sha256": "dc59a06aad25abb3f0e2e22b65b019fe358912eea0b344e61a77ff99bcf63d8c",
+    "bytes": 7303
+  },
+  "artifact": {
+    "path": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-agent-pipeline-20261125-142704/agent-pipeline.html",
+    "sha256": "51e62988290fe8f1ac07adffd332eaa13b1ab09006655b368a119de8e9888ec8",
+    "bytes": 949813
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-agent-pipeline-20261125-142704/runtime-layout/agent-pipeline.finalize.json",
+    "summaryReceipt": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-agent-pipeline-20261125-142704/runtime-layout/agent-pipeline.finalize-summary.json",
+    "browserCheckReceipt": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-agent-pipeline-20261125-142704/runtime-layout/agent-pipeline.browser-check.json"
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.3.0",
+    "availableVersion": "3.3.0",
+    "releaseNotes": null,
+    "checkedAt": "2026-11-24T13:41:23.280Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 3181,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  },
+  "visualReviewRecommendation": {
+    "action": "inspect-route-readability",
+    "signals": {
+      "resolvedCrossovers": 3,
+      "routesOverSuggestedBends": 1
+    },
+    "reason": "Automated gates passed, but crossings or detours still need perceptual review before claiming visual quality.",
+    "affectedRoutes": {
+      "crossings": [
+        {
+          "left": {
+            "id": "proposal",
+            "from": "route",
+            "to": "patch",
+            "label": "셀 변경안·근거",
+            "collectionIndex": 8,
+            "artifactIndex": 9
+          },
+          "right": {
+            "id": "alias-feedback",
+            "from": "state",
+            "to": "resolve",
+            "label": "승인한 별칭",
+            "collectionIndex": 11,
+            "artifactIndex": 12
+          },
+          "point": [
+            706,
+            364
+          ]
+        },
+        {
+          "left": {
+            "id": "proposal",
+            "from": "route",
+            "to": "patch",
+            "label": "셀 변경안·근거",
+            "collectionIndex": 8,
+            "artifactIndex": 9
+          },
+          "right": {
+            "id": "pii-feedback",
+            "from": "state",
+            "to": "gate",
+            "label": "탐지 보정",
+            "collectionIndex": 12,
+            "artifactIndex": 13
+          },
+          "point": [
+            561.5,
+            364
+          ]
+        },
+        {
+          "left": {
+            "id": "alias-feedback",
+            "from": "state",
+            "to": "resolve",
+            "label": "승인한 별칭",
+            "collectionIndex": 11,
+            "artifactIndex": 12
+          },
+          "right": {
+            "id": "pii-feedback",
+            "from": "state",
+            "to": "gate",
+            "label": "탐지 보정",
+            "collectionIndex": 12,
+            "artifactIndex": 13
+          },
+          "point": [
+            706,
+            188
+          ],
+          "sharedNode": "state"
+        }
+      ],
+      "detours": [
+        {
+          "relationship": {
+            "id": "confirm-alias",
+            "from": "chat",
+            "to": "resolve",
+            "label": "별칭 확인",
+            "collectionIndex": 2,
+            "artifactIndex": 3
+          },
+          "bends": 4,
+          "stretch": 1.101,
+          "directCorridorBlockers": [
+            {
+              "id": "collect",
+              "label": "L1 · 수집·추출",
+              "box": [
+                330,
+                104,
+                160,
+                60
+              ]
+            }
+          ]
+        }
+      ],
+      "truncated": false
+    },
+    "hints": [
+      "route → patch crosses state → resolve: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "route → patch crosses state → gate: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "state → resolve and state → gate cross next to state: move node resolve or gate so the two reach state from different sides (for example one level with it, one directly above or below it)."
+    ],
+    "repair": "Trace these relationships at the desktop viewport. For Architecture, use references/architecture-layout-repair.md: reflow a blocked main path or tangled connected scene, and repair an isolated defect locally only when the surrounding composition is accepted. Preserve all semantic content and user-fixed geometry. Rerun finalize once after the edit."
+  }
+}

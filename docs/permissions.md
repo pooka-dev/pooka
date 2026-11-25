@@ -154,13 +154,13 @@ server-to-server communication.
 
 ```bash
 # Create a regular user
-uv run agent_kit user create --email user@example.com --password secret
+uv run pooka user create --email user@example.com --password secret
 
 # Create an admin user
-uv run agent_kit user create-admin --email admin@example.com --password secret
+uv run pooka user create-admin --email admin@example.com --password secret
 
 # Change user role
-uv run agent_kit user set-role user@example.com --role admin
+uv run pooka user set-role user@example.com --role admin
 ```
 
 ### Via Make

@@ -11,10 +11,14 @@ from app.db.models.chat_file import ChatFile
 from app.repositories import chat_file as chat_file_repo
 from app.services.file_storage import (
     ALLOWED_MIME_TYPES,
+    HANCOM_MIME_TYPES,
     MAX_UPLOAD_SIZE,
     classify_file,
     get_file_storage,
+    hancom_file_type,
 )
+from app.services.file_transactions import track_file
+from app.services.kordoc import extract_hancom_text
 
 logger = logging.getLogger(__name__)
 
@@ -29,13 +33,17 @@ class FileUploadService:
         self.db = db
 
     @staticmethod
-    def validate_upload(content_type: str | None, size: int) -> tuple[bool, str | None]:
+    def validate_upload(
+        content_type: str | None, size: int, filename: str = ""
+    ) -> tuple[bool, str | None]:
         """Validate file type and size.
 
         Returns:
             Tuple of (is_valid, error_message).
         """
-        if content_type not in ALLOWED_MIME_TYPES:
+        if content_type not in ALLOWED_MIME_TYPES and not hancom_file_type(
+            content_type or "", filename
+        ):
             return False, f"File type '{content_type}' is not supported."
         if size > MAX_UPLOAD_SIZE:
             return False, f"File too large. Maximum size is {MAX_UPLOAD_SIZE // (1024 * 1024)}MB."
@@ -60,6 +68,8 @@ class FileUploadService:
             return self._parse_text_content(data, mime_type)
         elif file_type == "pdf":
             return self._parse_pdf_content(data)
+        elif file_type in HANCOM_MIME_TYPES:
+            return await extract_hancom_text(data, file_type)
         elif file_type in {"docx", "xlsx", "pptx"}:
             # OfficeCLI's text view covers all three formats; fall back to
             # python-docx (if installed) for .docx when officecli is missing.
@@ -134,25 +144,52 @@ class FileUploadService:
         Raises:
             BadRequestError: If file type or size is invalid.
         """
-        is_valid, error = self.validate_upload(content_type, len(file_data))
+        is_valid, error = self.validate_upload(content_type, len(file_data), filename)
         if not is_valid:
             raise BadRequestError(message=error or "Invalid file")
 
         file_type = self.classify_file(content_type or "", filename)
-        parsed_content = await self.parse_content(file_data, file_type, content_type or "")
+        mime_type = HANCOM_MIME_TYPES.get(file_type, content_type or "application/octet-stream")
+        parsed_content = await self.parse_content(file_data, file_type, mime_type)
 
-        storage = get_file_storage()
-        storage_path = await storage.save(str(user_id), filename, file_data)
-
-        return await self.create_chat_file(
+        return await self.save_file(
             user_id=user_id,
             filename=filename,
-            mime_type=content_type or "application/octet-stream",
-            size=len(file_data),
-            storage_path=storage_path,
+            data=file_data,
+            mime_type=mime_type,
             file_type=file_type,
             parsed_content=parsed_content,
         )
+
+    async def save_file(
+        self,
+        *,
+        user_id: Any,
+        filename: str,
+        data: bytes,
+        mime_type: str,
+        file_type: str,
+        parsed_content: str | None = None,
+    ) -> ChatFile:
+        storage = get_file_storage()
+        key = await storage.save(str(user_id), filename, data)
+        try:
+            row = await self.create_chat_file(
+                user_id=user_id,
+                filename=filename,
+                size=len(data),
+                storage_path=key,
+                mime_type=mime_type,
+                file_type=file_type,
+                parsed_content=parsed_content,
+            )
+            path = storage.get_full_path(key)
+            if path is not None:
+                track_file(self.db, path)
+            return row
+        except BaseException:
+            await storage.delete(key)
+            raise
 
     def get_file_path(self, storage_path: str) -> str | None:
         """Resolve a storage path to an absolute filesystem path."""

@@ -1,6 +1,6 @@
 # Third-party notices
 
-Full-Stack Agent Kit is built from the following open-source projects. Their
+pooka is built from the following open-source projects. Their
 licenses are reproduced or referenced below.
 
 ## full-stack-ai-agent-template — MIT
@@ -91,6 +91,12 @@ and at <https://www.apache.org/licenses/LICENSE-2.0>.
   same reference. Archify's LICENSE and NOTICE are included as
   `backend/skills/ARCHIFY-LICENSE` and `backend/skills/ARCHIFY-NOTICE`.
 
+The Apache-2.0 license covers Archify's software. Its packaged third-party
+assets carry their own terms. The v3.3.0 notices list the Vue.js artwork under
+`CC-BY-NC-SA-4.0` and the Jenkins and Rust marks under ShareAlike licenses.
+Review those terms for the assets retained in a redistribution, and ship the
+applicable notices with that bundle. [Vue artwork terms](https://github.com/vuejs/art/blob/a1c78b74569b70a25300925b4eacfefcc143b8f6/README.md)
+
 Archify NOTICE (excerpt; full text in `backend/skills/ARCHIFY-NOTICE`):
 
 ```
@@ -104,3 +110,42 @@ except where a file, package manifest, or third-party notice specifies otherwise
 Archify originated from Cocoon-AI/architecture-diagram-generator:
 https://github.com/Cocoon-AI/architecture-diagram-generator
 ```
+
+## kordoc — MIT
+
+<https://github.com/chrisryugj/kordoc>, release 4.25.14, copyright (c) 2026 chrisryugj.
+Used as a published npm package. pooka pins the package and its dependencies
+in `backend/kordoc/package-lock.json` and installs it for HWP and HWPX text
+extraction. The installed package carries its upstream `LICENSE`, `NOTICE` and
+`THIRD_PARTY/` files. See the [upstream license](https://github.com/chrisryugj/kordoc/blob/v4.25.14/LICENSE).
+
+## MCP Python SDK — MIT
+
+The optional `archify-mcp` extra uses `mcp` and `mcp-types`, both resolved to
+2.3.0 in `backend/uv.lock`. The published Python packages include their MIT
+notices. [Upstream project](https://github.com/modelcontextprotocol/python-sdk)
+
+## Desktop runtime and chat components
+
+The installer includes Electron, its Chromium notices, CPython, Node.js and the
+installed dependencies from the backend and frontend lockfiles. Electron and
+Node supply their notices with the native distributions. Python packages carry
+their installed license metadata. The desktop stage includes the OFL notices
+for the bundled Inter, Geist Mono and Bricolage Grotesque fonts.
+
+The room interface uses assistant-ui and AG-UI for CLI chat, and A2UI for
+document review. The privacy pipeline uses RapidFuzz, pyahocorasick and regex.
+ego-lite and the account-based CLIs are discovered on the user's device.
+
+## Optional image OCR and document fixtures
+
+The `image-ocr` extra installs RapidOCR 3.10.0 with its packaged ONNX models.
+The wheel includes `LICENSE` and `MODEL_LICENSES.md`. Preserve both notices in distributions of this extra. Pillow handles local pixel decoding and PNG re-encoding, and ONNX Runtime runs the OCR models on the CPU. [RapidOCR](https://github.com/RapidAI/RapidOCR) · [Model notices](https://github.com/RapidAI/RapidOCR/blob/v3.10.0/python/MODEL_LICENSES.md) · [Pillow](https://python-pillow.org/) · [ONNX Runtime](https://onnxruntime.ai/)
+
+The synthetic quote fixtures in `backend/tests/fixtures/documents/` were created for this repository. OfficeCLI produced the workbook, kordoc generated the HWPX, and the fixture-generation tool `@rhwp/core` 0.9.0 exported the binary HWP 5 file. [rhwp](https://github.com/edwardkim/rhwp)
+
+### Desktop document privacy
+
+Aho-Corasick matching uses pyahocorasick (BSD-3-Clause and public-domain portions as declared by its wheel). The regex package declares Apache-2.0 AND CNRI-Python. RapidFuzz (MIT) scores aliases for human review. The optional CPU tier uses ONNX Runtime (MIT), Hugging Face Tokenizers (Apache-2.0) and NumPy (BSD-3-Clause). [pyahocorasick](https://github.com/WojciechMula/pyahocorasick) · [RapidFuzz](https://github.com/rapidfuzz/RapidFuzz) · [ONNX Runtime](https://github.com/microsoft/onnxruntime) · [Tokenizers](https://github.com/huggingface/tokenizers) · [NumPy](https://github.com/numpy/numpy)
+
+The optional download of `atonlee/koelectra-ko-pii-ner` is pinned to revision `1e75c01e707232401883cf364151bbe2e560c708`. The author identifies Apache-2.0 for the weights and CC BY 4.0 for the two training datasets BCCard/pii-masking-openpii-finance and townboy/korean-pii-dataset. The installer retains the author's original model card with the downloaded weights. The application remaps BIO entity labels to local document categories. [Model and training-data credits](https://huggingface.co/atonlee/koelectra-ko-pii-ner/blob/1e75c01e707232401883cf364151bbe2e560c708/README.md)

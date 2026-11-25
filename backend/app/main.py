@@ -1,7 +1,9 @@
 # ruff: noqa: I001 - Imports structured for Jinja2 template conditionals
 """FastAPI application entry point."""
 
+import asyncio
 import logging
+from contextlib import suppress
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
@@ -13,6 +15,7 @@ from app.api.exception_handlers import register_exception_handlers
 from app.api.router import api_router
 from app.core.config import settings
 from app.db.session import close_db
+from app.services.monitoring.service import monitor_loop
 from app.core.logging import setup_logging
 from app.core.middleware import RequestIDMiddleware
 
@@ -26,9 +29,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     Resources yielded here are available via request.state in route handlers.
     See: https://asgi.readthedocs.io/en/latest/specs/lifespan.html#lifespan-state
     """
-    yield
-
-    await close_db()
+    worker = asyncio.create_task(monitor_loop(), name="room-monitors")
+    try:
+        yield
+    finally:
+        worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await worker
+        await close_db()
 
 
 SHOW_DOCS_ENVIRONMENTS = ("local", "staging", "development")

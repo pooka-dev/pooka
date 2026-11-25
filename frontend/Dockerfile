@@ -1,15 +1,11 @@
-FROM oven/bun:1 AS base
+FROM node:24-slim AS base
 
 # Install dependencies only when needed
 FROM base AS deps
 WORKDIR /app
 
-# Copy package files (bun.lock is the current text lockfile; bun.lockb is the
-# legacy binary one — match both so --frozen-lockfile has a lockfile to use).
-COPY package.json bun.lock* ./
-
-# Install dependencies
-RUN bun install --frozen-lockfile
+COPY package.json package-lock.json ./
+RUN npm ci
 
 # Rebuild the source code only when needed
 FROM base AS builder
@@ -22,9 +18,9 @@ COPY . .
 # client bundle at build time, and .env.local is dockerignored, so they must be
 # passed as build args (see docker-compose.frontend.yml) or the browser bundle
 # bakes in stale defaults.
-ARG NEXT_PUBLIC_API_URL=http://localhost:8000
+ARG NEXT_PUBLIC_API_URL=http://127.0.0.1:8000
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
-ARG NEXT_PUBLIC_WS_URL=ws://localhost:8000
+ARG NEXT_PUBLIC_WS_URL=ws://127.0.0.1:8000
 ENV NEXT_PUBLIC_WS_URL=$NEXT_PUBLIC_WS_URL
 ARG NEXT_PUBLIC_SITE_URL=http://localhost:3000
 ENV NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL
@@ -35,7 +31,7 @@ ENV NEXT_PUBLIC_RAG_ENABLED=$NEXT_PUBLIC_RAG_ENABLED
 
 # Build the application
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN bun run build
+RUN npm run build
 
 # Production image
 FROM base AS runner
@@ -46,9 +42,9 @@ ENV NEXT_TELEMETRY_DISABLED=1
 
 RUN useradd --system --uid 1001 nextjs
 
-COPY --from=builder --chown=nextjs:bun /app/public ./public
-COPY --from=builder --chown=nextjs:bun /app/.next/standalone ./
-COPY --from=builder --chown=nextjs:bun /app/.next/static ./.next/static
+COPY --from=builder --chown=nextjs:node /app/public ./public
+COPY --from=builder --chown=nextjs:node /app/.next/standalone ./
+COPY --from=builder --chown=nextjs:node /app/.next/static ./.next/static
 
 USER nextjs
 
@@ -57,4 +53,4 @@ EXPOSE 3000
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 
-CMD ["bun", "server.js"]
+CMD ["node", "server.js"]

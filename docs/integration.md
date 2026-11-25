@@ -1,19 +1,21 @@
 # Architecture: agent + generative UI + Office documents + diagrams
 
-This kit combines four open-source projects:
+The main open-source integrations are listed below.
 
 | Project | License | Role here | How it is consumed |
 |---|---|---|---|
 | [full-stack-ai-agent-template](https://github.com/vstorm-co/full-stack-ai-agent-template) 0.2.21 | MIT | The application: FastAPI + PydanticAI backend, Next.js chat frontend, auth, conversations, Docker | Generated once (see `.fastapi-fullstack.json`), then edited in place |
 | [A2UI](https://github.com/a2ui-project/a2ui) protocol v1.0 | Apache-2.0 | The agent answers with native UI (cards, forms, buttons) instead of only text | `a2ui-agent-sdk` (PyPI) on the backend, `@a2ui/react` + `@a2ui/web_core` (npm) on the frontend |
 | [OfficeCLI](https://github.com/iOfficeAI/OfficeCLI) v1.0.163 | Apache-2.0 | The agent creates, edits and renders .docx / .xlsx / .pptx | Pinned binary (`backend/scripts/install-officecli.sh`, Docker stage) + vendored skills in `backend/skills/` |
-| [Archify](https://github.com/tt-a1i/archify) v3.3.0 | Apache-2.0 | The agent draws checked diagrams (10 types) as an interactive viewer + SVG | Pinned package run by Node.js (`backend/scripts/install-archify.sh`, Docker stage) + an adapted skill in `backend/skills/archify/` |
+| [kordoc](https://github.com/chrisryugj/kordoc) 4.25.14 | MIT | The agent reads Markdown extracted from HWP and HWPX attachments | Pinned npm package called by the file upload service. See [File Processing](file-processing.md#hancom-attachments). |
+| [Archify](https://github.com/tt-a1i/archify) v3.3.0 | Apache-2.0 for the software; see [asset notices](../THIRD_PARTY_NOTICES.md#archify--apache-license-20) | The agent draws checked diagrams (10 types) as an interactive viewer + SVG | Pinned package run by Node.js (`backend/scripts/install-archify.sh`, Docker stage) + an adapted skill in `backend/skills/archify/` |
+| [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) 2.3.0 | MIT | Local CLI clients can call the Archify diagram tools over stdio | Optional `archify-mcp` extra. See [Local CLI agents](#local-cli-agents). |
 
 ## The big picture
 
 ```mermaid
 flowchart LR
-    subgraph Browser["Browser — Next.js 15"]
+    subgraph Browser["Local UI — Next.js 15"]
         Chat["Chat UI<br/>use-chat.ts"]
         Render["A2UI renderer<br/>@a2ui/react + basic catalog"]
         OfficeComp["OfficeDocument · Diagram<br/>(office catalog)"]
@@ -21,11 +23,11 @@ flowchart LR
         Chat --> Render --> OfficeComp --> Frame
     end
 
-    subgraph Next["Next.js server (BFF)"]
+    subgraph Next["Loopback Next.js"]
         Proxy["/api/conversations/[id]/workspace/*<br/>cookie → Bearer proxy"]
     end
 
-    subgraph API["FastAPI backend"]
+    subgraph API["Loopback FastAPI"]
         WS["/ws/agent<br/>AgentSession"]
         Agent["PydanticAI agent<br/>assistant.py"]
         Tools["Tools: office · office_files · show_document ·<br/>diagram_reference · diagram · diagram_source ·<br/>show_ui · ask_user · load_capability"]
@@ -41,14 +43,14 @@ flowchart LR
     end
 
     LLM[("LLM provider<br/>Anthropic · OpenAI · Google · OpenRouter")]
-    PG[("PostgreSQL<br/>conversations · messages · tool_calls")]
+    DB[("Local SQLite<br/>conversations · messages · tool_calls")]
     FS[("Workspace folders<br/>media/workspaces/{conversation_id}")]
     Bin["officecli binary<br/>(subprocess, no shell)"]
     Node["node archify.mjs<br/>deliver · export-svg"]
 
     Chat <-- "JSON frames<br/>+ a2ui_capabilities" --> WS
     Agent <--> LLM
-    WS --> PG
+    WS --> DB
     OfficeSvc --> Bin --> FS
     DiagramSvc --> Node --> FS
     Frame -- "GET preview" --> Proxy --> WSApi
@@ -203,9 +205,9 @@ assistant replies.
 Office attachments the user uploads are copied in (and their text is extracted
 with `officecli view text`, so the model can read them before editing).
 Diagrams add `<name>.html`, `<name>.svg` and `<name>.archify.json`. Rendered
-previews are cached in a hidden `.preview/` folder, and the PII vault (when
-`PII_MODE` is on) is the hidden `.pii-vault`. Deleting a conversation deletes
-its folder; archived conversations keep theirs.
+previews are cached in a hidden `.preview/` folder. The app holds each new turn’s
+PII mapping in memory and releases it at the end of the turn. Deleting a conversation
+deletes its folder. Archived conversations keep theirs.
 
 ## Archify diagrams
 
@@ -244,22 +246,48 @@ stories, explainers and PR diagrams are not exposed.
 | Skills | `SkillsCapability(..., scripts=False)`: skill files are instructions only, never executed on the server | `assistant.py` |
 
 **Cost.** Measured on an M2 Pro: one render ≈ 0.3–0.5 s and ≈ 105–125 MB peak
-for the Node process, gone when it exits; the package is 22 MB on disk. The
-Docker image adds Debian's `nodejs` package. The model pays for the reference
-only when it draws.
+for the Node process, gone when it exits; the package is 22 MB on disk. Archify
+shares the backend image's Node.js runtime with kordoc. The model pays for the
+reference only when it draws.
+
+### Local CLI agents
+
+In a source checkout, run `make archify` and `uv sync --directory backend --extra archify-mcp`.
+Create a dedicated directory for each active CLI session's diagrams. Configure
+the CLI's MCP client with this stdio command and replace both paths with absolute paths.
+
+```bash
+uv run --locked --directory /path/to/pooka/backend --extra archify-mcp \
+  pooka cmd archify-mcp --workspace /path/to/diagram-workspace
+```
+
+The server exposes `diagram_reference`, `diagram`, `diagram_source` and the
+`archify://skill` resource. It uses the same renderer and spec validation as the
+chat tools. The render result reports file names relative to the chosen
+directory. Open the HTML viewer there or use the SVG for a static image.
+The app's built-in agent shows its diagrams in A2UI cards.
+
+The stdio command starts with `ENVIRONMENT=local` or `development`,
+`ARCHIFY_ENABLED=true`, Archify installed, and `PII_MODE=off`. Use it for public
+or synthetic inputs. For PII-protected work, use the app's built-in diagram
+tools. The external CLI controls its own model requests and account. Starting
+that CLI from the app's chat and streaming its output are part of the
+[desktop CLI plan](../agent-work/2611-desktop-first/progress/261125_007_cli-agent-runtime.md).
 
 ## Personal-data protection (optional)
 
-`PII_MODE` decides whether personal data is replaced with tokens such as
-`[PII_PHONE_1]` before anything reaches the cloud model, and put back
-afterwards. The pieces (`backend/app/services/pii/`, `app/agents/pii_capability.py`):
+The built-in web agent replaces detected personal data with tokens such as
+`[PII_PHONE_1]` before model requests when `PII_MODE` is enabled. `PII_MODE=local`
+adds a local model for detection. Chat inference still follows `AI_MODEL`.
+The current pipeline is implemented in `backend/app/services/pii/` and
+`app/agents/pii_capability.py`.
 
 | Step | Where | What happens |
 |---|---|---|
 | Detect | `AgentSession._protect_input` | Rules always; the local model too in `local` mode, on the message and attachment text |
-| Store | `PiiVault` | Token ↔ value, per conversation, Fernet-encrypted in `<workspace>/.pii-vault` |
+| Store | `PiiVault` | Token ↔ value in RAM for the duration of the current turn |
 | Mask | `PiiCapability.before_model_request` | Every request copy: message, history, earlier replies, tool output (e.g. a document read back). Stored history keeps real values |
-| Restore for tools | `PiiCapability.before_tool_execute` | Tool arguments get real values, so documents contain them |
+| Restore for tools | `PiiCapability.before_tool_execute` | The local Office, document-preview and diagram tools receive restored values |
 | Restore for the user | `AgentSession` stream | Text/thinking deltas (tokens split across chunks are buffered), final output, stored message, tool-call args |
 | Tell the user | `pii_masked` event | Toast: how many items were masked, images withheld, degraded tier |
 
@@ -285,6 +313,7 @@ hardware you need.
 ```bash
 make officecli                 # pinned officecli → backend/.bin/ (sha256 verified)
 make archify                   # pinned Archify → backend/.bin/archify (sha256 verified, Node 18+)
+make kordoc                    # HWP/HWPX extraction → backend/.bin/kordoc (Node 20+, npm)
 make install                   # backend deps
 make run-demo                  # key-free scripted demo of the whole flow (AI_MODEL=demo)
 cd frontend && bun install && bun dev
@@ -292,14 +321,14 @@ cd frontend && bun install && bun dev
 
 `AI_MODEL=demo` is a scripted `FunctionModel` (`app/agents/demo_model.py`) that
 builds a report, shows it, offers buttons, builds a deck when you press
-"Make slides" and draws an architecture diagram for "Show how this works". It is refused when `ENVIRONMENT=production`. Use a real model
-(`anthropic/claude-opus-5-5`, `openai/gpt-5.5`, …) with its API key for actual
-work.
+"Make slides" and draws an architecture diagram for "Show how this works". It
+runs only in `local` or `development`. For actual work, select a provider model
+and configure its credentials. [Model configuration](../ENV_VARS.md#llm--ai)
 
-Docker images install officecli in a separate build stage
-(`backend/Dockerfile`, build arg `OFFICECLI_VERSION`) plus ICU for .NET, and
-Archify in another stage plus Debian's `nodejs`; the build renders a sample
-diagram so a broken Node install fails the build, not the first request.
+The backend Docker image includes the pinned OfficeCLI binary with ICU, the
+pinned Archify package and kordoc from its npm lockfile. Archify and kordoc share
+Node.js 22 from the kordoc build stage. The build checks OfficeCLI and kordoc
+versions, checks the syntax of the kordoc runner and renders an Archify sample.
 
 ## Tests
 
@@ -309,6 +338,8 @@ diagram so a broken Node install fails the build, not the first request.
 | `backend/tests/test_a2ui.py` | Negotiation, Express/JSON compile, validation errors, document surfaces, action formatting, catalog id sync |
 | `backend/tests/test_office_agent.py` | Real officecli binary: scripted agent run through `AgentSession` streaming, guard refusal, A2UI results, preview CSP, upload text extraction, demo model (skipped without the binary) |
 | `backend/tests/test_diagram.py` | Name/spec sanitising, diagnostics formatting, references, real renders (files, failure, timeout), HTML preview CSP, agent tool loop with A2UI `Diagram` card, switch-off and missing-renderer behaviour, demo diagram (render tests skip without Archify) |
+| `backend/tests/test_archify_mcp.py` | Optional stdio MCP server, environment gates and a real render when Archify is installed |
+| `backend/tests/api/test_hancom_files.py` | Hancom upload, parser errors and original download, with the extractor mocked in the API tests |
 | `frontend/src/lib/a2ui-protocol.test.ts` | Result parsing, capability parity with a real `MessageProcessor` |
 | `frontend/src/components/a2ui/a2ui-surfaces.test.tsx` | Rendering backend-shaped surfaces, OfficeDocument and Diagram URLs + sandbox, action round-trip, busy state, re-render stability |
 

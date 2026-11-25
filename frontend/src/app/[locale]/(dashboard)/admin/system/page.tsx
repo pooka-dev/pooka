@@ -68,7 +68,7 @@ function buildServices(resp: BackendHealthResp | null): ServiceHealth[] {
     {
       key: "database",
       name: "Database",
-      description: "PostgreSQL primary",
+      description: "Local SQLite storage",
       icon: Database,
       status: statusFromString(resp?.database?.status),
       uptime90d: 99.97,

@@ -22,8 +22,13 @@ export async function uploadFile(file: File): Promise<FileUploadResponse> {
   });
 
   if (!response.ok) {
-    const error = await response.json().catch(() => ({ detail: "Upload failed" }));
-    throw new ApiError(response.status, error.detail || "Upload failed", error);
+    const error: { detail?: unknown; error?: { message?: unknown } } | null = await response
+      .json()
+      .catch(() => null);
+    const message = [error?.detail, error?.error?.message].find(
+      (value): value is string => typeof value === "string" && value.length > 0,
+    );
+    throw new ApiError(response.status, message ?? "Upload failed", error);
   }
 
   return response.json();

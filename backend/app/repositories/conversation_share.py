@@ -1,4 +1,4 @@
-"""ConversationShare repository (PostgreSQL async)."""
+"""ConversationShare repository."""
 
 from uuid import UUID
 

@@ -30,8 +30,8 @@ class MockUser:
         self.role = role
 
 
-class TestUserServicePostgresql:
-    """Tests for UserService with PostgreSQL."""
+class TestUserService:
+    """Tests for UserService."""
 
     @pytest.fixture
     def mock_db(self) -> AsyncMock:

@@ -11,6 +11,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 
 from app.core.config import settings
+from app.services.storage_budget import reserve_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -38,11 +39,35 @@ ALLOWED_MIME_TYPES = {
 
 IMAGE_MIME_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
 
+HANCOM_MIME_TYPES = {"hwp": "application/x-hwp", "hwpx": "application/hwp+zip"}
+_HANCOM_MIME_ALIASES = {
+    "hwp": {"application/hwp", "application/haansofthwp", "application/vnd.hancom.hwp"},
+    "hwpx": {
+        "application/hwpx",
+        "application/x-hwpx",
+        "application/vnd.hancom.hwpx",
+        "application/vnd.hancom.hwpx+zip",
+        "application/zip",
+    },
+}
+
 MAX_UPLOAD_SIZE = 10 * 1024 * 1024  # 10MB
+
+
+def hancom_file_type(mime_type: str, filename: str) -> str | None:
+    """Match Hancom extensions and MIME types, including generic browser uploads."""
+    ext = Path(filename).suffix.lower().removeprefix(".")
+    if ext not in HANCOM_MIME_TYPES:
+        return None
+    if mime_type in {"", "application/octet-stream", HANCOM_MIME_TYPES[ext]}:
+        return ext
+    return ext if mime_type in _HANCOM_MIME_ALIASES[ext] else None
 
 
 def classify_file(mime_type: str, filename: str) -> str:
     """Classify file type based on MIME type and extension."""
+    if hancom_type := hancom_file_type(mime_type, filename):
+        return hancom_type
     if mime_type in IMAGE_MIME_TYPES:
         return "image"
     if mime_type == "application/pdf" or filename.lower().endswith(".pdf"):
@@ -114,12 +139,20 @@ class LocalFileStorage(BaseFileStorage):
 
     async def save(self, user_id: str, filename: str, data: bytes) -> str:
         safe_user = _sanitize_filename(user_id)
-        user_dir = self.base_dir / safe_user
+        user_dir = self._resolve_safe_path(safe_user)
         user_dir.mkdir(parents=True, exist_ok=True)
         storage_name = make_storage_filename(filename)
-        file_path = user_dir / storage_name
-        file_path.write_bytes(data)
-        return f"{safe_user}/{storage_name}"
+        key = f"{safe_user}/{storage_name}"
+        file_path = self._resolve_safe_path(key)
+        with reserve_bytes(len(data), self.base_dir):
+            file = file_path.open("xb")
+            try:
+                with file:
+                    file.write(data)
+            except OSError:
+                file_path.unlink(missing_ok=True)
+                raise
+        return key
 
     async def load(self, storage_path: str) -> bytes:
         file_path = self._resolve_safe_path(storage_path)

@@ -1,10 +1,11 @@
 """Conversation repository."""
 
+import re
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import String, func, select, tuple_
+from sqlalchemy import String, delete, func, select, tuple_
 from sqlalchemy import update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -77,15 +78,19 @@ async def get_all_conversations_with_count(
     )
 
     query = select(Conversation, message_count_subq.label("message_count"))
-
+    count_query = select(func.count(Conversation.id))
     if not include_archived:
         query = query.where(Conversation.is_archived == False)  # noqa: E712
+        count_query = count_query.where(Conversation.is_archived == False)  # noqa: E712
     if search:
         safe_search = search.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
-        query = query.where(
-            (Conversation.title.ilike(f"%{safe_search}%", escape="\\"))
-            | Conversation.id.cast(String).ilike(f"{safe_search}%", escape="\\")
-        )
+        matches = Conversation.title.ilike(f"%{safe_search}%", escape="\\")
+        # SQLAlchemy stores UUIDs as compact hex in SQLite. Accept copied UUIDs and prefixes.
+        id_prefix = search.replace("-", "").lower()
+        if re.fullmatch(r"[0-9a-f]{1,32}", id_prefix):
+            matches = matches | Conversation.id.cast(String).startswith(id_prefix)
+        query = query.where(matches)
+        count_query = count_query.where(matches)
 
     query = (
         query.order_by(func.coalesce(Conversation.updated_at, Conversation.created_at).desc())
@@ -95,15 +100,6 @@ async def get_all_conversations_with_count(
     result = await db.execute(query)
     rows = result.all()
 
-    count_query = select(func.count(Conversation.id))
-    if not include_archived:
-        count_query = count_query.where(Conversation.is_archived == False)  # noqa: E712
-    if search:
-        safe_search = search.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
-        count_query = count_query.where(
-            (Conversation.title.ilike(f"%{safe_search}%", escape="\\"))
-            | Conversation.id.cast(String).ilike(f"{safe_search}%", escape="\\")
-        )
     total: int = (await db.execute(count_query)).scalar() or 0
 
     return [tuple(row) for row in rows], total
@@ -288,10 +284,14 @@ async def archive_conversation(
     return db_conversation
 
 
-async def delete_conversation(db: AsyncSession, *, db_conversation: Conversation) -> None:
-    """Delete a conversation and all related messages/tool_calls (cascades)."""
-    await db.delete(db_conversation)
-    await db.flush()
+async def delete_conversation(db: AsyncSession, *, db_conversation: Conversation) -> list[str]:
+    """Drop the room and return paths whose owning file rows were removed."""
+    from app.repositories.document import detach_room_files, remove_unused_files
+
+    candidates = await detach_room_files(db, db_conversation.id)
+    # Use database cascades after detaching files, including for already-loaded messages.
+    await db.execute(delete(Conversation).where(Conversation.id == db_conversation.id))
+    return await remove_unused_files(db, candidates)
 
 
 async def get_message_by_id(db: AsyncSession, message_id: UUID) -> Message | None:

@@ -267,15 +267,7 @@ export function useConversations() {
   );
 
   const startNewChat = useCallback(async () => {
-    // If current conversation is empty (no messages), just reuse it
-    const currentId = useConversationStore.getState().currentConversationId;
-    if (currentId) {
-      const msgs = useConversationStore.getState().currentMessages;
-      if (msgs.length === 0) {
-        clearMessages();
-        return;
-      }
-    }
+    // A room with no model messages can still own documents, CLI sessions and schedules.
     clearMessages();
     setCurrentMessages([]);
     setCurrentConversationId(null);

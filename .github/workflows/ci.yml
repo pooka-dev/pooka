@@ -35,21 +35,6 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: test_db
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
     steps:
       - uses: actions/checkout@v7
 
@@ -66,12 +51,6 @@ jobs:
 
       - name: Run tests
         run: uv run --directory backend pytest tests/ -v --cov=app --cov-report=xml
-        env:
-          POSTGRES_HOST: localhost
-          POSTGRES_PORT: 5432
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: test_db
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
@@ -84,31 +63,32 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: npm ci
         working-directory: frontend
 
       - name: Run lint
-        run: bun run lint
+        run: npm run lint
         working-directory: frontend
 
       - name: Run type check
-        run: bun run type-check
+        run: npm run type-check
         working-directory: frontend
 
       - name: Run unit tests with coverage
-        run: bun run test:coverage
+        run: npm run test:coverage
         working-directory: frontend
 
       - name: Install Playwright browsers
-        run: bunx playwright install --with-deps
+        run: npx playwright install --with-deps
         working-directory: frontend
 
       - name: Run E2E tests
-        run: bun run test:e2e
+        run: npm run test:e2e
         working-directory: frontend
         env:
           CI: true
@@ -153,14 +133,14 @@ jobs:
           context: ./backend
           push: false
           load: true
-          tags: agent_kit:latest
+          tags: pooka:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Run Trivy vulnerability scanner
         uses: aquasecurity/trivy-action@v0.36.0
         with:
-          image-ref: agent_kit:latest
+          image-ref: pooka:latest
           format: table
           exit-code: 0
           severity: CRITICAL,HIGH

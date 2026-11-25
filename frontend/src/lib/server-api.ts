@@ -1,10 +1,11 @@
+import { desktopBackendFetch } from "@/lib/desktop-backend-fetch";
 /**
  * Server-side API client for calling the FastAPI backend.
  * This module is used by Next.js API routes to proxy requests.
  * IMPORTANT: This file should only be imported in server-side code (API routes, Server Components).
  */
 
-const BACKEND_URL = process.env.BACKEND_URL || "http://localhost:8000";
+const BACKEND_URL = process.env.BACKEND_URL || "http://127.0.0.1:8000";
 
 export class BackendApiError extends Error {
   constructor(
@@ -45,7 +46,7 @@ export async function backendFetch<T>(endpoint: string, options: RequestOptions 
     headers["Content-Type"] = "application/json";
   }
 
-  const response = await fetch(url, {
+  const response = await desktopBackendFetch(url, {
     ...fetchOptions,
     headers: {
       ...headers,

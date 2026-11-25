@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useCallback, useMemo } from "react";
+import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
 import { useChat } from "@/hooks";
 import { ChatControls } from "./chat-controls";
@@ -18,6 +19,8 @@ import { buildAssistantParts } from "@/lib/conversation-to-chat";
 import { useConversationStore, useChatStore } from "@/stores";
 import { useConversations } from "@/hooks";
 import { useSlashCommands } from "@/hooks";
+
+const RoomWorkbench = dynamic(() => import("@/components/workbench/room-workbench").then((mod) => mod.RoomWorkbench));
 
 const SCROLL_NEAR_BOTTOM_THRESHOLD_PX = 150;
 
@@ -273,6 +276,7 @@ function ChatUI({
   onStop,
 }: ChatUIProps) {
   const tc = useTranslations("common");
+  const roomId = useConversationStore(s => s.currentConversationId);
   return (
     <div className="flex h-full w-full">
       <div className="mx-auto flex h-full max-w-5xl min-w-0 flex-1 flex-col">
@@ -343,6 +347,7 @@ function ChatUI({
                 </span>
               </div>
               <div className="flex items-center gap-1">
+                <RoomWorkbench busy={isProcessing} files={messages.filter(message => message.conversationId === roomId).flatMap(message => message.files ?? [])} />
                 <ChatControls
                   onModelChange={onModelChange}
                   onTemperatureChange={onTemperatureChange}

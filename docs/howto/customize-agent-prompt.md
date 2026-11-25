@@ -19,7 +19,7 @@ DEFAULT_SYSTEM_PROMPT = """You are a helpful assistant."""
 ### 1. Be specific about the agent's role
 
 ```python
-DEFAULT_SYSTEM_PROMPT = """You are a customer support agent for agent_kit.
+DEFAULT_SYSTEM_PROMPT = """You are a customer support agent for pooka.
 
 Your responsibilities:
 - Answer questions about our products and services

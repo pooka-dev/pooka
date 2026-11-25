@@ -1,0 +1,28 @@
+import { describe, expect, it } from "vitest";
+import { workbenchBackendPath } from "./workbench-routes";
+
+const id = "ded1c777-dfe9-44c8-9198-90d437ef4189";
+describe("authenticated workbench forwarding", () => {
+  it("allows documented operations in one room", () => {
+    expect(
+      workbenchBackendPath("POST", ["conversations", id, "documents", "runs", id, "approve"]),
+    ).toContain("/documents/runs/");
+    expect(workbenchBackendPath("GET", ["runtime", "rooms", id, "cli-chat"])).toContain(
+      "/cli-chat",
+    );
+  });
+  it("rejects external targets, unexpected routes, and methods", () => {
+    for (const path of [
+      ["..", "auth"],
+      ["https://outside"],
+      ["runtime", "doctor/../admin"],
+      ["runtime", "doctor%2f"],
+      ["storage", ""],
+    ]) {
+      expect(workbenchBackendPath("GET", path)).toBeUndefined();
+    }
+    expect(
+      workbenchBackendPath("DELETE", ["conversations", id, "documents", "runs", id]),
+    ).toBeUndefined();
+  });
+});

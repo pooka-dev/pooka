@@ -42,7 +42,7 @@ class PiiCapability(AbstractCapability[Any]):
         if guard.local is not None:
             # New tool output (e.g. a document read back) may hold names the
             # rules cannot see; the local model scans each text once.
-            await guard.prepare(_tool_texts(request_context.messages))
+            await guard.prepare(_request_texts(request_context.messages))
         messages = [_mask_message(guard, m) for m in request_context.messages]
         return dataclasses.replace(request_context, messages=messages)
 
@@ -55,16 +55,30 @@ class PiiCapability(AbstractCapability[Any]):
         args: dict[str, Any],
     ) -> dict[str, Any]:
         guard: PiiGuard | None = getattr(ctx.deps, "pii", None)
-        return guard.unmask_obj(args) if guard is not None else args
+        if guard is not None and tool_def.name in {"office", "show_document", "diagram"}:
+            return guard.unmask_obj(args)
+        return args
 
 
-def _tool_texts(messages: list[ModelMessage]) -> list[str]:
+def _request_texts(messages: list[ModelMessage]) -> list[str]:
     texts = []
+
+    def collect(value: Any) -> None:
+        if isinstance(value, str):
+            texts.append(value)
+        elif isinstance(value, (list, tuple)):
+            for part in value:
+                collect(part)
+        elif isinstance(value, dict):
+            for key, child in value.items():
+                collect(key)
+                collect(child)
+
     for message in messages:
-        if isinstance(message, ModelRequest):
-            for part in message.parts:
-                if isinstance(part, ToolReturnPart) and isinstance(part.content, str):
-                    texts.append(part.content)
+        for part in message.parts:
+            collect(getattr(part, "content", None))
+            if isinstance(part, ToolCallPart):
+                collect(part.args)
     return texts
 
 

@@ -137,7 +137,7 @@ export function PillNav({ brand, links, ctaLabel, ctaHref, secondaryCta }: PillN
             }}
           >
             <span className="text-brand-foreground font-display text-sm leading-none font-extrabold">
-              {brand.charAt(0).toUpperCase()}
+              {brand.charAt(0)}
             </span>
           </span>
           {brand}

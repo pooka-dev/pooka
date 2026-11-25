@@ -1,0 +1,138 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-agent-pipeline-20261125-142704/candidate.json",
+    "sha256": "cff07b75b882c7cf1bdc24a0c23043b12a85768d6914b0260e4b518de27ab6de",
+    "bytes": 8462
+  },
+  "artifact": {
+    "path": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-agent-pipeline-20261125-142704/agent-pipeline.html",
+    "sha256": "28d6c83bbbc524b8def228ad5439aa0b60f51bafd919c6cf2d5f1b5fe630ccb4",
+    "bytes": 951335
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-agent-pipeline-20261125-142704/review-3/agent-pipeline.finalize.json",
+    "summaryReceipt": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-agent-pipeline-20261125-142704/review-3/agent-pipeline.finalize-summary.json",
+    "browserCheckReceipt": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-agent-pipeline-20261125-142704/review-3/agent-pipeline.browser-check.json"
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.3.0",
+    "availableVersion": "3.3.0",
+    "releaseNotes": null,
+    "checkedAt": "2026-11-24T13:41:23.280Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 2510,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  },
+  "visualReviewRecommendation": {
+    "action": "inspect-route-readability",
+    "signals": {
+      "resolvedCrossovers": 3
+    },
+    "reason": "Automated gates passed, but crossings or detours still need perceptual review before claiming visual quality.",
+    "affectedRoutes": {
+      "crossings": [
+        {
+          "left": {
+            "id": "approve",
+            "from": "chat",
+            "to": "patch",
+            "label": "Diff 확인·승인",
+            "collectionIndex": 9,
+            "artifactIndex": 10
+          },
+          "right": {
+            "id": "alias-feedback",
+            "from": "state",
+            "to": "resolve",
+            "label": "승인한 별칭",
+            "collectionIndex": 11,
+            "artifactIndex": 12
+          },
+          "point": [
+            426,
+            398
+          ]
+        },
+        {
+          "left": {
+            "id": "approve",
+            "from": "chat",
+            "to": "patch",
+            "label": "Diff 확인·승인",
+            "collectionIndex": 9,
+            "artifactIndex": 10
+          },
+          "right": {
+            "id": "pii-feedback",
+            "from": "state",
+            "to": "gate",
+            "label": "탐지 보정",
+            "collectionIndex": 12,
+            "artifactIndex": 13
+          },
+          "point": [
+            440,
+            398
+          ]
+        },
+        {
+          "left": {
+            "id": "alias-feedback",
+            "from": "state",
+            "to": "resolve",
+            "label": "승인한 별칭",
+            "collectionIndex": 11,
+            "artifactIndex": 12
+          },
+          "right": {
+            "id": "pii-feedback",
+            "from": "state",
+            "to": "gate",
+            "label": "탐지 보정",
+            "collectionIndex": 12,
+            "artifactIndex": 13
+          },
+          "point": [
+            440,
+            306
+          ],
+          "sharedNode": "state"
+        }
+      ],
+      "detours": [],
+      "truncated": false
+    },
+    "hints": [
+      "chat has 4 relationships facing its right side, which fits 3 ports: make that side at least 74px, or move some of those neighbours so they face another side of chat.",
+      "chat → patch crosses state → resolve: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "chat → patch crosses state → gate: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "state → resolve and state → gate cross next to state: move node resolve or gate so the two reach state from different sides (for example one level with it, one directly above or below it)."
+    ],
+    "repair": "Trace these relationships at the desktop viewport. For Architecture, use references/architecture-layout-repair.md: reflow a blocked main path or tangled connected scene, and repair an isolated defect locally only when the surrounding composition is accepted. Preserve all semantic content and user-fixed geometry. Rerun finalize once after the edit."
+  }
+}

@@ -1,6 +1,7 @@
+import { desktopBackendFetch } from "@/lib/desktop-backend-fetch";
 import { NextRequest, NextResponse } from "next/server";
 
-const BACKEND_URL = process.env.BACKEND_URL || "http://localhost:8000";
+const BACKEND_URL = process.env.BACKEND_URL || "http://127.0.0.1:8000";
 
 /** Download one workspace file (always an attachment). */
 export async function GET(
@@ -13,7 +14,7 @@ export async function GET(
     return NextResponse.json({ detail: "Not authenticated" }, { status: 401 });
   }
   try {
-    const response = await fetch(
+    const response = await desktopBackendFetch(
       `${BACKEND_URL}/api/v1/conversations/${encodeURIComponent(id)}/workspace/${encodeURIComponent(name)}`,
       { headers: { Authorization: `Bearer ${accessToken}` }, cache: "no-store" },
     );

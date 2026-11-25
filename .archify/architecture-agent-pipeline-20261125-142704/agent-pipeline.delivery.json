@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "9ea32cdf-a405-4cf8-8919-c04bd6cd32e2",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-agent-pipeline-20261125-142704/candidate.json",
+  "output": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-agent-pipeline-20261125-142704/agent-pipeline.html",
+  "specification": {
+    "sha256": "4cf0bb3e453ca84cefb0de95b373e35ddac5eb2d278945b0a7fb0a3a3d70533c",
+    "bytes": 7299
+  },
+  "artifact": {
+    "sha256": "9ae3a74cc54f3efaf8ca70fef9ec9dc1f3bd987562976d929ae4fa56cff3dd72",
+    "bytes": 949801
+  }
+}

@@ -28,6 +28,12 @@ if [ -z "${OFFICECLI_ASSET:-}" ]; then
                 x86_64) OFFICECLI_ASSET="officecli-mac-x64" ;;
                 *) echo "Unsupported macOS architecture: $ARCH" >&2; exit 1 ;;
             esac ;;
+        mingw*|msys*|cygwin*)
+            case "$ARCH" in
+                x86_64|amd64) OFFICECLI_ASSET="officecli-win-x64.exe" ;;
+                arm64|aarch64) OFFICECLI_ASSET="officecli-win-arm64.exe" ;;
+                *) echo "Unsupported Windows architecture: $ARCH" >&2; exit 1 ;;
+            esac ;;
         linux)
             LIBC=""
             if [ -f /etc/alpine-release ]; then LIBC="alpine-"; fi
@@ -68,5 +74,9 @@ if [ "$(uname -s)" = "Darwin" ]; then
     xattr -d com.apple.quarantine "$TMP/officecli" 2>/dev/null || true
     codesign -v --strict "$TMP/officecli" 2>/dev/null || codesign -s - -f "$TMP/officecli" 2>/dev/null || true
 fi
-mv -f "$TMP/officecli" "$DEST_DIR/officecli"
-echo "Installed $DEST_DIR/officecli ($VERSION, sha256 verified)"
+case "$OFFICECLI_ASSET" in
+    *.exe) TARGET=officecli.exe ;;
+    *) TARGET=officecli ;;
+esac
+mv -f "$TMP/officecli" "$DEST_DIR/$TARGET"
+echo "Installed $DEST_DIR/$TARGET ($VERSION, sha256 verified)"

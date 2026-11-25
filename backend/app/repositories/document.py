@@ -1,0 +1,195 @@
+"""Room-scoped runs and compare-and-swap updates for immutable workbook heads."""
+
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import delete, or_, select, update
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.exceptions import AlreadyExistsError, NotFoundError
+from app.db.models.chat_file import ChatFile
+from app.db.models.conversation import Message
+from app.db.models.document import DocumentImage, DocumentRun, WorkbookHead
+from app.db.models.monitor import MonitorRule, MonitorRun
+
+
+def conflict() -> AlreadyExistsError:
+    return AlreadyExistsError(
+        message="The run or workbook version changed. Refresh before continuing.",
+        code="VERSION_CONFLICT",
+    )
+
+
+async def open_head(db: AsyncSession, room: UUID, book: UUID) -> UUID:
+    await db.execute(
+        insert(WorkbookHead)
+        .values(conversation_id=room, workbook_id=book, current_file_id=book)
+        .on_conflict_do_nothing()
+    )
+    return await head(db, room, book)
+
+
+async def head(db: AsyncSession, room: UUID, book: UUID) -> UUID:
+    result = await db.execute(
+        select(WorkbookHead.current_file_id).where(
+            WorkbookHead.conversation_id == room, WorkbookHead.workbook_id == book
+        )
+    )
+    return result.scalar_one()
+
+
+async def publish(db: AsyncSession, room: UUID, book: UUID, expected: UUID, version: UUID) -> None:
+    result = await db.execute(
+        update(WorkbookHead)
+        .where(
+            WorkbookHead.conversation_id == room,
+            WorkbookHead.workbook_id == book,
+            WorkbookHead.current_file_id == expected,
+        )
+        .values(current_file_id=version)
+        .returning(WorkbookHead.current_file_id)
+    )
+    if result.scalar_one_or_none() is None:
+        raise conflict()
+
+
+async def create(db: AsyncSession, **fields: Any) -> DocumentRun:
+    run = DocumentRun(**fields)
+    db.add(run)
+    await db.flush()
+    return run
+
+
+async def get(db: AsyncSession, room: UUID, run_id: UUID) -> DocumentRun:
+    result = await db.scalar(
+        select(DocumentRun).where(DocumentRun.conversation_id == room, DocumentRun.id == run_id)
+    )
+    if result is None:
+        raise NotFoundError(message="Document run not found.")
+    return result
+
+
+async def list_runs(
+    db: AsyncSession, room: UUID, limit: int, skip: int, current_only: bool
+) -> list[tuple[DocumentRun, UUID]]:
+    query = (
+        select(DocumentRun, WorkbookHead.current_file_id)
+        .join(
+            WorkbookHead,
+            (DocumentRun.conversation_id == WorkbookHead.conversation_id)
+            & (DocumentRun.workbook_id == WorkbookHead.workbook_id),
+        )
+        .where(DocumentRun.conversation_id == room)
+        .order_by(DocumentRun.created_at.desc(), DocumentRun.id.desc())
+        .limit(limit)
+        .offset(skip)
+    )
+    if current_only:
+        query = query.where(
+            DocumentRun.status == "APPROVED",
+            DocumentRun.draft_file_id == WorkbookHead.current_file_id,
+        )
+    result = await db.execute(query)
+    return [(run, current) for run, current in result]
+
+
+async def transition(db: AsyncSession, run: DocumentRun, status: str, **fields: Any) -> None:
+    result = await db.execute(
+        update(DocumentRun)
+        .where(DocumentRun.id == run.id, DocumentRun.status == run.status)
+        .values(status=status, **fields)
+        .returning(DocumentRun.id)
+    )
+    if result.scalar_one_or_none() is None:
+        raise conflict()
+    await db.refresh(run)
+
+
+async def snapshot_url(db: AsyncSession, room: UUID, source: UUID) -> str | None:
+    return await db.scalar(
+        select(MonitorRun.source_url)
+        .join(MonitorRule, MonitorRule.id == MonitorRun.rule_id)
+        .where(MonitorRun.source_file_id == source, MonitorRule.conversation_id == room)
+    )
+
+
+async def detach_room_files(db: AsyncSession, room: UUID) -> set[UUID]:
+    """Keep an attachment alive across the message cascade until other room references are checked."""
+    messages = select(Message.id).where(Message.conversation_id == room)
+    # Take the SQLite writer lock before reading run references.
+    attached = set(
+        await db.scalars(
+            update(ChatFile)
+            .where(ChatFile.message_id.in_(messages))
+            .values(message_id=None)
+            .returning(ChatFile.id)
+        )
+    )
+    versions = await db.execute(
+        select(
+            DocumentRun.workbook_id,
+            DocumentRun.source_id,
+            DocumentRun.base_version_id,
+            DocumentRun.draft_file_id,
+        ).where(DocumentRun.conversation_id == room)
+    )
+    for row in versions:
+        attached.update(file_id for file_id in row if file_id is not None)
+    images = await db.execute(
+        select(DocumentImage.original_id, DocumentImage.text_id, DocumentImage.redacted_id).where(
+            DocumentImage.conversation_id == room
+        )
+    )
+    for image in images:
+        attached.update(image)
+    return attached
+
+
+async def remove_unused_files(db: AsyncSession, candidates: set[UUID]) -> list[str]:
+    """Reclaim only files collected from the deleted room and unused by every surviving owner."""
+    files = list(candidates)
+    unlinked: list[str] = []
+    for offset in range(0, len(files), 500):
+        surviving = (
+            select(1)
+            .where(
+                or_(
+                    DocumentImage.original_id == ChatFile.id,
+                    DocumentImage.text_id == ChatFile.id,
+                    DocumentImage.redacted_id == ChatFile.id,
+                )
+            )
+            .exists(),
+            select(1)
+            .where(
+                or_(
+                    DocumentRun.source_id == ChatFile.id,
+                    DocumentRun.workbook_id == ChatFile.id,
+                    DocumentRun.base_version_id == ChatFile.id,
+                    DocumentRun.draft_file_id == ChatFile.id,
+                )
+            )
+            .exists(),
+            select(1)
+            .where(
+                or_(
+                    WorkbookHead.current_file_id == ChatFile.id,
+                    WorkbookHead.workbook_id == ChatFile.id,
+                )
+            )
+            .exists(),
+            select(1).where(MonitorRun.source_file_id == ChatFile.id).exists(),
+            select(1).where(MonitorRule.baseline_id == ChatFile.id).exists(),
+        )
+        removed = await db.scalars(
+            delete(ChatFile)
+            .where(
+                ChatFile.id.in_(files[offset : offset + 500]),
+                ChatFile.message_id.is_(None),
+                ~or_(*surviving),
+            )
+            .returning(ChatFile.storage_path)
+        )
+        unlinked.extend(removed)
+    return unlinked

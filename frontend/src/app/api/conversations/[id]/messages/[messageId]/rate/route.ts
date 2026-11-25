@@ -1,6 +1,7 @@
+import { desktopBackendFetch } from "@/lib/desktop-backend-fetch";
 import { NextRequest, NextResponse } from "next/server";
 
-const BACKEND_URL = process.env.BACKEND_URL || "http://localhost:8000";
+const BACKEND_URL = process.env.BACKEND_URL || "http://127.0.0.1:8000";
 
 export async function POST(
   request: NextRequest,
@@ -16,7 +17,7 @@ export async function POST(
 
     const body = await request.json();
 
-    const response = await fetch(
+    const response = await desktopBackendFetch(
       `${BACKEND_URL}/api/v1/conversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/rate`,
       {
         method: "POST",
@@ -58,7 +59,7 @@ export async function DELETE(
       return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     }
 
-    const response = await fetch(
+    const response = await desktopBackendFetch(
       `${BACKEND_URL}/api/v1/conversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/rate`,
       {
         method: "DELETE",

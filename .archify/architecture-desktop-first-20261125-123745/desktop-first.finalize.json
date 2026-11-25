@@ -1,0 +1,371 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "command": "finalize",
+  "status": "fail",
+  "type": "architecture",
+  "quality": "showcase",
+  "startedAt": "2026-11-25T03:39:24.803Z",
+  "specification": {
+    "path": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-first-20261125-123745/candidate.json",
+    "sha256": "2f84cafd81980309257c76959468bd4145c416aedcec26c9aa5c0047fa37ae40",
+    "bytes": 6766
+  },
+  "artifact": {
+    "path": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-first-20261125-123745/desktop-first.html",
+    "sha256": "5ed4ba44728ce01307983c045ab707a67d388a3241ffcec87de3c3a2cbf5fde0",
+    "bytes": 954047
+  },
+  "stages": {
+    "validate": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": null,
+      "execution": "embedded-in-deliver",
+      "command": [
+        "/usr/local/bin/node",
+        "/Users/doyoung/.agents/skills/archify/bin/archify.mjs",
+        "deliver",
+        "architecture",
+        "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-first-20261125-123745/candidate.json",
+        "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-first-20261125-123745/desktop-first.html",
+        "--quality",
+        "showcase",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "ok": true,
+        "command": "validate",
+        "specification": {
+          "sha256": "2f84cafd81980309257c76959468bd4145c416aedcec26c9aa5c0047fa37ae40",
+          "bytes": 6766
+        },
+        "validation": {
+          "checksPassed": 9,
+          "checkCount": 9,
+          "compositionProfile": "showcase",
+          "compositionStatus": "pass",
+          "errors": 0,
+          "warnings": 0
+        }
+      }
+    },
+    "deliver": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 455,
+      "command": [
+        "/usr/local/bin/node",
+        "/Users/doyoung/.agents/skills/archify/bin/archify.mjs",
+        "deliver",
+        "architecture",
+        "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-first-20261125-123745/candidate.json",
+        "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-first-20261125-123745/desktop-first.html",
+        "--quality",
+        "showcase",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "receiptId": "b6f78e7d-9c90-4bb1-b2b7-110c0080fa9e",
+        "ok": true,
+        "command": "deliver",
+        "type": "architecture",
+        "input": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-first-20261125-123745/candidate.json",
+        "output": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-first-20261125-123745/desktop-first.html",
+        "specification": {
+          "sha256": "2f84cafd81980309257c76959468bd4145c416aedcec26c9aa5c0047fa37ae40",
+          "bytes": 6766
+        },
+        "artifact": {
+          "sha256": "5ed4ba44728ce01307983c045ab707a67d388a3241ffcec87de3c3a2cbf5fde0",
+          "bytes": 954047
+        },
+        "validation": {
+          "checksPassed": 9,
+          "checkCount": 9,
+          "compositionProfile": "showcase",
+          "compositionStatus": "pass",
+          "errors": 0,
+          "warnings": 0
+        },
+        "update": {
+          "status": "unavailable",
+          "installedVersion": null,
+          "availableVersion": null,
+          "releaseNotes": null,
+          "checkedAt": null,
+          "source": null,
+          "noticeRequired": false,
+          "noticeText": null,
+          "reason": "disabled"
+        }
+      }
+    },
+    "check": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 126,
+      "command": [
+        "/usr/local/bin/node",
+        "/Users/doyoung/.agents/skills/archify/bin/archify.mjs",
+        "check",
+        "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-first-20261125-123745/desktop-first.html",
+        "--require-provenance"
+      ],
+      "receipt": {
+        "ok": true,
+        "file": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-first-20261125-123745/desktop-first.html",
+        "artifact": {
+          "sha256": "5ed4ba44728ce01307983c045ab707a67d388a3241ffcec87de3c3a2cbf5fde0",
+          "bytes": 954047
+        },
+        "checks": [
+          {
+            "name": "single_svg",
+            "ok": true,
+            "details": [
+              "found 1 <svg> block(s)"
+            ]
+          },
+          {
+            "name": "finite_svg",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "orthogonal_arrows",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "label_route_clearance",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "relationship_crossings",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "relationship_corridors",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "container_border_runs",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "route_rhythm",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "legend_clearance",
+            "ok": true,
+            "details": []
+          }
+        ],
+        "composition": {
+          "schemaVersion": 1,
+          "profile": "showcase",
+          "status": "pass",
+          "summary": {
+            "errors": 0,
+            "warnings": 0
+          },
+          "metrics": {
+            "properCrossings": 0,
+            "resolvedCrossovers": 0,
+            "ambiguousCorridors": 0,
+            "arrowheadCollisions": 0,
+            "containerBorderRuns": 0,
+            "labelRouteClearanceIssues": 0,
+            "labelCanvasOverflowIssues": 0,
+            "minLabelRouteClearance": 12.9,
+            "desktopReadabilityIssues": 0,
+            "viewportHeightIssues": 0,
+            "minProjectedNodeTextPx": 7.091854419410746,
+            "maxBends": 2,
+            "routesOverSuggestedBends": 0,
+            "maxStretch": 1.079,
+            "routesOverSuggestedStretch": 0,
+            "minSegmentPx": 16,
+            "minInteriorSegmentPx": 239.7,
+            "shortSegmentCount": 0,
+            "shortEndpointSegmentCount": 0,
+            "shortInteriorSegmentCount": 0,
+            "microSegmentCount": 0
+          },
+          "suggestedLimits": {
+            "bendsPerRelationship": 2,
+            "stretch": 1.35,
+            "segmentPx": 16,
+            "microSegmentPx": 8
+          },
+          "routeReview": {
+            "crossings": [],
+            "detours": []
+          },
+          "leadingSpace": {
+            "measured": true,
+            "emptyTopPx": 48,
+            "emptyTopRatio": 0.045,
+            "occupiedTop": 48,
+            "viewBoxTop": 0,
+            "canvasHeight": 1058,
+            "typicalNodeHeight": 60,
+            "reviewSuggested": false
+          },
+          "desktopReadability": {
+            "budgetBasis": "legacy-930",
+            "readerContract": "declared-wide-v1",
+            "availableDiagramWidth": 930,
+            "actualBudgetPx": 930,
+            "limit": "legacy",
+            "requestedTargetPx": 7.5,
+            "requestedTargetMet": false,
+            "hardFloorPx": 6,
+            "hardFloorMet": true,
+            "minimumOwner": {
+              "kind": "edge",
+              "id": "pair-outbound",
+              "from": "device_connector",
+              "to": "device_broker"
+            },
+            "minimumSourceTextPx": 8.8,
+            "minimumProjectedTextPx": 7.091854419410746,
+            "semanticTextCount": 38
+          },
+          "issues": []
+        },
+        "provenance": "current",
+        "deliveryReceiptId": "b6f78e7d-9c90-4bb1-b2b7-110c0080fa9e"
+      }
+    },
+    "browser-check": {
+      "status": "fail",
+      "exitCode": 1,
+      "durationMs": 32,
+      "command": [
+        "/usr/local/bin/node",
+        "/Users/doyoung/.agents/skills/archify/bin/archify.mjs",
+        "browser-check",
+        "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-first-20261125-123745/desktop-first.html",
+        "--json",
+        "--require-provenance"
+      ],
+      "execution": "in-process",
+      "receipt": {
+        "schemaVersion": 1,
+        "ok": false,
+        "command": "browser-check",
+        "evidenceKind": "automated-browser",
+        "status": "fail",
+        "visualReview": "not-requested",
+        "provenance": "current",
+        "deliveryReceiptId": "b6f78e7d-9c90-4bb1-b2b7-110c0080fa9e",
+        "artifact": {
+          "path": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-first-20261125-123745/desktop-first.html",
+          "sha256": "5ed4ba44728ce01307983c045ab707a67d388a3241ffcec87de3c3a2cbf5fde0",
+          "bytes": 954047
+        },
+        "state": {
+          "detail": "read",
+          "motion": "still"
+        },
+        "chrome": {
+          "status": "available",
+          "executable": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        },
+        "diagnostics": [
+          {
+            "code": "viewer/browser-check-runtime",
+            "severity": "error",
+            "message": "browser-check could not complete its Chrome inspection.",
+            "subject": {
+              "artifact": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-first-20261125-123745/desktop-first.html"
+            },
+            "evidence": {
+              "reason": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome transport: Node v24.18.0, libuv 1.52.1, darwin; pid=17527, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+            },
+            "supportedFixes": [
+              "resolve the reported Chrome inspection error, then rerun browser-check"
+            ]
+          }
+        ],
+        "containment": {
+          "status": "fail",
+          "policy": "fit-or-reader-declared-readable-vertical-scroll",
+          "viewports": []
+        },
+        "themeStates": {
+          "status": "fail",
+          "viewports": []
+        },
+        "readability": {
+          "status": "fail",
+          "minimumProjectedNodeTextPx": 6,
+          "viewports": []
+        },
+        "viewerChrome": {
+          "status": "fail",
+          "viewports": []
+        },
+        "captures": {
+          "status": "not-requested",
+          "screenshots": [],
+          "contactSheet": null
+        },
+        "sidecars": {
+          "receipt": "desktop-first.browser-check.json",
+          "files": []
+        },
+        "error": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome transport: Node v24.18.0, libuv 1.52.1, darwin; pid=17527, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+      }
+    }
+  },
+  "browserCheck": {
+    "requested": true,
+    "ran": false
+  },
+  "diagnostics": [
+    {
+      "code": "viewer/browser-check-runtime",
+      "severity": "error",
+      "message": "browser-check could not complete its Chrome inspection.",
+      "subject": {
+        "artifact": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-first-20261125-123745/desktop-first.html"
+      },
+      "evidence": {
+        "reason": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome transport: Node v24.18.0, libuv 1.52.1, darwin; pid=17527, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+      },
+      "supportedFixes": [
+        "resolve the reported Chrome inspection error, then rerun browser-check"
+      ]
+    }
+  ],
+  "evidence": {
+    "receipt": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-first-20261125-123745/desktop-first.finalize.json",
+    "summaryReceipt": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-first-20261125-123745/desktop-first.finalize-summary.json",
+    "browserCheckReceipt": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-first-20261125-123745/desktop-first.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "failedStage": "browser-check",
+  "finishedAt": "2026-11-25T03:39:25.530Z",
+  "durationMs": 726,
+  "update": {
+    "status": "current",
+    "installedVersion": "3.3.0",
+    "availableVersion": "3.3.0",
+    "releaseNotes": null,
+    "checkedAt": "2026-11-24T13:41:23.280Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  }
+}

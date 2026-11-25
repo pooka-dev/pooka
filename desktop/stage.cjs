@@ -1,0 +1,155 @@
+// Prepare only redistributable program files, with a native relocatable Python runtime.
+const fs = require("node:fs");
+const path = require("node:path");
+const { execFileSync } = require("node:child_process");
+const here = __dirname;
+const root = path.dirname(here);
+const stage = path.join(here, "stage");
+const build = path.join(here, ".release-cache");
+const win = process.platform === "win32";
+const run = (command, args, options = {}) =>
+  execFileSync(command, args, { stdio: "inherit", ...options });
+const copy = (from, to) =>
+  fs.cpSync(from, to, {
+    recursive: true,
+    verbatimSymlinks: true,
+    filter: (p) =>
+      ![".env", "__pycache__"].includes(path.basename(p)) &&
+      !path.basename(p).startsWith(".env."),
+  });
+const backend = path.join(root, "backend");
+const web = path.join(root, "frontend");
+const pythonVersion = "3.12.12";
+const nodeBin = path.join(
+  here,
+  "node_modules",
+  "node",
+  "bin",
+  win ? "node.exe" : "node",
+);
+if (!fs.existsSync(nodeBin)) throw Error("Run npm ci in desktop first");
+for (const file of [
+  ".next/standalone/server.js",
+  ".next/required-server-files.json",
+]) {
+  if (!fs.existsSync(path.join(web, file)))
+    throw Error("Run npm run build in frontend first");
+}
+for (const tool of [
+  "kordoc/extract.mjs",
+  "archify/bin/archify.mjs",
+  win ? "officecli.exe" : "officecli",
+]) {
+  if (!fs.existsSync(path.join(backend, ".bin", tool)))
+    throw Error("Install the pinned document runtimes first: " + tool);
+}
+// Stage and cache are dedicated generated directories defined above.
+fs.rmSync(stage, { recursive: true, force: true });
+fs.mkdirSync(stage, { recursive: true });
+fs.mkdirSync(build, { recursive: true });
+const pyRoot = path.join(build, "cpython");
+run("uv", [
+  "python",
+  "install",
+  pythonVersion,
+  "--install-dir",
+  pyRoot,
+  "--no-bin",
+]);
+const pyDir = fs
+  .readdirSync(pyRoot, { withFileTypes: true })
+  .find(
+    (p) =>
+      p.isDirectory() && p.name.startsWith("cpython-" + pythonVersion + "-"),
+  );
+if (!pyDir) throw Error("Native CPython distribution missing");
+copy(path.join(pyRoot, pyDir.name), path.join(stage, "python"));
+const interpreter = path.join(
+  stage,
+  "python",
+  win ? "python.exe" : "bin/python3",
+);
+const requirements = path.join(build, "runtime-requirements.txt");
+// Both extras run on demand. A smaller build can omit them without changing the file format.
+const extras = (
+  process.env.POOKA_DESKTOP_EXTRAS ??
+  process.env.AGENT_KIT_DESKTOP_EXTRAS ??
+  "image-ocr,korean-ner"
+)
+  .split(",")
+  .map((value) => value.trim())
+  .filter(Boolean);
+for (const extra of extras) {
+  if (!["image-ocr", "korean-ner", "archify-mcp"].includes(extra))
+    throw Error("Unknown desktop extra: " + extra);
+}
+run(
+  "uv",
+  [
+    "export",
+    "--project",
+    backend,
+    "--frozen",
+    "--no-dev",
+    "--no-emit-project",
+    ...extras.flatMap((extra) => ["--extra", extra]),
+    "--output-file",
+    requirements,
+  ],
+  { stdio: ["ignore", "ignore", "inherit"] },
+);
+const target = execFileSync(
+  interpreter,
+  ["-c", "import sysconfig;print(sysconfig.get_path('purelib'))"],
+  { encoding: "utf8" },
+).trim();
+if (!target.startsWith(stage + path.sep))
+  throw Error("Python dependencies must be isolated in stage");
+run("uv", [
+  "pip",
+  "install",
+  "--python",
+  interpreter,
+  "--target",
+  target,
+  "--require-hashes",
+  "-r",
+  requirements,
+]);
+for (const entry of [
+  "app",
+  "cli",
+  "skills",
+  "alembic",
+  "alembic.ini",
+  ".bin/archify",
+  ".bin/kordoc",
+  win ? ".bin/officecli.exe" : ".bin/officecli",
+])
+  copy(path.join(backend, entry), path.join(stage, "backend", entry));
+copy(path.join(web, ".next/standalone"), path.join(stage, "web"));
+copy(path.join(web, ".next/static"), path.join(stage, "web/.next/static"));
+copy(path.join(web, "public"), path.join(stage, "web/public"));
+copy(nodeBin, path.join(stage, win ? "node.exe" : "node"));
+for (const entry of ["THIRD_PARTY_NOTICES.md", "LICENSE"])
+  copy(path.join(root, entry), path.join(stage, entry));
+for (const entry of ["sidecar.py", "web.cjs"])
+  copy(path.join(here, entry), path.join(stage, entry));
+const nodePackages = path.join(here, "node_modules/node/node_modules");
+const nativeNode = fs
+  .readdirSync(nodePackages)
+  .find(
+    (p) =>
+      p.startsWith("node-") &&
+      fs.existsSync(path.join(nodePackages, p, "LICENSE")),
+  );
+if (!nativeNode) throw Error("Native Node package missing");
+const nodeLicense = path.join(nodePackages, nativeNode, "LICENSE");
+copy(nodeLicense, path.join(stage, "NODE-LICENSE"));
+
+for (const family of ["inter", "bricolage-grotesque", "geist-mono"]) {
+  copy(
+    path.join(web, "node_modules", "@fontsource-variable", family, "LICENSE"),
+    path.join(stage, "notices", "fonts", family + ".txt"),
+  );
+}

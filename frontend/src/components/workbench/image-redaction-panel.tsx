@@ -1,0 +1,103 @@
+"use client";
+
+import { useId, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { apiClient } from "@/lib/api-client";
+import { getFileUrl, uploadFile } from "@/lib/file-api";
+import { fieldClass, hintClass, Notice } from "./shared";
+
+type LocalRedaction = {
+  source_file_id: string;
+  redacted_file_id: string;
+  redacted_lines: number;
+  total_lines: number;
+};
+
+export function ImageRedactionPanel({
+  conversationId,
+  onEvidence,
+}: {
+  conversationId: string;
+  onEvidence: (id: string, filename: string) => void;
+}) {
+  const inputId = useId();
+  const [image, setImage] = useState<File>();
+  const process = useMutation({
+    retry: false,
+    mutationFn: async (file: File) => {
+      const saved = await uploadFile(file);
+      return apiClient.post<LocalRedaction>(
+        `/workbench/conversations/${conversationId}/documents/image-redactions`,
+        { image_id: saved.id },
+      );
+    },
+  });
+  return (
+    <details className="rounded-md border px-3 py-2">
+      <summary className="cursor-pointer text-sm font-medium">이미지 공지에서 근거 추출</summary>
+      <div className="mt-3 space-y-3">
+        <label htmlFor={inputId} className={fieldClass}>
+          이미지 선택
+          <Input
+            id={inputId}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            disabled={process.isPending}
+            onChange={(event) => {
+              setImage(event.target.files?.[0]);
+              process.reset();
+            }}
+          />
+        </label>
+        <p className={hintClass}>
+          로컬 OCR로 글을 읽고 탐지된 민감정보가 있는 줄 전체를 가립니다. 생성된 이미지를 열어 가림
+          상태를 확인하세요.
+        </p>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={!image || process.isPending}
+          onClick={() => image && process.mutate(image)}
+        >
+          {process.isPending ? "기기에서 글 읽는 중…" : "글 읽고 가리기"}
+        </Button>
+        <Notice error={process.error} />
+        {process.data && (
+          <div className="space-y-2 text-sm" role="status">
+            <p>
+              {process.data.total_lines}줄 인식 · {process.data.redacted_lines}줄 가림
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <a
+                className="underline"
+                target="_blank"
+                rel="noreferrer"
+                href={getFileUrl(process.data.redacted_file_id)}
+              >
+                가림 이미지 확인
+              </a>
+              <a
+                className="underline"
+                target="_blank"
+                rel="noreferrer"
+                href={getFileUrl(process.data.source_file_id)}
+              >
+                추출한 글 확인
+              </a>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => onEvidence(process.data.source_file_id, "OCR-근거.txt")}
+              >
+                근거로 사용
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </details>
+  );
+}

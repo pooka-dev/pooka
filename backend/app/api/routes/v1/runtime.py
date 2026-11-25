@@ -1,0 +1,167 @@
+import asyncio
+from typing import Annotated, Any
+from uuid import UUID
+
+from fastapi import APIRouter, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.types import Receive, Scope, Send
+
+from app.api.deps import ConversationSvc, CurrentUser, DBSession
+from app.core.exceptions import NotFoundError
+from app.services.protected_runtime import (
+    AliasChoice,
+    CliRequest,
+    DoctorReport,
+    LocalModelConfig,
+    PriorityUpdate,
+    alias_candidates,
+    check_cli,
+    cli_history,
+    discover,
+    forget_alias,
+    probe_models,
+    read_aliases,
+    read_local_model,
+    read_priorities,
+    room_dictionary,
+    save_alias,
+    save_local_model,
+    stream_cli,
+    until_disconnect,
+    update_priority,
+)
+
+router = APIRouter(prefix="/runtime", tags=["runtime"])
+
+
+@router.get("/doctor", response_model=DoctorReport)
+async def doctor(user: CurrentUser, db: DBSession) -> Any:
+    return DoctorReport(
+        runtimes=await discover(await read_local_model(db, user.id)),
+        priorities=await read_priorities(db, user.id),
+    )
+
+
+@router.put("/priorities", response_model=dict[str, list[str]])
+async def priorities(change: PriorityUpdate, user: CurrentUser, db: DBSession) -> Any:
+    return await update_priority(db, user.id, change)
+
+
+async def _owner(room: UUID, user: CurrentUser, conversations: ConversationSvc) -> None:
+    row = await conversations.get_conversation(room, user_id=user.id)
+    if row.user_id != user.id:
+        raise NotFoundError(message="Conversation not found")
+
+
+@router.get("/rooms/{room}/aliases", response_model=list[AliasChoice])
+async def aliases(
+    room: UUID, user: CurrentUser, db: DBSession, conversations: ConversationSvc
+) -> Any:
+    await _owner(room, user, conversations)
+    return await read_aliases(db, room)
+
+
+@router.put("/rooms/{room}/aliases", response_model=list[AliasChoice])
+async def edit_alias(
+    room: UUID,
+    choice: AliasChoice,
+    user: CurrentUser,
+    db: DBSession,
+    conversations: ConversationSvc,
+) -> Any:
+    await _owner(room, user, conversations)
+    await save_alias(db, room, choice)
+    return await read_aliases(db, room)
+
+
+class AliasRemoval(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    alias: str = Field(min_length=1, max_length=256)
+
+
+@router.delete("/rooms/{room}/aliases", response_model=list[AliasChoice])
+async def remove_alias(
+    room: UUID,
+    user: CurrentUser,
+    db: DBSession,
+    conversations: ConversationSvc,
+    change: AliasRemoval,
+) -> Any:
+    await _owner(room, user, conversations)
+    await forget_alias(db, room, change.alias)
+    return await read_aliases(db, room)
+
+
+class CandidateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=256)
+    masters: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(max_length=512)
+    kind: str = Field(pattern="^(ORG|PER|ADDR|TERM)$")
+
+
+@router.post("/rooms/{room}/alias-candidates", response_model=list[tuple[str, int]])
+async def suggest(
+    room: UUID, body: CandidateRequest, user: CurrentUser, conversations: ConversationSvc
+) -> Any:
+    await _owner(room, user, conversations)
+    return alias_candidates(body.text, body.masters, body.kind)
+
+
+@router.get("/rooms/{room}/cli-chat", response_model=dict[str, list[dict[str, str]]])
+async def cli_transcript(
+    room: UUID, user: CurrentUser, db: DBSession, conversations: ConversationSvc
+) -> Any:
+    await _owner(room, user, conversations)
+    return await cli_history(db, room)
+
+
+class _CliStream(StreamingResponse):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await until_disconnect(Request(scope, receive), self.stream_response(send))
+        except (asyncio.CancelledError, ConnectionError):
+            pass
+        finally:
+            close = getattr(self.body_iterator, "aclose", None)
+            if close:
+                await close()
+
+
+@router.post("/rooms/{room}/cli-chat", response_model=None)
+async def cli_chat(
+    room: UUID, body: CliRequest, user: CurrentUser, db: DBSession, conversations: ConversationSvc
+) -> StreamingResponse:
+    await _owner(room, user, conversations)
+    binary = await check_cli(body)
+    terms, aliases = await room_dictionary(db, room)
+    return _CliStream(
+        stream_cli(room, body, binary, terms, aliases),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
+class LocalProbe(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    base_url: str = Field(min_length=1, max_length=256)
+
+
+class ModelList(BaseModel):
+    base_url: str
+    models: list[str]
+
+
+@router.get("/local-model", response_model=LocalModelConfig)
+async def local_model(user: CurrentUser, db: DBSession) -> Any:
+    return await read_local_model(db, user.id)
+
+
+@router.post("/local-model/probe", response_model=ModelList)
+async def probe_local(body: LocalProbe, user: CurrentUser) -> Any:
+    return await probe_models(body.base_url)
+
+
+@router.put("/local-model", response_model=LocalModelConfig)
+async def set_local(choice: LocalModelConfig, user: CurrentUser, db: DBSession) -> Any:
+    return await save_local_model(db, user.id, choice)

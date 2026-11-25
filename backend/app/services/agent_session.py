@@ -88,8 +88,6 @@ class AgentSession:
         self._ask_user_future: asyncio.Future[list[dict[str, Any]]] | None = None
         # A2UI processor cache: clients send the same capabilities every turn.
         self._a2ui_caps_key: str | None = None
-        # The conversation the PII guard (deps.pii) belongs to.
-        self._pii_conversation_id: str | None = None
         # Per-part streaming restorers for the model request being streamed.
         self._unmaskers: dict[tuple[str, int], StreamUnmasker] = {}
 
@@ -253,14 +251,9 @@ class AgentSession:
             else None
         )
 
-        if self.deps.pii is None or self._pii_conversation_id != self.current_conversation_id:
-            # One guard (and encrypted vault) per conversation; None when PII_MODE=off.
-            self.deps.pii = build_guard(self.deps.workspace)
-            self._pii_conversation_id = self.current_conversation_id
-
-        await send_event(self.websocket, "user_prompt", {"content": user_message})
-
         try:
+            self.deps.pii = build_guard(self.deps.workspace)
+            await send_event(self.websocket, "user_prompt", {"content": user_message})
             assistant = get_agent(
                 model_name=allowed_model(data.get("model")),
                 thinking_effort=data.get("thinking_effort"),
@@ -315,6 +308,13 @@ class AgentSession:
         except Exception as e:
             logger.exception("Error processing agent request")
             await send_event(self.websocket, "error", {"message": str(e)})
+        finally:
+            guard, self.deps.pii = self.deps.pii, None
+            self._unmaskers.clear()
+            if guard is not None:
+                guard.vault.clear()
+                if guard.local is not None:
+                    await guard.local.close()
 
     async def _owned_file_ids(self, file_ids: Any) -> list[str]:
         """The subset of ``file_ids`` that are valid ids of files this user uploaded."""

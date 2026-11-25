@@ -23,6 +23,7 @@ from app.services.diagram.spec import (
     load_example,
     prepare_spec,
 )
+from app.services.storage_budget import reserve_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -153,6 +154,8 @@ class DiagramService:
                 logger.warning(
                     "archify export-svg failed: %s", (exported.stderr or exported.stdout)[:300]
                 )
+            with reserve_bytes(0):
+                pass  # Outputs already count towards usage in the adjacent staging directory.
             # Publish atomically: readers never see a half-written file.
             os.replace(tmp / html, workspace / html)
             if has_svg:

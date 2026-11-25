@@ -1,6 +1,7 @@
+import { desktopBackendFetch } from "@/lib/desktop-backend-fetch";
 import { NextRequest, NextResponse } from "next/server";
 
-const BACKEND_URL = process.env.BACKEND_URL || "http://localhost:8000";
+const BACKEND_URL = process.env.BACKEND_URL || "http://127.0.0.1:8000";
 
 export async function POST(request: NextRequest) {
   try {
@@ -11,7 +12,7 @@ export async function POST(request: NextRequest) {
 
     const formData = await request.formData();
 
-    const response = await fetch(`${BACKEND_URL}/api/v1/users/me/avatar`, {
+    const response = await desktopBackendFetch(`${BACKEND_URL}/api/v1/users/me/avatar`, {
       method: "POST",
       headers: { Authorization: `Bearer ${accessToken}` },
       body: formData,

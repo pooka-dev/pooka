@@ -23,9 +23,9 @@ def upgrade() -> None:
         "conversations",
         sa.Column("is_demo", sa.Boolean(), nullable=False, server_default=sa.false()),
     )
-    op.create_index("ix_conversations_is_demo", "conversations", ["is_demo"])
+    op.create_index("conversations_is_demo_idx", "conversations", ["is_demo"])
 
 
 def downgrade() -> None:
-    op.drop_index("ix_conversations_is_demo", table_name="conversations")
+    op.drop_index("conversations_is_demo_idx", table_name="conversations")
     op.drop_column("conversations", "is_demo")

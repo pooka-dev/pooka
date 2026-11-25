@@ -8,6 +8,10 @@ from app.db.models.message_rating import MessageRating
 from app.db.models.conversation_share import ConversationShare
 from app.db.models.user_slash_command import UserSlashCommand
 
+from app.db.models.document import DocumentRun, WorkbookHead
+from app.db.models.monitor import MonitorRule, MonitorRun
+from app.services.protected_runtime.models import CliTurn, RoomAlias, RuntimePriority
+
 __all__ = [
     "User",
     "Conversation",
@@ -17,4 +21,11 @@ __all__ = [
     "MessageRating",
     "ConversationShare",
     "UserSlashCommand",
+    "DocumentRun",
+    "WorkbookHead",
+    "MonitorRule",
+    "MonitorRun",
+    "CliTurn",
+    "RoomAlias",
+    "RuntimePriority",
 ]

@@ -26,8 +26,7 @@ We aim to acknowledge within 48h and ship a fix within 7 days for high-severity 
 
 ### Transport / network
 
-- **CORS** — origin list from `settings.CORS_ORIGINS`. Restrict to your domains in production.
-- **HTTPS** — enforce via reverse proxy (Nginx / Traefik / ALB). Strict-Transport-Security header set in middleware when `ENVIRONMENT=production`.
+- **Loopback** — the app UI and API listen on the device. The browser origin allowlist comes from `settings.CORS_ORIGINS`.
 - **CSP** — frontend sets `frame-ancestors 'none'` by default to prevent click-jacking. See `frontend/next.config.ts` headers block.
 
 ### Data
@@ -35,14 +34,11 @@ We aim to acknowledge within 48h and ship a fix within 7 days for high-severity 
 - **Secrets** — read from environment via `pydantic-settings`. Never committed. See `.env.example` + `ENV_VARS.md`.
 - **Audit log** — admin-mutating actions (user updates, deletes, impersonations, role changes) recorded in `app_admin_audit_log` table with actor + IP + payload snapshot.
 
-### Hardening checklist for production
+### Local runtime
 
-- [ ] Rotate `SECRET_KEY` and `API_KEY` from generated defaults.
-- [ ] Set `DEBUG=false` and `ENVIRONMENT=production`.
-- [ ] Restrict `CORS_ORIGINS` to your domain(s).
-- [ ] Enforce HTTPS at the proxy layer.
-- [ ] Run `pip-audit` / `bun audit` in CI for dependency vulnerabilities.
-- [ ] Configure database backups + restore test schedule.
+- Use device-specific signing and API keys.
+- Keep the SQLite file, uploaded originals and workspaces in the device data directory.
+- Treat requests to model providers and websites as separate outbound transfers.
 
 ## Known limitations
 

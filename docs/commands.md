@@ -11,15 +11,14 @@ Run these from the project root directory.
 
 | Command | Description |
 |---------|-------------|
-| `make quickstart` | Install deps, start Docker, run migrations, create admin user |
+| `make bootstrap` | Start the optional backend container and create the development admin |
 | `make install` | Install backend dependencies with uv + pre-commit hooks |
 
 ### Development
 
 | Command | Description |
 |---------|-------------|
-| `make run` | Start development server with hot reload |
-| `make run-prod` | Start production server (0.0.0.0:8000) |
+| `make run` | Apply SQLite migrations and start the loopback server with hot reload |
 | `make routes` | Show all registered API routes |
 | `make test` | Run tests with verbose output |
 | `make test-cov` | Run tests with coverage report (HTML + terminal) |
@@ -27,12 +26,23 @@ Run these from the project root directory.
 | `make lint` | Lint and type-check code (ruff + ty) |
 | `make clean` | Remove cache files (__pycache__, .pytest_cache, etc.) |
 
+### Documents and diagrams
+
+| Command | Description |
+|---------|-------------|
+| `make officecli` | Install the pinned OfficeCLI binary for Office documents |
+| `make kordoc` | Install the pinned HWP/HWPX text extractor (Node.js 20+ and npm) |
+| `make archify` | Install the pinned Archify diagram renderer (Node.js 18+) |
+| `make run-demo` | Run the backend with a scripted, key-free model in `local` or `development` |
+
+For `pooka cmd archify-mcp` and the optional MCP dependency, see
+[Local CLI agents](integration.md#local-cli-agents).
 
 ### Database
 
 | Command | Description |
 |---------|-------------|
-| `make db-init` | Start PostgreSQL + create initial migration + apply |
+| `make db-init` | Create or upgrade the local SQLite file |
 | `make db-migrate` | Create new migration (prompts for message) |
 | `make db-upgrade` | Apply pending migrations |
 | `make db-downgrade` | Rollback last migration |
@@ -56,29 +66,10 @@ Run these from the project root directory.
 | `make docker-logs` | Follow backend logs |
 | `make docker-build` | Build backend images |
 | `make docker-shell` | Open shell in app container |
-| `make docker-frontend` | Start frontend (separate compose) |
+| `make docker-frontend` | Build and start the local frontend in the same stack |
 | `make docker-frontend-down` | Stop frontend |
 | `make docker-frontend-logs` | Follow frontend logs |
 | `make docker-frontend-build` | Build frontend image |
-| `make docker-db` | Start only PostgreSQL |
-| `make docker-db-stop` | Stop PostgreSQL |
-
-### Docker (Production with Traefik)
-
-| Command | Description |
-|---------|-------------|
-| `make docker-prod` | Start production stack |
-| `make docker-prod-down` | Stop production stack |
-| `make docker-prod-logs` | Follow production logs |
-| `make docker-prod-build` | Build production images |
-
-### Vercel (Frontend Deployment)
-
-| Command | Description |
-|---------|-------------|
-| `make vercel-deploy` | Deploy frontend to Vercel |
-
----
 
 ## Project CLI
 
@@ -86,55 +77,55 @@ All project CLI commands are invoked via:
 
 ```bash
 cd backend
-uv run agent_kit <group> <command> [options]
+uv run pooka <group> <command> [options]
 ```
 
 ### Server Commands
 
 ```bash
-uv run agent_kit server run              # Start dev server
-uv run agent_kit server run --reload     # With hot reload
-uv run agent_kit server run --port 9000  # Custom port
-uv run agent_kit server routes           # Show all registered routes
+uv run pooka server run              # Start the migrated loopback backend
+uv run pooka server run --reload     # With hot reload
+uv run pooka server run --port 9000  # Custom port
+uv run pooka server routes           # Show all registered routes
 ```
 
 
 ### Database Commands
 
 ```bash
-uv run agent_kit db init                  # Run all migrations
-uv run agent_kit db migrate -m "message"  # Create new migration
-uv run agent_kit db upgrade               # Apply pending migrations
-uv run agent_kit db upgrade --revision e3f  # Upgrade to specific revision
-uv run agent_kit db downgrade             # Rollback last migration
-uv run agent_kit db downgrade --revision base  # Rollback to start
-uv run agent_kit db current               # Show current revision
-uv run agent_kit db history               # Show migration history
+uv run pooka db init                  # Run all migrations
+uv run pooka db migrate -m "message"  # Create new migration
+uv run pooka db upgrade               # Apply pending migrations
+uv run pooka db upgrade --revision e3f  # Upgrade to specific revision
+uv run pooka db downgrade             # Rollback last migration
+uv run pooka db downgrade --revision base  # Rollback to start
+uv run pooka db current               # Show current revision
+uv run pooka db history               # Show migration history
 ```
 
 ### User Commands
 
 ```bash
 # Create user (interactive prompts for email/password)
-uv run agent_kit user create
+uv run pooka user create
 
 # Create user non-interactively
-uv run agent_kit user create --email user@example.com --password secret
+uv run pooka user create --email user@example.com --password secret
 
 # Create user with specific role
-uv run agent_kit user create --email admin@example.com --password secret --role admin
+uv run pooka user create --email admin@example.com --password secret --role admin
 
 # Create user with superuser flag
-uv run agent_kit user create --email admin@example.com --password secret --superuser
+uv run pooka user create --email admin@example.com --password secret --superuser
 
 # Create admin (shortcut)
-uv run agent_kit user create-admin --email admin@example.com --password secret
+uv run pooka user create-admin --email admin@example.com --password secret
 
 # Change user role
-uv run agent_kit user set-role user@example.com --role admin
+uv run pooka user set-role user@example.com --role admin
 
 # List all users
-uv run agent_kit user list
+uv run pooka user list
 ```
 
 ### Custom Commands
@@ -142,7 +133,7 @@ uv run agent_kit user list
 Custom commands are auto-discovered from `app/commands/`. Run them via:
 
 ```bash
-uv run agent_kit cmd <command-name> [options]
+uv run pooka cmd <command-name> [options]
 ```
 
 ## Adding Custom Commands
@@ -164,7 +155,7 @@ def my_command(name: str):
 Run it:
 
 ```bash
-uv run agent_kit cmd my-command --name test
+uv run pooka cmd my-command --name test
 ```
 
 For more details, see `docs/adding_features.md`.

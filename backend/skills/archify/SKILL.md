@@ -12,7 +12,7 @@ skill drives a CLI and a browser; here you use three tools instead:
 | Tool | Does |
 |---|---|
 | `diagram_reference(diagram_type)` | Schema, rules and an example for one type. Read it before every new spec. |
-| `diagram(diagram_type, spec, name, title?, summary?)` | Validates and renders `<name>.html` (interactive viewer) and `<name>.svg`, then shows the viewer to the user. |
+| `diagram(diagram_type, spec, name, title?)` | Renders an interactive `<name>.html` and, when available, `<name>.svg`. The built-in chat tool can also accept `summary` and display a diagram card. The local MCP tool returns file names. |
 | `diagram_source(name)` | The spec an earlier diagram was rendered from, for revisions. |
 
 Not available here: browser checks (`finalize`), screenshots, video/story export, code analysis,
@@ -79,8 +79,8 @@ Call `diagram` with the complete spec and a short `name` (e.g. `checkout-flow`).
   stop and tell the user what blocks the diagram.
 - Warnings in a successful result are optional fixes; mention none of them unless they change
   the meaning.
-- After success, add at most one or two sentences: what the diagram shows and where to look
-  first. Do not re-describe every node.
+- After success, tell the user what the diagram shows and where to open it. If the tool
+  returned file names, point to those files in the configured workspace.
 
 ## 4. Revise
 

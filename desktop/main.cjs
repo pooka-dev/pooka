@@ -1,0 +1,302 @@
+const {
+  app,
+  BrowserWindow,
+  session,
+  Menu,
+  Tray,
+  dialog,
+  shell,
+} = require("electron");
+const path = require("node:path");
+const fs = require("node:fs");
+const os = require("node:os");
+const { randomBytes } = require("node:crypto");
+const {
+  paths,
+  profilePath,
+  databasePath,
+  signingKey,
+  startChild,
+  stopChild,
+  workspaceController,
+} = require("./runtime.cjs");
+
+const { isLocalDocument, openDocument } = require("./preview.cjs");
+
+const children = new Set();
+let window,
+  tray,
+  foreground,
+  quitting = false;
+function showError(error) {
+  if (!quitting) dialog.showErrorBox("pooka 화면", error.message);
+}
+function show() {
+  return foreground?.show().catch(showError);
+}
+function stopChildren() {
+  for (const child of children) void stopChild(child);
+}
+function destroyWindows() {
+  const prior = window;
+  window = undefined;
+  if (!prior || prior.isDestroyed()) return;
+  for (const preview of prior.getChildWindows()) {
+    if (!preview.isDestroyed()) preview.destroy();
+  }
+  prior.destroy();
+}
+
+async function start() {
+  const root = app.isPackaged
+    ? path.join(process.resourcesPath, "runtime")
+    : path.join(__dirname, "..");
+  const data = app.getPath("userData");
+  const p = paths(root, app.isPackaged);
+  const secret = randomBytes(32).toString("hex");
+  const accountKey = signingKey(data);
+  const bin = path.join(p.backend, ".bin");
+  const env = {
+    ...process.env,
+    AGENT_KIT_SESSION: secret,
+    SECRET_KEY: accountKey,
+    API_KEY: accountKey.slice(0, 42),
+    DEBUG: "false",
+    ENVIRONMENT: "local",
+    AI_MODEL: process.env.AI_MODEL || "demo",
+    PII_MODE: "rules",
+    PII_STRICT: "true",
+    MEDIA_DIR: path.join(data, "media"),
+    OFFICE_WORKSPACE_DIR: path.join(data, "media", "workspaces"),
+    SQLITE_DB_PATH: databasePath(data),
+    OFFICECLI_BIN: path.join(
+      bin,
+      process.platform === "win32" ? "officecli.exe" : "officecli",
+    ),
+    KORDOC_DIR: path.join(bin, "kordoc"),
+    ARCHIFY_DIR: path.join(bin, "archify"),
+    PATH: [
+      path.join(os.homedir(), ".local", "bin"),
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      process.env.PATH,
+    ].join(path.delimiter),
+    PYTHONDONTWRITEBYTECODE: "1",
+    PYTHONUTF8: "1",
+    NEXT_TELEMETRY_DISABLED: "1",
+    COOKIE_SECURE: "false",
+  };
+  if (app.isPackaged) env.NODE_BIN = p.node;
+  const onExit = () => {
+    if (!quitting) {
+      quitting = true;
+      dialog.showErrorBox(
+        "pooka",
+        "로컬 서비스 연결이 종료되었습니다. 앱을 다시 열어 주세요.",
+      );
+      app.quit();
+    }
+  };
+  const api = await startChild(
+    p.python,
+    [path.join(p.scripts, "sidecar.py")],
+    { cwd: p.backend, env },
+    children,
+    onExit,
+  );
+  const apiURL = "http://127.0.0.1:" + api.port;
+  const webEnv = {
+    AGENT_KIT_SESSION: secret,
+    BACKEND_URL: apiURL,
+    NODE_ENV: "production",
+    NEXT_TELEMETRY_DISABLED: "1",
+    COOKIE_SECURE: "false",
+    PATH: env.PATH,
+    SystemRoot: process.env.SystemRoot,
+    TEMP: os.tmpdir(),
+    TMPDIR: os.tmpdir(),
+    HOME: os.homedir(),
+  };
+  if (!app.isPackaged) webEnv.ELECTRON_RUN_AS_NODE = "1";
+  if (quitting) return;
+  const work = session.fromPartition("pooka-" + randomBytes(8).toString("hex"));
+  work.setPermissionRequestHandler((_contents, _permission, callback) =>
+    callback(false),
+  );
+  work.setPermissionCheckHandler(() => false);
+  work.webRequest.onBeforeRequest((details, cb) => {
+    const u = new URL(details.url);
+    const active = foreground?.active;
+    const allowed =
+      !!active &&
+      (u.origin === active.origin ||
+        details.url === `ws://127.0.0.1:${api.port}/api/v1/ws/agent` ||
+        ["blob:", "data:", "about:"].includes(u.protocol));
+    cb({ cancel: !allowed });
+  });
+  work.webRequest.onBeforeSendHeaders((details, cb) => {
+    const headers = details.requestHeaders;
+    const active = foreground?.active;
+    if (!active) return cb({ cancel: true });
+    if (new URL(details.url).origin === active.origin)
+      headers["x-agent-kit-session"] = active.token;
+    else if (details.url === `ws://127.0.0.1:${api.port}/api/v1/ws/agent`)
+      headers["x-agent-kit-session"] = secret;
+    else return cb({ cancel: true });
+    cb({ requestHeaders: headers });
+  });
+  for (const [name, value] of [
+    ["access_token", api.access],
+    ["refresh_token", api.refresh],
+  ]) {
+    await work.cookies.set({
+      // Loopback cookies survive renderer retirement in this launch-only partition.
+      url: apiURL,
+      path: "/",
+      name,
+      value,
+      httpOnly: true,
+      sameSite: "strict",
+    });
+  }
+  if (quitting) return;
+  foreground = workspaceController({
+    isQuitting: () => quitting,
+    launch: async () => {
+      const token = randomBytes(32).toString("hex");
+      const web = await startChild(
+        p.node,
+        [path.join(p.scripts, "web.cjs")],
+        { cwd: p.web, env: { ...webEnv, AGENT_KIT_WEB_SESSION: token } },
+        children,
+        (child) => foreground.exited(child),
+      );
+      return {
+        child: web.child,
+        origin: "http://127.0.0.1:" + web.port,
+        token,
+      };
+    },
+    reveal: () => {
+      window?.show();
+      window?.focus();
+    },
+    destroy: destroyWindows,
+    confirm: async () => {
+      const { response } = await dialog.showMessageBox({
+        type: "question",
+        message: "화면 메모리를 해제할까요?",
+        detail:
+          "채팅 화면과 미리보기를 닫습니다. 작성 중인 입력과 저장 전 화면 상태는 사라지고, 진행 중인 화면 요청은 끊길 수 있습니다. 저장한 문서와 예약은 유지됩니다.",
+        buttons: ["취소", "메모리 해제"],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      return response === 1;
+    },
+    reportExit: () =>
+      showError(
+        new Error(
+          "채팅 화면 서비스가 종료되었습니다. 트레이의 ‘채팅 열기’로 다시 열 수 있습니다.",
+        ),
+      ),
+    mount: async ({ origin: ui, token }) => {
+      const view = new BrowserWindow({
+        title: "pooka",
+        width: 1320,
+        height: 860,
+        minWidth: 720,
+        minHeight: 520,
+        webPreferences: {
+          session: work,
+          preload: path.join(__dirname, "preload.cjs"),
+          additionalArguments: ["--agent-kit-api-port=" + api.port],
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+        },
+      });
+      window = view;
+      view.webContents.on("will-navigate", (event, url) => {
+        if (new URL(url).origin !== ui) event.preventDefault();
+      });
+      view.webContents.setWindowOpenHandler(({ url }) => {
+        if (isLocalDocument(url, ui)) {
+          void openDocument(require("electron"), view, work, token, url);
+        } else if (/^https?:\/\//i.test(url) && new URL(url).origin !== ui) {
+          dialog
+            .showMessageBox(view, {
+              message: "기본 브라우저에서 열까요?",
+              detail: url,
+              buttons: ["취소", "열기"],
+              cancelId: 0,
+            })
+            .then(({ response }) => {
+              if (response === 1 && !quitting && !view.isDestroyed())
+                void shell.openExternal(url).catch(showError);
+            });
+        }
+        return { action: "deny" };
+      });
+      view.on("close", (e) => {
+        if (!quitting) {
+          e.preventDefault();
+          view.hide();
+        }
+      });
+      await view.loadURL(ui + "/chat");
+    },
+  });
+  tray = new Tray(path.join(__dirname, "tray.png"));
+  tray.setToolTip("pooka");
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { id: "open-chat", label: "채팅 열기", click: show },
+      {
+        id: "unload-workspace",
+        label: "화면 메모리 해제…",
+        click: () => foreground.unload().catch(showError),
+      },
+      {
+        label: "로그인할 때 시작",
+        type: "checkbox",
+        checked: app.getLoginItemSettings().openAtLogin,
+        enabled: app.isPackaged,
+        click: (item) =>
+          app.setLoginItemSettings({ openAtLogin: item.checked }),
+      },
+      { label: "종료", click: () => app.quit() },
+    ]),
+  );
+  tray.on("click", show);
+  await show();
+}
+
+// The single-instance lock belongs to the profile, including during an upgrade.
+const profile = profilePath(
+  app.getPath("appData"),
+  app.commandLine.getSwitchValue("user-data-dir"),
+);
+fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
+app.setPath("userData", profile);
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  // A user may unload all windows while monitoring continues in FastAPI.
+  app.on("window-all-closed", () => {});
+  app.on("second-instance", show);
+  app.on("activate", show);
+  app.on("before-quit", () => {
+    quitting = true;
+    foreground?.quit();
+    stopChildren();
+  });
+  app
+    .whenReady()
+    .then(start)
+    .catch((err) => {
+      quitting = true;
+      stopChildren();
+      dialog.showErrorBox("pooka 시작 실패", err.message);
+      app.quit();
+    });
+}

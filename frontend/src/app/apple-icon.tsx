@@ -7,7 +7,7 @@ export const contentType = "image/png";
 export const dynamic = "force-static";
 
 export default function AppleIcon() {
-  const initial = SITE.name.charAt(0).toUpperCase();
+  const initial = SITE.name.charAt(0);
   return new ImageResponse(
     <div
       style={{

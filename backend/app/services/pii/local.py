@@ -8,6 +8,7 @@ expected to be local, and only text the guard is about to protect is sent.
 import json
 import logging
 
+import httpx
 import openai
 
 logger = logging.getLogger(__name__)
@@ -31,10 +32,32 @@ class LocalEntityDetector:
     def __init__(self, *, base_url: str, model: str, timeout: float) -> None:
         if not model:
             raise LocalModelError("PII_LOCAL_MODEL is not set.")
+        try:
+            url = httpx.URL(base_url)
+            if (
+                url.scheme not in {"http", "https"}
+                or url.host not in {"localhost", "127.0.0.1", "::1"}
+                or url.username
+                or url.password
+                or url.query
+                or url.fragment
+            ):
+                raise ValueError
+            if url.host == "localhost":
+                url = url.copy_with(host="127.0.0.1")
+        except (ValueError, httpx.InvalidURL):
+            raise LocalModelError("PII_LOCAL_BASE_URL must point to loopback.") from None
         self.model = model
         self._client = openai.AsyncOpenAI(
-            base_url=base_url, api_key="local", timeout=timeout, max_retries=0
+            base_url=str(url),
+            api_key="local",
+            timeout=timeout,
+            max_retries=0,
+            http_client=httpx.AsyncClient(timeout=timeout, trust_env=False, follow_redirects=False),
         )
+
+    async def close(self) -> None:
+        await self._client.close()
 
     async def find(self, text: str) -> list[tuple[str, str]]:
         """(substring, kind) pairs found in ``text``; only exact substrings are kept."""
@@ -62,14 +85,27 @@ class LocalEntityDetector:
                     {"role": "user", "content": chunk},
                 ],
             )
-            content = response.choices[0].message.content or "{}"
-            entities = json.loads(content).get("entities", [])
-        except (openai.OpenAIError, json.JSONDecodeError, AttributeError, IndexError) as e:
-            raise LocalModelError(f"Local model failed: {e}") from e
+            content = response.choices[0].message.content or ""
+            entities = json.loads(content)["entities"]
+            if not isinstance(entities, list):
+                raise LocalModelError("Local detector returned invalid entities.")
+        except (
+            openai.OpenAIError,
+            json.JSONDecodeError,
+            AttributeError,
+            IndexError,
+            KeyError,
+            TypeError,
+        ) as e:
+            raise LocalModelError("Local detector request failed.") from e
         result = []
-        for entity in entities if isinstance(entities, list) else []:
-            if not isinstance(entity, dict):
-                continue
+        for entity in entities:
+            if (
+                not isinstance(entity, dict)
+                or not isinstance(entity.get("text"), str)
+                or entity.get("type") not in ENTITY_KINDS
+            ):
+                raise LocalModelError("Local detector returned an invalid entity.")
             value = str(entity.get("text", "")).strip()
             kind = str(entity.get("type", "")).upper()
             # Only text that is really there: a model that invents or rewrites

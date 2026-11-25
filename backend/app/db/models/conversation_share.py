@@ -1,14 +1,12 @@
-"""ConversationShare model — sharing conversations between users (PostgreSQL async)."""
+"""ConversationShare model — sharing conversations between users."""
 
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, UniqueConstraint
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy import ForeignKey, String, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy.sql import func
 
-from app.db.base import Base
+from app.db.base import Base, UTCDateTime, utc_now
 
 
 class ConversationShare(Base):
@@ -19,20 +17,20 @@ class ConversationShare(Base):
         UniqueConstraint("conversation_id", "shared_with", name="uq_share_conv_user"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     conversation_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        Uuid,
         ForeignKey("conversations.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
     shared_by: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        Uuid,
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
     )
     shared_with: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
+        Uuid,
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=True,
         index=True,
@@ -41,9 +39,7 @@ class ConversationShare(Base):
     permission: Mapped[str] = mapped_column(
         String(10), nullable=False, default="view"
     )  # view | edit
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), nullable=False
-    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now, nullable=False)
 
     def __repr__(self) -> str:
         return f"<ConversationShare(id={self.id}, conv={self.conversation_id}, with={self.shared_with})>"

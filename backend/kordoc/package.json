@@ -1,0 +1,7 @@
+{
+  "name": "pooka-kordoc",
+  "private": true,
+  "dependencies": {
+    "kordoc": "4.25.14"
+  }
+}

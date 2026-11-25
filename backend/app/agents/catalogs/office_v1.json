@@ -3,7 +3,7 @@
   "$id": "https://agent-kit.local/catalogs/office/v1/catalog.json",
   "catalogId": "https://agent-kit.local/catalogs/office/v1/catalog.json",
   "protocolVersion": "1.0",
-  "title": "Agent Kit Office Catalog",
+  "title": "pooka Office Catalog",
   "description": "Components that show files from the conversation workspace: Office documents (.docx, .xlsx, .pptx) and Archify diagrams (.html viewer + .svg image). The frontend implements them in frontend/src/components/a2ui/office-catalog.tsx; keep both in sync.",
   "instructions": "Use OfficeDocument to put a workspace document on screen: a live preview plus open and download buttons. Set `file` to the workspace file name exactly as the office tools report it (e.g. report.docx). Use Diagram for a diagram the `diagram` tool rendered: `file` is its .html viewer (e.g. checkout-flow.html) and `image` its .svg (e.g. checkout-flow.svg). Combine them with basic components, e.g. a Column holding a short Text summary, the document or diagram and Buttons for follow-up actions.",
   "components": {

@@ -14,6 +14,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from app.core.config import settings
+from app.services.storage_budget import StorageFull, reserve_bytes
 
 try:  # POSIX: serialize officecli runs across worker processes too
     import fcntl
@@ -209,8 +210,14 @@ class OfficeService:
             try:
                 snapshot = self._snapshot(workspace, guard, tmp)
                 try:
+                    if guard.mutates:
+                        with reserve_bytes(0):
+                            pass
                     result = await cli.run(args, cwd=workspace, tmpdir=tmp)
-                except asyncio.CancelledError:
+                    if guard.mutates:
+                        with reserve_bytes(0):
+                            pass
+                except (asyncio.CancelledError, StorageFull):
                     self._restore(workspace, guard, snapshot)
                     raise
                 if result.timed_out:
@@ -237,6 +244,8 @@ class OfficeService:
         if snapshot is not None and guard.document and snapshot.exists():
             os.replace(snapshot, workspace / guard.document)
             logger.warning("officecli run interrupted; restored %s", guard.document)
+        elif guard.mutates and guard.document:
+            (workspace / guard.document).unlink(missing_ok=True)
 
     # --------------------------------------------------------------- preview
 
@@ -285,7 +294,8 @@ class OfficeService:
                             "output": self._redact(result.stderr or result.stdout, scratch)[:500]
                         },
                     )
-                os.replace(rendered, cache)
+                with reserve_bytes(0):
+                    os.replace(rendered, cache)
                 self.workspaces.drop_stale_previews(workspace, name, keep=cache)
             finally:
                 shutil.rmtree(scratch, ignore_errors=True)

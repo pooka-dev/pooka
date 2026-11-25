@@ -1,0 +1,799 @@
+"""Synthetic Korean notice -> scoped projection -> value patch -> authorized immutable head."""
+
+import io
+import json
+from pathlib import Path
+from uuid import uuid4
+from zipfile import ZipFile
+
+import httpx
+import lxml.etree as ET
+import pytest
+from sqlalchemy.engine import URL
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from app.api.deps import get_current_user, get_db_session
+from app.core.config import settings
+from app.core.exceptions import BadRequestError
+from app.db.models import Conversation, User
+from app.db.session import create_sqlite_engine
+from app.main import app
+from app.services.documents.facade import XLSX
+from app.services.documents.ooxml import MAIN, inspect_target, patch
+from app.services.documents.sources import source_ir
+from app.services.protected_runtime import engines
+
+FIXTURES = Path(__file__).parent / "fixtures" / "documents"
+BOOK = (FIXTURES / "master.xlsx").read_bytes()
+NOTICE = (FIXTURES / "notice.hwpx").read_bytes()
+
+
+def test_copy_preserves_formulas_format_merges_and_other_parts() -> None:
+    target = inspect_target(BOOK, "Sheet1", "B4")
+    assert target.expected_value == 12000
+    assert target.formatted_value == "12,000"
+    output = patch(BOOK, target, 15000)
+    with ZipFile(io.BytesIO(BOOK)) as before, ZipFile(io.BytesIO(output)) as after:
+        assert before.namelist() == after.namelist()
+        for name in before.namelist():
+            if not name.startswith("xl/worksheets/"):
+                assert before.read(name) == after.read(name)
+                continue
+            old, new = ET.fromstring(before.read(name)), ET.fromstring(after.read(name))
+            new_value = new.find(f".//{MAIN}c[@r='B4']/{MAIN}v")
+            assert new_value.text == "15000"
+            new_value.text = "12000"
+            assert ET.tostring(new, method="c14n") == ET.tostring(old, method="c14n")
+            assert new.find(f".//{MAIN}c[@r='C4']/{MAIN}f").text == "B4*1.1"
+            assert new.find(f".//{MAIN}mergeCell").get("ref") == "A1:C1"
+
+
+@pytest.mark.parametrize("cell", ["C4", "B1", "B999", "A1048577", "XFE1"])
+def test_formula_nonanchor_missing_or_invalid_targets_fail(cell: str) -> None:
+    with pytest.raises(BadRequestError):
+        inspect_target(BOOK, "Sheet1", cell)
+
+
+@pytest.mark.parametrize("value", ["0012", "", "=SUM(B4:C4)", None])
+def test_text_empty_and_formula_like_literals_remain_exact(value: str | None) -> None:
+    target = inspect_target(BOOK, "Sheet1", "A4")
+    after = patch(BOOK, target, value)
+    assert inspect_target(after, "Sheet1", "A4").expected_value == value
+
+
+def test_changed_expected_value_type_is_rejected() -> None:
+    target = inspect_target(BOOK, "Sheet1", "B4").model_copy(update={"expected_value": "12000"})
+    with pytest.raises(BadRequestError):
+        patch(BOOK, target, 15000)
+
+
+def test_copy_verifier_blocks_neighboring_formula_corruption(monkeypatch):
+    from app.services.documents import ooxml
+
+    real_set = ooxml._set_value
+
+    def corrupt_neighbor(cell, value):
+        real_set(cell, value)
+        cell.getparent().find(f"{MAIN}c[@r='C4']/{MAIN}f").text = "B4*100"
+
+    monkeypatch.setattr(ooxml, "_set_value", corrupt_neighbor)
+    with pytest.raises(BadRequestError, match="outside the selected values"):
+        patch(BOOK, inspect_target(BOOK, "Sheet1", "B4"), 15000)
+
+
+def test_long_numeric_identifiers_require_a_text_target():
+    with pytest.raises(BadRequestError, match="15 significant"):
+        patch(BOOK, inspect_target(BOOK, "Sheet1", "B4"), 1234567890123456)
+
+
+def test_source_coordinates_and_kordoc_fallback_are_explicit() -> None:
+    ir = source_ir(uuid4(), "hwpx", NOTICE, None)
+    row = {x.text: x for x in ir.units}
+    assert row["010-0000-0000"].column_header == "연락처"
+    assert row["가상거래처"].column_header == "거래처"
+    assert "row 2, col 2" in row["15000"].location
+    legacy = source_ir(uuid4(), "hwp", b"fixture", "견적 15000")
+    assert legacy.extraction_status == "partial" and not legacy.units[0].exact
+
+
+@pytest.fixture
+async def workflow(tmp_path, run_alembic, sqlite_db_path, monkeypatch):
+    run_alembic("upgrade", "head")
+    monkeypatch.setattr(settings, "MEDIA_DIR", tmp_path / "media")
+    monkeypatch.setattr(settings, "SQLITE_DB_PATH", sqlite_db_path)
+    engine = create_sqlite_engine(URL.create("sqlite+aiosqlite", database=str(sqlite_db_path)))
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with sessions.begin() as db:
+        owner = User(email="doc@example.test")
+        other = User(email="other@example.test")
+        db.add_all([owner, other])
+        await db.flush()
+        room = Conversation(user_id=owner.id, title="Document test")
+        second = Conversation(user_id=owner.id, title="Other room")
+        db.add_all([room, second])
+        await db.flush()
+
+    async def session():
+        async with sessions.begin() as db:
+            yield db
+
+    monkeypatch.setitem(app.dependency_overrides, get_db_session, session)
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: owner)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+
+            async def upload(name, content, mime):
+                r = await client.post("/api/v1/files/upload", files={"file": (name, content, mime)})
+                assert r.status_code == 201, r.text
+                return r.json()["id"]
+
+            book = await upload("master.xlsx", BOOK, XLSX)
+            # Native-parser unit tests always exercise the HWPX fixture. For HTTP upload
+            # tests on installs without kordoc, use the same UTF-8 notice text.
+            integration = (
+                Path(__file__).resolve().parents[1] / ".bin/kordoc/node_modules/kordoc/package.json"
+            )
+            if integration.is_file():
+                source = await upload(
+                    "notice.hwp", (FIXTURES / "notice.hwp").read_bytes(), "application/x-hwp"
+                )
+            else:
+                source = await upload("notice.txt", b"15000\n010-0000-0000", "text/plain")
+            yield (
+                client,
+                f"/api/v1/conversations/{room.id}/documents/runs",
+                {"workbook_id": book, "source_id": source, "cell": "B4", "sheet": "Sheet1"},
+                other,
+                second,
+            )
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_protected_local_run_and_version_history(workflow, monkeypatch):
+    client, path, request, other, second = workflow
+
+    async def start():
+        r = await client.post(path, json=request)
+        assert r.status_code == 201, r.text
+        return r.json()
+
+    first, competing = await start(), await start()
+    ref = first["targets"][0]["target_ref"]
+    evidence = next(e["evidence_ref"] for e in first["evidence"] if e["text"] == "15000")
+
+    def proposal(run, value):
+        return {
+            "schema_version": 1,
+            "changes": [
+                {
+                    "op": "set_cell_value",
+                    "target_ref": run["targets"][0]["target_ref"],
+                    "value": value,
+                    "evidence_refs": [
+                        next(e["evidence_ref"] for e in run["evidence"] if e["text"] == "15000")
+                    ],
+                }
+            ],
+        }
+
+    monkeypatch.setattr(settings, "DOCUMENT_LOCAL_MODEL", "synthetic-model")
+    observed = []
+
+    def handle_request(req: httpx.Request):
+        outbound = json.loads(req.content)
+        url = str(req.url)
+        projection = json.loads(outbound["messages"][1]["content"])
+        assert projection["targets"][0]["target_ref"] == ref
+        assert {item["evidence_ref"] for item in projection["evidence"]} == {
+            e["evidence_ref"] for e in first["evidence"]
+        }
+        assert "010-0000-0000" not in str(outbound)
+        assert "가상거래처" not in str(outbound)
+        assert "master.xlsx" not in str(outbound) and "notice.hwp" not in str(outbound)
+        assert request["source_id"] not in str(outbound) and first["base_sha256"] not in str(
+            outbound
+        )
+        observed.append(url)
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": json.dumps(proposal(first, 15000))}}]}
+        )
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        engines.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handle_request), **kwargs),
+    )
+    a = f"{path}/{first['id']}"
+    b = f"{path}/{competing['id']}"
+    invalid = await client.post(b + "/propose", json=proposal(first, 15000))
+    assert invalid.status_code == 422
+    alien = proposal(competing, 15000)
+    alien["changes"][0]["evidence_refs"] = [evidence]
+    assert (await client.post(b + "/propose", json=alien)).status_code == 422
+    assert (await client.post(b + "/propose", json=proposal(competing, "0012"))).json()["error"][
+        "code"
+    ] == "TYPE_MISMATCH"
+    r = await client.post(
+        a + "/execute",
+        json={"engine": "local", "evidence_refs": [e["evidence_ref"] for e in first["evidence"]]},
+    )
+    assert r.status_code == 200, r.text
+    assert observed and r.json()["status"] == "DRAFT_READY" and not r.json()["is_current"]
+    ready = r.json()
+    assert ready["changes"][0]["origin"] == "model"
+    correction = await client.post(a + "/correct", json=proposal(first, 16000))
+    assert correction.status_code == 201, correction.text
+    revised = correction.json()
+    assert revised["id"] != first["id"] and revised["changes"][0]["origin"] == "user"
+    assert revised["targets"][0]["target_ref"] != ref and revised["status"] == "REVIEW_REQUIRED"
+    assert (await client.get(a)).json()["changes"][0]["value"] == 15000
+    card = ready["a2ui"][1]["updateComponents"]
+    assert card["surfaceId"] == "run-" + ready["id"]
+    assert card["components"] == [
+        {"id": "root", "component": "VerifiedCellChange", "targetRef": ref}
+    ]
+    assert ready["evidence"][0]["text"] not in json.dumps(ready["a2ui"], ensure_ascii=False)
+    assert (await client.post(b + "/propose", json=proposal(competing, 15000))).json()[
+        "status"
+    ] == "DRAFT_READY"
+    approved = await client.post(a + "/approve", json={"base_version_id": first["base_version_id"]})
+    assert approved.json()["is_current"]
+    assert (
+        await client.post(b + "/approve", json={"base_version_id": competing["base_version_id"]})
+    ).status_code == 409
+    data = await client.get("/api/v1/files/" + ready["draft_file_id"])
+    assert inspect_target(data.content, "Sheet1", "B4").expected_value == 15000
+    assert (await client.get("/api/v1/files/" + request["workbook_id"])).content == BOOK
+
+    next_run = await start()
+    assert next_run["base_version_id"] == ready["draft_file_id"]
+    c = f"{path}/{next_run['id']}"
+    review = await client.post(c + "/propose", json=proposal(next_run, 16000))
+    assert review.json()["status"] == "REVIEW_REQUIRED" and review.json()["draft_file_id"] is None
+    consent = {"base_version_id": next_run["base_version_id"]}
+    assert (await client.post(c + "/approve", json=consent)).status_code == 422
+    changed = (
+        await client.post(c + "/approve", json={**consent, "confirm_unverified": True})
+    ).json()
+    restored = (
+        await client.post(a + "/restore", json={"base_version_id": changed["draft_file_id"]})
+    ).json()
+    assert restored["is_current"] and restored["draft_file_id"] != ready["draft_file_id"]
+    assert (await client.get("/api/v1/files/" + restored["draft_file_id"])).content == data.content
+    assert sum(run["is_current"] for run in (await client.get(path)).json()) == 1
+    room2 = f"/api/v1/conversations/{second.id}/documents/runs"
+    assert (await client.get(room2 + "/" + first["id"])).status_code == 404
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: other)
+    assert (await client.get(a)).status_code == 404
+
+
+@pytest.mark.anyio
+async def test_external_approval_sends_exactly_the_selected_one_use_preview(workflow, monkeypatch):
+    client, path, request, _, _ = workflow
+    run = (await client.post(path, json=request)).json()
+    url = path + "/" + run["id"]
+    refs = {e["text"]: e["evidence_ref"] for e in run["evidence"]}
+    evidence = [refs["15000"], refs["010-0000-0000"]]
+    body = {
+        "engine": "managed",
+        "evidence_refs": evidence,
+        "additional_terms": ["15000"],
+        "additional_aliases": [
+            {"alias": "010-0000-0000", "canonical": "가상 연락처", "kind": "TERM"}
+        ],
+    }
+    monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "synthetic")
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "dummy-test-credential")
+    captured = []
+
+    def transport(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        captured.append(payload)
+        numeric_token = next(
+            item["text"]
+            for item in json.loads(payload["messages"][1]["content"])["evidence"]
+            if item["evidence_ref"] == refs["15000"]
+        )
+        proposal = {
+            "schema_version": 1,
+            "changes": [
+                {
+                    "op": "set_cell_value",
+                    "target_ref": run["targets"][0]["target_ref"],
+                    "value": {"kind": "token", "token": numeric_token, "as_type": "number"},
+                    "evidence_refs": [refs["15000"]],
+                }
+            ],
+        }
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": json.dumps(proposal)}}]}
+        )
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        engines.httpx,
+        "AsyncClient",
+        lambda **kw: real(transport=httpx.MockTransport(transport), **kw),
+    )
+    assert (
+        await client.post(url + "/execute", json={**body, "allow_external": True})
+    ).status_code == 422
+    result = await client.post(url + "/preview", json=body)
+    assert result.status_code == 200, result.text
+    prepared = result.json()
+    assert prepared["expires_in_seconds"] > 0 and captured == []
+    preview = json.dumps(prepared["payload"], ensure_ascii=False)
+    for private in [
+        "15000",
+        "010-0000-0000",
+        "가상 연락처",
+        "dummy-test-credential",
+        request["source_id"],
+    ]:
+        assert private not in preview
+    execution = {**body, "preview_id": prepared["preview_id"]}
+    assert (await client.post(url + "/execute", json=execution)).status_code == 422
+    foreign = (await client.post(path, json=request)).json()
+    foreign_url = path + "/" + foreign["id"]
+    foreign_refs = [foreign["evidence"][0]["evidence_ref"]]
+    expired = await client.post(
+        foreign_url + "/execute",
+        json={**execution, "evidence_refs": foreign_refs, "allow_external": True},
+    )
+    assert expired.json()["error"]["code"] == "PREVIEW_EXPIRED" and captured == []
+    assert (await client.get(foreign_url)).json()["status"] == "READY"
+    result = await client.post(url + "/execute", json={**execution, "allow_external": True})
+    assert result.status_code == 200, result.text
+    assert captured == [prepared["payload"]] and result.json()["changes"][0]["value"] == 15000
+    assert result.json()["status"] == "DRAFT_READY"
+    assert (
+        await client.post(url + "/execute", json={**execution, "allow_external": True})
+    ).status_code == 409
+    assert len(captured) == 1
+
+
+@pytest.mark.anyio
+async def test_delete_room_preserves_other_rooms_inputs_and_cleans_only_its_files(
+    workflow, tmp_path
+):
+    client, path, request, _, other_room = workflow
+    first = (await client.post(path, json=request)).json()
+    target = first["targets"][0]["target_ref"]
+    evidence = next(item["evidence_ref"] for item in first["evidence"] if item["text"] == "15000")
+    draft = (
+        await client.post(
+            path + "/" + first["id"] + "/propose",
+            json={
+                "schema_version": 1,
+                "changes": [
+                    {
+                        "op": "set_cell_value",
+                        "target_ref": target,
+                        "value": 15000,
+                        "evidence_refs": [evidence],
+                    }
+                ],
+            },
+        )
+    ).json()
+    first_copy = draft["draft_file_id"]
+    assert first_copy
+    second = f"/api/v1/conversations/{other_room.id}/documents/runs"
+    assert (
+        await client.post(second, json={**request, "workbook_id": first_copy})
+    ).status_code == 201
+    # This room uses the draft as its own input and shares the same notice.
+    assert (await client.delete(path.removesuffix("/documents/runs"))).status_code == 204
+    assert (await client.get("/api/v1/files/" + first_copy)).status_code == 200
+    assert (await client.get("/api/v1/files/" + request["source_id"])).status_code == 200
+    assert (await client.get("/api/v1/files/" + request["workbook_id"])).status_code == 404
+    assert len((await client.get(second)).json()) == 1
+    assert (await client.delete(second.removesuffix("/documents/runs"))).status_code == 204
+    assert (await client.get("/api/v1/files/" + first_copy)).status_code == 404
+    assert not list((tmp_path / "media").rglob("*.xlsx"))
+    assert not list((tmp_path / "media").rglob("*.hwp"))
+
+
+@pytest.mark.anyio
+async def test_remembered_columns_mask_raw_and_display_values_and_block_on_header_drift(
+    workflow,
+    sqlite_db_path,
+    monkeypatch,
+):
+    import sqlite3
+    from contextlib import closing
+
+    client, path, request, _, other = workflow
+    upload = await client.post(
+        "/api/v1/files/upload",
+        files={
+            "file": (
+                "master-notice.txt",
+                "원가 12000\n표시 12,000\n공급가액".encode(),
+                "text/plain",
+            )
+        },
+    )
+    body = {**request, "source_id": upload.json()["id"]}
+    monkeypatch.setattr(settings, "DOCUMENT_LOCAL_MODEL", "synthetic")
+
+    async def start(route, setup):
+        response = await client.post(route, json=setup)
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    initial = await start(path, body)
+    route = path + "/" + initial["id"]
+    rules = route + "/column-rules"
+    rule = rules + "/" + initial["targets"][0]["target_ref"]
+    args = {"engine": "local", "evidence_refs": [e["evidence_ref"] for e in initial["evidence"]]}
+    old = (await client.post(route + "/preview", json=args)).json()
+    assert "12,000" in str(old["payload"]) and "12000" in str(old["payload"])
+    setup = (await client.get(rules)).json()[0]
+    assert (
+        setup["state"] == "UNSET" and setup["header_row"] == 3 and setup["header_label"] == "견적액"
+    )
+    chosen = await client.put(rule, json={"kind": "AMT"})
+    assert chosen.status_code == 200, chosen.text
+    assert chosen.json()[0]["state"] == "ACTIVE"
+    blocked = await client.post(route + "/execute", json={**args, "preview_id": old["preview_id"]})
+    assert blocked.json()["error"]["code"] == "PREVIEW_EXPIRED"
+    current = (await client.post(route + "/preview", json=args)).json()["payload"]
+    assert (
+        "[PII:AMT_" in str(current) and "12000" not in str(current) and "12,000" not in str(current)
+    )
+    with closing(sqlite3.connect(sqlite_db_path)) as connection:
+        stored = connection.execute("SELECT * FROM protected_columns").fetchall()
+        assert len(stored) == 1 and len(stored[0]) == 8 and "12000" not in str(stored)
+        assert "견적액" not in str(stored)
+    next_run = await start(path, body)
+    assert (await client.get(path + "/" + next_run["id"] + "/column-rules")).json()[0][
+        "state"
+    ] == "ACTIVE"
+    otherpath = f"/api/v1/conversations/{other.id}/documents/runs"
+    other_run = await start(otherpath, body)
+    assert (await client.get(otherpath + "/" + other_run["id"] + "/column-rules")).json()[0][
+        "state"
+    ] == "UNSET"
+
+    header = await start(path, {**body, "cell": "B3"})
+    header_path = path + "/" + header["id"]
+    change = {
+        "schema_version": 1,
+        "changes": [
+            {
+                "op": "set_cell_value",
+                "target_ref": header["targets"][0]["target_ref"],
+                "value": "공급가액",
+                "evidence_refs": [
+                    next(e["evidence_ref"] for e in header["evidence"] if e["text"] == "공급가액")
+                ],
+            }
+        ],
+    }
+    assert (await client.post(header_path + "/propose", json=change)).json()[
+        "status"
+    ] == "DRAFT_READY"
+    assert (
+        await client.post(
+            header_path + "/approve", json={"base_version_id": header["base_version_id"]}
+        )
+    ).json()["is_current"]
+    newer = await start(path, body)
+    route = path + "/" + newer["id"]
+    rule = route + "/column-rules/" + newer["targets"][0]["target_ref"]
+    state = (await client.get(route + "/column-rules")).json()[0]
+    assert state["state"] == "CHANGED" and state["header_label"] == "공급가액"
+    args["evidence_refs"] = [e["evidence_ref"] for e in newer["evidence"]]
+    blocked = await client.post(route + "/preview", json=args)
+    assert blocked.json()["error"]["code"] == "COLUMN_SCHEMA_CHANGED"
+    assert (await client.put(rule, json={"kind": "AMT", "header_row": 3})).json()[0][
+        "state"
+    ] == "ACTIVE"
+    assert (await client.delete(rule)).json()[0]["state"] == "UNSET"
+
+
+@pytest.mark.anyio
+async def test_new_files_follow_commit_savepoint_outer_rollback_and_failed_insert(
+    workflow, sqlite_db_path, tmp_path
+):
+    from sqlalchemy import select
+    from sqlalchemy.exc import IntegrityError
+
+    from app.services.file_upload import FileUploadService
+
+    engine = create_sqlite_engine(URL.create("sqlite+aiosqlite", database=str(sqlite_db_path)))
+    sessions = async_sessionmaker(engine)
+    async with sessions() as db:
+        owner = await db.scalar(select(User.id).where(User.email == "doc@example.test"))
+
+        async def save(name, uid=owner):
+            return await FileUploadService(db).upload(
+                user_id=uid, file_data=b"test", filename=name, content_type="text/plain"
+            )
+
+        def exists(row):
+            return (tmp_path / "media" / row).is_file()
+
+        before = (await save("outer.txt")).storage_path
+        nested = await db.begin_nested()
+        nested_drop = (await save("savepoint.txt")).storage_path
+        await nested.rollback()
+        assert exists(before) and not exists(nested_drop)
+        async with db.begin_nested():
+            nested_keep = (await save("keep.txt")).storage_path
+        assert exists(nested_keep)
+        await db.rollback()
+        assert not exists(before) and not exists(nested_keep)
+        committed = (await save("committed.txt")).storage_path
+        await db.commit()
+        assert exists(committed)
+        from app.services.documents.cleanup import after_room_deleted
+
+        async with db.begin_nested():
+            after_room_deleted(db, uuid4(), [committed])
+        assert exists(committed)
+        await db.rollback()
+        assert exists(committed)
+        with pytest.raises(IntegrityError):
+            await save("invalid-owner.txt", uuid4())
+        await db.rollback()
+        assert not list((tmp_path / "media").rglob("*invalid-owner.txt"))
+        abandoned = (await save("abandoned.txt")).storage_path
+    assert exists(committed) and not exists(abandoned)
+    await engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_concurrent_model_dispatch_claims_once(workflow, monkeypatch):
+    import asyncio
+
+    from app.services import protected_runtime
+
+    client, path, request, _, _ = workflow
+    run = (await client.post(path, json=request)).json()
+    ref = run["evidence"][0]["evidence_ref"]
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+
+    async def slow(**kwargs):
+        calls.append(1)
+        entered.set()
+        await release.wait()
+        return {
+            "schema_version": 1,
+            "changes": [
+                {
+                    "op": "set_cell_value",
+                    "target_ref": run["targets"][0]["target_ref"],
+                    "value": 15000,
+                    "evidence_refs": [ref],
+                }
+            ],
+        }
+
+    monkeypatch.setattr(protected_runtime, "run_protected_document", slow)
+    url = path + "/" + run["id"] + "/execute"
+    body = {"engine": "local", "evidence_refs": [ref]}
+    first = asyncio.create_task(client.post(url, json=body))
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        assert (await client.post(url, json=body)).status_code == 409
+    finally:
+        release.set()
+    assert (await first).status_code == 200 and len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("excerpt", "value", "direct"),
+    [
+        ("견적액: -15,000원", -15000, True),
+        ("금액-15000", 15000, False),
+        ("식별자 15000", 15000, False),
+        ("코드0015000", 15000, False),
+        ("0012", 12, False),
+        ("1.2.3", 2, False),
+        ("A-15000", 15000, False),
+        ("1.25", 1, False),
+        ("15,000", 15000, True),
+    ],
+)
+def test_direct_numeric_evidence_is_a_complete_field(excerpt, value, direct):
+    from app.schemas.documents import Evidence
+    from app.services.documents.facade import _supported
+
+    assert (
+        _supported(value, [Evidence(evidence_ref="a", text=excerpt, location="line 1")]) is direct
+    )
+    assert not _supported(
+        15000, [Evidence(evidence_ref="b", text="15000", location="line", column_header="품목코드")]
+    )
+
+
+@pytest.mark.anyio
+async def test_multiple_selected_targets_apply_as_one_approval(workflow):
+    client, path, request, _, _ = workflow
+    extra = {"sheet": "Sheet1", "cell": "A4"}
+    r = await client.post(path, json={**request, "additional_targets": [extra]})
+    run = r.json()
+    assert len(run["targets"]) == 2
+    ir = (await client.get(path + "/" + run["id"] + "/sources")).json()
+    assert ir[0]["fingerprint"] and len(ir[1]["units"]) == 2
+    evidence = next(u for u in run["evidence"] if u["text"] == "15000")
+    changes = [
+        {
+            "op": "set_cell_value",
+            "target_ref": run["targets"][0]["target_ref"],
+            "value": 15000,
+            "evidence_refs": [evidence["evidence_ref"]],
+        },
+        {
+            "op": "set_cell_value",
+            "target_ref": run["targets"][1]["target_ref"],
+            "value": "새 가상거래처",
+            "evidence_refs": [evidence["evidence_ref"]],
+            "basis": "derived",
+        },
+    ]
+    route = path + "/" + run["id"]
+    assert (
+        await client.post(
+            route + "/propose", json={"schema_version": 1, "changes": changes + changes}
+        )
+    ).status_code == 422
+    review = (
+        await client.post(route + "/propose", json={"schema_version": 1, "changes": changes})
+    ).json()
+    assert review["status"] == "REVIEW_REQUIRED" and review["draft_file_id"] is None
+    assert len(review["a2ui"]) == 4
+    approved = (
+        await client.post(
+            route + "/approve",
+            json={"base_version_id": run["base_version_id"], "confirm_unverified": True},
+        )
+    ).json()
+    output = (await client.get("/api/v1/files/" + approved["draft_file_id"])).content
+    assert inspect_target(output, "Sheet1", "B4").expected_value == 15000
+    assert inspect_target(output, "Sheet1", "A4").expected_value == "새 가상거래처"
+    assert len((await client.get(path + "?current_only=true")).json()) == 1
+
+
+@pytest.mark.anyio
+async def test_local_rapidocr_redacts_actual_pixels_and_returns_reusable_evidence(workflow):
+    pytest.importorskip("rapidocr")
+    from PIL import Image
+
+    client, path, request, _, _ = workflow
+    source = (FIXTURES / "notice-image.png").read_bytes()
+    saved = await client.post(
+        "/api/v1/files/upload", files={"file": ("notice.png", source, "image/png")}
+    )
+    r = await client.post(
+        path.removesuffix("/runs") + "/image-redactions", json={"image_id": saved.json()["id"]}
+    )
+    assert r.status_code == 201, r.text
+    report = r.json()
+    assert (report["total_lines"], report["redacted_lines"]) == (2, 1)
+    result = await client.get("/api/v1/files/" + report["redacted_file_id"])
+    redacted = Image.open(io.BytesIO(result.content))
+    assert redacted.getpixel((130, 145)) == (0, 0, 0)
+    assert "Comment" not in redacted.info
+    text = (await client.get("/api/v1/files/" + report["source_file_id"])).text
+    assert "15000" in text and "010" not in text and "[가림]" in text
+    run = await client.post(path, json={**request, "source_id": report["source_file_id"]})
+    assert run.status_code == 201 and run.json()["evidence"][0]["text"] in text
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"points": [[0, 0], [800, 0], [800, 20], [0, 20]]},
+        {"score": 0.5},
+        {"score": True},
+        {"points": [[0, 0]] * 4},
+    ],
+)
+def test_uncertain_ocr_never_generates_partial_output(change):
+    pytest.importorskip("PIL")
+    from app.services.documents.images import redact
+
+    with pytest.raises(BadRequestError):
+        redact(
+            (FIXTURES / "notice-image.png").read_bytes(),
+            [
+                {
+                    "points": [[0, 0], [20, 0], [20, 20], [0, 20]],
+                    "text": "tiny",
+                    "score": 1,
+                    **change,
+                }
+            ],
+            {},
+            {},
+        )
+
+
+@pytest.mark.anyio
+async def test_native_hwp_to_approved_excel_over_loopback(workflow, monkeypatch):
+    import asyncio
+    import os
+
+    from app.services.protected_runtime.isolated_claude import supported_binary
+
+    if (
+        os.getenv("POOKA_NATIVE_PRIVACY_TEST", os.getenv("AGENT_KIT_NATIVE_PRIVACY_TEST")) != "1"
+        or not supported_binary()
+    ):
+        pytest.skip("Requires a supported native Claude binary and local listening sockets.")
+    client, path, request, _, _ = workflow
+    run = (await client.post(path, json=request)).json()
+    ref = next(e["evidence_ref"] for e in run["evidence"] if e["text"] == "15000")
+    assert "15000" in str(run["evidence"])
+    response = {
+        "schema_version": 1,
+        "changes": [
+            {
+                "op": "set_cell_value",
+                "target_ref": run["targets"][0]["target_ref"],
+                "value": 15000,
+                "evidence_refs": [ref],
+            }
+        ],
+    }
+    observed = []
+
+    async def endpoint(reader, writer):
+        headers = await reader.readuntil(b"\r\n\r\n")
+        length = next(
+            int(s.split(b":")[1])
+            for s in headers.lower().splitlines()
+            if s.startswith(b"content-length:")
+        )
+        observed.append(json.loads(await reader.readexactly(length)))
+        data = json.dumps({"choices": [{"message": {"content": json.dumps(response)}}]}).encode()
+        writer.write(
+            f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {len(data)}\r\nConnection: close\r\n\r\n".encode()
+            + data
+        )
+        await writer.drain()
+        writer.close()
+
+    async with await asyncio.start_server(endpoint, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        monkeypatch.setattr(settings, "DOCUMENT_LOCAL_BASE_URL", f"http://127.0.0.1:{port}/v1")
+        monkeypatch.setattr(settings, "DOCUMENT_LOCAL_MODEL", "fixture")
+        run_url = path + "/" + run["id"]
+        proposed = await client.post(
+            run_url + "/execute",
+            json={
+                "engine": "claude-local",
+                "evidence_refs": [e["evidence_ref"] for e in run["evidence"]],
+            },
+        )
+        assert proposed.status_code == 200 and proposed.json()["status"] == "DRAFT_READY", (
+            proposed.text
+        )
+    assert len(observed) == 1
+    wire = json.dumps(observed[0], ensure_ascii=False)
+    assert "[PII:ORG_" in wire and "[PII:TEL_" in wire
+    for private in [
+        "가상거래처",
+        "010-0000-0000",
+        run["base_sha256"],
+        "master.xlsx",
+        "notice.hwp",
+        request["source_id"],
+    ]:
+        assert private not in wire
+    approval = await client.post(
+        run_url + "/approve", json={"base_version_id": run["base_version_id"]}
+    )
+    assert approval.status_code == 200 and approval.json()["is_current"]
+    copy = await client.get("/api/v1/files/" + approval.json()["draft_file_id"])
+    assert inspect_target(copy.content, "Sheet1", "B4").expected_value == 15000

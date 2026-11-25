@@ -19,9 +19,9 @@ from app.services.user import UserService
 
 
 @click.group()
-@click.version_option(version="0.1.0", prog_name="agent_kit")
+@click.version_option(version="0.1.0", prog_name="pooka")
 def cli():
-    """agent_kit management CLI."""
+    """pooka management CLI."""
     pass
 
 
@@ -32,7 +32,7 @@ def server_cli():
 
 
 @server_cli.command("run")
-@click.option("--host", default="0.0.0.0", help="Host to bind to")
+@click.option("--host", default="127.0.0.1", help="Host to bind to")
 @click.option("--port", default=8000, type=int, help="Port to bind to")
 @click.option("--reload", is_flag=True, help="Enable auto-reload")
 def server_run(host: str, port: int, reload: bool):
@@ -42,6 +42,7 @@ def server_run(host: str, port: int, reload: bool):
         host=host,
         port=port,
         reload=reload,
+        ws="websockets-sansio",
     )
 
 

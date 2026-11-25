@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Agent Kit · 데스크톱 CLI 목표 아키텍처",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "output": ".archify/architecture-desktop-cli-20261125-131838/desktop-cli.html"
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "chat",
+      "type": "frontend",
+      "label": "Electron 채팅",
+      "sublabel": "작업·우선순위·결과",
+      "explanation": "사용자가 요청과 첨부를 보낸다. 작업 종류별 실행 우선순위와 개별 실행 대상을 선택하며, 채팅 화면에서 실행 상태·승인·결과 파일을 본다."
+    },
+    {
+      "id": "checks",
+      "type": "backend",
+      "label": "도구 가용성 확인",
+      "sublabel": "CLI · ego-lite · 내장 스킬",
+      "explanation": "사용자 기기에서 CLI와 ego-lite의 설치·연결 상태를 확인한다. 앱이 관리하는 OfficeCLI·kordoc·Archify 스킬은 해당 런타임이 준비된 경우 활성화한다. 외부 바이너리 설치와 스킬 등록은 별도 동작이다."
+    },
+    {
+      "id": "selection",
+      "type": "backend",
+      "label": "실행 대상 선택",
+      "sublabel": "로컬 FastAPI",
+      "explanation": "사용자가 직접 지정한 대상을 우선한다. 자동 선택은 해당 작업의 사용자 순서에 따라 준비된 에이전트·모델을 고른다. 보호 모드와 필요한 도구를 지원하는 경로만 선택하며 전송 이후에는 그 대상을 유지한다."
+    },
+    {
+      "id": "prepare",
+      "type": "security",
+      "label": "로컬 입력 검사",
+      "sublabel": "HWP 파싱 · PII 가명처리",
+      "explanation": "kordoc이 기기에서 HWP/HWPX의 본문과 표를 읽는다. 채팅, 추출문과 전달할 문맥의 개인정보를 탐지해 세션 토큰으로 치환한다. Microsoft Presidio는 한국어 탐지 성능을 검증할 후보다. 필수 검사가 실패하면 외부 전송을 멈춘다."
+    },
+    {
+      "id": "vault",
+      "type": "database",
+      "label": "세션 금고",
+      "sublabel": "기기 RAM · TTL",
+      "explanation": "세션 토큰과 원문의 대응표를 기기 메모리에 유지한다. 완료·취소·실패·만료에 맞춰 정리한다."
+    },
+    {
+      "id": "app_agent",
+      "type": "backend",
+      "label": "앱 제어 에이전트",
+      "sublabel": "초기 보호 경로 · PydanticAI",
+      "explanation": "앱이 외부 모델 요청과 반환 도구 결과를 매번 검사하는 초기 보호 경로다. 로컬 작업공간 안의 도구만 중개하며, 보호 경로가 준비되지 않으면 외부 전송 전에 실행을 멈춘다."
+    },
+    {
+      "id": "cli",
+      "type": "backend",
+      "label": "설치된 CLI",
+      "sublabel": "Codex · Claude Code · Gemini",
+      "explanation": "첫 통합은 Codex App Server다. 승인·취소·스트리밍과 세션을 앱 이벤트로 연결한다. 보호 모드에 CLI를 노출하려면 기기에서 파일·도구·송신 경계를 검증해야 한다. CLI 프로세스는 기기에 있고 추론은 선택한 서비스에서 이루어질 수 있다."
+    },
+    {
+      "id": "browser",
+      "type": "frontend",
+      "label": "ego-lite",
+      "sublabel": "선택형 로컬 브라우저",
+      "explanation": "로그인이 필요하면 작업을 멈추고 브라우저 제어권을 사용자에게 넘긴다. 사용자가 계속하기를 선택한 후 같은 Space에서 읽기를 재개한다. 외부에 전달할 브라우저 결과는 앱에서 검사한다."
+    },
+    {
+      "id": "model",
+      "type": "cloud",
+      "label": "외부 모델",
+      "sublabel": "사용자가 허용한 대상",
+      "explanation": "외부 추론을 선택한 경우 요청을 받고 토큰이 포함된 응답을 반환한다. 보호 모드에서는 앱이 허용한 가명 문맥을 전송한다."
+    },
+    {
+      "id": "result",
+      "type": "backend",
+      "label": "로컬 결과 생성",
+      "sublabel": "복원 · OfficeCLI · A2UI",
+      "explanation": "응답의 정확한 세션 토큰만 복원한다. 허용된 Office 문서는 로컬 OfficeCLI로 생성·렌더링하고 다이어그램에는 Archify를 사용한다. 대화에서 파일 카드와 미리보기, 다운로드를 제공한다."
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "사용자 Mac",
+      "wraps": ["chat", "checks", "selection", "prepare", "vault", "app_agent", "cli", "browser", "result"]
+    }
+  ],
+  "connections": [
+    { "id": "chat-request", "from": "chat", "to": "selection", "label": "요청·선호", "variant": "emphasis" },
+    { "id": "detect-capability", "from": "checks", "to": "selection", "label": "가용 상태" },
+    { "id": "route-precheck", "from": "selection", "to": "prepare", "label": "실행 전 검사", "variant": "emphasis" },
+    { "id": "write-token", "from": "prepare", "to": "vault", "label": "토큰 저장", "variant": "security" },
+    { "id": "protected-start", "from": "prepare", "to": "app_agent", "label": "초기 보호 경로", "variant": "emphasis" },
+    { "id": "native-start", "from": "prepare", "to": "cli", "label": "정책 허용 시 CLI", "variant": "dashed" },
+    { "id": "browser-read", "from": "app_agent", "to": "browser", "label": "선택형 읽기", "variant": "dashed" },
+    { "id": "model-traffic", "from": "app_agent", "to": "model", "label": "가명 문맥·응답", "variant": "security" },
+    { "id": "native-inference", "from": "cli", "to": "model", "label": "허용 외부 추론", "variant": "dashed" },
+    { "id": "protected-output", "from": "app_agent", "to": "result", "label": "구조화 결과", "variant": "emphasis" },
+    { "id": "native-output", "from": "cli", "to": "result", "label": "CLI 실행 결과" },
+    { "id": "token-lookup", "from": "result", "to": "vault", "label": "토큰 조회", "variant": "security" },
+    { "id": "chat-results", "from": "result", "to": "chat", "label": "응답·파일 카드", "variant": "emphasis" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "작업 선택과 설치",
+      "items": [
+        "사용자 지정은 자동 순서보다 우선한다. 실행이 시작되면 에이전트와 세션이 유지된다.",
+        "설치와 연결을 확인한 도구만 활성화한다. 미설치 도구는 안내를 표시한다."
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "외부 실행의 보호 조건",
+      "items": [
+        "처음에는 앱 제어 경로에서 입력·이력·첨부·도구 결과를 검사하고, 보호가 검증된 CLI만 이 모드에 추가한다.",
+        "원본, 브라우저 인증과 토큰 대응표는 기기에 남긴다."
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "현재 코드에서 재사용",
+      "items": [
+        "frontend/src/hooks/use-chat.ts의 채팅 이벤트와 backend/app/agents/assistant.py의 스킬 로더를 활용한다.",
+        "backend/kordoc/extract.mjs는 HWP 추출을 제공한다. docs/integration.md에 OfficeCLI와 A2UI 문서 카드가 정리되어 있다."
+      ]
+    }
+  ]
+}

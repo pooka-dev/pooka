@@ -1,0 +1,21 @@
+{
+  "mask": [
+    {"text":"문의 ０１０-１２３４-５６７８로 회신","sensitive":["０１０-１２３４-５６７８"],"public":["문의", "회신"]},
+    {"text":"고객 010-​1234-5678 / 02-234-5678","sensitive":["010-​1234-5678","02-234-5678"],"public":["고객"]},
+    {"text":"담당자 hong@example.test로 연락","sensitive":["hong@example.test"],"public":["연락"]},
+    {"text":"가상 카드 4111 1111 1111 1111","sensitive":["4111 1111 1111 1111"]},
+    {"text":"사업자 123-45-67891 · 품목 P-1234","sensitive":["123-45-67891"],"public":["P-1234"]},
+    {"text":"은행 계좌 101-234-567890","sensitive":["101-234-567890"]},
+    {"header":"성명","text":"김 가 람","sensitive":["김 가 람"]},
+    {"header":"주소","text":"서울시 예시구 합성로 25","sensitive":["서울시 예시구 합성로 25"]},
+    {"text":"가람테크 강하늘 대리에게 전달","dictionary":{"가람테크":"ORG"},"sensitive":["가람테크","강하늘"],"public":["전달"]},
+    {"text":"품목번호 WB-0031, 합계 12,000원","sensitive":[],"public":["WB-0031","12,000"]},
+    {"text":"소식에 김가람이 등장했다","sensitive":["김가람"],"note":"자유 본문 무표지 인명은 결정 규칙의 알려진 미탐이다."}
+  ],
+  "alias": [
+    {"alias":"가람 테크","canonical":"㈜가람테크","approved":true},
+    {"alias":"예시물류","canonical":"예시로지스틱스","approved":true},
+    {"alias":"한빛테크","canonical":"한빛테크놀로지","approved":false},
+    {"alias":"푸른통신","canonical":"푸른통상","approved":false}
+  ]
+}

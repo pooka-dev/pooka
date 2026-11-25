@@ -11,6 +11,7 @@ import logging
 from typing import Any
 
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.conversation import Conversation, Message
 from app.db.models.user import User
@@ -19,9 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 class AdminService:
-    # ``db`` is an AsyncSession (Postgres) or a sync Session (SQLite); typed as
-    # ``Any`` so the one shared implementation accepts both.
-    def __init__(self, db: Any) -> None:
+    def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
     async def workspace_stats(self) -> dict[str, Any]:

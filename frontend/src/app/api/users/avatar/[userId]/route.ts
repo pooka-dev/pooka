@@ -1,6 +1,7 @@
+import { desktopBackendFetch } from "@/lib/desktop-backend-fetch";
 import { NextRequest, NextResponse } from "next/server";
 
-const BACKEND_URL = process.env.BACKEND_URL || "http://localhost:8000";
+const BACKEND_URL = process.env.BACKEND_URL || "http://127.0.0.1:8000";
 
 export async function GET(
   request: NextRequest,
@@ -9,7 +10,7 @@ export async function GET(
   try {
     const { userId } = await params;
 
-    const response = await fetch(`${BACKEND_URL}/api/v1/users/avatar/${userId}`);
+    const response = await desktopBackendFetch(`${BACKEND_URL}/api/v1/users/avatar/${userId}`);
 
     if (!response.ok) {
       return new NextResponse(null, { status: response.status });

@@ -1,4 +1,4 @@
-"""Data access for user-scoped slash command settings (PostgreSQL async)."""
+"""Data access for user-scoped slash command settings."""
 
 from __future__ import annotations
 

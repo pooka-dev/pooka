@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-kit.local/catalogs/document-review/v1/catalog.json",
+  "catalogId": "https://agent-kit.local/catalogs/document-review/v1/catalog.json",
+  "protocolVersion": "1.0",
+  "title": "Local document review",
+  "description": "Trusted local rendering of a proposed change bound to an authenticated run.",
+  "components": {
+    "VerifiedCellChange": {
+      "type": "object",
+      "properties": {
+        "component": {"const": "VerifiedCellChange"},
+        "targetRef": {"type": "string", "minLength": 1}
+      },
+      "required": ["component", "targetRef"]
+    }
+  },
+  "$defs": {
+    "anyComponent": {"$ref": "#/components/VerifiedCellChange"},
+    "anyFunction": {"not": {}}
+  }
+}

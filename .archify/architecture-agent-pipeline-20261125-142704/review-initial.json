@@ -1,0 +1,119 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Agent Kit · 6계층 데스크톱 파이프라인 설계",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "output": ".archify/architecture-agent-pipeline-20261125-142704/agent-pipeline.html"
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "chat",
+      "type": "frontend",
+      "label": "채팅·검토 화면",
+      "sublabel": "Electron · Next.js · A2UI",
+      "explanation": "자료, 기존 Excel, 작업 모드를 입력하고 실행 상태와 출처를 본다. 포털 로그인, 별칭 매칭 확인, 외부 추론과 전송 범위 선택, 변경안 최종 승인은 각각 목적과 상태가 다른 사용자 동작이다. 화면은 FastAPI 루프백 제어 평면에 요청하고 로컬에서 검증한 셀 차이와 원문 근거를 표시한다."
+    },
+    {
+      "id": "collect",
+      "type": "backend",
+      "label": "L1 · 수집·추출",
+      "sublabel": "웹 · 한글 · Excel",
+      "explanation": "ego-lite의 웹 스냅샷, kordoc의 HWP/HWPX, OfficeCLI의 Excel에서 표 구조와 원문 위치를 추출한다. 출력에는 소스 ID, 문단·셀 좌표, 발췌, 서식과 병합 정보가 들어간다. 로그인 만료는 실패 스냅샷과 구분하고 사람이 로그인하면 같은 브라우저 작업을 이어간다. 설계 예산은 약 100 MB와 100~500 ms다. 평가는 HWP 표 행·열 복원 98% 이상, 웹 변경 오탐 알림 5% 미만을 목표로 한다."
+    },
+    {
+      "id": "resolve",
+      "type": "backend",
+      "label": "L2 · 엔티티 통합",
+      "sublabel": "정규화 · 채팅방 별칭",
+      "explanation": "원문·출처 오프셋은 유지하고 띄어쓰기, 법인 표기, 약칭의 동일 엔티티 후보를 만든다. 확정된 방별 별칭은 재사용하고 불확실한 후보는 근거와 함께 사용자에게 확인한다. 한국어 자모 유사도와 rapidfuzz는 비교 후보다. 설계 예산은 약 30 MB와 10 ms 미만이다. 동일 엔티티 통합 재현율과 오병합률을 따로 측정하고 오병합률 0.1% 미만을 목표로 한다."
+    },
+    {
+      "id": "gate",
+      "type": "security",
+      "label": "L3 · 로컬 PII 게이트",
+      "sublabel": "검사 · 가명처리 · RAM 금고",
+      "explanation": "외부 전송이 허용된 경우 입력, 발췌, 이력과 도구 결과를 로컬에서 검사한다. 한국어 표 헤더, 체크섬, 사전, 경량 NER를 순서대로 평가하고 필요 시 지연 로드한다. 토큰과 원문 대응표는 작업 RAM 금고에 둔다. 필수 검사가 실패하거나 정책에서 금지하면 외부 요청을 차단한다. 후보 예산은 탐지 피크 약 300 MB다. 핵심 PII 누락률 1% 미만과 A4 한 장 CPU 처리 150 ms 미만을 검증 목표로 삼는다."
+    },
+    {
+      "id": "route",
+      "type": "backend",
+      "label": "L4 · 에이전트 실행",
+      "sublabel": "로컬 LLM 기본 · 정책 라우팅",
+      "explanation": "사용자 우선순위, 모델 가용성, 도구 권한과 개인정보 조건을 확인한다. 로컬 LLM을 기본으로 쓰고, 외부 추론은 사용자가 허용하고 실제 송신 경계 검증을 통과한 웹 API 또는 CLI 어댑터에서 가명 문맥으로만 실행한다. 반환값은 목표 파일과 셀 위치, 이전 값, 새 값, 근거 ID를 가진 수정안이다. 외부 실행 조정의 설계 예산은 약 50 MB이며 로컬 LLM의 모델 메모리는 별도 측정한다. 스키마 준수 99% 이상, 토큰 원형 유지 99.5% 이상, 근거 없는 수정 비율을 측정한다."
+    },
+    {
+      "id": "patch",
+      "type": "backend",
+      "label": "L5 · 검증·로컬 패치",
+      "sublabel": "토큰 복원 · OfficeCLI · Diff",
+      "explanation": "수정안 스키마, 원문 근거, 대상 버전과 이전 값을 로컬에서 확인한다. 등록된 세션 토큰만 분할 청크까지 고려해 복원한다. A2UI는 셀 차이와 원문 근거를 보여주고, 승인한 변경을 OfficeCLI로 Excel 사본에 적용한다. 수식, 서식, 병합의 보존 여부를 확인한다. 설계 예산은 약 50 MB와 50 ms 미만이며 입출력과 렌더는 별도로 측정한다. 수식·서식 보존 100%와 토큰 복원 실패 0%는 테스트 데이터의 검증 목표다."
+    },
+    {
+      "id": "state",
+      "type": "database",
+      "label": "L6 · 상태·피드백",
+      "sublabel": "SQLite · 파일 · 확정본",
+      "explanation": "작업 이력, 완료된 스냅샷, 초안과 산출물 버전을 로컬에 저장한다. 승인된 사본의 검증과 저장이 성공하면 확정본 포인터를 갱신한다. 실패·용량 초과 때 기존 확정본과 마지막 성공 스냅샷의 보존을 검증한다. 사용자가 확인한 별칭과 마스킹 보정은 방별 피드백으로 L2와 L3에 돌려준다. 설계 예산은 약 30 MB이며 파일·이력 보존량은 별도 디스크 한도로 관리한다."
+    },
+    {
+      "id": "external",
+      "type": "cloud",
+      "label": "허용된 외부 추론",
+      "sublabel": "모델 API · 검증된 CLI 경로",
+      "explanation": "사용자가 허용한 외부 추론 요청에 승인된 가명 문맥을 사용한다. 외부 CLI 프로세스가 기기에 있어도 추론 요청은 기기 밖 경계로 나갈 수 있다. 결과는 제안이며 기기의 L5 검증과 사용자 승인을 거쳐야 문서가 확정된다."
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "사용자 기기 · FastAPI 로컬 제어 평면",
+      "wraps": ["chat", "collect", "resolve", "gate", "route", "patch", "state"]
+    }
+  ],
+  "connections": [
+    { "id": "select-sources", "from": "chat", "to": "collect", "label": "자료·로그인 확인", "variant": "emphasis" },
+    { "id": "structured-source", "from": "collect", "to": "resolve", "label": "표·근거 ID", "variant": "emphasis" },
+    { "id": "confirm-alias", "from": "chat", "to": "resolve", "label": "별칭 확인" },
+    { "id": "entity-context", "from": "resolve", "to": "gate", "label": "정규화한 문맥", "variant": "emphasis" },
+    { "id": "external-choice", "from": "chat", "to": "gate", "label": "외부 전송 허용", "variant": "security" },
+    { "id": "admitted-context", "from": "gate", "to": "route", "label": "정책 통과", "variant": "emphasis" },
+    { "id": "remote-request", "from": "route", "to": "external", "label": "허용된 가명 요청", "variant": "security" },
+    { "id": "remote-response", "from": "external", "to": "route", "label": "수정안 초안", "variant": "dashed" },
+    { "id": "proposal", "from": "route", "to": "patch", "label": "셀 변경안·근거", "variant": "emphasis" },
+    { "id": "approve", "from": "chat", "to": "patch", "label": "Diff 확인·승인" },
+    { "id": "approved-output", "from": "patch", "to": "state", "label": "검증한 승인 사본", "variant": "emphasis" },
+    { "id": "alias-feedback", "from": "state", "to": "resolve", "label": "승인한 별칭", "variant": "dashed" },
+    { "id": "pii-feedback", "from": "state", "to": "gate", "label": "탐지 보정", "variant": "dashed" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "읽는 방법",
+      "items": [
+        "L1~L6을 선택하면 데이터 입출력, 설계 예산과 평가 목표를 확인할 수 있다.",
+        "수집과 변경 탐지에서 시작해 사용자가 승인한 셀만 Excel 사본에 반영한다."
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "저사양 Windows 목표",
+      "items": [
+        "브라우저를 제외한 앱 전체 목표는 유휴 300 MB 이하, 문서 처리·PII 탐지 피크 700 MB 이하다.",
+        "수치는 설계 목표다. 로컬 LLM 사용량은 별도로 기록해 기기별 실행 가능성을 구분한다."
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "원문과 외부 전송",
+      "items": [
+        "원본, 승인 파일, 브라우저 인증과 RAM 금고는 기기에 남긴다.",
+        "사용자의 전송 선택과 L3 검사에 모두 통과한 가명 문맥이 외부 추론 경계를 건넌다."
+      ]
+    }
+  ]
+}

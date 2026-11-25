@@ -1,0 +1,19 @@
+# 현재 사양
+
+이 인덱스는 구현되어 확인할 수 있는 동작을 안내합니다. 제품 목표는 [프로젝트 기획서](../product-plan.md), 향후 동작과 검증 계획은 [agent-work](../../agent-work/README.md), 결정의 근거는 [ADR](../adr/README.md)에서 확인합니다.
+
+| 흐름 | 사양 |
+| --- | --- |
+| 루프백 FastAPI·Next.js, SQLite와 로컬 파일 | [애플리케이션 구조](../architecture.md) · [로컬 실행](../deploy.md) |
+| 문서와 다이어그램 도구, A2UI 렌더링 | [통합과 보안 경계](../integration.md) |
+| 로컬 CLI가 호출하는 Archify 도구 | [stdio MCP와 실행 조건](../integration.md#local-cli-agents) |
+| 채팅 첨부파일, HWP·HWPX, 원본 다운로드 | [파일 처리](../file-processing.md) |
+| Electron 트레이·로컬 저장·시간대 예약·로그인 인계 | [데스크톱 사용과 웹 수집](desktop-runtime.md) |
+| 문서 정규화·셀 변경·출처·버전 승인 및 복원 | [문서 검토](document-review.md) |
+| 채팅의 PII 탐지와 복원 | [보호 방식과 로컬 탐지 모델](../integration.md#personal-data-protection-optional) |
+| 문서 모델 선택·발신 미리보기·한국어 NER·터미널 프록시 | [보호 실행과 검증 결과](protected-runtime.md) |
+| 계정과 리소스 접근 | [권한](../permissions.md) |
+
+기본 개발 실행에서는 `MEDIA_DIR/pooka.sqlite3`에 기록을 보관하며 `SQLITE_DB_PATH`로 파일을 지정할 수 있습니다. 첨부 원본과 생성한 결과물은 기기의 저장 경로에서 조회합니다. 플랫폼·계정·품질 검증 범위는 [Known limitations](../known-limitations.md)에서 확인합니다.
+
+동작을 바꿀 때 해당 사양의 진입점, 입력과 출력, 실패 시 동작을 갱신합니다. 실제 방 작업에서 HWPX 근거 확인부터 Excel 승인까지의 흐름을 [15초 화면 기록](../../frontend/public/document-workflow.gif)에서 볼 수 있습니다.

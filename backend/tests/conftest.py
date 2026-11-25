@@ -6,7 +6,11 @@ See: https://anyio.readthedocs.io/en/stable/testing.html
 """
 # ruff: noqa: I001 - Imports structured for Jinja2 template conditionals
 
-from collections.abc import AsyncGenerator
+import os
+import subprocess
+import sys
+from collections.abc import AsyncGenerator, Callable
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -24,6 +28,32 @@ def anyio_backend() -> str:
     Options: "asyncio" or "trio". We use asyncio since that's what uvicorn uses.
     """
     return "asyncio"
+
+
+@pytest.fixture
+def sqlite_db_path(tmp_path: Path) -> Path:
+    return tmp_path / "runtime" / "pooka.sqlite3"
+
+
+@pytest.fixture
+def run_alembic(sqlite_db_path: Path) -> Callable[..., str]:
+    """Run migrations against a temporary file, even if the app has a configured DB."""
+    backend_dir = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "SQLITE_DB_PATH": str(sqlite_db_path)}
+
+    def run(*args: str) -> str:
+        result = subprocess.run(
+            [sys.executable, "-m", "alembic", *args],
+            cwd=backend_dir,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert result.returncode == 0, f"alembic {' '.join(args)} failed:\n{result.stderr}"
+        return result.stdout
+
+    return run
 
 
 @pytest.fixture

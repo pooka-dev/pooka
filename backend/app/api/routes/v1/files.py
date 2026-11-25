@@ -20,7 +20,7 @@ async def upload_file(
     file: UploadFile = File(...),
 ) -> Any:
     """Upload a file for use in chat."""
-    data = await file.read()
+    data = await file.read(file_upload_svc.MAX_UPLOAD_SIZE + 1)
     chat_file = await file_upload_svc.upload(
         user_id=current_user.id,
         file_data=data,
@@ -61,21 +61,23 @@ async def download_file(
     if not file_path:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found on disk")
 
-    # FastAPI's ``FileResponse(filename=...)`` always uses ``attachment`` —
-    # build the header manually so we can switch to ``inline`` for previews.
     mode = "attachment" if disposition == "attachment" else "inline"
-    safe_name = chat_file.filename.replace('"', "")
     # The chat file-preview panel embeds this URL in an iframe (PDFs, HTML,
     # etc). Default ``X-Frame-Options: DENY`` from SecurityHeadersMiddleware
     # would break that, so opt this endpoint down to SAMEORIGIN. The CSP
     # ``frame-ancestors 'self'`` is the modern equivalent — browsers honor
     # whichever they recognize.
     headers = {
-        "Content-Disposition": f'{mode}; filename="{safe_name}"',
         "X-Frame-Options": "SAMEORIGIN",
         "Content-Security-Policy": "frame-ancestors 'self'",
     }
-    return FileResponse(path=file_path, media_type=chat_file.mime_type, headers=headers)
+    return FileResponse(
+        path=file_path,
+        media_type=chat_file.mime_type,
+        filename=chat_file.filename,
+        content_disposition_type=mode,
+        headers=headers,
+    )
 
 
 @router.get("/{file_id}/info", response_model=FileInfo)

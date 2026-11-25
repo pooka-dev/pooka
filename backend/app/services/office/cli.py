@@ -31,7 +31,7 @@ _FIXED_ENV = {
 # API keys and database credentials never do.
 # OFFICECLI_MMDC is left out on purpose: it would enable browser-based diagram
 # rendering, and the guard only allows render=native.
-_PASSTHROUGH_ENV = ("PATH", "LANG", "LC_ALL", "TZ")
+_PASSTHROUGH_ENV = ("PATH", "LANG", "LC_ALL", "TZ", "SystemRoot", "WINDIR")
 
 
 def resolve_binary(configured: str) -> str | None:
@@ -99,8 +99,9 @@ class OfficeCli:
     @staticmethod
     async def _kill(proc: asyncio.subprocess.Process) -> None:
         """Kill officecli and anything it started (browsers, mmdc)."""
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(proc.pid, signal.SIGKILL)
+        if os.name == "posix":
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGKILL)
         with contextlib.suppress(ProcessLookupError):
             proc.kill()
         with contextlib.suppress(Exception):
@@ -123,7 +124,7 @@ class OfficeCli:
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                start_new_session=True,  # own process group → killpg reaches children
+                start_new_session=os.name == "posix",  # own process group → killpg reaches children
             )
         except OSError as e:
             raise OfficeUnavailableError(

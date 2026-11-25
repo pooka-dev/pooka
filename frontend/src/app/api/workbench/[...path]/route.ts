@@ -1,0 +1,87 @@
+import { NextRequest, NextResponse } from "next/server";
+import { desktopBackendFetch } from "@/lib/desktop-backend-fetch";
+import { workbenchBackendPath } from "@/lib/workbench-routes";
+
+const MAX_JSON_BYTES = 5 * 1024 * 1024;
+async function smallBody(request: NextRequest) {
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let text = "",
+    size = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_JSON_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return text + decoder.decode();
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function forward(request: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
+  const path = workbenchBackendPath(request.method, (await params).path);
+  if (!path) return NextResponse.json({ detail: "Unknown operation" }, { status: 404 });
+  const token = request.cookies.get("access_token")?.value;
+  if (!token) return NextResponse.json({ detail: "로그인이 필요합니다." }, { status: 401 });
+  const origin = request.headers.get("origin");
+  if (
+    request.method !== "GET" &&
+    origin &&
+    origin !== `${request.nextUrl.protocol}//${request.headers.get("host")}`
+  ) {
+    return NextResponse.json({ detail: "허용되지 않은 요청입니다." }, { status: 403 });
+  }
+  try {
+    const backend = process.env.BACKEND_URL || "http://127.0.0.1:8000";
+    const target = new URL(path, backend);
+    if (request.method === "GET" && path.endsWith("/documents/runs")) {
+      for (const key of ["limit", "skip", "current_only"]) {
+        const value = request.nextUrl.searchParams.get(key);
+        if (value !== null) target.searchParams.set(key, value);
+      }
+    }
+    const body = request.method === "GET" ? undefined : await smallBody(request);
+    if (body === null)
+      return NextResponse.json({ detail: "요청 크기가 5 MiB를 초과했습니다." }, { status: 413 });
+    const response = await desktopBackendFetch(target, {
+      method: request.method,
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body,
+      cache: "no-store",
+      redirect: "error",
+      signal: request.signal,
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => null);
+      const detail = [error?.detail, error?.error?.message, error?.message].find(
+        (v) => typeof v === "string",
+      );
+      return NextResponse.json(
+        { detail: detail ?? `요청을 완료하지 못했습니다 (${response.status}).` },
+        { status: response.status },
+      );
+    }
+    return new NextResponse(response.body, {
+      status: response.status,
+      headers: {
+        "Cache-Control": "private, no-store",
+        "Content-Type":
+          path.endsWith("/cli-chat") && request.method === "POST"
+            ? "application/x-ndjson"
+            : "application/json",
+      },
+    });
+  } catch {
+    return NextResponse.json({ detail: "로컬 서버에 연결할 수 없습니다." }, { status: 502 });
+  }
+}
+
+export { forward as GET, forward as POST, forward as PUT, forward as PATCH, forward as DELETE };

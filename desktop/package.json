@@ -1,0 +1,47 @@
+{
+  "name": "pooka-desktop",
+  "productName": "pooka",
+  "description": "Local document and monitoring workspace",
+  "author": "pooka contributors",
+  "version": "0.1.0",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "node start.cjs",
+    "test": "node --test runtime.test.cjs sample-memory.test.cjs",
+    "test:smoke": "node --test smoke.cjs",
+    "package": "node stage.cjs && electron-builder --publish never"
+  },
+  "build": {
+    "appId": "org.agentkit.desktop",
+    "files": [
+      "main.cjs",
+      "runtime.cjs",
+      "preload.cjs",
+      "preview.cjs",
+      "package.json",
+      "tray.png"
+    ],
+    "extraResources": [
+      {
+        "from": "stage",
+        "to": "runtime"
+      }
+    ],
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.productivity"
+    },
+    "win": {
+      "target": "nsis"
+    }
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "node": "24.18.0"
+  },
+  "allowScripts": {
+    "node": true
+  }
+}

@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "pooka 데스크톱 우선 목표 아키텍처",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "output": ".archify/architecture-desktop-first-20261125-123745/desktop-first.html"
+  },
+  "layout": { "mode": "auto" },
+  "components": [
+    {
+      "id": "electron",
+      "type": "frontend",
+      "label": "Electron 메인",
+      "sublabel": "앱 시작과 종료",
+      "explanation": "첫 작업 001에서 번들된 Next.js와 FastAPI를 실행하고 준비 상태와 종료를 관리한다. 로컬 포트와 앱 세션 인증은 실행 시점에 설정한다."
+    },
+    {
+      "id": "local_web",
+      "type": "frontend",
+      "label": "앱 화면과 Next.js",
+      "sublabel": "standalone · A2UI",
+      "explanation": "Electron에서 기존 Next.js 화면을 연다. 로그인, 첨부, 미리보기 HTTP 요청은 BFF를 거친다. 화면의 채팅 WebSocket은 인증된 로컬 FastAPI에 연결하며 런타임 주소 전달은 작업 001을 따른다."
+    },
+    {
+      "id": "local_agent",
+      "type": "backend",
+      "label": "로컬 FastAPI",
+      "sublabel": "에이전트 · 루프백",
+      "explanation": "채팅 스트림과 도구 실행을 조율하고 문서 처리와 기기 저장소 접근을 담당한다. 보호 모드에서 클라우드 모델을 선택하면 가명처리 문맥을 전송하고, 필수 탐지기가 응답하지 않으면 전송을 중단한다."
+    },
+    {
+      "id": "document_tools",
+      "type": "backend",
+      "label": "로컬 문서 도구",
+      "sublabel": "OfficeCLI · kordoc · Archify",
+      "explanation": "kordoc으로 HWP·HWPX를 읽고, OfficeCLI로 Office 파일을 만들며, Archify로 다이어그램을 렌더링한다. 생성 결과는 대화별 작업공간에 남고 앱에서 미리보기와 다운로드를 제공한다."
+    },
+    {
+      "id": "device_data",
+      "type": "database",
+      "label": "기기 저장소",
+      "sublabel": "SQLite · 파일 · 대응표",
+      "explanation": "대화, 원본 첨부, 추출문, 생성 파일과 개인정보 토큰 대응표를 앱 데이터 폴더에 저장한다. 배포용 SQLite와 업데이트 검증은 작업 002와 004에 포함된다."
+    },
+    {
+      "id": "pii_detector",
+      "type": "security",
+      "label": "로컬 PII 탐지",
+      "sublabel": "규칙 · 탐지 모델",
+      "explanation": "탐지 결과를 로컬 에이전트로 돌려주고, 에이전트가 전송 경계를 적용한다. 기기에 연결한 탐지 모델은 응답을 생성하는 메인 LLM과 별개다."
+    },
+    {
+      "id": "local_model",
+      "type": "backend",
+      "label": "로컬 메인 LLM",
+      "sublabel": "선택형 기기 추론"
+    },
+    {
+      "id": "cloud_model",
+      "type": "cloud",
+      "label": "클라우드 LLM",
+      "sublabel": "선택형 외부 추론"
+    },
+    {
+      "id": "hosted_app",
+      "type": "frontend",
+      "label": "호스팅 웹",
+      "sublabel": "Next.js · FastAPI",
+      "explanation": "독립 웹 배포가 로그인, 채팅, 첨부와 결과물 다운로드를 제공한다. 호스팅 서비스는 자체 저장소에 웹 대화와 작업공간을 관리하며 데스크톱 앱 없이도 동작한다."
+    },
+    {
+      "id": "hosted_data",
+      "type": "database",
+      "label": "웹 저장소",
+      "sublabel": "PostgreSQL · 파일"
+    },
+    {
+      "id": "device_connector",
+      "type": "security",
+      "label": "기기 커넥터",
+      "sublabel": "후속 구상 · 등록 기기",
+      "explanation": "웹에서 로컬 작업을 보낼 수요가 확인되면 별도 구현한다. 기기에서 외부 서버로 먼저 연결한 뒤 허용된 작업만 로컬에서 실행한다."
+    },
+    {
+      "id": "device_broker",
+      "type": "messagebus",
+      "label": "기기 작업 중계",
+      "sublabel": "후속 구상 · 작업 요청",
+      "explanation": "등록 기기 연결과 작업 상태를 관리한다. 웹에는 공유가 승인된 결과물만 전달한다. 기기가 연결되지 않은 동안에는 상태를 웹에 표시한다."
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "사용자 Mac",
+      "wraps": ["electron", "local_web", "local_agent", "document_tools", "device_data", "pii_detector", "local_model", "device_connector"]
+    },
+    {
+      "kind": "region",
+      "label": "독립 호스팅 서버",
+      "wraps": ["hosted_app", "hosted_data", "device_broker"]
+    }
+  ],
+  "connections": [
+    { "id": "start-next", "from": "electron", "to": "local_web", "label": "시작·종료", "variant": "emphasis" },
+    { "id": "start-api", "from": "electron", "to": "local_agent", "label": "시작·종료" },
+    { "id": "local-session", "from": "local_web", "to": "local_agent", "label": "인증 HTTP·WS", "variant": "emphasis" },
+    { "id": "process-files", "from": "local_agent", "to": "document_tools", "label": "읽기·생성" },
+    { "id": "save-locally", "from": "local_agent", "to": "device_data", "label": "읽기·저장" },
+    { "id": "detect-pii", "from": "local_agent", "to": "pii_detector", "label": "개인정보 검사", "variant": "security" },
+    { "id": "local-inference", "from": "local_agent", "to": "local_model", "label": "로컬 추론 선택", "variant": "dashed" },
+    { "id": "masked-request", "from": "local_agent", "to": "cloud_model", "label": "보호 모드 가명 문맥", "variant": "security" },
+    { "id": "save-web", "from": "hosted_app", "to": "hosted_data", "label": "웹 데이터 저장" },
+    { "id": "queue-device-job", "from": "hosted_app", "to": "device_broker", "label": "후속 작업 등록", "variant": "dashed" },
+    { "id": "pair-outbound", "from": "device_connector", "to": "device_broker", "label": "기기 발신 HTTPS·WS", "variant": "dashed" },
+    { "id": "run-approved-job", "from": "device_connector", "to": "local_agent", "label": "허용 작업 실행", "variant": "dashed" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "첫 태스크 001", "items": ["Electron이 로컬 Next.js와 FastAPI의 실행·종료를 관리한다.", "앱 세션으로 인증한 채팅과 문서 미리보기를 검증한다."] },
+    { "dot": "emerald", "title": "첫 설치본", "items": ["작업 002~004에서 SQLite, 전송 경계와 macOS 설치본을 검증한다.", "HWP 첨부를 읽고 Word를 생성하는 흐름에서 원본과 산출물은 기기에 저장한다."] },
+    { "dot": "rose", "title": "후속 범위", "items": ["작업 005는 권한이 분리된 브라우저에서 공개 페이지 읽기를 검증한다.", "작업 006은 독립 웹 배포다. 등록 기기 작업 채널은 별도 백로그다."] }
+  ]
+}

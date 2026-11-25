@@ -4,7 +4,7 @@ import { test, expect } from "@playwright/test";
 test.describe("Home Page", () => {
   test("should load the home page", async ({ page }) => {
     await page.goto("/");
-    await expect(page).toHaveTitle(/agent_kit/i);
+    await expect(page).toHaveTitle("pooka");
   });
 
   test("should have navigation elements", async ({ page }) => {

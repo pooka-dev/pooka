@@ -44,6 +44,15 @@ COPY scripts/install-archify.sh /tmp/install-archify.sh
 RUN sh /tmp/install-archify.sh /opt
 
 
+# kordoc stage — pin the HWP/HWPX parser and its dependencies with the npm lockfile.
+# Share this Node runtime with Archify. Text extraction needs no OCR dependencies.
+FROM node:22-bookworm-slim AS kordoc
+WORKDIR /opt/kordoc
+COPY kordoc/package.json kordoc/package-lock.json ./
+RUN npm ci --omit=optional --ignore-scripts
+COPY kordoc/extract.mjs ./
+
+
 # Runtime stage
 FROM python:3.12-slim
 
@@ -55,11 +64,11 @@ WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app /app
 
-# OfficeCLI is a self-contained .NET binary; it needs ICU for globalization.
+# ICU for OfficeCLI globalization and libatomic for the copied Node runtime.
 RUN apt-get update \
     && ICU_PKG="$(apt-cache search --names-only '^libicu[0-9]+$' | cut -d' ' -f1 | head -n1)" \
     && test -n "$ICU_PKG" || { echo "No libicu package found" >&2; exit 1; } \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$ICU_PKG" \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$ICU_PKG" libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=officecli /opt/officecli/officecli /usr/local/bin/officecli
 # Fail the build, not the first request, if the binary cannot start here.
@@ -68,13 +77,15 @@ ENV OFFICECLI_BIN=/usr/local/bin/officecli \
     OFFICECLI_SKIP_UPDATE=1 \
     OFFICECLI_NO_AUTO_INSTALL=1
 
-# Archify (diagram tools) needs Node.js 18+; Debian's package is enough.
-RUN apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nodejs \
-    && rm -rf /var/lib/apt/lists/*
+# Run Archify and kordoc on the same Node.js runtime.
+COPY --from=kordoc /usr/local/bin/node /usr/local/bin/node
+COPY --from=kordoc /usr/local/LICENSE /usr/local/share/licenses/node/LICENSE
+COPY --from=kordoc /opt/kordoc /opt/kordoc
+ENV KORDOC_DIR=/opt/kordoc
+RUN "$KORDOC_DIR/node_modules/.bin/kordoc" --version && node --check "$KORDOC_DIR/extract.mjs"
 COPY --from=archify /opt/archify /opt/archify
 # Fail the build, not the first request, if Node cannot render a diagram here.
-RUN node -e 'process.exit(+process.versions.node.split(".")[0] >= 18 ? 0 : 1)' \
+RUN node -e 'process.exit(+process.versions.node.split(".")[0] >= 20 ? 0 : 1)' \
     && cd /tmp && ARCHIFY_UPDATE_CHECK_DISABLED=1 node /opt/archify/bin/archify.mjs deliver architecture \
        /opt/archify/examples/web-app.architecture.json /tmp/archify-check.html --json --quality standard >/dev/null \
     && rm -f /tmp/archify-check.*
@@ -94,6 +105,6 @@ EXPOSE 8000
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD python -c "import httpx; httpx.get('http://localhost:8000/api/v1/health')" || exit 1
+    CMD python -c "import httpx; httpx.get('http://127.0.0.1:8000/api/v1/health/ready').raise_for_status()" || exit 1
 
-CMD ["python", "-m", "cli.commands", "server", "run", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "pooka db upgrade && exec pooka server run --host 0.0.0.0"]

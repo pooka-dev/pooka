@@ -62,6 +62,13 @@ class PiiVault:
     def __len__(self) -> int:
         return len(self._by_token)
 
+    def clear(self) -> None:
+        self._by_token.clear()
+        self._by_value.clear()
+        self._kinds.clear()
+        self._counters.clear()
+        self._pattern = None
+
     def token_for(self, kind: str, value: str) -> str:
         """The token for ``value``, creating one if it is new."""
         token = self._by_value.get(value)

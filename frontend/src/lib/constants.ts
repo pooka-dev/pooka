@@ -1,4 +1,4 @@
-export const APP_NAME = "agent_kit";
+export const APP_NAME = "pooka";
 export const APP_DESCRIPTION = "A FastAPI project";
 
 export const API_ROUTES = {
@@ -62,7 +62,14 @@ export const ROUTES = {
 } as const;
 
 // WebSocket URL (for chat - direct to backend, use wss:// in production)
-export const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000";
+const desktopPort =
+  typeof window !== "undefined"
+    ? (window as Window & { agentKitDesktop?: { apiPort: number } }).agentKitDesktop?.apiPort
+    : undefined;
+
+export const WS_URL = desktopPort
+  ? `ws://127.0.0.1:${desktopPort}`
+  : process.env.NEXT_PUBLIC_WS_URL || "ws://127.0.0.1:8000";
 
 // Backend API URL (public, for direct links like API docs)
-export const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+export const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";

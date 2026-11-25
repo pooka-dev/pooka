@@ -1,3 +1,4 @@
+import { desktopBackendFetch } from "@/lib/desktop-backend-fetch";
 import Link from "next/link";
 import { ArrowLeft, MessageSquare } from "lucide-react";
 import { DemoReplay } from "@/components/demo/demo-replay";
@@ -11,9 +12,9 @@ interface DemoConversation {
 
 async function fetchDemo(id: string): Promise<DemoConversation | null> {
   if (!/^[0-9a-fA-F-]{36}$/.test(id)) return null;
-  const baseUrl = process.env.BACKEND_URL || "http://localhost:8000";
+  const baseUrl = process.env.BACKEND_URL || "http://127.0.0.1:8000";
   try {
-    const res = await fetch(`${baseUrl}/api/v1/demos/${id}`, { cache: "no-store" });
+    const res = await desktopBackendFetch(`${baseUrl}/api/v1/demos/${id}`, { cache: "no-store" });
     if (!res.ok) return null;
     return res.json();
   } catch {

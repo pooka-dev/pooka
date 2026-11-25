@@ -1,0 +1,49 @@
+"""SQLite preferences and room-approved aliases. Token mappings exist only in RAM."""
+
+from uuid import UUID
+
+from sqlalchemy import JSON, ForeignKey, String, Uuid
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import Base
+
+
+class RuntimePriority(Base):
+    __tablename__ = "runtime_priorities"
+    user_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    task: Mapped[str] = mapped_column(String(16), primary_key=True)
+    engines: Mapped[list[str]] = mapped_column(JSON)
+
+
+class RoomAlias(Base):
+    __tablename__ = "alias_map"
+    conversation_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("conversations.id", ondelete="CASCADE"), primary_key=True
+    )
+    alias: Mapped[str] = mapped_column(String(256), primary_key=True)
+    canonical: Mapped[str] = mapped_column(String(256))
+    kind: Mapped[str] = mapped_column(String(12))
+
+
+class CliTurn(Base):
+    """Local transcript, never selected as history by another runner."""
+
+    __tablename__ = "cli_turns"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    conversation_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    engine: Mapped[str] = mapped_column(String(16))
+    prompt: Mapped[str] = mapped_column(String)
+    answer: Mapped[str] = mapped_column(String)
+
+
+class RuntimeLocalModel(Base):
+    __tablename__ = "runtime_local_models"
+    user_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    base_url: Mapped[str] = mapped_column(String(256))
+    model: Mapped[str] = mapped_column(String(256))

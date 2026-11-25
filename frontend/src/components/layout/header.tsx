@@ -118,6 +118,7 @@ export function Header() {
 
           <Link
             href={ROUTES.DASHBOARD}
+            aria-label={APP_NAME}
             className="flex items-center gap-2 pr-1 text-sm font-bold tracking-tight sm:text-base"
           >
             <span

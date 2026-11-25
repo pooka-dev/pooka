@@ -1,0 +1,45 @@
+name: Local desktop installers
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@v10.2.0
+      - name: Prepare pinned native tools
+        shell: bash
+        run: |
+          backend/scripts/install-officecli.sh
+          backend/scripts/install-archify.sh
+          mkdir -p backend/.bin/kordoc
+          cp backend/kordoc/{extract.mjs,package.json,package-lock.json} backend/.bin/kordoc/
+          npm ci --prefix backend/.bin/kordoc --omit=optional --ignore-scripts
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+      - run: npm ci
+        working-directory: desktop
+      - run: npm test
+        working-directory: desktop
+      - run: npm run package
+        working-directory: desktop
+      - run: npm run test:smoke
+        working-directory: desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pooka-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/*.exe
+            THIRD_PARTY_NOTICES.md
+          if-no-files-found: error

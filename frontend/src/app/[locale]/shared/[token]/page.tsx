@@ -1,3 +1,4 @@
+import { desktopBackendFetch } from "@/lib/desktop-backend-fetch";
 import { MessageSquare } from "lucide-react";
 
 import { formatDateTime } from "@/lib/utils";
@@ -9,8 +10,8 @@ interface SharedConversationPageProps {
 async function fetchSharedConversation(token: string) {
   // Validate token contains only safe characters (base64url)
   if (!/^[A-Za-z0-9_-]+$/.test(token)) return null;
-  const baseUrl = process.env.BACKEND_URL || "http://localhost:8000";
-  const res = await fetch(`${baseUrl}/api/v1/conversations/shared/${encodeURIComponent(token)}`, {
+  const baseUrl = process.env.BACKEND_URL || "http://127.0.0.1:8000";
+  const res = await desktopBackendFetch(`${baseUrl}/api/v1/conversations/shared/${encodeURIComponent(token)}`, {
     cache: "no-store",
   });
   if (!res.ok) return null;

@@ -1,0 +1,272 @@
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.engine import URL
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from app.core.config import settings
+from app.core.exceptions import NotFoundError
+from app.db.base import Base
+from app.db.models.conversation import Conversation, Message
+from app.db.models.monitor import MonitorRun
+from app.db.models.user import User
+from app.db.session import create_sqlite_engine
+from app.schemas.monitor import MonitorInput
+from app.services.monitoring import service
+from app.services.monitoring.browser import Capture
+from app.services.storage_budget import StorageFull, reserve_bytes, set_limit, usage
+
+
+@pytest.fixture
+async def database(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "MEDIA_DIR", tmp_path)
+    engine = create_sqlite_engine(
+        URL.create("sqlite+aiosqlite", database=str(tmp_path / "db.sqlite3"))
+    )
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory.begin() as db:
+        user = User(email="test@example.test")
+        db.add(user)
+        await db.flush()
+        room = Conversation(user_id=user.id)
+        db.add(room)
+        await db.flush()
+        rule = await service.create(
+            db, room.id, MonitorInput(name="구매 공지", url="https://vendor.example/notices")
+        )
+    yield factory, room, rule
+    await engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_capture_checkpoints_approval_and_delta(database):
+    factory, room, rule = database
+    now = datetime.now(UTC)
+    for step in ["login", "first", "same", "changed", "cancelled", "storage"]:
+        async with factory.begin() as db:
+            current = await service.get_rule(db, room.id, rule.id)
+            await service.act(db, current, "resume" if step == "first" else "run")
+            run_id = current.active_id
+            await service.act(db, current, "run")
+            assert run_id == current.active_id
+        async with factory.begin() as db:
+            job = await service.claim_job(db, now)
+            assert job[0] == run_id
+            assert job[3] == (42 if step == "first" else None)
+            assert await service.claim_job(db, now) is None
+        async with factory.begin() as db:
+            if step == "cancelled":
+                await service.act(db, await service.get_rule(db, room.id, rule.id), "cancel")
+            if step == "storage":
+                set_limit(1)
+            result = (
+                Capture("WAITING_AUTH", space=42)
+                if step == "login"
+                else Capture("COLLECTED", "공지 A" if step in {"first", "same"} else "공지 " + step)
+            )
+            await service.publish(db, run_id, result)
+            await service.publish(db, run_id, result)
+            expected = {
+                "login": "WAITING_AUTH",
+                "first": "BASELINE_SAVED",
+                "same": "SKIPPED_NO_CHANGE",
+                "changed": "CHANGED",
+                "cancelled": "CANCELLED",
+                "storage": "STORAGE_FULL",
+            }
+            assert (await db.get(MonitorRun, run_id)).status == expected[step]
+    async with factory.begin() as db:
+        assert await db.scalar(select(func.count()).select_from(Message)) == 2
+        with pytest.raises(NotFoundError):
+            await service.check_room(db, room.id, uuid4())
+
+
+@pytest.mark.anyio
+async def test_recovery_coalesces_and_requires_a_decision(database):
+    factory, room, rule = database
+    now = datetime.now(UTC)
+    async with factory.begin() as db:
+        current = await service.get_rule(db, room.id, rule.id)
+        current.next_due = now - timedelta(days=2)
+        await db.flush()
+        await service.advance_due(db, now, recovered_at=now)
+        await db.refresh(current)
+        assert current.missed_count == 3
+        assert not current.active_id
+        await service.advance_due(db, now)
+        await service.act(db, current, "confirm")
+        assert current.active_id and current.missed_count == 0
+        assert await db.scalar(select(func.count()).select_from(MonitorRun)) == 1
+
+
+def test_concurrent_reservations_and_existing_files(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "MEDIA_DIR", tmp_path)
+    (tmp_path / "source.txt").write_bytes(b"a" * 50)
+    base = set_limit(1000)["used_bytes"]
+    with reserve_bytes(900 - base), pytest.raises(StorageFull), reserve_bytes(150):
+        pass
+    set_limit(1)
+    assert (tmp_path / "source.txt").stat().st_size == 50 and usage()["free_bytes"] > 0
+
+
+@pytest.mark.anyio
+async def test_public_search_blocks_sensitive_query_before_request():
+    from app.core.exceptions import BadRequestError
+    from app.services.monitoring.search import SearchRequest, parse_results, public_search
+
+    with pytest.raises(BadRequestError):
+        await public_search(SearchRequest(query="010-1234-5678", allow_external=True), {}, {})
+    with pytest.raises(BadRequestError):
+        await public_search(SearchRequest(query="공개 자료"), {}, {})
+    result = parse_results(
+        b'<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fnotice">Notice</a><a class="result__a" href="javascript:foo">Invalid</a>'
+    )
+    assert [r.url for r in result] == ["https://example.org/notice"]
+
+
+def test_yaml_preview_validates_refs_without_registering():
+    from app.core.exceptions import BadRequestError
+    from app.services.monitoring.definition import preview
+
+    definition = """
+Task: {name: notices, url: 'https://example.org/news', selector: main, skill: ego-browser}
+Skill: {name: ego-browser}
+Trigger: {task: notices, interval_minutes: 5, timezone: UTC}
+"""
+    assert preview(definition).interval_minutes == 5
+    for invalid in [
+        definition.replace("task: notices", "task: other"),
+        definition.replace("ego-browser", "other"),
+        "Task: &a [*a]",
+    ]:
+        with pytest.raises(BadRequestError):
+            preview(invalid)
+
+
+@pytest.mark.anyio
+async def test_portal_handoff_delta_to_approved_workbook(database, monkeypatch):
+    from app.schemas.documents import CellChange, Proposal, RunApprove, RunCreate
+    from app.services.documents import DocumentService
+    from app.services.documents.facade import XLSX
+    from app.services.file_upload import FileUploadService
+    from app.services.monitoring import summary
+    from app.services.monitoring.summary import prepare, summarize
+
+    factory, room, rule = database
+    calls = []
+
+    async def model(url, headers, data):
+        calls.append(data["messages"][1]["content"])
+        return "공지가 15000원으로 갱신됐습니다."
+
+    monkeypatch.setattr(settings, "DOCUMENT_LOCAL_MODEL", "fixture")
+    monkeypatch.setattr(summary, "complete_request", model)
+
+    async def capture(step, result):
+        async with factory.begin() as db:
+            current = await service.get_rule(db, room.id, rule.id)
+            current.summary_engine = "local"
+            await service.act(db, current, step)
+            job = await service.claim_job(db, datetime.now(UTC))
+        report = None
+        if result.status == "COLLECTED":
+            async with factory.begin() as db:
+                request = await prepare(db, job[0], result.text)
+            if request:
+                report = await summarize(request)
+        async with factory.begin() as db:
+            await service.publish(db, job[0], result, report)
+            return await db.get(MonitorRun, job[0])
+
+    await capture("run", Capture("WAITING_AUTH", space=77))
+    first = await capture("resume", Capture("COLLECTED", "공통 제목\n12000"))
+    assert first.status == "BASELINE_SAVED" and not calls
+    same = await capture("run", Capture("COLLECTED", "공통 제목\n12000"))
+    assert same.status == "SKIPPED_NO_CHANGE" and not calls
+    changed = await capture("run", Capture("COLLECTED", "공통 제목\n15000\n010-1234-5678"))
+    assert changed.status == "CHANGED" and len(calls) == 1
+    assert "공통 제목" not in calls[0] and "010-1234-5678" not in calls[0] and "[PII:" in calls[0]
+    async with factory.begin() as db:
+        original = (Path(__file__).parent / "fixtures/documents/master.xlsx").read_bytes()
+        book = await FileUploadService(db).upload(
+            user_id=room.user_id, file_data=original, filename="report.xlsx", content_type=XLSX
+        )
+        docs = DocumentService(db, room.id, room.user_id)
+        run = await docs.start(
+            RunCreate(
+                workbook_id=book.id, source_id=changed.source_file_id, sheet="Sheet1", cell="B4"
+            )
+        )
+        evidence = next(item for item in run.evidence if "15000" in item.text)
+        proposal = Proposal(
+            schema_version=1,
+            changes=[
+                CellChange(
+                    op="set_cell_value",
+                    target_ref=run.targets[0].target_ref,
+                    value=15000,
+                    evidence_refs=[evidence.evidence_ref],
+                )
+            ],
+        )
+        draft = await docs.propose(run.id, proposal)
+        assert draft.status == "DRAFT_READY" and not draft.is_current
+        assert (
+            await docs.approve(run.id, RunApprove(base_version_id=run.base_version_id))
+        ).is_current
+        assert (await docs.sources(run.id))[0].source_url == rule.url
+
+
+def test_calendar_schedule_keeps_local_time_across_dst():
+    from app.services.monitoring.schedule import elapsed, next_due
+
+    zone = "America/New_York"
+    # The nonexistent Sunday 02:30 shifts to 03:30; Monday returns to 02:30.
+    before = datetime(2026, 3, 7, 18, tzinfo=UTC)
+    sunday = next_due(before, 60, zone, "02:30", None)
+    assert sunday == datetime(2026, 3, 8, 7, 30, tzinfo=UTC)
+    assert elapsed(sunday, sunday, 60, zone, "02:30", None) == (
+        1,
+        datetime(2026, 3, 9, 6, 30, tzinfo=UTC),
+    )
+    monday = next_due(before, 60, zone, "09:00", 0)
+    assert monday == datetime(2026, 3, 9, 13, tzinfo=UTC)
+    assert elapsed(monday, monday + timedelta(days=15), 60, zone, "09:00", 0)[0] == 3
+
+
+@pytest.mark.anyio
+async def test_saved_pages_owner_order_and_url_validation(database):
+    from pydantic import ValidationError
+
+    from app.api.routes.v1.pages import PageInput, edit, remove, save, saved
+
+    factory, room, _rule = database
+    with pytest.raises(ValidationError):
+        PageInput(name="secret", url="https://user:secret@site.example/")
+    async with factory.begin() as db:
+        owner = await db.get(User, room.user_id)
+        other = User(email="someone@example.test")
+        db.add(other)
+        await db.flush()
+        first = await save(
+            PageInput(name="공지", url="https://portal.test/news", position=4), db, owner
+        )
+        second = await save(
+            PageInput(name="가격", url="https://portal.test/prices", position=2), db, owner
+        )
+        assert [item.id for item in await saved(db, owner)] == [second.id, first.id]
+        assert not await saved(db, other)
+        revised = PageInput(name="가격표", url="https://portal.test/list", position=5)
+        with pytest.raises(NotFoundError):
+            await edit(first.id, revised, db, other)
+        with pytest.raises(NotFoundError):
+            await remove(first.id, db, other)
+        await edit(second.id, revised, db, owner)
+        assert (await saved(db, owner))[1].url == revised.url
+        await remove(first.id, db, owner)
+        assert [item.name for item in await saved(db, owner)] == ["가격표"]

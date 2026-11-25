@@ -73,7 +73,7 @@ export function pageMetadata(input: PageMetaInput): Metadata {
   const ogImageUrl = input.ogImage ?? `${SITE.url}/opengraph-image`;
 
   return {
-    title,
+    title: { absolute: title },
     description: input.description,
     keywords: [...SITE.keywords],
     alternates: {

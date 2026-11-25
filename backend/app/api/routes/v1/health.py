@@ -64,7 +64,7 @@ async def readiness_probe(
     """Readiness probe for Kubernetes.
 
     This endpoint checks if all dependencies are ready to handle traffic.
-    It verifies database connections, Redis, and other critical services.
+    It verifies that the SQLite database has been initialized.
     Failure indicates traffic should be temporarily diverted.
 
     Checks performed:
@@ -78,18 +78,18 @@ async def readiness_probe(
 
     try:
         start = datetime.now(UTC)
-        await db.execute(text("SELECT 1"))
+        await db.execute(text("SELECT 1 FROM users LIMIT 1"))
         latency_ms = (datetime.now(UTC) - start).total_seconds() * 1000
         checks["database"] = {
             "status": "healthy",
             "latency_ms": round(latency_ms, 2),
-            "type": "postgresql",
+            "type": "sqlite",
         }
     except Exception as e:
         checks["database"] = {
             "status": "unhealthy",
             "error": str(e),
-            "type": "postgresql",
+            "type": "sqlite",
         }
 
     # LLM provider — config-only check (avoid spending money on a probe call).
@@ -112,11 +112,7 @@ async def readiness_probe(
     else:
         checks["llm"] = {"status": "unknown", "detail": "not configured"}
 
-    # Determine overall health — only db + redis are critical for readiness.
-    critical = {k: v for k, v in checks.items() if k in ("database", "redis")}
-    all_healthy = (
-        all(check.get("status") == "healthy" for check in critical.values()) if critical else True
-    )
+    all_healthy = checks["database"]["status"] == "healthy"
 
     # The admin /system page reads each service from the top level, so flatten
     # the checks alongside the structured `checks` field for K8s probes.

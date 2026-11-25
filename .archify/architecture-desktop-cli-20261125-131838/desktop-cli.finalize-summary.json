@@ -1,0 +1,174 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-cli-20261125-131838/candidate.json",
+    "sha256": "b57a42555bc62fc5410ea9f77499789bc8500d7e9643d9e8ed4752f1b35c48d5",
+    "bytes": 7194
+  },
+  "artifact": {
+    "path": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-cli-20261125-131838/desktop-cli.html",
+    "sha256": "47b7bdede78a998c315becb62104ba826f6116c7beabd650cfa0eafe63e65ae8",
+    "bytes": 951605
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-cli-20261125-131838/desktop-cli.finalize.json",
+    "summaryReceipt": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-cli-20261125-131838/desktop-cli.finalize-summary.json",
+    "browserCheckReceipt": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-cli-20261125-131838/desktop-cli.browser-check.json"
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.3.0",
+    "availableVersion": "3.3.0",
+    "releaseNotes": null,
+    "checkedAt": "2026-11-24T13:41:23.280Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 3230,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  },
+  "visualReviewRecommendation": {
+    "action": "inspect-route-readability",
+    "signals": {
+      "resolvedCrossovers": 4,
+      "routesOverSuggestedBends": 1
+    },
+    "reason": "Automated gates passed, but crossings or detours still need perceptual review before claiming visual quality.",
+    "affectedRoutes": {
+      "crossings": [
+        {
+          "left": {
+            "id": "chat-request",
+            "from": "chat",
+            "to": "selection",
+            "label": "요청·선호",
+            "collectionIndex": 0,
+            "artifactIndex": 1
+          },
+          "right": {
+            "id": "browser-read",
+            "from": "app_agent",
+            "to": "browser",
+            "label": "선택형 읽기",
+            "collectionIndex": 6,
+            "artifactIndex": 7
+          },
+          "point": [
+            236.5,
+            492
+          ]
+        },
+        {
+          "left": {
+            "id": "write-token",
+            "from": "prepare",
+            "to": "vault",
+            "label": "토큰 저장",
+            "collectionIndex": 3,
+            "artifactIndex": 4
+          },
+          "right": {
+            "id": "model-traffic",
+            "from": "app_agent",
+            "to": "model",
+            "label": "가명 문맥·응답",
+            "collectionIndex": 7,
+            "artifactIndex": 8
+          },
+          "point": [
+            484.5,
+            492
+          ]
+        },
+        {
+          "left": {
+            "id": "write-token",
+            "from": "prepare",
+            "to": "vault",
+            "label": "토큰 저장",
+            "collectionIndex": 3,
+            "artifactIndex": 4
+          },
+          "right": {
+            "id": "native-output",
+            "from": "cli",
+            "to": "result",
+            "label": "CLI 실행 결과",
+            "collectionIndex": 10,
+            "artifactIndex": 11
+          },
+          "point": [
+            547.5,
+            606
+          ]
+        },
+        {
+          "left": {
+            "id": "native-start",
+            "from": "prepare",
+            "to": "cli",
+            "label": "정책 허용 시 CLI",
+            "collectionIndex": 5,
+            "artifactIndex": 6
+          },
+          "right": {
+            "id": "model-traffic",
+            "from": "app_agent",
+            "to": "model",
+            "label": "가명 문맥·응답",
+            "collectionIndex": 7,
+            "artifactIndex": 8
+          },
+          "point": [
+            598.5,
+            431
+          ]
+        }
+      ],
+      "detours": [
+        {
+          "relationship": {
+            "id": "write-token",
+            "from": "prepare",
+            "to": "vault",
+            "label": "토큰 저장",
+            "collectionIndex": 3,
+            "artifactIndex": 4
+          },
+          "bends": 4,
+          "stretch": 1
+        }
+      ],
+      "truncated": false
+    },
+    "hints": [
+      "chat → selection crosses app_agent → browser: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "prepare → vault crosses app_agent → model: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "prepare → vault crosses cli → result: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "prepare → cli crosses app_agent → model: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "prepare → vault needs 4 bends: move node prepare or vault so they share a row or column with matching centers, or sit diagonally with a clear corner."
+    ],
+    "repair": "Trace these relationships at the desktop viewport. For Architecture, use references/architecture-layout-repair.md: reflow a blocked main path or tangled connected scene, and repair an isolated defect locally only when the surrounding composition is accepted. Preserve all semantic content and user-fixed geometry. Rerun finalize once after the edit."
+  }
+}

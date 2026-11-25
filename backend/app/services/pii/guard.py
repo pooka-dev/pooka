@@ -1,4 +1,4 @@
-"""PiiGuard — what the agent integration calls (one per conversation)."""
+"""PiiGuard masks and restores one model turn, including its tool calls."""
 
 import hashlib
 import logging
@@ -15,7 +15,6 @@ from app.services.pii.vault import TOKEN_RE, PiiVault
 
 logger = logging.getLogger(__name__)
 
-VAULT_FILE = ".pii-vault"
 # A suffix that may be the start of a token: hold it back while streaming.
 _PARTIAL_TOKEN_RE = re.compile(r"\[(?:P(?:I(?:I(?:_(?:[A-Z]+(?:_\d*)?)?)?)?)?)?$")
 
@@ -88,7 +87,10 @@ class PiiGuard:
         if isinstance(value, tuple):
             return tuple(self.mask_obj(v) for v in value)
         if isinstance(value, dict):
-            return {k: self.mask_obj(v) for k, v in value.items()}
+            masked = {self.mask_obj(k): self.mask_obj(v) for k, v in value.items()}
+            if len(masked) != len(value):
+                raise PiiUnavailableError("A protected object has conflicting field names.")
+            return masked
         return value
 
     def tokens_in(self, text: str) -> Counter[str]:
@@ -113,7 +115,7 @@ class PiiGuard:
         if isinstance(value, tuple):
             return tuple(self.unmask_obj(v) for v in value)
         if isinstance(value, dict):
-            return {k: self.unmask_obj(v) for k, v in value.items()}
+            return {self.unmask_obj(k): self.unmask_obj(v) for k, v in value.items()}
         return value
 
     def stream(self) -> "StreamUnmasker":
@@ -146,7 +148,7 @@ def build_guard(workspace: Path | None) -> PiiGuard | None:
     """The guard for a conversation, or None when PII protection is off."""
     if settings.PII_MODE == "off":
         return None
-    vault = PiiVault(workspace / VAULT_FILE if workspace else None, settings.SECRET_KEY)
+    vault = PiiVault(None, settings.SECRET_KEY)
     local = None
     if settings.PII_MODE == "local":
         try:

@@ -18,7 +18,7 @@ const ContentSecurityPolicy = `
   style-src 'self' 'unsafe-inline';
   img-src 'self' blob: data: https:;
   font-src 'self' data:;
-  connect-src 'self' ws: wss: http://localhost:* https://localhost:*;
+  connect-src 'self' ws: wss: http://127.0.0.1:* http://localhost:* https://localhost:*;
   ${_frameAncestors}
   base-uri 'self';
   form-action 'self';
@@ -55,6 +55,17 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   output: "standalone",
+
+  // Relative destinations keep the packaged loopback origin and port intact.
+  async redirects() {
+    return [{ source: "/en/:path*", destination: "/:path*", permanent: false }];
+  },
+  async rewrites() {
+    return { beforeFiles: [
+      { source: "/", destination: "/en" },
+      { source: "/:path((?!(?:en|api|_next|static|prototype|icon|apple-icon|opengraph-image|twitter-image|manifest|robots|sitemap)(?:/|$))[^.]+)", destination: "/en/:path" },
+    ], afterFiles: [], fallback: [] };
+  },
 
   // Security headers
   async headers() {
@@ -96,12 +107,12 @@ const nextConfig: NextConfig = {
 
   // Environment variables available on the server side only
   serverRuntimeConfig: {
-    apiUrl: process.env.BACKEND_URL || "http://localhost:8000",
+    apiUrl: process.env.BACKEND_URL || "http://127.0.0.1:8000",
   },
 
   // Environment variables available on both server and client
   publicRuntimeConfig: {
-    appName: "agent_kit",
+    appName: "pooka",
   },
 };
 export default withAnalyzer(withNextIntl(nextConfig));

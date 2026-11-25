@@ -352,11 +352,10 @@ class ConversationService:
         user_id: UUID | None = None,
     ) -> bool:
         conversation = await self._get_for_write(conversation_id, user_id, owner_only=True)
-        await conversation_repo.delete_conversation(self.db, db_conversation=conversation)
-        # The conversation's documents go with it.
-        from app.services.office import get_office_service
+        from app.services.documents.cleanup import after_room_deleted
 
-        get_office_service().delete_workspace(conversation_id)
+        paths = await conversation_repo.delete_conversation(self.db, db_conversation=conversation)
+        after_room_deleted(self.db, conversation_id, paths)
         return True
 
     async def get_conversation_with_messages(

@@ -1,4 +1,5 @@
 import logging
+import shutil
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -153,6 +154,10 @@ def _hidden_skills(skills_dir: Path) -> list[str]:
     """Skills for tools this server has switched off or not installed."""
     names = [p.parent.name for p in skills_dir.glob("*/SKILL.md")]
     hidden: list[str] = []
+    if not settings.KORDOC_ENABLED:
+        hidden.append("kordoc")
+    if not shutil.which("ego-browser"):
+        hidden.append("ego-browser")
     if not _office_on():
         hidden += [n for n in names if n.startswith("officecli")]
     if not _diagrams_on():

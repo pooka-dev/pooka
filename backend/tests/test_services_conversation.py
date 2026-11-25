@@ -1,4 +1,4 @@
-"""Tests for ConversationService (PostgreSQL async variant)."""
+"""Tests for ConversationService."""
 
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -470,9 +470,10 @@ class TestConversationServiceDelete:
 
         with patch("app.services.conversation.conversation_repo") as mock_repo:
             mock_repo.get_conversation_by_id = AsyncMock(return_value=mock_conv)
-            mock_repo.delete_conversation = AsyncMock(return_value=None)
-
-            result = await service.delete_conversation(conv_id)
+            mock_repo.delete_conversation = AsyncMock(return_value=[])
+            with patch("app.services.documents.cleanup.after_room_deleted") as reclaim:
+                result = await service.delete_conversation(conv_id)
+            reclaim.assert_called_once_with(service.db, conv_id, [])
 
             assert result is True
             mock_repo.delete_conversation.assert_called_once_with(

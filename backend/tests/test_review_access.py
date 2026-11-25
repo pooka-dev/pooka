@@ -76,12 +76,13 @@ async def test_rename_needs_an_edit_share() -> None:
 
 
 @pytest.mark.anyio
-async def test_owner_delete_also_removes_the_workspace() -> None:
+async def test_owner_delete_schedules_the_workspace_for_cleanup() -> None:
     p_repo, p_share, repo = _repos(share_permission=None)
-    office = MagicMock()
-    with p_repo, p_share, patch("app.services.office.get_office_service", return_value=office):
-        assert await _service().delete_conversation(CONV, user_id=OWNER)
-    office.delete_workspace.assert_called_once_with(CONV)
+    service = _service()
+    repo.delete_conversation.return_value = ["room/artifact"]
+    with p_repo, p_share, patch("app.services.documents.cleanup.after_room_deleted") as cleanup:
+        assert await service.delete_conversation(CONV, user_id=OWNER)
+    cleanup.assert_called_once_with(service.db, CONV, ["room/artifact"])
 
 
 @contextlib.asynccontextmanager

@@ -4,8 +4,9 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import computed_field, field_validator, ValidationInfo
+from pydantic import field_validator, ValidationInfo
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL
 
 
 def find_env_file() -> Path | None:
@@ -27,7 +28,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    PROJECT_NAME: str = "agent_kit"
+    PROJECT_NAME: str = "pooka"
     API_V1_STR: str = "/api/v1"
     DEBUG: bool = False
     DB_ECHO: bool = (
@@ -41,37 +42,34 @@ class Settings(BaseSettings):
     # Soft per-org storage cap surfaced on /billing — not enforced yet (5 GB).
     STORAGE_SOFT_LIMIT_BYTES: int = 5 * 1024 * 1024 * 1024
 
-    POSTGRES_HOST: str = "localhost"
-    POSTGRES_PORT: int = 5432
-    POSTGRES_USER: str = "postgres"
-    POSTGRES_PASSWORD: str = ""
-    POSTGRES_DB: str = "agent_kit"
+    SQLITE_DB_PATH: Path | None = None
 
-    @computed_field  # type: ignore[prop-decorator]
+    @field_validator("PROJECT_NAME")
+    @classmethod
+    def migrate_template_project_name(cls, value: str) -> str:
+        """Recognize the default in .env files created before the rename."""
+        return "pooka" if value == "agent_kit" else value
+
     @property
-    def DATABASE_URL(self) -> str:
-        """Build async PostgreSQL connection URL."""
-        return (
-            f"postgresql+asyncpg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}"
-            f"@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
-        )
+    def sqlite_db_path(self) -> Path:
+        """Absolute filesystem path shared by the runtime and Alembic."""
+        if self.SQLITE_DB_PATH is not None:
+            return self.SQLITE_DB_PATH.resolve()
+        current = self.MEDIA_DIR / "pooka.sqlite3"
+        previous = self.MEDIA_DIR / "agent_kit.sqlite3"
+        if not current.exists() and previous.is_file():
+            return previous.resolve()
+        return current.resolve()
 
-    @computed_field  # type: ignore[prop-decorator]
     @property
-    def DATABASE_URL_SYNC(self) -> str:
-        """Build sync PostgreSQL connection URL (for Alembic).
+    def DATABASE_URL(self) -> URL:
+        """SQLite URL for async application sessions."""
+        return URL.create("sqlite+aiosqlite", database=str(self.sqlite_db_path))
 
-        The driver is named because a bare ``postgresql://`` means psycopg 3 on
-        SQLAlchemy 2.1 but psycopg2 on 2.0, which SQLModel pins.
-        """
-        return (
-            f"postgresql+psycopg2://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}"
-            f"@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
-        )
-
-    DB_POOL_SIZE: int = 5
-    DB_MAX_OVERFLOW: int = 10
-    DB_POOL_TIMEOUT: int = 30
+    @property
+    def DATABASE_URL_SYNC(self) -> URL:
+        """SQLite URL for synchronous Alembic migrations."""
+        return self.DATABASE_URL.set(drivername="sqlite+pysqlite")
 
     SECRET_KEY: str = "change-me-in-production-use-openssl-rand-hex-32"
 
@@ -180,12 +178,29 @@ class Settings(BaseSettings):
     # Package directory holding bin/archify.mjs. Empty: backend/.bin/archify
     # (installed by `make archify`, pinned and checksum-verified).
     ARCHIFY_DIR: str = ""
-    # Node.js 18+ binary name or path.
+    # Node runtime for Archify (18+) and kordoc (20+).
     NODE_BIN: str = "node"
     ARCHIFY_TIMEOUT_SECONDS: float = 60.0
     # "standard" is lenient enough for chat; "showcase" adds stricter
     # composition checks (more model retries, more polished output).
     ARCHIFY_QUALITY: Literal["standard", "showcase"] = "standard"
+
+    # === kordoc (HWP and HWPX attachments) ===
+    KORDOC_ENABLED: bool = True
+    # Empty: use the pinned local install from `make kordoc`.
+    KORDOC_DIR: str = ""
+    KORDOC_TIMEOUT_SECONDS: float = 30.0
+
+    # Document inference and PII detection are configured independently.
+    DOCUMENT_LOCAL_BASE_URL: str = "http://127.0.0.1:11434/v1"
+    DOCUMENT_LOCAL_MODEL: str = ""
+    DOCUMENT_EXTERNAL_MODEL: str = ""
+    DOCUMENT_COMPANY_BASE_URL: str = ""
+    DOCUMENT_COMPANY_MODEL: str = ""
+    DOCUMENT_COMPANY_API_KEY: str = ""
+    DOCUMENT_NER_MANIFEST: Path | None = None
+    DOCUMENT_NER_MANIFEST_SHA256: str = ""
+    PII_PROXY_TOKEN: str = ""
 
     # === Personal data protection (pseudonymisation before the cloud model) ===
     # off   — nothing is masked (default)
@@ -205,6 +220,7 @@ class Settings(BaseSettings):
 
     CORS_ORIGINS: list[str] = [
         "http://localhost:3000",
+        "http://127.0.0.1:3000",
         "http://localhost:8080",
     ]
     CORS_ALLOW_CREDENTIALS: bool = True

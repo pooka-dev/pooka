@@ -26,7 +26,7 @@ services, which in turn delegate to repositories.
 | ↳ `conversation.py` | Conversation & message management |
 | ↳ `message_rating.py` | Message rating CRUD, statistics, export |
 | ↳ `file_upload.py` | Chat file upload handling |
-| ↳ `file_storage.py` | File storage abstraction (local / S3) |
+| ↳ `file_storage.py` | Local attachment storage |
 | **`repositories/`** | **Data access layer, database queries** |
 | ↳ `user.py` | User queries |
 | ↳ `conversation.py` | Conversation queries |
@@ -95,9 +95,9 @@ The project supports two authentication methods, both always available:
    - Access tokens expire after `ACCESS_TOKEN_EXPIRE_MINUTES` (default 30 min).
    - Refresh tokens expire after `REFRESH_TOKEN_EXPIRE_MINUTES` (default 7 days).
    - The frontend stores tokens as HTTP-only cookies.
-   - WebSocket auth passes the JWT as a query parameter (`?token=<jwt>`) or cookie.
+   - WebSocket auth uses the `access_token.<JWT>` subprotocol or a cookie from an allowed app origin.
 
-2. **API Key** -- Used for server-to-server and programmatic access.
+2. **API Key** -- Used for programmatic access to the local API.
    - Passed via the `X-API-Key` header (configurable via `API_KEY_HEADER`).
    - A single shared key set via the `API_KEY` environment variable.
    - Uses constant-time comparison (`secrets.compare_digest`) to prevent timing attacks.
@@ -157,36 +157,9 @@ For full endpoint-level permissions, see `docs/permissions.md`.
 
 ## File Processing in Chat
 
-When a user uploads a file in the chat interface, the following pipeline executes:
-
-```
-Upload (POST /files/upload)
-  -> Validate (MIME type + size)
-  -> Classify (image / pdf / docx / text)
-  -> Parse (extract text content)
-  -> Store (save to media/{user_id}/)
-  -> Record (create ChatFile in DB)
-  -> Link (attach to message when sent)
-```
-
-### Supported File Types
-
-| Category | Extensions | Processing |
-|----------|-----------|------------|
-| Images | JPEG, PNG, WebP, GIF | Stored as-is, sent to LLM as binary for vision |
-| PDF | .pdf | Text extracted via configured parser |
-| Documents | .docx | Text extracted via python-docx |
-| Text | .txt, .md | UTF-8 decoded directly |
-
-### Parser Selection
-PDFs are parsed using PyMuPDF (fast, local, no API key needed).
-
-### Storage
-
-Files are saved to `media/{user_id}/` via `FileStorageService`. The `ChatFile`
-model stores the `storage_path`, `filename`, `mime_type`, `size`, `file_type`,
-and `parsed_content` (extracted text). Only the file owner can access their files.
-
-### Size Limits
-
-Maximum upload size is controlled by `MAX_UPLOAD_SIZE_MB` (default 50MB).
+`POST /api/v1/files/upload` validates and parses attachments before storing the
+original on disk and recording its metadata in `ChatFile`. The chat links that
+record to a message when it is sent. The pipeline uses OfficeCLI for Office
+text extraction and kordoc for HWP and HWPX. See the
+[chat file specification](file-processing.md#chat-file-uploads) for formats,
+size limits, failure responses, storage and owner-only downloads.

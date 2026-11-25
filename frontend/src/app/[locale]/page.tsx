@@ -166,7 +166,10 @@ export default async function HomePage() {
     { value: "98%", label: t("hero.stat_speed") },
     { value: "24/7", label: t("hero.stat_uptime") },
   ];
-  const faqItems = t.raw("faq.items") as { q: string; a: string }[];
+  const faqItems = (t.raw("faq.items") as { q: string; a: string }[]).map((item) => ({
+    ...item,
+    q: item.q.replace("{appName}", APP_NAME),
+  }));
 
   return (
     <>
@@ -434,9 +437,7 @@ export default async function HomePage() {
             <h2 className="text-display-lg text-foreground">{t("faq.title")}</h2>
           </div>
           <Reveal>
-            <FaqAccordion
-              items={faqItems.map((it) => ({ ...it, q: it.q.replace("{appName}", APP_NAME) }))}
-            />
+            <FaqAccordion items={faqItems} />
           </Reveal>
         </Section>
 

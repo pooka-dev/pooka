@@ -1,3 +1,4 @@
+import { desktopBackendFetch } from "@/lib/desktop-backend-fetch";
 import Link from "next/link";
 import { Play } from "lucide-react";
 
@@ -10,9 +11,9 @@ interface DemoListItem {
 }
 
 async function fetchDemos(): Promise<DemoListItem[]> {
-  const baseUrl = process.env.BACKEND_URL || "http://localhost:8000";
+  const baseUrl = process.env.BACKEND_URL || "http://127.0.0.1:8000";
   try {
-    const res = await fetch(`${baseUrl}/api/v1/demos`, { cache: "no-store" });
+    const res = await desktopBackendFetch(`${baseUrl}/api/v1/demos`, { cache: "no-store" });
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data?.items) ? data.items : [];
