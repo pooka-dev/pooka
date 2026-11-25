@@ -61,8 +61,8 @@ FE는 루프백에서 실행 상태와 원문 열람에 필요한 권한이 확�
 
 ## 구현 선행 조건과 기능 검증
 
-1. **016에서 Unified IR과 Excel 변경안 계약을 먼저 고정한다.** 합성 HWP/HWPX, XLSX, 웹 스냅샷과 최소 정상·거부 픽스처를 FE와 BE가 함께 읽는다. 외부 모델이나 브라우저 연결 없이 잘못된 출처, 기준 해시 변경, 허용 범위 밖 셀과 수식 대상을 판별할 수 있는지 확인한다.
-2. **같은 최소 픽스처로 문서 E2E 한 경로를 검증한다.** 합성 HWP/HWPX와 XLSX를 기성 파서로 읽고 구조·규칙·사전 검사를 적용한다. 송신 경계가 확인된 CLI의 제안을 앱에서 검증하고 Excel 사본에 반영한다. FE에서 출처와 초안을 검토해 승인하고 SQLite의 확정본을 확인한다. 합성 보호 값과 기존 수식은 실제 송신 자료와 산출물에서 각각 검증한다. [문서 작업](progress/261125_008_bundled-skills-and-office-workflow.md) · [BE 작업](progress/261125_012_agent-pipeline-backend.md) · [FE 작업](progress/261125_013_agent-pipeline-frontend.md)
-3. **011에서 평가 자료를 넓힌다.** HWP 공지 10종과 Excel 현황표 5종, 웹 변경·로그인 대기 스냅샷을 회귀 자료로 준비한다. 독립 정답 사례로 추출, 별칭 연결, PII 탐지와 NER 도입 효과를 평가하고 재시작·취소·저장 실패를 확인한다. [평가 작업](progress/261125_011_agent-pipeline-eval.md)
+1. **단계별 최소 계약과 합성 예제를 공유한다.** Unified IR과 Excel 변경안 계약에서 시작해 단계별 입력·출력·실패·부작용을 고정한다. FE와 BE는 같은 합성 예제를 사용할 수 있다. [문서 계약](progress/261125_016_document-contracts.md)
+2. **각 단계를 독립 라이브러리로 병렬 개발한다.** 직전 단계의 고정 출력과 주입된 테스트 구현으로 시작한다. 단계별 HTTP 평가를 통과한 구현을 조립에서 하나씩 교체한다. 문서, 일반 CLI, 웹, 예약은 자기 평가를 병렬로 수행한다. 011은 독립 정답 사례로 추출, 별칭 연결, PII 탐지와 NER 도입 효과 및 실패 상태를 측정한다. [병렬 개발 작업](pending/261125_025_agent-stage-apis.md) · [평가 작업](progress/261125_011_agent-pipeline-eval.md)
+3. **보호 문서부터 제품 경로를 검증한다.** HWP/HWPX에서 근거를 추출하고 발신을 검사한다. 적격 실행기의 제안을 검증해 Excel 사본에 반영하고 승인 전후 SQLite의 확정본을 확인한다. 합성 보호 값과 기존 수식은 실제 송신 자료와 산출물에서 각각 검증한다. [BE 작업](progress/261125_012_agent-pipeline-backend.md) · [FE 작업](progress/261125_013_agent-pipeline-frontend.md)
 
 첫 macOS 설치본은 로컬 첨부에서 근거를 검토하고 초안을 확정·복원하는 흐름으로 검증한다. Windows 실측·패키징은 별도 검증이며 ego-lite 로그인 인계와 예약 작업은 브라우저 태스크에서 이어간다. L1의 웹 스냅샷은 수집기 연결 전 평가용 합성 자료로 사용할 수 있다. [macOS 설치본](progress/261125_004_macos-desktop-release.md) · [브라우저 인계](progress/261125_005_desktop-browser.md) · [채팅방별 예약](progress/261125_010_chat-room-web-monitoring.md)

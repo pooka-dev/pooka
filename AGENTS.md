@@ -27,6 +27,8 @@ For a UI/UX design or review request, use the [pooka-ux-plan skill](.claude/skil
 
 When implementing a planned interaction, read the linked design and its acceptance scenarios from the `agent-work/` task. Record verified behavior in the current specs after implementation.
 
+For UI changes, use the [pooka design system](plans/design-system/README.md) to choose tokens and components and record the applicable checks. Use the current specs to verify runtime behavior.
+
 ## Current runtime
 
 pooka started from Vstorm's full-stack AI agent template. The

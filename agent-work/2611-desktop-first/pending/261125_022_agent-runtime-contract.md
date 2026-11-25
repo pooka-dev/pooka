@@ -4,19 +4,38 @@ date: 2026-11-25
 task: agent-runtime-contract
 epic: 2611-desktop-first
 status: pending
-review: 2026-11-25 기획 독립 검토 완료. 현재 CLI·문서 실행과 공통 계약 제안의 경계 및 로컬 문서 링크 확인
+review: 2026-11-25 기획 독립 검토 완료. 지원 CLI의 왕복 신호와 로컬 중단·저장 범위 확인
 adr: docs/adr/0003-agent-runtime-contract.md
 related-code: [backend/app/services/protected_runtime/cli.py, backend/app/services/protected_runtime/doctor.py]
 ---
 
 # 교체 가능한 에이전트 런타임 계약
 
-Claude Code와 Codex 일반 채팅부터 공통 실행 계약을 검증한다. 방·작업·회차 식별자는 pooka가 유지하고 실행기 세션은 각 어댑터가 관리한다. 같은 합성 입력에 대해 다음 항목을 비교한다.
+## 첫 범위
+
+**한 기기에서 pooka가 설치된 Claude Code 또는 Codex를 자식 프로세스로 실행하고, 그 실행의 신호를 표준 출력에서 받는다.** FastAPI 프로세스 안에서 실행을 관리하고 완료된 결과는 기존 SQLite·로컬 파일에 저장한다. UI는 기존 루프백 스트림과 완료 상태 조회를 사용한다. 이번 검증의 입력은 앱에서 시작한 CLI 작업이다. [로컬 배포 결정](../../../docs/adr/0001-local-only-runtime.md) · [현재 CLI 코드](../../../backend/app/services/protected_runtime/cli.py)
+
+| 실행기 | 지금 앱이 읽는 신호 | 이번 작업에서 검증할 경계 |
+| --- | --- | --- |
+| **Claude Code** | `--print`의 `stream-json`. 모델을 확인하고 텍스트 청크와 성공 `result`를 읽는다. | 확인된 모델의 현재 프로세스에서 온 청크만 전달한다. 성공 `result` 전에 종료되거나 결과가 오류이면 실패로 처리한다. |
+| **Codex** | `app-server`의 `stdio` JSON-RPC. `thread/start`, `turn/start`로 임시 턴을 열고 해당 턴의 텍스트 청크와 `turn/completed`를 읽는다. | 한 읽기 루프가 요청 응답과 알림을 구분한다. `turn/start` 응답보다 먼저 도착한 알림은 제한된 범위에서 보관하고 턴이 확인되면 처리한다. 다른 턴의 응답과 모델 전환은 성공 결과에서 제외한다. |
+
+## 신호와 작업 상태
+
+- **pooka → CLI.** 시작 전에 앱이 실행·시도 ID를 발급한다. 설치·인증·지원 모델·사용자 동의와 허용된 문맥을 확인한 뒤 입력을 전달한다. Codex 스레드·턴 ID는 해당 로컬 실행 안에서 대조한다. Claude Code는 실행한 프로세스와 검증된 모델로 연결한다.
+- **CLI → pooka.** 어댑터는 시작 확인, 텍스트 청크, 성공 또는 실패를 공통 이벤트로 전달한다. 시작 확인은 지원 모델·턴을 확인한 시점이다. 제품의 기존 `start`는 요청 시작, `done`은 저장 완료 의미를 유지한다. 신호가 다른 실행이나 이미 닫힌 시도에 속하면 결과에 반영하지 않는다. 오류·시간 초과·정상 완료 신호 전 EOF는 실패 이유로 남긴다.
+- **중단.** 사용자 취소나 일반 채팅 스트림 연결 종료 시 현재 방식대로 자식 프로세스를 정리한다. 로컬 종료를 확인한 뒤 중단 상태를 확정한다. 중단이 확인되기 전에 온 결과도 닫힌 시도에서는 게시하지 않는다. 이 상태가 증명하는 범위는 로컬 실행 종료다. 스트림 재연결은 SQLite에 저장한 완료 결과를 읽고, 발신 여부가 불명확한 작업은 사용자 확인을 거쳐 새 시도로 시작한다. [현재 루프백 스트림](../../../backend/app/api/routes/v1/runtime.py)
+- **후속 입력과 승인.** 현재 일반 채팅은 사용자가 허용한 최근 방 문맥으로 새 CLI 턴을 연다. 후처리 결과로 추가 질문이 필요하면 앱이 허용 범위와 전송 동의를 확인하고 새 턴에서 다시 신호를 받는다. 같은 CLI 세션에 추가 입력을 보내는 방식은 지원 버전의 계약을 확인한 뒤 연결한다. 문서 변경 후처리와 사용자 승인은 별도 제품 상태에서 처리한다. 보호 문서는 기존에 적격성을 확인한 실행기를 사용한다. [현재 실행 범위](../../../docs/specs/protected-runtime.md)
+
+## 수용 조건
 
 - 요청 전에 지원 모델·도구·전송 범위·세션 보관 조건을 대조한다. 필수 조건이 미확인이면 보호 작업은 발신 전에 중단된다.
-- 기기 내 처리로 지정한 합성 문서에 로컬 CLI 프로세스와 외부 모델 조합을 제시해도 발신은 0건이어야 한다. 적격 실행기가 없을 때 같은 초안에서 직접 검토할 수 있는지 확인한다. 다른 실행기를 선택하면 새 목적지와 허용 범위를 다시 확인한다.
-- 두 CLI의 텍스트 스트리밍, 완료, 오류, 사용자 취소를 같은 이벤트로 읽는다. 실행기가 재개를 지원하지 않을 때 재실행 여부는 앱이 명시적으로 처리한다.
-- 시간 초과 뒤 늦게 온 결과, 재전송된 완료 이벤트, 중복 승인이 대표 파일을 두 번 바꾸지 않는다. 보호 문서 검사는 적격 실행기 또는 합성 어댑터로 따로 수행한다.
-- 비교 결과에 탐지 누락, 발신 본문, 원문 근거, 산출물 무결성, 지연을 기록한다. 자체 경량 실행기와 원격 관리형 실행기는 후속 검증 후보다.
+- 합성 Claude Code·Codex 이벤트로 정상·청크 순서·응답보다 먼저 온 알림·다른 시도·중복 완료·잘못된 프레임·완료 전 EOF·시간 초과·취소를 재생한다. 두 지원 CLI에서 합성 텍스트로 실제 실행 요청부터 신호 수신과 저장까지 확인하고, 플랫폼·클라이언트 버전·계정 검증 범위를 기록한다.
+- 유효한 완료 신호를 받은 채팅 답변을 한 번만 저장한다. 모델 실행 성공 뒤 검증 또는 SQLite 저장이 실패하면 업무 성공으로 처리하지 않는다. 중단 뒤 늦게 온 신호를 버리고 실패·중단·성공을 구분한다.
+- 기기 내 처리로 지정한 작업에는 추론 목적지가 외부인 실행을 차단한다. 보호 문서 회귀는 적격 실행기 또는 합성 어댑터로 수행하고 초안과 최종 승인 상태를 확인한다.
 
-[제품 목표](../../../docs/product-plan.md#제품-목표) · [설계 근거와 계약](../../../docs/adr/0003-agent-runtime-contract.md) · [기존 CLI 작업](../progress/261125_007_cli-agent-runtime.md) · [평가 하네스](../progress/261125_011_agent-pipeline-eval.md)
+## 현재 검증 기록
+
+2026-11-25 `backend/`에서 `DEBUG=false .venv/bin/python -m pytest -q tests/test_protected_runtime.py -k 'cli_protocol_uses_text_only_and_scopes_delta_to_current_turn or claude_never_emits_text_for_another_or_unidentified_model or disconnected_cli_process_ends or completed_cli_turn_updates_room_recency_and_cannot_revive_a_deleted_room'`으로 합성 CLI 메시지·모델 확인·프로세스 종료·완료 저장의 기존 테스트 6개가 통과했다. 실제 로그인한 두 지원 CLI의 왕복과 신규 이벤트 계약은 구현 후 검증한다.
+
+[제품 목표](../../../docs/product-plan.md#제품-목표) · [설계 근거와 계약](../../../docs/adr/0003-agent-runtime-contract.md) · [기존 CLI 작업](../progress/261125_007_cli-agent-runtime.md) · [병렬 개발·단계 HTTP 평가](261125_025_agent-stage-apis.md)

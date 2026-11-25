@@ -9,7 +9,9 @@
 | 주제 | 설계 상태 | 다음 결정 |
 | --- | --- | --- |
 | [pooka 제품 랜딩](landing/README.md) | 채택 | 웹 홈의 제품 소개와 교체 가능한 서비스 사례, 주요 링크와 좁은 화면 검증 |
-| [pooka Zero UI](zero-ui/README.md) | 검토 중 | [네 업무의 단순화안과 교차 리뷰](zero-ui/simplification/README.md)를 바탕으로 처음 쓰는 사람이 발신·변경·예약의 대상을 확인할 수 있는지 검증 |
+| [pooka 디자인 시스템](design-system/README.md) | 채택 | [교차 리뷰와 개정 기록](design-system/review.md)을 바탕으로 채팅·방 작업 대표 흐름에서 공용 토큰과 검증 기준 적용 |
+| [데스크톱 채팅·예약 가안](zero-ui/desktop/README.md) | 검토 중 | [클릭형 가안](zero-ui/desktop/prototype.html)에서 상단 작업 전환, 실패 회차 찾기와 원문 패널 검토. [배치와 높이 기준](zero-ui/desktop/shell.md) |
+| [pooka Zero UI](zero-ui/README.md) | 검토 중 | [현재 화면](current-screens/README.md)과 같은 과업을 수행하며 기본 노출 선택지, 실제 필수 결정과 반복 입력이 얼마나 줄었는지 검증. [네 과업과 교차 리뷰](zero-ui/simplification/README.md) |
 | [예약시간 · 프롬프트 · 결과](schedule-prompt-result/README.md) | 검토 중 | 새 예약과 채팅 제안에서 같은 방의 결과로 돌아가는 흐름 검토 |
 | [현재 화면 역기획](current-screens/README.md) | 검토 중 | 설치본의 예약 등록·결과 확인과 새 시안 비교 |
 

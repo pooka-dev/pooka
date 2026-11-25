@@ -218,6 +218,12 @@ The frontend talks to the backend through Next.js API route handlers in `src/app
 
 i18n (PL + EN) ships out of the box via `next-intl`. Add a new locale by extending `messages/<lang>.json` and `src/i18n.ts`.
 
+### Design system and component gallery
+
+Start the frontend with `bun dev` or `npm run dev`, then open the [component gallery](http://127.0.0.1:3000/dev/components). The development gallery uses synthetic data and runs without a backend or login.
+
+See the [design system](plans/design-system/README.md) for the shared UI rules, [font sizes and letter spacing](plans/design-system/README.md#글자-크기와-자간), and the [gallery walkthrough](plans/design-system/README.md#컴포넌트-갤러리).
+
 ---
 
 ## Guides

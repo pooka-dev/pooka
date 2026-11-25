@@ -122,3 +122,5 @@ backend/.bin/
 # Uploaded files and agent document workspaces
 media/
 backend/media/
+
+.archify
