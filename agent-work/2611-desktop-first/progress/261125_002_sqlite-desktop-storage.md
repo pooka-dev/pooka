@@ -64,3 +64,7 @@ links: [261125_001_electron-local-runtime, 261125_015_local-only-runtime]
 실제 SQLite의 재시작, 외래키와 동시 쓰기, 용량을 현재 사용량 아래로 줄인 뒤 원본 보존, 트랜잭션·세이브포인트 롤백을 회귀 검사했다. [사용 사양](../../../docs/specs/desktop-runtime.md) · [검증 범위](../../../docs/known-limitations.md)
 
 SQLite 쓰기 트랜잭션 첫 변경에서 남은 기기 저장량으로 페이지 할당을 제한한다. 실제 DB에서 큰 채팅 삽입을 거절한 뒤 원래 기록을 읽고 지울 수 있음을 확인했다. 조회는 용량 스캔을 하지 않는다. 체크포인트의 물리 저널에는 일시적 여유 공간이 필요하다.
+
+## 2026-11-26 야간 진행
+
+작업별 결과와 결정 필요 사항: [야간 진행 결과](../reports/261126-overnight/261125_002_sqlite-desktop-storage.md)

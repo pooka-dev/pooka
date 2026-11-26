@@ -71,3 +71,7 @@ links: [261125_003_local-pii-and-model-routing, 261125_004_macos-desktop-release
 실제 ego-lite와 합성 로컬 페이지에서 지정한 텍스트와 JSON 필드 추출, Canvas 캡처→실제 RapidOCR→가림 텍스트를 확인했다. 로그인 인계·취소·만료는 체크포인트 테스트로 검증했다. 실제 외부 포털의 사람 로그인은 환경별 검증 대상이다. [사용 사양](../../../docs/specs/desktop-runtime.md) · [검증 범위](../../../docs/known-limitations.md)
 
 공개 검색 실호출에서 제공자가 브라우저로 확인을 요청하는 응답을 재현했다. 이 경우 기기에서 검사하고 허용한 검색어의 공식 검색 주소만 돌려준다. 늦게 도착한 검색 응답과 검색어 수정은 화면의 이전 링크를 재사용하지 않는다.
+
+## 2026-11-26 야간 진행
+
+작업별 결과와 결정 필요 사항: [야간 진행 결과](../reports/261126-overnight/261125_005_desktop-browser.md)

@@ -55,3 +55,7 @@ Electron 메인에서 로컬 Next.js와 FastAPI로 이어지는 실행 경로를
 개발 Electron에서 실제 채팅방, 프로필 조회, 권한 없는 UI·API 요청 403을 검증했다. 기기별 자동 시작과 절전 복귀는 실제 OS에서 추가 검증한다. [사용 사양](../../../docs/specs/desktop-runtime.md) · [검증 범위](../../../docs/known-limitations.md)
 
 실제 DMG 검증에서 Next standalone의 배포용 설정을 자식 프로세스에 전달하도록 수정했다. 설치본에서 개발용 webpack 모듈 없이 기동하고 문서 승인과 앱 재시작을 통과했다. 별도 파일 창은 선택한 문서 URL 하나만 읽으며 해당 창에서 다른 앱 API 요청이 차단됨을 확인했다.
+
+## 2026-11-26 야간 진행
+
+작업별 결과와 결정 필요 사항: [야간 진행 결과](../reports/261126-overnight/261125_001_electron-local-runtime.md)

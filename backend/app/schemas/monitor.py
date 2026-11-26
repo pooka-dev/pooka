@@ -7,10 +7,13 @@ from urllib.parse import urlsplit
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 Name = Annotated[str, Field(min_length=1, max_length=120)]
 Selector = Annotated[str, Field(min_length=1, max_length=200)]
+# Opaque label for the signed-in account, chosen by the agent or user. The product only compares
+# it for equality; it never parses page content or credentials to derive it.
+Account = Annotated[str, Field(min_length=1, max_length=120)]
 Minutes = Annotated[int, Field(ge=1, le=525600)]
 
 
@@ -49,7 +52,7 @@ class MonitorInput(BaseModel):
     name: Name
     url: Annotated[str, Field(max_length=2048)]
     summary_engine: SummaryEngine = "diff"
-    allow_external: bool = False
+    allow_external: StrictBool = False
 
     @model_validator(mode="after")
     def check_summary_consent(self) -> Self:
@@ -61,6 +64,7 @@ class MonitorInput(BaseModel):
         return self
 
     selector: Selector = "main"
+    account: Account | None = None
     at_time: Clock | None = None
     weekday: DayOfWeek | None = None
     response_scope: ResponseScope | None = None
@@ -98,8 +102,10 @@ class MonitorEdit(BaseModel):
     name: Name | None = None
     url: str | None = None
     selector: Selector | None = None
+    # Setting a different label is the confirmed account change: the next success is a new baseline.
+    account: Account | None = None
     summary_engine: SummaryEngine | None = None
-    allow_external: bool | None = None
+    allow_external: StrictBool | None = None
     at_time: Clock | None = None
     weekday: DayOfWeek | None = None
     response_scope: ResponseScope | None = None

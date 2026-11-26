@@ -33,6 +33,10 @@ class MonitorRule(Base):
     baseline_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("chat_files.id", ondelete="SET NULL")
     )
+    # Opaque label of the signed-in account, supplied by the agent or user. Never parsed.
+    account: Mapped[str | None]
+    # Read scope (room, account, url, selector) the baseline snapshot was captured under.
+    baseline_scope: Mapped[dict | None] = mapped_column(JSON)
 
 
 class MonitorRun(Base):
@@ -49,6 +53,10 @@ class MonitorRun(Base):
     space_id: Mapped[int | None]
     summary: Mapped[str] = mapped_column(default="")
     source_url: Mapped[str]
+    # The read scope this run was queued for. A later rule edit cannot relabel what it reads.
+    account: Mapped[str | None]
+    selector: Mapped[str | None]
+    response_scope: Mapped[dict | None] = mapped_column(JSON)
     source_file_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("chat_files.id", ondelete="SET NULL")
     )

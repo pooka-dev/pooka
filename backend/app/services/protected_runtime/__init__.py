@@ -2,6 +2,8 @@ from app.services.protected_runtime.cli import CliRequest, cli_history, recent_c
 from app.services.protected_runtime.connection import LocalModelConfig, until_disconnect
 from app.services.protected_runtime.doctor import DoctorReport, check_cli, discover
 from app.services.protected_runtime.engines import (
+    DEFAULT_TARGET_TEXT,
+    DOCUMENT_INSTRUCTION,
     preview_protected_document,
     run_protected_document,
 )
@@ -22,6 +24,8 @@ from app.services.protected_runtime.preview import PreviewExpiredError
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError, alias_candidates
 
 __all__ = [
+    "DEFAULT_TARGET_TEXT",
+    "DOCUMENT_INSTRUCTION",
     "AliasChoice",
     "CliRequest",
     "DoctorReport",

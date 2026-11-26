@@ -11,26 +11,13 @@ from app.schemas.documents import ModelProposal
 from app.services.protected_runtime import engines
 from app.services.protected_runtime.privacy import ProtectionError
 from evals.corpus_io import asset_path, compare, load_cases
-from tests.corpus_regressions import ObservedRegression, known_failure
 
 CASES = [row for row in load_cases("core").values() if row["stage"] == "privacy_prepare"]
-PERSON_TOKEN = re.compile(r"\[PII:PER_[a-f0-9]{12}_\d{1,6}\]")
+PERSON_TOKEN = re.compile(r"\[P[1-9][0-9]{0,5}#[0-9a-f]{2,12}\]")
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(
-    "case",
-    [
-        pytest.param(
-            row,
-            id=row["case_id"],
-            marks=known_failure("Rules-only narrative was sent with a raw name")
-            if row["case_id"] == "core.name_rules_only"
-            else (),
-        )
-        for row in CASES
-    ],
-)
+@pytest.mark.parametrize("case", [pytest.param(row, id=row["case_id"]) for row in CASES])
 async def test_protected_excerpt_across_managed_transport(case, monkeypatch, tmp_path):
     source = case["input"]
     original = asset_path(source["file"]["$file"]).read_text(encoding="utf-8")
@@ -51,9 +38,12 @@ async def test_protected_excerpt_across_managed_transport(case, monkeypatch, tmp
 
     sent_bodies = []
     sent_excerpts = []
+    shown_bodies = []
 
     def model(request):
         assert str(request.url) == "https://api.openai.com/v1/chat/completions"
+        # The wire carries the previewed bytes themselves, not a re-serialization of them.
+        assert request.content == shown_bodies[-1].encode()
         body = json.loads(request.content)
         message = body["messages"][1]
         projection = json.loads(message["content"])
@@ -87,18 +77,21 @@ async def test_protected_excerpt_across_managed_transport(case, monkeypatch, tmp
         "AsyncClient",
         lambda **kw: real_client(transport=httpx.MockTransport(model), **kw),
     )
+    # The request the document service builds: only the selected evidence is user data, so the
+    # evidence alone decides whether the rules-only profile may send it.
     args = {
         "scope": case["case_id"],
         "engine": "managed",
-        "instruction": "선택된 발췌를 반환한다.",
+        "instruction": engines.DOCUMENT_INSTRUCTION,
         "evidence": {"notice": original},
-        "targets": {"cell_b4": "발췌"},
+        "targets": {"cell_b4": engines.DEFAULT_TARGET_TEXT},
         "proposal_schema": ModelProposal.model_json_schema(),
     }
     restored = None
     try:
         shown = await engines.preview_protected_document(**args)
         assert not sent_bodies
+        shown_bodies.append(shown["body"])
         reply = await engines.run_protected_document(
             **args, preview_id=shown["preview_id"], allow_external=source["consent"]
         )
@@ -123,21 +116,4 @@ async def test_protected_excerpt_across_managed_transport(case, monkeypatch, tmp
         "effects": {"model_calls": len(sent_bodies)},
     }
     mismatch = compare(case, observation, tmp_path)
-    if (
-        mismatch
-        and case["case_id"] == "core.name_rules_only"
-        and observation
-        == {
-            "case_id": case["case_id"],
-            "output": {
-                **case["expected"],
-                "outcome": "OK",
-                "protected_raw_occurrences_sent": 1,
-                "sent_excerpt": original,
-                "restored_excerpt": original,
-            },
-            "effects": {"model_calls": 1},
-        }
-    ):
-        raise ObservedRegression("Rules-only transport sent the unmasked narrative once")
     assert mismatch is None, mismatch

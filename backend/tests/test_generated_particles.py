@@ -62,8 +62,9 @@ def test_quoted_code_ambiguous_and_verbatim_source_particles_remain_exact():
         assert vault.restore_generated_prose(
             output, masked_source=f"+{token}는 유지."
         ) == vault.restore(expected)
-        with pytest.raises(ProtectionError):
-            vault.restore_generated_prose(output + " [PII:XXX]", masked_source="")
+        for stray in (" [PII:XXX]", " [O9#ff]", " [O1#"):
+            with pytest.raises(ProtectionError):
+                vault.restore_generated_prose(output + stray, masked_source="")
 
 
 @pytest.mark.anyio
@@ -73,7 +74,7 @@ async def test_monitoring_generated_summary_adjusts_only_after_protected_respons
     async def model(url, headers, payload):
         masked = payload["messages"][1]["content"]
         assert "한빛" not in masked
-        token = re.search(r"\[PII:ORG_[^\]]+\]", masked)[0]
+        token = re.search(r"\[O1#[0-9a-f]+\]", masked)[0]
         return f"{token}는 변경했습니다.\n> {token}는 공지."
 
     monkeypatch.setattr(summary, "complete_request", model)

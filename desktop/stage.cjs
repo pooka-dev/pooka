@@ -119,6 +119,7 @@ run("uv", [
 for (const entry of [
   "app",
   "cli",
+  "pipeline",
   "skills",
   "alembic",
   "alembic.ini",

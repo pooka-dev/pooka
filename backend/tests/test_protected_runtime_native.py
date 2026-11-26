@@ -79,7 +79,7 @@ async def test_installed_claude_calls_loopback_and_restores_only_after_actual_in
         and "홍길동" not in str(observed)
         and "010-2345-6789" not in str(observed)
     )
-    assert "[PII:PER_" in str(observed) and "[PII:TEL_" in str(observed)
+    assert "[P1#" in str(observed) and "[T1#" in str(observed)
     assert "system-reminder" not in str(observed) and "cwd" not in str(observed)
     assert output["changes"][0]["value"] == "합성 담당자 홍길동 · 010-2345-6789"
 

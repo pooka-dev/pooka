@@ -83,6 +83,19 @@ export function showValue(value: Scalar) {
   return String(value);
 }
 
+// Mirrors `Grounding` and `GroundingIssue` in backend/pipeline/contracts/documents.py.
+export type Grounding =
+  "verified" | "unverified_row" | "unverified_column" | "unbound" | "unsupported";
+export type GroundingIssue =
+  | "ROW_KEY_EMPTY"
+  | "ROW_KEY_NOT_APPROVED"
+  | "ROW_KEY_NO_COLUMN"
+  | "ROW_KEY_STALE_BINDING"
+  | "ROW_KEY_AMBIGUOUS_COLUMN"
+  | "ROW_KEY_MISMATCH"
+  | "COLUMN_HEADER_MISSING"
+  | "COLUMN_HEADER_MISMATCH";
+
 export interface DocumentRun {
   id: string;
   status:
@@ -101,6 +114,9 @@ export interface DocumentRun {
     target_ref: string;
     value: Scalar;
     evidence_refs: string[];
+    row_key?: string | null;
+    grounding?: Grounding | null;
+    grounding_issues?: GroundingIssue[];
   }[];
   draft_file_id: string | null;
   is_current: boolean;

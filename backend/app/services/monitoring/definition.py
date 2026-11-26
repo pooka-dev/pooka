@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from yaml.events import AliasEvent
 
 from app.core.exceptions import BadRequestError
-from app.schemas.monitor import MonitorInput, ResponseScope
+from app.schemas.monitor import Account, MonitorInput, ResponseScope
 
 
 class Task(BaseModel):
@@ -16,6 +16,8 @@ class Task(BaseModel):
     url: str
     selector: str
     response_scope: ResponseScope | None = None
+    # Opaque label of the signed-in account, written by the agent; only compared for equality.
+    account: Account | None = None
     skill: Literal["ego-browser"]
 
 
@@ -65,6 +67,7 @@ def preview(value: str) -> MonitorInput:
             url=definition.task.url,
             selector=definition.task.selector,
             response_scope=definition.task.response_scope,
+            account=definition.task.account,
             interval_minutes=definition.trigger.interval_minutes,
             timezone=definition.trigger.timezone,
             at_time=definition.trigger.at_time,

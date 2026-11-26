@@ -302,6 +302,8 @@ async def test_external_approval_sends_exactly_the_selected_one_use_preview(work
     }
     monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "gpt-6.2-astra")
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "dummy-test-credential")
+    # External document sends need a verified NER profile; its classifier adds no spans here.
+    monkeypatch.setattr(engines, "active_profile", lambda: (Path("verified-ner"), "synthetic"))
     captured = []
 
     def transport(request: httpx.Request) -> httpx.Response:
@@ -457,9 +459,7 @@ async def test_remembered_columns_mask_raw_and_display_values_and_block_on_heade
     blocked = await client.post(route + "/execute", json={**args, "preview_id": old["preview_id"]})
     assert blocked.json()["error"]["code"] == "PREVIEW_EXPIRED"
     current = (await client.post(route + "/preview", json=args)).json()["payload"]
-    assert (
-        "[PII:AMT_" in str(current) and "12000" not in str(current) and "12,000" not in str(current)
-    )
+    assert "[M1#" in str(current) and "12000" not in str(current) and "12,000" not in str(current)
     with closing(sqlite3.connect(sqlite_db_path)) as connection:
         stored = connection.execute("SELECT * FROM protected_columns").fetchall()
         assert len(stored) == 1 and len(stored[0]) == 8 and "12000" not in str(stored)
@@ -794,7 +794,7 @@ async def test_native_hwp_to_approved_excel_over_loopback(workflow, monkeypatch)
         )
     assert len(observed) == 1
     wire = json.dumps(observed[0], ensure_ascii=False)
-    assert "[PII:ORG_" in wire and "[PII:TEL_" in wire
+    assert "[O1#" in wire and "[T1#" in wire
     for private in [
         "가상거래처",
         "010-0000-0000",

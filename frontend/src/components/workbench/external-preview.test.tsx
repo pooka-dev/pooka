@@ -18,10 +18,17 @@ const runtime: RuntimeInfo = {
   detail: "",
 };
 const scope = { engine: "managed", evidence_refs: ["e1"], additional_terms: ["합성 프로젝트"] };
+// The server's exact bytes: compact keys, one space after the colon, a trailing newline. A
+// re-serialization of `payload` would not reproduce them.
+const body = '{"messages":[{"role": "user","content":"[W1#a7]의 변경 공지"}]}\n';
 const preview = {
   preview_id: "test-once",
   expires_in_seconds: 90,
-  payload: { messages: [{ role: "user", content: "[PII:TERM_01]의 변경 공지" }] },
+  payload: { messages: [{ role: "user", content: "[W1#a7]의 변경 공지" }] },
+  destination: "https://inference.example.test/v1/chat/completions",
+  body,
+  body_sha256: "0".repeat(64),
+  body_bytes: new TextEncoder().encode(body).length,
 };
 
 function renderPreview() {
@@ -51,7 +58,10 @@ it("previews locally, requires separate consent and consumes the server identifi
     ...scope,
     allow_external: false,
   });
-  expect(screen.getByText("[PII:TERM_01]의 변경 공지", { exact: true })).toBeVisible();
+  expect(screen.getByText("[W1#a7]의 변경 공지", { exact: true })).toBeVisible();
+  expect(screen.getByTestId("outbound-body").textContent).toBe(body);
+  expect(screen.getByText(`전체 전송 본문 · ${preview.body_bytes}바이트`)).toBeInTheDocument();
+  expect(screen.getByText(preview.destination)).toBeInTheDocument();
   expect(send).toBeDisabled();
   expect(execute).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("checkbox"));

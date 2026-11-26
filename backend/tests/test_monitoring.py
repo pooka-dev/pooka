@@ -3,6 +3,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -14,10 +15,23 @@ from app.db.models.conversation import Conversation, Message
 from app.db.models.monitor import MonitorRun
 from app.db.models.user import User
 from app.db.session import create_sqlite_engine
-from app.schemas.monitor import MonitorInput
+from app.schemas.monitor import MonitorEdit, MonitorInput
 from app.services.monitoring import service
 from app.services.monitoring.browser import Capture
 from app.services.storage_budget import StorageFull, reserve_bytes, set_limit, usage
+
+
+@pytest.mark.parametrize("schema", [MonitorInput, MonitorEdit])
+def test_monitor_consent_rejects_a_string(schema: type[MonitorInput | MonitorEdit]) -> None:
+    body = {
+        "name": "구매 공지",
+        "url": "https://vendor.example/notices",
+        "summary_engine": "managed",
+        "allow_external": "yes",
+    }
+    with pytest.raises(ValidationError) as error:
+        schema.model_validate(body)
+    assert [item["loc"] for item in error.value.errors()] == [("allow_external",)]
 
 
 @pytest.fixture
@@ -217,7 +231,7 @@ async def test_portal_handoff_delta_to_approved_workbook(database, monkeypatch):
     assert same.status == "SKIPPED_NO_CHANGE" and not calls
     changed = await capture("run", Capture("COLLECTED", "공통 제목\n15000\n010-1234-5678"))
     assert changed.status == "CHANGED" and len(calls) == 1
-    assert "공통 제목" not in calls[0] and "010-1234-5678" not in calls[0] and "[PII:" in calls[0]
+    assert "공통 제목" not in calls[0] and "010-1234-5678" not in calls[0] and "[T1#" in calls[0]
     async with factory.begin() as db:
         original = (Path(__file__).parent / "fixtures/documents/master.xlsx").read_bytes()
         book = await FileUploadService(db).upload(

@@ -267,6 +267,31 @@ def inspect_target(data: bytes, sheet: str, address: str) -> Target:
     return inspect_targets(data, [(sheet, address)])[0]
 
 
+def cell_labels(data: bytes, addresses: list[tuple[str, str]]) -> dict[tuple[str, str], str | None]:
+    """Read row labels such as a vendor name.
+
+    Missing, formula, empty, boolean, error and date cells are None: none of them is a label.
+    """
+    labels: dict[tuple[str, str], str | None] = {}
+    sheets: dict[str, Any] = {}
+    with package(data) as archive:
+        for sheet, address in addresses:
+            coordinate(address)
+            if sheet not in sheets:
+                _, sheets[sheet] = _sheet(archive, sheet)
+            found = sheets[sheet].findall(f"{MAIN}sheetData/{MAIN}row/{MAIN}c[@r='{address}']")
+            value: Scalar = None
+            if len(found) == 1 and found[0].find(MAIN + "f") is None:
+                try:
+                    value = value_of(archive, found[0])
+                except BadRequestError:  # `t="e"`, `t="d"` or another unsupported cell type
+                    value = None
+            labels[(sheet, address)] = (
+                None if value is None or isinstance(value, bool) else str(value).strip() or None
+            )
+    return labels
+
+
 def inspect_headers(
     data: bytes, selections: list[Target]
 ) -> dict[tuple[str, str], dict[int, tuple[str, str]]]:

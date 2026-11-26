@@ -62,3 +62,7 @@ links: [261125_002_sqlite-desktop-storage, 261125_003_local-pii-and-model-routin
 - 네이티브 Claude Code와 루프백 합성 응답 서버를 사용한 실제 HWP 공지 → 승인된 XLSX 시험이 통과했다. 모델 요청 한 건에서 원본 전화번호·거래처·로컬 파일 참조가 제외됐고, 승인 후 내려받은 `B4`의 값이 `15000`이었다. [회귀 시험](../../../backend/tests/test_document_workflow.py)
 - 합성 이미지 OCR에서 실제 RapidOCR가 두 줄을 인식했다. 가상 연락처 줄 하나가 새 PNG의 검정 픽셀로 가려졌고 공개 견적값은 재사용 가능한 텍스트 근거가 됐다. 기본 설치본의 OCR 모델 포함 여부와 검증된 입력은 문서에 기록했다. 첨부 생성·정정·승인 흐름은 [작업대 GIF](../../../frontend/public/document-workflow.gif)에서 볼 수 있다.
 - 현재 보호 변경 카드의 산출물은 XLSX다. DOCX 생성과 미리보기는 기존 OfficeCLI 기능이며 보호 근거에 결합된 DOCX 자동 승인 흐름은 추가 검증 대상이다.
+
+## 2026-11-26 야간 진행
+
+작업별 결과와 결정 필요 사항: [야간 진행 결과](../reports/261126-overnight/261125_008_bundled-skills-and-office-workflow.md)

@@ -74,3 +74,7 @@ Presidio Analyzer는 탐지기 후보로 검증한다. 한국어 NLP 모델과 �
 고정 합성 자료의 12개 구간에서 규칙 11개, 한국어 INT8 모델 추가 후 12개 전체를 가렸다. 준비 실패, 타 사용자·다른 실행 미리보기, 변경된 토큰, 연결 끊김과 추론 서비스 리디렉션을 회귀 검사했다. 서로 다른 실제 기기·도메인 문서의 품질, Windows 저사양 자원 예산 및 Presidio 비교는 추가 검증 대상으로 남긴다. [보호 실행 사양과 재현 명령](../../../docs/specs/protected-runtime.md) · [회귀 테스트](../../../backend/tests/test_protected_runtime.py) · [네이티브 테스트](../../../backend/tests/test_protected_runtime_native.py)
 
 실제 생성도 확인했다. 오프라인 llama.cpp에서 Qwen2.5-0.5B-Instruct를 구동해 선택한 합성 연락처 셀을 보호 Claude 경유로 정확히 복원하고, 동일한 로컬 모델로 웹 공지 날짜 변경을 한국어로 요약했다. 자유 문장을 선택한 경우 소형 모델이 셀 값에 주변 문장까지 복사한 사례를 사양에 기록했다.
+
+## 2026-11-26 야간 진행
+
+작업별 결과와 결정 필요 사항: [야간 진행 결과](../reports/261126-overnight/261125_003_local-pii-and-model-routing.md)

@@ -5,7 +5,8 @@ import json
 import os
 import signal
 import tempfile
-from collections.abc import AsyncGenerator
+from collections import deque
+from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing, asynccontextmanager, suppress
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -13,6 +14,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppException, ExternalServiceError
@@ -22,7 +24,8 @@ from app.services.protected_runtime.chat_models import CLI_MODELS
 from app.services.protected_runtime.engines import protected_projection
 from app.services.protected_runtime.models import CliTurn
 from app.services.protected_runtime.ner import ner_spans
-from app.services.protected_runtime.privacy import DocumentVault, RestoredStream
+from app.services.protected_runtime.privacy import DocumentVault, ProtectionError, RestoredStream
+from app.services.storage_budget import StorageFull
 
 Effort = Literal["low", "medium", "high"]
 
@@ -38,6 +41,10 @@ class CliRequest(BaseModel):
 
 
 _LIMIT = 512 * 1024
+_RPC_FRAME_LIMIT = 128
+_TURN_ACK_BUFFER_COUNT = 256
+_TURN_ACK_BUFFER_BYTES = 1024 * 1024
+_TURN_NOTIFICATIONS = ("item/agentMessage/delta", "turn/completed", "model/rerouted")
 
 
 def cli_environment() -> dict[str, str]:
@@ -101,7 +108,7 @@ async def _send(proc: asyncio.subprocess.Process, frame: dict[str, Any]) -> None
     await proc.stdin.drain()
 
 
-async def _read(proc: asyncio.subprocess.Process) -> dict[str, Any]:
+async def _read(proc: asyncio.subprocess.Process) -> tuple[dict[str, Any], int]:
     assert proc.stdout is not None
     line = await proc.stdout.readline()
     if not line or len(line) > _LIMIT:
@@ -109,21 +116,49 @@ async def _read(proc: asyncio.subprocess.Process) -> dict[str, Any]:
     obj = json.loads(line)
     if not isinstance(obj, dict):
         raise ExternalServiceError()
-    return obj
+    return obj, len(line)
+
+
+def _notice_params(frame: dict[str, Any]) -> dict[str, Any] | None:
+    params = frame.get("params")
+    if isinstance(params, dict):
+        return params
+    if frame.get("method") in _TURN_NOTIFICATIONS:
+        raise ExternalServiceError(message="Codex 턴 알림의 형식이 올바르지 않습니다.")
+    return None
 
 
 async def _rpc(
-    proc: asyncio.subprocess.Process, number: int, method: str, params: dict[str, Any]
+    proc: asyncio.subprocess.Process,
+    number: int,
+    method: str,
+    params: dict[str, Any],
+    *,
+    before_ack: deque[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     await _send(proc, {"id": number, "method": method, "params": params})
-    for _ in range(128):
-        frame = await _read(proc)
+    frame_limit = _RPC_FRAME_LIMIT
+    if before_ack is not None:
+        frame_limit += _TURN_ACK_BUFFER_COUNT
+    buffered_bytes = 0
+    for _ in range(frame_limit):
+        frame, frame_size = await _read(proc)
         if "method" in frame and "id" in frame:
             raise ExternalServiceError()
         if frame.get("id") == number:
             if not isinstance(frame.get("result"), dict):
                 raise ExternalServiceError()
             return frame["result"]
+        if before_ack is not None and "method" in frame:
+            notice = _notice_params(frame)
+            if notice is None or notice.get("threadId") != params["threadId"]:
+                continue
+            buffered_bytes += frame_size
+            if len(before_ack) >= _TURN_ACK_BUFFER_COUNT or buffered_bytes > _TURN_ACK_BUFFER_BYTES:
+                raise ExternalServiceError(
+                    message="Codex 턴 시작 확인 전에 너무 많은 알림을 받았습니다."
+                )
+            before_ack.append(frame)
     raise ExternalServiceError()
 
 
@@ -203,29 +238,37 @@ async def _codex(binary: str, cwd: str, text: str, effort: Effort) -> AsyncGener
         if session.get("model") != CLI_MODELS["codex"] or session.get("modelProvider") != "openai":
             raise ExternalServiceError(message="Codex가 선택한 모델을 확인할 수 없습니다.")
         thread = session["thread"]["id"]
-        turn = (
-            await _rpc(
-                proc,
-                31,
-                "turn/start",
-                {
-                    "threadId": thread,
-                    "model": CLI_MODELS["codex"],
-                    "effort": effort,
-                    "input": [{"type": "text", "text": text}],
-                    "sandboxPolicy": {"type": "readOnly", "networkAccess": False},
-                },
-            )
-        )["turn"]["id"]
+        if not isinstance(thread, str) or not thread:
+            raise ExternalServiceError()
+        early: deque[dict[str, Any]] = deque()
+        started = await _rpc(
+            proc,
+            31,
+            "turn/start",
+            {
+                "threadId": thread,
+                "model": CLI_MODELS["codex"],
+                "effort": effort,
+                "input": [{"type": "text", "text": text}],
+                "sandboxPolicy": {"type": "readOnly", "networkAccess": False},
+            },
+            before_ack=early,
+        )
+        turn = started["turn"]["id"]
+        if not isinstance(turn, str) or not turn:
+            raise ExternalServiceError()
         for _ in range(8192):
-            frame = await _read(proc)
+            if early:
+                frame = early.popleft()
+            else:
+                frame, _ = await _read(proc)
             if "method" in frame and "id" in frame:
                 raise ExternalServiceError(
                     message="이 채팅은 도구와 권한 요청을 지원하지 않습니다."
                 )
             method = frame.get("method")
-            params = frame.get("params", {})
-            if params.get("threadId") != thread:
+            params = _notice_params(frame)
+            if params is None or params.get("threadId") != thread:
                 continue
             if method == "model/rerouted" and params.get("turnId") == turn:
                 raise ExternalServiceError(
@@ -269,7 +312,8 @@ async def _claude(binary: str, cwd: str, text: str, effort: Effort) -> AsyncGene
         proc.stdin.write(text.encode())
         await proc.stdin.drain()
         proc.stdin.close()
-        emitted = False
+        pieces: list[str] = []
+        emitted = 0
         verified = False
 
         def verify(model: object) -> None:
@@ -279,7 +323,7 @@ async def _claude(binary: str, cwd: str, text: str, effort: Effort) -> AsyncGene
                 )
 
         for _ in range(8192):
-            frame = await _read(proc)
+            frame, _ = await _read(proc)
             if frame.get("type") == "system" and frame.get("subtype") == "init":
                 verify(frame.get("model"))
             if frame.get("type") == "assistant":
@@ -296,13 +340,24 @@ async def _claude(binary: str, cwd: str, text: str, effort: Effort) -> AsyncGene
                         raise ExternalServiceError(
                             message="Claude 응답에서 모델 정보를 찾을 수 없습니다."
                         )
-                    emitted = True
-                    yield delta["text"]
+                    part = delta["text"]
+                    if not isinstance(part, str):
+                        raise ExternalServiceError()
+                    emitted += len(part)
+                    if emitted > _LIMIT:
+                        raise ExternalServiceError()
+                    pieces.append(part)
+                    yield part
             if frame.get("type") == "result":
                 if frame.get("is_error") or frame.get("subtype") != "success" or not verified:
                     raise ExternalServiceError()
-                if not emitted:
-                    yield frame["result"]
+                final = frame.get("result")
+                if not isinstance(final, str) or not final.startswith("".join(pieces)):
+                    raise ExternalServiceError(
+                        message="Claude Code의 최종 응답이 수신한 내용과 일치하지 않습니다."
+                    )
+                if suffix := final[emitted:]:
+                    yield suffix
                 return
         raise ExternalServiceError()
 
@@ -363,6 +418,14 @@ def _chat_prompt(vault: DocumentVault, text: str, history: list[tuple[str, str]]
     )
 
 
+def chat_projection(
+    request: CliRequest, history: list[tuple[str, str]]
+) -> Callable[[DocumentVault], str]:
+    """The pseudonymized CLI input of one turn. Recent completed turns join only on opt-in."""
+    turns = history if request.include_recent else []
+    return lambda vault: _chat_prompt(vault, request.text, turns)
+
+
 async def stream_cli(
     room: UUID,
     request: CliRequest,
@@ -374,14 +437,9 @@ async def stream_cli(
     def event(kind: str, text: str = "") -> bytes:
         return (json.dumps({"type": kind, "text": text}, ensure_ascii=False) + "\n").encode()
 
+    project = chat_projection(request, history)
     try:
-        async with protected_projection(
-            lambda vault: _chat_prompt(
-                vault, request.text, history if request.include_recent else []
-            ),
-            terms,
-            aliases,
-        ) as (vault, prompt):
+        async with protected_projection(project, terms, aliases) as (vault, prompt):
             stream = RestoredStream(vault)
             with tempfile.TemporaryDirectory(prefix="pooka-turn-") as cwd:
                 runner = _codex if request.engine == "codex" else _claude
@@ -406,28 +464,32 @@ async def stream_cli(
                     if tail:
                         chunks.append(tail)
                         yield event("text", tail)
-                if not chunks:
-                    raise ExternalServiceError()
-                async with get_db_context() as db:
-                    saved_room = await db.scalar(
-                        update(Conversation)
-                        .where(Conversation.id == room)
-                        .values(updated_at=datetime.now(UTC))
-                        .returning(Conversation.id)
+        if not chunks:
+            raise ExternalServiceError()
+        try:
+            async with get_db_context() as db:
+                saved_room = await db.scalar(
+                    update(Conversation)
+                    .where(Conversation.id == room)
+                    .values(updated_at=datetime.now(UTC))
+                    .returning(Conversation.id)
+                )
+                if saved_room is None:
+                    raise ExternalServiceError(
+                        message="채팅방이 삭제되어 이 응답을 저장할 수 없습니다."
                     )
-                    if saved_room is None:
-                        raise ExternalServiceError(
-                            message="채팅방이 삭제되어 이 응답을 저장할 수 없습니다."
-                        )
-                    db.add(
-                        CliTurn(
-                            conversation_id=room,
-                            engine=request.engine,
-                            prompt=request.text,
-                            answer="".join(chunks),
-                        )
+                db.add(
+                    CliTurn(
+                        conversation_id=room,
+                        engine=request.engine,
+                        prompt=request.text,
+                        answer="".join(chunks),
                     )
-                yield event("done")
+                )
+        except (SQLAlchemyError, StorageFull):
+            yield event("error", "응답을 저장하지 못했습니다. 로컬 저장 상태를 확인하세요.")
+            return
+        yield event("done")
     except ExternalServiceError as exc:
         yield event(
             "error",
@@ -435,5 +497,8 @@ async def stream_cli(
             if exc.message != ExternalServiceError.message
             else "CLI 실행이 중단됐습니다. 모델과 계정 상태를 확인하세요.",
         )
+    except ProtectionError as exc:
+        # Includes an answer whose tokens fail the whole-answer check; no turn is saved.
+        yield event("error", exc.message)
     except (AppException, OSError, TimeoutError, ValueError, KeyError, TypeError):
         yield event("error", "실행이 중단됐습니다. 설치·로그인 상태를 확인하고 다시 요청하세요.")

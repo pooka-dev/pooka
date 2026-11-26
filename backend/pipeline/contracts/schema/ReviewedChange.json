@@ -1,0 +1,138 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "basis": {
+      "default": "direct",
+      "enum": [
+        "direct",
+        "derived"
+      ],
+      "title": "Basis",
+      "type": "string"
+    },
+    "evidence_refs": {
+      "items": {
+        "maxLength": 80,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 16,
+      "minItems": 1,
+      "title": "Evidence Refs",
+      "type": "array"
+    },
+    "grounding": {
+      "anyOf": [
+        {
+          "enum": [
+            "verified",
+            "unverified_row",
+            "unverified_column",
+            "unbound",
+            "unsupported"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Grounding"
+    },
+    "grounding_issues": {
+      "items": {
+        "anyOf": [
+          {
+            "enum": [
+              "ROW_KEY_EMPTY",
+              "ROW_KEY_NOT_APPROVED",
+              "ROW_KEY_NO_COLUMN",
+              "ROW_KEY_STALE_BINDING",
+              "ROW_KEY_AMBIGUOUS_COLUMN"
+            ],
+            "type": "string"
+          },
+          {
+            "enum": [
+              "ROW_KEY_MISMATCH",
+              "COLUMN_HEADER_MISSING",
+              "COLUMN_HEADER_MISMATCH"
+            ],
+            "type": "string"
+          }
+        ]
+      },
+      "title": "Grounding Issues",
+      "type": "array"
+    },
+    "op": {
+      "const": "set_cell_value",
+      "title": "Op",
+      "type": "string"
+    },
+    "origin": {
+      "anyOf": [
+        {
+          "enum": [
+            "user",
+            "model"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Origin"
+    },
+    "row_key": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Row Key"
+    },
+    "target_ref": {
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Target Ref",
+      "type": "string"
+    },
+    "value": {
+      "anyOf": [
+        {
+          "maxLength": 32767,
+          "type": "string"
+        },
+        {
+          "type": "integer"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Value"
+    }
+  },
+  "required": [
+    "op",
+    "target_ref",
+    "evidence_refs",
+    "value"
+  ],
+  "title": "ReviewedChange",
+  "type": "object"
+}

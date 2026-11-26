@@ -1,7 +1,6 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { VerifiedCellRow } from "./verified-cell-row";
 import { useState } from "react";
 import { Download, FileSpreadsheet } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -98,13 +97,8 @@ function RunCard({
           </ul>
         </details>
       )}
-      {run.a2ui?.length ? (
-        <ReviewSurface run={run} />
-      ) : (
-        run.targets.map((t) => (
-          <VerifiedCellRow key={t.target_ref} run={run} targetRef={t.target_ref} />
-        ))
-      )}
+      {/* Without A2UI frames the surface falls back to the trusted rows and keeps run notices. */}
+      <ReviewSurface run={run} />
       {run.status === "READY" && (
         <DraftEditor run={run} roomId={roomId} path={path} refresh={refresh} />
       )}

@@ -40,4 +40,8 @@ related-code: [backend/app/services/protected_runtime/cli.py, backend/app/servic
 
 2026-11-25 `backend/`에서 `DEBUG=false .venv/bin/python -m pytest -q tests/test_protected_runtime.py -k 'cli_protocol_uses_text_only_and_scopes_delta_to_current_turn or claude_never_emits_text_for_another_or_unidentified_model or disconnected_cli_process_ends or completed_cli_turn_updates_room_recency_and_cannot_revive_a_deleted_room'`으로 합성 CLI 메시지·모델 확인·프로세스 종료·완료 저장의 기존 테스트 6개가 통과했다. 실제 로그인한 두 지원 CLI의 왕복과 신규 이벤트 계약은 구현 후 검증한다.
 
-[제품 목표](../../../docs/product-plan.md#제품-목표) · [설계 근거와 계약](../../../docs/adr/0003-agent-runtime-contract.md) · [기존 CLI 작업](../progress/261125_007_cli-agent-runtime.md) · [병렬 개발·단계 HTTP 평가](261125_025_agent-stage-apis.md)
+[제품 목표](../../../docs/product-plan.md#제품-목표) · [설계 근거와 계약](../../../docs/adr/0003-agent-runtime-contract.md) · [기존 CLI 작업](../progress/261125_007_cli-agent-runtime.md) · [병렬 개발·단계 HTTP 평가](../progress/261125_025_agent-stage-apis.md)
+
+## 2026-11-26 야간 진행
+
+작업별 결과와 결정 필요 사항: [야간 진행 결과](../reports/261126-overnight/261125_022_agent-runtime-contract.md)

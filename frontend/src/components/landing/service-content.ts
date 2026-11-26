@@ -63,7 +63,7 @@ export const serviceExamples: ServiceExample[] = [
       },
       {
         label: { ko: "전송할 표기", en: "In the excerpt" },
-        value: { ko: "[PII:EMAIL_f32a7048c19d_01]", en: "[PII:EMAIL_f32a7048c19d_01]" },
+        value: { ko: "[E1#f32a7048c19d]", en: "[E1#f32a7048c19d]" },
       },
     ],
     status: { ko: "전송 전 확인", en: "Pending approval to send" },

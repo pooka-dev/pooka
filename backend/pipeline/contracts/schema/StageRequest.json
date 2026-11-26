@@ -1,0 +1,14 @@
+{
+  "additionalProperties": false,
+  "description": "The only accepted stage body. Answers, paths and URLs are not part of the contract.",
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "title": "StageRequest",
+  "type": "object"
+}

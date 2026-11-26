@@ -2,16 +2,18 @@
 
 import asyncio
 import sys
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.exceptions import ExternalServiceError
 from app.db.models.chat_file import ChatFile
 from app.db.models.conversation import Message
 from app.db.models.monitor import MonitorRule, MonitorRun
@@ -24,38 +26,9 @@ from tests.test_monitoring import database as database
 CASES = {row["case_id"]: row for row in read_json(CORPUS / "web/cases.json")}
 
 
-class InvalidChildAccepted(AssertionError):
-    """A failed or contradictory child produced the same capture as the successful control."""
-
-
-class ExpiredRunPublished(AssertionError):
-    """An expired run persisted its capture, message and new baseline together."""
-
-
-def known(case_id: str, error: type[AssertionError], reason: str) -> Any:
-    return pytest.param(
-        case_id, id=case_id, marks=pytest.mark.xfail(strict=True, raises=error, reason=reason)
-    )
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    "case_id",
-    [
-        "web.child_ok",
-        known("web.child_exit_error", InvalidChildAccepted, "WEB-07 accepts stdout after exit 1"),
-        known(
-            "web.child_two_results",
-            InvalidChildAccepted,
-            "WEB-07 accepts conflicting terminal frames",
-        ),
-    ],
-)
-async def test_browser_child_result(case_id: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    case = CASES[case_id]
-    incoming = case["input"]
-    stdout_path = asset_path(incoming["stdout"]["$file"])
-    exit_code = incoming["exit_code"]
+async def capture_child_output(
+    stdout_path: Path, exit_code: int, monkeypatch: pytest.MonkeyPatch
+) -> Capture:
     launch = asyncio.create_subprocess_exec
     children = []
 
@@ -81,11 +54,31 @@ async def test_browser_child_result(case_id: str, monkeypatch: pytest.MonkeyPatc
     actual = await browser.capture_page(uuid4(), "https://vendor.example/notices", "main", None)
     (child,) = children
     assert child.returncode == exit_code
+    return actual
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "case_id",
+    ["web.child_ok", "web.child_exit_error", "web.child_two_results"],
+)
+async def test_browser_child_result(case_id: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    case = CASES[case_id]
+    incoming = case["input"]
+    actual = await capture_child_output(
+        asset_path(incoming["stdout"]["$file"]), incoming["exit_code"], monkeypatch
+    )
     expected = Capture(case["expected"]["status"], case["expected"]["text"] or "")
-    control = Capture(**CASES["web.child_ok"]["expected"])
-    if expected.status == "BROWSER_ERROR" and actual == control:
-        raise InvalidChildAccepted(f"{case_id}: expected {expected!r}, got {actual!r}")
     assert actual == expected
+
+
+@pytest.mark.anyio
+async def test_browser_child_rejects_array_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "array.stdout"
+    output.write_bytes(b"POOKA_RESULT []\n")
+    assert await capture_child_output(output, 0, monkeypatch) == Capture("BROWSER_ERROR")
 
 
 async def saved_counts(db: AsyncSession) -> tuple[int, int]:
@@ -94,18 +87,97 @@ async def saved_counts(db: AsyncSession) -> tuple[int, int]:
     return files, messages
 
 
+@pytest.fixture
+async def leased_summary_run(database: tuple, monkeypatch: pytest.MonkeyPatch) -> tuple:
+    factory, room, rule = database
+    deadline = datetime(2026, 11, 25, 0, 2, tzinfo=UTC)
+    monkeypatch.setattr(settings, "DOCUMENT_LOCAL_MODEL", "fixture")
+    async with factory.begin() as db:
+        rule = await service.get_rule(db, room.id, rule.id)
+        rule.summary_engine = "local"
+        source = await FileUploadService(db).upload(
+            user_id=room.user_id,
+            file_data=b"12000",
+            filename="prior.txt",
+            content_type="text/plain",
+        )
+        rule.baseline_id = source.id
+        await service.act(db, rule, "run")
+        job = await service.claim_job(db, deadline - service.RUN_LEASE)
+        assert job is not None
+    return factory, job[0], deadline
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("phase", ["before_prepare", "before_send"])
+async def test_expired_monitor_summary_sends_nothing(
+    phase: str, leased_summary_run: tuple, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory, run_id, deadline = leased_summary_run
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = deadline - timedelta(seconds=1) if phase == "before_send" else deadline
+    monkeypatch.setattr(summary, "datetime", clock)
+    model = AsyncMock(return_value="변경 요약")
+    monkeypatch.setattr(summary, "complete_request", model)
+
+    async with factory.begin() as db:
+        request = await summary.prepare(db, run_id, "15000", now=clock.now.return_value)
+        run = await db.get(MonitorRun, run_id)
+        assert run is not None
+        if phase == "before_prepare":
+            assert request is None and run.status == "RUNNING"
+        else:
+            assert request is not None and run.status == "SUMMARIZING"
+    if request is not None:
+        clock.now.return_value = deadline
+        with pytest.raises(ExternalServiceError, match="만료"):
+            await summary.summarize(request)
+    model.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_summary_prepare_rechecks_expiry_after_waiting_for_sqlite_writer(
+    leased_summary_run: tuple, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory, run_id, deadline = leased_summary_run
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = deadline - timedelta(seconds=1)
+    monkeypatch.setattr(summary, "datetime", clock)
+    write_attempted = asyncio.Event()
+
+    def observe_write(_conn, _cursor, _statement, _params, context, _many) -> None:
+        if context.isupdate:
+            write_attempted.set()
+
+    async def prepare_while_locked() -> summary.SummaryRequest | None:
+        async with factory.begin() as db:
+            connection = await db.connection()
+            event.listen(connection.sync_connection, "before_cursor_execute", observe_write)
+            return await summary.prepare(db, run_id, "15000")
+
+    async with asyncio.TaskGroup() as group, factory.begin() as writer:
+        await writer.execute(
+            update(MonitorRule)
+            .where(MonitorRule.active_id == run_id)
+            .values(last_status=MonitorRule.last_status)
+        )
+        preparation = group.create_task(prepare_while_locked())
+        await asyncio.wait_for(write_attempted.wait(), timeout=3)
+        clock.now.return_value = deadline
+    assert preparation.result() is None
+    async with factory.begin() as db:
+        run = await db.get(MonitorRun, run_id)
+        assert run is not None and run.status == "RUNNING"
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     "case_id",
     [
         "schedule.lease_before",
-        known("schedule.lease_at", ExpiredRunPublished, "SCH-08 publishes at lease expiry"),
-        known("schedule.lease_after", ExpiredRunPublished, "SCH-08 publishes after lease expiry"),
-        known(
-            "schedule.expires_after_dispatch",
-            ExpiredRunPublished,
-            "SCH-08 publishes a summary returned after expiry",
-        ),
+        "schedule.lease_at",
+        "schedule.lease_after",
+        "schedule.expires_after_dispatch",
     ],
 )
 async def test_publish_observes_lease_before_cleanup(
@@ -122,8 +194,11 @@ async def test_publish_observes_lease_before_cleanup(
     finish_at = datetime.fromisoformat(incoming["now"])
     is_summary = incoming["operation"] == "publish_summary"
     clock = Mock(wraps=datetime)
-    clock.now.return_value = deadline - timedelta(seconds=1) if is_summary else finish_at
-    monkeypatch.setattr(service, "datetime", clock)
+    # A summary is sent only while the lease still covers its worst-case completion; the late
+    # arrival comes from the publication after it (for example a wait for the SQLite writer).
+    sent_at = deadline - summary.completion_bound("local")
+    clock.now.return_value = sent_at if is_summary else finish_at
+    monkeypatch.setattr(summary, "datetime", clock)
 
     async def model_reply(_url: str, _headers: dict, _body: dict) -> str:
         assert clock.now.return_value < deadline <= finish_at
@@ -156,13 +231,18 @@ async def test_publish_observes_lease_before_cleanup(
         )
         db.add(run)
         await db.flush()
-        report = None
+        request = None
         if is_summary:
             rule.summary_engine = "local"
-            request = await summary.prepare(db, run_id, capture.text)
+            request = await summary.prepare(db, run_id, capture.text, now=clock.now.return_value)
             assert request is not None
-            report = await summary.summarize(request)
-            assert report == incoming["summary"]
+    # The send re-reads the committed run in a fresh session, as the worker does.
+    report = None
+    if request is not None:
+        report = await summary.summarize(request)
+        assert report == incoming["summary"]
+    async with factory.begin() as db:
+        run = await db.get(MonitorRun, run_id)
         assert run.status == prior["status"]
         before_calls = model.await_count
         assert before_calls == prior.get("dispatch_count_before", 0)
@@ -172,7 +252,7 @@ async def test_publish_observes_lease_before_cleanup(
     assert incoming["cleanup_ran"] is False
     assert clock.now.return_value == finish_at
     async with factory.begin() as db:
-        await service.publish(db, run_id, capture, report)
+        await service.publish(db, run_id, capture, report, now=finish_at)
 
     async with factory.begin() as db:
         rule = await db.get(MonitorRule, seeded_rule.id)
@@ -190,20 +270,13 @@ async def test_publish_observes_lease_before_cleanup(
         published_status = "BASELINE_SAVED" if before_baseline is None else "CHANGED"
         if "total_model_calls" in expected:
             assert model.await_count == expected["total_model_calls"]
-        if (
-            expected["publication"] == "expired"
-            and run.status == rule.last_status == published_status
-            and run.source_file_id == rule.baseline_id
-            and current_text == capture.text
-            and effects == CASES["schedule.lease_before"]["effects"]
-        ):
-            raise ExpiredRunPublished(f"{case_id}: {run.status}, observed {effects}")
         assert effects == case["effects"]
         assert current_text == expected["current_snapshot_text"]
         if expected["publication"] == "published":
             assert run.status == rule.last_status == published_status
             assert rule.baseline_id == run.source_file_id
         else:
-            # The reaper may mark this run EXPIRED later. Its result must never be visible.
-            assert run.status in {prior["status"], "EXPIRED"}
             assert run.source_file_id is None
+            assert await service.claim_job(db, finish_at) is None
+            assert run.status == rule.last_status == "EXPIRED"
+            assert rule.active_id is None

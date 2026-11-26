@@ -56,3 +56,7 @@ Claude Code·Codex의 설치와 프로토콜, 계정 로그인 상태를 각 CLI
 macOS 26 arm64·Claude Code 2.1.71의 고정 실행 파일로 합성 이름·전화번호를 보내는 네이티브 테스트 4개를 통과했다. 앱이 만든 가명 본문만 루프백 모델 서버에 도착했고, 허용 폴더와 포트만 접근할 수 있었으며 취소 시 진행 중인 추론도 종료됐다. 파일 업데이트 시 해시 캐시 재검사도 테스트했다. 이 경로는 앱이 지정한 로컬 또는 관리형 모델을 사용한다. 일반 채팅의 실제 구독 사용량, Windows용 보호 CLI 어댑터, 도구 승인 및 CLI 세션 재개는 별도 검증이 필요하다. [보호 실행 사양과 재현 명령](../../../docs/specs/protected-runtime.md) · [회귀 테스트](../../../backend/tests/test_protected_runtime.py) · [네이티브 테스트](../../../backend/tests/test_protected_runtime_native.py)
 
 실제 생성도 확인했다. 오프라인 llama.cpp에서 Qwen2.5-0.5B-Instruct를 구동해 선택한 합성 연락처 셀을 보호 Claude 경유로 정확히 복원하고, 동일한 로컬 모델로 웹 공지 날짜 변경을 한국어로 요약했다. 자유 문장을 선택한 경우 소형 모델이 셀 값에 주변 문장까지 복사한 사례를 사양에 기록했다.
+
+## 2026-11-26 야간 진행
+
+작업별 결과와 결정 필요 사항: [야간 진행 결과](../reports/261126-overnight/261125_007_cli-agent-runtime.md)

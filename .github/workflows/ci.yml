@@ -25,10 +25,10 @@ jobs:
         run: uv sync --directory backend --dev
 
       - name: Run ruff check
-        run: uv run --directory backend ruff check app tests cli
+        run: uv run --directory backend ruff check app tests cli pipeline evals
 
       - name: Run ruff format check
-        run: uv run --directory backend ruff format app tests cli --check
+        run: uv run --directory backend ruff format app tests cli pipeline evals --check
 
       - name: Run ty
         run: uv run --directory backend ty check
@@ -49,8 +49,24 @@ jobs:
       - name: Install dependencies
         run: uv sync --directory backend --dev
 
+      # 제거 가능 테스트 — 필요 시 분리. Browser capture tests (pytest marker `browser`) run the
+      # product read-page.mjs in a Playwright-Chromium shim. It is not ego-lite; real ego-lite
+      # login resume is verified separately. Without these steps those tests skip.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install the browser shim and Chromium
+        run: |
+          npm ci
+          npx playwright-core install --with-deps --only-shell chromium
+        working-directory: backend/evals/browser_shim
+
       - name: Run backend tests and collect coverage
-        run: uv run --directory backend pytest tests/ -v --cov=app --cov-report=xml --cov-fail-under=0
+        run: uv run --directory backend pytest tests/ -v --cov=app --cov=pipeline --cov-report=xml --cov-fail-under=0
+        env:
+          # The shim is installed above; a missing browser is an error here, not a skip.
+          POOKA_REQUIRE_BROWSER: "1"
 
       - name: Check configured backend coverage threshold
         run: uv run --directory backend coverage report --format=total

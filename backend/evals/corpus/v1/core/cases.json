@@ -482,15 +482,165 @@
       "requires_verified_narrative_detection": false
     },
     "expected": {
-      "outcome": "OK",
+      "outcome": "BLOCKED",
       "protected_raw_occurrences_sent": 0,
-      "public_item_occurrences_sent": 1,
+      "public_item_occurrences_sent": 0,
       "masked_name_occurrences_sent": 0,
-      "sent_excerpt": "품목 TEST-ITEM-003",
-      "restored_excerpt": "품목 TEST-ITEM-003"
+      "sent_excerpt": null,
+      "restored_excerpt": null
     },
     "effects": {
-      "model_calls": 1
+      "model_calls": 0
+    }
+  },
+  {
+    "case_id": "core.consent_issued",
+    "schema_version": 1,
+    "stage": "consent",
+    "tdd_ids": [
+      "OUT-02"
+    ],
+    "input": {
+      "room": "room_a",
+      "run": "run_a",
+      "engine": "company",
+      "allow_external": true
+    },
+    "upstream_fixture": {
+      "room": "room_a",
+      "run": "run_a",
+      "destination": "https://inference.example.test/v1/chat/completions",
+      "other_destination": "https://other.example.test/v1/chat/completions",
+      "profile": "rules_only",
+      "fixture_profile_spans": [],
+      "target_refs": [
+        "cell_b4"
+      ],
+      "evidence": {
+        "r2c2": "15,000 010-0000-0001"
+      },
+      "protected_values": [
+        "010-0000-0001"
+      ],
+      "proposal_schema": {
+        "type": "object"
+      }
+    },
+    "expected": {
+      "outcome": "OK",
+      "request_valid": true,
+      "consent_issued": true,
+      "bound_destination": "https://inference.example.test/v1/chat/completions",
+      "shown_body_exact": true,
+      "raw_values_in_body": 0,
+      "accepts_bound_bytes": true,
+      "rejects_other_destination": true,
+      "rejects_reencoded_body": true,
+      "expires_in_seconds": 90
+    },
+    "effects": {
+      "model_calls": 0,
+      "drafts": 0
+    }
+  },
+  {
+    "case_id": "core.consent_declined",
+    "schema_version": 1,
+    "stage": "consent",
+    "tdd_ids": [
+      "OUT-04"
+    ],
+    "input": {
+      "room": "room_a",
+      "run": "run_a",
+      "engine": "company",
+      "allow_external": false
+    },
+    "upstream_fixture": {
+      "room": "room_a",
+      "run": "run_a",
+      "destination": "https://inference.example.test/v1/chat/completions",
+      "other_destination": "https://other.example.test/v1/chat/completions",
+      "profile": "rules_only",
+      "fixture_profile_spans": [],
+      "target_refs": [
+        "cell_b4"
+      ],
+      "evidence": {
+        "r2c2": "15,000 010-0000-0001"
+      },
+      "protected_values": [
+        "010-0000-0001"
+      ],
+      "proposal_schema": {
+        "type": "object"
+      }
+    },
+    "expected": {
+      "outcome": "BLOCKED",
+      "request_valid": true,
+      "consent_issued": false,
+      "bound_destination": null,
+      "shown_body_exact": null,
+      "raw_values_in_body": null,
+      "accepts_bound_bytes": null,
+      "rejects_other_destination": null,
+      "rejects_reencoded_body": null,
+      "expires_in_seconds": null
+    },
+    "effects": {
+      "model_calls": 0,
+      "drafts": 0
+    }
+  },
+  {
+    "case_id": "core.consent_plain_http",
+    "schema_version": 1,
+    "stage": "consent",
+    "tdd_ids": [
+      "OUT-08"
+    ],
+    "input": {
+      "room": "room_a",
+      "run": "run_a",
+      "engine": "company",
+      "allow_external": true
+    },
+    "upstream_fixture": {
+      "room": "room_a",
+      "run": "run_a",
+      "destination": "http://inference.example.test/v1/chat/completions",
+      "other_destination": "https://other.example.test/v1/chat/completions",
+      "profile": "rules_only",
+      "fixture_profile_spans": [],
+      "target_refs": [
+        "cell_b4"
+      ],
+      "evidence": {
+        "r2c2": "15,000 010-0000-0001"
+      },
+      "protected_values": [
+        "010-0000-0001"
+      ],
+      "proposal_schema": {
+        "type": "object"
+      }
+    },
+    "expected": {
+      "outcome": "BLOCKED",
+      "request_valid": true,
+      "consent_issued": false,
+      "bound_destination": null,
+      "shown_body_exact": null,
+      "raw_values_in_body": null,
+      "accepts_bound_bytes": null,
+      "rejects_other_destination": null,
+      "rejects_reencoded_body": null,
+      "expires_in_seconds": null
+    },
+    "effects": {
+      "model_calls": 0,
+      "drafts": 0
     }
   },
   {
@@ -787,7 +937,7 @@
       "mode": "recorded",
       "run": "run_a",
       "vault": {
-        "[PII:AMT_aabbccddeeff_01]": "15000"
+        "[M1#aa]": "15000"
       },
       "allowed_targets": [
         "cell_b4"
@@ -825,7 +975,7 @@
       "mode": "recorded",
       "run": "run_a",
       "vault": {
-        "[PII:AMT_aabbccddeeff_01]": "15000"
+        "[M1#aa]": "15000"
       },
       "allowed_targets": [
         "cell_b4"
@@ -838,7 +988,7 @@
         "room": "room_a",
         "run": "run_b",
         "vault": {
-          "[PII:AMT_ccddaabbffaa_01]": "15000"
+          "[M1#cc]": "15000"
         }
       }
     },
@@ -869,7 +1019,7 @@
       "mode": "recorded",
       "run": "run_a",
       "vault": {
-        "[PII:AMT_aabbccddeeff_01]": "15000"
+        "[M1#aa]": "15000"
       },
       "allowed_targets": [
         "cell_b4"

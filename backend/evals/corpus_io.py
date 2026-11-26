@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
@@ -126,28 +126,62 @@ def load_cases(suite: str | None = None) -> dict[str, dict[str, Any]]:
     return cases
 
 
+def _changed_formula(before: bytes, after: bytes) -> str | None:
+    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+
+    def formulas(sheet: bytes) -> dict[str, list[bytes]]:
+        return {
+            cell.attrib["r"]: [ElementTree.tostring(formula) for formula in cell.findall(ns + "f")]
+            for cell in ElementTree.fromstring(sheet).iter(ns + "c")
+            if "r" in cell.attrib and cell.find(ns + "f") is not None
+        }
+
+    original, candidate = formulas(before), formulas(after)
+    return next(
+        (
+            cell
+            for cell in sorted(original.keys() | candidate.keys())
+            if original.get(cell) != candidate.get(cell)
+        ),
+        None,
+    )
+
+
+def _canonical_worksheet(data: bytes) -> str:
+    return ElementTree.canonicalize(data, with_comments=True)
+
+
+def workbook_difference(
+    before: ZipFile,
+    after: ZipFile,
+    *,
+    canonicalize_sheet1: Callable[[bytes], str | bytes] = _canonical_worksheet,
+) -> str | None:
+    """Compare v1 workbooks with one edited sheet and byte-identical untouched parts."""
+    names = before.namelist()
+    if sorted(names) != sorted(after.namelist()) or len(names) != len(set(names)):
+        return "workbook package entries changed"
+    for name in names:
+        old, new = before.read(name), after.read(name)
+        if old == new:
+            continue
+        if name != "xl/worksheets/sheet1.xml":
+            return f"{name}: package part changed"
+        if canonicalize_sheet1(old) != canonicalize_sheet1(new):
+            formula_cell = _changed_formula(old, new)
+            if formula_cell is not None:
+                return f"{name}: {formula_cell} formula changed"
+            return f"{name}: worksheet content changed"
+    return None
+
+
 def _same_artifact(golden: Path, actual: Path) -> bool:
     if golden.suffix == ".png":
         return same_redacted_png(golden, actual)
     if golden.suffix != ".xlsx":
         return golden.read_bytes() == actual.read_bytes()
-    # These v1 workbook cases edit Sheet1 only. ZIP compression and entry timestamps
-    # are independent of cell values. Every untouched package part must be identical.
     with ZipFile(golden) as left, ZipFile(actual) as right:
-        names = left.namelist()
-        if sorted(names) != sorted(right.namelist()) or len(names) != len(set(names)):
-            return False
-        for name in names:
-            before, after = left.read(name), right.read(name)
-            if before == after:
-                continue
-            if name != "xl/worksheets/sheet1.xml":
-                return False
-            if ElementTree.canonicalize(before, with_comments=True) != ElementTree.canonicalize(
-                after, with_comments=True
-            ):
-                return False
-    return True
+        return workbook_difference(left, right) is None
 
 
 def difference(expected: Any, actual: Any, artifact_dir: Path, path: str = "$") -> str | None:

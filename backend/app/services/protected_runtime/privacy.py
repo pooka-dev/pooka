@@ -34,12 +34,48 @@ HEADERS = {
     "이메일": "EMAIL",
 }
 _KINDS = {"PHONE": "TEL", "PERSON": "PER", "ADDRESS": "ADDR"}
-_TOKEN = re.compile(r"\[PII:[A-Z]{1,12}_[a-f0-9]{12}_[0-9]{1,6}\]")
+# One letter per kind that headers, rules, column rules, aliases and the pinned NER profile emit.
+# Any other kind (a custom NER label) is coded "X" + kind, so the mapping stays bijective.
+KIND_CODES = {
+    "PER": "P",
+    "ORG": "O",
+    "TEL": "T",
+    "ADDR": "A",
+    "EMAIL": "E",
+    "ACCOUNT": "B",
+    "AMT": "M",
+    "TERM": "W",
+    "RRN": "R",
+    "BIZNO": "N",
+    "CARD": "C",
+    "PASSPORT": "G",
+    "IP": "I",
+    "BIRTH": "D",
+    "CVC": "V",
+    "LICENSE": "L",
+    "ID": "U",
+    "IPIN": "Q",
+    "SECRET": "S",
+    "PLATE": "H",
+    "ZIP": "Z",
+}
+_KIND_OF_CODE = {code: kind for kind, code in KIND_CODES.items()}
+if len(_KIND_OF_CODE) != len(KIND_CODES) or "X" in _KIND_OF_CODE:
+    raise RuntimeError("kind codes must be distinct single letters other than X")
+# `[` + kind code + index from 1 + `#` + a 2-12 character prefix of the vault's random scope + `]`.
+TOKEN = re.compile(r"\[[A-Z]{1,13}[1-9][0-9]{0,5}#[0-9a-f]{2,12}\]")
+_TOKEN_PARTS = re.compile(r"\[([A-Z]{1,13})([1-9][0-9]{0,5})#([0-9a-f]{2,12})\]")
+_TOKEN_PREFIX = re.compile(r"\[(?:[A-Z]{1,13}(?:[1-9][0-9]{0,5}(?:#[0-9a-f]{0,12})?)?)?")
+# A token head `[P1#` or a tail that keeps its index digit `1#d4]`, in the minted casing. Restore
+# tests NFKC text, so fullwidth and zero-width variants count. Shapes that ordinary text also
+# takes (`[P1`, `[P`, `[P1d4]`, `#d4]`) stay literal; with 2-hex salts they cannot be told apart.
+_TOKEN_FRAGMENT = re.compile(r"\[[A-Z]{1,13}[0-9]{1,6}#|[0-9]#[0-9a-f]{2,12}\]")
+# Categories that can spell a name: letters, letter numbers (Ⅻ), other symbols (Braille, circled
+# letters that NFKC leaves), private-use and unassigned code points.
+_LETTER_LIKE = frozenset({"Nl", "So", "Co", "Cn"})
 _PARTICLE_PAIRS = (("은", "는"), ("이", "가"), ("을", "를"), ("과", "와"), ("으로", "로"))
 _PARTICLES = {word: pair for pair in _PARTICLE_PAIRS for word in pair}
-_ADJACENT_PARTICLE = re.compile(
-    f"({_TOKEN.pattern})(" + "|".join(_PARTICLES) + r")(?=$|\s|[.,!?…])"
-)
+_ADJACENT_PARTICLE = re.compile(f"({TOKEN.pattern})(" + "|".join(_PARTICLES) + r")(?=$|\s|[.,!?…])")
 _QUOTE_END = {
     "“": "”",
     "‘": "’",  # noqa: RUF001 - distinct Korean quotation marks
@@ -53,7 +89,10 @@ _QUOTE_END = {
 _LITERAL_DELIMITERS = re.compile(
     r"`+|~{3,}|[" + re.escape("".join(_QUOTE_END) + "".join(_QUOTE_END.values())) + "]"
 )
-_RESERVED = re.compile(r"(?i)(?:\[\s*PII\b|\bPII\s*[:_])")
+# Text that already looks like a token, in the current or the earlier `[PII:...]` shape.
+_RESERVED = re.compile(
+    r"(?i)(?:\[\s*PII\b|\bPII\s*[:_]|\[\s*[A-Z]{1,13}\s*[0-9]{1,6}\s*#\s*[0-9a-f]{2,12}\s*\])"
+)
 _LEGAL = re.compile(r"^(?:\(주\)|\(유\)|주식회사|유한회사)|(?:\(주\)|\(유\)|주식회사|유한회사)$")
 _TITLE_NAME = re.compile(
     r"(?<![가-힣])([가-힣](?:[ \t]?[가-힣]){1,3})[ \t]+(?:대리|과장|팀장|부장)(?=님|에게|[은는이가을를과와도]|[^가-힣]|$)"
@@ -64,6 +103,26 @@ _MAX_FIELD = 32000
 class ProtectionError(ValidationError):
     message = "개인정보 검사를 완료하지 못했습니다. 자료 범위와 실행 설정을 확인하세요."
     code = "PROTECTION_BLOCKED"
+
+
+def kind_code(kind: str) -> str:
+    return KIND_CODES.get(kind) or "X" + kind
+
+
+def token_parts(token: str) -> tuple[str, int, str] | None:
+    """``(kind, index, salt)`` of a token-shaped string, or None. Says nothing about ownership."""
+    match = _TOKEN_PARTS.fullmatch(token)
+    if not match:
+        return None
+    code, index, salt = match.groups()
+    kind = _KIND_OF_CODE.get(code) if len(code) == 1 else code[1:] if code[0] == "X" else None
+    return (kind, int(index), salt) if kind else None
+
+
+def _salt_length(display: str, code: str, index: int) -> int:
+    # Keep the token about as long as the value it replaces: 2 to 12 random hex characters.
+    fixed = len(code) + len(str(index)) + 3
+    return min(max(len(display) - fixed, 2), 12)
 
 
 def canonical_key(text: str, kind: str) -> str:
@@ -225,7 +284,11 @@ class DocumentVault:
             token = self._tokens.get(ident)
             if token is None:
                 self._counts[kind] += 1
-                token = f"[PII:{kind}_{self._scope}_{self._counts[kind]:02d}]"
+                index, code = self._counts[kind], kind_code(kind)
+                if index > 999999:
+                    raise ProtectionError(message="한 작업의 보호 토큰이 너무 많습니다.")
+                salt = self._scope[: _salt_length(display, code, index)]
+                token = f"[{code}{index}#{salt}]"
                 self._tokens[ident] = token
                 self._values[token] = display
             pieces.extend((text[cursor:start], token))
@@ -240,7 +303,7 @@ class DocumentVault:
             set(reference) != {"kind", "token", "as_type"}
             or reference["kind"] != "token"
             or not isinstance(token, str)
-            or not _TOKEN.fullmatch(token)
+            or not TOKEN.fullmatch(token)
         ):
             raise ProtectionError(message="전체 셀 토큰 형식이 유효하지 않습니다.")
         value = self.restore(token)
@@ -258,9 +321,14 @@ class DocumentVault:
         raise ProtectionError(message="복원된 셀 값의 유형을 확인할 수 없습니다.")
 
     def restore(self, text: str) -> str:
+        """Replace only the exact token strings this vault issued. Anything token-like fails."""
         self._check()
-        remainder = _TOKEN.sub("", text)
-        if _RESERVED.search(remainder) or self._scope in remainder.lower():
+        remainder = _shadow(TOKEN.sub("", text))[0]
+        if (
+            _RESERVED.search(remainder)
+            or _TOKEN_FRAGMENT.search(remainder)
+            or self._scope in remainder.lower()
+        ):
             raise ProtectionError(message="수정되거나 불완전한 토큰이 반환됐습니다.")
 
         def replace(m: re.Match[str]) -> str:
@@ -268,7 +336,20 @@ class DocumentVault:
                 raise ProtectionError(message="이 작업에 등록되지 않은 토큰입니다.")
             return self._values[m[0]]
 
-        return _TOKEN.sub(replace, text)
+        return TOKEN.sub(replace, text)
+
+    def free_text(self, text: str) -> bool:
+        """Whether a letter-like character remains outside this vault's registered tokens.
+
+        The remainder is NFKC-normalized first, as in mask(), so circled, parenthesized and
+        fullwidth letters count as letters.
+        """
+        self._check()
+        remainder = TOKEN.sub(lambda m: "" if m[0] in self._values else m[0], text)
+        return any(
+            category[0] == "L" or category in _LETTER_LIKE
+            for category in map(unicodedata.category, unicodedata.normalize("NFKC", remainder))
+        )
 
     def restore_generated_prose(self, text: str, *, masked_source: str) -> str:
         """Adjust a known token's particle in completed Korean narrative. Keep quotations exact."""
@@ -308,24 +389,34 @@ class DocumentVault:
 
 
 class RestoredStream:
-    """Hold an incomplete token until the next chunk, including a split '[' prefix."""
+    """Restore a chunked answer for display, then check the whole answer once in finish().
+
+    A possible token prefix, from a lone '[' to a missing ']', waits for the next chunk. A token
+    altered across a chunk boundary can pass chunk by chunk, so finish() restores the joined raw
+    answer with the same rules and requires the text already shown. Save only after finish().
+    """
 
     def __init__(self, vault: DocumentVault) -> None:
         self.vault = vault
         self.pending = ""
+        self._raw: list[str] = []
+        self._shown: list[str] = []
 
     def feed(self, chunk: str) -> str:
+        self._raw.append(chunk)
         text = self.pending + chunk
         self.pending = ""
         index = text.rfind("[")
-        if index >= 0 and "]" not in text[index:]:
-            tail = text[index:]
-            if "[PII:".startswith(tail) or tail.startswith("[PII:"):
-                if len(tail) > 48:
-                    raise ProtectionError()
-                text, self.pending = text[:index], tail
-        return self.vault.restore(text)
+        # The prefix grammar is bounded (at most 33 characters), so held text stays small.
+        if index >= 0 and _TOKEN_PREFIX.fullmatch(text, index):
+            text, self.pending = text[:index], text[index:]
+        shown = self.vault.restore(text)
+        self._shown.append(shown)
+        return shown
 
     def finish(self) -> str:
         pending, self.pending = self.pending, ""
-        return self.vault.restore(pending)
+        tail = self.vault.restore(pending)
+        if self.vault.restore("".join(self._raw)) != "".join(self._shown) + tail:
+            raise ProtectionError(message="수정되거나 불완전한 토큰이 반환됐습니다.")
+        return tail

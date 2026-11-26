@@ -35,3 +35,7 @@ Electron 번들 식별자와 Docker Compose의 기존 데이터 볼륨을 유지
 - 데스크톱 단위 테스트 12개 통과, Windows 전용 1개 제외. Apple Silicon에서 최종 `pooka-0.1.0-arm64.dmg`의 체크섬을 검사하고 읽기 전용으로 마운트했다. 번들 표시명, 설치 식별자와 프런트엔드 빌드 ID를 확인한 뒤 앱을 두 번 기동했다. 구형 이름으로 구성한 임시 프로필에서 사용자 ID·방 ID·대화 제목·서명 키·첨부와 승인된 Excel을 다시 열었다. 설치본 SHA-256은 `bbe307d9d3704dae3cc26cafaed0580b82002dcc805cf4ab647c010b37a3aa51`이다. Apple Developer ID 서명과 Windows 기기 설치는 이번 검증 범위 밖이다.
 - Archify 구조도 네 개에서 소스 검증, HTML 생성, 산출물 검사와 브라우저 검증이 통과했다.
 - Compose 구성 검사, Make 개발·마이그레이션 명령 미리 보기, Markdown 상대 링크 검사와 `git diff --check`가 통과했다.
+
+## 2026-11-26 야간 진행
+
+작업별 결과와 결정 필요 사항: [야간 진행 결과](../reports/261126-overnight/261125_017_pooka-project-name.md)

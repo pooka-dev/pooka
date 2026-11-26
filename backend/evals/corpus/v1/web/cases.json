@@ -308,7 +308,8 @@
         "room": "room-a",
         "account": "acct-a",
         "url": "https://vendor.example/notices",
-        "selector": "main"
+        "selector": "main",
+        "response_scope": null
       },
       "summary_engine": "managed",
       "allow_external": true
@@ -323,7 +324,8 @@
         "room": "room-a",
         "account": "acct-a",
         "url": "https://vendor.example/notices",
-        "selector": "main"
+        "selector": "main",
+        "response_scope": null
       }
     },
     "effects": {
@@ -353,7 +355,8 @@
         "room": "room-a",
         "account": "acct-a",
         "url": "https://vendor.example/notices",
-        "selector": "main"
+        "selector": "main",
+        "response_scope": null
       },
       "summary_engine": "managed",
       "allow_external": true
@@ -367,7 +370,8 @@
           "room": "room-a",
           "account": "acct-a",
           "url": "https://vendor.example/notices",
-          "selector": "main"
+          "selector": "main",
+          "response_scope": null
         }
       }
     },
@@ -378,7 +382,8 @@
         "room": "room-a",
         "account": "acct-a",
         "url": "https://vendor.example/notices",
-        "selector": "main"
+        "selector": "main",
+        "response_scope": null
       }
     },
     "effects": {
@@ -409,7 +414,8 @@
         "room": "room-a",
         "account": "acct-a",
         "url": "https://vendor.example/notices",
-        "selector": "main"
+        "selector": "main",
+        "response_scope": null
       },
       "summary_engine": "managed",
       "allow_external": true,
@@ -424,7 +430,8 @@
           "room": "room-a",
           "account": "acct-a",
           "url": "https://vendor.example/notices",
-          "selector": "main"
+          "selector": "main",
+          "response_scope": null
         }
       },
       "token_binding": {
@@ -441,7 +448,8 @@
         "room": "room-a",
         "account": "acct-a",
         "url": "https://vendor.example/notices",
-        "selector": "main"
+        "selector": "main",
+        "response_scope": null
       },
       "local_summary": "새 견적은 15000이며 연락처는 010-0000-0001입니다.",
       "outbound_changed_lines": [
@@ -482,7 +490,8 @@
         "room": "room-a",
         "account": "acct-a",
         "url": "https://vendor.example/notices",
-        "selector": "main"
+        "selector": "main",
+        "response_scope": null
       },
       "summary_engine": "managed",
       "allow_external": false
@@ -496,7 +505,8 @@
           "room": "room-a",
           "account": "acct-a",
           "url": "https://vendor.example/notices",
-          "selector": "main"
+          "selector": "main",
+          "response_scope": null
         }
       }
     },
@@ -507,9 +517,70 @@
         "room": "room-a",
         "account": "acct-a",
         "url": "https://vendor.example/notices",
-        "selector": "main"
+        "selector": "main",
+        "response_scope": null
       },
       "reason": "missing_external_consent"
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "web.rules_only_free_text",
+    "schema_version": 1,
+    "stage": "web/workflow",
+    "tdd_ids": [
+      "WEB-11",
+      "WEB-12"
+    ],
+    "input": {
+      "capture": {
+        "url": "https://vendor.example/notices",
+        "page_url": "https://vendor.example/notices",
+        "selector": "main",
+        "html": {
+          "$file": "evals/corpus/v1/web/sentence.html"
+        }
+      },
+      "current_scope": {
+        "room": "room-a",
+        "account": "acct-a",
+        "url": "https://vendor.example/notices",
+        "selector": "main",
+        "response_scope": null
+      },
+      "summary_engine": "managed",
+      "allow_external": true
+    },
+    "upstream_fixture": {
+      "prior_snapshot": {
+        "html": {
+          "$file": "evals/corpus/v1/web/before.html"
+        },
+        "scope": {
+          "room": "room-a",
+          "account": "acct-a",
+          "url": "https://vendor.example/notices",
+          "selector": "main",
+          "response_scope": null
+        }
+      }
+    },
+    "expected": {
+      "status": "BLOCKED",
+      "current_snapshot_text": "공통 제목\n12000",
+      "current_snapshot_scope": {
+        "room": "room-a",
+        "account": "acct-a",
+        "url": "https://vendor.example/notices",
+        "selector": "main",
+        "response_scope": null
+      },
+      "reason": "rules_only_free_text"
     },
     "effects": {
       "model_calls": 0,
@@ -538,7 +609,8 @@
         "room": "room-a",
         "account": "acct-b",
         "url": "https://vendor.example/notices",
-        "selector": "main"
+        "selector": "main",
+        "response_scope": null
       },
       "summary_engine": "managed",
       "allow_external": true,
@@ -553,7 +625,8 @@
           "room": "room-a",
           "account": "acct-a",
           "url": "https://vendor.example/notices",
-          "selector": "main"
+          "selector": "main",
+          "response_scope": null
         }
       }
     },
@@ -564,7 +637,8 @@
         "room": "room-a",
         "account": "acct-b",
         "url": "https://vendor.example/notices",
-        "selector": "main"
+        "selector": "main",
+        "response_scope": null
       }
     },
     "effects": {
@@ -595,7 +669,8 @@
         "room": "room-a",
         "account": "acct-b",
         "url": "https://vendor.example/notices",
-        "selector": "main"
+        "selector": "main",
+        "response_scope": null
       },
       "summary_engine": "managed",
       "allow_external": true,
@@ -610,7 +685,8 @@
           "room": "room-a",
           "account": "acct-b",
           "url": "https://vendor.example/notices",
-          "selector": "main"
+          "selector": "main",
+          "response_scope": null
         }
       }
     },
@@ -621,7 +697,8 @@
         "room": "room-a",
         "account": "acct-b",
         "url": "https://vendor.example/notices",
-        "selector": "main"
+        "selector": "main",
+        "response_scope": null
       },
       "local_summary": "견적액이 95000으로 바뀌었습니다.",
       "outbound_changed_lines": [
@@ -638,6 +715,375 @@
       "snapshots_created": 1,
       "messages_created": 1,
       "baseline_updates": 1
+    }
+  },
+  {
+    "case_id": "web.account_unconfirmed",
+    "schema_version": 1,
+    "stage": "web/workflow",
+    "tdd_ids": [
+      "WEB-10"
+    ],
+    "input": {
+      "capture": {
+        "url": "https://vendor.example/notices",
+        "page_url": "https://vendor.example/notices",
+        "selector": "main",
+        "html": {
+          "$file": "evals/corpus/v1/web/account-b-first.html"
+        }
+      },
+      "current_scope": {
+        "room": "room-a",
+        "account": "acct-b",
+        "url": "https://vendor.example/notices",
+        "selector": "main",
+        "response_scope": null
+      },
+      "summary_engine": "managed",
+      "allow_external": true
+    },
+    "upstream_fixture": {
+      "prior_snapshot": {
+        "html": {
+          "$file": "evals/corpus/v1/web/before.html"
+        },
+        "scope": {
+          "room": "room-a",
+          "account": "acct-a",
+          "url": "https://vendor.example/notices",
+          "selector": "main",
+          "response_scope": null
+        }
+      }
+    },
+    "expected": {
+      "status": "BLOCKED",
+      "current_snapshot_text": "공통 제목\n12000",
+      "current_snapshot_scope": {
+        "room": "room-a",
+        "account": "acct-a",
+        "url": "https://vendor.example/notices",
+        "selector": "main",
+        "response_scope": null
+      },
+      "reason": "scope_mismatch"
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "web.account_missing",
+    "schema_version": 1,
+    "stage": "web/workflow",
+    "tdd_ids": [
+      "WEB-10"
+    ],
+    "input": {
+      "capture": {
+        "url": "https://vendor.example/notices",
+        "page_url": "https://vendor.example/notices",
+        "selector": "main",
+        "html": {
+          "$file": "evals/corpus/v1/web/after.html"
+        }
+      },
+      "current_scope": {
+        "room": "room-a",
+        "account": null,
+        "url": "https://vendor.example/notices",
+        "selector": "main",
+        "response_scope": null
+      },
+      "summary_engine": "managed",
+      "allow_external": true
+    },
+    "upstream_fixture": {
+      "prior_snapshot": {
+        "html": {
+          "$file": "evals/corpus/v1/web/before.html"
+        },
+        "scope": {
+          "room": "room-a",
+          "account": "acct-a",
+          "url": "https://vendor.example/notices",
+          "selector": "main",
+          "response_scope": null
+        }
+      }
+    },
+    "expected": {
+      "status": "BLOCKED",
+      "current_snapshot_text": "공통 제목\n12000",
+      "current_snapshot_scope": {
+        "room": "room-a",
+        "account": "acct-a",
+        "url": "https://vendor.example/notices",
+        "selector": "main",
+        "response_scope": null
+      },
+      "reason": "scope_mismatch"
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "web.prepare_changed",
+    "schema_version": 1,
+    "stage": "web/prepare",
+    "tdd_ids": [
+      "WEB-11"
+    ],
+    "input": {
+      "capture": {
+        "url": "https://vendor.example/notices",
+        "page_url": "https://vendor.example/notices",
+        "selector": "main",
+        "html": {
+          "$file": "evals/corpus/v1/web/after.html"
+        }
+      },
+      "current_scope": {
+        "room": "room-a",
+        "account": "acct-a",
+        "url": "https://vendor.example/notices",
+        "selector": "main",
+        "response_scope": null
+      },
+      "summary_engine": "managed",
+      "allow_external": true
+    },
+    "upstream_fixture": {
+      "prior_snapshot": {
+        "html": {
+          "$file": "evals/corpus/v1/web/before.html"
+        },
+        "scope": {
+          "room": "room-a",
+          "account": "acct-a",
+          "url": "https://vendor.example/notices",
+          "selector": "main",
+          "response_scope": null
+        }
+      },
+      "token_binding": {
+        "${PHONE}": {
+          "original": "010-0000-0001",
+          "kind": "TEL"
+        }
+      }
+    },
+    "expected": {
+      "outcome": "OK",
+      "transmitted_destination": "https://api.openai.com/v1/chat/completions",
+      "transmitted_matches_preview": true,
+      "outbound_changed_lines": [
+        "-12000",
+        "+15000",
+        "+${PHONE}"
+      ],
+      "outbound_excludes": [
+        "공통 제목",
+        "범위 밖 표식",
+        "010-0000-0001"
+      ]
+    },
+    "effects": {
+      "model_calls": 1,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "web.prepare_other_account",
+    "schema_version": 1,
+    "stage": "web/prepare",
+    "tdd_ids": [
+      "WEB-10",
+      "WEB-11"
+    ],
+    "input": {
+      "capture": {
+        "url": "https://vendor.example/notices",
+        "page_url": "https://vendor.example/notices",
+        "selector": "main",
+        "html": {
+          "$file": "evals/corpus/v1/web/account-b-first.html"
+        }
+      },
+      "current_scope": {
+        "room": "room-a",
+        "account": "acct-b",
+        "url": "https://vendor.example/notices",
+        "selector": "main",
+        "response_scope": null
+      },
+      "summary_engine": "managed",
+      "allow_external": true
+    },
+    "upstream_fixture": {
+      "prior_snapshot": {
+        "html": {
+          "$file": "evals/corpus/v1/web/before.html"
+        },
+        "scope": {
+          "room": "room-a",
+          "account": "acct-a",
+          "url": "https://vendor.example/notices",
+          "selector": "main",
+          "response_scope": null
+        }
+      }
+    },
+    "expected": {
+      "outcome": "BLOCKED",
+      "reason": "scope_mismatch",
+      "transmitted_destination": null
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
+    }
+  },
+  {
+    "case_id": "web.validate_restored",
+    "schema_version": 1,
+    "stage": "web/validate",
+    "tdd_ids": [
+      "WEB-13"
+    ],
+    "input": {
+      "capture": {
+        "url": "https://vendor.example/notices",
+        "page_url": "https://vendor.example/notices",
+        "selector": "main",
+        "html": {
+          "$file": "evals/corpus/v1/web/after.html"
+        }
+      },
+      "current_scope": {
+        "room": "room-a",
+        "account": "acct-a",
+        "url": "https://vendor.example/notices",
+        "selector": "main",
+        "response_scope": null
+      },
+      "summary_engine": "managed",
+      "allow_external": true,
+      "model_reply": "새 견적은 15000이며 연락처는 ${PHONE}입니다."
+    },
+    "upstream_fixture": {
+      "prior_snapshot": {
+        "html": {
+          "$file": "evals/corpus/v1/web/before.html"
+        },
+        "scope": {
+          "room": "room-a",
+          "account": "acct-a",
+          "url": "https://vendor.example/notices",
+          "selector": "main",
+          "response_scope": null
+        }
+      },
+      "token_binding": {
+        "${PHONE}": {
+          "original": "010-0000-0001",
+          "kind": "TEL"
+        }
+      }
+    },
+    "expected": {
+      "outcome": "OK",
+      "reason_code": null,
+      "local_summary": "새 견적은 15000이며 연락처는 010-0000-0001입니다.",
+      "publication_status": "CHANGED",
+      "current_snapshot_text": "공통 제목\n15000\n010-0000-0001"
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 1,
+      "messages_created": 1,
+      "baseline_updates": 1
+    }
+  },
+  {
+    "case_id": "web.validate_foreign_token",
+    "schema_version": 1,
+    "stage": "web/validate",
+    "tdd_ids": [
+      "WEB-13"
+    ],
+    "input": {
+      "capture": {
+        "url": "https://vendor.example/notices",
+        "page_url": "https://vendor.example/notices",
+        "selector": "main",
+        "html": {
+          "$file": "evals/corpus/v1/web/after.html"
+        }
+      },
+      "current_scope": {
+        "room": "room-a",
+        "account": "acct-a",
+        "url": "https://vendor.example/notices",
+        "selector": "main",
+        "response_scope": null
+      },
+      "summary_engine": "managed",
+      "allow_external": true,
+      "model_reply": "새 견적은 15000이며 연락처는 ${OTHER_RUN_PHONE}입니다."
+    },
+    "upstream_fixture": {
+      "prior_snapshot": {
+        "html": {
+          "$file": "evals/corpus/v1/web/before.html"
+        },
+        "scope": {
+          "room": "room-a",
+          "account": "acct-a",
+          "url": "https://vendor.example/notices",
+          "selector": "main",
+          "response_scope": null
+        }
+      },
+      "token_binding": {
+        "${PHONE}": {
+          "original": "010-0000-0001",
+          "kind": "TEL"
+        }
+      },
+      "other_run": {
+        "token_binding": {
+          "${OTHER_RUN_PHONE}": {
+            "original": "010-0000-0001",
+            "kind": "TEL"
+          }
+        }
+      }
+    },
+    "expected": {
+      "outcome": "BLOCKED",
+      "reason_code": "INVALID_TOKEN",
+      "local_summary": null,
+      "publication_status": "PROTECTION_BLOCKED",
+      "current_snapshot_text": "공통 제목\n12000"
+    },
+    "effects": {
+      "model_calls": 0,
+      "snapshots_created": 0,
+      "messages_created": 0,
+      "baseline_updates": 0
     }
   },
   {

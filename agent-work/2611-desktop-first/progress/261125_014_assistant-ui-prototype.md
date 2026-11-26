@@ -44,3 +44,7 @@ links: [261125_010_chat-room-web-monitoring, 261125_013_agent-pipeline-frontend]
 - `npm run build`에서 `/prototype`과 `/api/prototype/agent`의 빌드를 확인했다.
 - Playwright Chromium에서 출처 열기와 Excel 변경안 확정, 예약 주기·시간·활성화 변경, 수동 AG-UI 실행과 기록, 응답 중지, 실행 중 채팅방을 이동한 경우의 취소 기록, 대화 이력과 새 대화, 모바일 패널을 확인했다.
 - 독립 리뷰에서 서울 시간 기준 예약 계산 다섯 사례와 AG-UI 실행 수명주기를 확인했다.
+
+## 2026-11-26 야간 진행
+
+작업별 결과와 결정 필요 사항: [야간 진행 결과](../reports/261126-overnight/261125_014_assistant-ui-prototype.md)

@@ -5,7 +5,6 @@ import io
 import json
 import math
 import os
-import re
 import sys
 from collections import Counter
 from contextlib import suppress
@@ -16,11 +15,11 @@ from tempfile import TemporaryDirectory
 
 from app.core.exceptions import BadRequestError, ExternalServiceError
 from app.services.protected_runtime.ner import ner_spans
+from app.services.protected_runtime.privacy import TOKEN as _TOKEN
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
 
 _SLOT = asyncio.Semaphore(1)
 _MAX_PIXELS = 4_000_000
-_TOKEN = re.compile(r"\[PII:[A-Z]+_[a-f0-9]+_\d+\]")
 
 
 def invalid() -> BadRequestError:

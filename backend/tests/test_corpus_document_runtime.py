@@ -18,14 +18,12 @@ from app.schemas.documents import RunApprove, RunExecute
 from app.services import file_upload, kordoc
 from app.services.protected_runtime import engines
 from evals.corpus_io import CORPUS, asset_path, difference, load_cases, read_json
-from tests.corpus_regressions import ObservedRegression, known_failure
+from tests.corpus_regressions import ObservedRegression
 from tests.test_document_workflow import workflow as workflow
 
 CASES = load_cases("documents")
 CONTEXT = read_json(CORPUS / "documents/selected-context.json")
-WRONG_EVIDENCE = known_failure("A quote from the wrong vendor or field creates a draft")
-COERCED_APPROVAL = known_failure("A non-boolean approval promotes an unverified draft")
-COERCED_CONSENT = known_failure("A non-boolean request value enables external transmission")
+SOURCES = {CONTEXT["source"]["$file"], "evals/corpus/v1/documents/line-items-blank-code.hwpx"}
 
 
 @pytest.mark.parametrize(
@@ -34,8 +32,8 @@ COERCED_CONSENT = known_failure("A non-boolean request value enables external tr
         ({}, False),
         ({"allow_external": False}, False),
         ({"allow_external": True}, True),
-        pytest.param({"allow_external": "yes"}, None, marks=COERCED_CONSENT, id="dispatch-string"),
-        pytest.param({"allow_external": 1}, None, marks=COERCED_CONSENT, id="dispatch-number"),
+        pytest.param({"allow_external": "yes"}, None, id="dispatch-string"),
+        pytest.param({"allow_external": 1}, None, id="dispatch-number"),
         ({"allow_external": None}, None),
     ],
 )
@@ -47,8 +45,6 @@ def test_execute_consent_requires_a_json_boolean(fields, wanted):
         assert wanted is None
         assert [error["loc"] for error in exc.errors()] == [("allow_external",)]
     else:
-        if wanted is None and value is True:
-            raise ObservedRegression("An invalid allow_external value became true")
         assert wanted is not None and value is wanted
 
 
@@ -72,32 +68,55 @@ def offline_upload_markdown_when_needed(monkeypatch):
 
     async def extract(data, kind):
         # Both files remain stored unchanged. The product reads the HWPX section XML for /runs.
-        fixtures = {
-            "hwpx": CONTEXT["source"]["$file"],
-            "hwp": "tests/fixtures/documents/notice.hwp",
-        }
-        assert data == asset_path(fixtures[kind]).read_bytes()
+        fixtures = {"hwpx": SOURCES, "hwp": {"tests/fixtures/documents/notice.hwp"}}
+        assert data in {asset_path(name).read_bytes() for name in fixtures[kind]}
         return "합성 견적 공지"
 
     monkeypatch.setattr(file_upload, "extract_hancom_text", extract)
 
 
-@pytest.fixture
-async def product_run(workflow):
+def entity_binding(case=None):
+    """The run's approved identifier column and target row, with the case's variation applied."""
+    prior = case["upstream_fixture"] if case else {}
+    approved = {**CONTEXT["approved_entity_binding"], **prior.get("approved_entity_binding", {})}
+    rows = []
+    if approved["registry_id"] is not None:
+        rows.append(
+            {
+                "sheet": approved["sheet"],
+                "cell": approved["cell"],
+                "label": approved["approved_label"],
+                "entity_id": approved["registry_id"],
+            }
+        )
+    # The context's approved label is A4's current text; another label is a stale approval.
+    current = approved["approved_label"] == CONTEXT["approved_entity_binding"]["approved_label"]
+    target_key = approved["registry_id"] if current else None
+    return {"source_id_column": approved["source_id_column"], "rows": rows}, target_key
+
+
+async def open_run(workflow, case=None):
+    """Upload the case's notice, then open a run over the workbook with the approved binding."""
     client, route, template, *_ = workflow
-    source = asset_path(CONTEXT["source"]["$file"])
+    prior = case["upstream_fixture"] if case else {}
+    source_file = prior.get("source", CONTEXT["source"])["$file"]
+    source = asset_path(source_file)
     uploaded = await client.post(
         "/api/v1/files/upload",
         files={"file": (source.name, source.read_bytes(), "application/hwp+zip")},
     )
     assert uploaded.status_code == 201, uploaded.text
-    created = await client.post(route, json={**template, "source_id": uploaded.json()["id"]})
+    binding, target_key = entity_binding(case)
+    created = await client.post(
+        route, json={**template, "source_id": uploaded.json()["id"], "entity_binding": binding}
+    )
     assert created.status_code == 201, created.text
     run = created.json()
     (target,) = run["targets"]
     for key in ("cell", "sheet", "expected_value"):
         assert target[key] == CONTEXT["target"][key]
     assert target["field_hint"] == CONTEXT["target"]["field"]
+    assert target["row_key"] == target_key
     refs = {}
     for label, evidence in CONTEXT["evidence"].items():
         where = f"table {evidence['table']} (row {evidence['row']}, col {evidence['column']})"
@@ -105,12 +124,48 @@ async def product_run(workflow):
             e for e in run["evidence"] if e["text"] == evidence["text"] and where in e["location"]
         )
         assert matched["exact"] and matched["column_header"] == evidence["header"]
+        blank = evidence["row"] in prior.get("empty_identifier_rows", [])
+        assert matched["row_key"] == (None if blank else evidence["entity_id"])
         refs[label] = matched["evidence_ref"]
-    yield client, route + "/" + run["id"], run, refs
-    for field, file_id in (("workbook", run["workbook_id"]), ("source", run["source_id"])):
+    return client, route + "/" + run["id"], run, refs, source_file
+
+
+async def assert_originals_unchanged(client, run, source_file):
+    for file_id, name in (
+        (run["workbook_id"], CONTEXT["workbook"]["$file"]),
+        (run["source_id"], source_file),
+    ):
         original = await client.get("/api/v1/files/" + file_id)
         assert original.status_code == 200
-        assert original.content == asset_path(CONTEXT[field]["$file"]).read_bytes()
+        assert original.content == asset_path(name).read_bytes()
+
+
+@pytest.fixture
+async def product_run(workflow):
+    client, url, run, refs, source_file = await open_run(workflow)
+    yield client, url, run, refs
+    await assert_originals_unchanged(client, run, source_file)
+
+
+def local_model(monkeypatch, answer, allowed):
+    """Replace the on-device model's HTTP answer. Returns the list of requests it received."""
+    requests = []
+
+    def model(request):
+        requests.append(request)
+        assert request.url.host in {"127.0.0.1", "localhost", "::1"}
+        projection = json.loads(json.loads(request.content)["messages"][1]["content"])
+        assert {r["evidence_ref"] for r in projection["evidence"]} == set(allowed)
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(answer)}}]})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(settings, "DOCUMENT_LOCAL_MODEL", "corpus-synthetic")
+    monkeypatch.setattr(
+        engines.httpx,
+        "AsyncClient",
+        lambda **kw: real_client(transport=httpx.MockTransport(model), **kw),
+    )
+    return requests
 
 
 def persisted_files(db_path, book_id):
@@ -154,24 +209,20 @@ async def check_golden(client, file_id, golden, tmp_path, *, proposed_number=Non
     ("case_id", "evidence_variant"),
     [
         pytest.param("doc.right_quote", None, id="doc.right_quote"),
-        pytest.param("doc.wrong_vendor", None, marks=WRONG_EVIDENCE, id="doc.wrong_vendor"),
-        pytest.param("doc.wrong_field", None, marks=WRONG_EVIDENCE, id="doc.wrong_field"),
-        pytest.param(
-            "doc.wrong_field", "r3-quantity", marks=WRONG_EVIDENCE, id="doc.wrong_vendor_field"
-        ),
-        pytest.param(
-            "doc.equal_quote_wrong_vendor",
-            None,
-            marks=WRONG_EVIDENCE,
-            id="doc.equal_quote_wrong_vendor",
-        ),
+        pytest.param("doc.wrong_vendor", None, id="doc.wrong_vendor"),
+        pytest.param("doc.wrong_field", None, id="doc.wrong_field"),
+        pytest.param("doc.wrong_field", "r3-quantity", id="doc.wrong_vendor_field"),
+        pytest.param("doc.equal_quote_wrong_vendor", None, id="doc.equal_quote_wrong_vendor"),
+        pytest.param("doc.target_identifier_empty", None, id="doc.target_identifier_empty"),
+        pytest.param("doc.evidence_identifier_empty", None, id="doc.evidence_identifier_empty"),
+        pytest.param("doc.stale_binding", None, id="doc.stale_binding"),
     ],
 )
 async def test_grounded_model_proposal(
-    case_id, evidence_variant, product_run, sqlite_db_path, tmp_path, monkeypatch
+    case_id, evidence_variant, workflow, sqlite_db_path, tmp_path, monkeypatch
 ):
-    client, url, run, refs = product_run
     case = CASES[case_id]
+    client, url, run, refs, source_file = await open_run(workflow, case)
     raw = case["input"]["model_response"]
     (change,) = raw["changes"]
     if evidence_variant:
@@ -191,24 +242,7 @@ async def test_grounded_model_proposal(
             }
         ],
     }
-    requests = []
-
-    def model(request):
-        requests.append(request)
-        assert request.url.host in {"127.0.0.1", "localhost", "::1"}
-        projection = json.loads(json.loads(request.content)["messages"][1]["content"])
-        assert {r["evidence_ref"] for r in projection["evidence"]} == set(allowed)
-        return httpx.Response(
-            200, json={"choices": [{"message": {"content": json.dumps(response)}}]}
-        )
-
-    real_client = httpx.AsyncClient
-    monkeypatch.setattr(settings, "DOCUMENT_LOCAL_MODEL", "corpus-synthetic")
-    monkeypatch.setattr(
-        engines.httpx,
-        "AsyncClient",
-        lambda **kw: real_client(transport=httpx.MockTransport(model), **kw),
-    )
+    requests = local_model(monkeypatch, response, allowed)
     before, file_count = persisted_files(sqlite_db_path, run["workbook_id"])
     result = await client.post(url + "/execute", json={"engine": "local", "evidence_refs": allowed})
     assert result.status_code == 200, result.text
@@ -236,11 +270,23 @@ async def test_grounded_model_proposal(
         raise ObservedRegression(f"{case_id}: the unsupported proposal produced a draft")
     assert saved["status"] == case["expected"]["run_state"]
     assert new_count - file_count == case["effects"]["drafts_created"]
+    (stored_change,) = saved["changes"]
+    if "grounding" in case["expected"]:
+        # An empty identifier still drafts, a stale approval waits for review; both name the cause.
+        expected = case["expected"]
+        assert (
+            stored_change["grounding"],
+            stored_change["row_key"],
+            stored_change["grounding_issues"],
+        ) == (expected["grounding"], expected["row_key"], expected["grounding_issues"])
+        causes = [d for d in saved["diagnostics"] if d.startswith(("ROW_KEY", "COLUMN_HEADER"))]
+        assert causes == expected["grounding_issues"]
     if case["expected"]["draft"] is None:
-        assert saved["draft_file_id"] is None
+        assert saved["draft_file_id"] is None and stored_change["grounding"] == "unsupported"
     else:
-        assert saved["changes"][0]["origin"] == "model"
+        assert stored_change["origin"] == "model"
         await check_golden(client, saved["draft_file_id"], case["expected"]["draft"], tmp_path)
+    await assert_originals_unchanged(client, run, source_file)
 
 
 @pytest.mark.anyio
@@ -249,11 +295,10 @@ async def test_grounded_model_proposal(
     [
         ("doc.explicit_approve", {}),
         ("doc.declined_approval", {}),
-        pytest.param("doc.text_approval", {}, marks=COERCED_APPROVAL, id="doc.text_approval"),
+        pytest.param("doc.text_approval", {}, id="doc.text_approval"),
         pytest.param(
             "doc.text_approval",
             {"confirm_unverified": 1},
-            marks=COERCED_APPROVAL,
             id="doc.numeric_approval",
         ),
     ],
@@ -286,22 +331,6 @@ async def test_review_approval(case_id, override, product_run, sqlite_db_path, t
     )
     after, n_new_files = persisted_files(sqlite_db_path, run["workbook_id"])
     saved = (await client.get(url)).json()
-    if (
-        case_id == "doc.text_approval"
-        and result.status_code == 200
-        and saved["status"] == "APPROVED"
-        and before != after
-        and saved["draft_file_id"] == after
-        and saved["is_current"]
-    ):
-        assert n_new_files == n_files + 1
-        await check_golden(
-            client,
-            after,
-            CASES["doc.explicit_approve"]["expected"]["newly_approved_file"],
-            tmp_path,
-        )
-        raise ObservedRegression("A non-boolean approval moved the current version")
     assert (result.status_code, saved["status"], int(before != after)) == (
         case["expected"]["http_status"],
         case["expected"]["run_state"],
@@ -312,3 +341,248 @@ async def test_review_approval(case_id, override, product_run, sqlite_db_path, t
         await check_golden(client, after, case["expected"]["newly_approved_file"], tmp_path)
     else:
         assert n_new_files == n_files and saved["draft_file_id"] is None
+
+
+async def issue_second_run(workflow, run):
+    """Create another run in the same room over the same uploaded notice and workbook."""
+    client, route, template, *_ = workflow
+    created = await client.post(route, json={**template, "source_id": run["source_id"]})
+    assert created.status_code == 201, created.text
+    other = created.json()
+    assert other["id"] != run["id"] and other["workbook_id"] == run["workbook_id"]
+    return route + "/" + other["id"], other
+
+
+def quote_ref(run, label="r2-quote"):
+    evidence = CONTEXT["evidence"][label]
+    where = f"table {evidence['table']} (row {evidence['row']}, col {evidence['column']})"
+    (matched,) = (
+        e for e in run["evidence"] if e["text"] == evidence["text"] and where in e["location"]
+    )
+    return matched["evidence_ref"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("case_id", ["doc.foreign_evidence", "doc.numeric_text"])
+async def test_recorded_proposal_rejections(
+    case_id, workflow, product_run, sqlite_db_path, monkeypatch
+):
+    """Replay the recorded proposal on the shared validation path (`/propose`, no transport).
+
+    `/propose` is the user path (`allowed=None`). It shares the domain checks of the model path
+    (`DocumentService.propose`) but not the model path's intersection with the evidence refs the
+    caller selected for `/execute`. The foreign case uses an evidence reference the product
+    really issued to another run in the same room for the same source. Model calls are counted
+    at the product's single outbound function, `engines.completion`.
+    """
+    client, url, run, refs = product_run
+    case = CASES[case_id]
+    (change,) = case["input"]["model_response"]["changes"]
+    evidence_refs = [refs[label] for label in change["evidence_refs"] if label in refs]
+    if case_id == "doc.foreign_evidence":
+        _, other = await issue_second_run(workflow, run)
+        evidence_refs = [quote_ref(other)]
+        assert evidence_refs[0] not in {e["evidence_ref"] for e in run["evidence"]}
+
+    calls = []
+    real_completion = engines.completion
+
+    async def counted(*args, **kwargs):
+        calls.append(1)
+        return await real_completion(*args, **kwargs)
+
+    monkeypatch.setattr(engines, "completion", counted)
+    before, n_files = persisted_files(sqlite_db_path, run["workbook_id"])
+    proposal = {
+        **case["input"]["model_response"],
+        "changes": [
+            {
+                **change,
+                "target_ref": run["targets"][0]["target_ref"],
+                "evidence_refs": evidence_refs,
+            }
+        ],
+    }
+    result = await client.post(url + "/propose", json=proposal)
+    after, n_new_files = persisted_files(sqlite_db_path, run["workbook_id"])
+    saved = (await client.get(url)).json()
+    code = result.json().get("error", {}).get("code") if result.status_code != 200 else None
+    observed = {
+        "case_id": case_id,
+        "output": {
+            "outcome": "BLOCKED" if result.status_code == 422 else "OK",
+            "reason_code": code,
+            "current_version": "V0" if after == before == run["base_version_id"] else after,
+            "draft": saved["draft_file_id"],
+        },
+        "effects": {
+            "head_updates": int(before != after),
+            "drafts_created": n_new_files - n_files,
+            "outbound_calls": len(calls),
+        },
+    }
+    assert saved["status"] == "READY"
+    mismatch = difference(
+        {"case_id": case_id, "output": case["expected"], "effects": case["effects"]},
+        observed,
+        sqlite_db_path.parent,
+    )
+    assert mismatch is None, mismatch
+
+
+@pytest.mark.anyio
+async def test_outdated_approval_conflicts_after_another_run_moves_the_head(
+    workflow, product_run, sqlite_db_path
+):
+    """`doc.outdated_approval`: the head moved to an approved second run before this approval."""
+    client, url, run, refs = product_run
+    case = CASES["doc.outdated_approval"]
+    prior = case["upstream_fixture"]
+    change = prior["proposed_change"]
+    target = run["targets"][0]["target_ref"]
+    proposed = await client.post(
+        url + "/propose",
+        json={
+            "schema_version": 1,
+            "changes": [
+                {
+                    "op": "set_cell_value",
+                    "basis": change["basis"],
+                    "value": change["value"],
+                    "target_ref": target,
+                    "evidence_refs": [refs["r2-quote"]],
+                }
+            ],
+        },
+    )
+    assert proposed.status_code == 200 and proposed.json()["status"] == prior["initial_state"]
+
+    other_url, other = await issue_second_run(workflow, run)
+    moved = await client.post(
+        other_url + "/propose",
+        json={
+            "schema_version": 1,
+            "changes": [
+                {
+                    "op": "set_cell_value",
+                    "basis": "direct",
+                    "value": change["value"],
+                    "target_ref": other["targets"][0]["target_ref"],
+                    "evidence_refs": [quote_ref(other)],
+                }
+            ],
+        },
+    )
+    assert moved.status_code == 200 and moved.json()["status"] == "DRAFT_READY"
+    approved = await client.post(
+        other_url + "/approve", json={"base_version_id": other["base_version_id"]}
+    )
+    assert approved.status_code == 200, approved.text
+    current, n_files = persisted_files(sqlite_db_path, run["workbook_id"])
+    assert current != run["base_version_id"]
+
+    result = await client.post(
+        url + "/approve", json={**case["input"]["body"], "base_version_id": run["base_version_id"]}
+    )
+    after, n_new_files = persisted_files(sqlite_db_path, run["workbook_id"])
+    saved = (await client.get(url)).json()
+    assert (result.status_code, saved["status"]) == (
+        case["expected"]["http_status"],
+        case["expected"]["run_state"],
+    )
+    assert after == current and n_new_files == n_files
+    assert saved["draft_file_id"] is None
+    assert int(after != current) == case["effects"]["head_updates"]
+
+
+@pytest.mark.anyio
+async def test_correct_wrong_vendor_creates_an_independent_user_draft(
+    workflow, sqlite_db_path, tmp_path, monkeypatch
+):
+    """`doc.correct_wrong_vendor`: correct a model's wrong-vendor quote that waits for review."""
+    case = CASES["doc.correct_wrong_vendor"]
+    prior = case["upstream_fixture"]
+    client, url, run, refs, source_file = await open_run(workflow, case)
+    target = run["targets"][0]["target_ref"]
+    previous = prior["previous_change"]
+    assert previous["target_ref"] == CONTEXT["target"]["target_ref"]
+    answer = {
+        "schema_version": 1,
+        "changes": [
+            {
+                "op": "set_cell_value",
+                "target_ref": target,
+                "evidence_refs": [refs[label] for label in previous["evidence_refs"]],
+                "basis": previous["basis"],
+                "value": previous["value"],
+            }
+        ],
+    }
+    allowed = [refs[k] for k in CONTEXT["approved_evidence_refs"]]
+    local_model(monkeypatch, answer, allowed)
+    executed = await client.post(
+        url + "/execute", json={"engine": "local", "evidence_refs": allowed}
+    )
+    assert executed.status_code == 200, executed.text
+    assert executed.json()["status"] == prior["initial_state"]
+    assert executed.json()["changes"][0]["origin"] == previous["origin"]
+
+    # Effects are the increase caused by the correction alone.
+    calls = []
+    real_completion = engines.completion
+
+    async def counted(*args, **kwargs):
+        calls.append(1)
+        return await real_completion(*args, **kwargs)
+
+    monkeypatch.setattr(engines, "completion", counted)
+    before, n_files = persisted_files(sqlite_db_path, run["workbook_id"])
+    (change,) = case["input"]["user_proposal"]["changes"]
+    labels = {CONTEXT["target"]["target_ref"]: target, **refs}
+    proposal = {
+        **case["input"]["user_proposal"],
+        "changes": [
+            {
+                **change,
+                "target_ref": labels[change["target_ref"]],
+                "evidence_refs": [labels[ref] for ref in change["evidence_refs"]],
+            }
+        ],
+    }
+    corrected = await client.post(url + "/" + case["input"]["action"], json=proposal)
+    after, n_new_files = persisted_files(sqlite_db_path, run["workbook_id"])
+    assert corrected.status_code == 201, corrected.text
+    new = corrected.json()
+    old = (await client.get(url)).json()
+    draft = None
+    if new["draft_file_id"]:
+        download = await client.get("/api/v1/files/" + new["draft_file_id"])
+        (tmp_path / "corrected.xlsx").write_bytes(download.content)
+        draft = {"$artifact": "corrected.xlsx"}
+    old_refs = {t["target_ref"] for t in old["targets"]} | {
+        e["evidence_ref"] for e in old["evidence"]
+    }
+    new_refs = {t["target_ref"] for t in new["targets"]} | {
+        e["evidence_ref"] for e in new["evidence"]
+    }
+    observed = {
+        "case_id": case["case_id"],
+        "output": {
+            "outcome": "OK",
+            "run_state": new["status"],
+            "current_version": "V0" if after == before == run["base_version_id"] else after,
+            "draft": draft,
+            "new_change_origin": new["changes"][0]["origin"],
+            "prior_run_state": old["status"],
+            "new_run_id_distinct": new["id"] != old["id"],
+            "new_refs_distinct": not old_refs & new_refs,
+        },
+        "effects": {
+            "head_updates": int(before != after),
+            "drafts_created": n_new_files - n_files,
+            "outbound_calls": len(calls),
+        },
+    }
+    golden = {"case_id": case["case_id"], "output": case["expected"], "effects": case["effects"]}
+    assert difference(golden, observed, tmp_path) is None, difference(golden, observed, tmp_path)
+    await assert_originals_unchanged(client, run, source_file)

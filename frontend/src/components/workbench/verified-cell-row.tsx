@@ -1,4 +1,40 @@
-import { showValue, type DocumentRun } from "./shared";
+import { showValue, type DocumentRun, type GroundingIssue } from "./shared";
+
+// One message per grounding cause. Row/column gaps draft with a warning; the rest wait for review.
+export const GROUNDING_MESSAGES: Record<GroundingIssue, string> = {
+  ROW_KEY_EMPTY: "공지 행의 식별 값이 비어 있어 같은 거래처 행인지 확인하지 못했습니다.",
+  ROW_KEY_NOT_APPROVED:
+    "이 Excel 행에 승인한 식별 값이 없어 같은 거래처 행인지 확인하지 못했습니다.",
+  ROW_KEY_NO_COLUMN:
+    "공지 표에서 승인한 식별 열을 찾지 못해 같은 거래처 행인지 확인하지 못했습니다.",
+  ROW_KEY_STALE_BINDING:
+    "승인한 행 라벨이 지금 Excel 행의 값과 달라 식별 값을 쓸 수 없습니다. 행 연결을 다시 확인하세요.",
+  ROW_KEY_AMBIGUOUS_COLUMN:
+    "공지 표에 승인한 식별 열과 이름이 같은 열이 둘 이상 있어 근거 행을 정할 수 없습니다.",
+  ROW_KEY_MISMATCH: "근거 행의 식별 값이 대상 행과 다릅니다.",
+  COLUMN_HEADER_MISSING: "근거나 대상 셀의 열 머리글이 없어 같은 항목인지 확인하지 못했습니다.",
+  COLUMN_HEADER_MISMATCH: "근거의 열 머리글이 대상 셀의 항목과 다릅니다.",
+};
+export const ROW_KEY_UNBOUND_MESSAGE =
+  "승인한 식별 열이 없어 근거가 같은 거래처 행인지 비교하지 않습니다. 확정 전에 원문 행을 확인하세요.";
+
+function GroundingNote({ change }: { change: DocumentRun["changes"][number] }) {
+  const issues = change.grounding_issues ?? [];
+  const unverified =
+    change.grounding === "unverified_row" || change.grounding === "unverified_column";
+  if (!issues.length || !(unverified || change.grounding === "unsupported")) return null;
+  return (
+    <div role="status" className="space-y-1 font-medium">
+      <p>{unverified ? "확인하지 못한 항목" : "검토가 필요한 이유"}</p>
+      <ul className="list-disc pl-5">
+        {issues.map((issue) => (
+          <li key={issue}>{GROUNDING_MESSAGES[issue] ?? issue}</li>
+        ))}
+      </ul>
+      {unverified && <p>확정 전에 원문 행과 열을 확인하세요.</p>}
+    </div>
+  );
+}
 
 export function VerifiedCellRow({ run, targetRef }: { run: DocumentRun; targetRef: string }) {
   const target = run.targets.find((t) => t.target_ref === targetRef);
@@ -25,6 +61,7 @@ export function VerifiedCellRow({ run, targetRef }: { run: DocumentRun; targetRe
           </>
         )}
       </dl>
+      {change && <GroundingNote change={change} />}
       {change && (
         <details>
           <summary className="cursor-pointer">변경 근거 {change.evidence_refs.length}개</summary>

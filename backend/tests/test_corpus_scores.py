@@ -7,25 +7,13 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from lxml import etree
 
 from evals import document_matrix, protected_documents
 from evals.corpus_io import CORPUS, asset_path, read_json
 
 CORE = {case["case_id"]: case for case in read_json(CORPUS / "core/cases.json")}
 DOCUMENTS = {case["case_id"]: case for case in read_json(CORPUS / "documents/cases.json")}
-
-
-class MissedOccurrence(AssertionError):
-    """The evaluator reported no errors despite a missed or overmasked occurrence."""
-
-
-class UndetectedFormulaChange(AssertionError):
-    """The evaluator accepted the file containing the known C4 mutation."""
-
-
-occurrence_bug = pytest.mark.xfail(
-    strict=True, raises=MissedOccurrence, reason="PII-02: equal strings scored at one position"
-)
 
 
 def measure_spans(
@@ -36,12 +24,7 @@ def measure_spans(
 ) -> tuple[int | float, int | float]:
     text = asset_path(case["input"]["file"]["$file"]).read_text()
     labels = case["upstream_fixture"]
-    # The evaluator reads lists of strings, one entry per labelled occurrence.
-    row = {
-        "text": text,
-        "sensitive": [text[a:b] for a, b in labels["sensitive"]],
-        "public": [text[a:b] for a, b in labels["public"]],
-    }
+    row = {"text": text, "sensitive": labels["sensitive"], "public": labels["public"]}
     (tmp_path / "protected_document_cases.json").write_text(
         json.dumps({"mask": [row], "alias": []})
     )
@@ -65,9 +48,9 @@ def measure_spans(
     "key",
     [
         "core.all_spans",
-        pytest.param("core.second_name_visible", marks=occurrence_bug),
-        pytest.param("core.partial_second_name", marks=occurrence_bug),
-        pytest.param("core.first_public_masked", marks=occurrence_bug),
+        "core.second_name_visible",
+        "core.partial_second_name",
+        "core.first_public_masked",
     ],
 )
 def test_privacy_measure_scores_each_occurrence(
@@ -77,8 +60,6 @@ def test_privacy_measure_scores_each_occurrence(
     observed = measure_spans(case, case["input"]["masked_spans"], tmp_path, monkeypatch)
     expected = case["expected"]
     wanted = (expected["missed"], expected["overmasked"])
-    if wanted in {(1, 0), (0, 1)} and observed == (0, 0):
-        raise MissedOccurrence(f"{key}: expected (missed, overmasked)={wanted}, got {observed}")
     assert observed == wanted
 
 
@@ -125,15 +106,7 @@ async def measure_workbook(
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     "key",
-    [
-        "doc.value_only",
-        pytest.param(
-            "doc.formula_corrupted",
-            marks=pytest.mark.xfail(
-                strict=True, raises=UndetectedFormulaChange, reason="XLS-08: C4 change unreported"
-            ),
-        ),
-    ],
+    ["doc.value_only", "doc.formula_corrupted"],
 )
 async def test_document_matrix_scores_workbook_pair(
     key: str, monkeypatch: pytest.MonkeyPatch
@@ -142,8 +115,6 @@ async def test_document_matrix_scores_workbook_pair(
     candidate = asset_path(case["input"]["candidate"]["$file"]).read_bytes()
     failures = await measure_workbook(case, candidate, monkeypatch)
     violations = case["expected"]["violations"]
-    if violations and failures == []:
-        raise UndetectedFormulaChange(f"{key}: matrix missed {violations}")
     assert len(failures) == len(violations)
     for failure, violation in zip(failures, violations, strict=True):
         assert re.search(r"\bworkbook-1\b", failure, re.I)
@@ -165,3 +136,20 @@ async def test_document_matrix_detects_unchanged_target_value(
     (failure,) = await measure_workbook(case, unchanged, monkeypatch)
     assert re.search(r"\bworkbook-1\b", failure, re.I)
     assert re.search(r"\b(value|type)\b|셀 값|타입", failure, re.I)
+
+
+@pytest.mark.anyio
+async def test_document_matrix_detects_extra_value_in_edited_cell(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = DOCUMENTS["doc.value_only"]
+    candidate = asset_path(case["input"]["candidate"]["$file"]).read_bytes()
+    ns = f"{{{document_matrix.SHEET}}}"
+
+    def insert_extra_value(sheet: etree._Element) -> None:
+        cell = sheet.find(f".//{ns}c[@r='B4']")
+        etree.SubElement(cell, ns + "v").text = "99999"
+
+    corrupt = document_matrix.variant(candidate, "xl/worksheets/sheet1.xml", insert_extra_value)
+    (failure,) = await measure_workbook(case, corrupt, monkeypatch)
+    assert failure == "workbook-1: xl/worksheets/sheet1.xml: worksheet content changed"

@@ -12,7 +12,16 @@ export interface ExecutionScope {
   additional_terms?: string[];
   additional_aliases?: import("./alias-panel").WorkAlias[];
 }
-type Preview = { preview_id: string; expires_in_seconds: number; payload: Record<string, unknown> };
+/** `body` is the exact request text a consent sends; show it as received, never re-serialized. */
+type Preview = {
+  preview_id: string;
+  expires_in_seconds: number;
+  payload: Record<string, unknown>;
+  destination: string;
+  body: string;
+  body_sha256: string;
+  body_bytes: number;
+};
 
 export function ExternalPreview({
   path,
@@ -77,9 +86,18 @@ export function ExternalPreview({
             )}
           </div>
           <details>
-            <summary className="cursor-pointer text-sm">전체 전송 JSON</summary>
-            <pre className="bg-muted max-h-60 overflow-auto rounded p-2 text-xs break-all whitespace-pre-wrap">
-              {JSON.stringify(data.payload, null, 2)}
+            <summary className="cursor-pointer text-sm">
+              전체 전송 본문 · {data.body_bytes.toLocaleString("ko-KR")}바이트
+            </summary>
+            <p className={hintClass}>
+              받는 주소 <span className="break-all">{data.destination}</span> · SHA-256{" "}
+              <span className="font-mono break-all">{data.body_sha256}</span>
+            </p>
+            <pre
+              data-testid="outbound-body"
+              className="bg-muted max-h-60 overflow-auto rounded p-2 text-xs break-all whitespace-pre-wrap"
+            >
+              {data.body}
             </pre>
           </details>
           <label className="flex gap-2 text-sm">

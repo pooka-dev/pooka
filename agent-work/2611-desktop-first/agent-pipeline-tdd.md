@@ -2,7 +2,7 @@
 
 2026-11-25 · 설계 · 단일 사용자 데스크톱 백엔드
 
-첫 제품 사례는 **HWP/HWPX 공지의 표를 근거로 Excel `Sheet1!B4`를 숫자 `12000 → 15000`으로 바꾸는 작업**이다. 각각의 라이브러리는 앞 단계의 합성 출력을 받아 병렬로 테스트한다. Claude Code와 Codex의 요청·신호 왕복은 문서 작업과 병렬로 검증한다. 첫 통합 검사는 FE를 실행할 필요 없이 기존 루프백 API로 수행한다. [025 백엔드 계획](pending/261125_025_agent-stage-apis.md) · [022 CLI 계약](pending/261125_022_agent-runtime-contract.md) · [011 평가 계획](progress/261125_011_agent-pipeline-eval.md)
+첫 제품 사례는 **HWP/HWPX 공지의 표를 근거로 Excel `Sheet1!B4`를 숫자 `12000 → 15000`으로 바꾸는 작업**이다. 각각의 라이브러리는 앞 단계의 합성 출력을 받아 병렬로 테스트한다. Claude Code와 Codex의 요청·신호 왕복은 문서 작업과 병렬로 검증한다. 첫 통합 검사는 FE를 실행할 필요 없이 기존 루프백 API로 수행한다. [025 백엔드 계획](progress/261125_025_agent-stage-apis.md) · [022 CLI 계약](pending/261125_022_agent-runtime-contract.md) · [011 평가 계획](progress/261125_011_agent-pipeline-eval.md)
 
 첫 RED의 입력과 합격 조건은 [심층 검토에서 재현한 사례](#심층-검토에서-재현한-사례)를 함께 적용한다. 해당 표의 사례는 기존 ID의 세부 입력이다.
 
@@ -25,14 +25,14 @@ v1 사례의 `tdd_ids`는 재생할 입력과 기대 결과가 준비됐음을 �
 
 | 우선 후보 | 제품 테스트 (`backend/` 기준) | 현재 검증 범위와 남은 조건 |
 | --- | --- | --- |
-| API-01 | — | [025 단계 API](pending/261125_025_agent-stage-apis.md)에서 평가 실행 생성과 첫 단계 경로가 생기면 실제 HTTP 응답의 실행 참조·버전을 검증한다. |
-| API-02 | — | [025 단계 API](pending/261125_025_agent-stage-apis.md)에서 평가 앱의 인증과 참조 저장소를 연결한 뒤 HTTP 오류·부작용을 검증한다. |
-| CTR-01 | — | [025 공통 계약](pending/261125_025_agent-stage-apis.md)에서 단계 요청·결과 타입과 필드 기본값을 정하면 해당 버전으로 JSON 왕복을 검증한다. |
-| CTR-04 | `tests/test_document_workflow.py::test_protected_local_run_and_version_history` | 다른 실행의 셀·근거 참조는 422, 다른 방과 소유자의 실행 조회는 404다. [025 공통 계약](pending/261125_025_agent-stage-apis.md)에서 평가 참조의 시도 격리와 거부 시 조회·복원·발신·저장 횟수를 추가한다. |
-| OUT-01 | `tests/test_document_workflow.py::test_external_approval_sends_exactly_the_selected_one_use_preview` | 미리보기 응답에 만료 시간이 있고 HTTP 전송은 0회다. [025 준비 단계](pending/261125_025_agent-stage-apis.md)에서 CLI 시작·초안 게시도 직접 계수한다. |
-| PII-07 | `tests/test_protected_runtime.py::test_alias_review_only_and_vault_scope_collision_ttl_cleanup` | 실제 금고가 예약 토큰의 원문 입력을 거부한다. [025 준비 단계](pending/261125_025_agent-stage-apis.md)에서 잘못된 구간·탐지기 예외를 주입하고 준비 참조와 발신 0건을 함께 확인한다. |
-| PUB-01 | `tests/test_document_workflow.py::test_protected_local_run_and_version_history` | 승인 전 `DRAFT_READY`와 미확정 상태를 읽는다. [025 게시 단계](pending/261125_025_agent-stage-apis.md)에서 승인 직전 다운로드 해시와 고정 D1을 대조한다. |
-| PUB-02 | `tests/test_document_workflow.py::test_protected_local_run_and_version_history` | 승인된 현재본·원본 바이트·다음 실행의 기준 및 경합 시 409를 확인한다. [025 게시 단계](pending/261125_025_agent-stage-apis.md)에서 승인 직후 D1의 단일 현재 포인터와 고정 해시를 함께 확인한다. |
+| API-01 | `tests/test_eval_stage_app.py::test_api01_run_is_bound_to_its_case_and_returns_the_stage_envelope` | 평가 앱이 케이스에 묶인 실행을 발급하고 `/replay` 응답에 버전·실행 ID·단계·결과·이유·관측값과 정답 일치 여부를 담는다. 단계 실행기가 있는 6개 단계만 실행하며 나머지는 501과 pytest 실행기 또는 보류 사유를 반환한다. [평가 앱](../../backend/evals/eval_app.py) |
+| API-02 | `tests/test_eval_stage_app.py::test_api02_status_codes_do_not_leak_inputs` | 토큰 없음·불일치 401, 미등록 케이스·실행 404, 다른 단계 경로·재호출 409, 형태 오류 422를 확인하고 오류 본문에 제출 값이 없다. 다른 방·실행의 참조 격리는 [025](progress/261125_025_agent-stage-apis.md)의 참조 저장소에서 추가한다. |
+| CTR-01 | — | [025 공통 계약](progress/261125_025_agent-stage-apis.md)에서 단계 요청·결과 타입과 필드 기본값을 정하면 해당 버전으로 JSON 왕복을 검증한다. |
+| CTR-04 | `tests/test_document_workflow.py::test_protected_local_run_and_version_history` | 다른 실행의 셀·근거 참조는 422, 다른 방과 소유자의 실행 조회는 404다. [025 공통 계약](progress/261125_025_agent-stage-apis.md)에서 평가 참조의 시도 격리와 거부 시 조회·복원·발신·저장 횟수를 추가한다. |
+| OUT-01 | `tests/test_document_workflow.py::test_external_approval_sends_exactly_the_selected_one_use_preview` | 미리보기 응답에 만료 시간이 있고 HTTP 전송은 0회다. [025 준비 단계](progress/261125_025_agent-stage-apis.md)에서 CLI 시작·초안 게시도 직접 계수한다. |
+| PII-07 | `tests/test_protected_runtime.py::test_alias_review_only_and_vault_scope_collision_ttl_cleanup` | 실제 금고가 예약 토큰의 원문 입력을 거부한다. [025 준비 단계](progress/261125_025_agent-stage-apis.md)에서 잘못된 구간·탐지기 예외를 주입하고 준비 참조와 발신 0건을 함께 확인한다. |
+| PUB-01 | `tests/test_document_workflow.py::test_protected_local_run_and_version_history` | 승인 전 `DRAFT_READY`와 미확정 상태를 읽는다. [025 게시 단계](progress/261125_025_agent-stage-apis.md)에서 승인 직전 다운로드 해시와 고정 D1을 대조한다. |
+| PUB-02 | `tests/test_document_workflow.py::test_protected_local_run_and_version_history` | 승인된 현재본·원본 바이트·다음 실행의 기준 및 경합 시 409를 확인한다. [025 게시 단계](progress/261125_025_agent-stage-apis.md)에서 승인 직후 D1의 단일 현재 포인터와 고정 해시를 함께 확인한다. |
 | SCH-01 | `tests/test_monitoring.py::test_recovery_coalesces_and_requires_a_decision[confirm]` | 첫 예정 직전 실행 0건, 00:12 UTC에 놓친 3회와 다음 예정 00:15 UTC를 실제 예약 서비스에서 확인한다. |
 | SCH-04 | `tests/test_monitoring.py::test_recovery_coalesces_and_requires_a_decision[confirm]` · `tests/test_monitoring.py::test_recovery_coalesces_and_requires_a_decision[skip]` | 결정 전 수집 작업 0건, 확인 후 현재 URL 작업 인수 1건, 건너뛰면 `SKIPPED_MISSED` 1건과 인수 0건이다. 두 결정 모두 다음 정규 일정을 유지한다. |
 | XLS-01 | `tests/test_document_workflow.py::test_copy_preserves_formulas_format_merges_and_other_parts` · `tests/test_document_workflow.py::test_protected_local_run_and_version_history` | 숫자·표시값·변경 셀·수식·병합을 사본에서 확인하고 제품 경로에서 업로드 원본과 다운로드 바이트가 같은지 비교한다. |
@@ -78,7 +78,7 @@ v1 사례의 `tdd_ids`는 재생할 입력과 기대 결과가 준비됐음을 �
 
 ## 평가 API와 보고서
 
-아래 경로는 평가 앱의 `/api/v1/eval` 기준이다. `/cases/{case_id}/runs`로 실행을 만든 뒤 `/runs/{run_id}` 아래의 단계 경로를 호출한다. 계약·HTTP·제품 통합 테스트는 같은 케이스 ID와 정답을 사용한다. HTTP 검사는 `httpx.AsyncClient`와 `ASGITransport`, 실제 연결 끊김 검사는 별도 로컬 소켓 또는 ASGI disconnect 메시지를 사용한다. 스키마가 유효한 도메인 판단은 단계 결과에서 검사한다. HTTP 오류에는 401·404·409·422를 적용하고, 현재 제품 API의 오류 형식은 제품 테스트에서 별도로 고정한다. [단계별 API 계획](pending/261125_025_agent-stage-apis.md#단계별-http-계약)
+아래 경로는 평가 앱의 `/api/v1/eval` 기준이다. `/cases/{case_id}/runs`로 실행을 만든 뒤 `/runs/{run_id}` 아래의 단계 경로를 호출한다. 계약·HTTP·제품 통합 테스트는 같은 케이스 ID와 정답을 사용한다. HTTP 검사는 `httpx.AsyncClient`와 `ASGITransport`, 실제 연결 끊김 검사는 별도 로컬 소켓 또는 ASGI disconnect 메시지를 사용한다. 스키마가 유효한 도메인 판단은 단계 결과에서 검사한다. HTTP 오류에는 401·404·409·422를 적용하고, 현재 제품 API의 오류 형식은 제품 테스트에서 별도로 고정한다. [단계별 API 계획](progress/261125_025_agent-stage-apis.md#단계별-http-계약)
 
 | ID | 입력·상황 | 합격 조건 |
 | --- | --- | --- |
@@ -282,7 +282,7 @@ XLSX 비교는 실제 사본을 별도로 열어 확인한다. 시트 XML은 허
 
 ### 실행 조정
 
-`POST /workflow/replay`의 단계 대역은 단계 순서·시도 ID·호출 횟수와 정리 여부를 기록한다. 원격 응답과 파일 저장은 각각 배리어로 멈춰 중단, 중복, 준비 버전 변경 타이밍을 고정한다. 단계의 원문 데이터와 RAM 금고 값을 테스트 로그에 기록하지 않는다. [단계별 HTTP 계약](pending/261125_025_agent-stage-apis.md#단계별-http-계약) · [로컬 CLI 신호 계약](pending/261125_022_agent-runtime-contract.md)
+`POST /workflow/replay`의 단계 대역은 단계 순서·시도 ID·호출 횟수와 정리 여부를 기록한다. 원격 응답과 파일 저장은 각각 배리어로 멈춰 중단, 중복, 준비 버전 변경 타이밍을 고정한다. 단계의 원문 데이터와 RAM 금고 값을 테스트 로그에 기록하지 않는다. [단계별 HTTP 계약](progress/261125_025_agent-stage-apis.md#단계별-http-계약) · [로컬 CLI 신호 계약](pending/261125_022_agent-runtime-contract.md)
 
 | ID | 입력·행동 | 기대 결과 |
 | --- | --- | --- |
@@ -348,12 +348,14 @@ DEBUG=false .venv/bin/python -m pytest -q -p no:cacheprovider \
 
 2026-11-25에 위 5개 파일을 다시 실행해 **87개 통과, 7개 건너뜀**을 확인했다. 아래 표의 관측에는 합성 자료, 임시 SQLite·파일, 가상 HTTP 전송기와 합성 CLI 프레임을 사용했다. 각 행의 합격 조건은 새 테스트가 구현될 때 검증할 동작이다. 실제 구독 계정과 외부 포털의 신호는 이번 검토의 측정 범위에서 제외했다.
 
+2026-11-26에 동의·채점·브라우저 결과·예약 만료·CLI의 예상 실패 19건을 일반 회귀 테스트로 전환했다. 같은 날 사용자 결정에 따라 근거 대응 4건(승인된 식별 열의 `row_key`)과 규칙 전용 외부 발신 1건(검증된 NER 프로필 없는 자유 본문 차단)도 전환해, 남은 strict xfail은 없다. [구현 검증](progress/261126_001_agent-corpus-green.md)
+
 ### 에이전트 코어에서 먼저 실패시킬 입력
 
 | 연결할 케이스 | 관측한 동작 | 첫 RED의 입력과 합격 조건 |
 | --- | --- | --- |
 | **근거와 셀의 대응** · PRO-06/08, E2E-01 | 선택한 HWPX에 가상거래처의 견적액 `17000`이 있다. 실제 업로드와 `/execute`를 거쳐 모델 대역이 ① 다른 거래처의 견적액 `14700`, ② 같은 거래처의 수량 `3`, ③ 다른 거래처의 수량 `15000`을 각각 정확히 인용했다. 세 실행 모두 견적액 셀에 대해 `200 DRAFT_READY`와 모델 초안 파일을 반환했다. 현재 직접 근거 판정은 새 값과 인용문을 받는다. [변경안 검증](../../backend/app/services/documents/facade.py#L320) | 거래처와 열을 고정한 정답을 두고 정상 행·견적액에만 초안 1건을 허용한다. 읽도록 허용한 근거라도 대상 거래처·필드와 대응을 입증할 수 없으면 `REVIEW_REQUIRED`, 초안 파일 0건, 확정본 불변이어야 한다. 서로 다른 두 행의 값까지 같게 만든 대조군으로 출처 좌표와 엔티티 연결을 검사한다. |
-| **외부 발신의 보호** · PII-01/08, OUT-02, E2E-02 | 기존 정답의 무표지 인명을 규칙 전용 프로필에서 실제 미리보기·동의·전송 함수에 넣자 가상 HTTP 요청 1건의 본문에 합성 인명 원문이 남았다. [평가 정답](../../backend/evals/protected_document_cases.json#L13) · [025의 발신 기준](pending/261125_025_agent-stage-apis.md#평가-하네스와-통과-기준) | 명시한 합성 문장을 실제 탐지기에 넣는다. 해당 자유 본문을 보호할 검증된 프로필이 없으면 전송 0회, 검증 프로필에서 보호하면 전송 1회와 본문 원문 0건이어야 한다. 보호 대상이 없는 허용 자료는 발신에 성공해야 한다. |
+| **외부 발신의 보호** · PII-01/08, OUT-02, E2E-02 | 기존 정답의 무표지 인명을 규칙 전용 프로필에서 실제 미리보기·동의·전송 함수에 넣자 가상 HTTP 요청 1건의 본문에 합성 인명 원문이 남았다. [평가 정답](../../backend/evals/protected_document_cases.json#L13) · [025의 발신 기준](progress/261125_025_agent-stage-apis.md#평가-하네스와-통과-기준) | 명시한 합성 문장을 실제 탐지기에 넣는다. 해당 자유 본문을 보호할 검증된 프로필이 없으면 전송 0회, 검증 프로필에서 보호하면 전송 1회와 본문 원문 0건이어야 한다. 보호 대상이 없는 허용 자료는 발신에 성공해야 한다. |
 | **PII 평가기 자체** · API-07, PII-02 | 합성 입력 `가람 / 가람`에서 첫 발생만 가린 결과와 `공개 / 공개`에서 첫 공개값을 잘못 가린 결과를 채점했다. 실제 평가기는 누락과 과탐을 둘 다 0으로 셌고 복원도 통과했다. 보호값은 첫 문자열 위치를, 공개값은 결과 전체의 포함 여부를 검사한다. [채점 코드](../../backend/evals/protected_documents.py#L47) | 두 입력 각각의 두 원문 구간을 정답에 기록한다. 정답 대비 누락 `1/2`, 공개 구간 과탐 `1/2`, 복원 실패 `0/2`를 동시에 단언한다. 모두 올바르게 처리한 대조군은 세 오류가 0이다. 필수 평가에서는 불일치 사례 ID와 실패 종료 코드도 확인한다. |
 | **Claude Code·Codex 응답의 완전성** · CLI-05/08, E2E-04 | Codex에서 턴 시작 확인 전 `앞`, 확인 후 `뒤`를 전달하면 어댑터 출력은 `뒤`뿐이었다. Claude에 첫 문장을 delta로, 두 문장을 성공 결과로 주면 첫 문장만 반환했다. 두 결과 모두 현재 어댑터에 합성 프레임을 재생해 관측했다. [Codex 신호 처리](../../backend/app/services/protected_runtime/cli.py#L115) · [Claude 완료 처리](../../backend/app/services/protected_runtime/cli.py#L299) | Codex의 사용자용 청크를 합치고 저장된 턴을 재조회해 모두 `앞뒤`인지 비교한다. Claude의 단일 텍스트 응답은 부분 delta·동일한 최종본·delta 없는 최종본에서 표시와 저장이 전체 정답과 같아야 한다. 기존 청크와 최종 답이 모순되면 `error` 1회, `done`과 턴 저장 0건을 검사한다. |
 | **CLI 성공 뒤 로컬 저장 실패** · CLI-13, WF-07 | 스트림의 트랜잭션 종료 시점에 SQLAlchemy 오류를 주입하자 `start → text` 뒤 예외가 호출자에게 전파됐다. 성공·오류 종결 프레임 모두 없었다. [저장과 종결 프레임](../../backend/app/services/protected_runtime/cli.py#L411) | 연결을 유지하고 CLI 성공 뒤 SQLite 커밋만 실패시킨다. 제품 스트림에서 `error` 1회와 정상 EOF, `done` 0회를 확인한다. 새 세션에서 턴 0건과 방 수정 시각 롤백, CLI 자동 재실행 0회도 확인한다. |
@@ -367,5 +369,5 @@ DEBUG=false .venv/bin/python -m pytest -q -p no:cacheprovider \
 | **예약 실행권 만료** · SCH-07/08, WEB-12 | 임시 SQLite에서 2분 실행권이 만료된 뒤 정리 워커를 호출하지 않고 수집 결과를 게시했다. `BASELINE_SAVED`가 되고 파일·메시지가 각각 1건 생겼다. 별도 변경 회차도 `SUMMARIZING`으로 넘어갔다. [게시 검사](../../backend/app/services/monitoring/service.py#L273) · [요약 준비](../../backend/app/services/monitoring/summary.py#L42) | 고정 시계를 만료 직전·정각·직후에 둔다. 정리 워커 호출 없이 만료된 회차의 요약 발신·파일·메시지·기준 교체가 0인지 검사한다. 준비 후 발신 직전, 발신 후 게시 직전에 각각 만료시켜 이미 일어난 효과와 이후 증가분을 구별한다. |
 | **브라우저 자식의 완료 판정** · WEB-07 | 가상 자식이 성공 결과 출력 뒤 종료 코드 1을 반환하거나 로그인 대기와 성공을 연달아 내면 `COLLECTED`가 나왔다. JSON 배열 1건에는 `AttributeError`가 발생했다. [브라우저 결과 처리](../../backend/app/services/monitoring/browser.py#L85) | 정상 종료와 유일한 유효 결과가 있는 대조군만 수집 성공이다. 위 세 경우는 `BROWSER_ERROR`, 요약·파일·메시지 0건, 이전 기준 보존으로 판정한다. |
 | **포털 계정 변경** · WEB-10, E2E-06 | 코드 대조에서 기준 초기화는 URL·선택자·응답 범위를 비교한다. 제품 계획은 계정을 바꿀 때도 새 기준을 요구한다. 실제 포털의 계정 전환은 이번에 실행하지 않았다. [현재 기준 초기화](../../backend/app/services/monitoring/service.py#L83) · [계정 범위 기획](progress/261125_010_chat-room-web-monitoring.md) | 같은 방·URL·선택 범위에서 합성 계정 A에서 B로 전환한다. B의 첫 성공은 추론 0회와 새 기준 1건, 두 번째 변경은 B의 근거만 사용한다. 계정 범위를 확인할 수 없는 입력은 양쪽 본문을 비교·발신하기 전에 보류한다. |
-| **병렬 라이브러리 교체** · CTR-03/06, API-08 | 제공자 타입·스키마·픽스처를 같은 브랜치에서 함께 바꾸면 직전 소비자와의 호환성은 검증되지 않는다. [공유 계약 계획](pending/261125_025_agent-stage-apis.md#공통-계약을-공유하는-첫-변경) | 승인된 v1 요청·응답과 소비자 검사를 고정하고 새 제공자와 조합한다. 필수 필드를 같은 버전에서 개명한 제공자는 호환성 검사에서 실패한다. 미지원 버전을 연결했을 때 실행·발신은 0회다. |
+| **병렬 라이브러리 교체** · CTR-03/06, API-08 | 제공자 타입·스키마·픽스처를 같은 브랜치에서 함께 바꾸면 직전 소비자와의 호환성은 검증되지 않는다. [공유 계약 계획](progress/261125_025_agent-stage-apis.md#공통-계약을-공유하는-첫-변경) | 승인된 v1 요청·응답과 소비자 검사를 고정하고 새 제공자와 조합한다. 필수 필드를 같은 버전에서 개명한 제공자는 호환성 검사에서 실패한다. 미지원 버전을 연결했을 때 실행·발신은 0회다. |
 | **PII 유형별 품질** · API-07, PII-02 | 제품의 누락률 목표는 유형별이다. 여러 유형을 합친 표본 수만 사용하면 드물게 나온 유형의 누락률을 판단할 수 없다. [계층별 평가 목표](agent-pipeline.md#여섯-계층의-책임과-평가-목표) | 오류 0건에서 유형별 누락률 1% 미만을 개별 단측 95% 상한으로 주장하려면 **그 유형의 독립 구간 299개**가 필요하다. 자료군 중복·표본 부족·분모 0을 기록하고 해당 유형은 판정 보류로 표시한다. |

@@ -101,12 +101,12 @@ upgrade-finalize:
 
 # === Code Quality ===
 format:
-	uv run --directory backend ruff format app tests cli
-	uv run --directory backend ruff check app tests cli --fix
+	uv run --directory backend ruff format app tests cli pipeline evals
+	uv run --directory backend ruff check app tests cli pipeline evals --fix
 
 lint:
-	uv run --directory backend ruff check app tests cli
-	uv run --directory backend ruff format app tests cli --check
+	uv run --directory backend ruff check app tests cli pipeline evals
+	uv run --directory backend ruff format app tests cli pipeline evals --check
 	uv run --directory backend ty check
 
 # === Testing ===
@@ -114,7 +114,7 @@ test:
 	uv run --directory backend pytest tests/ -v
 
 test-cov:
-	uv run --directory backend pytest tests/ -v --cov=app --cov-report=html --cov-report=term-missing
+	uv run --directory backend pytest tests/ -v --cov=app --cov=pipeline --cov-report=html --cov-report=term-missing
 
 
 # === Database ===

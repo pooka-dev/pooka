@@ -50,3 +50,7 @@ links: [261125_001_electron-local-runtime, 261125_002_sqlite-desktop-storage, 26
 - 임시 SQLite 파일에서 `make db-init`과 Alembic 반복 적용·다운그레이드·행 보존을 확인했다. 배치 마이그레이션에서 자식 행 보존과 외래 키 위반에 따른 롤백을 검증했다.
 - 실제 루프백 백엔드에서 빈 파일의 준비 상태 503, 마이그레이션 후 로그인, 인증된 WebSocket 데모 대화, 첨부 다운로드, OfficeCLI 결과 생성, 재시작 후 조회, 대화 삭제와 외래 키 무결성을 확인했다.
 - 개발 Compose 두 경로에 `docker compose config --quiet`를 실행했다. 이 검증은 구성 파싱까지다.
+
+## 2026-11-26 야간 진행
+
+작업별 결과와 결정 필요 사항: [야간 진행 결과](../reports/261126-overnight/261125_015_local-only-runtime.md)

@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import UUID, uuid4
@@ -15,17 +17,40 @@ from app.db.models.chat_file import ChatFile
 from app.db.models.conversation import Conversation, Message
 from app.db.models.monitor import MonitorRule, MonitorRun
 from app.db.session import get_worker_db_context
+from app.repositories.monitor import lock_rule_for_run
 from app.schemas.monitor import MonitorEdit, MonitorInput
-from app.services.documents.images import process_image
+from app.services.documents.images import Redaction, process_image
 from app.services.file_upload import FileUploadService
-from app.services.monitoring.browser import Capture, capture_page
+from app.services.monitoring import scope
+from app.services.monitoring.browser import CAPTURE_TIMEOUT, Capture, capture_page
 from app.services.monitoring.schedule import elapsed, next_due
-from app.services.monitoring.summary import line_diff, prepare, summarize
+from app.services.monitoring.summary import (
+    PUBLISH_MARGIN,
+    SUMMARY_BOUND,
+    line_diff,
+    prepare,
+    summarize,
+)
 from app.services.protected_runtime.preferences import room_dictionary
 from app.services.storage_budget import StorageFull
 
 logger = logging.getLogger(__name__)
 Action = Literal["run", "resume", "confirm", "skip", "cancel"]
+Sessions = Callable[[], AbstractAsyncContextManager[AsyncSession]]
+Job = tuple[UUID, str, str, int | None, dict | None]
+Redactor = Callable[[bytes, dict[str, str], dict[str, str]], Awaitable[Redaction]]
+# Local OCR of a Canvas: the child's own bound in images.recognize (45 s) plus normalization.
+_OCR_BOUND = timedelta(seconds=50)
+# The run lease covers the worst case of every step after the claim, so a valid summary is
+# never sent only to be discarded at publication: capture, Canvas OCR, preparation, the
+# slowest summary engine, and the publication margin.
+RUN_LEASE = (
+    timedelta(seconds=CAPTURE_TIMEOUT)
+    + _OCR_BOUND
+    + timedelta(seconds=10)
+    + max(SUMMARY_BOUND.values())
+    + PUBLISH_MARGIN
+)
 
 
 async def check_room(db: AsyncSession, room: UUID, user: UUID) -> None:
@@ -57,19 +82,42 @@ async def create(db: AsyncSession, room: UUID, body: MonitorInput) -> MonitorRul
     return rule
 
 
+async def _lock(db: AsyncSession, rule: MonitorRule) -> None:
+    """Take SQLite's writer lock on the rule, then reload it.
+
+    A copy read before the lock may predate a claim or a publication by the worker. Every
+    decision after this call reads the committed row, and no other writer can change it.
+    """
+    await db.execute(
+        update(MonitorRule)
+        .where(MonitorRule.id == rule.id)
+        .values(last_status=MonitorRule.last_status)
+        .execution_options(synchronize_session=False)
+    )
+    await db.refresh(rule)
+
+
 async def cancel(db: AsyncSession, rule: MonitorRule) -> None:
+    await _lock(db, rule)
     if rule.active_id:
         await db.execute(
             update(MonitorRun)
             .where(MonitorRun.id == rule.active_id)
             .values(status="CANCELLED", lease_until=None)
+            .execution_options(synchronize_session=False)
         )
-        rule.active_id = None
-        rule.last_status = "CANCELLED"
+        await db.execute(
+            update(MonitorRule)
+            .where(MonitorRule.id == rule.id)
+            .values(active_id=None, last_status="CANCELLED")
+            .execution_options(synchronize_session=False)
+        )
+        await db.refresh(rule)
 
 
 async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> MonitorRule:
     fields = patch.model_dump(exclude_unset=True)
+    await _lock(db, rule)
     enabled = fields.pop("enabled", rule.enabled)
     try:
         checked = MonitorInput.model_validate(
@@ -80,12 +128,20 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
     if enabled is None:
         raise BadRequestError("enabled must be a boolean")
     await cancel(db, rule)
-    if (checked.url, checked.selector, checked.model_dump()["response_scope"]) != (
-        rule.url,
-        rule.selector,
-        rule.response_scope,
-    ):
-        rule.baseline_id = None
+    # A changed read scope, including a confirmed account change, starts a new baseline.
+    if (
+        checked.url,
+        checked.selector,
+        checked.model_dump()["response_scope"],
+        checked.account,
+    ) != (rule.url, rule.selector, rule.response_scope, rule.account):
+        await db.execute(
+            update(MonitorRule)
+            .where(MonitorRule.id == rule.id)
+            .values(baseline_id=None, baseline_scope=None)
+            .execution_options(synchronize_session=False)
+        )
+        await db.refresh(rule)
     if (checked.interval_minutes, checked.timezone, checked.at_time, checked.weekday, enabled) != (
         rule.interval_minutes,
         rule.timezone,
@@ -124,6 +180,9 @@ async def enqueue(db: AsyncSession, rule: MonitorRule, occurrence: str) -> None:
                 occurrence=occurrence,
                 status="QUEUED",
                 source_url=rule.url,
+                account=rule.account,
+                selector=rule.selector,
+                response_scope=rule.response_scope,
             )
         )
     await db.flush()
@@ -258,40 +317,54 @@ async def claim_job(
     claimed = await db.scalar(
         update(MonitorRun)
         .where(MonitorRun.id == run.id, MonitorRun.status == "QUEUED")
-        .values(status="RUNNING", lease_until=now + timedelta(minutes=2))
+        .values(status="RUNNING", lease_until=now + RUN_LEASE)
         .returning(MonitorRun.id)
     )
     if not claimed:
         return None
     rule.last_status = "RUNNING"
-    return run.id, rule.url, rule.selector, run.space_id, rule.response_scope
+    # Read exactly the scope the run was queued with (scope.of_run labels it the same way).
+    where = scope.of_run(rule, run)
+    return run.id, where["url"], where["selector"], run.space_id, where["response_scope"]
 
 
 async def publish(
-    db: AsyncSession, run_id: UUID, result: Capture, summary: str | None = None
+    db: AsyncSession,
+    run_id: UUID,
+    result: Capture,
+    summary: str | None = None,
+    *,
+    now: datetime | None = None,
 ) -> None:
     # Obtain SQLite's writer lock and verify ownership of the execution before saving files.
-    valid = await db.scalar(
-        update(MonitorRule)
-        .where(MonitorRule.active_id == run_id)
-        .values(last_status=MonitorRule.last_status)
-        .returning(MonitorRule.id)
-    )
+    valid = await lock_rule_for_run(db, run_id=run_id)
     if not valid:
         return
-    rule = await db.get(MonitorRule, valid)
-    run = await db.get(MonitorRun, run_id)
-    assert rule and run
-    if run.status not in {"RUNNING", "SUMMARIZING"}:
+    now = now or datetime.now(UTC)
+    run = await db.scalar(
+        select(MonitorRun).where(
+            MonitorRun.id == run_id,
+            MonitorRun.rule_id == valid,
+            MonitorRun.status.in_(("RUNNING", "SUMMARIZING")),
+            MonitorRun.lease_until > now,
+        )
+    )
+    if run is None:
         return
+    rule = await db.get(MonitorRule, valid)
+    assert rule is not None
     if result.status == "WAITING_AUTH":
         run.space_id = result.space
         rule.last_status = run.status = "WAITING_AUTH"
-        run.lease_until = datetime.now(UTC) + timedelta(hours=1)
+        run.lease_until = now + timedelta(hours=1)
         return
     rule.active_id = run.lease_until = None
     rule.last_status = run.status = result.status
     if result.status != "COLLECTED":
+        return
+    if not scope.comparable(rule, run):
+        # Another room, account, URL or selector: never diff across scopes or replace the baseline.
+        rule.last_status = run.status = "SCOPE_MISMATCH"
         return
     owner = await db.scalar(
         select(Conversation.user_id).where(Conversation.id == rule.conversation_id)
@@ -325,6 +398,7 @@ async def publish(
     await db.flush()
     source.message_id = message.id
     rule.baseline_id = run.source_file_id = source.id
+    rule.baseline_scope = scope.of_run(rule, run)
     run.summary = summary or (diff[:4000] if previous else label)
     rule.last_status = run.status = "CHANGED" if previous else "BASELINE_SAVED"
 
@@ -341,41 +415,59 @@ async def schedule_loop() -> None:
         await asyncio.sleep(3)
 
 
+async def read_canvas(
+    image: bytes,
+    terms: dict[str, str],
+    aliases: dict[str, str],
+    redactor: Redactor | None = None,
+) -> Capture:
+    """Local OCR and redaction of a Canvas. Only the redacted text is ever published."""
+    try:
+        redacted = await (redactor or process_image)(image, terms, aliases)
+    except AppException as exc:
+        return Capture(exc.code)
+    return Capture("COLLECTED", redacted.text)
+
+
+async def run_job(
+    job: Job,
+    sessions: Sessions = get_worker_db_context,
+    capture: Callable[..., Awaitable[Capture]] | None = None,
+) -> None:
+    """Capture one claimed run, summarize a comparable change, and publish the outcome."""
+    run_id = job[0]
+    result = await (capture or capture_page)(*job)
+    if result.status == "CANVAS_READY" and result.image is not None:
+        async with sessions() as db:
+            room = await db.scalar(
+                select(MonitorRule.conversation_id).where(MonitorRule.active_id == run_id)
+            )
+            if room is None:
+                return
+            terms, aliases = await room_dictionary(db, room)
+        result = await read_canvas(result.image, terms, aliases)
+    summary = None
+    if result.status == "COLLECTED":
+        async with sessions() as db:
+            request = await prepare(db, run_id, result.text)
+        if request is not None:
+            try:
+                summary = await summarize(request)
+            except AppException as exc:
+                result = Capture(exc.code)
+            except Exception:
+                result = Capture("SUMMARY_FAILED")
+    async with sessions() as db:
+        await publish(db, run_id, result, summary)
+
+
 async def capture_loop() -> None:
     while True:
         try:
             async with get_worker_db_context() as db:
                 job = await claim_job(db, datetime.now(UTC))
             if job:
-                result = await capture_page(*job)
-                if result.status == "CANVAS_READY" and result.image is not None:
-                    async with get_worker_db_context() as db:
-                        room = await db.scalar(
-                            select(MonitorRule.conversation_id).where(
-                                MonitorRule.active_id == job[0]
-                            )
-                        )
-                        if room is None:
-                            continue
-                        terms, aliases = await room_dictionary(db, room)
-                    try:
-                        redacted = await process_image(result.image, terms, aliases)
-                        result = Capture("COLLECTED", redacted.text)
-                    except AppException as exc:
-                        result = Capture(exc.code)
-                summary = None
-                if result.status == "COLLECTED":
-                    async with get_worker_db_context() as db:
-                        request = await prepare(db, job[0], result.text)
-                    if request is not None:
-                        try:
-                            summary = await summarize(request)
-                        except AppException as exc:
-                            result = Capture(exc.code)
-                        except Exception:
-                            result = Capture("SUMMARY_FAILED")
-                async with get_worker_db_context() as db:
-                    await publish(db, job[0], result, summary)
+                await run_job(job)
                 continue
         except Exception as exc:
             logger.warning("Monitor worker could not finish cycle (%s)", type(exc).__name__)

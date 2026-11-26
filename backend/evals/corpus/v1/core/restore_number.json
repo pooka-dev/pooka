@@ -10,7 +10,7 @@
       "basis": "direct",
       "value": {
         "kind": "token",
-        "token": "[PII:AMT_aabbccddeeff_01]",
+        "token": "[M1#aa]",
         "as_type": "number"
       }
     }

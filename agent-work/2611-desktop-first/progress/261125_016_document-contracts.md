@@ -78,3 +78,11 @@ HWP/HWPX·Excel·웹의 확인 가능한 원문 위치를 하나의 계약으로
 - 버전 1 `SourceIR`, 발신용 `ModelProposal`, 복원 후 `Proposal`, 검토 응답 `RunRead`를 고정했다. 모델 교환에는 작업별 참조와 선택한 근거만 넣는다. 검토 응답은 기기 내 원문 버전·근거 위치·시트·셀·이전 값과 실제 확정본 여부를 포함한다. [스키마](../../../backend/app/schemas/documents.py)
 - 실수로 인접 셀의 수식을 바꾸는 경우 전체 시트 검증이 사본을 거절하는 회귀 시험을 추가했다. 직접 수치 근거는 전체 수치 필드·부호·소수·식별자 열을 확인한다. 값 타입, 수식, 병합, 사용자가 선택하지 않은 참조, 중복, 기준 버전 충돌 및 승인 전후 확정본 포인터도 검증했다. [합성 사례 시험](../../../backend/tests/test_document_workflow.py)
 - A2UI `1.0` 검토 카드에는 검증된 셀 참조만 넣는다. 수정 시 새로운 셀·근거 참조를 발급하고, 확인되지 않은 값은 자료를 검토한 사용자의 명시적 승인을 받는다. 과거 승인 파일 복원은 그 파일의 바이트를 보존한 새 확정 버전을 만든다. [현재 사양](../../../docs/specs/document-review.md)
+
+## 2026-11-26 야간 진행
+
+작업별 결과와 결정 필요 사항: [야간 진행 결과](../reports/261126-overnight/261125_016_document-contracts.md)
+
+## 2026-11-26 행 식별 계약 추가
+
+사용자 결정(승인된 식별 열 기준)에 따라 `Evidence.row_key`, `Target.row_key`, 실행 요청의 `entity_binding`, 저장된 변경의 `row_key`·`grounding`(`verified`·`unverified_row`·`unsupported`)을 추가했다. 두 행 키가 모두 있고 다르면 `REVIEW_REQUIRED`, 어느 쪽이든 비어 있으면 미검증 표시(`ROW_KEY_UNVERIFIED`)와 함께 초안까지 진행한다. 판정 규칙과 검증은 [261126_001 결정](261126_001_agent-corpus-green.md)과 [문서 검토 사양](../../../docs/specs/document-review.md)에 있다.

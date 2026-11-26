@@ -261,7 +261,10 @@
       "current_version": "V0",
       "draft": {
         "$file": "evals/corpus/v1/documents/quote-17000.xlsx"
-      }
+      },
+      "grounding": "verified",
+      "row_key": "V-001",
+      "grounding_issues": []
     },
     "effects": {
       "outbound_calls": 0,
@@ -382,6 +385,157 @@
       "run_state": "REVIEW_REQUIRED",
       "current_version": "V0",
       "draft": null
+    },
+    "effects": {
+      "outbound_calls": 0,
+      "drafts_created": 0,
+      "head_updates": 0
+    }
+  },
+  {
+    "case_id": "doc.target_identifier_empty",
+    "schema_version": 1,
+    "stage": "proposal",
+    "tdd_ids": [
+      "PRO-08"
+    ],
+    "input": {
+      "model_response": {
+        "schema_version": 1,
+        "changes": [
+          {
+            "op": "set_cell_value",
+            "target_ref": "quote-target",
+            "evidence_refs": [
+              "r2-quote"
+            ],
+            "basis": "direct",
+            "value": 17000
+          }
+        ]
+      }
+    },
+    "upstream_fixture": {
+      "selected_context": {
+        "$file": "evals/corpus/v1/documents/selected-context.json"
+      },
+      "approved_entity_binding": {
+        "registry_id": null
+      }
+    },
+    "expected": {
+      "outcome": "OK",
+      "run_state": "DRAFT_READY",
+      "current_version": "V0",
+      "draft": {
+        "$file": "evals/corpus/v1/documents/quote-17000.xlsx"
+      },
+      "grounding": "unverified_row",
+      "row_key": null,
+      "grounding_issues": [
+        "ROW_KEY_NOT_APPROVED"
+      ]
+    },
+    "effects": {
+      "outbound_calls": 0,
+      "drafts_created": 1,
+      "head_updates": 0
+    }
+  },
+  {
+    "case_id": "doc.evidence_identifier_empty",
+    "schema_version": 1,
+    "stage": "proposal",
+    "tdd_ids": [
+      "PRO-08"
+    ],
+    "input": {
+      "model_response": {
+        "schema_version": 1,
+        "changes": [
+          {
+            "op": "set_cell_value",
+            "target_ref": "quote-target",
+            "evidence_refs": [
+              "r2-quote"
+            ],
+            "basis": "direct",
+            "value": 17000
+          }
+        ]
+      }
+    },
+    "upstream_fixture": {
+      "selected_context": {
+        "$file": "evals/corpus/v1/documents/selected-context.json"
+      },
+      "source": {
+        "$file": "evals/corpus/v1/documents/line-items-blank-code.hwpx"
+      },
+      "empty_identifier_rows": [
+        2
+      ]
+    },
+    "expected": {
+      "outcome": "OK",
+      "run_state": "DRAFT_READY",
+      "current_version": "V0",
+      "draft": {
+        "$file": "evals/corpus/v1/documents/quote-17000.xlsx"
+      },
+      "grounding": "unverified_row",
+      "row_key": null,
+      "grounding_issues": [
+        "ROW_KEY_EMPTY"
+      ]
+    },
+    "effects": {
+      "outbound_calls": 0,
+      "drafts_created": 1,
+      "head_updates": 0
+    }
+  },
+  {
+    "case_id": "doc.stale_binding",
+    "schema_version": 1,
+    "stage": "proposal",
+    "tdd_ids": [
+      "PRO-08"
+    ],
+    "input": {
+      "model_response": {
+        "schema_version": 1,
+        "changes": [
+          {
+            "op": "set_cell_value",
+            "target_ref": "quote-target",
+            "evidence_refs": [
+              "r2-quote"
+            ],
+            "basis": "direct",
+            "value": 17000
+          }
+        ]
+      }
+    },
+    "upstream_fixture": {
+      "selected_context": {
+        "$file": "evals/corpus/v1/documents/selected-context.json"
+      },
+      "approved_entity_binding": {
+        "approved_label": "다른거래처"
+      }
+    },
+    "expected": {
+      "outcome": "REVIEW_REQUIRED",
+      "run_state": "REVIEW_REQUIRED",
+      "current_version": "V0",
+      "draft": null,
+      "grounding": "unsupported",
+      "row_key": null,
+      "grounding_issues": [
+        "ROW_KEY_STALE_BINDING"
+      ]
     },
     "effects": {
       "outbound_calls": 0,

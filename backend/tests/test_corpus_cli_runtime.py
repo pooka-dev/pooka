@@ -13,67 +13,17 @@ from sqlalchemy.engine import URL
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from app.core.exceptions import ExternalServiceError
 from app.db.base import Base
 from app.db.models import Conversation
 from app.db.session import create_sqlite_engine
 from app.services.protected_runtime import cli, privacy
 from app.services.protected_runtime.models import CliTurn
 from evals.corpus_io import asset_path, difference, load_cases
-from tests.corpus_regressions import ObservedRegression, known_failure
+from evals.stages import fixture_scope
 
-CASES = load_cases("cli")
-PREFIX = "표 2행의 금액은 "
-SUFFIX = "15000원입니다."
-MISSED_PREFIX = {"client_text_joined": SUFFIX, "stored_answer": SUFFIX}
-# Only these exact differences from the oracle are known failures. A new extra turn,
-# a foreign chunk, or a different terminal event must still fail CI.
-KNOWN_RESULTS = {
-    "cli.codex_early_delta": (
-        "Codex dropped text before turn/start acknowledgement",
-        MISSED_PREFIX,
-        {},
-    ),
-    "cli.codex_interleaved": (
-        "Codex dropped current-turn text during interleaving",
-        MISSED_PREFIX,
-        {},
-    ),
-    "cli.codex_early_completion": (
-        "Codex dropped completion before turn/start acknowledgement",
-        {
-            "runtime_outcome": "failed",
-            "client_text_joined": "",
-            "client_terminal": "error",
-            "stored_answer": None,
-        },
-        {
-            "client_done_events": 0,
-            "client_error_events": 1,
-            "committed_turns": 0,
-            "room_recency_updates": 0,
-        },
-    ),
-    "cli.claude_partial_final": (
-        "Claude lost the suffix of the final text",
-        {"client_text_joined": PREFIX, "stored_answer": PREFIX},
-        {},
-    ),
-    "cli.claude_conflicting_final": (
-        "Claude committed a prefix despite a conflicting final text",
-        {"runtime_outcome": "completed", "client_terminal": "done", "stored_answer": PREFIX},
-        {
-            "client_done_events": 1,
-            "client_error_events": 0,
-            "committed_turns": 1,
-            "room_recency_updates": 1,
-        },
-    ),
-    "cli.claude_commit_failure": (
-        "Injected commit failure escaped without an error event",
-        {"client_terminal": None, "stream_end": "unhandled_sqlalchemy_error"},
-        {"client_error_events": 0},
-    ),
-}
+# `/cli/prepare` records in the same suite are compared by the evaluation stage runner.
+CASES = {key: row for key, row in load_cases("cli").items() if row["stage"] == "cli"}
 
 
 class ReplayPipes:
@@ -127,6 +77,47 @@ class ReplayPipes:
         pass
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "boundary", ["frame-count", "exact-bytes", "extra-byte", "model-reroute", "malformed-params"]
+)
+async def test_codex_early_notification_limits_and_validation(boundary, monkeypatch, tmp_path):
+    rerouted = boundary == "model-reroute"
+    case = "cli.codex_model_changed" if rerouted else "cli.codex_normal"
+    pipes = ReplayPipes(CASES[case]["input"])
+    ack, first, *tail = pipes.frames.splitlines(keepends=True)
+    if rerouted:
+        pipes.frames = first + ack + b"".join(tail)
+        message = "다른 모델"
+    elif boundary == "malformed-params":
+        pipes.frames = b'{"method":"item/agentMessage/delta","params":[]}\n' + pipes.frames
+        message = "형식"
+    elif boundary == "frame-count":
+        pipes.frames = first * 2 + pipes.frames
+        monkeypatch.setattr(cli, "_TURN_ACK_BUFFER_COUNT", 1)
+        message = "알림"
+    else:
+        padded = first.rstrip(b"\n") + b"   \n"
+        bound = len(padded) - int(boundary == "extra-byte")
+        monkeypatch.setattr(cli, "_TURN_ACK_BUFFER_BYTES", bound)
+        pipes.frames = padded + ack + b"".join(tail)
+        message = "알림"
+
+    @asynccontextmanager
+    async def child(binary, options, cwd):
+        yield pipes
+
+    monkeypatch.setattr(cli, "_child", child)
+    async with aclosing(cli._codex("fixture", str(tmp_path), "합성", "medium")) as output:
+        if boundary == "exact-bytes":
+            answer = "".join([part async for part in output])
+            assert answer == CASES[case]["expected"]["client_text_joined"]
+            return
+        with pytest.raises(ExternalServiceError, match=message):
+            async for _ in output:
+                pytest.fail("Invalid early notifications should prevent streaming")
+
+
 @pytest.fixture
 async def sessions(tmp_path):
     database = create_sqlite_engine(
@@ -148,12 +139,7 @@ async def sessions(tmp_path):
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     "case",
-    [
-        pytest.param(
-            row, id=key, marks=known_failure(KNOWN_RESULTS[key][0]) if key in KNOWN_RESULTS else ()
-        )
-        for key, row in CASES.items()
-    ],
+    [pytest.param(row, id=key) for key, row in CASES.items()],
 )
 async def test_subscription_cli(case, sessions, monkeypatch, tmp_path):
     source, fixture = case["input"], case["upstream_fixture"]
@@ -186,10 +172,9 @@ async def test_subscription_cli(case, sessions, monkeypatch, tmp_path):
                 pipes.stdout.feed_eof()
                 closed_streams.append(True)
 
-    injected_error = SQLAlchemyError("Synthetic commit failure")
-
-    def commit_error(_session):
-        raise injected_error
+    def commit_error(session):
+        session.flush()
+        raise SQLAlchemyError("Synthetic commit failure")
 
     @asynccontextmanager
     async def db_context():
@@ -221,39 +206,34 @@ async def test_subscription_cli(case, sessions, monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "ner_spans", lambda _: ())
     bindings = fixture.get("synthetic_vault", [])
     if bindings:
-        scope = bindings[0]["token"].split("_")[-2]
+        scope = fixture_scope(item["token"] for item in bindings)
         monkeypatch.setattr(privacy, "secrets", SimpleNamespace(token_hex=lambda size: scope))
     terms = {item["local_value"]: item["kind"] for item in bindings}
 
     events = []
     end = "clean_eof"
-    try:
-        async with (
-            asyncio.timeout(3),
-            aclosing(
-                cli.stream_cli(
-                    room, request, "fixture", terms, {}, fixture["prior_completed_turns"]
+    async with (
+        asyncio.timeout(3),
+        aclosing(
+            cli.stream_cli(room, request, "fixture", terms, {}, fixture["prior_completed_turns"])
+        ) as stream,
+    ):
+        async for line in stream:
+            message = json.loads(line)
+            events.append(message)
+            if message["type"] == "done":
+                async with sessions() as db:
+                    committed = await cli.recent_cli_turns(db, room)
+                assert committed and committed[-1][0] == request.text, "done preceded persistence"
+            if control == "fail_sqlite_commit" and message["type"] == "error":
+                assert (
+                    "저장" in message["text"] and "Synthetic commit failure" not in message["text"]
                 )
-            ) as stream,
-        ):
-            async for line in stream:
-                message = json.loads(line)
-                events.append(message)
-                if message["type"] == "done":
-                    async with sessions() as db:
-                        committed = await cli.recent_cli_turns(db, room)
-                    assert committed and committed[-1][0] == request.text, (
-                        "done preceded persistence"
-                    )
-                if control == "client_disconnect" and message["type"] == "text":
-                    assert message["text"] == source["control"]["after_client_text"]
-                    disconnected = True
-                    end = "client_disconnected"
-                    break
-    except SQLAlchemyError as exc:
-        if exc is not injected_error:
-            raise
-        end = "unhandled_sqlalchemy_error"
+            if control == "client_disconnect" and message["type"] == "text":
+                assert message["text"] == source["control"]["after_client_text"]
+                disconnected = True
+                end = "client_disconnected"
+                break
 
     if request.engine == "codex":
         requests = [json.loads(data) for data in pipes.writes]
@@ -306,9 +286,4 @@ async def test_subscription_cli(case, sessions, monkeypatch, tmp_path):
     }
     golden = {"expected": case["expected"], "effects": case["effects"]}
     mismatch = difference(golden, observed, tmp_path)
-    if mismatch and case["case_id"] in KNOWN_RESULTS:
-        reason, outputs, effects = KNOWN_RESULTS[case["case_id"]]
-        known = {"expected": case["expected"] | outputs, "effects": case["effects"] | effects}
-        if difference(known, observed, tmp_path) is None:
-            raise ObservedRegression(f"{reason}: {mismatch}")
     assert mismatch is None, mismatch
