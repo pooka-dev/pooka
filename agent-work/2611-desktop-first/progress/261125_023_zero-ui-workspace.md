@@ -3,7 +3,8 @@ id: 261125_023_zero-ui-workspace
 date: 2026-11-25
 task: zero-ui-workspace
 epic: 2611-desktop-first
-status: pending
+status: progress
+started-at: "2026-11-27"
 spec: plans/zero-ui/README.md
 related-code: [frontend/src/components/chat/chat-container.tsx, frontend/src/components/workbench/room-workbench.tsx]
 acceptance:
@@ -14,11 +15,13 @@ acceptance:
   - 데스크톱 작업줄과 기존 왼쪽 예약 진입을 같은 과업으로 비교하고, 720×520 및 820×600에서 탐색을 접어도 작업 전환을 찾을 수 있는지 확인한다.
   - 대화와 예약 작업을 오가도 실행·미전송 입력을 보존한다. 결과 링크와 재개는 선택한 방·규칙·회차에 적용된다.
   - 같은 방에서 예약 시간과 프롬프트만 입력해 예약을 저장한다.
-  - 채팅의 자연어 요청과 직전 작업으로 예약을 제안하고, 사용자가 확정하면 같은 방에 한 번만 저장한다.
+  - 채팅의 자연어 예약 요청과 직전 작업으로 POOKA 예약을 제안하고, 사용자가 확정하면 같은 방에 한 번만 저장한다.
+  - 앱을 다시 열었을 때 놓친 예약이 있으면 예약 화면을 먼저 열어 시작 여부를 확인하며, 선택 전에 실행하지 않는다.
+  - 각 회차에서 결과 또는 마지막으로 확인한 단계와 중단 이유를 찾을 수 있다.
   - 예약 결과에서 방문 순서대로 웹 화면 기록을 열고 같은 예약으로 돌아온다.
   - 시안의 실제 탐색 과정과 기존 설치본 화면을 각각 확인할 수 있다.
 adr: docs/adr/0006-schedule-run-boundary.md
-links: [261125_020_current-screen-inventory, 261125_021_schedule-prompt-result, 261125_024_design-system, 261126_020_daily-summary-consent]
+links: [261125_020_current-screen-inventory, 261125_021_schedule-prompt-result, 261125_024_design-system, 261126_020_daily-summary-consent, 261127_012_schedule-worker-assembly, 261127_013_schedule-task-registration]
 ---
 
 # 현재 화면에서 업무별 선택과 반복 입력 줄이기
@@ -36,6 +39,7 @@ links: [261125_020_current-screen-inventory, 261125_021_schedule-prompt-result, 
 1. 현재 [채팅 입력](../../../frontend/src/components/chat/chat-container.tsx)과 [방 작업](../../../frontend/src/components/workbench/room-workbench.tsx)에서 보이는 조작을 기준으로 무엇을 생략·재사용할지 정한다. 예를 들어 일반 질문에는 저장된 실행기 선호를 쓰고, 외부 전송 목적지와 범위를 확인하는 자리에서 바꿀 수 있게 한다. 고급 선택을 닫으면 작성하던 요청이나 초안으로 돌아온다.
 2. 기존 [문서](../../../backend/app/api/routes/v1/documents.py)와 [실행기](../../../backend/app/api/routes/v1/runtime.py) 경로로 각각 문서 승인과 외부 전송 조건을 확인한다. 화면을 닫거나 입력 범위를 바꾼 경우의 효과를 실제 파일과 발신 기록으로 검증한다.
 3. [예약 API](../../../backend/app/api/routes/v1/monitors.py)와 방별 실행 이력에 채팅 제안·직접 등록을 연결한다. 같은 제안 확정의 중복, 회차별 결과 링크, 기존 분 간격·시간대 규칙의 보존을 확인한다.
+4. Phase 1에서는 [예약 등록](261127_013_schedule-task-registration.md)에서 감지한 채팅 예약안을 이 화면에서 확인한다. [예약 워커](261127_012_schedule-worker-assembly.md)가 확인이 필요한 놓친 회차를 반환하면 앱 시작 시 회차 판정이 준비되면 **예약**을 작업 공간의 첫 전체 화면으로 연다. 채팅 주소를 보존하고 기존 방으로 돌아올 수 있다. 사용자가 시작·건너뛰기·나중에 확인을 선택하기 전에는 회차를 실행하지 않는다. 완료한 회차에는 결과, 중단된 회차에는 마지막 확인 단계와 중단 사유를 표시한다. 이전 목업의 **놓친 예약 자동 실행**은 비교 가안이며 Phase 1에서는 예약 페이지에서 사용자 확인을 받는다.
 
 ## 설계 검증 · 2026-11-25
 
@@ -45,13 +49,13 @@ links: [261125_020_current-screen-inventory, 261125_021_schedule-prompt-result, 
 
 [데스크톱 목업과 이전 B안 캡처](../../../plans/zero-ui/desktop/README.md#클릭형-목업)에서 동일 방의 채팅 예약·직접 만든 예약, 가린 발신 내용, Excel 사본과 여러 방의 예약을 검토할 수 있다. 이전 검증에서 로그인 창 닫기와 실행 취소, 실패 회차의 새 시도, 이전 회차로 정확히 복귀, v1·v2의 C12 값과 작은 창 레이아웃을 확인했다. 예약 문장의 “이대로 … 알려 줘”가 가리키는 직전 작업과 좁은 창의 문서 검토 버튼 위치를 보완했다.
 
-상단 작업줄·우측 상세를 [클릭형 가안](../../../plans/zero-ui/desktop/prototype.html)에 적용했다. 브라우저에서 조작 36px, 작업줄 40px, 입력창 44px, 예약 행 60px을 실측했다. 이 실측은 디자인 시스템 v2 이전 값이다. 현재 기준은 일반 조작 32px, 결정 조작 36px이다. [024 디자인 시스템](../progress/261125_024_design-system.md#최종-사양) 좁은 창의 상세·설정 포커스 복귀와 `delivery-1` 왕복을 확인했다. 독립 검토에서 좁은 창의 방 필터 초점과 새 예약 방 기본값을 고친 뒤 재검증했다. [가안 검증 기록](../../../plans/zero-ui/desktop/README.md#클릭형-목업)
+상단 작업줄·우측 상세를 [클릭형 가안](../../../plans/zero-ui/desktop/prototype.html)에 적용했다. 처음 실측은 v1 값(조작 36px, 입력창 44px, 예약 행 60px)이었다. 2026-11-27에 가안을 v2 토큰으로 옮겨 작업줄 40px, 전환·필터 항목 28px, 방 행 32px, 두 줄 입력창의 결정 조작 36px, 예약 행 48px을 다시 쟀다. 앱 헤더와 같은 24px 검정 마크를 쓰고, 버튼 문구를 `채팅에서 열기`·`이 버전 확정`·`실행 중지`로 통일했다. [024 디자인 시스템](261125_024_design-system.md#최종-사양) 좁은 창의 상세·설정 포커스 복귀와 `delivery-1` 왕복을 확인했다. 독립 검토에서 좁은 창의 방 필터 초점과 새 예약 방 기본값을 고친 뒤 재검증했다. [가안 검증 기록](../../../plans/zero-ui/desktop/README.md#클릭형-목업)
 
 라이트와 다크의 작업줄·사이드바·입력창·문서 셀·예약 조작을 흰색·회색·검정으로 맞췄다. Chromium에서 두 테마의 주요 표면 16개가 무채색으로 렌더링됐고, 작업줄 40px과 입력창 44px을 확인했다.
 
 ## 예약 시간·프롬프트·결과
 
-[021](../drop/261125_021_schedule-prompt-result.md)을 이 작업에 합쳤다. [설계안과 캡처](../../../plans/schedule/create.md) · [현재 설치본의 예약 흐름](../../../plans/current-screens/workbench.md) · [예약 실행 태스크](../progress/261125_010_chat-room-web-monitoring.md)
+[021](../drop/261125_021_schedule-prompt-result.md)을 이 작업에 합쳤다. [설계안과 캡처](../../../plans/schedule/create.md) · [현재 설치본의 예약 흐름](../../../plans/current-screens/workbench.md) · [예약 실행 태스크](261125_010_chat-room-web-monitoring.md)
 
 - 실제 브라우저에서 예시 예약 저장 → 대기 → 예시 결과 → 방문 화면 펼치기 → 목록 복귀와 결과 재진입을 확인했다. 시안의 전환 5장과 로컬 합성 포털의 방문 화면 2장을 기록했다.
 - 390px 창에서 결과와 두 캡처가 가로 넘침 없이 열렸다. 폼 재진입 후 초안과 새로고침 후 예약이 유지됐다. 독립 검토에서 매일·매주 시간 경계 4건과 공지의 변경 전후 값을 대조했다.
@@ -59,8 +63,20 @@ links: [261125_020_current-screen-inventory, 261125_021_schedule-prompt-result, 
 - 독립 검토로 취소 후 0건·연속 확정 후 1건, 시간 정정 시 원래 작업 유지, 두 진입점의 결과 ID 일치를 확인했다. 로컬 규칙의 한국어 입력·후속 수정 36건과 브라우저의 누락 보충·취소·수동 등록도 검증했다.
 - 2026-11-25 독립 검토 후 자유 프롬프트의 저장 안내와 캡처 원본을 여는 링크 설명을 보완했다.
 
-예약은 앱이 켜져 있고 기기가 깨어 있을 때만 돈다. 외부 요약 동의는 하루에 한 번 유효하고, 방문 화면 보관은 기기 안에서 기본으로 켠다. [ADR 0006](../../../docs/adr/0006-schedule-run-boundary.md) · [261126_020 하루 단위 동의](261126_020_daily-summary-consent.md)
+예약은 POOKA에 저장하며 앱이 트레이를 포함해 실행 중이고 기기가 깨어 있을 때만 돈다. 앱을 다시 열어 놓친 회차를 확인하고 시작 여부를 선택하는 화면은 Phase 1 구현에 포함한다. 외부 요약의 하루 단위 동의와 기기 내 방문 화면 보관의 기본값은 별도 태스크에서 검증한다. [ADR 0006](../../../docs/adr/0006-schedule-run-boundary.md) · [261126_020 하루 단위 동의](261126_020_daily-summary-consent.md)
 
 ## 미결 질문
 
 - 방 재진입 시 승인 대기 문서와 다음 예약을 어디에 보여 줄지 정한다. [020 현재 화면 역기획](../done/261125_020_current-screen-inventory.md)에서 옮겼다.
+
+## 모듈 검증 체크포인트
+
+2026-11-27 02:21 KST
+
+- 확인한 경로. 재시작 전 예약 확인 연결, 예약 등록 카드와 결과, 문서 식별 열 및 긴 입력 범위를 제품 화면에서 검증했다.
+- 다음 수용 기준. 남은 설계 시나리오와 네이티브 보조기기 실측을 이어간다.
+- [설치·브라우저·HTTP 검증 보고서](../phase-1-2-e2e-report.md)
+
+### 2026-11-27 02:42 KST 예약 화면 E2E
+
+- [x] Chromium 2개 통과. 720×520 첫 화면의 예약 제목 초점, 작성란 차단, 보류 후 기존 방 복귀, 대상 방 이동과 건너뛰기의 초점 복귀를 검증했다.

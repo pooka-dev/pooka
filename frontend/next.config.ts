@@ -1,5 +1,6 @@
 import withBundleAnalyzer from "@next/bundle-analyzer";
 import type { NextConfig } from "next";
+import { PHASE_DEVELOPMENT_SERVER } from "next/constants";
 import createNextIntlPlugin from "next-intl/plugin";
 
 const withNextIntl = createNextIntlPlugin("./src/i18n.ts");
@@ -63,7 +64,7 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return { beforeFiles: [
       { source: "/", destination: "/en" },
-      { source: "/:path((?!(?:en|api|_next|static|prototype|dev/components|icon|apple-icon|opengraph-image|twitter-image|manifest|robots|sitemap)(?:/|$))[^.]+)", destination: "/en/:path" },
+      { source: "/:path((?!(?:en|api|_next|static|prototype|dev/(?:components|eval)|icon|apple-icon|opengraph-image|twitter-image|manifest|robots|sitemap)(?:/|$))[^.]+)", destination: "/en/:path" },
     ], afterFiles: [], fallback: [] };
   },
 
@@ -115,4 +116,11 @@ const nextConfig: NextConfig = {
     appName: "pooka",
   },
 };
-export default withAnalyzer(withNextIntl(nextConfig));
+export default (phase: string) =>
+  withAnalyzer(withNextIntl({
+    ...nextConfig,
+    // The evaluation routes use these suffixes so production never compiles them.
+    pageExtensions: phase === PHASE_DEVELOPMENT_SERVER
+      ? ["dev.tsx", "dev.ts", "tsx", "ts", "jsx", "js"]
+      : ["tsx", "ts", "jsx", "js"],
+  }));

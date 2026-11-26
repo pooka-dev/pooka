@@ -24,11 +24,13 @@
 
 ## 현재 BE 계약
 
-경로 앞부분은 `/api/v1/conversations/{room}/monitors`다. 방 하나의 예약만 다룬다. [라우트](../../backend/app/api/routes/v1/monitors.py) · [스키마](../../backend/app/schemas/monitor.py) · [모델](../../backend/app/db/models/monitor.py) · [일정 계산](../../backend/app/services/monitoring/schedule.py)
+경로 앞부분은 `/api/v1/conversations/{room}/monitors`다. 방 하나의 예약만 다룬다. [라우트](../../backend/app/api/routes/v1/monitors.py) · [스키마](../../backend/app/schemas/monitor.py) · [모델](../../backend/app/db/models/monitor.py) · [일정 계산](../../backend/pipeline/schedule/)
 
 | 호출 | 응답과 의미 |
 | --- | --- |
 | `GET ""` | `MonitorView[]`. 규칙 정의(`name`, `url`, `selector`, `at_time` `HH:MM`, `weekday` 0=월요일, `interval_minutes`, `timezone` IANA 기본 `UTC`, `summary_engine`, `allow_external`, `response_scope`, `account`)와 `enabled`, `next_due`(UTC), `missed_count`, `last_status` |
+| `POST "/schedule-intent"` | 방 소유자가 `text`와 선택적인 IANA `timezone`(기본 `UTC`)을 보낸다. 분 간격·매일·매주 한 요일을 인식해 `interval_minutes`, `timezone`, `at_time`, `weekday`를 반환한다. 모호하거나 지원하지 않는 주기는 `200`과 `null`, 잘못된 시간대는 `422`다. |
+| `POST ""` | URL·읽을 범위·주기가 포함된 `MonitorInput`으로 규칙을 등록한다. 미리보기 요청은 규칙이나 회차를 저장하지 않는다. |
 | `GET "/{rule_id}/history"` | `RunView[]` 최근 100건, 최신순. `id`, `status`, `created_at`, `summary`, `source_url`, `source_file_id` |
 | `POST "/{rule_id}/{action}"` | `action`은 `run`, `resume`, `confirm`, `skip`, `cancel`. 갱신된 `MonitorView` |
 | `PATCH "/{rule_id}"`, `DELETE "/{rule_id}"` | 규칙 수정·삭제. 시간 변경은 이후 모든 회차에 적용된다 |

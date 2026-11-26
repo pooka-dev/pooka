@@ -4,7 +4,6 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from difflib import unified_diff
 from typing import Any
 from uuid import UUID
 
@@ -16,7 +15,8 @@ from app.db.models.chat_file import ChatFile
 from app.db.models.conversation import Conversation
 from app.db.models.monitor import MonitorRule, MonitorRun
 from app.repositories.monitor import lock_rule_for_run
-from app.services.monitoring import scope
+from app.services.monitoring import consent, scope
+from app.services.monitoring.consent import EXTERNAL_ENGINES
 from app.services.protected_runtime.engines import (
     complete_request,
     connection,
@@ -30,8 +30,8 @@ from app.services.protected_runtime.preferences import (
     room_dictionary,
 )
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
+from pipeline.web import line_diff as line_diff
 
-EXTERNAL_ENGINES = frozenset({"managed", "company"})
 # Worst case from the send to a reply: the single send point's own bound (engines.completion,
 # 90 s) and the isolated Claude CLI's (isolated_claude.run_isolated, 100 s).
 SUMMARY_BOUND = {"direct": timedelta(seconds=90), "claude": timedelta(seconds=100)}
@@ -41,10 +41,6 @@ _RULES_ONLY = (
     "검증된 NER 프로필이 없어 문장이 포함된 변경 내용을 외부로 요약할 수 없습니다. "
     "기기 내 요약 엔진을 사용하거나 검증된 한국어 NER 프로필을 설치하세요."
 )
-
-
-def line_diff(before: str, after: str) -> str:
-    return "\n".join(unified_diff(before.splitlines(), after.splitlines(), n=0, lineterm=""))
 
 
 def completion_bound(engine: str) -> timedelta:
@@ -105,7 +101,7 @@ async def prepare(
     local_model = await read_local_model(db, owner) if owner else None
     return SummaryRequest(
         rule.summary_engine,
-        rule.allow_external,
+        consent.current(rule, now or datetime.now(UTC)),
         prior.parsed_content,
         text,
         terms,
@@ -198,7 +194,7 @@ async def _still_current(request: SummaryRequest, now: datetime) -> bool:
             and run.lease_until is not None
             and run.lease_until > now
             and rule.summary_engine == request.engine
-            and rule.allow_external == request.allow_external
+            and consent.current(rule, now) == request.allow_external
             and rule.baseline_id == request.baseline_id
             and scope.comparable(rule, run)
         )

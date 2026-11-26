@@ -80,7 +80,7 @@ window.ZeroChoices = (() => {
       element("p", "master.xlsx · Sheet1!B4 · 견적액"),
       element("strong", number(current) + " → " + number(proposedAmount), "choice-summary"),
       source,
-      actions(button("변경 확정", () => {
+      actions(button("이 버전 확정", () => {
         if (!record.pending) return;
         record.pending = false;
         record.versions.push(proposedAmount);

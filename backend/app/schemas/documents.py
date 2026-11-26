@@ -30,6 +30,8 @@ from pipeline.contracts.documents import (
     Target,
     TypedToken,
 )
+from pipeline.publication import RunSignal as RunSignal
+from pipeline.publication import RunState as RunState
 
 __all__ = [
     "BoundRow",
@@ -64,24 +66,6 @@ __all__ = [
     "SourceIR",
     "Target",
     "TypedToken",
-]
-
-RunState = Literal[
-    "READY", "EXECUTING", "FAILED", "REVIEW_REQUIRED", "DRAFT_READY", "APPROVED", "REJECTED"
-]
-# Named document-run signals. `start`, `done` and `error` keep the meaning of the 022 CLI stream
-# events: the request leaves for the executor, the successful result is stored, the run failed.
-RunSignal = Literal[
-    "claim",
-    "start",
-    "result",
-    "verified",
-    "review",
-    "done",
-    "error",
-    "expired",
-    "rejected",
-    "approved",
 ]
 
 

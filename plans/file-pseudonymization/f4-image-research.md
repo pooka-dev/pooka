@@ -1,6 +1,6 @@
 # F4 이미지 가명 처리 리서치 기록
 
-[파일 가명 사본 설계](README.md)의 “보류: 이미지” 절이 정한 질문(R1~R6)에 답을 모은다. 하루 한 번(매일 09시 KST) 클라우드 예약 리서치가 **[Claude Docs 문서](https://claude.ai/artifact/3inQZcH5DmTceYGtT79FZT)** 에 새 항목을 추가한다([예약 작업](https://claude.ai/code/routines/trig_01SVUPHzR27B3SLk9fQLtiVw)). 저장소가 Claude 계정의 GitHub에 연결돼 있지 않아 기록은 그 문서가 원본이다. 이 파일에는 보류를 풀 때의 결론만 옮긴다. 기록이 통과 기준을 채우면 설계의 보류 절을 갱신하고 별도 태스크를 연다.
+[파일 가명 사본 설계](README.md#phase-2-이미지-검증-f4)의 이미지 검증 질문(R1~R6)에 답을 모은다. 2026-11-26에 별도 연구용 클라우드 예약으로 매일 09시 KST에 실행하도록 정했고, 당시 원본 기록은 [Claude Docs 문서](https://claude.ai/artifact/3inQZcH5DmTceYGtT79FZT)에 두었다. 이 파일에는 Phase 2 검증에 적용할 결론을 옮긴다. 제품의 예약 등록과 실행은 [POOKA 로드맵](../../agent-work/roadmap.md#단계별-범위)을 따른다.
 
 항목 형식:
 

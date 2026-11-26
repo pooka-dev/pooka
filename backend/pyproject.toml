@@ -81,7 +81,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["app", "cli", "pipeline"]
-exclude = ["/pipeline/LICENSE", "/pipeline/pyproject.toml"]
+exclude = ["/pipeline/LICENSE", "/pipeline/pyproject.toml", "/pipeline/**/pyproject.toml"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "skills/archify/SKILL.md" = "app/services/diagram/archify_skill.md"

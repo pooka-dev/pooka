@@ -1,6 +1,12 @@
 /** Korean labels and guidance for the run statuses the room monitor records. */
 
 const labels: Record<string, string> = {
+  REMINDER_POSTED: "알림 게시",
+  ROOM_REVIEW_READY: "검토 자료 준비",
+  ROOM_SUMMARY_READY: "발췌 요약 완료",
+  DOCUMENT_DRAFT_READY: "문서 초안 준비",
+  DOCUMENT_REVIEW_REQUIRED: "문서 근거 확인 필요",
+  TASK_SOURCE_UNAVAILABLE: "방 자료 다시 선택",
   OCR_MISSING: "로컬 OCR 설치 필요",
   OCR_UNCERTAIN: "이미지 판독 결과 확인 필요",
   SUMMARY_FAILED: "변경분 요약 실패",
@@ -11,6 +17,7 @@ const labels: Record<string, string> = {
   BROWSER_ERROR: "브라우저 연결 오류",
   INCOMPLETE: "읽기 범위 확인 필요",
   STORAGE_FULL: "저장 한도 도달",
+  INTERRUPTED: "앱 종료로 중단",
   EXPIRED: "확인 시간 만료",
   QUEUED: "실행 대기",
   PROTECTION_BLOCKED: "개인정보 검사로 중단",
@@ -18,7 +25,7 @@ const labels: Record<string, string> = {
   READY: "예약 대기",
   COLLECTED: "수집 완료",
   SKIPPED_MISSED: "놓친 예약 건너뜀",
-  RUNNING: "페이지 확인 중",
+  RUNNING: "예약 실행 중",
   DRAFT_READY: "초안 준비",
   SKIPPED_NO_CHANGE: "변경 없음",
   FAILED: "실패",

@@ -19,35 +19,13 @@ run, a second claim, or an approval of a run that was never drafted changes noth
 """
 
 from app.repositories.document import conflict
-from app.schemas.documents import RunSignal, RunState
-
-_VALIDATED: dict[str, RunState] = {
-    "verified": "EXECUTING",
-    "review": "REVIEW_REQUIRED",
-    "done": "DRAFT_READY",
-    "rejected": "REJECTED",
-}
-TRANSITIONS: dict[str, dict[str, RunState]] = {
-    # A user proposal is validated from READY; a model answer from EXECUTING.
-    "READY": {**_VALIDATED, "claim": "EXECUTING", "verified": "READY"},
-    "EXECUTING": {
-        **_VALIDATED,
-        "start": "EXECUTING",
-        "result": "EXECUTING",
-        "error": "FAILED",
-        "expired": "READY",
-    },
-    "FAILED": {"rejected": "REJECTED"},
-    "REVIEW_REQUIRED": {"approved": "APPROVED", "rejected": "REJECTED"},
-    "DRAFT_READY": {"approved": "APPROVED", "rejected": "REJECTED"},
-    "APPROVED": {},
-    "REJECTED": {},
-}
+from pipeline.publication import TRANSITIONS as TRANSITIONS
+from pipeline.publication import RunSignal, RunState, next_state
 
 
 def advance(state: str, signal: RunSignal) -> RunState:
     """Return the state after `signal`, or raise the conflict when `state` cannot take it."""
-    following = TRANSITIONS.get(state, {}).get(signal)
+    following = next_state(state, signal)
     if following is None:
         raise conflict()
     return following

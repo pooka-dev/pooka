@@ -1,0 +1,162 @@
+"""Recognize a Korean recurring request locally and return a recurrence for preview."""
+
+import re
+from dataclasses import dataclass
+from unicodedata import normalize
+
+_WEEKDAYS = "월화수목금토일"
+_SPOKEN_HOURS = (
+    "",
+    "한",
+    "두",
+    "세",
+    "네",
+    "다섯",
+    "여섯",
+    "일곱",
+    "여덟",
+    "아홉",
+    "열",
+    "열한",
+    "열두",
+)
+_CADENCE = re.compile(
+    r"(?<!\w)(?:매일|날마다|매주\s*(?P<weekly>[월화수목금토일])요일(?:마다)?|"
+    r"(?P<every>[월화수목금토일])요일마다)(?:에)?(?=\s|$)"
+)
+_INTERVAL = re.compile(
+    r"(?<!\w)(?:매\s*)?(?P<count>[0-9]{1,6})\s*분(?:마다|\s*간격으로)(?=\s|[,.;!?]|$)"
+)
+_CLOCK = re.compile(
+    r"(?<!\w)(?:(?P<period>오전|오후|아침|저녁)\s*)?"
+    r"(?P<hour>[0-9]{1,2}|열한|열두|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*"
+    r"(?::\s*(?P<colon>[0-9]{2})|시(?:\s*(?:(?P<minutes>[0-9]{1,2})\s*분|(?P<half>반)))?)"
+    r"(?:에)?(?=$|\s|[,.;!?])"
+)
+_RESERVATION = re.compile(
+    r"(?<!\w)예약(?:을)?\s*(?:(?:등록|설정)\s*)?(?:해\s*)?(?:줘|주세요|줄래요)?[.!?。]*$"
+)
+_TASK = re.compile(
+    r"(?:알려|확인해|실행해|점검해|보내|정리해|찾아|걸어|요약해|검토해|수정해|고쳐|바꿔|업데이트해)\s*(?:줘|주세요|줄래요)[.!?。]*$"
+)
+_NOT_REQUEST = re.compile(
+    r"(?:하지\s*(?:마|말|않)|안\s*해|예약(?:을|은)?\s*(?:취소|해제|삭제|조회|중지)|"
+    r"예약(?:된|\s*(?:방법|가능)|할\s*수|하는\s*(?:법|방법)))"
+)
+_OTHER_CADENCE = re.compile(
+    r"(?:격주|평일(?:마다)?|주말(?:마다)?|매월|매달|매년|하루\s*걸러|한\s*번만|"
+    r"(?:이번|다음)\s*주|(?<!\w)[월화수목금토일](?:요일)?\s*(?:[,·/&+~\u2013-]|와|과|및|또는|혹은|그리고)?)\s*$"
+)
+_AFTER_TIMING = re.compile(
+    r"(?:또는|혹은|아니면|이후|이전|부터|까지|사이|이내|쯤|무렵|전후)(?:에|로|는)?(?=\s|$)"
+)
+_SCHEDULING_COMMAND = re.compile(
+    r"(?:예약(?:을)?\s*(?:(?:등록|설정)\s*)?(?:해\s*(?:줘|주세요|줄래요)|등록|설정)"
+    r"|(?:예약|스케줄)(?:을|로)?\s*(?:잡아|걸어)\s*(?:줘|주세요|줄래요))[.!?。]*$"
+)
+_CADENCE_PREFIX = re.compile(r"^(?:매일|날마다|매주|격주|평일|주말|매월|매달|매년)")
+_CODE_BLOCK = re.compile(r"`{3}[^\n]*\n.*?(?:`{3}|$)", re.S)
+_DAY_EXCEPTION = re.compile(
+    r"(?<!\w)(?:주말|평일|공휴일|휴일|[월화수목금토일]요일)(?:은|는|을|를)?\s*"
+    r"(?:제외|빼|건너|에만|만\s*(?:포함|빼))"
+)
+_QUOTE = re.compile(r"\"[^\"]*\"|'[^']*'|`[^`]*`|\u201c[^\u201d]*\u201d|\u2018[^\u2019]*\u2019")
+_DESCRIBES_TASK_SUBJECT = re.compile(r"[가-힣]+(?:는|던|하는지|되는지)(?=\s|$)")
+_IMMEDIATE = re.compile(r"(?<!\w)(?:지금(?:만)?|당장|오늘만|이번\s*한\s*번(?:만)?|한\s*번만)(?!\w)")
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleIntent:
+    interval_minutes: int = 1440
+    at_time: str | None = None
+    weekday: int | None = None
+
+
+def _clock_value(match: re.Match[str]) -> str | None:
+    period = match["period"]
+    hour_text = match["hour"]
+    hour = int(hour_text) if hour_text.isascii() else _SPOKEN_HOURS.index(hour_text)
+    minute = 30 if match["half"] else int(match["colon"] or match["minutes"] or "0")
+    if minute > 59 or (period and not 1 <= hour <= 12) or hour > 23:
+        return None
+    if period:
+        hour = hour % 12 + (12 if period in {"오후", "저녁"} else 0)
+    return f"{hour:02}:{minute:02}"
+
+
+def _direct_timing(request: str, start: int, end: int, explicit: bool) -> bool:
+    prefix, task = request[:start], request[end:].lstrip()
+    if _OTHER_CADENCE.search(prefix) or task.startswith((".", ";", "!", "?")):
+        return False
+    task = task.removeprefix(",").lstrip()
+    # “Every five minutes” may describe the events in a question instead of when to run it.
+    if _AFTER_TIMING.match(task) or _IMMEDIATE.search(task) or _DESCRIBES_TASK_SUBJECT.match(task):
+        return False
+    # Implicit requests lead with timing, optionally after a reference to the current task.
+    return explicit or prefix.strip() in {"", "이걸", "이것을"}
+
+
+def recognize(text: str) -> ScheduleIntent | None:
+    """Return one unambiguous daily, weekly, or minute recurrence from a direct request."""
+    if len(text) > 2048 or len(text.splitlines()) != 1:
+        return None
+    request = normalize("NFKC", text).strip()
+    if request.startswith(">"):
+        return None
+    request = _QUOTE.sub(" ", request).strip()
+    explicit = _RESERVATION.search(request) is not None
+    if (
+        (request.endswith("?") and not request.endswith("줄래요?"))
+        or _NOT_REQUEST.search(request)
+        or _DAY_EXCEPTION.search(request)
+        or (not explicit and not _TASK.search(request))
+    ):
+        return None
+
+    cadences = list(_CADENCE.finditer(request))
+    intervals = list(_INTERVAL.finditer(request))
+    clocks = list(_CLOCK.finditer(request))
+    if len(intervals) == 1 and not cadences and not clocks:
+        interval = intervals[0]
+        if not _direct_timing(request, interval.start(), interval.end(), explicit):
+            return None
+        minutes = int(interval["count"])
+        return ScheduleIntent(interval_minutes=minutes) if 1 <= minutes <= 525600 else None
+    if len(cadences) != 1 or intervals or len(clocks) != 1:
+        return None
+
+    cadence, clock = cadences[0], clocks[0]
+    earlier, later = sorted((cadence, clock), key=lambda match: match.start())
+    if request[earlier.end() : later.start()].strip() or not _direct_timing(
+        request, earlier.start(), later.end(), explicit
+    ):
+        return None
+    at_time = _clock_value(clock)
+    if at_time is None:
+        return None
+    day = cadence["weekly"] or cadence["every"]
+    return ScheduleIntent(at_time=at_time, weekday=_WEEKDAYS.index(day) if day else None)
+
+
+def looks_like_schedule(text: str) -> bool:
+    """Separate active scheduling requests from ordinary chat and quoted content."""
+    if recognize(text) is not None:
+        return True
+    request = _QUOTE.sub(" ", _CODE_BLOCK.sub(" ", normalize("NFKC", text))).strip()
+    for row in request.splitlines():
+        row = row.strip()
+        if not row or row.startswith(">") or _NOT_REQUEST.search(row):
+            continue
+        if _SCHEDULING_COMMAND.search(row):
+            return True
+        without_reference = re.sub(r"^(?:이걸|이것을)\s+", "", row)
+        recurring = (
+            _CADENCE.match(without_reference)
+            or _INTERVAL.match(without_reference)
+            or _CADENCE_PREFIX.match(without_reference)
+        )
+        if recurring and (_TASK.search(row) or _RESERVATION.search(row)):
+            task = without_reference[recurring.end() :].lstrip()
+            if not (_DESCRIBES_TASK_SUBJECT.match(task) or _IMMEDIATE.search(task)):
+                return True
+    return False

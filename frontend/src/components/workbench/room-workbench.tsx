@@ -26,6 +26,7 @@ const tabClass = "min-w-0 grow basis-1/4 wrap-anywhere whitespace-normal";
 function RoomContent({ roomId, files }: { roomId: string; files: ChatMessageFile[] }) {
   const documentTab = useRef<HTMLButtonElement>(null);
   const [tab, setTab] = useState("documents");
+  const [selectedRunId, setSelectedRunId] = useState<string>();
   const [snapshot, setSnapshot] = useState<{ id: string; filename: string }>();
   return (
     <Tabs
@@ -38,19 +39,31 @@ function RoomContent({ roomId, files }: { roomId: string; files: ChatMessageFile
           문서
         </TabsTrigger>
         <TabsTrigger value="monitors" className={tabClass}>
-          웹 모니터링
+          예약
         </TabsTrigger>
         <TabsTrigger value="runtime" className={tabClass}>
           실행 환경
         </TabsTrigger>
       </TabsList>
       <TabsContent value="documents" className={tabPanelClass}>
-        <DocumentPanel roomId={roomId} files={files} snapshot={snapshot} />
+        <DocumentPanel
+          key={selectedRunId ?? "document-list"}
+          roomId={roomId}
+          files={files}
+          snapshot={snapshot}
+          selectedRunId={selectedRunId}
+        />
       </TabsContent>
       <TabsContent value="monitors" className={tabPanelClass}>
         <MonitorPanel
           roomId={roomId}
+          onOpenDocument={(runId) => {
+            setSelectedRunId(runId);
+            setTab("documents");
+            documentTab.current?.focus();
+          }}
           onUseSource={(id, name) => {
+            setSelectedRunId(undefined);
             setSnapshot({ id, filename: name });
             setTab("documents");
             documentTab.current?.focus();
@@ -84,7 +97,7 @@ export function RoomWorkbench({ files, busy }: { files: ChatMessageFile[]; busy:
         <DialogHeader className="border-b px-4 py-3 pr-14 text-left">
           <DialogTitle className="text-title">방 작업</DialogTitle>
           <DialogDescription>
-            문서 검토와 웹 실행 기록을 이 채팅방에서 관리합니다.
+            문서 검토와 예약 실행 기록을 이 채팅방에서 관리합니다.
           </DialogDescription>
         </DialogHeader>
         {currentConversationId ? (

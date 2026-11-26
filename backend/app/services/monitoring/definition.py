@@ -7,7 +7,15 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from yaml.events import AliasEvent
 
 from app.core.exceptions import BadRequestError
-from app.schemas.monitor import Account, MonitorInput, ResponseScope
+from app.schemas.monitor import (
+    Account,
+    MonitorInput,
+    ResponseScope,
+    ScheduleDetection,
+    ScheduleIntentInput,
+    ScheduleIntentRead,
+)
+from pipeline.schedule_intent import looks_like_schedule, recognize
 
 
 class Task(BaseModel):
@@ -44,6 +52,25 @@ class Definition(BaseModel):
 
 class YamlInput(BaseModel):
     content: str = Field(min_length=1, max_length=8192)
+
+
+def preview_intent(body: ScheduleIntentInput) -> ScheduleIntentRead | None:
+    intent = recognize(body.text)
+    if intent is None:
+        return None
+    return ScheduleIntentRead(
+        interval_minutes=intent.interval_minutes,
+        timezone=body.timezone,
+        at_time=intent.at_time,
+        weekday=intent.weekday,
+    )
+
+
+def detect_intent(body: ScheduleIntentInput) -> ScheduleDetection:
+    timing = preview_intent(body)
+    if timing is not None:
+        return ScheduleDetection(status="proposal", recurrence=timing)
+    return ScheduleDetection(status="needs_time" if looks_like_schedule(body.text) else "ordinary")
 
 
 def preview(value: str) -> MonitorInput:

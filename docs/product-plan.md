@@ -125,4 +125,4 @@ Electron이 Next.js standalone·FastAPI를 루프백에서 관리한다. 채팅�
 
 ## 기획과 구현 기록
 
-제품 방향과 우선순위는 이 기획서에 기록한다. 기능별 범위·검증 조건·진행 상태는 [데스크톱 에픽과 작업 목록](../agent-work/2611-desktop-first/README.md#작업), 이미 구현된 동작은 [현재 사양](specs/README.md), 장기 구조·권한 결정의 근거는 [ADR](adr/README.md)에서 관리한다. 새 세션에서는 [공용 에이전트 지침](../AGENTS.md)을 통해 제품 목표와 해당 작업을 함께 확인한다.
+제품 방향과 우선순위는 이 기획서에 기록한다. 모듈별 진척·마일스톤·다음 작업은 [프로젝트 로드맵](../agent-work/roadmap.md)에서 확인한다. 기능별 범위·검증 조건·진행 상태는 [데스크톱 에픽과 작업 목록](../agent-work/2611-desktop-first/README.md#작업), 이미 구현된 동작은 [현재 사양](specs/README.md), 장기 구조·권한 결정의 근거는 [ADR](adr/README.md)에서 관리한다. 새 세션에서는 [공용 에이전트 지침](../AGENTS.md)을 통해 제품 목표와 해당 작업을 함께 확인한다.

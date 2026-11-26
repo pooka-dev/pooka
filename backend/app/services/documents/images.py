@@ -36,7 +36,10 @@ def normalize(data: bytes) -> bytes:
         with Image.open(io.BytesIO(data), formats=["PNG", "JPEG", "WEBP"]) as source:
             if source.width * source.height > _MAX_PIXELS or getattr(source, "n_frames", 1) != 1:
                 raise invalid()
-            oriented = ImageOps.exif_transpose(source).convert("RGBA")
+            oriented = ImageOps.exif_transpose(source)
+            if oriented is None:
+                raise invalid()
+            oriented = oriented.convert("RGBA")
             image = Image.new("RGB", oriented.size, "white")
             image.paste(oriented, mask=oriented.getchannel("A"))
             output = io.BytesIO()
@@ -95,6 +98,7 @@ class Redaction:
     hidden: int
     width: int
     height: int
+    prompt_text: str | None = None
 
 
 def redact(
@@ -109,6 +113,8 @@ def redact(
             raise invalid()
         rectangles = []
         texts = []
+        prompt_lines = []
+        markers: dict[str, str] = {}
         compact = []
         individually_masked = []
         for row in rows:
@@ -119,7 +125,8 @@ def redact(
                 not isinstance(text, str)
                 or not text.strip()
                 or len(text) > 4096
-                or type(score) not in {int, float}
+                or not isinstance(score, (int, float))
+                or isinstance(score, bool)
                 or not 0.85 <= score <= 1
                 or not isinstance(points, list)
                 or len(points) != 4
@@ -151,10 +158,18 @@ def redact(
                     )
                 )
                 texts.append("[가림]")
+                region_refs = []
+                for token in _TOKEN.findall(masked if masked != text else individually_masked[-1]):
+                    if token not in markers:
+                        markers[token] = f"[IMAGE_VALUE_{len(markers) + 1}]"
+                    if markers[token] not in region_refs:
+                        region_refs.append(markers[token])
+                prompt_lines.append(" ".join(("[가림]", *region_refs)))
             else:
                 # Only reproduce recognized text regions. Unclassified photos and metadata are discarded.
                 picture.paste(source.crop(box), box[:2])
                 texts.append(text)
+                prompt_lines.append(text)
         combined_tokens = Counter(_TOKEN.findall(vault.mask("".join(compact))))
         individual_tokens = Counter(_TOKEN.findall("".join(individually_masked)))
         if combined_tokens - individual_tokens:
@@ -167,11 +182,19 @@ def redact(
         png = io.BytesIO()
         picture.save(png, "PNG")
         return Redaction(
-            "\n".join(texts), png.getvalue(), len(rows), len(rectangles), width, height
+            "\n".join(texts),
+            png.getvalue(),
+            len(rows),
+            len(rectangles),
+            width,
+            height,
+            prompt_text="\n".join(prompt_lines),
         )
 
 
-async def process_image(data: bytes, terms: dict[str, str], aliases: dict[str, str]) -> Redaction:
+async def process_image(
+    data: bytes, terms: dict[str, str], aliases: dict[str, str], *, verify_output: bool = False
+) -> Redaction:
     if not all(find_spec(p) for p in ("rapidocr", "onnxruntime", "PIL")):
         raise ExternalServiceError(
             message="로컬 OCR 설치가 필요합니다. backend에서 uv sync --extra image-ocr를 실행하세요.",
@@ -180,4 +203,18 @@ async def process_image(data: bytes, terms: dict[str, str], aliases: dict[str, s
     async with _SLOT:
         plain = await asyncio.to_thread(normalize, data)
         rows = await recognize(plain)
-        return await asyncio.to_thread(redact, plain, rows, terms, aliases)
+        result = await asyncio.to_thread(redact, plain, rows, terms, aliases)
+        if verify_output:
+            remaining = await recognize(result.png)
+            if not isinstance(remaining, list) or (not remaining and result.hidden < result.total):
+                raise invalid()
+            if remaining:
+                checked = await asyncio.to_thread(redact, result.png, remaining, terms, aliases)
+                if checked.hidden:
+                    raise ProtectionError(
+                        message="가림 사본의 재검사에서 민감한 값을 발견했습니다."
+                    )
+                expected = "".join(result.text.replace("[가림]", "").split())
+                if expected != "".join(checked.text.split()):
+                    raise invalid()
+        return result

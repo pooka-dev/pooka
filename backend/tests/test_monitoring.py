@@ -1,13 +1,16 @@
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from app.api.deps import get_current_user, get_db_session
 from app.core.config import settings
 from app.core.exceptions import NotFoundError
 from app.db.base import Base
@@ -15,6 +18,7 @@ from app.db.models.conversation import Conversation, Message
 from app.db.models.monitor import MonitorRun
 from app.db.models.user import User
 from app.db.session import create_sqlite_engine
+from app.main import app
 from app.schemas.monitor import MonitorEdit, MonitorInput
 from app.services.monitoring import service
 from app.services.monitoring.browser import Capture
@@ -133,7 +137,7 @@ async def test_recovery_coalesces_and_requires_a_decision(
         await service.advance_due(db, now)
         assert await service.claim_job(db, now) is None
         assert await db.scalar(select(func.count()).select_from(MonitorRun)) == 0
-        await service.act(db, current, decision)
+        await service.act(db, current, decision, clock=lambda: now)
         assert current.missed_count == 0 and current.next_due == following
         run = (await db.scalars(select(MonitorRun))).one()
         if decision == "confirm":
@@ -187,6 +191,52 @@ Trigger: {task: notices, interval_minutes: 5, timezone: UTC}
     ]:
         with pytest.raises(BadRequestError):
             preview(invalid)
+
+
+@pytest.mark.anyio
+async def test_schedule_intent_requires_owned_room_and_explicit_registration(database, monkeypatch):
+    factory, room, _rule = database
+
+    async def session():
+        async with factory.begin() as db:
+            yield db
+
+    monkeypatch.setitem(app.dependency_overrides, get_db_session, session)
+    monkeypatch.setitem(
+        app.dependency_overrides, get_current_user, lambda: SimpleNamespace(id=room.user_id)
+    )
+    path = f"{settings.API_V1_STR}/conversations/{room.id}/monitors"
+    body = {"text": "이걸 매주 월요일 오전 9시에 예약해줘", "timezone": "Asia/Seoul"}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(f"{path}/schedule-intent", json=body)
+        assert response.status_code == 200
+        recurrence = response.json()
+        assert recurrence == {
+            "interval_minutes": 1440,
+            "timezone": "Asia/Seoul",
+            "at_time": "09:00",
+            "weekday": 0,
+        }
+        unsupported = await client.post(f"{path}/schedule-intent", json={"text": "공지 알려줘"})
+        assert unsupported.status_code == 200 and unsupported.json() is None
+        for invalid_timezone in ("Mars", "a/" * 1050 + "UTC"):
+            bad_zone = await client.post(
+                f"{path}/schedule-intent", json={**body, "timezone": invalid_timezone}
+            )
+            assert bad_zone.status_code == 422
+        assert len((await client.get(path)).json()) == 1
+        created = await client.post(
+            path,
+            json={**recurrence, "name": "납품 공지", "url": "https://vendor.example/delivery"},
+        )
+        assert created.status_code == 201
+        assert all(created.json()[field] == value for field, value in recurrence.items())
+        assert len((await client.get(path)).json()) == 2
+
+        monkeypatch.setitem(
+            app.dependency_overrides, get_current_user, lambda: SimpleNamespace(id=uuid4())
+        )
+        assert (await client.post(f"{path}/schedule-intent", json=body)).status_code == 404
 
 
 @pytest.mark.anyio

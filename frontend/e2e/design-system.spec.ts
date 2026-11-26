@@ -109,7 +109,7 @@ test("room tabs reflow and resume the same waiting schedule once", async ({ page
   const sheet = page.getByRole("dialog", { name: "방 작업" });
   await sheet.getByRole("button", { name: "작업용 채팅방 만들기" }).click();
   const documents = sheet.getByRole("tab", { name: "문서", exact: true });
-  const webMonitor = sheet.getByRole("tab", { name: "웹 모니터링" });
+  const webMonitor = sheet.getByRole("tab", { name: "예약", exact: true });
   await documents.focus();
   await page.keyboard.press("ArrowRight");
   await expect(webMonitor).toBeFocused();

@@ -17,7 +17,7 @@ acceptance:
 
 # 예약시간 · 프롬프트 · 결과
 
-[023 Zero UI 작업](../pending/261125_023_zero-ui-workspace.md#예약-시간프롬프트결과)에 합쳤다.
+[023 Zero UI 작업](../progress/261125_023_zero-ui-workspace.md#예약-시간프롬프트결과)에 합쳤다.
 
 [설계안과 캡처](../../../plans/schedule/create.md) · [현재 설치본의 예약 흐름](../../../plans/current-screens/workbench.md) · [예약 실행 태스크](../progress/261125_010_chat-room-web-monitoring.md)
 

@@ -171,7 +171,8 @@ Desktop chat uses the CLI account. The optional `AI_MODEL=demo` WebSocket is ava
 
 ## Development
 
-The [desktop implementation plan](agent-work/2611-desktop-first/README.md) and
+The [project roadmap](agent-work/roadmap.md),
+[desktop implementation plan](agent-work/2611-desktop-first/README.md), and
 tasks live in [agent-work](agent-work/README.md). Claude Code, Codex and Gemini CLI
 share the repository instructions in [AGENTS.md](AGENTS.md).
 

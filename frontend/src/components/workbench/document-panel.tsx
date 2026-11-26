@@ -10,6 +10,7 @@ import type { ChatMessageFile } from "@/types";
 import { ManualChange } from "./manual-change";
 import { DraftEditor } from "./draft-editor";
 import { DocumentInputs } from "./document-inputs";
+import { FilePseudonymPanel } from "./file-pseudonym-panel";
 import {
   Notice,
   WorkbenchStatus,
@@ -203,10 +204,12 @@ export function DocumentPanel({
   roomId,
   files,
   snapshot,
+  selectedRunId,
 }: {
   roomId: string;
   files: ChatMessageFile[];
   snapshot?: { id: string; filename: string };
+  selectedRunId?: string;
 }) {
   const path = roomPath(roomId) + "/documents/runs";
   const [page, setPage] = useState(0);
@@ -218,9 +221,22 @@ export function DocumentPanel({
   );
   const runs = query.data ?? [];
   const [id, setId] = useState("");
-  const run = runs.find((r) => r.id === id) ?? runs[0];
+  const requestedId = id || selectedRunId;
+  const requested = runs.find((r) => r.id === requestedId);
+  const selected = useWorkbenchData<DocumentRun>(
+    path + "/" + (requestedId ?? ""),
+    (data) => (data?.status === "EXECUTING" ? 3000 : false),
+    !!requestedId && !requested,
+  );
+  const run = requested ?? selected.data ?? (requestedId ? undefined : runs[0]);
+  const runOptions = run && !runs.some((entry) => entry.id === run.id) ? [run, ...runs] : runs;
   const current = (heads.data ?? []).filter((r) => r.is_current && r.draft_file_id);
-  const refresh = () => Promise.all([query.refetch(), heads.refetch()]);
+  const refresh = () =>
+    Promise.all([
+      query.refetch(),
+      heads.refetch(),
+      ...(requestedId && !requested ? [selected.refetch()] : []),
+    ]);
   const selectNewRun = (r: DocumentRun) => {
     setPage(0);
     setId(r.id);
@@ -240,6 +256,7 @@ export function DocumentPanel({
           ))}
         </section>
       )}
+      <FilePseudonymPanel key={roomId} roomId={roomId} />
       <DocumentInputs
         roomId={roomId}
         path={path}
@@ -254,7 +271,7 @@ export function DocumentPanel({
           새로고침
         </Button>
       </div>
-      <Notice error={query.error ?? heads.error} />
+      <Notice error={selected.error ?? query.error ?? heads.error} />
       {(page > 0 || runs.length === pageSize) && (
         <nav className="text-body flex flex-wrap items-center gap-2" aria-label="문서 기록 페이지">
           <Button size="sm" variant="outline" disabled={!page} onClick={() => setPage(page - 1)}>
@@ -271,7 +288,7 @@ export function DocumentPanel({
           </Button>
         </nav>
       )}
-      {query.isPending && (
+      {(query.isPending || (!!requestedId && !requested && selected.isPending)) && (
         <p role="status" className={hintClass}>
           기록을 불러오고 있습니다…
         </p>
@@ -284,7 +301,7 @@ export function DocumentPanel({
           <label className={fieldClass}>
             작업 선택
             <select className={selectClass} value={run.id} onChange={(e) => setId(e.target.value)}>
-              {runs.map((r) => (
+              {runOptions.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.workbook_filename} · {r.targets[0]?.cell} · {labels[r.status]} ·{" "}
                   {new Date(r.created_at).toLocaleString()}

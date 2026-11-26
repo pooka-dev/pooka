@@ -52,8 +52,8 @@ export function ImageRedactionPanel({
           />
         </label>
         <p className={hintClass}>
-          로컬 OCR로 글을 읽고 탐지된 민감정보가 있는 줄 전체를 가립니다. 생성된 이미지를 열어 가림
-          상태를 확인하세요.
+          기기에서 글을 읽고 민감정보가 있는 줄을 영구 가림합니다. AI에 넘길 근거에는 가린 값의 가명
+          표시만 남습니다. 가림 이미지와 추출한 글을 확인하세요.
         </p>
         <Button
           type="button"

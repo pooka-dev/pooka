@@ -11,7 +11,7 @@ from app.core.config import settings
 from app.core.exceptions import BadRequestError
 from app.db.models.monitor import MonitorRule, MonitorRun
 from app.schemas.monitor import MonitorEdit
-from app.services.monitoring import browser, service, summary
+from app.services.monitoring import browser, consent, service, summary
 from app.services.monitoring.browser import Capture
 from app.services.monitoring.definition import preview
 from app.services.protected_runtime import engines
@@ -51,6 +51,8 @@ async def summarized_rule(factory, rule_id, engine: str = "managed") -> None:
     async with factory.begin() as db:
         rule = await db.get(MonitorRule, rule_id)
         rule.summary_engine, rule.allow_external = engine, engine in {"managed", "company"}
+        if rule.allow_external:
+            consent.grant(rule)
 
 
 async def run_with(factory, job, text: str) -> MonitorRun:
@@ -361,7 +363,9 @@ async def test_isolated_engine_reports_a_short_lease_as_such(
     factory, _room, rule = database
     await summarized_rule(factory, rule.id, "claude-managed")
     async with factory.begin() as db:
-        (await db.get(MonitorRule, rule.id)).allow_external = True
+        saved = await db.get(MonitorRule, rule.id)
+        saved.allow_external = True
+        consent.grant(saved)
     left = summary.completion_bound("claude-managed") - timedelta(seconds=1 if short else -5)
     async with factory.begin() as db:
         await service.act(db, await db.get(MonitorRule, rule.id), "run")
@@ -376,7 +380,9 @@ async def test_isolated_engine_reports_a_revoked_summary_as_such(database, wire,
     factory, _room, rule = database
     await summarized_rule(factory, rule.id, "claude-managed")
     async with factory.begin() as db:
-        (await db.get(MonitorRule, rule.id)).allow_external = True
+        saved = await db.get(MonitorRule, rule.id)
+        saved.allow_external = True
+        consent.grant(saved)
     job = await claim(factory, rule.id)
     async with factory.begin() as db:
         request = await summary.prepare(db, job[0], "공통 제목\n15000")
@@ -400,7 +406,9 @@ async def test_isolated_engine_keeps_upstream_failures_generic(
     factory, _room, rule = database
     await summarized_rule(factory, rule.id, "claude-managed")
     async with factory.begin() as db:
-        (await db.get(MonitorRule, rule.id)).allow_external = True
+        saved = await db.get(MonitorRule, rule.id)
+        saved.allow_external = True
+        consent.grant(saved)
     job = await claim(factory, rule.id)
     async with factory.begin() as db:
         request = await summary.prepare(db, job[0], "공통 제목\n15000")

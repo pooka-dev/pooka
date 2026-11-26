@@ -39,7 +39,7 @@ from app.db.models.monitor import MonitorRule, MonitorRun
 from app.db.models.user import User
 from app.db.session import create_sqlite_engine
 from app.schemas.monitor import MonitorEdit, MonitorInput
-from app.services.monitoring import scope, service
+from app.services.monitoring import consent, scope, service
 from app.services.monitoring.browser import Capture
 from app.services.protected_runtime import engines
 
@@ -92,11 +92,7 @@ def transmitter(reply: Callable[[dict[str, Any]], str]) -> Generator[list[httpx.
         message = {"role": "assistant", "content": content}
         return httpx.Response(200, json={"choices": [{"message": message}]})
 
-    with (
-        patch.object(httpx.AsyncHTTPTransport, "handle_async_request", handle),
-        patch.object(engines, "managed_model_ready", return_value=True),
-        patch.object(engines.settings, "OPENAI_API_KEY", "eval-synthetic"),
-    ):
+    with patch.object(httpx.AsyncHTTPTransport, "handle_async_request", handle):
         yield sent
 
 
@@ -230,6 +226,8 @@ class Profile:
             for name in ("url", "selector", "account", "response_scope"):
                 setattr(rule, name, current.get(name))
             rule.summary_engine, rule.allow_external = engine, allow_external
+            if allow_external:
+                consent.grant(rule)
             await db.flush()
             return rule.id
 
@@ -284,6 +282,8 @@ async def profile() -> AsyncGenerator[Profile]:
         patch.object(settings, "MEDIA_DIR", Path(scratch)),
         patch.object(settings, "DOCUMENT_NER_MANIFEST", None),
         patch.object(settings, "DOCUMENT_NER_MANIFEST_SHA256", ""),
+        patch.object(engines, "managed_model_ready", return_value=True),
+        patch.object(engines.settings, "OPENAI_API_KEY", "eval-synthetic"),
     ):
         database = URL.create("sqlite+aiosqlite", database=str(Path(scratch) / "eval.sqlite3"))
         engine = create_sqlite_engine(database)

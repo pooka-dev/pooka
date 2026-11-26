@@ -38,7 +38,7 @@ links: [261125_013_agent-pipeline-frontend, 261125_014_assistant-ui-prototype, 2
 
 1. 공용 테마와 부품을 기존 개발 갤러리에서 대조한다. 대비, 포커스와 경계, 한글 조작과 상태를 먼저 검증한다.
 2. 제품 채팅과 방 작업의 발신, 문서 검토, 예약 회차에 같은 기준을 적용한다. [013 파이프라인 프런트엔드](261125_013_agent-pipeline-frontend.md) · [014 assistant-ui 목업](../done/261125_014_assistant-ui-prototype.md)
-3. 화면 목록의 보조·읽기 전용 경로는 변경 시 같은 적용 기록을 남긴다. 탐색과 예약 흐름은 [023 Zero UI](../pending/261125_023_zero-ui-workspace.md)에서 검토한 범위를 따른다.
+3. 화면 목록의 보조·읽기 전용 경로는 변경 시 같은 적용 기록을 남긴다. 탐색과 예약 흐름은 [023 Zero UI](261125_023_zero-ui-workspace.md)에서 검토한 범위를 따른다.
 
 ## 완료 조건
 

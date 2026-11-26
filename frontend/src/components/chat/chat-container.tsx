@@ -1,15 +1,17 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { PanelLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useConversations } from "@/hooks";
 import { conversationMessagesToChatMessages } from "@/lib/conversation-to-chat";
-import { useChatSidebarStore, useConversationStore, useFilePreviewStore } from "@/stores";
+import { useChatSidebarStore, useCliRunGuardStore, useConversationStore, useFilePreviewStore } from "@/stores";
 import { useSourcesPanelStore } from "@/stores/sources-panel-store";
 import { A2uiHostProvider } from "@/components/a2ui";
 import { CliThread } from "@/components/workbench/cli-thread";
+import { MissedSchedules, useMissedSchedules } from "@/components/workbench/missed-schedules";
 import { SessionDockContext, useDetailWidth } from "@/components/workbench/session-dock";
 import { FilePreviewPanel } from "./file-preview-panel";
 import { MessageList } from "./message-list";
@@ -19,7 +21,7 @@ const RoomWorkbench = dynamic(() =>
   import("@/components/workbench/room-workbench").then((mod) => mod.RoomWorkbench),
 );
 
-export function ChatContainer() {
+export function ChatContainer({ sidebar }: { sidebar: ReactNode }) {
   const {
     currentConversationId,
     currentMessages,
@@ -36,6 +38,41 @@ export function ChatContainer() {
       : currentConversationId === draft.current.adoptedRoom
         ? "draft-" + (draft.current.generation - 1)
         : currentConversationId;
+
+  const missed = useMissedSchedules();
+  const [startupFinished, setStartupFinished] = useState(false);
+  const [dismissedRules, setDismissedRules] = useState<string[]>([]);
+  const checkingSchedules = !startupFinished && !missed.data;
+  const startupReview = !startupFinished && Boolean(missed.data?.length);
+  const showReviewDialog =
+    startupFinished &&
+    (missed.data?.some(({ rule_id }) => !dismissedRules.includes(rule_id)) ?? false);
+  const chatHeading = useRef<HTMLHeadingElement>(null);
+  const showedStartupReview = useRef(false);
+
+  useEffect(() => {
+    if (!missed.data) return;
+    const rows = missed.data;
+    if (!rows.length) setStartupFinished(true);
+    setDismissedRules((current) => {
+      const remaining = current.filter((id) => rows.some(({ rule_id }) => rule_id === id));
+      return remaining.length === current.length ? current : remaining;
+    });
+  }, [missed.data]);
+
+  useLayoutEffect(() => {
+    if (startupReview) {
+      showedStartupReview.current = true;
+    } else if (showedStartupReview.current && !checkingSchedules) {
+      showedStartupReview.current = false;
+      chatHeading.current?.focus();
+    }
+  }, [checkingSchedules, startupReview]);
+
+  function dismissMissedSchedules() {
+    setDismissedRules(missed.data?.map(({ rule_id }) => rule_id) ?? []);
+    setStartupFinished(true);
+  }
 
   const openRoomList = useChatSidebarStore((state) => state.open);
   const detailOpen = useFilePreviewStore((state) => !!state.file);
@@ -81,52 +118,98 @@ export function ChatContainer() {
     [dock, wide, width],
   );
   return (
-    <A2uiHostProvider value={{ conversationId: currentConversationId }}>
-      <SessionDockContext.Provider value={dockValue}>
-        <div ref={row} className="flex h-full min-h-0">
-          <section
-            aria-label="에이전트 대화"
-            className="mx-auto flex min-h-0 max-w-5xl min-w-0 flex-1 flex-col"
-          >
-            <header className="min-h-bar flex shrink-0 items-center justify-between gap-2 border-b px-4 py-1">
-              <div className="flex min-w-0 items-center gap-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="shrink-0 md:hidden"
-                  aria-label="채팅방 목록 열기"
-                  aria-haspopup="dialog"
-                  onClick={openRoomList}
-                >
-                  <PanelLeft aria-hidden="true" />
-                </Button>
-                <h1
-                  data-chat-room-heading
-                  tabIndex={-1}
-                  className="text-title min-w-0 truncate"
-                  title={title}
-                >
-                  {title || (currentConversationId ? "대화" : "새 대화")}
-                </h1>
-              </div>
-              <RoomWorkbench busy={isLoading} files={saved.flatMap((m) => m.files ?? [])} />
-            </header>
-            <CliThread
-              key={key}
-              initialRoom={currentConversationId}
-              createRoom={createRoom}
-              roomTitle={title || (currentConversationId ? "대화" : "새 대화")}
-              detailOpen={detailOpen || sourcesOpen}
-            >
-              {saved.length > 0 && <MessageList messages={saved} />}
-            </CliThread>
-          </section>
-          <div ref={setDock} className="contents" />
-          <FilePreviewPanel />
-          <SourcesPanel />
-        </div>
-      </SessionDockContext.Provider>
-    </A2uiHostProvider>
+    <>
+      {!startupReview && !checkingSchedules && sidebar}
+      <div className="min-w-0 flex-1">
+        <A2uiHostProvider value={{ conversationId: currentConversationId }}>
+          <SessionDockContext.Provider value={dockValue}>
+            <div ref={row} className="flex h-full min-h-0">
+              <MissedSchedules
+                missed={missed}
+                startup={startupReview}
+                open={showReviewDialog}
+                onDismiss={dismissMissedSchedules}
+                onOpenRoom={(roomId) =>
+                  useCliRunGuardStore.getState().guard(() => void selectConversation(roomId))
+                }
+                onRestoreFocus={() => chatHeading.current?.focus()}
+              />
+              {checkingSchedules && (
+                <div role="status" className="text-body space-y-3 p-4">
+                  <p>
+                    {missed.isError
+                      ? "놓친 예약을 확인하지 못했습니다."
+                      : "놓친 예약을 확인하고 있습니다…"}
+                  </p>
+                  {missed.isError && (
+                    <Button size="sm" variant="outline" onClick={() => void missed.refetch()}>
+                      다시 확인
+                    </Button>
+                  )}
+                </div>
+              )}
+              {!startupReview && !checkingSchedules && (
+                <>
+                  <section
+                    aria-label="에이전트 대화"
+                    className="mx-auto flex min-h-0 max-w-5xl min-w-0 flex-1 flex-col"
+                  >
+                    <header className="min-h-bar flex shrink-0 items-center justify-between gap-2 border-b px-4 py-1">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          className="shrink-0 md:hidden"
+                          aria-label="채팅방 목록 열기"
+                          aria-haspopup="dialog"
+                          onClick={openRoomList}
+                        >
+                          <PanelLeft aria-hidden="true" />
+                        </Button>
+                        <h1
+                          data-chat-room-heading
+                          ref={chatHeading}
+                          tabIndex={-1}
+                          className="text-title min-w-0 truncate"
+                          title={title}
+                        >
+                          {title || (currentConversationId ? "대화" : "새 대화")}
+                        </h1>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        {!!missed.data?.length && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setDismissedRules([])}
+                          >
+                            놓친 예약
+                          </Button>
+                        )}
+                        <RoomWorkbench busy={isLoading} files={saved.flatMap((m) => m.files ?? [])} />
+                      </div>
+                    </header>
+                    <CliThread
+                      key={key}
+                      initialRoom={currentConversationId}
+                      createRoom={createRoom}
+                      roomTitle={title || (currentConversationId ? "대화" : "새 대화")}
+                      detailOpen={detailOpen || sourcesOpen}
+                    >
+                      {saved.length > 0 && <MessageList messages={saved} />}
+                    </CliThread>
+                  </section>
+                  <div ref={setDock} className="contents" />
+                  <FilePreviewPanel />
+                  <SourcesPanel />
+                </>
+              )}
+            </div>
+          </SessionDockContext.Provider>
+        </A2uiHostProvider>
+      </div>
+    </>
   );
 }

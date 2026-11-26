@@ -2,6 +2,8 @@
 
 import io
 import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from uuid import UUID, uuid4
 from zipfile import ZipFile
@@ -25,7 +27,7 @@ from app.services.documents.sources import source_ir
 from app.services.protected_runtime import engines
 from pipeline import workbook
 from pipeline.contracts import Scalar, Target
-from pipeline.contracts.workbook import WorkbookStage
+from pipeline.contracts.workbook import WorkbookReader, WorkbookStage
 from pipeline.workbook import ooxml
 
 FIXTURES = Path(__file__).parent / "fixtures" / "documents"
@@ -203,8 +205,10 @@ async def test_protected_local_run_and_version_history(workflow, monkeypatch):
     await _protected_local_run_and_version_history(workflow, monkeypatch)
 
 
-def _replace_workbook(stage: WorkbookStage, monkeypatch: pytest.MonkeyPatch) -> None:
-    adapter = WorkbookAdapter(stage)
+def _replace_workbook(
+    stage: WorkbookStage, monkeypatch: pytest.MonkeyPatch, *, reader: WorkbookReader | None = None
+) -> None:
+    adapter = WorkbookAdapter(stage, reader=reader)
 
     async def with_workbook(
         conversation_id: UUID, db: DBSession, user: CurrentUser
@@ -223,6 +227,96 @@ async def test_protected_local_run_and_version_history_with_replacement(workflow
     await _protected_local_run_and_version_history(workflow, monkeypatch)
     assert set(stage.inspected) == {("Sheet1", "B4")}
     assert stage.applied == [15000, 15000, 16000]
+
+
+@pytest.mark.anyio
+async def test_http_preview_uses_only_the_injected_reader_for_all_three_reads(
+    workflow,
+    monkeypatch,
+    sqlite_db_path,
+):
+    stage = FixtureWorkbook()
+    fixture = workbook.inspect_targets(BOOK, [("Sheet1", "B4")])
+    label_addresses = [("Sheet1", "A4")]
+    expected_labels = workbook.cell_labels(BOOK, label_addresses)
+    expected_headers = workbook.inspect_headers(BOOK, fixture)
+    reads = []
+
+    class Reader:
+        schema_version = 1
+
+        def inspect_targets(self, data: bytes, addresses: list[tuple[str, str]]) -> list[Target]:
+            assert data == BOOK and addresses == [("Sheet1", "B4")]
+            reads.append("targets")
+            return [target.model_copy(update={"target_ref": "untrusted"}) for target in fixture]
+
+        def cell_labels(
+            self, data: bytes, addresses: list[tuple[str, str]]
+        ) -> dict[tuple[str, str], str | None]:
+            assert data == BOOK and addresses == label_addresses
+            reads.append("labels")
+            return expected_labels
+
+        def inspect_headers(
+            self, data: bytes, selections: list[Target]
+        ) -> dict[tuple[str, str], dict[int, tuple[str, str]]]:
+            assert data == BOOK and selections[0].cell == "B4"
+            reads.append("headers")
+            return expected_headers
+
+    _replace_workbook(stage, monkeypatch, reader=Reader())
+    monkeypatch.setattr(settings, "DOCUMENT_LOCAL_MODEL", "synthetic")
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("The default workbook reading function must not run with an injected reader.")
+
+    for method in ("inspect_targets", "cell_labels", "inspect_headers"):
+        monkeypatch.setattr(workbook, method, unexpected)
+
+    client, path, request, _, _ = workflow
+    upload = await client.post(
+        "/api/v1/files/upload", files={"file": ("notice.txt", b"12000 and 12,000", "text/plain")}
+    )
+    assert upload.status_code == 201
+    started = await client.post(
+        path,
+        json={
+            **request,
+            "source_id": upload.json()["id"],
+            "entity_binding": {
+                "source_id_column": "거래처코드",
+                "rows": [
+                    {
+                        "sheet": "Sheet1",
+                        "cell": "A4",
+                        "label": expected_labels[label_addresses[0]],
+                        "entity_id": "V-001",
+                    }
+                ],
+            },
+        },
+    )
+    assert started.status_code == 201, started.text
+    run = started.json()
+    target = run["targets"][0]
+    assert target["row_key"] == "V-001" and target["target_ref"] != "untrusted"
+    route = f"{path}/{run['id']}"
+    rule = await client.put(f"{route}/column-rules/{target['target_ref']}", json={"kind": "AMT"})
+    assert rule.status_code == 200 and rule.json()[0]["state"] == "ACTIVE"
+    preview = await client.post(
+        f"{route}/preview",
+        json={
+            "engine": "local",
+            "evidence_refs": [unit["evidence_ref"] for unit in run["evidence"]],
+        },
+    )
+    assert preview.status_code == 200, preview.text
+    payload = json.dumps(preview.json()["payload"], ensure_ascii=False)
+    assert "12000" not in payload and "12,000" not in payload and "[M1#" in payload
+    assert reads == ["targets", "labels", "headers", "headers", "headers"]
+    with closing(sqlite3.connect(sqlite_db_path)) as connection:
+        (head,) = connection.execute("SELECT current_file_id FROM workbook_heads").fetchone()
+        assert head.replace("-", "") == request["workbook_id"].replace("-", "")
 
 
 @pytest.mark.anyio
@@ -521,9 +615,6 @@ async def test_remembered_columns_mask_raw_and_display_values_and_block_on_heade
     sqlite_db_path,
     monkeypatch,
 ):
-    import sqlite3
-    from contextlib import closing
-
     client, path, request, _, other = workflow
     upload = await client.post(
         "/api/v1/files/upload",

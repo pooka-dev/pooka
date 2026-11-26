@@ -26,3 +26,20 @@ class WorkbookStage(Protocol):
     def inspect_targets(self, data: bytes, addresses: list[tuple[str, str]]) -> list[Target]: ...
 
     def patch_many(self, data: bytes, updates: list[tuple[Target, Scalar]]) -> bytes: ...
+
+
+class WorkbookReader(Protocol):
+    """Trusted reader for selected targets, approved labels and protected headers."""
+
+    @property
+    def schema_version(self) -> int: ...
+
+    def inspect_targets(self, data: bytes, addresses: list[tuple[str, str]]) -> list[Target]: ...
+
+    def cell_labels(
+        self, data: bytes, addresses: list[tuple[str, str]]
+    ) -> dict[tuple[str, str], str | None]: ...
+
+    def inspect_headers(
+        self, data: bytes, selections: list[Target]
+    ) -> dict[tuple[str, str], dict[int, tuple[str, str]]]: ...

@@ -5,20 +5,21 @@ import hashlib
 import json
 import re
 import threading
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
 
 from app.core.config import settings
-from app.core.exceptions import ExternalServiceError
+from app.core.exceptions import AppException, ExternalServiceError
 from app.services.protected_runtime.chat_models import CLI_MODELS
 from app.services.protected_runtime.connection import LocalModelConfig, loopback
-from app.services.protected_runtime.isolated_claude import run_isolated
+from app.services.protected_runtime.isolated_claude import NotSent, run_isolated
 from app.services.protected_runtime.ner import active_profile, ner_spans
 from app.services.protected_runtime.preview import (
     Approved,
+    PreviewExpiredError,
     consent_binding,
     consume,
     remember,
@@ -373,11 +374,13 @@ async def run_protected_document(
     preview_id: str | None = None,
     terms: dict[str, str] | None = None,
     aliases: dict[str, str] | None = None,
+    before_send: Callable[[], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Refs and schema must come from the authenticated document service, never the external model."""
     isolated = engine in {"claude-local", "claude-managed"}
     underlying = engine.removeprefix("claude-") if isolated else engine
     url, model, headers = connection(underlying, allow_external, local_model)
+    profile = active_profile()
     if preview_id is not None:
         binding = _binding(
             engine, url, model, targets, evidence, instruction, proposal_schema, terms, aliases
@@ -394,6 +397,23 @@ async def run_protected_document(
         try:
 
             async def infer() -> str:
+                try:
+                    if before_send is not None:
+                        await before_send()
+                    try:
+                        current_connection = connection(underlying, allow_external, local_model)
+                    except ProtectionError as exc:
+                        raise PreviewExpiredError() from exc
+                    if (
+                        approved.expired
+                        or active_profile() != profile
+                        or current_connection != (url, model, headers)
+                    ):
+                        raise PreviewExpiredError()
+                except AppException as exc:
+                    if isolated:
+                        raise NotSent(exc) from exc
+                    raise
                 return await send_approved(url, headers, approved.body, approved.consent)
 
             answer = (

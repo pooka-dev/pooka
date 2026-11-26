@@ -3,7 +3,8 @@ id: "261126_020_daily-summary-consent"
 date: "2026-11-26"
 task: "daily-summary-consent"
 epic: "2611-desktop-first"
-status: pending
+status: progress
+started-at: "2026-11-27"
 related-code:
   - backend/app/db/models/monitor.py
   - backend/app/schemas/monitor.py
@@ -55,3 +56,11 @@ links:
 ## 메모
 
 2026-11-26 사용자 결정: 예약 외부 요약 동의는 "1일 한 번", 방문 화면 보관 기본값은 켬. 하루의 기준은 규칙의 시간대(`timezone`)로 둔다. 확인 시각부터 24시간으로 할지 필요하면 구현 전에 다시 확인한다.
+
+## 모듈 검증 체크포인트
+
+2026-11-27 02:21 KST
+
+- 확인한 경로. 규칙 시간대의 웹 요약 당일 동의와 목적지·범위 변경·만료를 확인했다.
+- 다음 수용 기준. 가림 방문 증거의 7일 보관·폐기 경로는 남아 있다.
+- [설치·브라우저·HTTP 검증 보고서](../phase-1-2-e2e-report.md)

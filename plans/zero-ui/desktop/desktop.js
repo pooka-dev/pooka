@@ -28,8 +28,9 @@
   function icon(name,size=18) {
     return `<svg aria-hidden="true" width="${Number(size)||18}" height="${Number(size)||18}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name] || paths[aliases[name]] || paths.list}"/></svg>`;
   }
-  function brand(small=false) {
-    return `<span class="brand-glyph${small?' small':''}" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M11 2.5c.8 4.9 2.5 6.7 7.4 7.5-4.9.8-6.6 2.5-7.4 7.4-.9-4.9-2.6-6.6-7.5-7.4C8.4 9.2 10.1 7.4 11 2.5Z" fill="currentColor"/><path d="M18.2 13.5c.4 2.6 1.4 3.6 4 4-2.6.5-3.6 1.4-4 4-.5-2.6-1.4-3.5-4-4 2.6-.4 3.5-1.4 4-4Z" fill="currentColor" opacity="0.7"/></svg></span>`;
+  function brand() {
+    // App header mark (frontend/src/components/layout/header.tsx): 24px foreground tile, 6px radius, lucide Sparkles.
+    return `<span class="brand-glyph" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/></svg></span>`;
   }
   const $ = s=>document.querySelector(s);
   function escape(value) {
@@ -155,7 +156,7 @@
     main.innerHTML=`<section class="chat-layout"><div class="thread-scroll"><div class="thread">
       ${hasContent?`<header class="thread-head"><h1>${escape(roomName(id))}</h1><p class="thread-date">2026년 11월 25일 수요일</p></header>`:`<div class="empty-chat">${brand()}<h1 class="empty-title">${id.startsWith('new-')?'무엇을 도와드릴까요?':escape(roomName(id))}</h1></div>`}
       <div aria-label="채팅 내용" role="log">${seeded?seedChat():''}${log.map(renderMessage).join('')}</div></div></div>
-      <div class="composer-wrap"><form class="composer" id="composer"><button type="button" class="bare" data-action="attach" aria-label="예시 자료 보기" title="예시 자료 보기">${icon('paperclip',17)}</button><label class="sr" for="prompt">메시지</label><textarea id="prompt" rows="1" maxlength="3000" placeholder="메시지를 입력하세요">${escape(drafts.get(id)||'')}</textarea><button class="send" type="submit" aria-label="메시지 보내기" title="메시지 보내기" ${drafts.get(id)?.trim()?'':'disabled'}>${icon('arrow-up',18)}</button></form><div class="compose-caption"><span>${escape(state.preferred||'실행기 미설정')}</span><span class="protect">${icon('shield',14)} 기기에서 먼저 가림</span></div></div></section>`;
+      <div class="composer-wrap"><form class="composer" id="composer"><label class="sr" for="prompt">메시지</label><textarea id="prompt" rows="1" maxlength="3000" placeholder="메시지를 입력하세요">${escape(drafts.get(id)||'')}</textarea><div class="composer-actions"><button type="button" class="bare compact" data-action="attach" aria-label="예시 자료 보기" title="예시 자료 보기">${icon('paperclip',14)}</button><span class="compose-summary">${state.preferred?`내 컴퓨터의 ${escape(state.preferred)} · 이번 입력만 · ${icon('shield',14)} 기기에서 먼저 가림`:'실행기 미설정'}</span><button type="button" class="text-link" data-action="settings">변경</button><span class="composer-gap"></span><button type="button" class="secondary preview-send" data-action="preview-send" ${drafts.get(id)?.trim()?'':'disabled'}>보낼 내용 보기</button><button class="primary decision send" type="submit" ${drafts.get(id)?.trim()?'':'disabled'}>이번만 전송</button></div></form></div></section>`;
     $('.thread-scroll').scrollTop=chatScroll.get(id)||0;
     fitPrompt($('#prompt'));
     if(scroll) requestAnimationFrame(()=>{const area=$('.thread-scroll');if(area) area.scrollTop=area.scrollHeight;});
@@ -208,14 +209,22 @@
     }
     return intent;
   }
+  function sendNow() {
+    const text=(drafts.get(state.room)||'').trim();if(!text||!state.preferred) return;
+    if(state.room.startsWith('new-')&&!historyFor(state.room).length) state.rooms.find(r=>r.id===state.room).name=text.slice(0,20);
+    const log=historyFor(state.room);log.push({type:'user',text},{type:'reply',text:`${state.preferred}에 보낼 내용을 확인했습니다. 이 목업에서는 예시 응답을 표시합니다.`});
+    previousPrompt.set(state.room,text);drafts.delete(state.room);close();renderChat(true);$('#prompt').focus();
+  }
   function submitChat() {
     const text=($('#prompt')?.value||'').trim();if(!text) return;
     const intent=scheduleIntent(text);
     if(intent.kind==='draft') {scheduleForm($('.send'),intent);$('#schedule-form').dataset.fromComposer='true';return;}
-    sendPreview($('.send'),text);
+    // The destination and scope are already on the composer's action line, so 이번만 전송 sends directly.
+    if(!state.preferred){sendPreview($('.send'),text);return;}
+    sendNow();
   }
   document.addEventListener('input',e=>{
-    if(e.target.id==='prompt'){drafts.set(state.room,e.target.value);$('.send').disabled=!e.target.value.trim();fitPrompt(e.target);}
+    if(e.target.id==='prompt'){drafts.set(state.room,e.target.value);document.querySelectorAll('.send,.preview-send').forEach(b=>b.disabled=!e.target.value.trim());fitPrompt(e.target);}
     if(e.target.id==='room-query') renderRooms();
   });
   document.addEventListener('submit',e=>{
@@ -280,12 +289,8 @@
       case 'open-sample':close();showRoom('supply');break;
       case 'proposal':scheduleForm(el);break;
       case 'open-run':window.pookaRuns.open(el.dataset.id,el.dataset.record);break;
-      case 'confirm-send':{
-        const text=(drafts.get(state.room)||'').trim();if(!text||!state.preferred) return;
-        if(state.room.startsWith('new-')&&!historyFor(state.room).length) state.rooms.find(r=>r.id===state.room).name=text.slice(0,20);
-        const log=historyFor(state.room);log.push({type:'user',text},{type:'reply',text:`${state.preferred}에 보낼 내용을 확인했습니다. 이 목업에서는 예시 응답을 표시합니다.`});
-        previousPrompt.set(state.room,text);drafts.delete(state.room);close();renderChat(true);$('#prompt').focus();break;
-      }
+      case 'confirm-send':sendNow();break;
+      case 'preview-send':{const text=(drafts.get(state.room)||'').trim();if(text) sendPreview(el,text);break;}
     }
   });
   compactNav.addEventListener('change',()=>{

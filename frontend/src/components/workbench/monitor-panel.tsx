@@ -2,6 +2,7 @@
 
 import { SavedPages } from "./saved-pages";
 import { PublicSearch } from "./public-search";
+import { ScheduleDraft } from "./schedule-proposal";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -31,6 +32,7 @@ interface RuleForm {
   selector: string;
   at_time?: string | null;
   weekday?: number | null;
+  task?: { kind: "web" | "reminder" | "review" | "summary" | "modify"; instruction: string } | null;
   summary_engine?: string;
   allow_external?: boolean;
   response_scope?: { path: string; field: string } | null;
@@ -51,8 +53,20 @@ interface History {
   summary: string;
   source_url: string;
   source_file_id?: string | null;
+  checkpoint?: string | null;
+  document_run_id?: string | null;
 }
 type UseSource = (id: string, name: string) => void;
+type OpenDocument = (runId: string) => void;
+const checkpointLabels: Record<string, string> = {
+  queued: "예약 대기",
+  running: "실행 시작",
+  removed: "건너뜀",
+  "browser-login": "브라우저 로그인",
+  "room-task": "방 자료 처리",
+  collected: "자료 읽기",
+  published: "결과 저장",
+};
 
 function formatRunTime(value: string, timezone: string) {
   const date = new Date(value);
@@ -92,7 +106,7 @@ function MonitorForm({
     at_time: rule?.at_time ?? null,
     weekday: rule?.weekday ?? null,
     summary_engine: rule?.summary_engine ?? "diff",
-    allow_external: rule?.allow_external ?? false,
+    allow_external: false,
     response_scope: rule?.response_scope ?? null,
     interval_minutes: rule?.interval_minutes ?? 60,
     timezone: rule?.timezone ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"),
@@ -101,16 +115,88 @@ function MonitorForm({
     (r) => r.protected && (r.available || r.id === form.summary_engine),
   );
   const recommended = summaryEngines.find((r) => r.available);
+  const external = ["managed", "claude-managed", "company"].includes(form.summary_engine ?? "");
+  const destinations = useWorkbenchData<Record<string, string>>(
+    path.slice("/workbench/".length).split("/monitors")[0] + "/monitors/external-destinations",
+    false,
+    external,
+  );
+  const destination = destinations.data?.[form.summary_engine ?? ""];
+
   const action = useWorkbenchAction(saved);
+  const proposalAction = useWorkbenchAction(() => {});
+  const [accepted, setAccepted] = useState<{ id: string }>();
   const [yaml, setYaml] = useState("");
   const preview = useWorkbenchAction(() => {});
+
+  if (accepted) {
+    const proposalPath = path + "/proposals/" + accepted.id;
+    return (
+      <section className={sectionClass} aria-label="예약 내용 확인">
+        <h4 className="text-heading font-semibold">{form.name}</h4>
+        <p className={hintClass}>
+          {form.url} · {form.selector}
+        </p>
+        <p className={hintClass}>
+          {form.at_time
+            ? (form.weekday == null
+                ? "매일"
+                : "매주 " + ["월", "화", "수", "목", "금", "토", "일"][form.weekday] + "요일") +
+              " " +
+              form.at_time
+            : form.interval_minutes + "분마다"}{" "}
+          · {form.timezone}
+        </p>
+        {form.response_scope && (
+          <p className={hintClass}>
+            {form.response_scope.path} · {form.response_scope.field}
+          </p>
+        )}
+        {form.allow_external && (
+          <p className={hintClass}>
+            규칙 시간대의 오늘, 검사한 변경분을 {destination}으로 전송합니다.
+          </p>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="decision"
+            disabled={action.isPending || proposalAction.isPending}
+            onClick={() => action.mutate(() => apiClient.post(proposalPath + "/confirm"))}
+          >
+            예약 확정
+          </Button>
+          <Button
+            variant="outline"
+            disabled={action.isPending || proposalAction.isPending}
+            onClick={() =>
+              proposalAction.mutate(async () => {
+                await apiClient.delete(proposalPath);
+                setAccepted(undefined);
+              })
+            }
+          >
+            다시 편집
+          </Button>
+        </div>
+        <Notice error={action.error ?? proposalAction.error} />
+      </section>
+    );
+  }
 
   return (
     <form
       className="mt-3 space-y-3"
       onSubmit={(e) => {
         e.preventDefault();
-        action.mutate(() => (rule ? apiClient.patch(path, form) : apiClient.post(path, form)));
+        const body = {
+          ...form,
+          external_consent_destination: form.allow_external ? destination : null,
+        };
+        if (rule) action.mutate(() => apiClient.patch(path, body));
+        else
+          proposalAction.mutate(async () => {
+            setAccepted(await apiClient.post<{ id: string }>(path + "/proposals", body));
+          });
       }}
     >
       <SavedPages
@@ -190,16 +276,19 @@ function MonitorForm({
           ))}
         </select>
       </label>
-      {["managed", "claude-managed", "company"].includes(form.summary_engine ?? "") && (
+      {external && (
         <label className="text-body flex items-start gap-2">
           <input
             required
             type="checkbox"
             className={checkboxClass}
+            disabled={!destination}
             checked={form.allow_external ?? false}
             onChange={(e) => setForm({ ...form, allow_external: e.target.checked })}
           />{" "}
-          이 규칙에서 검사한 변경분을 선택한 외부 모델로 보냅니다.
+          {destination
+            ? `규칙 시간대의 오늘, 이 범위에서 검사한 변경분을 ${destination}으로 전송하는 데 동의합니다.`
+            : "검증 가능한 외부 요약 주소를 찾을 수 없습니다."}
         </label>
       )}
       <label htmlFor={formId + "-0"} className={fieldClass}>
@@ -349,10 +438,14 @@ function MonitorForm({
           />
         </label>
       </div>
-      <Button size="decision" disabled={action.isPending} type="submit">
+      <Button
+        size="decision"
+        disabled={action.isPending || proposalAction.isPending || (external && !destination)}
+        type="submit"
+      >
         {rule ? "변경 저장" : "예약 추가"}
       </Button>
-      <Notice error={action.error} />
+      <Notice error={action.error ?? proposalAction.error} />
     </form>
   );
 }
@@ -361,10 +454,12 @@ function RunHistory({
   path,
   timezone,
   onUseSource,
+  onOpenDocument,
 }: {
   path: string;
   timezone: string;
   onUseSource: UseSource;
+  onOpenDocument: OpenDocument;
 }) {
   const history = useWorkbenchData<History[]>(path + "/history", 5000);
   return (
@@ -388,6 +483,21 @@ function RunHistory({
                 <p className={hintClass}>{monitorStatusGuidance(h.status)}</p>
               )
             )}
+            {h.checkpoint && (
+              <p className={hintClass}>
+                마지막 단계 · {checkpointLabels[h.checkpoint] ?? h.checkpoint}
+              </p>
+            )}
+            {h.document_run_id && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onOpenDocument(h.document_run_id!)}
+              >
+                문서 변경 내역 열기
+              </Button>
+            )}
             {safeLink(h.source_url) && (
               <a
                 className="text-link mr-3 underline underline-offset-2"
@@ -405,7 +515,9 @@ function RunHistory({
                 onClick={() =>
                   onUseSource(
                     h.source_file_id!,
-                    "웹 수집 · " + formatRunTime(h.created_at, timezone),
+                    (h.source_url ? "웹 수집" : "방 자료") +
+                      " · " +
+                      formatRunTime(h.created_at, timezone),
                   )
                 }
               >
@@ -424,11 +536,13 @@ function RuleCard({
   path,
   refresh,
   onUseSource,
+  onOpenDocument,
 }: {
   rule: Rule;
   path: string;
   refresh: () => Promise<unknown>;
   onUseSource: UseSource;
+  onOpenDocument: OpenDocument;
 }) {
   const [editing, setEditing] = useState(false);
   const [history, setHistory] = useState(false);
@@ -533,7 +647,7 @@ function RuleCard({
           aria-expanded={editing}
           onClick={() => setEditing(!editing)}
         >
-          수정
+          {r.task && r.task.kind !== "web" ? "관리" : "수정"}
         </Button>
         <Button
           variant="ghost"
@@ -546,14 +660,17 @@ function RuleCard({
       </div>
       {editing && (
         <>
-          <MonitorForm
-            rule={r}
-            path={path}
-            saved={async () => {
-              await refresh();
-              setEditing(false);
-            }}
-          />
+          {(!r.task || r.task.kind === "web") && (
+            <MonitorForm
+              rule={r}
+              path={path}
+              saved={async () => {
+                await refresh();
+                setEditing(false);
+              }}
+            />
+          )}
+          {r.task && r.task.kind !== "web" && <p className={hintClass}>{r.task.instruction}</p>}
           {deleting ? (
             <div className="text-body flex flex-wrap items-center gap-2">
               예약을 삭제할까요?
@@ -586,6 +703,7 @@ function RuleCard({
           path={path.slice("/workbench/".length)}
           timezone={r.timezone}
           onUseSource={onUseSource}
+          onOpenDocument={onOpenDocument}
         />
       )}
       <Notice error={action.error} />
@@ -593,23 +711,58 @@ function RuleCard({
   );
 }
 
-export function MonitorPanel({ roomId, onUseSource }: { roomId: string; onUseSource: UseSource }) {
+export function MonitorPanel({
+  roomId,
+  onUseSource,
+  onOpenDocument,
+}: {
+  roomId: string;
+  onUseSource: UseSource;
+  onOpenDocument: OpenDocument;
+}) {
   const path = roomPath(roomId) + "/monitors";
   const query = useWorkbenchData<Rule[]>(path, 3000);
   const [adding, setAdding] = useState(false);
+  const [creatingTask, setCreatingTask] = useState(false);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-heading font-semibold">이 방의 웹 예약</h3>
-        <Button
-          size="sm"
-          variant="outline"
-          aria-expanded={adding}
-          onClick={() => setAdding(!adding)}
-        >
-          {adding ? "입력 닫기" : "페이지 등록"}
-        </Button>
+        <h3 className="text-heading font-semibold">이 방의 예약</h3>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            aria-expanded={creatingTask}
+            onClick={() => {
+              setAdding(false);
+              setCreatingTask(!creatingTask);
+            }}
+          >
+            {creatingTask ? "입력 닫기" : "새 예약 제안"}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            aria-expanded={adding}
+            onClick={() => {
+              setCreatingTask(false);
+              setAdding(!adding);
+            }}
+          >
+            {adding ? "입력 닫기" : "페이지 등록"}
+          </Button>
+        </div>
       </div>
+      {creatingTask && (
+        <ScheduleDraft
+          room={roomId}
+          onCancel={() => setCreatingTask(false)}
+          onDone={() => {
+            setCreatingTask(false);
+            void query.refetch();
+          }}
+        />
+      )}
       {adding && (
         <section className={sectionClass}>
           <h3 className="text-heading font-semibold">새 예약</h3>
@@ -626,7 +779,7 @@ export function MonitorPanel({ roomId, onUseSource }: { roomId: string; onUseSou
       {query.isPending && <p className={hintClass}>예약 조회 중…</p>}
       {query.data?.length === 0 && (
         <p className={hintClass}>
-          등록한 페이지가 없습니다. 앱이 실행 중일 때 설정한 주기로 변경을 확인합니다.
+          등록한 예약이 없습니다. 앱이 실행 중이고 기기가 깨어 있을 때 처리합니다.
         </p>
       )}
       {query.data?.map((r) => (
@@ -636,6 +789,7 @@ export function MonitorPanel({ roomId, onUseSource }: { roomId: string; onUseSou
           path={"/workbench/" + path + "/" + r.id}
           refresh={query.refetch}
           onUseSource={onUseSource}
+          onOpenDocument={onOpenDocument}
         />
       ))}
     </div>

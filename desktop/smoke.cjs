@@ -58,9 +58,63 @@ async function makePreviousProfile(fresh, previous) {
       .prepare("UPDATE users SET email = ? WHERE email = ?")
       .run("desktop@agentkit.example", "desktop@pooka.example");
     assert.equal(result.changes, 1);
+    const missed = old.prepare("UPDATE monitor_rules SET next_due = ? WHERE name = ?")
+      .run(new Date(Date.now() - 60_000).toISOString().slice(0, -1).replace("T", " ") + "000", "설치본 예약");
+    assert.equal(missed.changes, 1);
   } finally {
     old.close();
   }
+}
+
+async function setReminder(page, roomId) {
+  return await page.evaluate(async (room) => {
+    const path = "/api/workbench/conversations/" + room + "/monitors/proposals";
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "설치본 예약",
+        url: "",
+        interval_minutes: 1440,
+        task: { kind: "reminder", instruction: "설치본 확인이 필요합니다." },
+      }),
+    });
+    if (!response.ok) throw Error("Schedule proposal refused: " + response.status);
+    const proposal = await response.json();
+    const confirm = await fetch(path + "/" + proposal.id + "/confirm", { method: "POST" });
+    if (!confirm.ok) throw Error("Schedule confirmation refused: " + confirm.status);
+    return (await confirm.json()).id;
+  }, roomId);
+}
+
+async function expectMissedAndStart(page, roomId, ruleId) {
+  const review = page.getByRole("region", { name: "예약", exact: true });
+  await review.getByRole("heading", { name: "설치본 예약" }).waitFor({ timeout: 30000 });
+  assert.equal(await page.getByRole("textbox", { name: "CLI 입력" }).count(), 0);
+  const path = "/api/workbench/conversations/" + roomId + "/monitors/" + ruleId + "/history";
+  const count = async () =>
+    page.evaluate(async (url) => {
+      const response = await fetch(url);
+      if (!response.ok) throw Error("Schedule results refused: " + response.status);
+      return (await response.json()).filter((run) => run.status === "REMINDER_POSTED").length;
+    }, path);
+  assert.equal(await count(), 0);
+  await review.getByRole("button", { name: "지금 한 번 실행" }).click();
+  await review.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "채팅방 열기", exact: true }).click();
+  await page.getByRole("heading", { name: "문서 작업", exact: true }).waitFor();
+  for (let attempt = 0; attempt < 40; ++attempt) {
+    if ((await count()) === 1) break;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  assert.equal(await count(), 1);
+  await page.getByRole("button", { name: "방 작업", exact: true }).click();
+  const workbench = page.getByRole("dialog", { name: "방 작업" });
+  await workbench.getByRole("tab", { name: "예약", exact: true }).click();
+  await workbench.getByRole("button", { name: "실행 기록", exact: true }).click();
+  await workbench.getByText("설치본 확인이 필요합니다.", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await workbench.waitFor({ state: "hidden" });
 }
 
 async function approveWorkbook(page) {
@@ -209,7 +263,7 @@ test(
     const executablePath = source ? require("electron") : packagedExecutable();
     const fresh = path.join(root, "pooka");
     const previous = path.join(root, "Agent Kit");
-    let fileId, approved, userId, roomId;
+    let fileId, approved, userId, roomId, reminderId;
     for (let launch = 0; launch < 2; launch++) {
       const profile = launch === 0 ? fresh : previous;
       if (launch === 1) await makePreviousProfile(fresh, previous);
@@ -238,6 +292,7 @@ test(
         }
         const page = await app.firstWindow({ timeout: 60000 });
         await page.waitForURL(/\/chat\/?$/, { timeout: 60000 });
+        if (launch === 1) await expectMissedAndStart(page, roomId, reminderId);
         await page.getByRole("button", { name: "방 작업" }).first().waitFor();
         await checkChatControls(page);
         const profileInfo = await page.evaluate(async () => {
@@ -338,8 +393,11 @@ test(
         });
         assert.ok(blocked);
         await preview.close();
-        if (launch === 0)
+        if (launch === 0) {
+          reminderId = await setReminder(page, roomId);
+          assert.ok(reminderId);
           await checkMemoryRelease(app, page, profileInfo, approved);
+        }
       } finally {
         await app.close();
       }

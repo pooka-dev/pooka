@@ -13,6 +13,7 @@ that lands while the run is reading cannot relabel what the run read.
 from typing import Any
 
 from app.db.models.monitor import MonitorRule, MonitorRun
+from pipeline import web
 
 Scope = dict[str, Any]
 
@@ -65,6 +66,10 @@ def comparable(rule: MonitorRule, run: MonitorRun) -> bool:
     A run whose scope is no longer the rule's (queued from a copy older than an edit) is stale:
     it never becomes a baseline, not even the first one, and is never compared.
     """
-    current = of_run(rule, run)
-    baseline = of_baseline(rule)
-    return current == of_rule(rule) and (baseline is None or baseline == current)
+    return web.comparable(of_run(rule, run), of_rule(rule), of_baseline(rule))
+
+
+def compare(
+    rule: MonitorRule, run: MonitorRun, before: str | None, after: str
+) -> web.SnapshotComparison:
+    return web.compare_snapshots(of_run(rule, run), of_rule(rule), of_baseline(rule), before, after)

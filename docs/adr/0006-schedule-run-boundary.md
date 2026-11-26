@@ -30,4 +30,4 @@
 - 방문 화면 수집은 아직 없다. 수집·가림·보관을 새로 구현해야 하며 방문 화면은 저장 한도에 포함된다. 한도에 도달하면 새 이미지를 저장하지 않고 수집과 기록은 계속한다.
 - 놓친 회차와 로그인 대기는 지금 구현된 동작이다. [데스크톱 사양](../specs/desktop-runtime.md#웹-읽기와-로그인)
 
-[예약 설계](../../plans/schedule/README.md) · [하루 단위 동의 구현 태스크](../../agent-work/2611-desktop-first/pending/261126_020_daily-summary-consent.md) · [010 채팅방별 웹 모니터링](../../agent-work/2611-desktop-first/progress/261125_010_chat-room-web-monitoring.md)
+[예약 설계](../../plans/schedule/README.md) · [하루 단위 동의 구현 태스크](../../agent-work/2611-desktop-first/progress/261126_020_daily-summary-consent.md) · [010 채팅방별 웹 모니터링](../../agent-work/2611-desktop-first/progress/261125_010_chat-room-web-monitoring.md)

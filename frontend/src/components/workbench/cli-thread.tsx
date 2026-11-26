@@ -16,7 +16,7 @@ import { fromAgUiMessages, useAgUiRuntime } from "@assistant-ui/react-ag-ui";
 import { MarkdownContent } from "@/components/chat/markdown-content";
 import { ChatControls } from "@/components/chat/chat-controls";
 import { Button } from "@/components/ui/button";
-import { cliEventStream, type CliStatus } from "@/lib/cli-agui";
+import { cliEventStream, type CliQuestionData, type CliStatus } from "@/lib/cli-agui";
 import {
   readCliChat,
   saveCliChatPreference,
@@ -27,6 +27,19 @@ import { PHASE_LABEL, settledPhase, type CliPhase } from "@/lib/cli-session";
 import { useAuthStore, useFilePreviewStore } from "@/stores";
 import { useSourcesPanelStore } from "@/stores/sources-panel-store";
 import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
+import {
+  CLI_TEXT_LIMIT,
+  FULL_DRAFT_LIMIT,
+  InputPlanReview,
+  cliDestination,
+  planCliInput,
+  selectedInput,
+  type InputDestination,
+  type InitialInputPlan,
+} from "./cli-input-plan";
+import { CliFollowup } from "./cli-followup";
+import { CliQuestion } from "./cli-question";
+import { isScheduleComposerCandidate, useScheduleComposer } from "./schedule-proposal";
 import {
   CliSessionView,
   useSessionFeed,
@@ -44,10 +57,13 @@ import {
 
 type CliMessage = { role: "user" | "assistant"; content: string };
 type CliTranscript = { messages: CliMessage[]; preferences?: CliChatPreference | null };
-type Submission = CliChatPreference & {
-  recentLimit: number;
+type Submission = InputDestination & {
   text: string;
   savePreference: boolean;
+  selection?: { id: string; fragment: number };
+  liveInput: boolean;
+  original?: string;
+  remainder?: string;
 };
 type CreateRoom = (prompt: string, signal?: AbortSignal | null) => Promise<string>;
 const RECENT_LIMIT = 3;
@@ -76,6 +92,8 @@ interface CurrentRun {
   phase: ChatPhase;
   /** Local stop was requested but its result could not be read back. */
   unconfirmed?: boolean;
+  followup?: boolean;
+  question?: CliQuestionData;
 }
 const LIVE: ReadonlySet<ChatPhase> = new Set(["accepted", "connecting", "running", "stopping"]);
 /** Leaving or stopping now ends this attempt (saving included: the answer is not stored yet). */
@@ -216,7 +234,7 @@ function InteractiveThread({
           const last = run.messages.at(-1);
           if (last?.role !== "user" || typeof last.content !== "string" || !last.content.trim())
             throw new Error("텍스트 메시지를 입력하세요.");
-          if (!pick || pick.text !== last.content.trim())
+          if (!pick || pick.text.trim() !== last.content.trim())
             throw new Error("실행기를 선택하고 메시지를 보내 주세요.");
           const room =
             activeRoom.current ?? (await create.current(last.content.trim(), init.signal));
@@ -233,6 +251,7 @@ function InteractiveThread({
           const recordSavedTurn = () => {
             if (counted || runKey.current !== attempt) return;
             counted = true;
+            if (pick.remainder) draft.current(pick.remainder);
             setRecentTurns((turns) => Math.min(RECENT_LIMIT, turns + 1));
           };
           // Updates apply only while this attempt is still the one on screen.
@@ -250,6 +269,7 @@ function InteractiveThread({
             // phase in time, say that it could not be confirmed instead of guessing.
             const settle = (phase: CliPhase | null) => {
               if (phase === "saved") recordSavedTurn();
+              else if (pick.original && runKey.current === attempt) draft.current(pick.original);
               update((run) =>
                 run.phase !== "stopping"
                   ? run
@@ -267,13 +287,24 @@ function InteractiveThread({
               if (runKey.current === attempt && !init.signal?.aborted) setIncludeRecent(true);
             }
             if (status.type === "done") recordSavedTurn();
+            if (status.type === "error" && pick.original && runKey.current === attempt)
+              draft.current(pick.original);
             update((run) => {
               if (run.phase === "stopping") return run;
               switch (status.type) {
                 case "start":
-                  return { ...run, run: status.run, phase: "connecting" };
+                  return {
+                    ...run,
+                    run: status.run,
+                    phase: "connecting",
+                    followup: status.followup,
+                  };
                 case "text":
                   return { ...run, phase: "running" };
+                case "question":
+                  return { ...run, phase: "running", question: status.question };
+                case "question_cancelled":
+                  return run.question?.id === status.id ? { ...run, question: undefined } : run;
                 case "saving":
                   return { ...run, phase: "saving" };
                 case "done":
@@ -290,24 +321,26 @@ function InteractiveThread({
               headers: { "Content-Type": "application/json" },
               signal: init.signal,
               body: JSON.stringify({
-                engine: pick.engine,
-                effort: pick.effort,
-                include_recent: pick.recentLimit > 0,
-                ...(pick.recentLimit ? { recent_limit: pick.recentLimit } : {}),
-                text: last.content,
+                ...cliDestination(pick),
+                text: pick.text,
+                ...(pick.selection ? { selection: pick.selection } : {}),
+                ...(pick.liveInput ? { live_input: true } : {}),
                 allow_external: true,
                 protected: false,
               }),
             });
           } catch (reason) {
-            if (!init.signal?.aborted) update((run) => ({ ...run, phase: "failed" }));
+            if (!init.signal?.aborted) {
+              update((run) => ({ ...run, phase: "failed" }));
+              if (pick.original && runKey.current === attempt) draft.current(pick.original);
+            }
             throw reason;
           }
           if (!res.ok || !res.body) {
             const detail = await res.json().catch(() => null);
             // Refused before the CLI started (install, login, version): keep the draft.
             update((run) => ({ ...run, phase: "failed" }));
-            draft.current(last.content);
+            if (runKey.current === attempt) draft.current(pick.original || last.content);
             throw new Error(
               typeof detail?.detail === "string" ? detail.detail : "CLI 연결에 실패했습니다.",
             );
@@ -341,6 +374,87 @@ function InteractiveThread({
   draft.current = (text) => {
     if (!runtime.thread.composer.getState().text) runtime.thread.composer.setText(text);
   };
+
+  const schedule = useScheduleComposer();
+  const [plan, setPlan] = useState<InitialInputPlan | null>(null);
+  const [preparing, setPreparing] = useState(false);
+  const preparingNow = useRef(false);
+
+  function send(
+    text: string,
+    destination: InputDestination,
+    selection?: Submission["selection"],
+    original?: string,
+    remainder?: string,
+  ) {
+    const composer = runtime.thread.composer;
+    composer.setText(text);
+    submitted.current = {
+      ...destination,
+      text,
+      selection,
+      original,
+      remainder,
+      liveInput: available.some(
+        (item) => item.id === destination.engine && item.live_input === true,
+      ),
+      savePreference: !activeRoom.current || !preference || preferenceError,
+    };
+    composer.send();
+  }
+
+  async function prepareInput() {
+    const composer = runtime.thread.composer;
+    const source = composer.getState().text;
+    if (!source.trim() || preparingNow.current || busy) return;
+    preparingNow.current = true;
+    setPreparing(true);
+    setError(null);
+    try {
+      const length = Array.from(source).length;
+      if (length > FULL_DRAFT_LIMIT)
+        throw new Error("초안은 최대 32,000자까지 검사할 수 있습니다.");
+      const ensureRoom = async () => {
+        const room = activeRoom.current ?? (await create.current(source.slice(0, 80)));
+        activeRoom.current = room;
+        return room;
+      };
+      if (isScheduleComposerCandidate(source) && (await schedule.intercept(source, ensureRoom)))
+        return;
+      if (composer.getState().text !== source || !ready) return;
+      const destination = { engine, effort, recentLimit: includeRecent ? recentTurns : 0 };
+      if (length <= CLI_TEXT_LIMIT) {
+        send(source.trim(), destination);
+        return;
+      }
+      const preview = await planCliInput(await ensureRoom(), source, destination);
+      if (composer.getState().text === source) setPlan(preview);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason : new Error("입력을 확인하지 못했습니다."));
+    } finally {
+      preparingNow.current = false;
+      setPreparing(false);
+    }
+  }
+
+  function confirmFragment(index: number) {
+    if (
+      !plan ||
+      preparingNow.current ||
+      !ready ||
+      busy ||
+      plan.source !== runtime.thread.composer.getState().text ||
+      plan.engine !== engine ||
+      plan.effort !== effort ||
+      plan.recentLimit !== (includeRecent ? recentTurns : 0)
+    )
+      return;
+    const selected = selectedInput(plan, index);
+    if (!selected) return;
+    const { text, remainder } = selected;
+    setPlan(null);
+    send(text, plan, { id: plan.id, fragment: index }, plan.source, remainder);
+  }
 
   // Session view: one read-only panel for the latest attempt of this room.
   const [viewing, setViewing] = useState(false);
@@ -555,6 +669,39 @@ function InteractiveThread({
               이 방의 실행기 설정을 저장하지 못했습니다.
             </p>
           )}
+          {schedule.card}
+          {current?.run && current.question && (busy || current.phase === "failed") && (
+            <CliQuestion
+              key={current.question.id}
+              question={current.question}
+              endpoint={`/api/workbench/runtime/rooms/${current.room}/cli-runs/${current.run}/answer`}
+              disabled={!live || current.phase === "stopping"}
+              onAnswer={() =>
+                setCurrent((value) =>
+                  value?.run === current.run && value.question?.id === current.question?.id
+                    ? { ...value, question: undefined }
+                    : value,
+                )
+              }
+            />
+          )}
+          {current?.run && current.followup && (
+            <CliFollowup
+              key={current.run}
+              endpoint={`/api/workbench/runtime/rooms/${current.room}/cli-runs/${current.run}/input`}
+              onSchedule={(text) => schedule.intercept(text, async () => current.room)}
+              disabled={
+                !!current.question ||
+                (current.phase !== "running" && current.phase !== "connecting")
+              }
+              finished={!live}
+              onMoveDraft={(text) => {
+                const composer = runtime.thread.composer;
+                const existing = composer.getState().text;
+                composer.setText([existing, text].filter(Boolean).join("\n"));
+              }}
+            />
+          )}
           <Composer
             engines={available}
             engine={engine}
@@ -567,18 +714,11 @@ function InteractiveThread({
             onRecent={setIncludeRecent}
             onEngine={(id) => choosePreference({ engine: id, effort })}
             onEffort={(value) => choosePreference({ engine, effort: value })}
-            onSubmit={() => {
-              const text = runtime.thread.composer.getState().text.trim();
-              if (!ready || !text || busy) return false;
-              submitted.current = {
-                engine,
-                effort,
-                recentLimit: includeRecent ? recentTurns : 0,
-                text,
-                savePreference: !activeRoom.current || !preference || preferenceError,
-              };
-              return true;
-            }}
+            preparing={preparing}
+            plan={plan}
+            onClosePlan={() => setPlan(null)}
+            onConfirmFragment={confirmFragment}
+            onSubmit={prepareInput}
           />
         </div>
       </ThreadPrimitive.Root>
@@ -598,6 +738,10 @@ function Composer({
   onRecent,
   onEngine,
   onEffort,
+  preparing,
+  plan,
+  onClosePlan,
+  onConfirmFragment,
   onSubmit,
 }: {
   engines: RuntimeInfo[];
@@ -611,10 +755,26 @@ function Composer({
   onRecent: (yes: boolean) => void;
   onEngine: (id: string) => void;
   onEffort: (value: Effort) => void;
-  onSubmit: () => boolean;
+  preparing: boolean;
+  plan: InitialInputPlan | null;
+  onClosePlan: () => void;
+  onConfirmFragment: (index: number) => void;
+  onSubmit: () => Promise<void>;
 }) {
   const running = useAuiState((s) => s.thread.isRunning);
-  const canSend = useAuiState((s) => s.composer.canSend && !!s.composer.text.trim());
+  const text = useAuiState((s) => s.composer.text);
+  const canSend = useAuiState((s) => s.composer.canSend) && !!text.trim();
+  const localSchedule = isScheduleComposerCandidate(text);
+  const readyToSend = ready || localSchedule;
+  const review =
+    plan?.source === text &&
+    plan.engine === engine &&
+    plan.effort === effort &&
+    plan.recentLimit === (includeRecent ? recentTurns : 0) &&
+    ready &&
+    !busy
+      ? plan
+      : null;
   const label = engine ? runnerLabel(engine) : "";
   const selectedEngine = engines.find((item) => item.id === engine);
   return (
@@ -622,18 +782,28 @@ function Composer({
       <ComposerPrimitive.Root
         className="bg-card border-input rounded-dialog grid min-w-0 gap-1.5 border p-1.5"
         onSubmit={(event) => {
-          if (!canSend || running || busy || !onSubmit()) event.preventDefault();
+          event.preventDefault();
+          if (readyToSend && canSend && !running && !busy && !preparing && !review) void onSubmit();
         }}
       >
         <ComposerPrimitive.Input
-          className="text-body focus-visible:outline-ring min-h-control w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-1.5 focus-visible:outline-2 focus-visible:-outline-offset-2"
+          className="text-body focus-visible:outline-ring min-h-control max-h-36 w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-1.5 focus-visible:outline-2 focus-visible:-outline-offset-2"
           aria-label="CLI 입력"
           aria-describedby="cli-composer-scope"
           cancelOnEscape={false}
           placeholder="에이전트에게 보낼 메시지"
-          submitMode={ready && !busy ? "enter" : "none"}
+          submitMode={readyToSend && !busy && !preparing && !review ? "enter" : "none"}
           disabled={running}
         />
+        {review && (
+          <InputPlanReview
+            key={review.id}
+            plan={review}
+            label={label}
+            onClose={onClosePlan}
+            onConfirm={onConfirmFragment}
+          />
+        )}
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-1 pb-1">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <ChatControls
@@ -641,7 +811,7 @@ function Composer({
               engine={engine}
               engineLabel={label}
               effort={effort}
-              disabled={running || checking}
+              disabled={running || checking || preparing}
               onEngineChange={onEngine}
               onEffortChange={onEffort}
             />
@@ -651,7 +821,7 @@ function Composer({
                 size="compact"
                 variant={includeRecent ? "secondary" : "outline"}
                 aria-pressed={includeRecent}
-                disabled={running}
+                disabled={running || preparing}
                 onClick={() => onRecent(!includeRecent)}
               >
                 최근 대화 최대 {recentTurns}턴 포함
@@ -664,11 +834,21 @@ function Composer({
                 실행 중지
               </Button>
             </ComposerPrimitive.Cancel>
-          ) : (
-            <Button type="submit" size="decision" disabled={!ready || !canSend || busy}>
-              {label ? `${label}로 보내기` : "CLI에 보내기"}
+          ) : !review ? (
+            <Button
+              type="submit"
+              size="decision"
+              disabled={!readyToSend || !canSend || busy || preparing}
+            >
+              {preparing
+                ? "입력 확인 중…"
+                : localSchedule
+                  ? "예약 제안 보기"
+                  : label
+                    ? `${label}로 보내기`
+                    : "CLI에 보내기"}
             </Button>
-          )}
+          ) : null}
         </div>
       </ComposerPrimitive.Root>
       <p

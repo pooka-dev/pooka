@@ -22,6 +22,7 @@ from app.services.protected_runtime import cli, privacy
 from app.services.protected_runtime.models import CliTurn
 from evals.corpus_io import asset_path, difference, load_cases
 from evals.stages import fixture_scope
+from pipeline.runtime import cli as local_runtime
 
 # `/cli/prepare` records in the same suite are compared by the evaluation stage runner.
 CASES = {key: row for key, row in load_cases("cli").items() if row["stage"] == "cli"}
@@ -38,7 +39,7 @@ class ReplayPipes:
 
     def __init__(self, source):
         self.engine = source["request"]["engine"]
-        self.stdout = asyncio.StreamReader()
+        self.stdout = asyncio.StreamReader(limit=local_runtime.MAX_OUTPUT)
         self.stdin = self
         self.writes = []
         self.late = b""
@@ -101,12 +102,12 @@ async def test_codex_early_notification_limits_and_validation(boundary, monkeypa
         message = "형식"
     elif boundary == "frame-count":
         pipes.frames = first * 2 + pipes.frames
-        monkeypatch.setattr(cli, "_TURN_ACK_BUFFER_COUNT", 1)
+        monkeypatch.setattr(local_runtime, "_TURN_ACK_BUFFER_COUNT", 1)
         message = "알림"
     else:
         padded = first.rstrip(b"\n") + b"   \n"
         bound = len(padded) - int(boundary == "extra-byte")
-        monkeypatch.setattr(cli, "_TURN_ACK_BUFFER_BYTES", bound)
+        monkeypatch.setattr(local_runtime, "_TURN_ACK_BUFFER_BYTES", bound)
         pipes.frames = padded + ack + b"".join(tail)
         message = "알림"
 
@@ -114,7 +115,7 @@ async def test_codex_early_notification_limits_and_validation(boundary, monkeypa
     async def child(binary, options, cwd):
         yield pipes
 
-    monkeypatch.setattr(cli, "_child", child)
+    monkeypatch.setattr(local_runtime, "open_cli_process", child)
     async with aclosing(cli._codex("fixture", str(tmp_path), "합성", "medium")) as output:
         if boundary == "exact-bytes":
             answer = "".join([part async for part in output])
@@ -123,6 +124,69 @@ async def test_codex_early_notification_limits_and_validation(boundary, monkeypa
         with pytest.raises(ExternalServiceError, match=message):
             async for _ in output:
                 pytest.fail("Invalid early notifications should prevent streaming")
+
+
+@pytest.mark.anyio
+async def test_standalone_codex_bounds_cumulative_output(monkeypatch, tmp_path):
+    pipes = ReplayPipes(CASES["cli.codex_normal"]["input"])
+    ack, first, *_ = pipes.frames.splitlines(keepends=True)
+    frame = json.loads(first)
+    frame["params"]["delta"] = "a" * (local_runtime.MAX_OUTPUT // 2 + 1)
+    delta = json.dumps(frame).encode() + b"\n"
+    pipes.frames = ack + delta * 2
+
+    @asynccontextmanager
+    async def child(binary, options, cwd):
+        yield pipes
+
+    monkeypatch.setattr(local_runtime, "open_cli_process", child)
+    async with aclosing(
+        local_runtime.stream_local_cli(
+            "codex",
+            "fixture",
+            str(tmp_path),
+            approved_text="test",
+            model=cli.CLI_MODELS["codex"],
+            effort="medium",
+        )
+    ) as output:
+        assert len(await anext(output)) == local_runtime.MAX_OUTPUT // 2 + 1
+        with pytest.raises(local_runtime.LocalCliError):
+            await anext(output)
+
+
+@pytest.mark.anyio
+async def test_standalone_codex_rejects_completion_without_turn_id(monkeypatch, tmp_path):
+    pipes = ReplayPipes(CASES["cli.codex_normal"]["input"])
+    *prefix, terminal = pipes.frames.splitlines(keepends=True)
+    frame = json.loads(terminal)
+    assert frame["method"] == "turn/completed"
+    frame["params"]["turn"] = {}
+    pipes.frames = b"".join(prefix) + json.dumps(frame).encode() + b"\n" + terminal
+
+    @asynccontextmanager
+    async def child(binary, options, cwd):
+        yield pipes
+
+    monkeypatch.setattr(local_runtime, "open_cli_process", child)
+    async with aclosing(cli._codex("fixture", str(tmp_path), "test", "medium")) as output:
+        with pytest.raises(ExternalServiceError):
+            _ = [part async for part in output]
+
+
+@pytest.mark.anyio
+async def test_standalone_claude_rejects_non_object_event(monkeypatch, tmp_path):
+    pipes = ReplayPipes(CASES["cli.claude_normal"]["input"])
+    pipes.frames = b'{"type":"stream_event","event":null}\n'
+
+    @asynccontextmanager
+    async def child(binary, options, cwd):
+        yield pipes
+
+    monkeypatch.setattr(local_runtime, "open_cli_process", child)
+    async with aclosing(cli._claude("fixture", str(tmp_path), "test", "medium")) as output:
+        with pytest.raises(ExternalServiceError):
+            await anext(output)
 
 
 @pytest.fixture
@@ -207,7 +271,7 @@ async def test_subscription_cli(case, sessions, monkeypatch, tmp_path):
         else:
             runtime.append("completed")
 
-    monkeypatch.setattr(cli, "_child", child)
+    monkeypatch.setattr(local_runtime, "open_cli_process", child)
     monkeypatch.setattr(cli, runner_name, observe_runner)
     monkeypatch.setattr(cli, "get_db_context", db_context)
     monkeypatch.setattr(cli, "ner_spans", lambda _: ())

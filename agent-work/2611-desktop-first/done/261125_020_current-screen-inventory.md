@@ -27,7 +27,7 @@ links: [261125_023_zero-ui-workspace]
 
 ## 결정
 
-- 코드는 바꾸지 않았다. 이 기록은 [023 Zero UI](../pending/261125_023_zero-ui-workspace.md)의 비교 기준이다.
+- 코드는 바꾸지 않았다. 이 기록은 [023 Zero UI](../progress/261125_023_zero-ui-workspace.md)의 비교 기준이다.
 - 방 재진입 시 승인 대기 문서와 다음 예약을 어디에 보여 줄지는 023의 미결 질문으로 옮겼다.
 
 ## 검증

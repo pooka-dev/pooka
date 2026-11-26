@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import platform
 import re
 import shutil
 import tempfile
@@ -14,16 +15,13 @@ from pydantic import BaseModel
 from app.core.config import settings
 from app.core.exceptions import ExternalServiceError
 from app.services.protected_runtime.chat_models import CLI_MODELS
-from app.services.protected_runtime.cli import (
-    CliRequest,
-    cli_environment,
-    codex_session,
-)
+from app.services.protected_runtime.cli import CliRequest
 from app.services.protected_runtime.connection import LocalModelConfig, loopback
 from app.services.protected_runtime.engines import connection, managed_model_ready, read_json
 from app.services.protected_runtime.executables import resolve_cli
 from app.services.protected_runtime.isolated_claude import supported_binary
 from app.services.protected_runtime.privacy import ProtectionError
+from pipeline.runtime import LocalCliError, cli_environment, codex_session
 
 _CATALOG = {
     "claude": ("Claude Code", "claude", "https://code.claude.com/docs/en/setup"),
@@ -44,6 +42,7 @@ class RuntimeInfo(BaseModel):
     detail: str
     model: str | None = None
     protocol: Literal["ready", "unsupported", "unknown"] = "unknown"
+    live_input: bool = False
 
 
 class DoctorReport(BaseModel):
@@ -118,7 +117,10 @@ async def _cli(
             base.auth = "configured"
             if probe_catalog:
                 with tempfile.TemporaryDirectory(prefix="pooka-doctor-") as cwd:
-                    async with asyncio.timeout(8), codex_session(path, cwd) as (_, efforts):
+                    async with (
+                        asyncio.timeout(8),
+                        codex_session(path, cwd, model=CLI_MODELS["codex"]) as (_, efforts),
+                    ):
                         if not {"low", "medium", "high"}.issubset(efforts):
                             base.protocol = "unsupported"
                             base.detail = "Codex 모델의 낮음·보통·높음 노력 지원을 확인하세요."
@@ -150,6 +152,12 @@ async def _cli(
                 )
                 return base
             base.protocol = "ready"
+            base.live_input = (
+                tuple(map(int, match.groups())) == (2, 1, 332)
+                and platform.system() == "Darwin"
+                and platform.machine() == "arm64"
+                and "--input-format" in help_text
+            )
             _, msg = await _probe(path, "auth", "status")
             status = json.loads(msg)
             if (
@@ -165,11 +173,10 @@ async def _cli(
         if base.available:
             base.detail = "사용자 CLI 계정 · 일반 텍스트 채팅"
         return base
-    except ExternalServiceError as exc:
+    except LocalCliError as exc:
         base.detail = (
-            exc.message
-            if exc.message != ExternalServiceError.message
-            else "Codex 계정과 모델 목록을 읽을 수 없습니다. CLI를 업데이트하고 다시 확인하세요."
+            str(exc)
+            or "Codex 계정과 모델 목록을 읽을 수 없습니다. CLI를 업데이트하고 다시 확인하세요."
         )
         return base
     except (OSError, TimeoutError, ValueError, TypeError, AttributeError, KeyError):
@@ -287,4 +294,8 @@ async def check_cli(request: CliRequest) -> str:
     state = await _cli(request.engine, executable=path, probe_catalog=False)
     if not state.available:
         raise ExternalServiceError(message=state.detail)
+    if request.live_input and not state.live_input:
+        raise ExternalServiceError(
+            message="이 실행기와 플랫폼에서는 실행 중 입력을 사용할 수 없습니다."
+        )
     return str(Path(path).resolve())

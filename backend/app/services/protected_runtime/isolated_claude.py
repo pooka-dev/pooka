@@ -23,6 +23,7 @@ import h11
 
 from app.core.exceptions import ExternalServiceError
 from app.services.protected_runtime.privacy import ProtectionError
+from pipeline.runtime import open_cli_process
 
 # Native arm64 2.1.71. Updates require a clean-profile wire + sandbox regression.
 _TESTED_SHA256 = "f3d8129ec7ddaf158c10e193df546421499d69b7f44ec2f0b67c3fe54f601cb9"
@@ -282,8 +283,6 @@ class _Relay:
 
 
 async def run_isolated(*, prompt: str, infer: Callable[[], Awaitable[str]]) -> str:
-    from app.services.protected_runtime.cli import _child
-
     binary = await asyncio.to_thread(supported_binary)
     if binary is None:
         raise ProtectionError(
@@ -332,7 +331,9 @@ async def run_isolated(*, prompt: str, infer: Callable[[], Awaitable[str]]) -> s
                         "--system-prompt",
                         "Return the requested JSON object.",
                     ]
-                    async with _child(args[0], args[1:], str(work), isolated_env=env) as proc:
+                    async with open_cli_process(
+                        args[0], args[1:], str(work), isolated_env=env
+                    ) as proc:
                         assert proc.stdin and proc.stdout
                         proc.stdin.write(prompt.encode())
                         await proc.stdin.drain()

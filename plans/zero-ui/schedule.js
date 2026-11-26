@@ -223,7 +223,7 @@ window.ZeroSchedule = (() => {
       row.append(element("strong", when(rule)), element("p", rule.prompt));
       row.append(element("small", rule.paused ? "일시정지" : "다음 실행 " + nextDue(rule) + " · 서울", "muted"));
       const actions = element("div", "", "actions");
-      if (rule.ran) actions.append(button("결과 보기", () => ui.result(rule.id)));
+      if (rule.ran) actions.append(button("채팅에서 열기", () => ui.result(rule.id)));
       else if (!rule.paused && sampleTask(rule.prompt)) {
         actions.append(button("예시 실행", () => {
           if (rule.ran || rule.paused) return;

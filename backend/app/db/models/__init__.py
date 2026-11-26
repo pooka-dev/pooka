@@ -10,6 +10,7 @@ from app.db.models.user_slash_command import UserSlashCommand
 
 from app.db.models.document import DocumentRun, WorkbookHead
 from app.db.models.monitor import MonitorRule, MonitorRun
+from app.db.models.file_pseudonym import FilePseudonymVault
 from app.services.protected_runtime.models import (
     CliTurn,
     RoomAlias,
@@ -30,6 +31,7 @@ __all__ = [
     "WorkbookHead",
     "MonitorRule",
     "MonitorRun",
+    "FilePseudonymVault",
     "CliTurn",
     "RoomAlias",
     "RoomCliPreferences",

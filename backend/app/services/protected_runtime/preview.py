@@ -44,6 +44,11 @@ class Approved:
     payload: dict[str, Any]
     body: bytes
     consent: bytes
+    deadline: float | None = None
+
+    @property
+    def expired(self) -> bool:
+        return self.deadline is not None and time.monotonic() >= self.deadline
 
 
 @dataclass
@@ -51,7 +56,6 @@ class _Held:
     identifier: str
     binding: bytes
     approved: Approved
-    deadline: float
     timer: threading.Timer
 
 
@@ -86,7 +90,6 @@ def remember(
     except ValueError:
         vault.close()
         raise ProtectionError(message="발신 본문을 확인할 수 없습니다.") from None
-    approved = Approved(vault, payload, body, consent_binding(destination, body))
     identifier = secrets.token_urlsafe(32)
     with _LOCK:
         if not scope or (scope not in _held and len(_held) >= 32):
@@ -100,7 +103,10 @@ def remember(
             old.approved.vault.close()
         timer = threading.Timer(_TTL, _expire, args=(scope, identifier))
         timer.daemon = True
-        _held[scope] = _Held(identifier, binding, approved, time.monotonic() + _TTL, timer)
+        approved = Approved(
+            vault, payload, body, consent_binding(destination, body), time.monotonic() + _TTL
+        )
+        _held[scope] = _Held(identifier, binding, approved, timer)
         timer.start()
     return {
         "preview_id": identifier,
@@ -119,7 +125,7 @@ def consume(scope: str, identifier: str, binding: bytes) -> Approved:
         if entry and secrets.compare_digest(entry.identifier.encode(), identifier.encode()):
             _held.pop(scope)
             entry.timer.cancel()
-            if entry.deadline > time.monotonic() and secrets.compare_digest(entry.binding, binding):
+            if not entry.approved.expired and secrets.compare_digest(entry.binding, binding):
                 return entry.approved
             entry.approved.vault.close()
     raise PreviewExpiredError()

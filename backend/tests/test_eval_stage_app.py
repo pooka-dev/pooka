@@ -1,5 +1,6 @@
 """The v1 evaluation app: stage runners, HTTP contract and report (TDD API-01…08)."""
 
+import asyncio
 import json
 import secrets
 from pathlib import Path
@@ -224,6 +225,18 @@ async def test_api01_run_is_bound_to_its_case_and_returns_the_stage_envelope(cli
 
 
 @pytest.mark.anyio
+async def test_parallel_run_requests_preserve_independent_observations(client):
+    async def run(case_id):
+        created = await start(client, case_id)
+        response = await client.post(f"{PREFIX}/runs/{created['run_id']}{created['route']}")
+        assert response.status_code == 200, response.text
+        assert response.json()["matches_oracle"] is True
+
+    await asyncio.gather(run("core.model_done"), run("core.model_done_bad_evidence"))
+    await run("core.model_done")
+
+
+@pytest.mark.anyio
 async def test_api02_status_codes_do_not_leak_inputs(client, tmp_path):
     anonymous = httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_eval_app(TOKEN, tmp_path)),
@@ -392,3 +405,30 @@ async def test_consent_runner_measures_the_product_binding(binding, field, monke
     observed = {"case_id": case["case_id"], "output": observation.output}
     observed["effects"] = observation.effects
     assert compare(case, observed, tmp_path) == f"$.output.{field}: value mismatch"
+
+
+@pytest.mark.anyio
+async def test_latest_development_report_only_returns_corpus_metadata(tmp_path):
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_eval_app(TOKEN, tmp_path)),
+        base_url="http://test",
+    ) as client:
+        path = PREFIX + "/report/latest"
+        assert (await client.get(path)).status_code == 401
+        auth = {"Authorization": f"Bearer {TOKEN}"}
+        missing = await client.get(path, headers=auth)
+        assert missing.status_code == 404 and missing.json()["error"]["code"] == "REPORT_MISSING"
+        report_path = tmp_path / "latest.json"
+        raw = await report.build_report(["core.text_bom_crlf"])
+        raw["rows"][0]["raw_input"] = "PRIVATE_CASE_TEXT"
+        report_path.write_text(json.dumps(raw), encoding="utf-8")
+        ready = await client.get(path, headers=auth)
+        assert ready.status_code == 200, ready.text
+        assert ready.json()["summary"] == raw["summary"]
+        assert ready.json()["rows"][0]["case_id"] == raw["rows"][0]["case_id"]
+        assert "PRIVATE_CASE_TEXT" not in ready.text
+        raw["rows"][0]["mismatch"] = "$.output.PRIVATE_CASE_TEXT: value mismatch"
+        report_path.write_text(json.dumps(raw), encoding="utf-8")
+        malformed = await client.get(path, headers=auth)
+        assert malformed.status_code == 422
+        assert "PRIVATE_CASE_TEXT" not in malformed.text

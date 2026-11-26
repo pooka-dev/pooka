@@ -580,11 +580,19 @@ def test_ctr07_contracts_import_without_the_product_app(tmp_path):
 
 
 def test_ctr07_pipeline_sources_import_only_declared_dependencies():
-    common = set(sys.stdlib_module_names) | {"pydantic", "pipeline"}
+    common = set(sys.stdlib_module_names) | {"pipeline"}
+    third_party = {
+        "contracts": {"pydantic"},
+        "workbook": {"lxml", "pydantic"},
+        "file_pseudonyms": {"lxml"},
+        "proposal": set(),
+        "privacy": {"ahocorasick", "rapidfuzz"},
+    }
     offenders = []
     root = BACKEND / "pipeline"
     for path in sorted(root.rglob("*.py")):
-        allowed = common | {"lxml"} if path.is_relative_to(root / "workbook") else common
+        package = path.relative_to(root).parts[0]
+        allowed = common | third_party.get(package, set())
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Import):
                 roots = {alias.name.split(".")[0] for alias in node.names}

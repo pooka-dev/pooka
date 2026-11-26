@@ -68,6 +68,11 @@ async def build_report(case_ids: list[str] | None = None) -> dict[str, Any]:
                         outcome=body["outcome"],
                         reason_code=body["reason_code"],
                         mismatch=body["mismatch"],
+                        observed_effects={
+                            field: int(value)
+                            for field, value in body["result"]["effects"].items()
+                            if field in item["effects"] and type(value) in {bool, int}
+                        },
                         elapsed_ms=body["elapsed_ms"],
                     )
                 rows.append(row)
@@ -95,7 +100,16 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if args.out:
-        args.out.write_text(text + "\n", encoding="utf-8")
+        with tempfile.NamedTemporaryFile(
+            dir=args.out.parent, mode="w", encoding="utf-8", delete=False
+        ) as handle:
+            temporary = Path(handle.name)
+            try:
+                with handle:
+                    handle.write(text + "\n")
+                temporary.replace(args.out)
+            finally:
+                temporary.unlink(missing_ok=True)
     print(json.dumps({"cases": report["cases"], "summary": report["summary"]}, ensure_ascii=False))
     failed = report["summary"].get("fail", 0) + report["summary"].get("error", 0)
     return 1 if failed else 0

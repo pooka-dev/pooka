@@ -1,0 +1,121 @@
+"use client";
+
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import type { CliChatPreference } from "@/lib/cli-chat-preferences";
+
+export const CLI_TEXT_LIMIT = 12_000;
+export const FULL_DRAFT_LIMIT = 32_000;
+
+type Fragment = { start: number; end: number; preview: string };
+export type InputDestination = CliChatPreference & { recentLimit: number };
+export type InputPlan = {
+  source: string;
+  id: string;
+  length: number;
+  fragments: Fragment[];
+};
+
+export type InitialInputPlan = InputPlan & InputDestination;
+
+export function cliDestination(pick: InputDestination) {
+  return {
+    engine: pick.engine,
+    effort: pick.effort,
+    include_recent: pick.recentLimit > 0,
+    ...(pick.recentLimit ? { recent_limit: pick.recentLimit } : {}),
+  };
+}
+
+async function requestPlan(url: string, source: string, options?: object): Promise<InputPlan> {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...options, text: source }),
+  });
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null);
+    throw new Error(
+      typeof failure?.detail === "string"
+        ? failure.detail
+        : "입력을 안전하게 나누지 못했습니다. 초안을 줄인 뒤 다시 확인하세요.",
+    );
+  }
+  return { ...(await response.json()), source } as InputPlan;
+}
+
+export async function planCliInput(room: string, source: string, destination: InputDestination) {
+  const url = "/api/workbench/runtime/rooms/" + encodeURIComponent(room) + "/cli-input-plan";
+  const plan = await requestPlan(url, source, cliDestination(destination));
+  return { ...plan, ...destination };
+}
+
+export function planCliFollowup(endpoint: string, source: string) {
+  return requestPlan(endpoint + "-plan", source);
+}
+
+export function selectedInput(plan: InputPlan, index: number) {
+  const points = Array.from(plan.source);
+  const fragment = plan.fragments[index];
+  if (!fragment) return null;
+  const { start, end } = fragment;
+  return {
+    text: points.slice(start, end).join(""),
+    remainder: [points.slice(0, start).join(""), points.slice(end).join("")]
+      .filter(Boolean)
+      .join("\n"),
+  };
+}
+
+export function InputPlanReview({
+  plan,
+  label,
+  onConfirm,
+  onClose,
+}: {
+  plan: InputPlan;
+  label: string;
+  onConfirm: (index: number) => void;
+  onClose: () => void;
+}) {
+  const [index, setIndex] = useState(0);
+  const fragment = plan.fragments[index];
+  if (!fragment) return null;
+  return (
+    <fieldset className="bg-muted/40 min-w-0 space-y-2 rounded-md border px-3 py-2">
+      <legend className="text-body px-1 font-medium">보낼 범위 확인</legend>
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="text-meta text-muted-foreground">
+          전체 {plan.length.toLocaleString("ko-KR")}자 · 한 범위씩 보냅니다
+        </p>
+        {plan.fragments.map(({ start, end }, part) => (
+          <Button
+            key={start}
+            type="button"
+            size="sm"
+            variant={part === index ? "secondary" : "outline"}
+            aria-pressed={part === index}
+            onClick={() => setIndex(part)}
+          >
+            {(start + 1).toLocaleString("ko-KR")}~{end.toLocaleString("ko-KR")}자
+          </Button>
+        ))}
+      </div>
+      <pre
+        role="region"
+        aria-label="선택 범위의 가명 미리보기"
+        className="text-body max-h-28 overflow-auto font-sans wrap-anywhere whitespace-pre-wrap"
+      >
+        {fragment.preview}
+      </pre>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" size="decision" onClick={() => onConfirm(index)}>
+          이 범위를 {label}로 보내기
+        </Button>
+        <Button type="button" size="decision" variant="outline" onClick={onClose}>
+          초안으로 돌아가기
+        </Button>
+      </div>
+    </fieldset>
+  );
+}

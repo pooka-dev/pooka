@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from app.services.protected_runtime import executables
+from pipeline.runtime import executables
 
 
 def test_finder_finds_latest_native_codex_extension_and_prefers_path(monkeypatch, tmp_path):

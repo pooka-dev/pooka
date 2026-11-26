@@ -8,10 +8,7 @@ export default function ChatPage() {
   // id here would short-circuit that loader and leave the chat empty on refresh.
   return (
     <div className="-mx-3 -mt-4 -mb-4 flex min-h-0 flex-1 sm:-mx-6 sm:-mt-8 lg:-mb-8">
-      <ConversationSidebar />
-      <div className="min-w-0 flex-1">
-        <ChatContainer />
-      </div>
+      <ChatContainer sidebar={<ConversationSidebar />} />
     </div>
   );
 }

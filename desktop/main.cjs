@@ -4,6 +4,7 @@ const {
   session,
   Menu,
   Tray,
+  powerMonitor,
   dialog,
   shell,
 } = require("electron");
@@ -52,6 +53,19 @@ async function start() {
     ? path.join(process.resourcesPath, "runtime")
     : path.join(__dirname, "..");
   const data = app.getPath("userData");
+  const powerState = path.join(data, "monitor-power");
+  fs.rmSync(powerState, { force: true });
+  function recordPower(value) {
+    const pending = powerState + ".new";
+    try {
+      fs.writeFileSync(pending, value, { mode: 0o600 });
+      fs.renameSync(pending, powerState);
+    } catch {
+      console.error("Could not record desktop power state.");
+    }
+  }
+  powerMonitor.on("suspend", () => recordPower("suspended"));
+  powerMonitor.on("resume", () => recordPower(String(Date.now())));
   const p = paths(root, app.isPackaged);
   const secret = randomBytes(32).toString("hex");
   const accountKey = signingKey(data);
@@ -62,6 +76,7 @@ async function start() {
     SECRET_KEY: accountKey,
     API_KEY: accountKey.slice(0, 42),
     DEBUG: "false",
+    POOKA_MONITOR_POWER_STATE: powerState,
     ENVIRONMENT: "local",
     AI_MODEL: "cli",
     PII_MODE: "rules",

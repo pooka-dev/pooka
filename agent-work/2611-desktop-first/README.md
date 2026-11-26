@@ -101,6 +101,8 @@ flowchart LR
 
 ## 작업
 
+[Phase 1·2 모듈 E2E 보고서](phase-1-2-e2e-report.md)에서 이번 작업의 경로별 검증과 출고 기준을 확인한다.
+
 | id | 제목 | 상태 |
 | --- | --- | --- |
 | [261125_001_electron-local-runtime](done/261125_001_electron-local-runtime.md) | Electron 로컬 실행 기반 | done |
@@ -125,7 +127,7 @@ flowchart LR
 | [261125_020_current-screen-inventory](done/261125_020_current-screen-inventory.md) | 현재 화면 역기획 | done |
 | [261125_021_schedule-prompt-result](drop/261125_021_schedule-prompt-result.md) | 예약시간 · 프롬프트 · 결과 | drop |
 | [261125_022_agent-runtime-contract](progress/261125_022_agent-runtime-contract.md) | 교체 가능한 에이전트 런타임 계약 | progress |
-| [261125_023_zero-ui-workspace](pending/261125_023_zero-ui-workspace.md) | 현재 화면에서 업무별 선택과 반복 입력 줄이기 | pending |
+| [261125_023_zero-ui-workspace](progress/261125_023_zero-ui-workspace.md) | 현재 화면에서 업무별 선택과 반복 입력 줄이기 | progress |
 | [261125_024_design-system](progress/261125_024_design-system.md) | pooka 디자인 시스템 적용 | progress |
 | [261125_025_agent-stage-apis](progress/261125_025_agent-stage-apis.md) | 에이전트 라이브러리 병렬 개발과 단계별 API 평가 계획 | progress |
 | [261125_026_product-landing](done/261125_026_product-landing.md) | pooka 랜딩과 교체 가능한 서비스 소개 | done |
@@ -136,11 +138,26 @@ flowchart LR
 | [261126_005_windows-desktop-release](pending/261126_005_windows-desktop-release.md) | Windows 설치본과 트레이 실측 | pending |
 | [261126_010_cli-session-view](done/261126_010_cli-session-view.md) | 실행 중 CLI 세션 보기 | done |
 | [261126_011_stage-eval-contracts](done/261126_011_stage-eval-contracts.md) | 단계 평가 앱과 공용 계약 패키지 | done |
-| [261126_020_daily-summary-consent](pending/261126_020_daily-summary-consent.md) | 예약 외부 요약의 하루 단위 동의와 방문 화면 기본 보관 | pending |
+| [261126_020_daily-summary-consent](progress/261126_020_daily-summary-consent.md) | 예약 외부 요약의 하루 단위 동의와 방문 화면 기본 보관 | progress |
 | [261126_021_cli-pii-roundtrip-e2e](progress/261126_021_cli-pii-roundtrip-e2e.md) | 실제 Claude Code·Codex의 개인정보 가명처리 왕복 E2E (NAT-07) | progress |
 | [261126_022_agent-chat-basics](progress/261126_022_agent-chat-basics.md) | CLI 에이전트 채팅 기본 경험(보내기 한 번, 단계별 가명 처리 표시, 가명 처리된 에이전트 요청 카드, 실행기 어댑터 · MVP Claude) | progress |
-| [261126_023_file-pseudonymization](progress/261126_023_file-pseudonymization.md) | 파일 가명 사본과 복원(같은 형식 사본, 잔여 검사, 돌아온 파일 복원) · F4 이미지 보류 | progress |
+| [261126_023_file-pseudonymization](progress/261126_023_file-pseudonymization.md) | Phase 1 파일 가명 사본과 복원 · Phase 2 이미지 보호(F4) | progress |
 | [261126_012_native-cli-round-trip](../manual-task/261126_012_native-cli-round-trip.md) | 로그인한 Claude Code·Codex 실제 왕복 기록 (NAT-01·NAT-06) (수동) | pending |
+| [261127_001_stage-ports-and-fixtures](progress/261127_001_stage-ports-and-fixtures.md) | 공용 단계 포트와 합성 픽스처 | progress |
+| [261127_002_workbook-reader-stage](progress/261127_002_workbook-reader-stage.md) | L1 Excel 읽기 독립 교체 | progress |
+| [261127_003_document-source-stage](progress/261127_003_document-source-stage.md) | L1 한글·문서 추출 단계 | progress |
+| [261127_004_document-entity-stage](progress/261127_004_document-entity-stage.md) | L2 문서 정규화와 엔티티 연결 | progress |
+| [261127_005_document-proposal-stage](progress/261127_005_document-proposal-stage.md) | L5 응답·제안 검증과 Excel 초안 계약 | progress |
+| [261127_006_document-publication-stage](progress/261127_006_document-publication-stage.md) | L6 문서 게시·승인·복구 단계 | progress |
+| [261127_007_protected-workflow-integration](progress/261127_007_protected-workflow-integration.md) | 보호 문서 단계 조립과 제품 HTTP 검증 | progress |
+| [261127_008_privacy-stage-integration](progress/261127_008_privacy-stage-integration.md) | L3 개인정보 보호 준비·금고 조립 | progress |
+| [261127_009_local-runtime-stage-integration](progress/261127_009_local-runtime-stage-integration.md) | L4 로컬 실행기·발신 조립 | progress |
+| [261127_010_browser-capture-stage](progress/261127_010_browser-capture-stage.md) | 브라우저 수집 단계 분리 | progress |
+| [261127_011_web-snapshot-comparison](progress/261127_011_web-snapshot-comparison.md) | 웹 스냅샷 비교 단계 분리 | progress |
+| [261127_012_schedule-worker-assembly](progress/261127_012_schedule-worker-assembly.md) | 로컬 예약 워커와 게시 경계 조립 | progress |
+| [261127_013_schedule-task-registration](progress/261127_013_schedule-task-registration.md) | 채팅 예약 제안과 명시적 등록 | progress |
+| [261127_014_eval-console-backend](done/261127_014_eval-console-backend.md) | 개발 평가 콘솔의 백엔드 지원 | done |
+| [261127_015_image-prompt-masking](progress/261127_015_image-prompt-masking.md) | 이미지의 영구 가림과 보호 프롬프트 치환자 | progress |
 
 **016 문서 계약**의 합성 픽스처와 응답 검증을 다른 작업에서 함께 사용한다. 025(012 통합)와 013은 002·003·007·008의 필요한 부분을 합성 HWP·Excel 한 쌍의 추출→가명처리→CLI→사본 패치→승인으로 연결한다. 011의 폭넓은 평가와 005·010의 웹 수집·반복은 같은 계약을 재사용한다. 001과 004의 설치 검증은 015의 SQLite 개발 실행을 사용한다.
 

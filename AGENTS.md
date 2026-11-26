@@ -7,7 +7,8 @@ and other coding agents. Keep shared guidance here and in the files it links.
 
 1. Read the [product goal](docs/product-plan.md#제품-목표) and
    [agent-work/README.md](agent-work/README.md), then check `git status --short`.
-2. Read the epic and task that match the user's request. Use the
+2. Read the relevant module and milestone in the [project roadmap](agent-work/roadmap.md),
+   then the epic and task that match the user's request. Use the
    [project plan](docs/product-plan.md) to resolve product scope and priorities.
    Reuse an existing task or create one for a new implementation scope. Preserve
    other work in the checkout.

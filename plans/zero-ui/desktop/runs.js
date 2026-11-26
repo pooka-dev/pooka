@@ -3,7 +3,7 @@
 
   const roomNames = { supply: '납품 일정 검토', bid: '입찰 공고 확인', weekly: '주간 업무 정리' };
   const states = {
-    done: ['완료', '완료'], unchanged: ['변경 없음', '완료'], auth: ['로그인 필요', '확인 필요'],
+    done: ['완료', '완료'], unchanged: ['변경 없음', '완료'], auth: ['로그인 대기', '확인 필요'],
     failed: ['실패', '확인 필요'], active: ['진행 중', '진행 중'], waiting: ['첫 실행 전', '대기'],
     cancelled: ['취소됨', '대기']
   };
@@ -70,7 +70,7 @@
             <span class="run-name"><strong>${escape(task.title)}</strong><small>${escape(roomName(task.room))}</small></span>
             <span class="run-row-state">${statusTag(run.status)}<small>${escape(run.at)}</small></span>
             <span class="run-next">${escape(task.enabled ? task.next : '일시정지')}</span>
-            <span class="run-arrow" aria-hidden="true">›</span></button>`;
+            <span class="run-open" aria-hidden="true">열기</span></button>`;
         }).join('') || '<p class="run-empty">이 상태에 해당하는 예약이 없습니다.</p>'}
       </div></section>`;
     main.scrollTop = listScroll;

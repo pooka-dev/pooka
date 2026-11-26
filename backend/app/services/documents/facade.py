@@ -1,12 +1,13 @@
 """Local document workflow with immutable input versions and explicit publication."""
 
 import asyncio
-import re
-from decimal import Decimal
-from typing import Any
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any, TypedDict
 from uuid import UUID, uuid4
 
 from pydantic import ValidationError as SchemaError
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import settings
@@ -33,7 +34,6 @@ from app.schemas.documents import (
     RunRead,
     RunRestore,
     RunSignal,
-    Scalar,
     SourceIR,
     Target,
 )
@@ -43,7 +43,6 @@ from app.services.documents.entities import identifier_key, label_key
 from app.services.documents.ooxml import (
     DEFAULT_WORKBOOK,
     WorkbookAdapter,
-    cell_labels,
     coordinate,
     digest,
 )
@@ -51,132 +50,51 @@ from app.services.documents.sources import source_ir
 from app.services.file_storage import get_file_storage
 from app.services.file_upload import FileUploadService
 from app.services.kordoc import hwp_table_source
-from app.services.protected_runtime.privacy import token_shaped
+from app.services.protected_runtime.connection import LocalModelConfig
+from app.services.protected_runtime.privacy import token_shaped as token_shaped
+from pipeline.proposal import ProposalError
+from pipeline.proposal import grounding as _grounding
+from pipeline.proposal import supported as supported
+from pipeline.proposal import validate as validate_proposal
+from pipeline.publication import RunState
+from pipeline.workflow import DocumentStages
+from pipeline.workflow import execute as execute_workflow
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-NUMBER = re.compile(
-    r"(?:(?:견적액|금액|공급가액|단가|수량)\s*[:=]?\s*)?([+-]?(?:0|[1-9][0-9]{0,14}|[1-9][0-9]{0,2}(?:,[0-9]{3})+)(?:\.[0-9]+)?)\s*(?:원|개|KRW)?"
-)
-# Reviewed-change fields the app sets. A correction is compared to its prior change without them.
+# Reviewed fields are app-owned and do not change the original proposal's identity.
+_supported = supported
 _APP_FIELDS = {"origin", "row_key", "grounding", "grounding_issues"}
-_IDENTIFIER_TAGS = ("번호", "계좌", "코드", "id", "연락처", "사번", "식별자")
-# Row problems the user must resolve before a draft exists (user decisions 2026-11-26).
-_REVIEW_ROW_ISSUES = {
-    "ROW_KEY_STALE_BINDING",
-    "ROW_KEY_AMBIGUOUS_COLUMN",
-    "ROW_KEY_AMBIGUOUS_RECORD",
-}
 
 
-def _value_units(value: Scalar, evidence: list[Evidence]) -> list[Evidence]:
-    """The cited units that carry the proposed value. Other cited units only anchor the row."""
-    if type(value) in {int, float}:
-        return [
-            item
-            for item in evidence
-            if item.exact
-            and not any(tag in (item.column_header or "").casefold() for tag in _IDENTIFIER_TAGS)
-            and NUMBER.fullmatch(item.text.strip())
-        ]
-    if isinstance(value, str) and value:
-        return [
-            item
-            for item in evidence
-            if item.exact and (value == item.text.strip() or value in item.text.split("|"))
-        ]
-    return []
+class _ExecutionContext(TypedDict):
+    scope: str
+    engine: str
+    local_model: LocalModelConfig
+    terms: dict[str, str]
+    aliases: dict[str, str]
+    targets: dict[str, str]
+    evidence: dict[str, str]
+    instruction: str
+    proposal_schema: dict[str, Any]
 
 
-def _leaf(item: Evidence) -> str | None:
-    """A data cell's own header: the leaf of its header path, normalized for width, case and
-    spaces only (`견적액(원)` stays a different header from `견적액`).
-
-    Units outside tables, and table units of an IR saved before header paths existed, have none.
-    """
-    if item.cell_role != "data" or not item.header_path:
-        return None
-    return label_key(item.header_path[-1])
+@dataclass(frozen=True)
+class _SelectedExecution:
+    context: _ExecutionContext
+    dictionary: tuple[dict[str, str], dict[str, str]]
+    column_binding: str
 
 
-def _table_of(record_ref: str) -> str:
-    """`section:table` of a record reference (`section:table:row` or a form's `section:table`)."""
-    return ":".join(record_ref.split(":")[:2])
+_DocumentStages = DocumentStages[_SelectedExecution, RunState, dict[str, Any], Proposal, RunRead]
+_WorkflowRunner = Callable[[_DocumentStages], Awaitable[RunRead]]
 
 
-def _supported(value: Scalar, evidence: list[Evidence]) -> bool:
-    units = _value_units(value, evidence)
-    if type(value) in {int, float}:
-        numbers = {
-            Decimal(match[1].replace(",", ""))
-            for unit in units
-            if (match := NUMBER.fullmatch(unit.text.strip()))
-        }
-        return numbers == {Decimal(str(value))}
-    return bool(units)
-
-
-def _grounding(
-    change: CellChange, target: Target, evidence: list[Evidence]
-) -> tuple[Grounding, list[GroundingIssue]]:
-    """Direct evidence must hold the value in the target's field and in the target's row.
-
-    Only the cited units that carry the value are compared with the target's field, by the leaf of
-    their header path; every cited unit must agree on the row. Review is the answer whenever the
-    match is in doubt: a value in a header cell or an unclear table, a header that differs or that
-    two columns (or two tables for the same identifier) share, an identifier that differs or that
-    several records share, cited data cells from different records of one table, a stale approved
-    binding or an ambiguous identifier column. A missing header or an empty identifier cannot prove the match either: the change is
-    drafted as unverified, with the cause in the issues. Null never equals null. Without any
-    approved binding, row identifiers are not compared.
-    """
-    if change.basis != "direct" or not _supported(change.value, evidence):
-        return "unsupported", []
-    values = _value_units(change.value, evidence)
-    field = label_key(target.column_header or target.field_hint)
-    headers = [_leaf(item) for item in values]
-    review: set[GroundingIssue] = set()
-    if any(item.cell_role == "header" for item in values):
-        review.add("COLUMN_LAYOUT_UNCLEAR")
-    if field is not None and any(header not in {None, field} for header in headers):
-        review.add("COLUMN_HEADER_MISMATCH")
-    if field is not None and any(
-        item.header_ambiguous and header == field for item, header in zip(values, headers)
-    ):
-        review.add("COLUMN_HEADER_AMBIGUOUS")
-    for issue in [target.row_key_issue, *(item.row_key_issue for item in values)]:
-        if issue in _REVIEW_ROW_ISSUES:
-            review.add(issue)
-    row = identifier_key(target.row_key)
-    known = {identifier_key(item.row_key) for item in evidence} - {None}
-    records: dict[str, set[str]] = {}
-    for item in evidence:
-        if item.record_ref:
-            records.setdefault(_table_of(item.record_ref), set()).add(item.record_ref)
-    if (
-        len(known) > 1
-        or (row is not None and known - {row})
-        or any(len(refs) > 1 for refs in records.values())
-    ):
-        review.add("ROW_KEY_MISMATCH")
-    if review:
-        return "unsupported", sorted(review)
-    issues: set[GroundingIssue] = set()
-    if field is None or None in headers:
-        issues.add("COLUMN_HEADER_MISSING")
-    bound = target.row_key is not None or target.row_key_issue is not None
-    if bound and row is None:
-        issues.add(target.row_key_issue or "ROW_KEY_NOT_APPROVED")
-    for item in values if bound else []:
-        if identifier_key(item.row_key) is None:
-            issues.add(item.row_key_issue or "ROW_KEY_NO_COLUMN")
-    if any(issue.startswith("ROW_KEY") for issue in issues):
-        return "unverified_row", sorted(issues)
-    if issues:
-        return "unverified_column", sorted(issues)
-    return ("verified" if bound else "unbound"), []
-
-
-def _bind_rows(data: bytes, targets: list[Target], binding: EntityBinding) -> None:
+def _bind_rows(
+    data: bytes,
+    targets: list[Target],
+    binding: EntityBinding,
+    workbook: WorkbookAdapter = DEFAULT_WORKBOOK,
+) -> None:
     """Give each target the identifier the user approved for its row's label, if still current.
 
     Without one, `row_key_issue` records why: no approval for the row, or a stale approval whose
@@ -194,7 +112,7 @@ def _bind_rows(data: bytes, targets: list[Target], binding: EntityBinding) -> No
     for target in targets:
         if (row := (target.sheet, coordinate(target.cell)[0])) in approved:
             matched[target.target_ref] = approved[row]
-    labels = cell_labels(data, list({(b.sheet, b.cell) for b in matched.values()}))
+    labels = workbook.cell_labels(data, list({(b.sheet, b.cell) for b in matched.values()}))
     for target in targets:
         bound = matched.get(target.target_ref)
         if bound is None or identifier_key(bound.entity_id) is None:
@@ -267,7 +185,7 @@ class DocumentService:
             [(address.sheet, address.cell) for address in [request, *request.additional_targets]],
         )
         if binding:
-            await asyncio.to_thread(_bind_rows, data, cells, binding)
+            await asyncio.to_thread(_bind_rows, data, cells, binding, self.workbook)
         display_known = all(cell.formatted_value is not None for cell in cells)
         book_ir = SourceIR(
             source_id=book.id,
@@ -375,13 +293,13 @@ class DocumentService:
         if run.status != "READY":
             raise repo.conflict()
         data = await self._base(run)
-        items = await columns.selections(self.db, run, data)
+        items = await columns.selections(self.db, run, data, workbook=self.workbook)
         if target_ref is not None:
             from app.services.protected_runtime.preview import revoke_previews
 
             await columns.store(self.db, run, items, target_ref, choice)
             revoke_previews(f"{self.user}:{self.room}:{run.workbook_id}:")
-            items = await columns.selections(self.db, run, data)
+            items = await columns.selections(self.db, run, data, workbook=self.workbook)
         return [i.read() for i in items]
 
     async def _base(self, run: DocumentRun) -> bytes:
@@ -419,13 +337,14 @@ class DocumentService:
         if image.file_type != "image":
             raise BadRequestError(message="PNG, JPEG 또는 WebP 이미지를 선택하세요.")
         terms, aliases = await room_dictionary(self.db, self.room)
-        result = await process_image(data, terms, aliases)
+        result = await process_image(data, terms, aliases, verify_output=True)
+        evidence_text = result.prompt_text or result.text
         text = await self._copy(
             "OCR-근거.txt",
-            result.text.encode(),
+            evidence_text.encode(),
             mime="text/plain",
             file_type="text",
-            parsed=result.text,
+            parsed=evidence_text,
         )
         redacted = await self._copy("OCR-가림.png", result.png, mime="image/png", file_type="image")
         self.db.add(
@@ -472,29 +391,12 @@ class DocumentService:
         base = await self._base(run)
         targets = {t["target_ref"]: Target.model_validate(t) for t in run.workbook_ir["units"]}
         evidence = {e["evidence_ref"]: Evidence.model_validate(e) for e in run.evidence_ir["units"]}
-        permitted = set(evidence) if allowed is None else allowed & set(evidence)
-        refs = [c.target_ref for c in proposal.changes]
-        if len(set(refs)) != len(refs) or not set(refs) <= set(targets):
-            raise ValidationError(
-                message="Use distinct, selected targets only.", code="INVALID_TARGET"
-            )
+        try:
+            validate_proposal(proposal, targets, evidence, allowed)
+        except ProposalError as exc:
+            raise ValidationError(message=str(exc), code=exc.code) from exc
         groundings: dict[str, tuple[Grounding, list[GroundingIssue]]] = {}
         for change in proposal.changes:
-            previous = targets[change.target_ref].expected_value
-            if previous is not None and change.value is not None:
-                old_type, new_type = type(previous), type(change.value)
-                if old_type is not new_type and not {old_type, new_type} <= {int, float}:
-                    raise ValidationError(
-                        message="The new value must match the selected cell type.",
-                        code="TYPE_MISMATCH",
-                    )
-            if not set(change.evidence_refs) <= permitted:
-                raise ValidationError(
-                    message="Unknown or unapproved evidence.", code="INVALID_EVIDENCE"
-                )
-            # The same vault-free shape check that restore applies (privacy.token_shaped).
-            if isinstance(change.value, str) and token_shaped(change.value):
-                raise ValidationError(message="Unresolved privacy token.", code="INVALID_TOKEN")
             groundings[change.target_ref] = _grounding(
                 change, targets[change.target_ref], [evidence[r] for r in change.evidence_refs]
             )
@@ -582,7 +484,7 @@ class DocumentService:
         )
         return await self.propose(new.id, corrected, prior_changes=previous)
 
-    async def _execution_context(self, run_id: UUID, request: RunExecute) -> dict[str, Any]:
+    async def _execution_context(self, run_id: UUID, request: RunExecute) -> _SelectedExecution:
         from app.services.protected_runtime import (
             DEFAULT_TARGET_TEXT,
             DOCUMENT_INSTRUCTION,
@@ -603,7 +505,8 @@ class DocumentService:
         }
         if set(evidence) != requested:
             raise ValidationError(message="Invalid evidence selection.", code="INVALID_EVIDENCE")
-        terms, aliases = await room_dictionary(self.db, self.room)
+        dictionary = await room_dictionary(self.db, self.room)
+        terms, aliases = (part.copy() for part in dictionary)
         for term in request.additional_terms:
             terms.setdefault(term, "TERM")
         for entry in request.additional_aliases:
@@ -613,9 +516,11 @@ class DocumentService:
             header = unit.get("column_header")
             if header and (kind := HEADERS.get(canonical_key(header, ""))):
                 terms.setdefault(unit["text"], kind)
-        saved = await columns.selections(self.db, run, data, saved_only=True)
+        saved = await columns.selections(
+            self.db, run, data, workbook=self.workbook, saved_only=True
+        )
         rule_binding = columns.protect(saved, terms)
-        return {
+        context: _ExecutionContext = {
             "scope": f"{self.user}:{self.room}:{run.workbook_id}:{run.id}:{rule_binding}",
             "engine": request.engine,
             "local_model": await read_local_model(self.db, self.user),
@@ -629,50 +534,99 @@ class DocumentService:
             "instruction": DOCUMENT_INSTRUCTION,
             "proposal_schema": ModelProposal.model_json_schema(),
         }
+        return _SelectedExecution(context, dictionary, rule_binding)
 
     async def preview(self, run_id: UUID, request: RunExecute) -> dict[str, Any]:
         from app.services.protected_runtime import preview_protected_document
 
-        return await preview_protected_document(**await self._execution_context(run_id, request))
+        selected = await self._execution_context(run_id, request)
+        return await preview_protected_document(**selected.context)
 
-    async def execute(self, run_id: UUID, request: RunExecute) -> RunRead:
+    async def execute(
+        self,
+        run_id: UUID,
+        request: RunExecute,
+        *,
+        orchestrate: _WorkflowRunner = execute_workflow,
+    ) -> RunRead:
         from app.services.protected_runtime import (
             PreviewExpiredError,
             ProtectionError,
+            read_local_model,
+            room_dictionary,
             run_protected_document,
         )
 
-        context = await self._execution_context(run_id, request)
-        if request.engine in {"managed", "claude-managed", "company"} and not (
-            request.allow_external and request.preview_id
-        ):
-            raise ProtectionError(message="전송할 내용을 미리 확인하고 외부 실행을 허용하세요.")
-        # Commit the claim before any network I/O. A duplicate click, independent API worker
-        # or process restart must never cause another outbound call for this run.
         sessions = async_sessionmaker(self.db.bind, expire_on_commit=False)
-        async with sessions.begin() as claiming:
-            claimed = await repo.get(claiming, self.room, run_id)
-            await repo.transition(claiming, claimed, workflow.advance(claimed.status, "claim"))
-        try:
-            workflow.advance(claimed.status, "start")
-            raw = await run_protected_document(
-                **context,
+
+        async def prepare() -> _SelectedExecution:
+            selected = await self._execution_context(run_id, request)
+            if request.engine in {"managed", "claude-managed", "company"} and not (
+                request.allow_external and request.preview_id
+            ):
+                raise ProtectionError(message="전송할 내용을 미리 확인하고 외부 실행을 허용하세요.")
+            return selected
+
+        async def claim() -> RunState:
+            # Commit the claim before any network I/O. Duplicate requests must never send again.
+            async with sessions.begin() as claiming:
+                run = await repo.get(claiming, self.room, run_id)
+                state = workflow.advance(run.status, "claim")
+                await repo.transition(claiming, run, state)
+            return state
+
+        async def check_current(selected: _SelectedExecution) -> None:
+            async with sessions() as checking:
+                # SQLite does not open a transaction for its first SELECT in legacy mode.
+                await checking.execute(text("BEGIN"))
+                active = await repo.get(checking, self.room, run_id)
+                if (
+                    active.status != "EXECUTING"
+                    or await repo.head(checking, self.room, active.workbook_id)
+                    != active.base_version_id
+                ):
+                    raise repo.conflict()
+                if (
+                    await room_dictionary(checking, self.room) != selected.dictionary
+                    or await columns.current_binding(checking, active) != selected.column_binding
+                ):
+                    raise PreviewExpiredError()
+                if (
+                    request.engine in {"local", "claude-local"}
+                    and await read_local_model(checking, self.user)
+                    != selected.context["local_model"]
+                ):
+                    raise PreviewExpiredError()
+
+        async def dispatch(selected: _SelectedExecution, state: RunState) -> dict[str, Any]:
+            workflow.advance(state, "start")
+
+            async def before_send() -> None:
+                await check_current(selected)
+
+            return await run_protected_document(
+                **selected.context,
                 allow_external=request.allow_external,
                 preview_id=request.preview_id,
+                before_send=before_send,
             )
+
+        def decode(raw: dict[str, Any]) -> Proposal:
             try:
-                proposal = Proposal.model_validate(raw)
+                return Proposal.model_validate(raw)
             except SchemaError as exc:
                 raise ValidationError(
                     message="The model did not return a valid Excel proposal.",
                     code="INVALID_PROPOSAL",
                 ) from exc
+
+        async def complete(proposal: Proposal) -> RunRead:
             # The completing session atomically publishes the proposal if the claim is still live.
             async with sessions.begin() as finishing:
                 completed = DocumentService(finishing, self.room, self.user, workbook=self.workbook)
                 return await completed.propose(run_id, proposal, allowed=set(request.evidence_refs))
 
-        except BaseException as exc:
+        async def record_failure(exc: BaseException) -> None:
             # The preview check runs before starting the model or child process.
             signal: RunSignal = "expired" if isinstance(exc, PreviewExpiredError) else "error"
             async with sessions.begin() as recording:
@@ -681,7 +635,10 @@ class DocumentService:
                     await repo.transition(
                         recording, active, workflow.advance(active.status, signal)
                     )
-            raise
+
+        return await orchestrate(
+            DocumentStages(prepare, claim, dispatch, decode, complete, record_failure)
+        )
 
     async def approve(self, run_id: UUID, request: RunApprove) -> RunRead:
         run = await repo.get(self.db, self.room, run_id)

@@ -1,9 +1,16 @@
 import { EventType, PROTOCOL_VERSION, type AGUIEvent } from "@ag-ui/client";
 
+export type CliQuestionData = {
+  id: string;
+  items: { prompt: string; choices: string[] }[];
+};
+
 /** Chat-side signals of one attempt: accepted (with the server-issued run), first text, saving. */
 export type CliStatus =
-  | { type: "start"; run: string | null; engine: string | null }
+  | { type: "start"; run: string | null; engine: string | null; followup?: boolean }
   | { type: "text" }
+  | { type: "question"; question: CliQuestionData }
+  | { type: "question_cancelled"; id: string }
   | { type: "saving" }
   | { type: "done" }
   | { type: "error"; text: string };
@@ -35,7 +42,30 @@ export function cliEventStream(
             type: "start",
             run: typeof item.run === "string" ? item.run : null,
             engine: typeof item.engine === "string" ? item.engine : null,
+            ...(item.followup === "queued" ? { followup: true } : {}),
           });
+          return;
+        }
+        if (item.type === "question") {
+          const question = item.question;
+          if (
+            typeof question?.id !== "string" ||
+            !Array.isArray(question.items) ||
+            !question.items.length ||
+            !question.items.every(
+              (row: { prompt?: unknown; choices?: unknown }) =>
+                typeof row.prompt === "string" &&
+                Array.isArray(row.choices) &&
+                row.choices.every((choice: unknown) => typeof choice === "string"),
+            )
+          ) {
+            throw new Error("실행기의 질문을 확인하지 못했습니다.");
+          }
+          onStatus?.({ type: "question", question });
+          return;
+        }
+        if (item.type === "question_cancelled" && typeof item.id === "string") {
+          onStatus?.({ type: "question_cancelled", id: item.id });
           return;
         }
         if (item.type === "saving") {

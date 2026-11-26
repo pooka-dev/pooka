@@ -64,7 +64,7 @@ it.each([
   });
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <MonitorPanel roomId="room-1" onUseSource={() => {}} />
+      <MonitorPanel roomId="room-1" onUseSource={() => {}} onOpenDocument={() => {}} />
     </QueryClientProvider>,
   );
   expect(await screen.findByText("기기 내 요약 필요")).toBeInTheDocument();

@@ -9,13 +9,17 @@ related-code:
   - backend/app/api/routes/v1/documents.py
   - backend/app/services/documents
   - backend/pipeline/workbook
+  - backend/pipeline/privacy
+  - backend/pipeline/runtime
+  - backend/pipeline/schedule
+  - backend/pipeline/schedule_intent
   - backend/app/services/protected_runtime
   - backend/app/services/monitoring
   - backend/evals
   - backend/tests/test_document_workflow.py
 spec: [docs/specs/document-review.md, docs/specs/protected-runtime.md, docs/specs/desktop-runtime.md]
 adr: [docs/adr/0003-agent-runtime-contract.md, docs/adr/0004-outbound-privacy-boundary.md]
-review: 2026-11-25 기획 독립 검토 완료. 2026-11-26 구현분(평가 앱·공용 계약·결정 8건)의 독립 리뷰는 261126_011에 기록. Excel 독립 설치·사본 교체 범위 독립 리뷰 3회. 독립 읽기 교체와 남은 단계 리뷰 필요
+review: 2026-11-25 기획 독립 검토 완료. 2026-11-26 구현분(평가 앱·공용 계약·결정 8건)의 독립 리뷰는 261126_011에 기록. Excel 독립 설치·사본 교체 범위 독립 리뷰 3회. 2026-11-27 마스킹·로컬 실행기·저장 및 예약 분리 독립 리뷰 완료. 독립 읽기 교체와 남은 단계 리뷰 필요
 acceptance:
   - 버전이 있는 최소 계약과 합성 입력·출력을 공유하고 각 라이브러리가 이웃 구현 없이 개발·평가된다
   - 앱이 시작한 Claude Code와 Codex의 응답·완료·오류·로컬 중단 신호를 같은 실행 계약으로 받는다
@@ -80,6 +84,72 @@ L1~L6와 웹·예약, 실행 조정까지 각 구현을 독립 라이브러리�
 - **L3 → L5.** 복원에는 같은 실행에 묶인 로컬 함수 또는 좁은 호출 인터페이스를 주입한다. 원본은 앱의 로컬 저장소에 두고 외부 발신에서 제외한다. 금고 대응표는 실행 중 RAM에만 두고 파일·직렬화된 계약·이벤트에서 제외한다. 재시작·만료로 금고가 사라지면 실행을 끝내고 새 입력으로 다시 준비한다.
 - **L5 → L6.** 모델 응답은 변경 제안이다. 검증 서비스가 생성한 변경안으로 사본을 만들고, 사본 해시·기준 버전·실행 범위를 검증된 초안 참조에 묶는다. 제품의 인증된 사용자 승인에서 승인 가능한 실행 상태·초안·기준을 재확인하고 확정본을 조건부 갱신한다. SQLite·파일 저장 어댑터에서 경쟁 조건과 파일 준비 후 DB 반영 전 실패를 검증한다.
 - **조립과 교체.** 배포 또는 테스트 구성에서 계약을 통과한 구현을 선택하고, 미지원 버전은 조립 단계에서 차단한다. 같은 프로세스에서 실행하는 라이브러리는 앱 코드와 같은 신뢰 조건으로 검토한다. 파일·네트워크 격리가 필요한 도구는 검증된 로컬 격리 어댑터를 사용한다. 발신 여부가 불명확한 실행을 다른 구현으로 자동 재전송하지 않는다. [실행기 계약](../../../docs/adr/0003-agent-runtime-contract.md) · [보호 실행 사양](../../../docs/specs/protected-runtime.md)
+
+## 남은 백엔드 작업량
+
+2026-11-27 기준으로 파이프라인과 연결 기능에 남은 코드·계약·검증 범위를 산정했다. **S**는 순수 로직이나 동작 한 가지, **M**은 단계 하나와 제품 어댑터의 독립 교체, **L**은 여러 경계나 상태를 함께 검증하는 작업, **XL**은 단계별로 쪼개 병렬 구현하거나 제품 통합 순서를 관리할 작업이다. 기존 제품 경로와 합성 평가에 구현된 동작을 출발점으로 삼는다. 실제 계정·바이너리·기기가 필요한 검증은 각 행에 따로 기록한다.
+
+### 파이프라인 단계
+
+| 작업 | 규모 | 현재 상태와 독립 완료 기준 |
+| --- | --- | --- |
+| 공용 포트·평가 조립 | M | 계약·별도 HTTP 평가 앱·코퍼스 106건은 완료했다. 단계별 포트, 고정 입력과 테스트 대역을 붙여 정상·거절·충돌 사례를 각각 재생하고, 새로 연결하는 참조에 대한 실행 범위 검증을 추가한다. [011 평가 작업](../done/261126_011_stage-eval-contracts.md) · [HTTP 회귀](../../../backend/tests/test_eval_stage_app.py) |
+| L1 Excel 읽기 교체 | M | 독립 wheel·쓰기 교체 완료. 제품 읽기는 기본 파서 결과를 대체 구현과 교차 검사한다. 제품 HTTP에서 기본 읽기 호출 없이 대체 구현으로 읽으면서 대상·타입·기준 검증과 앱의 승인 참조 발급을 유지하는지 확인한다. [워크북 어댑터](../../../backend/app/services/documents/ooxml.py) · [제품 회귀](../../../backend/tests/test_document_workflow.py) |
+| L1 한글·문서 추출 | L | 현재 추출에서 HWP/HWPX 파서 어댑터와 `SourceIR` 변환을 나눈다. 고정 파서로 문단·표 위치와 부분 추출을 확인한 뒤, 실제 kordoc 설치와 형식별 추출 품질을 확인한다. [입력 회귀](../../../backend/tests/test_corpus_io.py) |
+| L2 엔티티 연결 | M | 기존 연결 로직에 기준표와 방별 승인 규칙을 주입한다. 고정 IR로 동명이인, 상충 ID, 다른 방의 별칭, 자동 연결 근거를 검증한다. [근거 회귀](../../../backend/tests/test_document_grounding.py) |
+| L3 PII 탐지·금고 | L | 규칙 탐지·마스킹·실행별 RAM 금고를 독립 패키지로 분리했다. 앱에서 주입하는 NER를 포함해 타임아웃과 단서 없는 인명 누락 사례에서 미보호 본문을 차단하는지 확인하고, 실제 NER의 누락·과탐을 독립 표본으로 측정한다. [PII 회귀](../../../backend/tests/test_corpus_privacy_runtime.py) |
+| L4 실행기·발신 | L | 로컬 Claude Code·Codex 이벤트 어댑터를 독립 패키지로 분리했다. 적격 보호 실행은 차단 시 0회, 동의 시 동일 바이트 1회 발신을 다시 검증한다. 실제 구독 CLI의 완료·오류·로컬 중단을 각 실행 경계에서 확인한다. [CLI 회귀](../../../backend/tests/test_corpus_cli_runtime.py) · [022 런타임 계약](261125_022_agent-runtime-contract.md) |
+| L5 제안 검증·초안 | L | 응답 파싱·토큰 복원과 대상·기준·근거 검증을 나눈다. 고정 응답과 금고·워크북 대역으로 이번 금고가 발급하지 않은 토큰과 낡은 기준을 거절하고, 정상 제안의 사본이 수식·병합을 보존하는지 검증한다. [문서 런타임 회귀](../../../backend/tests/test_corpus_document_runtime.py) |
+| L6 상태 전이·게시 | L | 상태 판정과 SQLite·파일 저장 어댑터를 나눈다. 동시 승인, 중복 시도, 사본 준비 후 저장 실패에서 확정본과 이전 버전의 복구를 확인한다. [제품 회귀](../../../backend/tests/test_document_workflow.py) |
+| 보호 문서 실행 조정·제품 통합 | XL | 모든 단계의 테스트 대역으로 실패·취소·늦은 응답을 재생한다. 단계별로 하나씩 교체하고 HWP 공지에서 Excel 승인까지 실제 API를 검증한다. 적격 실행기의 발신 본문, `B4` 변경과 `C4` 수식·병합 보존, 승인 전 확정본을 확인한다. [교체 기준](#병합과-교체-기준) |
+| 브라우저 수집 | L | 가상 캡처로 불완전 수집·로그인 대기·같은 Space 재개를 검증한다. 계정 라벨과 Space의 연결은 결정이 남았다. 실제 ego-lite 재개와 OCR 품질은 각각 별도로 확인한다. [브라우저 회귀](../../../backend/tests/test_corpus_web_browser.py) · [005 브라우저](261125_005_desktop-browser.md) |
+| 웹 변경 비교 | S | 기존 스냅샷 비교 로직을 브라우저 없이 실행하고, 앱의 방·범위 검증을 거친 동일 범위 입력에서 무변경과 변경 근거를 확인한다. [웹 범위 회귀](../../../backend/tests/test_monitoring_scope.py) |
+| 예약 워커 통합 | L | 예약 요청 인식과 회차 계산을 분리했다. 제품에서 기존 SQLite 실행권을 쓰며, 재시작·중복·늦은 결과·실패에도 성공 기준과 사용자 확인이 유지되는지 확인한다. [예약 계산](../../../backend/app/services/monitoring/schedule.py) · [경합 회귀](../../../backend/tests/test_monitoring_races.py) |
+
+### 기능별 백엔드 확장
+
+| 기존 작업 | 규모 | 먼저 분리할 변경과 확인할 조건 |
+| --- | --- | --- |
+| [022 일반 CLI 채팅](261126_022_agent-chat-basics.md) | M + L | M에서 턴 요약·`sent`와 실행기별 지원 기능 보고를 작은 변경으로 나눈다. L에서 Claude 요청·응답, 같은 실행 금고와 대기·만료 상한을 transcript로 검증한다. Codex 연결은 지원 기능과 설정 확인 후 진행한다. 방별 실행기·노력 설정은 저장까지 완료했다. |
+| [002 보호 DOCX](../pending/261126_002_protected-docx-output.md) | L | 고정 HWP 근거와 가명 응답으로 로컬에서 내용을 복원해 DOCX를 생성한다. 채팅 카드의 미리보기·근거, 권한 있는 원본 다운로드와 복원 내용의 외부 재전송 차단을 확인한다. |
+| [023 형식 유지 가명 사본](261126_023_file-pseudonymization.md) | XL | Phase 1은 텍스트·붙여넣기와 MD·TXT·CSV·DOCX·XLSX·HWPX부터 검증한다. 이미지 호환은 Phase 2, PPTX·PDF·HWP 바이너리 등은 이후로 둔다. 유형별 잔여 검사와 복원 뒤 방 작업 폴더 경계에서 실제 CLI 왕복을 검증한다. F5~F7의 결정과 검사 불가 부위 정책은 023에 따른다. |
+| [020 예약 외부 동의·방문 증거](261126_020_daily-summary-consent.md) | L + L | 현재 010 웹·예약 경로에서 두 변경을 병렬로 진행한다. 하루 단위 승인에는 SQLite 마이그레이션·날짜와 설정 변경·발신 직전 확인이 필요하다. 방문 화면은 캡처·가림·보관 기간·저장 한도를 함께 검증한다. |
+
+### 2026-11-27 백엔드 모듈 분리
+
+| 모듈 | 구현 범위 | 기존 제품 연결 |
+| --- | --- | --- |
+| [마스킹](../../../backend/pipeline/privacy/) | 정형 탐지, 사전·별칭, 실행별 금고, 응답 복원 | 일반 CLI·보호 문서·웹에 같은 규칙과 금고를 사용한다. NER 선택과 금고 수명은 앱이 관리한다. |
+| [로컬 실행기](../../../backend/pipeline/runtime/) | Claude Code·Codex 바이너리 탐색, 프로세스 수명과 표준 입출력, 실행 신호와 텍스트 파싱 | 앱이 승인된 가명 입력, 방별 작업 폴더, 타임아웃, 응답 복원과 채팅 이벤트를 연결한다. |
+| [예약 요청 인식](../../../backend/pipeline/schedule_intent/) | 한국어의 일간·단일 요일 주간·분 간격 요청에서 주기를 추출 | 방 소유자를 확인하는 미리보기 API가 구조화된 주기 또는 `null`을 반환한다. |
+| [예약 등록·회차 계산](../../../backend/pipeline/schedule/) | 첫 실행 시각, 서머타임, 이미 지난 회차와 재개 시 확인 여부 판정 | 기존 등록 API와 SQLite 워커가 같은 계산기를 호출한다. 등록과 실행권 저장은 앱이 담당한다. |
+| [CLI 턴 저장](../../../backend/app/services/protected_runtime/persistence.py) · [웹 결과 게시](../../../backend/app/services/monitoring/publication.py) | 로컬 답변·회차 결과를 기존 SQLite 세션과 파일 저장 경로에 기록 | 완료한 턴과 방 수정 시각을 한 트랜잭션에 저장한다. 웹 게시에서는 유효 회차와 대상 범위를 확인한 후 기준과 근거 파일을 갱신한다. |
+
+앞의 네 모듈은 각 경로에서 독립 wheel을 빌드한다. 독립 사용은 앱이 없는 가상 환경에서 검증한다. 제품 wheel에도 같은 모듈이 포함되어 있으므로 독립 wheel과 제품 wheel은 별도 가상 환경에 설치한다.
+
+독립 검토에서 잘못된 CLI 완료 알림과 Codex 누적 출력 한도, 모호한 예약 문장과 과도하게 긴 시간대 입력을 재현했다. 회귀 테스트에 반영하고 [2026-11-27 검증](../v1-checkpoints.md#2026-11-27-백엔드-검증)에 통합 테스트 결과를 기록했다.
+
+### 착수 체크포인트
+
+아래 순서는 [백엔드 모듈별 실행 태스크](#백엔드-모듈별-실행-태스크)에 연결했다.
+
+- [ ] **첫 변경**에서 공용 포트와 테스트 대역을 준비하고 Excel 읽기 단독 교체를 검증한다. Excel 읽기 회귀는 공용 포트 작업과 병렬로 준비할 수 있다.
+- [ ] **병렬 변경**에서 L1 한글·L2·L5·L6, L3·L4, 웹·예약의 합성 입력과 첫 단독 검증을 진행한다. 실제 Claude Code·Codex 왕복, kordoc·NER·OCR 품질 검증은 필요한 환경을 갖춘 작업에서 각각 시작한다.
+- [ ] **제품 통합**에서 보호 문서에 통과한 구현을 하나씩 교체한 뒤, 웹·예약 제품 연결을 각각 검증한다. 실제 포털 재개와 Windows 설치·피크 메모리는 각각 [데스크톱](../v1-checkpoints.md#데스크톱), [플랫폼과 계정 검증](../v1-checkpoints.md#플랫폼과-계정-검증)과 해당 작업 문서에 결과를 기록한다.
+
+## 백엔드 모듈별 실행 태스크
+
+[프로젝트 로드맵](../../roadmap.md#모듈별-진행-상태)을 구현 단위로 나눴다. 각 파일에서 착수 조건, 모듈 소유 범위, 완료 조건과 검증 명령을 확인한다. 태스크의 현재 상태는 [에픽 작업 표](../README.md#작업)와 각 파일의 frontmatter를 기준으로 관리한다.
+
+| 모듈 | 구현 태스크 | 경계와 연결 |
+| --- | --- | --- |
+| 공용 계약·평가 | [001 포트·픽스처](261127_001_stage-ports-and-fixtures.md) · [014 평가 콘솔 백엔드](../done/261127_014_eval-console-backend.md) | 001은 첫 착수. 개발용 콘솔은 평가 앱을 재사용하고 식별 열 승인 화면 이후 연결한다. |
+| 문서 입력·대상 | [002 Excel 읽기](261127_002_workbook-reader-stage.md) · [003 원문 추출](261127_003_document-source-stage.md) · [004 엔티티 연결](261127_004_document-entity-stage.md) | Excel 읽기와 공용 포트를 함께 시작한다. 원문과 엔티티는 고정 입출력으로 병행한다. 화면의 식별 열 승인은 [013 화면 작업](261125_013_agent-pipeline-frontend.md)과 [016 계약](261125_016_document-contracts.md)에 연결한다. |
+| 마스킹·전송·로컬 실행 | [008 PII·금고](261127_008_privacy-stage-integration.md) · [009 로컬 실행기](261127_009_local-runtime-stage-integration.md) | 이미 분리한 wheel 위에서 단계별 교체와 제품 연결을 검증한다. 실제 구독 계정은 [021 왕복 작업](261126_021_cli-pii-roundtrip-e2e.md), 파일 사본은 [023 파일 작업](261126_023_file-pseudonymization.md)에서 이어간다. |
+| 문서 제안·게시·조립 | [005 제안·초안](261127_005_document-proposal-stage.md) · [006 승인·게시](261127_006_document-publication-stage.md) · [007 제품 흐름 조립](261127_007_protected-workflow-integration.md) | 005와 006은 대역으로 각각 시험한다. 007은 합성 조립부터 시작하고 통과한 단계를 한 번에 하나씩 교체한다. [보호 DOCX](../pending/261126_002_protected-docx-output.md)는 별도 기존 작업이다. |
+| 브라우저·웹 비교 | [010 수집](261127_010_browser-capture-stage.md) · [011 스냅샷 비교](261127_011_web-snapshot-comparison.md) | 비교를 수집기 없이 시험한다. 실제 브라우저 인계 준비는 [005 브라우저](261125_005_desktop-browser.md)에서 병행한다. |
+| 예약 등록·회차 | [012 워커 조립](261127_012_schedule-worker-assembly.md) · [013 예약 등록](261127_013_schedule-task-registration.md) | 012는 회차 실행권과 결과·중단 지점, 013은 채팅 요청 가로채기와 POOKA 명시 등록을 맡는다. 재시작 시 놓친 예약의 확인 화면은 023과 연결한다. [020 외부 동의·방문 증거](261126_020_daily-summary-consent.md)와 [023 화면](261125_023_zero-ui-workspace.md)의 범위를 각각 유지한다. |
+| 로컬 저장·접근 | [002 SQLite·파일 저장](261125_002_sqlite-desktop-storage.md) | 공용 용량·복구·내보내기는 기존 저장 작업에서 이어간다. 방 접근과 문서·예약의 상태 전이는 해당 제품 경로의 수용 조건에서 확인한다. |
 
 ## 단계별 HTTP 계약
 

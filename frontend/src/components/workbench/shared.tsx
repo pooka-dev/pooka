@@ -93,6 +93,7 @@ export interface RuntimeInfo {
   id: string;
   label: string;
   installed: boolean;
+  live_input?: boolean;
   auth: "unknown" | "not_required" | "not_configured" | "configured";
   protected: boolean;
   available: boolean;

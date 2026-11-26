@@ -103,7 +103,7 @@
       <div class="ctl-doc-actions">
         ${approved
           ? downloadLink(2,"확정본 v2 다운로드")
-          : '<button type="button" data-action="ctl-approve" class="ctl-btn ctl-primary">이 변경 확정</button>'}
+          : '<button type="button" data-action="ctl-approve" class="ctl-btn ctl-primary">이 버전 확정</button>'}
         ${downloadLink(1,approved ? "이전 v1 다운로드" : "현재 v1 다운로드")}
         ${approved ? "" : '<button type="button" class="ctl-text" data-action="ctl-later">나중에 검토</button>'}
       </div>

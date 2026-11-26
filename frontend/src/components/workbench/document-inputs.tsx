@@ -2,6 +2,11 @@
 
 import { useId, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
+import {
+  emptyEntityBinding,
+  entityBindingPayload,
+  EntityBindingFields,
+} from "./entity-binding-fields";
 import { ImageRedactionPanel } from "./image-redaction-panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -100,6 +105,15 @@ export function DocumentInputs({
   const [source, setSource] = useState<InputFile | undefined>(snapshot);
   const [sheet, setSheet] = useState("");
   const [additional, setAdditional] = useState("");
+  const [binding, setBinding] = useState(emptyEntityBinding);
+  function selectBook(file?: InputFile) {
+    setBook(file);
+    if (file?.id !== book?.id) setBinding(emptyEntityBinding);
+  }
+  function selectSource(file?: InputFile) {
+    setSource(file);
+    if (file?.id !== source?.id) setBinding(emptyEntityBinding);
+  }
   const [cell, setCell] = useState("");
   const action = useWorkbenchAction(() => {});
   return (
@@ -122,12 +136,14 @@ export function DocumentInputs({
               return { sheet: name, cell: address };
             });
           if (extra.length > 31) throw new Error("한 번에 32개 셀까지 선택할 수 있습니다.");
+          const target = { sheet, cell: cell.trim().toUpperCase() };
+          const entityBinding = entityBindingPayload(binding, [target, ...extra]);
           const run = await apiClient.post<DocumentRun>("/workbench/" + path, {
             workbook_id: book.id,
             ...(extra.length ? { additional_targets: extra } : {}),
             source_id: source.id,
-            sheet,
-            cell: cell.trim().toUpperCase(),
+            ...target,
+            ...(entityBinding ? { entity_binding: entityBinding } : {}),
           });
           created(run);
         });
@@ -140,7 +156,7 @@ export function DocumentInputs({
           accept=".xlsx"
           disabled={action.isPending}
           value={book}
-          onSelect={setBook}
+          onSelect={selectBook}
           known={[
             ...files.filter((f) => /\.xlsx$/i.test(f.filename)),
             ...runs.map((r) => ({ id: r.workbook_id, filename: r.workbook_filename })),
@@ -151,7 +167,7 @@ export function DocumentInputs({
           accept=".hwp,.hwpx,.txt"
           disabled={action.isPending}
           value={source}
-          onSelect={setSource}
+          onSelect={selectSource}
           known={[
             ...files.filter((f) => /\.(hwp|hwpx|txt)$/i.test(f.filename)),
             ...runs.map((r) => ({ id: r.source_id, filename: r.source_filename })),
@@ -161,7 +177,7 @@ export function DocumentInputs({
       </div>
       <ImageRedactionPanel
         conversationId={roomId}
-        onEvidence={(id, filename) => setSource({ id, filename })}
+        onEvidence={(id, filename) => selectSource({ id, filename })}
       />
       <div className="grid grid-cols-2 gap-3">
         <label htmlFor={formId + "-0"} className={fieldClass}>
@@ -200,6 +216,12 @@ export function DocumentInputs({
           />
         </label>
       </details>
+      <EntityBindingFields
+        draft={binding}
+        sheet={sheet}
+        disabled={action.isPending || !book || !source}
+        onChange={setBinding}
+      />
       <Button type="submit" disabled={!book || !source || action.isPending}>
         {action.isPending ? "자료 확인 중…" : "근거와 기준값 확인"}
       </Button>

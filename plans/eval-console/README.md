@@ -1,10 +1,10 @@
 # 평가 콘솔
 
-**설계 상태** 초안 · 2026-11-26 · 관련 작업: [025 단계 API](../../agent-work/2611-desktop-first/progress/261125_025_agent-stage-apis.md) · [평가 앱](../../backend/evals/eval_app.py) · [v1 테스트셋](../../backend/evals/corpus/README.md)
+**상태** 개발 환경 검증 · 2026-11-27 · 관련 작업: [025 단계 API](../../agent-work/2611-desktop-first/progress/261125_025_agent-stage-apis.md) · [평가 앱](../../backend/evals/eval_app.py) · [v1 테스트셋](../../backend/evals/corpus/README.md)
 
 ## 사용 장면
 
-에이전트 단계를 고친 개발자나 검토자가 해당 단계의 v1 사례를 화면에서 골라 실행한다. 전부 정답과 일치하면 끝난다. 다르면 첫 불일치 필드 경로를 보고 재현 명령을 복사해 터미널에서 이어 본다. 지금은 같은 일을 `python -m evals.report`와 pytest로 한다.
+에이전트 단계를 고친 개발자나 검토자가 해당 단계의 v1 사례를 화면에서 골라 실행한다. 전부 정답과 일치하면 끝난다. 다르면 첫 불일치 필드 경로를 보고 재현 명령을 복사해 터미널에서 이어 본다. CLI 보고와 위임된 pytest 명령도 상세에서 재현할 수 있다.
 
 ## 결정
 
@@ -54,6 +54,8 @@
 | 데스크톱 스테이징 결과를 확인한다. | `/dev/eval`과 `evals/`가 포함되지 않는다. |
 | 키보드만으로 거르기, 행 선택, 실행을 한다. | 포커스가 보이고 실행 뒤 상세로 포커스가 이동한다. |
 
-## 다음 작업
+## 로컬 실행과 검증
 
-식별 열 승인 화면 다음 순서로 구현한다. 구현할 때는 025 작업에 범위를 추가하고 [디자인 시스템](../design-system/README.md)의 표·상태 칩·포커스 기준을 적용한다.
+`uv run --directory backend python -m evals.serve --work-dir /tmp/pooka-eval`을 실행한다. 다른 터미널에서 `POOKA_EVAL_WORK_DIR=/tmp/pooka-eval npm --prefix frontend run dev -- --hostname 127.0.0.1`으로 Next를 띄운 뒤 `/dev/eval`을 연다. 최신 결과 파일은 `uv run --directory backend python -m evals.report --out /tmp/pooka-eval/latest.json`으로 만들 수 있다. 포트를 바꾸면 Next의 `POOKA_EVAL_PORT`도 같은 값으로 설정한다.
+
+2026-11-27에 Chromium E2E 4개를 통과했다. 평가 서버 실제 실행, 60개 실행기 사례의 일괄 결과와 CLI 집계 대조, 오프라인의 정상·손상 보고서, pytest 명령 복사와 프록시의 외부 출처·등록 외 요청 거절을 확인했다. 프로덕션과 설치본에는 평가 페이지 및 중계를 제외한다. [모듈 E2E 보고서](../../agent-work/2611-desktop-first/phase-1-2-e2e-report.md)

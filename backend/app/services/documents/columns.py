@@ -2,8 +2,9 @@
 
 import asyncio
 import hashlib
+from collections.abc import Iterable
 from dataclasses import dataclass
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert
@@ -12,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import ValidationError
 from app.db.models.document import DocumentRun, ProtectedColumn
 from app.schemas.documents import ColumnRuleInput, ColumnRuleRead, Target
-from app.services.documents.ooxml import FIELD_LABELS, coordinate, inspect_headers
+from app.services.documents.ooxml import DEFAULT_WORKBOOK, FIELD_LABELS, WorkbookAdapter, coordinate
 
 
 @dataclass
@@ -48,22 +49,46 @@ class Selection:
         )
 
 
-async def selections(
-    db: AsyncSession, run: DocumentRun, data: bytes, *, saved_only: bool = False
-) -> list[Selection]:
+async def _saved_rules(
+    db: AsyncSession, run: DocumentRun
+) -> dict[tuple[str, str], ProtectedColumn]:
     rules = await db.scalars(
         select(ProtectedColumn).where(
             ProtectedColumn.conversation_id == run.conversation_id,
             ProtectedColumn.workbook_id == run.workbook_id,
         )
     )
-    saved = {(r.sheet, r.column): r for r in rules}
+    return {(r.sheet, r.column): r for r in rules}
+
+
+def _binding(revisions: Iterable[UUID]) -> str:
+    return hashlib.sha256(
+        ",".join(sorted({str(revision) for revision in revisions})).encode()
+    ).hexdigest()
+
+
+async def current_binding(db: AsyncSession, run: DocumentRun) -> str:
+    """Read the revision of each selected column without reopening the immutable workbook."""
+    saved = await _saved_rules(db, run)
+    keys = {(unit["sheet"], unit["cell"].rstrip("0123456789")) for unit in run.workbook_ir["units"]}
+    return _binding(rule.revision for key, rule in saved.items() if key in keys)
+
+
+async def selections(
+    db: AsyncSession,
+    run: DocumentRun,
+    data: bytes,
+    *,
+    workbook: WorkbookAdapter = DEFAULT_WORKBOOK,
+    saved_only: bool = False,
+) -> list[Selection]:
+    saved = await _saved_rules(db, run)
     targets = [Target.model_validate(t) for t in run.workbook_ir["units"]]
     if saved_only:
         targets = [t for t in targets if (t.sheet, t.cell.rstrip("0123456789")) in saved]
     if not targets:
         return []
-    headers = await asyncio.to_thread(inspect_headers, data, targets)
+    headers = await asyncio.to_thread(workbook.inspect_headers, data, targets)
     result = []
     for target in targets:
         column = target.cell.rstrip("0123456789")
@@ -133,5 +158,5 @@ def protect(items: list[Selection], terms: dict[str, str]) -> str:
         for literal in values:
             if literal and literal.strip():
                 terms.setdefault(literal, item.rule.kind)
-        revisions.append(str(item.rule.revision))
-    return hashlib.sha256(",".join(sorted(set(revisions))).encode()).hexdigest()
+        revisions.append(item.rule.revision)
+    return _binding(revisions)

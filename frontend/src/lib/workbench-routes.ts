@@ -19,18 +19,24 @@ const allowed = {
     `${runs}/${uuid}`,
     columns,
     monitors,
+    "schedules/missed",
+    `${monitors}/(?:task-sources|external-destinations)`,
     `${monitors}/${uuid}/history`,
   ],
   POST: [
     "runtime/local-model/probe",
     "pages",
     `runtime/rooms/${uuid}/alias-candidates`,
+    `runtime/rooms/${uuid}/cli-input-plan`,
+    `runtime/rooms/${uuid}/cli-runs/${uuid}/(?:input|input-plan|answer)`,
     `${room}/documents/image-redactions`,
+    `${room}/file-pseudonyms`,
     `runtime/rooms/${uuid}/cli-chat`,
     runs,
     `${runs}/${uuid}/(?:preview|propose|correct|approve|reject|execute|restore)`,
     monitors,
-    `${monitors}/(?:preview|search)`,
+    `${monitors}/(?:preview|search|schedule-detection|proposals)`,
+    `${monitors}/proposals/${uuid}/confirm`,
     `${monitors}/${uuid}/(?:run|resume|confirm|skip|cancel)`,
   ],
   PUT: [
@@ -43,7 +49,7 @@ const allowed = {
     "storage",
   ],
   PATCH: [`${monitors}/${uuid}`],
-  DELETE: [column, `pages/${uuid}`, `runtime/rooms/${uuid}/aliases`, `${monitors}/${uuid}`],
+  DELETE: [column, `pages/${uuid}`, `runtime/rooms/${uuid}/aliases`, `${monitors}/${uuid}`, `${monitors}/proposals/${uuid}`],
 };
 const routes = new Map(
   Object.entries(allowed).map(([method, paths]) => [

@@ -276,6 +276,21 @@ def _column_header(top: dict[int, dict[str, str]], column: str, row: int) -> str
     return next((top[r][column] for r in above if column in top[r]), None)
 
 
+def validate_selection_structure(
+    data: bytes, addresses: list[tuple[str, str]], *, editable: bool
+) -> None:
+    """Check package and selected structure without interpreting a reader's cell values."""
+    if len(set(addresses)) != len(addresses):
+        raise WorkbookError("Select each worksheet cell only once.")
+    with package(data) as archive:
+        sheets = {name: worksheet(archive, name)[1] for name in {name for name, _ in addresses}}
+        for sheet, address in addresses:
+            if editable:
+                _editable(sheets[sheet], address)
+            else:
+                coordinate(address)
+
+
 def inspect_targets(data: bytes, addresses: list[tuple[str, str]]) -> list[Target]:
     if len(set(addresses)) != len(addresses):
         raise WorkbookError("Select each worksheet cell only once.")

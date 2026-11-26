@@ -15,6 +15,7 @@ stage route or a second time, 422 for a malformed body, 501 for stages compared 
 contract is still open.
 """
 
+import asyncio
 import secrets
 import time
 import uuid
@@ -29,6 +30,7 @@ from fastapi.responses import JSONResponse
 
 from evals import stages
 from evals.corpus_io import compare, load_cases
+from evals.report_summary import ReportCorpusMismatch, read_summary
 from pipeline.contracts import (
     ERROR_STATUS,
     ErrorBody,
@@ -81,6 +83,8 @@ def create_eval_app(token: str, workdir: Path) -> FastAPI:
         raise ValueError("use a random token of at least 16 characters")
     cases = load_cases()
     runs: dict[str, _Run] = {}
+    # Fixtures temporarily change process settings and use the same artifact directory.
+    runner_lock = asyncio.Lock()
     expected = f"Bearer {token}".encode()
 
     app = FastAPI(title="pooka evaluation", docs_url=None, redoc_url=None, openapi_url=None)
@@ -111,9 +115,27 @@ def create_eval_app(token: str, workdir: Path) -> FastAPI:
                     "tdd_ids": case["tdd_ids"],
                     "disposition": kind,
                     "detail": detail,
+                    "effects": sorted(case["effects"]),
                 }
             )
         return {"schema_version": 1, "items": items, "total": len(items)}
+
+    @router.get("/report/latest")
+    async def latest_report() -> dict[str, Any]:
+        try:
+            return read_summary(workdir, cases)
+        except FileNotFoundError as exc:
+            raise EvalError("NOT_FOUND", "No evaluation report exists.", "REPORT_MISSING") from exc
+        except ReportCorpusMismatch as exc:
+            raise EvalError(
+                "VALIDATION_ERROR",
+                "The latest report belongs to another corpus.",
+                "REPORT_CORPUS_MISMATCH",
+            ) from exc
+        except (OSError, ValueError, OverflowError, RecursionError) as exc:
+            raise EvalError(
+                "VALIDATION_ERROR", "The latest report is not usable.", "REPORT_INVALID"
+            ) from exc
 
     @router.post("/cases/{case_id}/runs", status_code=201, response_model=RunCreated)
     async def create_run(case_id: str) -> Any:
@@ -142,22 +164,29 @@ def create_eval_app(token: str, workdir: Path) -> FastAPI:
         if kind == "deferred":
             raise EvalError("DEFERRED", "This stage contract is not decided.", detail)
         run.consumed = True
-        started = time.perf_counter()
-        try:
-            observation = await stages.run(case)
-        except Skipped as skipped:
-            return _envelope(run_id, stage, "SKIPPED", skipped.reason, None, None, started)
-        observed = {
-            "case_id": run.case_id,
-            "output": stages.json_safe(observation.output),
-            "effects": stages.json_safe(observation.effects),
-        }
-        stages.materialize(observation, workdir)
-        mismatch = compare(case, observed, workdir)
-        result = {"effects": observed["effects"], "output_fields": sorted(observed["output"])}
-        return _envelope(
-            run_id, stage, observation.outcome, observation.reason_code, result, mismatch, started
-        )
+        async with runner_lock:
+            started = time.perf_counter()
+            try:
+                observation = await stages.run(case)
+            except Skipped as skipped:
+                return _envelope(run_id, stage, "SKIPPED", skipped.reason, None, None, started)
+            observed = {
+                "case_id": run.case_id,
+                "output": stages.json_safe(observation.output),
+                "effects": stages.json_safe(observation.effects),
+            }
+            stages.materialize(observation, workdir)
+            mismatch = compare(case, observed, workdir)
+            result = {"effects": observed["effects"], "output_fields": sorted(observed["output"])}
+            return _envelope(
+                run_id,
+                stage,
+                observation.outcome,
+                observation.reason_code,
+                result,
+                mismatch,
+                started,
+            )
 
     def endpoint_for(route: str) -> Callable[..., Awaitable[EvalStageResult]]:
         # A factory keeps the route out of the endpoint signature, so it is not a query parameter.

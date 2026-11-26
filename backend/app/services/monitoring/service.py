@@ -12,29 +12,36 @@ from pydantic import ValidationError as SchemaError
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import AlreadyExistsError, AppException, BadRequestError, NotFoundError
-from app.db.models.chat_file import ChatFile
-from app.db.models.conversation import Conversation, Message
+from app.core.exceptions import (
+    AlreadyExistsError,
+    AppException,
+    BadRequestError,
+    ExternalServiceError,
+    NotFoundError,
+)
+from app.db.models.conversation import Conversation
 from app.db.models.monitor import MonitorRule, MonitorRun
 from app.db.session import get_worker_db_context
-from app.repositories.monitor import lock_rule_for_run
-from app.schemas.monitor import MonitorEdit, MonitorInput
+from app.schemas.monitor import MissedSchedule, MonitorEdit, MonitorInput
 from app.services.documents.images import Redaction, process_image
-from app.services.file_upload import FileUploadService
-from app.services.monitoring import scope
+from app.services.monitoring import consent, scope
 from app.services.monitoring.browser import CAPTURE_TIMEOUT, Capture, capture_page
-from app.services.monitoring.schedule import elapsed, next_due
+from app.services.monitoring.power import read_power_state
+from app.services.monitoring.publication import publish as publish
+from app.services.monitoring.schedule import next_due, plan_occurrence
 from app.services.monitoring.summary import (
     PUBLISH_MARGIN,
     SUMMARY_BOUND,
-    line_diff,
     prepare,
     summarize,
 )
+from app.services.monitoring.tasks import process as process_local_task
+from app.services.monitoring.tasks import validate_task
 from app.services.protected_runtime.preferences import room_dictionary
-from app.services.storage_budget import StorageFull
 
 logger = logging.getLogger(__name__)
+_started_at: datetime | None = None
+_recovery_ready: asyncio.Event | None = None
 Action = Literal["run", "resume", "confirm", "skip", "cancel"]
 Sessions = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 Job = tuple[UUID, str, str, int | None, dict | None]
@@ -70,13 +77,16 @@ async def get_rule(db: AsyncSession, room: UUID, rule_id: UUID) -> MonitorRule:
 
 
 async def create(db: AsyncSession, room: UUID, body: MonitorInput) -> MonitorRule:
+    await validate_task(db, room, body.task)
     rule = MonitorRule(
         conversation_id=room,
-        **body.model_dump(),
+        **body.model_dump(mode="json", exclude={"external_consent_destination"}),
         next_due=next_due(
             datetime.now(UTC), body.interval_minutes, body.timezone, body.at_time, body.weekday
         ),
     )
+    if body.allow_external and body.external_consent_destination:
+        consent.grant(rule, body.external_consent_destination)
     db.add(rule)
     await db.flush()
     return rule
@@ -119,6 +129,11 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
     fields = patch.model_dump(exclude_unset=True)
     await _lock(db, rule)
     enabled = fields.pop("enabled", rule.enabled)
+    if fields and rule.task and rule.task["kind"] != "web":
+        raise BadRequestError(
+            "이 예약의 지시나 범위를 바꿀 때는 새 제안을 검토하세요.",
+            code="SCHEDULE_PROPOSAL_REQUIRED",
+        )
     try:
         checked = MonitorInput.model_validate(
             {name: fields.get(name, getattr(rule, name)) for name in MonitorInput.model_fields}
@@ -127,14 +142,17 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
         raise BadRequestError("페이지 주소, 읽기 범위와 주기를 확인하세요.") from exc
     if enabled is None:
         raise BadRequestError("enabled must be a boolean")
+    if enabled:
+        await validate_task(db, rule.conversation_id, checked.task)
     await cancel(db, rule)
     # A changed read scope, including a confirmed account change, starts a new baseline.
-    if (
+    changed_scope = (
         checked.url,
         checked.selector,
         checked.model_dump()["response_scope"],
         checked.account,
-    ) != (rule.url, rule.selector, rule.response_scope, rule.account):
+    ) != (rule.url, rule.selector, rule.response_scope, rule.account)
+    if changed_scope:
         await db.execute(
             update(MonitorRule)
             .where(MonitorRule.id == rule.id)
@@ -157,9 +175,21 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
             checked.weekday,
         )
         rule.missed_count = 0
-    for field, value in checked.model_dump().items():
+    if (
+        changed_scope
+        or rule.summary_engine != checked.summary_engine
+        or rule.timezone != checked.timezone
+        or not checked.allow_external
+    ):
+        rule.external_consent_at = None
+        rule.external_consent_destination = None
+    for field, value in checked.model_dump(
+        mode="json", exclude={"external_consent_destination"}
+    ).items():
         setattr(rule, field, value)
     rule.enabled = enabled
+    if patch.allow_external is True and patch.external_consent_destination:
+        consent.grant(rule, patch.external_consent_destination)
     await db.flush()
     return rule
 
@@ -178,6 +208,7 @@ async def enqueue(db: AsyncSession, rule: MonitorRule, occurrence: str) -> None:
                 MonitorRule.account,
                 MonitorRule.selector,
                 MonitorRule.response_scope,
+                MonitorRule.task,
             )
             .execution_options(synchronize_session=False)
         )
@@ -193,16 +224,34 @@ async def enqueue(db: AsyncSession, rule: MonitorRule, occurrence: str) -> None:
                 account=claim.account,
                 selector=claim.selector,
                 response_scope=claim.response_scope,
+                task=claim.task,
+                checkpoint="queued",
             )
         )
     await db.flush()
     await db.refresh(rule)
 
 
-async def act(db: AsyncSession, rule: MonitorRule, action: Action) -> MonitorRule:
+async def act(
+    db: AsyncSession,
+    rule: MonitorRule,
+    action: Action,
+    *,
+    clock: Callable[[], datetime] | None = None,
+) -> MonitorRule:
     if action == "cancel":
         await cancel(db, rule)
-    elif action == "resume":
+        return rule
+    await _lock(db, rule)
+    if action in {"run", "resume", "confirm"}:
+        paused, woke_at = read_power_state()
+        if paused:
+            raise AlreadyExistsError("절전 뒤 예약 확인이 끝나면 다시 시도하세요.")
+        if action == "run" and rule.enabled and woke_at and rule.next_due <= woke_at:
+            raise AlreadyExistsError(
+                "절전 중 놓친 예약을 확인 중입니다. 잠시 후 목록을 확인하세요."
+            )
+    if action == "resume":
         run = await db.get(MonitorRun, rule.active_id) if rule.active_id else None
         if not run or run.status != "WAITING_AUTH" or run.space_id is None:
             raise AlreadyExistsError("로그인 확인을 기다리는 실행이 없습니다.")
@@ -213,20 +262,32 @@ async def act(db: AsyncSession, rule: MonitorRule, action: Action) -> MonitorRul
                 MonitorRun.status == "WAITING_AUTH",
                 MonitorRun.lease_until > datetime.now(UTC),
             )
-            .values(status="QUEUED", lease_until=None)
+            .values(status="QUEUED")
             .returning(MonitorRun.id)
         )
         if not confirmed:
             raise AlreadyExistsError("로그인 확인 시간이 만료됐습니다. 새 실행을 시작하세요.")
         rule.last_status = "QUEUED"
     elif action in {"confirm", "skip"}:
-        if not rule.missed_count:
+        if not rule.enabled or not rule.missed_count:
             raise AlreadyExistsError("확인할 지난 회차가 없습니다.")
         if rule.active_id:
             raise AlreadyExistsError("현재 실행이 끝나면 다시 확인하세요.")
         count = rule.missed_count
+        pending = plan_occurrence(
+            rule.next_due,
+            clock() if clock else datetime.now(UTC),
+            rule.interval_minutes,
+            rule.timezone,
+            rule.at_time,
+            rule.weekday,
+            awaiting_confirmation=True,
+        )
+        if pending:
+            count += pending.missed_count
+            rule.next_due = pending.next_due
         rule.missed_count = 0
-        occurrence = "missed:" + rule.next_due.isoformat()
+        occurrence = f"missed:{count}:{uuid4().hex}"
         if action == "skip":
             rule.last_status = "SKIPPED_MISSED"
             db.add(
@@ -236,10 +297,14 @@ async def act(db: AsyncSession, rule: MonitorRule, action: Action) -> MonitorRul
                     status=rule.last_status,
                     summary=f"지난 {count}회 건너뜀",
                     source_url=rule.url,
+                    task=rule.task,
+                    checkpoint="removed",
                 )
             )
         else:
             await enqueue(db, rule, occurrence)
+    elif rule.missed_count:
+        raise AlreadyExistsError("놓친 예약의 실행 여부를 먼저 확인하세요.")
     elif not rule.active_id:
         await enqueue(db, rule, f"manual:{uuid4()}")
     await db.flush()
@@ -249,7 +314,7 @@ async def act(db: AsyncSession, rule: MonitorRule, action: Action) -> MonitorRul
 
 async def advance_due(
     db: AsyncSession, now: datetime, *, recovered_at: datetime | None = None
-) -> None:
+) -> int:
     rules = list(
         await db.scalars(
             select(MonitorRule)
@@ -259,38 +324,46 @@ async def advance_due(
         )
     )
     for rule in rules:
+        await _lock(db, rule)
+        if not rule.enabled:
+            continue
         due = rule.next_due
-        count, following = elapsed(
-            due, now, rule.interval_minutes, rule.timezone, rule.at_time, rule.weekday
+        plan = plan_occurrence(
+            due,
+            now,
+            rule.interval_minutes,
+            rule.timezone,
+            rule.at_time,
+            rule.weekday,
+            recovered_at=recovered_at,
+            awaiting_confirmation=rule.missed_count > 0,
+            active=rule.active_id is not None,
         )
-        missed = (
-            (recovered_at is not None and due <= recovered_at)
-            or now - due > timedelta(seconds=20)
-            or rule.missed_count > 0
-            or rule.active_id is not None
-        )
-        values: dict[str, object] = {"next_due": following}
-        if missed:
-            values["missed_count"] = MonitorRule.missed_count + count
+        if plan is None:
+            continue
+        values: dict[str, object] = {"next_due": plan.next_due}
+        if plan.missed_count:
+            values["missed_count"] = MonitorRule.missed_count + plan.missed_count
         claimed = await db.scalar(
             update(MonitorRule)
             .where(MonitorRule.id == rule.id, MonitorRule.next_due == due)
             .values(**values)
             .returning(MonitorRule.id)
         )
-        if claimed and not missed:
-            await enqueue(db, rule, due.isoformat())
+        if claimed and plan.occurrence is not None:
+            await enqueue(db, rule, plan.occurrence)
+    return len(rules)
 
 
 async def claim_job(
-    db: AsyncSession, now: datetime
+    db: AsyncSession, now: datetime, *, clock: Callable[[], datetime] | None = None
 ) -> tuple[UUID, str, str, int | None, dict | None] | None:
     # An uncertain interrupted capture may have handed control to the user. Never replay it.
     expired = list(
         await db.scalars(
             select(MonitorRun).where(
                 MonitorRun.lease_until <= now,
-                MonitorRun.status.in_(("RUNNING", "WAITING_AUTH", "SUMMARIZING")),
+                MonitorRun.status.in_(("RUNNING", "WAITING_AUTH", "SUMMARIZING", "QUEUED")),
             )
         )
     )
@@ -324,10 +397,18 @@ async def claim_job(
     if not pair:
         return None
     run, rule = pair
+    await _lock(db, rule)
+    if rule.active_id != run.id:
+        return None
+    claim_time = clock() if clock else now
     claimed = await db.scalar(
         update(MonitorRun)
-        .where(MonitorRun.id == run.id, MonitorRun.status == "QUEUED")
-        .values(status="RUNNING", lease_until=now + RUN_LEASE)
+        .where(
+            MonitorRun.id == run.id,
+            MonitorRun.status == "QUEUED",
+            (MonitorRun.lease_until.is_(None)) | (MonitorRun.lease_until > claim_time),
+        )
+        .values(status="RUNNING", checkpoint="running", lease_until=claim_time + RUN_LEASE)
         .returning(MonitorRun.id)
     )
     if not claimed:
@@ -338,88 +419,48 @@ async def claim_job(
     return run.id, where["url"], where["selector"], run.space_id, where["response_scope"]
 
 
-async def publish(
-    db: AsyncSession,
-    run_id: UUID,
-    result: Capture,
-    summary: str | None = None,
-    *,
-    now: datetime | None = None,
-) -> None:
-    # Obtain SQLite's writer lock and verify ownership of the execution before saving files.
-    valid = await lock_rule_for_run(db, run_id=run_id)
-    if not valid:
-        return
-    now = now or datetime.now(UTC)
-    run = await db.scalar(
-        select(MonitorRun).where(
-            MonitorRun.id == run_id,
-            MonitorRun.rule_id == valid,
-            MonitorRun.status.in_(("RUNNING", "SUMMARIZING")),
-            MonitorRun.lease_until > now,
+async def recover_interrupted(db: AsyncSession, started_at: datetime) -> None:
+    pairs = await db.execute(
+        select(MonitorRun, MonitorRule)
+        .join(MonitorRule, MonitorRule.active_id == MonitorRun.id)
+        .where(
+            MonitorRun.created_at <= started_at,
+            MonitorRun.status.in_(("QUEUED", "RUNNING", "SUMMARIZING")),
         )
     )
-    if run is None:
-        return
-    rule = await db.get(MonitorRule, valid)
-    assert rule is not None
-    if result.status == "WAITING_AUTH":
-        run.space_id = result.space
-        rule.last_status = run.status = "WAITING_AUTH"
-        run.lease_until = now + timedelta(hours=1)
-        return
-    rule.active_id = run.lease_until = None
-    rule.last_status = run.status = result.status
-    if result.status != "COLLECTED":
-        return
-    if not scope.comparable(rule, run):
-        # Another room, account, URL or selector: never diff across scopes or replace the baseline.
-        rule.last_status = run.status = "SCOPE_MISMATCH"
-        return
-    owner = await db.scalar(
-        select(Conversation.user_id).where(Conversation.id == rule.conversation_id)
-    )
-    previous = await db.get(ChatFile, rule.baseline_id) if rule.baseline_id else None
-    previous_text = previous.parsed_content if previous else None
-    if previous_text == result.text:
-        rule.last_status = run.status = "SKIPPED_NO_CHANGE"
-        return
-    if not owner:
-        raise NotFoundError()
-    label = "기준 페이지 저장" if previous is None else "페이지 변경 감지"
-    diff = line_diff(previous_text or "", result.text)
-    try:
-        source = await FileUploadService(db).upload(
-            user_id=owner,
-            file_data=result.text.encode(),
-            filename=f"monitor-{run.id}.txt",
-            content_type="text/plain",
-        )
-    except StorageFull:
-        rule.last_status = run.status = "STORAGE_FULL"
-        return
-    message = Message(
-        conversation_id=rule.conversation_id,
-        role="assistant",
-        content=f"{label} · {rule.name}\n{rule.url}" + (f"\n\n{summary}" if summary else ""),
-        model_name="local-monitor",
-    )
-    db.add(message)
-    await db.flush()
-    source.message_id = message.id
-    rule.baseline_id = run.source_file_id = source.id
-    rule.baseline_scope = scope.of_run(rule, run)
-    run.summary = summary or (diff[:4000] if previous else label)
-    rule.last_status = run.status = "CHANGED" if previous else "BASELINE_SAVED"
+    for run, rule in pairs:
+        await _lock(db, rule)
+        await db.refresh(run)
+        if rule.active_id != run.id or run.status not in {"QUEUED", "RUNNING", "SUMMARIZING"}:
+            continue
+        # A previously started login resume stays with its original browser Space. The
+        # user can confirm resume again while the original authentication lease is valid.
+        if run.status == "QUEUED" and run.space_id is not None:
+            if rule.enabled and run.lease_until and run.lease_until > started_at:
+                rule.last_status = run.status = "WAITING_AUTH"
+                continue
+        elif rule.enabled and run.status == "QUEUED" and not run.occurrence.startswith("manual:"):
+            prefix, _, remainder = run.occurrence.partition(":")
+            count, _, _ = remainder.partition(":")
+            rule.missed_count += int(count) if prefix == "missed" and count.isdecimal() else 1
+        # Started runs can have already read or sent data. Do not replay them on restart.
+        run.status, run.lease_until = "INTERRUPTED", None
+        rule.active_id, rule.last_status = None, "INTERRUPTED"
+
+    # A startup view must account for every due rule before it lists missed occurrences.
+    while await advance_due(db, started_at, recovered_at=started_at):
+        pass
 
 
-async def schedule_loop() -> None:
-    recovered_at = datetime.now(UTC)
+async def schedule_loop(recovered_at: datetime) -> None:
     while True:
         try:
-            async with get_worker_db_context() as db:
-                now = datetime.now(UTC)
-                await advance_due(db, now, recovered_at=recovered_at)
+            paused, woke_at = read_power_state()
+            if not paused:
+                async with get_worker_db_context() as db:
+                    now = datetime.now(UTC)
+                    cutoff = min(now, max(recovered_at, woke_at)) if woke_at else recovered_at
+                    await advance_due(db, now, recovered_at=cutoff)
         except Exception as exc:
             logger.warning("Monitor schedule unavailable (%s)", type(exc).__name__)
         await asyncio.sleep(3)
@@ -446,6 +487,22 @@ async def run_job(
 ) -> None:
     """Capture one claimed run, summarize a comparable change, and publish the outcome."""
     run_id = job[0]
+    if not job[1]:
+        async with sessions() as db:
+            await process_local_task(db, run_id)
+        return
+    async with sessions() as db:
+        valid = await db.scalar(
+            select(MonitorRun.id)
+            .join(MonitorRule, MonitorRule.active_id == MonitorRun.id)
+            .where(
+                MonitorRun.id == run_id,
+                MonitorRun.status == "RUNNING",
+                MonitorRun.lease_until > datetime.now(UTC),
+            )
+        )
+        if not valid:
+            return
     result = await (capture or capture_page)(*job)
     if result.status == "CANVAS_READY" and result.image is not None:
         async with sessions() as db:
@@ -474,8 +531,13 @@ async def run_job(
 async def capture_loop() -> None:
     while True:
         try:
+            paused, _ = read_power_state()
             async with get_worker_db_context() as db:
-                job = await claim_job(db, datetime.now(UTC))
+                job = (
+                    None
+                    if paused
+                    else await claim_job(db, datetime.now(UTC), clock=lambda: datetime.now(UTC))
+                )
             if job:
                 await run_job(job)
                 continue
@@ -484,7 +546,57 @@ async def capture_loop() -> None:
         await asyncio.sleep(3)
 
 
+async def missed_schedules(db: AsyncSession, owner: UUID) -> list[MissedSchedule]:
+    if _recovery_ready is not None:
+        try:
+            await asyncio.wait_for(_recovery_ready.wait(), timeout=5)
+        except TimeoutError as exc:
+            raise ExternalServiceError(
+                "놓친 예약을 확인하고 있습니다. 잠시 후 다시 열어 주세요."
+            ) from exc
+    elif _started_at is not None:
+        await recover_interrupted(db, _started_at)
+    paused, woke_at = read_power_state()
+    if not paused and woke_at:
+        cutoff = min(datetime.now(UTC), woke_at)
+        while await advance_due(db, cutoff, recovered_at=cutoff):
+            pass
+    rows = await db.execute(
+        select(
+            Conversation.id,
+            MonitorRule.id,
+            Conversation.title,
+            MonitorRule.name,
+            MonitorRule.missed_count,
+        )
+        .join(MonitorRule, MonitorRule.conversation_id == Conversation.id)
+        .where(Conversation.user_id == owner, MonitorRule.enabled, MonitorRule.missed_count > 0)
+        .order_by(MonitorRule.next_due, MonitorRule.id)
+    )
+    return [
+        MissedSchedule(
+            room_id=room, rule_id=rule, room_title=title, rule_name=name, missed_count=count
+        )
+        for room, rule, title, name, count in rows
+    ]
+
+
 async def monitor_loop() -> None:
-    async with asyncio.TaskGroup() as group:
-        group.create_task(schedule_loop())
-        group.create_task(capture_loop())
+    global _recovery_ready, _started_at
+    _started_at = datetime.now(UTC)
+    _recovery_ready = asyncio.Event()
+    try:
+        while not _recovery_ready.is_set():
+            try:
+                async with get_worker_db_context() as db:
+                    await recover_interrupted(db, _started_at)
+                _recovery_ready.set()
+            except Exception as exc:
+                logger.warning("Monitor startup recovery unavailable (%s)", type(exc).__name__)
+                await asyncio.sleep(3)
+        async with asyncio.TaskGroup() as group:
+            group.create_task(schedule_loop(_started_at))
+            group.create_task(capture_loop())
+    finally:
+        _recovery_ready = None
+        _started_at = None

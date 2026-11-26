@@ -1,6 +1,6 @@
 # pooka를 어디까지 단순하게 만들 수 있을까
 
-**설계 상태** 검토 중 · [상위 Zero UI 설계](../README.md) · [기존 설치본 화면](../../current-screens/README.md) · [구현 태스크](../../../agent-work/2611-desktop-first/pending/261125_023_zero-ui-workspace.md)
+**설계 상태** 검토 중 · [상위 Zero UI 설계](../README.md) · [기존 설치본 화면](../../current-screens/README.md) · [구현 태스크](../../../agent-work/2611-desktop-first/progress/261125_023_zero-ui-workspace.md)
 
 **최종 권고는 설치본에서 같은 일을 할 때 매번 살피거나 다시 입력해야 하는 항목부터 줄이는 것이다.** 채팅 입력부, 방 작업의 문서·웹 모니터링, 예약 카드에서 각각 무엇을 접고 어떤 결정을 남길지 검토한다. 기존 채팅·예약(시안의 `스케줄`) 중심 목업은 화면 배치까지 바꾼 비교 후보다. [설치본 화면 기록](../../current-screens/README.md) · [네 제안자의 교차 리뷰](review.md)
 
