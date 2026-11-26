@@ -18,7 +18,7 @@ print(settings.DEBUG)
 ```bash
 cd backend
 
-# Copy the example file (may already exist if generated with --generate-env)
+# Copy the example file
 cp .env.example .env
 
 # Generate a secure secret key
@@ -33,8 +33,8 @@ openssl rand -hex 32
 | `PROJECT_NAME` | `pooka` | Display name for the project |
 | `API_V1_STR` | `/api/v1` | API version prefix |
 | `DEBUG` | `false` | Enable debug mode (verbose errors, auto-reload) |
-| `ENVIRONMENT` | `local` | One of: `development`, `local`, `staging`, `production` |
-| `TIMEZONE` | `UTC` | IANA timezone (e.g. `UTC`, `Europe/Warsaw`, `America/New_York`) |
+| `ENVIRONMENT` | `local` | Use `local` or `development`. Both enable `/docs` and `AI_MODEL=demo`. The desktop app sets `local` |
+| `TIMEZONE` | `UTC` | IANA timezone (e.g. `UTC`, `Asia/Seoul`, `America/New_York`) |
 | `MODELS_CACHE_DIR` | `./models_cache` | Directory for cached ML models |
 | `MEDIA_DIR` | `./media` | Directory for uploaded files |
 
@@ -47,23 +47,17 @@ The chat upload API uses a separate 10 MiB limit. See
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `SECRET_KEY` | (insecure default) | JWT signing key. **Must** be changed in production. Generate with: `openssl rand -hex 32` |
+| `SECRET_KEY` | (insecure default) | JWT signing key, at least 32 characters. Generate with: `openssl rand -hex 32`. The desktop app supplies its own key |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `30` | Access token lifetime |
 | `REFRESH_TOKEN_EXPIRE_MINUTES` | `10080` | Refresh token lifetime (7 days) |
 | `ALGORITHM` | `HS256` | JWT signing algorithm |
-
-Production validation: `SECRET_KEY` must be at least 32 characters and cannot
-use the default value in `ENVIRONMENT=production`.
 
 ### API Key
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `API_KEY` | `change-me-in-production` | Shared API key for programmatic access |
+| `API_KEY` | `change-me-in-production` | Shared key checked by the `ValidAPIKey` dependency. No current route uses it |
 | `API_KEY_HEADER` | `X-API-Key` | HTTP header name for API key |
-
-Production validation: `API_KEY` cannot use the default value in
-`ENVIRONMENT=production`.
 
 
 ## Database (SQLite)
@@ -84,13 +78,12 @@ Ordinary chat uses the local Claude Code or Codex executable and its signed-in a
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `CORS_ORIGINS` | `["http://localhost:3000","http://127.0.0.1:3000","http://localhost:8080"]` | Allowed origins (JSON array) |
+| `CORS_ORIGINS` | `["http://localhost:3000","http://127.0.0.1:3000","http://localhost:8080"]` | Allowed origins (JSON array). The WebSocket cookie check also uses this list |
 | `CORS_ALLOW_CREDENTIALS` | `true` | Allow credentials (cookies) |
 | `CORS_ALLOW_METHODS` | `["*"]` | Allowed HTTP methods |
 | `CORS_ALLOW_HEADERS` | `["*"]` | Allowed HTTP headers |
 
-Production validation: `CORS_ORIGINS` cannot contain `"*"` in
-`ENVIRONMENT=production`.
+Keep explicit loopback origins. Do not use `"*"` with credentials.
 
 ## Local run
 

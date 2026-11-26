@@ -1,7 +1,8 @@
 # 0003 로컬 업무 제어와 교체 가능한 에이전트 런타임
 
 - 날짜 2026-11-25
-- 상태 제안 · 공통 계약 구현 전
+- 상태 제안 · CLI 신호 처리와 세션 보기, 단계 계약 패키지 구현. 로그인한 두 CLI의 실제 왕복 검증과 `AgentRequest`·`AgentEvent`·`AgentResult` 등 공통 계약 타입은 구현 전
+- 갱신 2026-11-26
 - 제품명 **pooka · Privacy-Oriented Orchestration for Knowledge Agents**
 
 ## 맥락과 선택
@@ -18,11 +19,11 @@
 | 포털의 납품일이 달라짐 | 허용한 출처를 읽고 로그인 인계와 복귀를 처리한다. 근거와 필요한 문맥을 고른 후 PII 검사와 전송 정책을 적용한다. | 전달받은 문맥에서 날짜를 비교하고 필요하면 허용된 도구를 요청한다. 지원하는 실행기는 이 범위에서 다음 추론 단계와 문맥 압축을 결정한다. |
 | Excel 셀 변경을 제안함 | 원문 근거, 셀 주소, 기준 버전과 결과 형식을 검증한다. 승인 후 사본을 확정하고 이전 버전을 보존한다. | 셀 변경안 또는 오류를 반환하고 자기 실행을 종료한다. |
 
-따라서 실행기의 완료 이벤트를 받아도 문서는 **승인 대기**일 수 있다. 재개할 때도 pooka의 업무 회차와 공급자의 세션을 따로 식별한다. 위의 채팅 예약 경로는 [설계 시안](../../plans/schedule-prompt-result/README.md)이며, 실제 웹 예약·문서 승인 동작은 [데스크톱 사양](../specs/desktop-runtime.md)과 [문서 사양](../specs/document-review.md)에 있다.
+따라서 실행기의 완료 이벤트를 받아도 문서는 **승인 대기**일 수 있다. 재개할 때도 pooka의 업무 회차와 공급자의 세션을 따로 식별한다. 위의 채팅 예약 경로는 [설계 시안](../../plans/schedule/create.md)이며, 실제 웹 예약·문서 승인 동작은 [데스크톱 사양](../specs/desktop-runtime.md)과 [문서 사양](../specs/document-review.md)에 있다.
 
 ## 제안하는 공통 계약
 
-아래 이름은 구현할 개념이다. 현재 코드의 `AgentSession`은 WebSocket 대화와 PydanticAI 스트림을 다룬다. [현재 대화 세션](../../backend/app/services/agent_session.py)
+아래 이름은 계약의 개념이다. 기존 코드의 `AgentSession`은 데모용 WebSocket 대화와 PydanticAI 스트림을 다루므로([0007](0007-keep-template-surfaces.md)), 이 계약을 코드로 옮길 때는 `RuntimeSession`처럼 다른 이름을 쓴다. [기존 대화 세션](../../backend/app/services/agent_session.py)
 
 | 계약 | 어댑터와 pooka가 주고받는 내용 |
 | --- | --- |
@@ -35,7 +36,13 @@
 
 어댑터는 `capabilities()`로 기능을 알리고, 허용된 요청에 대해 `start(request)`와 `stream(session)`을 제공한다. `cancel(session)`은 중단 처리가 끝났는지 구분한다. `resume(session, context)`은 지원하는 실행기에서만 호출한다. 중단 결과가 불명확하면 회차를 보류하고, 안전한 재개나 사용자 확인을 거친 새 실행으로 이어간다.
 
-첫 범위는 앱이 시작한 로컬 CLI 프로세스의 왕복이다. pooka가 실행·시도 ID를 부여하고 Claude Code의 스트림 출력과 Codex App Server의 표준 입출력을 어댑터에서 정규화한다. 표준 출력에서 진행·성공·실패를 판단하고, 로컬 프로세스가 종료된 것을 확인한 뒤 취소 상태를 기록한다. SQLite 기록과 산출물 검증·승인은 앱에서 확정한다. 라이브러리 호출과 실행 조정은 단일 로컬 백엔드에서 이루어진다. [CLI 왕복 수용 조건](../../agent-work/2611-desktop-first/progress/261125_022_agent-runtime-contract.md)
+첫 범위는 앱이 시작한 로컬 CLI 프로세스의 왕복이다. pooka가 실행·시도 ID를 부여하고 Claude Code의 스트림 출력과 Codex App Server의 표준 입출력을 어댑터에서 정규화한다. 표준 출력에서 진행·성공·실패를 판단하고, 로컬 프로세스가 종료된 것을 확인한 뒤 취소 상태를 기록한다. SQLite 기록과 산출물 검증·승인은 앱에서 확정한다. 라이브러리 호출과 실행 조정은 단일 로컬 백엔드에서 이루어진다.
+
+실행 중 출력은 사용자에게 읽기 전용 피드로 보여 준다. 지금은 `session_view.py`가 시도별 상태와 응답 텍스트 줄을 기록하며, 공통 `AgentEvent` 타입은 아직 없다. 시도마다 FastAPI 메모리에 제한된 버퍼를 두고, 인증·개인정보·보낸 텍스트를 가린 줄만 루프백 NDJSON으로 보낸다. 구독을 열거나 끊어도 실행·발신·저장 횟수는 바뀌지 않는다. [CLI 세션 보기 사양](../specs/protected-runtime.md#실행-중-cli-세션-보기)
+
+### 단계 계약 패키지
+
+단계별 요청·결과 타입, 오류 코드, 016 문서 DTO와 JSON Schema 스냅샷은 `backend/pipeline/contracts/`에 둔다. 이 패키지는 FastAPI·SQLAlchemy·`app` 없이 import되며 제품의 `app/schemas/documents.py`가 같은 객체를 다시 내보낸다. wheel 패키지 목록, 데스크톱 `stage.cjs` 복사 목록과 CI 커버리지 대상에 `pipeline`을 함께 둔다. 단계 구현은 공통 타입과 주입된 인터페이스만 사용하고, FastAPI·DB 세션·앱 설정과의 연결은 앱의 조립 지점에서 맡는다. [공통 계약](../../backend/pipeline/contracts/) · [025 단계 API](../../agent-work/2611-desktop-first/progress/261125_025_agent-stage-apis.md) [CLI 왕복 수용 조건](../../agent-work/2611-desktop-first/progress/261125_022_agent-runtime-contract.md)
 
 ### 사용자 정책에 따른 실행 환경 선택
 

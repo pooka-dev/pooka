@@ -1,6 +1,6 @@
 # 평가 콘솔
 
-상태: 초안 (2026-11-26) · 관련 작업: [025 단계 API](../../agent-work/2611-desktop-first/progress/261125_025_agent-stage-apis.md) · [평가 앱](../../backend/evals/eval_app.py) · [v1 테스트셋](../../backend/evals/corpus/README.md)
+**설계 상태** 초안 · 2026-11-26 · 관련 작업: [025 단계 API](../../agent-work/2611-desktop-first/progress/261125_025_agent-stage-apis.md) · [평가 앱](../../backend/evals/eval_app.py) · [v1 테스트셋](../../backend/evals/corpus/README.md)
 
 ## 사용 장면
 

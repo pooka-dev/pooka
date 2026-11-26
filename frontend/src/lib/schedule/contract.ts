@@ -2,7 +2,7 @@
  * Schedule (web monitoring) API contract shared by the schedule UI parts.
  *
  * "Current" types mirror backend/app/schemas/monitor.py. Types and fields marked
- * `@proposed G#` are the additions in plans/schedule-timeline/README.md and do not exist
+ * `@proposed G#` are the additions in plans/schedule/contract.md and do not exist
  * in the backend yet; remove the tag when the backend ships them.
  */
 

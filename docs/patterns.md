@@ -2,130 +2,152 @@
 
 ## Dependency Injection
 
-Use FastAPI's `Depends()` for injecting dependencies:
+Inject dependencies through the `Annotated` aliases in `app/api/deps.py`. Route
+signatures do not call `Depends()` directly:
 
 ```python
-from app.api.deps import get_db, get_current_user
+from typing import Any
 
-@router.get("/conversations")
+from fastapi import Query
+
+from app.api.deps import ConversationSvc, CurrentUser
+from app.schemas.conversation import ConversationList
+
+
+@router.get("", response_model=ConversationList)
 async def list_conversations(
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    service = ConversationService(db)
-    return await service.get_by_user(current_user.id)
+    conversation_service: ConversationSvc,
+    current_user: CurrentUser,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=100),
+) -> Any:
+    items, total = await conversation_service.list_conversations(
+        user_id=current_user.id, skip=skip, limit=limit
+    )
+    return ConversationList(items=items, total=total)
 ```
 
 > **Important:** Routes never contain direct database calls. All data access
-> goes through a service, which in turn delegates to a repository.
+> goes through a service, which in turn calls repository functions.
 
-Available dependencies in `app/api/deps.py`:
-- `get_db` - Database session
-- `get_current_user` - Authenticated user (raises 401 if not authenticated)
-- `get_current_user_optional` - User or None
+Common aliases in `app/api/deps.py`:
+- `DBSession` - Database session from `get_db_session`
+- `CurrentUser` - Authenticated user (raises 401 if the token is missing or invalid)
+- `CurrentAdmin` - Authenticated user with the admin role
+- `CurrentUserWS` - Authenticated user for WebSocket routes
+- `ValidAPIKey` - API key from the configured header
+- Service aliases such as `UserSvc`, `ConversationSvc`, `FileUploadSvc` and `WorkspaceSvc`
+
+See [permissions.md](permissions.md) for the auth dependencies.
 
 ## Service Layer Pattern
 
-Every feature uses the same pattern: a service class receives a DB session,
-instantiates its repository, and provides business-level methods. Services
+A service class receives a DB session and calls repository functions. Services
 are the **only** layer that raises domain exceptions.
 
 ```python
+from app.repositories import conversation_repo
+
+
 class ConversationService:
     def __init__(self, db: AsyncSession):
         self.db = db
-        self.repo = ConversationRepository()
 
-    async def create(self, data: ConversationCreate, user_id: UUID) -> Conversation:
-        # Business validation
-        return await self.repo.create(self.db, user_id=user_id, **data.model_dump())
+    async def create_conversation(self, data: ConversationCreate) -> Conversation:
+        return await conversation_repo.create_conversation(
+            self.db, user_id=data.user_id, title=data.title
+        )
 
-    async def get_or_raise(self, id: UUID) -> Conversation:
-        conv = await self.repo.get_by_id(self.db, id)
-        if not conv:
-            raise NotFoundError(message="Conversation not found", details={"id": str(id)})
-        return conv
+    async def get_conversation(self, conversation_id: UUID) -> Conversation:
+        conversation = await conversation_repo.get_conversation_by_id(
+            self.db, conversation_id
+        )
+        if not conversation:
+            raise NotFoundError(
+                message="Conversation not found",
+                details={"conversation_id": str(conversation_id)},
+            )
+        return conversation
 ```
 
-All current services follow this pattern: `UserService`, `ConversationService`,
-`FileUploadService`, `FileStorageService`.
+Examples: `UserService`, `ConversationService`, `FileUploadService` and
+`MessageRatingService`. File bytes go through a storage backend
+(`LocalFileStorage` from `get_file_storage()` in `app/services/file_storage.py`),
+which is not a DB service.
 
 ## Repository Layer Pattern
 
-Repositories handle data access only. They contain **no** business logic and
-always use `flush()` instead of `commit()` so the caller controls transactions:
+Repositories are modules of stateless async functions in `app/repositories/`.
+They contain **no** business logic and use `flush()` instead of `commit()`.
+The session dependency commits the transaction:
 
 ```python
-class ConversationRepository:
-    async def get_by_id(self, db: AsyncSession, id: UUID) -> Conversation | None:
-        return await db.get(Conversation, id)
+async def get_conversation_by_id(
+    db: AsyncSession, conversation_id: UUID
+) -> Conversation | None:
+    return await db.get(Conversation, conversation_id)
 
-    async def create(self, db: AsyncSession, **kwargs) -> Conversation:
-        conv = Conversation(**kwargs)
-        db.add(conv)
-        await db.flush()  # Not commit! Let dependency manage transaction
-        await db.refresh(conv)
-        return conv
 
-    async def get_by_user(
-        self, db: AsyncSession, user_id: UUID, skip: int = 0, limit: int = 100
-    ) -> list[Conversation]:
-        result = await db.execute(
-            select(Conversation)
-            .where(Conversation.user_id == user_id)
-            .offset(skip).limit(limit)
-        )
-        return list(result.scalars().all())
+async def create_conversation(
+    db: AsyncSession, *, user_id: UUID | None = None, title: str | None = None
+) -> Conversation:
+    conversation = Conversation(user_id=user_id, title=title)
+    db.add(conversation)
+    await db.flush()  # Not commit. The session dependency owns the transaction.
+    await db.refresh(conversation)
+    return conversation
 ```
+
+Services import them as modules: `from app.repositories import conversation_repo`.
 
 ## Exception Handling
 
 Use domain exceptions in services:
 
 ```python
-from app.core.exceptions import NotFoundError, AlreadyExistsError, ValidationError
+from app.core.exceptions import AlreadyExistsError, NotFoundError
 
-# In service
 if not conversation:
     raise NotFoundError(
         message="Conversation not found",
-        details={"id": str(id)}
+        details={"conversation_id": str(conversation_id)},
     )
 
-if await self.repo.exists_by_email(self.db, email):
+if await user_repo.get_by_email(self.db, email):
     raise AlreadyExistsError(
-        message="User with this email already exists"
+        message="Email already registered",
+        details={"email": email},
     )
 ```
 
-Exception handlers convert to HTTP responses automatically.
+Exception handlers convert these to HTTP responses automatically.
 
 ## Schema Patterns
 
-Separate schemas for different operations:
+Schemas inherit `BaseSchema` from `app/schemas/base.py` and use separate
+models per operation:
 
 ```python
 # Base with shared fields
-class UserBase(BaseModel):
-    email: str
-    full_name: str | None = None
+class UserBase(BaseSchema):
+    email: EmailStr = Field(max_length=255)
+    full_name: str | None = Field(default=None, max_length=255)
+
 
 # For creation (input)
 class UserCreate(UserBase):
-    password: str
+    password: str = Field(min_length=8, max_length=128)
+
 
 # For updates (all optional)
-class UserUpdate(BaseModel):
-    full_name: str | None = None
-    email: str | None = None
+class UserUpdate(BaseSchema):
+    email: EmailStr | None = Field(default=None, max_length=255)
+    full_name: str | None = Field(default=None, max_length=255)
+
 
 # For responses (with DB fields)
-class UserResponse(UserBase):
+class UserRead(UserBase, TimestampSchema):
     id: UUID
-    created_at: datetime
-    updated_at: datetime | None
-
-    model_config = ConfigDict(from_attributes=True)
 ```
 
 ## Frontend Patterns
@@ -154,6 +176,6 @@ const { user, setUser, logout } = useAuthStore();
 import { useChat } from '@/hooks/use-chat';
 
 function ChatPage() {
-    const { messages, sendMessage, isStreaming } = useChat();
+    const { messages, sendMessage, isProcessing } = useChat();
 }
 ```

@@ -25,9 +25,9 @@ v1 사례의 `tdd_ids`는 재생할 입력과 기대 결과가 준비됐음을 �
 
 | 우선 후보 | 제품 테스트 (`backend/` 기준) | 현재 검증 범위와 남은 조건 |
 | --- | --- | --- |
-| API-01 | `tests/test_eval_stage_app.py::test_api01_run_is_bound_to_its_case_and_returns_the_stage_envelope` | 평가 앱이 케이스에 묶인 실행을 발급하고 `/replay` 응답에 버전·실행 ID·단계·결과·이유·관측값과 정답 일치 여부를 담는다. 단계 실행기가 있는 6개 단계만 실행하며 나머지는 501과 pytest 실행기 또는 보류 사유를 반환한다. [평가 앱](../../backend/evals/eval_app.py) |
+| API-01 | `tests/test_eval_stage_app.py::test_api01_run_is_bound_to_its_case_and_returns_the_stage_envelope` | 평가 앱이 케이스에 묶인 실행을 발급하고 `/replay` 응답에 버전·실행 ID·단계·결과·이유·관측값과 정답 일치 여부를 담는다. v1 106건 중 실행기 사례 60건을 실행하고, pytest로 비교하는 46건은 501과 해당 테스트를 반환한다. 보류 사례는 0건이다. [평가 앱](../../backend/evals/eval_app.py) · [구현 기록](done/261126_011_stage-eval-contracts.md) |
 | API-02 | `tests/test_eval_stage_app.py::test_api02_status_codes_do_not_leak_inputs` | 토큰 없음·불일치 401, 미등록 케이스·실행 404, 다른 단계 경로·재호출 409, 형태 오류 422를 확인하고 오류 본문에 제출 값이 없다. 다른 방·실행의 참조 격리는 [025](progress/261125_025_agent-stage-apis.md)의 참조 저장소에서 추가한다. |
-| CTR-01 | — | [025 공통 계약](progress/261125_025_agent-stage-apis.md)에서 단계 요청·결과 타입과 필드 기본값을 정하면 해당 버전으로 JSON 왕복을 검증한다. |
+| CTR-01 | `tests/test_pipeline_contracts.py::test_samples_cover_every_published_model` · `tests/test_pipeline_contracts.py::test_ctr01_typed_token_stays_an_object_only_in_model_proposals` | 공개 모델 8개의 샘플이 JSON Schema 스냅샷과 같은 집합이고, 같은 파일의 매개변수 테스트가 값 타입·생략·`null` 규칙을 왕복으로 확인한다. [공용 계약](../../backend/pipeline/contracts/__init__.py) · [구현 기록](done/261126_011_stage-eval-contracts.md) |
 | CTR-04 | `tests/test_document_workflow.py::test_protected_local_run_and_version_history` | 다른 실행의 셀·근거 참조는 422, 다른 방과 소유자의 실행 조회는 404다. [025 공통 계약](progress/261125_025_agent-stage-apis.md)에서 평가 참조의 시도 격리와 거부 시 조회·복원·발신·저장 횟수를 추가한다. |
 | OUT-01 | `tests/test_document_workflow.py::test_external_approval_sends_exactly_the_selected_one_use_preview` | 미리보기 응답에 만료 시간이 있고 HTTP 전송은 0회다. [025 준비 단계](progress/261125_025_agent-stage-apis.md)에서 CLI 시작·초안 게시도 직접 계수한다. |
 | PII-07 | `tests/test_protected_runtime.py::test_alias_review_only_and_vault_scope_collision_ttl_cleanup` | 실제 금고가 예약 토큰의 원문 입력을 거부한다. [025 준비 단계](progress/261125_025_agent-stage-apis.md)에서 잘못된 구간·탐지기 예외를 주입하고 준비 참조와 발신 0건을 함께 확인한다. |
@@ -336,7 +336,7 @@ XLSX 비교는 실제 사본을 별도로 열어 확인한다. 시트 XML은 허
 
 2026-11-25 독립 검토에서 단계별 부작용 관찰, 일반 CLI와 보호 전송의 구분, 실제 CLI 취소, CI의 라이브러리 테스트 수집을 확인했다. 문서 링크, 케이스 ID 중복과 Markdown 표를 점검했다.
 
-기준 동작은 `backend/`에서 아래 명령으로 확인했다. **87개 통과, 7개 건너뜀**이다. 건너뛴 항목은 RapidOCR 1건, Pillow 4건, 실제 보호 Claude 1건, ONNX Runtime 1건이다. 이 문서의 신규 테스트는 구현 전 설계 상태다.
+기준 동작은 `backend/`에서 아래 명령으로 확인했다. **87개 통과, 7개 건너뜀**이다. 건너뛴 항목은 RapidOCR 1건, Pillow 4건, 실제 보호 Claude 1건, ONNX Runtime 1건이다. 이 기준값은 신규 테스트 구현 전의 상태다. 이후 v1 테스트셋, 평가 앱과 공용 계약 테스트가 추가됐고 2026-11-26 백엔드는 985건 통과·9건 건너뜀·예상 실패 0건이다. [261126_011](done/261126_011_stage-eval-contracts.md)
 
 ```sh
 DEBUG=false .venv/bin/python -m pytest -q -p no:cacheprovider \
@@ -370,4 +370,4 @@ DEBUG=false .venv/bin/python -m pytest -q -p no:cacheprovider \
 | **브라우저 자식의 완료 판정** · WEB-07 | 가상 자식이 성공 결과 출력 뒤 종료 코드 1을 반환하거나 로그인 대기와 성공을 연달아 내면 `COLLECTED`가 나왔다. JSON 배열 1건에는 `AttributeError`가 발생했다. [브라우저 결과 처리](../../backend/app/services/monitoring/browser.py#L85) | 정상 종료와 유일한 유효 결과가 있는 대조군만 수집 성공이다. 위 세 경우는 `BROWSER_ERROR`, 요약·파일·메시지 0건, 이전 기준 보존으로 판정한다. |
 | **포털 계정 변경** · WEB-10, E2E-06 | 코드 대조에서 기준 초기화는 URL·선택자·응답 범위를 비교한다. 제품 계획은 계정을 바꿀 때도 새 기준을 요구한다. 실제 포털의 계정 전환은 이번에 실행하지 않았다. [현재 기준 초기화](../../backend/app/services/monitoring/service.py#L83) · [계정 범위 기획](progress/261125_010_chat-room-web-monitoring.md) | 같은 방·URL·선택 범위에서 합성 계정 A에서 B로 전환한다. B의 첫 성공은 추론 0회와 새 기준 1건, 두 번째 변경은 B의 근거만 사용한다. 계정 범위를 확인할 수 없는 입력은 양쪽 본문을 비교·발신하기 전에 보류한다. |
 | **병렬 라이브러리 교체** · CTR-03/06, API-08 | 제공자 타입·스키마·픽스처를 같은 브랜치에서 함께 바꾸면 직전 소비자와의 호환성은 검증되지 않는다. [공유 계약 계획](progress/261125_025_agent-stage-apis.md#공통-계약을-공유하는-첫-변경) | 승인된 v1 요청·응답과 소비자 검사를 고정하고 새 제공자와 조합한다. 필수 필드를 같은 버전에서 개명한 제공자는 호환성 검사에서 실패한다. 미지원 버전을 연결했을 때 실행·발신은 0회다. |
-| **PII 유형별 품질** · API-07, PII-02 | 제품의 누락률 목표는 유형별이다. 여러 유형을 합친 표본 수만 사용하면 드물게 나온 유형의 누락률을 판단할 수 없다. [계층별 평가 목표](agent-pipeline.md#여섯-계층의-책임과-평가-목표) | 오류 0건에서 유형별 누락률 1% 미만을 개별 단측 95% 상한으로 주장하려면 **그 유형의 독립 구간 299개**가 필요하다. 자료군 중복·표본 부족·분모 0을 기록하고 해당 유형은 판정 보류로 표시한다. |
+| **PII 유형별 품질** · API-07, PII-02 | 제품의 누락률 목표는 유형별이다. 여러 유형을 합친 표본 수만 사용하면 드물게 나온 유형의 누락률을 판단할 수 없다. [계층별 평가 목표](agent-pipeline.md#여섯-계층의-책임과-평가-목표) | 유형별 누락률은 [독립 통계·자원](#ci와-품질-평가)의 표본 기준을 유형마다 따로 충족해야 주장할 수 있다. 자료군 중복·표본 부족·분모 0을 기록하고 해당 유형은 판정 보류로 표시한다. |

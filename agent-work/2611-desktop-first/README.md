@@ -16,7 +16,7 @@
 
 1. 실행 환경 점검(Runtime Doctor)이 Claude Code·Codex CLI와 ego-lite의 설치·연결 상태를 표시한다. 앱에 포함된 OfficeCLI·kordoc·Archify·ego-browser 스킬은 필요한 도구가 준비됐을 때 활성화한다. 외부 프로그램이 필요한 경우 공식 설치 링크를 안내한다.
 2. 사용자는 `문서 검토`, `웹 조사` 같은 작업 유형별로 실행기와 모델의 순서를 저장한다. 이번 작업에서 직접 고른 실행기는 저장된 순서보다 우선한다. 앱은 필요한 도구와 보호 모드 조건을 충족하는지 확인하고 최종 선택과 이유를 표시한다.
-3. HWP/HWPX를 첨부하면 로컬 kordoc이 본문과 표를 추출한다. 기본 경로에서는 사용자가 연결한 로컬 모델이 허용된 원문을 기기 안에서 처리한다. 외부 실행을 허용한 작업은 선택된 문맥을 기기에서 검사·가명처리한 뒤 전송한다. 보호 모드에서는 격리와 실제 전송을 검증한 CLI를 사용한다.
+3. HWP/HWPX를 첨부하면 로컬 kordoc이 본문과 표를 추출한다. 기본 경로는 모델 없이 사용자가 근거를 보고 값을 입력한다. 사용자가 연결한 로컬 모델은 원문을 기기 안에서 처리한다. 외부 실행을 허용한 작업은 선택된 문맥을 기기에서 검사·가명처리한 뒤 전송한다. [ADR 0005](../../docs/adr/0005-model-free-defaults.md) 보호 모드에서는 격리와 실제 전송을 검증한 CLI를 사용한다.
 4. 승인 작업은 원본에서 새 XLSX 사본을 만들고 지정한 셀 값만 교체한다. 일반 Office 편집과 미리보기는 OfficeCLI가 담당한다. 외부 응답의 토큰은 앱이 기기에서 복원한다. 사용자는 결과 카드에서 변경 내용과 출처를 확인하고 초안을 확정한다. 대표 파일 카드에 확정본 하나를 표시하고, 이전 초안·확정본은 버전 기록에서 열거나 복원할 수 있다.
 5. 반복 조사할 때는 페이지 목록에서 출처를 골라 채팅방에 저장하고, 확인할 항목과 실행 주기를 설정한다. 같은 방에서 다음 실행과 로그인 대기 상태, 변경 내용을 확인한다.
 
@@ -44,8 +44,8 @@ flowchart LR
 ### 데스크톱
 
 - Electron 메인이 번들된 Next.js `standalone`과 FastAPI의 시작·종료 및 준비 상태를 관리한다. 앱과 서버는 루프백에서만 연결하고, 런타임 포트·세션 인증·허용 출처를 실행 시점에 정한다. 외부 페이지는 앱의 파일 접근·IPC 권한과 분리된 브라우저 세션에서 연다.
-- 정적 내보내기는 인증·첨부·채팅·미리보기를 루프백 FastAPI와 연결한 뒤 실제 패키징 후보로 검증한다. 채팅은 assistant-ui와 AG-UI, 문서 검토는 A2UI를 사용하고 shadcn/ui와 prompt-kit 컴포넌트를 검토한다. [로컬 실행](progress/261125_001_electron-local-runtime.md) · [채팅·문서 검토](progress/261125_013_agent-pipeline-frontend.md)
-- 앱이 보관하는 데이터는 SQLite와 로컬 파일에 저장한다. 대화·설정·페이지 목록·예약·실행 기록과 파일의 위치·크기·버전 관계는 SQLite에서 관리한다. 원본 첨부·초안·확정본·웹 스냅샷·미리보기는 앱 데이터 폴더에 파일로 보관한다. [015 로컬 실행과 SQLite 기반](progress/261125_015_local-only-runtime.md)
+- 설치본은 Next.js `standalone` 서버를 쓴다. 정적 내보내기는 쓰지 않는다(2026-11-26 결정). 채팅은 assistant-ui와 AG-UI, 문서 검토는 A2UI, 화면 부품은 shadcn/ui와 [pooka 디자인 시스템](../../plans/design-system/README.md)을 쓴다. [로컬 실행](done/261125_001_electron-local-runtime.md) · [채팅·문서 검토](progress/261125_013_agent-pipeline-frontend.md)
+- 앱이 보관하는 데이터는 SQLite와 로컬 파일에 저장한다. 대화·설정·페이지 목록·예약·실행 기록과 파일의 위치·크기·버전 관계는 SQLite에서 관리한다. 원본 첨부·초안·확정본·웹 스냅샷·미리보기는 앱 데이터 폴더에 파일로 보관한다. [015 로컬 실행과 SQLite 기반](done/261125_015_local-only-runtime.md)
 - 사용자가 앱 데이터 폴더에 허용할 용량을 설정하고 항목별 사용량을 확인한다. 한도를 넘기거나 디스크 공간이 부족하면 새 데이터 저장을 멈추고 정리를 안내한다. 원본, 확정본과 이력은 사용자 선택에 따라 정리한다. [002 데스크톱 저장 및 용량 한도](progress/261125_002_sqlite-desktop-storage.md)
 - 앱 세션 인증에 쓰는 값은 실행마다 교체한다. 보호 모드의 토큰 대응표는 작업 세션 메모리에 둔다.
 - 첫 배포본은 macOS Apple Silicon에서 코드 서명과 공증, 클린 설치와 버전 업데이트를 검증한다. 번들에는 앱 구동에 필요한 Python·Node와 문서 런타임을 포함한다. 로컬 모델 실행기는 사용자가 선택해 연결할 수 있다.
@@ -55,13 +55,13 @@ flowchart LR
 - 일반 채팅은 FastAPI에서 Claude Code 또는 Codex를 실행한다. 채팅 설정에서 실행기와 노력 수준을 고른다. 응답·취소·오류를 같은 방에 표시한다. [구독형 CLI 정책](../../docs/specs/protected-runtime.md)
 - 실행기와 모델을 별도로 표시한다. 선택한 실행기가 모델 지정을 지원할 때만 모델을 고를 수 있다. 작업 요청 전에는 사용자가 정한 우선순위와 해당 작업에서 승인한 전송 범위에 따라 다음 후보를 검토한다. 요청을 보낸 뒤에는 실행기·모델·세션을 고정하고 오류를 표시한다.
 - 스킬은 앱이 관리하는 지시 파일이다. 현재 앱의 OfficeCLI·Archify 스킬을 재사용하고 HWP/HWPX 추출과 ego-lite 읽기·로그인 인계를 추가한다. 외부 CLI에는 어댑터를 통해 필요한 스킬 지시와 작업에 허용된 도구만 연결한다. 받은 파일, 추출본, 로컬 복원 결과의 접근 범위는 역할에 맞춰 분리한다. [008 기본 스킬과 문서 작업](progress/261125_008_bundled-skills-and-office-workflow.md)
-- 첫 연결 도구는 Archify다. 로컬 stdio MCP에서 기존 렌더러와 기본 스킬을 제공하고 결과를 지정한 폴더에 저장한다. CLI 선택과 채팅 이벤트 연동은 007에서 진행한다. [009 로컬 Archify](progress/261125_009_local-archify-mcp.md)
+- 첫 연결 도구는 Archify다. 로컬 stdio MCP에서 기존 렌더러와 기본 스킬을 제공하고 결과를 지정한 폴더에 저장한다. CLI 실행 이벤트와 세션 보기는 022에서 다룬다. [009 로컬 Archify](done/261125_009_local-archify-mcp.md)
 
 ### 모델과 개인정보
 
 - 일반 채팅은 구독형 CLI를 기본으로 실행한다. 기기 내 모델은 보호 문서 작업에서 별도 연결한다.
 - 로컬 LLM을 실행하기 어려운 Windows PC는 루프백 FastAPI에 경량 PII 게이트웨이를 두는 경로를 검증한다. 문서 구조·규칙·사전과 CPU NER로 기기에서 검사하고, 사용자가 허용한 외부 추론 결과를 로컬에서 복원한다. [경량 게이트웨이 설계와 성능 목표](lightweight-pii-gateway.md)
-- 보호 모드는 기기 내 탐지 결과를 `[PII_PERSON_1]` 같은 번호 토큰으로 치환한다. 작업 안에서 동일성이 확인된 대상에 토큰을 재사용하고, 모델이 응답에서 토큰을 보존하도록 지시한다. 현재 로컬 모델 연결은 범용 답변 생성과 분리된 개인정보 탐지용이다. [PII 탐지기](../../backend/app/services/pii/local.py) · [토큰 금고](../../backend/app/services/pii/vault.py) · [현재 모델 선택](../../backend/app/agents/assistant.py)
+- 보호 모드는 기기 내 탐지 결과를 `[P1#a7]` 같은 실행별 토큰으로 치환한다([ADR 0004](../../docs/adr/0004-outbound-privacy-boundary.md)). 작업 안에서 동일성이 확인된 대상에 토큰을 재사용하고, 모델이 응답에서 토큰을 보존하도록 지시한다. 현재 로컬 모델 연결은 범용 답변 생성과 분리된 개인정보 탐지용이다. [보호 실행 금고와 토큰](../../backend/app/services/protected_runtime/privacy.py) · [규칙 탐지](../../backend/app/services/pii/rules.py)
 - 클라우드 추론을 선택한 보호 모드에서는 입력·첨부·대화 이력·도구 결과를 전송 직전에 검사한다. 필수 탐지기가 응답하지 않거나 결과가 잘못되면 전송을 중단한다. 제품에서는 탐지한 개인정보에 대한 가명처리로 안내하고, 한글 자료에서 누락과 오탐을 평가한다.
 - 모델 응답에서 현재 금고에 등록된 토큰만 로컬 화면과 허용된 문서 생성에 복원한다. 외부 검색어와 브라우저에서 읽은 본문·스크린샷은 각 전송 경계에서 검사한다. 최종 복원 후 작업이 완료되거나 취소·실패·만료되면 금고를 정리한다. 앱에 저장된 원본과 산출물은 별도의 파일 보존 정책을 따른다. [도구 인자 복원](../../backend/app/agents/pii_capability.py)
 - Presidio는 한국어 개인정보 탐지 후보로 비교한다. 순번 토큰, 로컬 금고, 토큰 일치 복원은 기존 구현을 활용한다. 암호화 금고로 작업을 재개하는 방식은 재개 요구가 확인되면 별도 결정으로 검토한다. [PII 태스크](progress/261125_003_local-pii-and-model-routing.md) · [Presidio 가명처리 예제](https://presidio.dataprivacystack.org/samples/python/pseudonymization/)
@@ -77,7 +77,7 @@ flowchart LR
 - 내 페이지 목록에 이름, URL, 읽을 범위를 저장한다. 채팅방과 수동 작업에서 목록의 필요한 출처를 골라 재사용한다. 반복 작업에는 대상 페이지, 확인할 내용, 실행 주기와 시간대, 모델을 지정한다.
 - 로컬 앱이 실행 중일 때 예약을 확인한다. 지정한 브라우저 프로필에서 페이지를 읽어 직전 성공한 결과와 비교하고, 변경 요약과 출처를 예약을 만든 채팅방에 남긴다. 채팅방이 닫힌 동안 완료한 실행도 나중에 조회할 수 있다. 화면에서 지난 실행, 다음 실행, 로그인 대기와 오류 상태를 확인한다.
 - 변경이 없는 실행은 외부 호출 없이 `SKIPPED_NO_CHANGE`로 남긴다. 로그인 인계와 재개는 `WAITING_AUTH` 체크포인트를 쓰고, 종료·절전 중 놓친 예약은 묶어서 보여준 뒤 사용자 확인을 받는다. 작업과 스킬·실행 조건의 반복 설정은 `Task`·`Skill`·`Trigger` 정의로 관리한다. [010 예약 실행](progress/261125_010_chat-room-web-monitoring.md)
-- 기본 요약은 내 로컬 모델이 수행한다. 이미 로그인한 구독형 CLI를 반복 작업에 지정한 경우, 전송 경계를 검증한 연결에 한해 실행에 필요한 변경분을 로컬에서 검사·가명처리해 보낸다. 모델이 사용할 문맥은 해당 작업의 조건과 발췌 범위로 제한하고, 복원은 결과를 로컬에 저장할 때 적용한다. [010 채팅방별 웹 모니터링](progress/261125_010_chat-room-web-monitoring.md)
+- 기본 요약은 모델 없이 바뀐 줄을 기록하는 `diff`다. 로컬 모델은 선택해 연결한다. 외부 요약 동의는 하루 동안 유효하다([ADR 0006](../../docs/adr/0006-schedule-run-boundary.md), 구현 전). 이미 로그인한 구독형 CLI를 반복 작업에 지정한 경우, 전송 경계를 검증한 연결에 한해 실행에 필요한 변경분을 로컬에서 검사·가명처리해 보낸다. 모델이 사용할 문맥은 해당 작업의 조건과 발췌 범위로 제한하고, 복원은 결과를 로컬에 저장할 때 적용한다. [010 채팅방별 웹 모니터링](progress/261125_010_chat-room-web-monitoring.md)
 - 사용자는 채팅방에 쌓인 웹 변경에서 Office 수정안을 만들 수 있다. 수정안에는 원문 출처와 영향을 받는 셀이나 문단을 표시한다. 사용자가 확인한 초안을 확정본으로 반영하고, 복원은 버전 기록에서 수행한다. [008 문서 작업과 버전 관리](progress/261125_008_bundled-skills-and-office-workflow.md)
 
 ### 배포 범위
@@ -101,49 +101,59 @@ flowchart LR
 
 | id | 제목 | 상태 |
 | --- | --- | --- |
-| [261125_001_electron-local-runtime](progress/261125_001_electron-local-runtime.md) | 로컬 Next.js·FastAPI 실행 | progress |
+| [261125_001_electron-local-runtime](done/261125_001_electron-local-runtime.md) | Electron 로컬 실행 기반 | done |
 | [261125_002_sqlite-desktop-storage](progress/261125_002_sqlite-desktop-storage.md) | 데스크톱 SQLite와 파일 저장 | progress |
 | [261125_003_local-pii-and-model-routing](progress/261125_003_local-pii-and-model-routing.md) | 로컬 PII와 모델 전송 경계 | progress |
 | [261125_004_macos-desktop-release](progress/261125_004_macos-desktop-release.md) | macOS 설치본과 첫 사용 검증 | progress |
 | [261125_005_desktop-browser](progress/261125_005_desktop-browser.md) | 로컬 브라우저 읽기와 사용자 로그인 후 재개 | progress |
-| [261125_006_hosted-mode](drop/261125_006_hosted-mode.md) | 독립 호스팅 웹 배포 | drop |
-| [261125_007_cli-agent-runtime](progress/261125_007_cli-agent-runtime.md) | 로컬 CLI 실행과 사용자 우선순위 | progress |
+| [261125_006_hosted-mode](drop/261125_006_hosted-mode.md) | 독립 호스팅 웹 배포와 공개 검색 | drop |
+| [261125_007_cli-agent-runtime](progress/261125_007_cli-agent-runtime.md) | 작업 유형별 실행기 우선순위 | progress |
 | [261125_008_bundled-skills-and-office-workflow](progress/261125_008_bundled-skills-and-office-workflow.md) | 기본 스킬과 Office 문서·버전 관리 | progress |
-| [261125_009_local-archify-mcp](progress/261125_009_local-archify-mcp.md) | 로컬 CLI용 Archify 도구 연결 | progress |
-| [261125_010_chat-room-web-monitoring](progress/261125_010_chat-room-web-monitoring.md) | 채팅방별 페이지 목록과 예약 실행 | progress |
-| [261125_011_agent-pipeline-eval](progress/261125_011_agent-pipeline-eval.md) | 공용 평가 세트와 계층별 측정 | progress |
-| [261125_012_agent-pipeline-backend](progress/261125_012_agent-pipeline-backend.md) | 데스크톱 파이프라인 백엔드와 실행 계약 | progress |
-| [261125_013_agent-pipeline-frontend](progress/261125_013_agent-pipeline-frontend.md) | 프런트엔드 작업 상태·근거 검토·승인 | progress |
-| [261125_014_assistant-ui-prototype](progress/261125_014_assistant-ui-prototype.md) | assistant-ui 채팅 및 예약 실행 목업 | progress |
-| [261125_015_local-only-runtime](progress/261125_015_local-only-runtime.md) | 로컬 전용 실행과 SQLite 기반 | progress |
-| [261125_016_document-contracts](progress/261125_016_document-contracts.md) | 공용 Unified IR과 Excel JSON Patch 계약 | progress |
-| [261125_017_pooka-project-name](progress/261125_017_pooka-project-name.md) | pooka 프로젝트 명칭과 기존 설치 호환 | progress |
-| [261125_018_subscription-cli-chat](done/261125_018_subscription-cli-chat.md) | Claude Code·Codex 계정 채팅과 노력 수준 | done |
-| [261125_019_ui-ux-planning-workspace](done/261125_019_ui-ux-planning-workspace.md) | UI/UX 설계 작업공간과 공용 스킬 | done |
-| [261125_020_current-screen-inventory](pending/261125_020_current-screen-inventory.md) | 현재 화면 역기획과 캡처 | pending |
-| [261125_021_schedule-prompt-result](pending/261125_021_schedule-prompt-result.md) | 예약시간·프롬프트·결과로 단순화하는 화면 설계 | pending |
-| [261125_022_agent-runtime-contract](progress/261125_022_agent-runtime-contract.md) | 실행기 교체 시 업무 상태와 보호 정책을 유지하는 공통 계약 | progress |
-| [261125_023_zero-ui-workspace](pending/261125_023_zero-ui-workspace.md) | 현재 화면별 선택지와 반복 입력 단순화 | pending |
-| [261125_024_design-system](progress/261125_024_design-system.md) | pooka 공용 토큰·부품과 화면별 적용 검증 | progress |
-| [261125_025_agent-stage-apis](progress/261125_025_agent-stage-apis.md) | 에이전트 라이브러리 병렬 개발·단계 API·교체 검증 | progress |
-| [261125_026_product-landing](done/261125_026_product-landing.md) | 제품 랜딩과 교체 가능한 서비스 소개 | done |
-| [261126_001_agent-corpus-green](done/261126_001_agent-corpus-green.md) | v1 테스트셋 오답 24건 수정(묶음 1~7) | done |
+| [261125_009_local-archify-mcp](done/261125_009_local-archify-mcp.md) | 로컬 CLI용 Archify 도구 연결 | done |
+| [261125_010_chat-room-web-monitoring](progress/261125_010_chat-room-web-monitoring.md) | 채팅방별 로컬 웹 모니터링 | progress |
+| [261125_011_agent-pipeline-eval](progress/261125_011_agent-pipeline-eval.md) | 에이전트 파이프라인 평가 세트와 측정 | progress |
+| [261125_012_agent-pipeline-backend](drop/261125_012_agent-pipeline-backend.md) | 데스크톱 에이전트 파이프라인 백엔드 | drop |
+| [261125_013_agent-pipeline-frontend](progress/261125_013_agent-pipeline-frontend.md) | 프런트엔드 에이전트 작업·문서 검토 흐름 | progress |
+| [261125_014_assistant-ui-prototype](done/261125_014_assistant-ui-prototype.md) | assistant-ui 채팅 및 예약 실행 목업 | done |
+| [261125_015_local-only-runtime](done/261125_015_local-only-runtime.md) | 로컬 전용 실행과 SQLite 기반 | done |
+| [261125_016_document-contracts](progress/261125_016_document-contracts.md) | 공통 문서 표현과 타입이 지정된 JSON 변경안 | progress |
+| [261125_017_pooka-project-name](done/261125_017_pooka-project-name.md) | 프로젝트 이름을 pooka로 변경 | done |
+| [261125_018_subscription-cli-chat](done/261125_018_subscription-cli-chat.md) | 구독형 CLI 중심의 일반 채팅 | done |
+| [261125_019_ui-ux-planning-workspace](done/261125_019_ui-ux-planning-workspace.md) | UI/UX 설계 작업공간 | done |
+| [261125_020_current-screen-inventory](done/261125_020_current-screen-inventory.md) | 현재 화면 역기획 | done |
+| [261125_021_schedule-prompt-result](drop/261125_021_schedule-prompt-result.md) | 예약시간 · 프롬프트 · 결과 | drop |
+| [261125_022_agent-runtime-contract](progress/261125_022_agent-runtime-contract.md) | 교체 가능한 에이전트 런타임 계약 | progress |
+| [261125_023_zero-ui-workspace](pending/261125_023_zero-ui-workspace.md) | 현재 화면에서 업무별 선택과 반복 입력 줄이기 | pending |
+| [261125_024_design-system](progress/261125_024_design-system.md) | pooka 디자인 시스템 적용 | progress |
+| [261125_025_agent-stage-apis](progress/261125_025_agent-stage-apis.md) | 에이전트 라이브러리 병렬 개발과 단계별 API 평가 계획 | progress |
+| [261125_026_product-landing](done/261125_026_product-landing.md) | pooka 랜딩과 교체 가능한 서비스 소개 | done |
+| [261126_001_agent-corpus-green](done/261126_001_agent-corpus-green.md) | v1 테스트셋의 재현된 오답 수정 | done |
+| [261126_002_protected-docx-output](pending/261126_002_protected-docx-output.md) | 보호 근거에 결합한 DOCX 결과 | pending |
+| [261126_003_bundled-skill-packaging](pending/261126_003_bundled-skill-packaging.md) | 설치본의 기본 스킬 패키징과 도구 연결 | pending |
+| [261126_004_windows-light-pii-gateway](pending/261126_004_windows-light-pii-gateway.md) | 저사양 Windows 경량 PII 경로 | pending |
+| [261126_005_windows-desktop-release](pending/261126_005_windows-desktop-release.md) | Windows 설치본과 트레이 실측 | pending |
+| [261126_010_cli-session-view](done/261126_010_cli-session-view.md) | 실행 중 CLI 세션 보기 | done |
+| [261126_011_stage-eval-contracts](done/261126_011_stage-eval-contracts.md) | 단계 평가 앱과 공용 계약 패키지 | done |
+| [261126_020_daily-summary-consent](pending/261126_020_daily-summary-consent.md) | 예약 외부 요약의 하루 단위 동의와 방문 화면 기본 보관 | pending |
+| [261126_012_native-cli-round-trip](../manual-task/261126_012_native-cli-round-trip.md) | 로그인한 Claude Code·Codex 실제 왕복 기록 (NAT-01·NAT-06) (수동) | pending |
 
-**016 문서 계약**의 합성 픽스처와 응답 검증을 다른 작업에서 함께 사용한다. 012와 013은 002·003·007·008의 필요한 부분을 합성 HWP·Excel 한 쌍의 추출→가명처리→CLI→사본 패치→승인으로 연결한다. 011의 폭넓은 평가와 005·010의 웹 수집·반복은 같은 계약을 재사용한다. 001과 004의 설치 검증은 015의 SQLite 개발 실행을 사용한다.
+**016 문서 계약**의 합성 픽스처와 응답 검증을 다른 작업에서 함께 사용한다. 025(012 통합)와 013은 002·003·007·008의 필요한 부분을 합성 HWP·Excel 한 쌍의 추출→가명처리→CLI→사본 패치→승인으로 연결한다. 011의 폭넓은 평가와 005·010의 웹 수집·반복은 같은 계약을 재사용한다. 001과 004의 설치 검증은 015의 SQLite 개발 실행을 사용한다.
 
-**025 병렬 개발 계획**은 012의 백엔드와 011의 평가를 연결한다. 공용 계약과 합성 예제에서 보호 문서, 일반 CLI, 웹 수집·비교, 예약을 병렬 구현·평가한다. 통과한 라이브러리는 조립에서 하나씩 교체하며 첫 제품 통합은 보호 문서로 검증한다.
+**025 병렬 개발 계획**은 백엔드 단계 구현(012의 수용 기준을 제품 통합 관문으로 이어받음)과 011의 평가를 연결한다. 구현을 마친 평가 앱과 계약 패키지는 261126_011, 세션 보기는 261126_010에 기록했다. 공용 계약과 합성 예제에서 보호 문서, 일반 CLI, 웹 수집·비교, 예약을 병렬 구현·평가한다. 통과한 라이브러리는 조립에서 하나씩 교체하며 첫 제품 통합은 보호 문서로 검증한다.
 
 ## 통합 검증 기록
 
 2026-11-25 기준으로 실제 Claude Code의 격리 검사를 포함한 백엔드 테스트 503개가 통과했다. 모델을 별도로 켜야 하는 테스트 1개는 전체 실행에서 건너뛰고 오프라인 Qwen 환경에서 별도로 통과했다. 프런트엔드는 단위 테스트 68개, 실제 Chromium 시나리오 4개를 통과했다. 최종 macOS DMG를 읽기 전용으로 마운트해 HWP 5 근거 → Excel 승인 → 트레이 화면 해제·복귀 → 앱 재실행 후 파일 재열기를 확인했다. [설치 검증](progress/261125_004_macos-desktop-release.md) · [메모리와 플랫폼 검증 범위](../../docs/known-limitations.md)
 
+2026-11-26 문서 정리 후 루트의 `make test`에서 백엔드 테스트 1008개가 통과하고 9개를 건너뛰었다.
+
 ## 백로그
 
 - **사이트에 쓰기와 제출**. 읽기 검증 후 폼 제출·업로드의 필요 범위를 결정한다. 전송 대상과 데이터를 사용자에게 보여주고 로컬에서 확인받는다.
 - **이미지 공지와 픽셀 보호**. [브라우저 태스크](progress/261125_005_desktop-browser.md)에 연결해 RapidOCR의 로컬 텍스트 추출과 픽셀 마스킹을 검증한다. 전송을 허용한 마스킹 이미지에서만 외부 분석을 검토한다.
-- **Windows 설치와 완전 오프라인 모드**. [패키징 검증](progress/261125_004_macos-desktop-release.md)에서 Windows 런타임·트레이와 [경량 게이트웨이](lightweight-pii-gateway.md)의 자원 예산을 확인한다. 완전 오프라인 추론·미리보기는 모델과 자산을 로컬에 준비할 수 있는지 검증한다.
+- **Windows 설치와 완전 오프라인 모드**. [Windows 설치본 태스크](pending/261126_005_windows-desktop-release.md)에서 Windows 런타임·트레이와 [경량 게이트웨이](lightweight-pii-gateway.md)의 자원 예산을 확인한다. 완전 오프라인 추론·미리보기는 모델과 자산을 로컬에 준비할 수 있는지 검증한다.
 - **사내 모델 엔드포인트**. Ollama·vLLM에서 추론 경로 교체, 접근 권한, 인터넷 차단 환경의 문서 작업을 확인한다. 데이터 이동은 선택한 엔드포인트의 실제 위치를 기준으로 표시한다.
-- **터미널 CLI의 선택 프록시**. OpenAI·Anthropic 호환 로컬 엔드포인트를 지정할 수 있는 CLI에서 정규화와 송신 검사 적용을 확인한다. `BASE_URL` 지원, 인증 계약, 도구·파일 경계와 직접 통신 가능성을 각각 검증한다.
+- **터미널 CLI의 선택 프록시**. 텍스트 프록시는 구현됐다([사양](../../docs/specs/protected-runtime.md#터미널용-텍스트-프록시)). CLI별 `BASE_URL` 지원, 도구·파일 경계와 직접 통신 가능성은 각각 검증한다.
 
 ## 회고
 

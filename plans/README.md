@@ -9,13 +9,13 @@
 | 주제 | 설계 상태 | 다음 결정 |
 | --- | --- | --- |
 | [pooka 제품 랜딩](landing/README.md) | 채택 | 웹 홈의 제품 소개와 교체 가능한 서비스 사례, 주요 링크와 좁은 화면 검증 |
-| [pooka 디자인 시스템](design-system/README.md) | 채택 · v2 검토 중 | v2 업무용 밀도와 짝수 단위의 독립 검토. 이후 [교차 리뷰와 개정 기록](design-system/review.md)을 바탕으로 채팅·방 작업 대표 흐름에서 공용 토큰과 검증 기준 적용 |
-| [데스크톱 채팅·예약 가안](zero-ui/desktop/README.md) | 검토 중 | [클릭형 가안](zero-ui/desktop/prototype.html)에서 상단 작업 전환, 실패 회차 찾기와 원문 패널 검토. [배치와 높이 기준](zero-ui/desktop/shell.md) |
+| [pooka 디자인 시스템](design-system/README.md) | 채택 | v2 업무용 밀도와 짝수 단위의 독립 검토. 이후 [교차 리뷰와 개정 기록](design-system/review.md)을 바탕으로 채팅·방 작업 대표 흐름에서 공용 토큰과 검증 기준 적용 |
+| [pooka 예약](schedule/README.md) | 검토 중 | 새 예약의 기본 시간대(기기 vs BE `UTC`)와 방 작업 탭 이름(`웹 모니터링` vs `웹 예약`). BE의 G1–G8 회신. 하루 단위 외부 요약 동의와 화면 보관 기본 켬 구현([만들기](schedule/create.md) · [실행 기록](schedule/runs.md) · [데이터 계약](schedule/contract.md)) |
+| [데스크톱 채팅·예약 가안](zero-ui/desktop/README.md) | 검토 중 | [상단 작업줄 배치](zero-ui/desktop/shell.md)와 이전 B안의 왼쪽 예약을 같은 과업으로 비교. [클릭형 가안](zero-ui/desktop/prototype.html)에서 실패 회차 찾기와 원문 패널 검토 |
+| [CLI 세션 보기](zero-ui/desktop/cli-session.md) | 채택 | 첫 범위 구현. 로그인한 실제 Claude Code·Codex 왕복 확인. [검토 기록](zero-ui/desktop/cli-session-review.md) |
 | [pooka Zero UI](zero-ui/README.md) | 검토 중 | [현재 화면](current-screens/README.md)과 같은 과업을 수행하며 기본 노출 선택지, 실제 필수 결정과 반복 입력이 얼마나 줄었는지 검증. [네 과업과 교차 리뷰](zero-ui/simplification/README.md) |
-| [예약 하루 보기와 회차 데이터 계약](schedule-timeline/README.md) | 초안 | BE와 G1–G8(전체 방 목록, 기간별 회차, 회차 시각·단계·실패 근거, 상태 값 고정) 수용 여부와 필드 이름 회신. 개발 갤러리 `#day`에서 합성 데이터로 확인 |
-| [예약시간 · 프롬프트 · 결과](schedule-prompt-result/README.md) | 검토 중 | 새 예약과 채팅 제안에서 같은 방의 결과로 돌아가는 흐름 검토 |
 | [평가 콘솔](eval-console/README.md) | 초안 | 개발 전용 `/dev/eval`에서 v1 평가 사례를 실행하고 불일치 경로를 확인. 식별 열 승인 화면 다음에 구현 |
-| [현재 화면 역기획](current-screens/README.md) | 검토 중 | 설치본의 예약 등록·결과 확인과 새 시안 비교 |
+| [현재 화면 역기획](current-screens/README.md) | 검토 중 | 설치본의 예약 등록·결과 확인과 새 시안 비교. [경로별 배치 제안](current-screens/routes.md) |
 
 ## 시작과 인계
 

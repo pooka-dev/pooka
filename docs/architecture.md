@@ -3,7 +3,7 @@
 The desktop app owns the workflow, its privacy policy and its local records. The [agent runtime proposal](adr/0003-agent-runtime-contract.md) describes the boundary with interchangeable execution engines. [Current runtime behavior](specs/protected-runtime.md) covers the CLI and document paths available today.
 
 This project follows a **Repository + Service** layered architecture.
-Every feature — users, conversations, files, RAG documents, sync sources — uses
+Every feature — users, conversations, files, document runs, monitors — uses
 the same pattern: **Models → Schemas → Repositories → Services → Endpoints**.
 
 ## Request Flow
@@ -22,18 +22,25 @@ services, which in turn delegate to repositories.
 | Directory / File | Purpose |
 |-----------|---------|
 | `api/routes/v1/` | HTTP endpoints, request validation, auth |
-| `api/deps.py` | Dependency injection (db session, current user) |
+| `api/deps.py` | Dependency injection (db session, current user, service aliases) |
 | **`services/`** | **Business logic, orchestration** |
 | ↳ `user.py` | User CRUD, profile updates |
 | ↳ `conversation.py` | Conversation & message management |
 | ↳ `message_rating.py` | Message rating CRUD, statistics, export |
 | ↳ `file_upload.py` | Chat file upload handling |
-| ↳ `file_storage.py` | Local attachment storage |
+| ↳ `file_storage.py` | Local attachment storage (`LocalFileStorage`) |
+| ↳ `workspace.py` | Conversation workspace files |
+| ↳ `agent_session.py` | Demo PydanticAI WebSocket session (`AI_MODEL=demo`) |
+| ↳ `documents/` | Document review runs |
+| ↳ `protected_runtime/` | CLI chat, local model and privacy runtime |
+| ↳ `monitoring/` | Page monitors and schedules |
+| ↳ `office/`, `diagram/`, `pii/` | OfficeCLI, Archify and PII masking |
 | **`repositories/`** | **Data access layer, database queries** |
 | ↳ `user.py` | User queries |
 | ↳ `conversation.py` | Conversation queries |
 | ↳ `chat_file.py` | Chat file queries |
 | ↳ `message_rating.py` | Message rating queries |
+| ↳ `document.py`, `monitor.py` | Document run and monitor queries |
 | **`schemas/`** | **Pydantic request/response models** |
 | ↳ `user.py` | User schemas |
 | ↳ `conversation.py` | Conversation & message schemas |
@@ -44,10 +51,10 @@ services, which in turn delegate to repositories.
 | ↳ `conversation.py` | Conversation & message models |
 | ↳ `chat_file.py` | Chat file model |
 | ↳ `message_rating.py` | Message rating model |
-| ↳ `webhook.py` | Webhook model |
+| ↳ `document.py`, `monitor.py` | Document run and monitor models |
 | `core/config.py` | Settings via pydantic-settings |
 | `core/security.py` | JWT / API key utilities |
-| `agents/` | AI agents and tools |
+| `agents/` | Demo PydanticAI agent and tools |
 | `commands/` | Django-style CLI commands |
 
 ## Layer Responsibilities
@@ -62,7 +69,7 @@ services, which in turn delegate to repositories.
 - Business logic and validation
 - Orchestrates one or more repository calls
 - Raises domain exceptions (`NotFoundError`, `AlreadyExistsError`, etc.)
-- Manages transaction boundaries
+- Never commits. The session dependency (`get_db_session`) commits at the end of the request
 
 ### Repositories (`repositories/`)
 - Database operations only
@@ -71,8 +78,8 @@ services, which in turn delegate to repositories.
 - Returns domain models
 
 ### Schemas (`schemas/`)
-- Separate `Create`, `Update`, and `Response` models per entity
-- `Response` schemas use `model_config = ConfigDict(from_attributes=True)` for ORM conversion
+- Separate `Create`, `Update`, and `Read` models per entity
+- Schemas inherit `BaseSchema` (`from_attributes=True`) for ORM conversion
 
 ### Models (`db/models/`)
 - SQLAlchemy 2.0 model definitions
@@ -90,8 +97,6 @@ services, which in turn delegate to repositories.
 
 ### Authentication Methods
 
-The project supports two authentication methods, both always available:
-
 1. **JWT (JSON Web Tokens)** -- Used by the frontend and API clients.
    - Login via `POST /api/v1/auth/login` returns `access_token` + `refresh_token`.
    - Access tokens expire after `ACCESS_TOKEN_EXPIRE_MINUTES` (default 30 min).
@@ -99,54 +104,23 @@ The project supports two authentication methods, both always available:
    - The frontend stores tokens as HTTP-only cookies.
    - WebSocket auth uses the `access_token.<JWT>` subprotocol or a cookie from an allowed app origin.
 
-2. **API Key** -- Used for programmatic access to the local API.
-   - Passed via the `X-API-Key` header (configurable via `API_KEY_HEADER`).
-   - A single shared key set via the `API_KEY` environment variable.
-   - Uses constant-time comparison (`secrets.compare_digest`) to prevent timing attacks.
+2. **Desktop app session** -- The Electron app signs in a single local user
+   and adds a per-launch secret to every request. See
+   [Desktop app session](permissions.md#desktop-app-session).
 
-### Roles
+3. **API Key** -- `ValidAPIKey` checks the `X-API-Key` header with
+   `secrets.compare_digest`. No current route uses it.
 
-Two roles are defined in `UserRole` (see `app/db/models/user.py`):
+### Roles and access
 
-| Role | Value | Description |
-|------|-------|-------------|
-| **ADMIN** | `"admin"` | Full system access, can manage users, RAG, webhooks, exports |
-| **USER** | `"user"` | Standard access: chat, profile, search |
+`UserRole` defines `admin` and `user`. Admins pass every role check.
+`CurrentUser`, `CurrentAdmin` and `RoleChecker` are described in
+[Permissions & Access Control](permissions.md#role-checking), together with the
+endpoint access matrix.
 
-Role hierarchy: `ADMIN` has access to everything. The `has_role()` method on the
-User model returns `True` for any role if the user is an admin.
-
-### How RoleChecker Works
-
-`RoleChecker` is a callable FastAPI dependency class in `app/api/deps.py`:
-
-```python
-class RoleChecker:
-    def __init__(self, required_role: UserRole) -> None:
-        self.required_role = required_role
-
-    async def __call__(self, user: User = Depends(get_current_user)) -> User:
-        if not user.has_role(self.required_role):
-            raise AuthorizationError(...)
-        return user
-```
-
-Use it in routes:
-
-```python
-# Any authenticated user
-@router.get("/profile")
-async def profile(current_user: CurrentUser): ...
-
-# Admin only
-@router.get("/all-users")
-async def list_users(current_user: CurrentAdmin): ...
-```
-
-The type aliases are:
-- `CurrentUser` = `Annotated[User, Depends(get_current_user)]` -- any authenticated user
-- `CurrentAdmin` = `Annotated[User, Depends(RoleChecker(UserRole.ADMIN))]` -- admin role required
-- `CurrentSuperuser` = `Annotated[User, Depends(get_current_active_superuser)]` -- legacy alias for admin
+The multi-user JWT, admin and demo gallery screens are kept template surfaces.
+The desktop navigation does not expose them. See
+[ADR 0007](adr/0007-keep-template-surfaces.md).
 
 ### IDOR Protection
 
@@ -154,8 +128,6 @@ Conversation and file endpoints enforce ownership at the service layer:
 - Conversations pass `user_id=current_user.id` to the service, which filters queries by owner.
 - File downloads verify `chat_file.user_id == current_user.id` before returning the file.
 - This prevents users from accessing resources belonging to other users.
-
-For full endpoint-level permissions, see `docs/permissions.md`.
 
 ## File Processing in Chat
 

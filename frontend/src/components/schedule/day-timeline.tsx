@@ -4,7 +4,7 @@
  * Day view of schedule occurrences: rules as rows, one day as an hour grid.
  * Layout follows the abui Timeline block (https://www.abui.io/blocks/timeline) — resource rows,
  * hour header and a now marker — without drag and drop: moving a time is G7 in
- * plans/schedule-timeline/README.md and changes go through the rule form instead.
+ * plans/schedule/contract.md and changes go through the rule form instead.
  */
 import { useEffect, useId, useRef } from "react";
 

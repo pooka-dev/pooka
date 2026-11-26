@@ -58,7 +58,7 @@ function showSource() {
   area.append(el("p", "한빛테크 파트너 포털 · 납품관리팀", "muted"),
     el("blockquote", "11월 정기 납품 1건의 납품일을 11월 28일에서 12월 5일로 변경합니다."));
   const link = el("a", "공지 화면 원본 열기 ↗");
-  link.href = "../schedule-prompt-result/visits/02-notice.png";
+  link.href = "../schedule/visits/02-notice.png";
   link.target = "_blank";
   link.rel = "noopener";
   area.append(link);

@@ -41,7 +41,7 @@
 
 **pooka에서 Zero UI는 현재 화면에서 같은 일을 끝내는 데 사용자가 보고, 고르고, 다시 입력해야 하는 항목을 최대한 줄이는 원칙이다.** 출발점은 설치본의 채팅, 방 목록, **방 작업 → 문서·웹 모니터링·실행 환경**이다. 화면별로 이미 아는 값은 재사용하고, 선택지가 하나로 정해지면 값을 표시한다. 후보가 여럿이거나 사용자가 기본값을 바꿀 때 해당 선택을 연다. [현재 화면과 관찰 기록](../plans/current-screens/README.md)
 
-예를 들어 현재 입력창의 노력 수준은 이미 ‘보통’이다. 일반 질문에서는 이를 다시 살펴볼 부담을 줄이되, 외부로 보낼 목적지와 범위는 보내기 전에 확인할 수 있어야 한다. 문서 확정 전에는 셀의 전후 값과 근거를 대조한다. 예약은 직접 등록하거나 하던 일을 채팅에서 예약할 수 있고, 어느 쪽이든 시간·프롬프트·결과를 같은 방에서 찾는다. 채팅과 스케줄 두 곳으로 이동을 모은 목업은 현행 배치 안에서 선택을 줄이는 안과 비교할 후보다. [화면별 단순화 설계](../plans/zero-ui/README.md) · [기존 화면 대응표](../plans/zero-ui/screen-map.md)
+예를 들어 현재 입력창의 노력 수준은 이미 ‘보통’이다. 일반 질문에서는 이를 다시 살펴볼 부담을 줄이되, 외부로 보낼 목적지와 범위는 보내기 전에 확인할 수 있어야 한다. 문서 확정 전에는 셀의 전후 값과 근거를 대조한다. 예약은 직접 등록하거나 하던 일을 채팅에서 예약할 수 있고, 어느 쪽이든 시간·프롬프트·결과를 같은 방에서 찾는다. 채팅과 스케줄 두 곳으로 이동을 모은 목업은 현행 배치 안에서 선택을 줄이는 안과 비교할 후보다. [화면별 단순화 설계](../plans/zero-ui/README.md) · [기존 화면 대응표](../plans/zero-ui/desktop/README.md#설치본-작업-11개의-재배치-후보)
 
 ## 대표 업무
 
@@ -60,19 +60,19 @@
 
 에이전트는 셀 변경안을 JSON으로 반환한다. 앱이 기준 버전, 기존 값, 대상 범위, 출처와 복원 토큰을 검증하고, 검증된 값만 Excel 사본에 적용한다. 기존 수식과 서식을 보존하고, 사용자는 채팅의 A2UI 카드에서 변경 내역과 근거를 확인해 확정한다. 합성 HWP 공지와 Excel 현황표로 이 흐름을 검증한다. 해당 자료에 심은 개인정보가 외부 요청에 포함되지 않고 기준 통합문서 수식이 모두 보존됐는지 실제 송신 자료와 산출물로 확인한다. [문서 작업과 승인](../agent-work/2611-desktop-first/progress/261125_008_bundled-skills-and-office-workflow.md)
 
-화면별 사용자 흐름과 설계 결정은 [UI/UX 설계 목록](../plans/README.md)에서 관리한다. 채팅 화면은 [assistant-ui 목업](../agent-work/2611-desktop-first/progress/261125_014_assistant-ui-prototype.md)을 참고한다. assistant-ui는 스레드·입력과 스트리밍 상태를, AG-UI는 실행 이벤트 연결을, A2UI는 구조화된 결과 카드를 맡는다. 화면은 shadcn/ui를 기본으로 하고 prompt-kit의 메시지·입력부 컴포넌트를 재사용 후보로 검토한다. [프런트엔드 작업](../agent-work/2611-desktop-first/progress/261125_013_agent-pipeline-frontend.md)
+화면별 사용자 흐름과 설계 결정은 [UI/UX 설계 목록](../plans/README.md)에서 관리한다. 채팅 화면은 [assistant-ui 목업](../agent-work/2611-desktop-first/done/261125_014_assistant-ui-prototype.md)을 참고한다. assistant-ui는 스레드·입력과 스트리밍 상태를, AG-UI는 실행 이벤트 연결을, A2UI는 구조화된 결과 카드를 맡는다. 화면은 shadcn/ui와 [pooka 디자인 시스템](../plans/design-system/README.md)의 토큰·부품을 쓴다. [프런트엔드 작업](../agent-work/2611-desktop-first/progress/261125_013_agent-pipeline-frontend.md)
 
 ## 에이전트 연결과 실행 우선순위
 
 - 일반 채팅은 사용자 컴퓨터의 Claude Code 또는 Codex로 실행한다. 실행 환경 점검에서 설치·지원 버전과 구독 계정 로그인을 확인하고 설치·업데이트 방법을 안내한다. 대화 화면에서는 선택한 CLI와 해당 모델을 표시한다.
-- 진행 중인 CLI 응답에서 **Claude Code 세션 보기** 또는 **Codex 세션 보기**를 눌러 그 실행의 터미널 출력을 실시간으로 확인하는 흐름을 추가한다. 첫 범위는 POOKA가 시작한 공식 CLI의 출력을 같은 채팅에서 읽는 패널이다. 전송 동의, 중단, 문서 검토와 확정은 POOKA 채팅에서 이어간다. [CLI 세션 보기 설계](../plans/zero-ui/desktop/cli-session.md)
+- 진행 중인 CLI 응답에서 **Claude Code 세션 보기** 또는 **Codex 세션 보기**를 눌러 그 실행의 응답을 실시간으로 본다. 패널은 pooka가 시작한 CLI의 응답 텍스트를 가명 그대로, 인증값·개인정보·보낸 텍스트를 가린 줄로 보여 준다. 원시 프로토콜과 `stderr`는 보이지 않는다. 전송 동의, 중단, 문서 검토와 확정은 pooka 채팅에서 이어간다. [CLI 세션 보기 사양](specs/protected-runtime.md#실행-중-cli-세션-보기) · [설계](../plans/zero-ui/desktop/cli-session.md)
 - 사용자는 문서 검토·웹 조사 등 작업 유형별로 실행기와 모델 우선순위를 정한다. 채팅에서 직접 고른 실행기가 우선한다. 앱은 실행 전 가용성, 필요한 도구와 권한, 개인정보 보호 조건을 확인하고 선택 결과와 추론 위치를 표시한다. 로컬 전용 작업에서 모델 연결이 끊기면 중단 상태와 재시도 방법을 보여준다. 요청을 보낸 뒤 다른 실행기로 다시 실행하려면 사용자 확인을 받는다.
 - 제품은 Claude와 GPT의 현행 대표 모델 한 개씩을 지원한다. 현재 기준은 Claude Opus 5.5와 GPT-6.2 Astra다. 노력 수준은 낮음·보통·높음이며 기본값은 보통이다. 앱 릴리스에서 공식 모델 ID와 클라이언트 요구 사항을 함께 갱신한다. 선택한 조합을 실행할 수 없으면 전송을 멈추고 이유를 표시한다. [구독형 CLI 실행 정책](specs/protected-runtime.md#채팅방의-실행기)
 - 앱이 OfficeCLI·한글 문서 읽기·Archify·ego-browser의 기본 스킬을 제공한다. 연결된 도구와 작업 권한에 맞는 스킬을 활성화하고, 외부 CLI에는 해당 작업에 허용된 지시와 도구를 전달한다. [기본 스킬 계획](../agent-work/2611-desktop-first/progress/261125_008_bundled-skills-and-office-workflow.md)
 
 ## 개인정보와 전송
 
-일반 채팅의 추론은 사용자가 고른 CLI 계정에서 수행한다. PII 검사와 복원은 기기에서 수행하고, 로컬 모델은 보호 문서 작업에서 별도로 선택할 수 있다. 개인정보를 탐지하는 모델과 실제 답변을 만드는 모델의 위치는 각각 표시한다. 원본 첨부가 있는 새 문서 작업은 보호 모드를 기본으로 시작한다.
+일반 채팅의 추론은 사용자가 고른 CLI 계정에서 수행한다. PII 검사와 복원은 기기에서 수행한다. 문서 검토는 모델 없이 직접 입력으로, 웹 변경 요약은 `diff`로 시작하며 로컬 모델과 외부 모델은 선택해 연결한다. [ADR 0005](adr/0005-model-free-defaults.md) · [ADR 0004 전송 경계](adr/0004-outbound-privacy-boundary.md) 개인정보를 탐지하는 모델과 실제 답변을 만드는 모델의 위치는 각각 표시한다. 원본 첨부가 있는 새 문서 작업은 보호 모드를 기본으로 시작한다.
 
 범용 로컬 LLM을 실행하기 어려운 PC에서는 FastAPI 루프백 서버의 경량 게이트웨이가 문서 구조·규칙·사전과 필요 시 CPU NER로 개인정보를 검사한다. 추론은 사용자가 허용한 외부 에이전트가 맡고, 결과 복원과 문서 수정은 기기에서 수행한다. RAM 8~16 GB의 외장 GPU 없는 Windows PC에서 검증한다. [경량 PII 게이트웨이 설계](../agent-work/2611-desktop-first/lightweight-pii-gateway.md)
 
@@ -87,7 +87,7 @@
 
 ego-lite를 첫 브라우저 후보로 검증한다. 사용자가 선택한 프로필에서 허용된 페이지를 읽고, 세션 쿠키와 인증정보는 브라우저에 둔다. 로그인이 막히면 에이전트가 멈추고 사용자에게 브라우저 창과 제어권을 넘긴다. 사용자가 계속하기를 누르면 같은 Space의 현재 페이지를 확인하고 읽기를 재개한다. 별도 headless 세션에서 시작한 경우에는 대상과 작업 단계만 로컬 브라우저로 넘긴다. [브라우저 연결 계획](../agent-work/2611-desktop-first/progress/261125_005_desktop-browser.md)
 
-예약의 기본 경험은 **예약시간 → 프롬프트 → 결과**다. 페이지 이름, 주소, 읽을 범위, 실행기를 매번 입력하는 절차는 방의 기존 출처와 설정으로 줄인다. 앱이 켜져 있고 기기가 깨어 있을 때 실행하며, 결과에 방문 화면을 접어 둔다. 앱 종료·절전으로 놓친 회차, 로그인 대기, 실패, 변경 없음은 같은 방에 해당 상태를 표시한다. 현재 설치본에는 출처별 예약이 구현돼 있으며, 자유 프롬프트 예약과 회차별 스크린샷은 새 설계 범위다. [예약 시안](../plans/schedule-prompt-result/README.md) · [채팅방별 모니터링 계획](../agent-work/2611-desktop-first/progress/261125_010_chat-room-web-monitoring.md)
+예약의 기본 경험은 **예약시간 → 프롬프트 → 결과**다. 페이지 이름, 주소, 읽을 범위, 실행기를 매번 입력하는 절차는 방의 기존 출처와 설정으로 줄인다. 앱이 켜져 있고 기기가 깨어 있을 때 실행하며, 결과에 방문 화면을 접어 둔다. 방문 화면은 기본으로 기기에 7일 보관하고 외부로 보내지 않는다. 외부 요약 전송 동의는 하루 동안 유효하다. 앱 종료·절전으로 놓친 회차, 로그인 대기, 실패, 변경 없음은 같은 방에 해당 상태를 표시한다. 현재 설치본에는 출처별 예약과 규칙별 동의가 구현돼 있으며, 자유 프롬프트 예약, 하루 단위 동의와 회차별 스크린샷은 구현 전이다. [ADR 0006](adr/0006-schedule-run-boundary.md) · [예약 설계](../plans/schedule/README.md) · [채팅방별 모니터링 계획](../agent-work/2611-desktop-first/progress/261125_010_chat-room-web-monitoring.md)
 
 - 수집은 접근성 트리에서 시작한다. 표처럼 구조가 필요한 경우 허용된 데이터 응답에서 작업에 필요한 필드만 읽는 방식을 검증한다. 이미지·Canvas는 기기 내 OCR과 픽셀 마스킹을 확장 후보로 둔다. [브라우저 작업](../agent-work/2611-desktop-first/progress/261125_005_desktop-browser.md)
 - 외부 추론 전에 직전 성공 스냅샷과 기기에서 비교한다. 변경이 없으면 `SKIPPED_NO_CHANGE`를 기록하고 추론 호출을 생략한다. 로그인 대기 시 `WAITING_AUTH`에서 멈추고 사용자가 인증하면 체크포인트부터 이어간다. 앱 종료·절전 중 놓친 예약은 작업별로 묶어 보여주고 사용자 확인 후 실행한다. [예약 실행 작업](../agent-work/2611-desktop-first/progress/261125_010_chat-room-web-monitoring.md)
@@ -113,9 +113,9 @@ Electron이 Next.js standalone·FastAPI를 루프백에서 관리한다. 채팅�
 - **문서 E2E와 공개 데모.** 합성 자료로 로컬 추출·가명처리·허용된 BYO-CLI·사본 패치·승인을 연결한다. README에 약 15초 동작 GIF를 넣고 재현 경로와 알려진 제한을 함께 제공한다. [문서 계약](../agent-work/2611-desktop-first/progress/261125_016_document-contracts.md) · [문서 작업](../agent-work/2611-desktop-first/progress/261125_008_bundled-skills-and-office-workflow.md)
 - **한국어 정확도와 비용.** 독립 합성 평가 세트에서 핵심 PII 누락률 1% 미만, 자동 엔티티 오병합률 0.1% 미만을 목표로 한다. Windows의 문서 처리 피크는 700 MB 이하를 목표로 측정한다. 평가 범위와 표본 수, 결과를 README에서 확인할 수 있게 한다. [평가 하네스](../agent-work/2611-desktop-first/progress/261125_011_agent-pipeline-eval.md)
 - **반복 조사.** 포털 로그인 만료부터 사용자 인계와 재개, 변경분 추출, 같은 채팅방의 `DRAFT_READY`까지 재현한다. 일반 예약과 놓친 예약의 확인 흐름도 검증한다. [반복 웹 작업](../agent-work/2611-desktop-first/progress/261125_010_chat-room-web-monitoring.md)
-- **설치·상주.** Electron 설치본을 macOS Apple Silicon에서 검증하고, RAM 8 GB Windows에서 트레이 상주·자동 실행과 유휴 300 MB 이하 목표를 확인한다. 검증된 설치본과 서드파티 고지는 GitHub Releases에 함께 제공한다. 정적 내보내기는 인증·첨부·채팅·미리보기·런타임 연결을 FastAPI와 앱이 담당하는 경로를 마련한 뒤 검증한다. [설치본 검증](../agent-work/2611-desktop-first/progress/261125_004_macos-desktop-release.md) · [Next.js 정적 내보내기 제약](https://nextjs.org/docs/app/guides/static-exports#unsupported-features)
+- **설치·상주.** Electron 설치본을 macOS Apple Silicon에서 검증하고, RAM 8 GB Windows에서 트레이 상주·자동 실행과 유휴 300 MB 이하 목표를 확인한다. 검증된 설치본과 서드파티 고지는 GitHub Releases에 함께 제공한다. 설치본은 Next.js `standalone` 서버를 루프백에서 실행한다. 정적 내보내기는 쓰지 않는다(2026-11-26 결정). [설치본 검증](../agent-work/2611-desktop-first/progress/261125_004_macos-desktop-release.md)
 
-선택 확장으로 사내 Ollama·vLLM 호환 엔드포인트와 터미널 CLI용 로컬 PII 프록시를 둔다. 프록시는 사용자가 허용한 제공자 요청을 받아 게이트를 적용할 수 있는 연결을 검증한다. 클라이언트의 직접 통신과 파일·도구 권한은 별도 경계로 확인한다. [확장 후보](../agent-work/2611-desktop-first/README.md#백로그)
+선택 확장으로 사내 Ollama·vLLM 호환 엔드포인트를 둔다. 터미널 CLI용 로컬 텍스트 프록시는 구현돼 있으며, 이 주소로 보낸 요청만 검사한다. 클라이언트의 직접 통신과 파일·도구 권한은 별도 경계로 확인한다. [터미널용 텍스트 프록시](specs/protected-runtime.md#터미널용-텍스트-프록시) · [확장 후보](../agent-work/2611-desktop-first/README.md#백로그)
 
 ## 오픈소스와 채택 기준
 

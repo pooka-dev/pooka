@@ -194,7 +194,7 @@ window.ZeroSchedule = (() => {
     for (const [file, name] of [["01-notices.png", "공지 목록"], ["02-notice.png", "납품 일정 변경 공지"]]) {
       const item = element("li");
       const link = element("a");
-      link.href = "../schedule-prompt-result/visits/" + file;
+      link.href = "../schedule/visits/" + file;
       link.target = "_blank";
       link.rel = "noopener";
       link.setAttribute("aria-label", name + " 원본을 새 탭에서 열기");

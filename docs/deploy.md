@@ -1,7 +1,8 @@
 # Local operation
 
 pooka runs on the user's device. The current source checkout starts a
-Next.js UI and FastAPI on loopback. Desktop build, launch and tray instructions are in the [desktop guide](specs/desktop-runtime.md). Installer verification is tracked in
+Next.js UI and FastAPI on loopback. `make desktop` builds the frontend and
+starts the Electron app. Desktop build, launch and tray instructions are in the [desktop guide](specs/desktop-runtime.md). Installer verification is tracked in
 the [desktop release task](../agent-work/2611-desktop-first/progress/261125_004_macos-desktop-release.md).
 
 ## Start from source
@@ -38,6 +39,9 @@ startup. Use `make seed` once to create the development admin, and
 `make dev-frontend` to start the UI in the same stack. Both published ports
 are bound to loopback. The backend stores SQLite and files in the
 `media_data` volume. `make dev-down` stops the stack and retains data.
+`make docker-clean` deletes that volume. The `docker-*` targets are aliases and
+single-service helpers for the same stack. See
+[commands](commands.md#local-containers-optional).
 
 The frontend container uses Node.js and the checked-in npm lockfile. The source-run frontend is available with Bun
 or npm. See the

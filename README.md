@@ -103,22 +103,11 @@ catalog reflect the available runtimes. See [ENV_VARS.md](ENV_VARS.md).
 
 ## Local development
 
-The backend and frontend run on loopback. From the repository root:
-
-```bash
-cp backend/.env.example backend/.env
-make install
-make db-upgrade
-make create-admin
-make run
-```
-
-In another terminal, run `cd frontend && bun install && bun dev` and open
-[the local UI](http://127.0.0.1:3000). The mockup is available at
-[/prototype](http://127.0.0.1:3000/prototype).
-
-An optional Docker workflow runs the same SQLite-backed API in a local
-container. See [local operation](docs/deploy.md) for storage and commands.
+The backend and frontend run on loopback. Follow
+[local operation](docs/deploy.md#start-from-source) for the setup steps, data
+paths and the optional Docker workflow. In short, `make run` starts the API on
+port 8000 and `cd frontend && bun dev` starts the [local UI](http://127.0.0.1:3000).
+The mockup is available at [/prototype](http://127.0.0.1:3000/prototype).
 
 ## Project Structure
 
@@ -140,12 +129,12 @@ backend/app/
 ├── schemas/              # Pydantic v2: *Create / *Update / *Read / *List
 ├── repositories/         # Data access — db.flush() never commit
 ├── services/             # Business logic — raises domain exceptions
-├── agents/               # AI agent wrappers + tools
+├── agents/               # Demo PydanticAI agent + tools (AI_MODEL=demo)
 └── commands/             # Click CLI commands (auto-discovered by `pooka cmd …`)
 
 frontend/src/
 ├── app/
-│   ├── [locale]/         # next-intl routes (en/pl)
+│   ├── [locale]/         # next-intl routes (en)
 │   │   └── (dashboard)/  # Authenticated app
 │   └── api/              # Server-side API proxies (forward auth cookies)
 ├── components/           # React components (chat, marketing, ui primitives)
@@ -200,7 +189,7 @@ Start a UI/UX design or continue a review in [plans/](plans/README.md).
 | `make create-admin` | Interactive admin creation |
 | `make user-list` | List all users |
 
----
+See the [commands reference](docs/commands.md) for every Make target and CLI command.
 
 ---
 
@@ -214,9 +203,9 @@ bun run lint
 bun run build
 ```
 
-The frontend talks to the backend through Next.js API route handlers in `src/app/api/*` (server-side proxy that forwards auth cookies to the FastAPI backend), so HTTP traffic never leaves the frontend origin. The one exception is the chat WebSocket: the browser opens it straight against the backend at `NEXT_PUBLIC_WS_URL`, so that origin must be reachable from the browser and the backend port (or a proxy route to it) has to be exposed.
+The frontend talks to the backend through Next.js API route handlers in `src/app/api/*` (server-side proxy that forwards auth cookies to the FastAPI backend), so HTTP traffic never leaves the frontend origin. The one exception is the demo agent WebSocket (`/api/v1/ws/agent`, `AI_MODEL=demo` only). The browser opens it against the backend at `NEXT_PUBLIC_WS_URL`, which defaults to `ws://127.0.0.1:8000`, the `make run` port. The desktop app passes the API's loopback port to the window instead.
 
-i18n (PL + EN) ships out of the box via `next-intl`. Add a new locale by extending `messages/<lang>.json` and `src/i18n.ts`.
+i18n ships with English only (`messages/en.json`) via `next-intl`. Add a locale by adding `messages/<lang>.json` and extending `locales` in `src/i18n.ts`.
 
 ### Design system and component gallery
 
@@ -230,9 +219,11 @@ See the [design system](plans/design-system/README.md) for the shared UI rules, 
 
 | Guide | What |
 |-------|-------|
-| `docs/howto/add-api-endpoint.md` | Add a new REST endpoint |
-| `docs/howto/add-agent-tool.md` | Create an agent tool |
-| `docs/howto/customize-agent-prompt.md` | Tune system prompts |
+| [Architecture](docs/architecture.md) | Layers and directory layout |
+| [Permissions](docs/permissions.md) | Auth dependencies and endpoint access |
+| [Add an API endpoint](docs/howto/add-api-endpoint.md) | Add a new REST endpoint |
+| [Add an agent tool](docs/howto/add-agent-tool.md) | Create a tool for the demo agent |
+| [Customize the agent prompt](docs/howto/customize-agent-prompt.md) | Tune system prompts |
 
 ---
 

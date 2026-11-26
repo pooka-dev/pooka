@@ -15,7 +15,7 @@ related-code:
   - frontend/src/components/chat/tool-results/web-search.tsx
   - frontend/src/lib/chat-sources.ts
 spec: []
-adr: pending
+adr: docs/adr/0001-local-only-runtime.md
 review: pending
 acceptance:
   - 서버에서 기존 웹 기능을 데스크톱 설치 없이 배포한다

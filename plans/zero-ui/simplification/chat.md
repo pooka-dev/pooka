@@ -21,4 +21,4 @@
 
 **가장 취약한 장면.** 거래처 A와 B 공지를 연달아 본 사람이 “이걸 매주 해줘”라고 쓴다. 가장 최근 공지를 골라 버리면 틀린 대상을 반복해서 확인할 수 있다. 예약 전 A·B의 제목을 보여 주고 고르게 한다. 어느 쪽인지 판단이 끝날 때까지 예약 건수는 그대로다.
 
-현재 설치본의 [일반 CLI와 보호 문서 경계](../../../docs/specs/protected-runtime.md), [확정본과 복원](../../../docs/specs/document-review.md), [로그인 재개](../../../docs/specs/desktop-runtime.md), [예약 시안](../../schedule-prompt-result/README.md)을 바탕으로 한 제안이다.
+현재 설치본의 [일반 CLI와 보호 문서 경계](../../../docs/specs/protected-runtime.md), [확정본과 복원](../../../docs/specs/document-review.md), [로그인 재개](../../../docs/specs/desktop-runtime.md), [예약 시안](../../schedule/create.md)을 바탕으로 한 제안이다.

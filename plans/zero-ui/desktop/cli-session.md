@@ -1,6 +1,6 @@
 # 실행 중인 Claude Code·Codex 터미널 보기
 
-- **상태** 첫 구현 · 합성 CLI로 앱에서 검증, 로그인한 실제 CLI 왕복 전 · [현재 동작](../../../docs/specs/protected-runtime.md#실행-중-cli-세션-보기) · [구현 기록](../../../agent-work/2611-desktop-first/progress/261125_022_agent-runtime-contract.md#2026-11-26-cli-세션-보기-구현)
+- **설계 상태** 채택 · 첫 범위 구현, 합성 CLI로 앱에서 검증, 로그인한 실제 CLI 왕복 전 · [현재 동작](../../../docs/specs/protected-runtime.md#실행-중-cli-세션-보기) · [구현 기록](../../../agent-work/2611-desktop-first/done/261126_010_cli-session-view.md)
 - **범위** POOKA 채팅에서 시작하는 일반 텍스트 CLI 실행
 - **연결** [제품 기획](../../../docs/product-plan.md#에이전트-연결과-실행-우선순위) · [채팅 C13](chat.md) · [022 실행 계약](../../../agent-work/2611-desktop-first/progress/261125_022_agent-runtime-contract.md)
 - **검토 자료** [클릭형 와이어프레임](cli-session-wireframe.html) · [10라운드 검토 기록](cli-session-review.md)
