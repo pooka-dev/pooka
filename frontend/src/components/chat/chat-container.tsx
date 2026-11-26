@@ -1,13 +1,16 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import { PanelLeft } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { useConversations } from "@/hooks";
 import { conversationMessagesToChatMessages } from "@/lib/conversation-to-chat";
-import { useConversationStore } from "@/stores";
+import { useChatSidebarStore, useConversationStore, useFilePreviewStore } from "@/stores";
+import { useSourcesPanelStore } from "@/stores/sources-panel-store";
 import { A2uiHostProvider } from "@/components/a2ui";
 import { CliThread } from "@/components/workbench/cli-thread";
-import { SessionDockContext, useWideEnough } from "@/components/workbench/session-dock";
+import { SessionDockContext, useDetailWidth } from "@/components/workbench/session-dock";
 import { FilePreviewPanel } from "./file-preview-panel";
 import { MessageList } from "./message-list";
 import { SourcesPanel } from "./sources-panel";
@@ -33,6 +36,14 @@ export function ChatContainer() {
       : currentConversationId === draft.current.adoptedRoom
         ? "draft-" + (draft.current.generation - 1)
         : currentConversationId;
+
+  const openRoomList = useChatSidebarStore((state) => state.open);
+  const detailOpen = useFilePreviewStore((state) => !!state.file);
+  const sourcesOpen = useSourcesPanelStore((state) => state.isOpen);
+  useLayoutEffect(() => {
+    useFilePreviewStore.getState().close();
+    useSourcesPanelStore.getState().close();
+  }, [key]);
 
   const createRoom = useCallback(
     async (prompt: string, signal?: AbortSignal | null) => {
@@ -63,9 +74,12 @@ export function ChatContainer() {
   const title = conversations.find((c) => c.id === currentConversationId)?.title;
   // The CLI session view docks here when the chat and the panel both fit.
   const row = useRef<HTMLDivElement>(null);
-  const wide = useWideEnough(row);
+  const { width, wide } = useDetailWidth(row);
   const [dock, setDock] = useState<HTMLDivElement | null>(null);
-  const dockValue = useMemo(() => ({ node: dock, wide }), [dock, wide]);
+  const dockValue = useMemo(
+    () => ({ node: dock, wide, availableWidth: width }),
+    [dock, wide, width],
+  );
   return (
     <A2uiHostProvider value={{ conversationId: currentConversationId }}>
       <SessionDockContext.Provider value={dockValue}>
@@ -74,10 +88,28 @@ export function ChatContainer() {
             aria-label="에이전트 대화"
             className="mx-auto flex min-h-0 max-w-5xl min-w-0 flex-1 flex-col"
           >
-            <header className="flex items-center justify-between gap-3 border-b px-4 py-2">
-              <h1 className="truncate text-sm font-medium">
-                {title || (currentConversationId ? "대화" : "새 대화")}
-              </h1>
+            <header className="min-h-bar flex shrink-0 items-center justify-between gap-2 border-b px-4 py-1">
+              <div className="flex min-w-0 items-center gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="shrink-0 md:hidden"
+                  aria-label="채팅방 목록 열기"
+                  aria-haspopup="dialog"
+                  onClick={openRoomList}
+                >
+                  <PanelLeft aria-hidden="true" />
+                </Button>
+                <h1
+                  data-chat-room-heading
+                  tabIndex={-1}
+                  className="text-title min-w-0 truncate"
+                  title={title}
+                >
+                  {title || (currentConversationId ? "대화" : "새 대화")}
+                </h1>
+              </div>
               <RoomWorkbench busy={isLoading} files={saved.flatMap((m) => m.files ?? [])} />
             </header>
             <CliThread
@@ -85,6 +117,7 @@ export function ChatContainer() {
               initialRoom={currentConversationId}
               createRoom={createRoom}
               roomTitle={title || (currentConversationId ? "대화" : "새 대화")}
+              detailOpen={detailOpen || sourcesOpen}
             >
               {saved.length > 0 && <MessageList messages={saved} />}
             </CliThread>

@@ -112,3 +112,26 @@ it("shows the run notice for a run saved before the unbound diagnostic existed",
   render(<ReviewSurface run={legacy} />);
   expect(screen.getByTestId("row-key-unbound")).toHaveTextContent("승인한 식별 열이 없어");
 });
+
+it("distinguishes numbers, strings, and two kinds of empty cells", () => {
+  render(
+    <ReviewSurface
+      run={{
+        ...run,
+        a2ui: [],
+        targets: [
+          { target_ref: "t1", sheet: "현황", cell: "B4", expected_value: 12 },
+          { target_ref: "t2", sheet: "현황", cell: "B5", expected_value: null },
+        ],
+        changes: [
+          { ...change, value: "0012" },
+          { ...change, target_ref: "t2", value: "" },
+        ],
+      }}
+    />,
+  );
+  expect(screen.getByText("12").closest("dd")).toHaveTextContent("숫자");
+  expect(screen.getByText('"0012"').closest("dd")).toHaveTextContent("문자열");
+  expect(screen.getByText("빈 셀")).toBeVisible();
+  expect(screen.getByText('""').closest("dd")).toHaveTextContent("빈 문자열");
+});

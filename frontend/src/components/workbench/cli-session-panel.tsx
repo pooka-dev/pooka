@@ -92,6 +92,7 @@ export function CliSessionView(props: PanelProps) {
     return createPortal(
       <aside
         className="bg-background flex min-h-0 w-[clamp(360px,35vw,450px)] shrink-0 flex-col border-l"
+        style={{ maxWidth: dock.availableWidth }}
         aria-label="CLI 세션 출력"
       >
         <SessionPanel {...props} mode="dock" />

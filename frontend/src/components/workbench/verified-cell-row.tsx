@@ -1,4 +1,10 @@
-import { showValue, type DocumentRun, type GroundingIssue } from "./shared";
+import {
+  disclosureClass,
+  showValue,
+  type DocumentRun,
+  type GroundingIssue,
+  type Scalar,
+} from "./shared";
 
 // One message per grounding cause. Row/column gaps draft with a warning; the rest wait for review.
 export const GROUNDING_MESSAGES: Record<GroundingIssue, string> = {
@@ -30,7 +36,7 @@ function GroundingNote({ change }: { change: DocumentRun["changes"][number] }) {
     change.grounding === "unverified_row" || change.grounding === "unverified_column";
   if (!issues.length || !(unverified || change.grounding === "unsupported")) return null;
   return (
-    <div role="status" className="space-y-1 font-medium">
+    <div role="status" className="text-status-warning space-y-1 font-medium">
       <p>{unverified ? "확인하지 못한 항목" : "검토가 필요한 이유"}</p>
       <ul className="list-disc pl-5">
         {issues.map((issue) => (
@@ -42,22 +48,41 @@ function GroundingNote({ change }: { change: DocumentRun["changes"][number] }) {
   );
 }
 
+function CellValue({ value }: { value: Scalar }) {
+  const type =
+    typeof value === "string"
+      ? value === ""
+        ? "빈 문자열"
+        : "문자열"
+      : typeof value === "number"
+        ? "숫자"
+        : typeof value === "boolean"
+          ? "참/거짓"
+          : null;
+  return (
+    <dd className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
+      <span className="font-mono wrap-anywhere tabular-nums">{showValue(value)}</span>
+      {type && <span className="text-meta text-muted-foreground">{type}</span>}
+    </dd>
+  );
+}
+
 export function VerifiedCellRow({ run, targetRef }: { run: DocumentRun; targetRef: string }) {
   const target = run.targets.find((t) => t.target_ref === targetRef);
   if (!target) return null;
   const change = run.changes.find((c) => c.target_ref === targetRef);
   return (
-    <article className="space-y-2 rounded-lg border p-3 text-sm">
-      <strong>
+    <article className="text-body rounded-card min-w-0 space-y-2 border p-3">
+      <strong className="block font-semibold wrap-anywhere">
         {target.sheet} · {target.cell}
       </strong>
-      <dl className="grid grid-cols-[4.5rem_1fr] gap-y-1">
+      <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2 gap-y-1">
         <dt className="text-muted-foreground">기준값</dt>
-        <dd className="break-all">{showValue(target.expected_value)}</dd>
+        <CellValue value={target.expected_value} />
         {change && (
           <>
             <dt className="text-muted-foreground">변경 값</dt>
-            <dd className="break-all">{showValue(change.value)}</dd>
+            <CellValue value={change.value} />
             {change.origin && (
               <>
                 <dt className="text-muted-foreground">제안 출처</dt>
@@ -70,13 +95,15 @@ export function VerifiedCellRow({ run, targetRef }: { run: DocumentRun; targetRe
       {change && <GroundingNote change={change} />}
       {change && (
         <details>
-          <summary className="cursor-pointer">변경 근거 {change.evidence_refs.length}개</summary>
+          <summary className={disclosureClass}>변경 근거 {change.evidence_refs.length}개</summary>
           {change.evidence_refs.map((ref) => {
             const e = run.evidence.find((item) => item.evidence_ref === ref);
             return (
-              <blockquote key={ref} className="my-2 border-l-2 pl-3">
-                <b>{e?.location ?? "원문을 찾을 수 없습니다"}</b>
-                <p className="break-words whitespace-pre-wrap">{e?.text}</p>
+              <blockquote key={ref} className="border-border my-2 border-l-2 pl-3 wrap-anywhere">
+                <p className="text-meta font-semibold">
+                  {e?.location ?? "원문을 찾을 수 없습니다"}
+                </p>
+                <p className="wrap-anywhere whitespace-pre-wrap">{e?.text}</p>
               </blockquote>
             );
           })}

@@ -61,7 +61,7 @@ it("previews locally, requires separate consent and consumes the server identifi
   expect(screen.getByText("[W1#a7]의 변경 공지", { exact: true })).toBeVisible();
   expect(screen.getByTestId("outbound-body").textContent).toBe(body);
   expect(screen.getByText(`전체 전송 본문 · ${preview.body_bytes}바이트`)).toBeInTheDocument();
-  expect(screen.getByText(preview.destination)).toBeInTheDocument();
+  expect(screen.getByText(preview.destination, { exact: false })).toBeVisible();
   expect(send).toBeDisabled();
   expect(execute).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("checkbox"));
@@ -72,9 +72,15 @@ it("previews locally, requires separate consent and consumes the server identifi
 });
 
 it("discards consent and disables dispatch on timeout", async () => {
-  vi.spyOn(apiClient, "post").mockResolvedValue({ ...preview, expires_in_seconds: 0.05 });
+  vi.spyOn(apiClient, "post").mockResolvedValue({ ...preview, expires_in_seconds: 0.2 });
   const execute = renderPreview();
+  const send = await screen.findByRole("button", { name: "승인한 내용으로 실행" });
+  fireEvent.click(screen.getByRole("checkbox"));
+  send.focus();
+  expect(send).toHaveFocus();
   await screen.findByText(/미리보기가 만료됐습니다/);
+  expect(screen.getByRole("button", { name: "전송 내용 다시 확인" })).toHaveFocus();
+  expect(screen.getByRole("region", { name: "가명 처리된 내용" })).toHaveTextContent("[W1#a7]");
   expect(screen.queryByRole("button", { name: "승인한 내용으로 실행" })).toBeNull();
   expect(execute).not.toHaveBeenCalled();
 });

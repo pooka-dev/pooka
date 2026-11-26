@@ -12,6 +12,9 @@ import { DraftEditor } from "./draft-editor";
 import { DocumentInputs } from "./document-inputs";
 import {
   Notice,
+  WorkbenchStatus,
+  checkboxClass,
+  disclosureClass,
   fieldClass,
   hintClass,
   roomPath,
@@ -35,6 +38,16 @@ const labels = {
   APPROVED: "확정",
   REJECTED: "반려",
 };
+
+const documentTones = {
+  READY: "neutral",
+  EXECUTING: "neutral",
+  FAILED: "danger",
+  REVIEW_REQUIRED: "warning",
+  DRAFT_READY: "warning",
+  APPROVED: "success",
+  REJECTED: "neutral",
+} as const;
 
 function DownloadFile({ id, children }: { id: string; children: React.ReactNode }) {
   return (
@@ -68,29 +81,31 @@ function RunCard({
   const restore = run.status === "APPROVED" && !run.is_current && !!current?.draft_file_id;
   return (
     <section className={sectionClass}>
-      <div className="flex items-start justify-between gap-2">
-        <h3 className="min-w-0 font-semibold break-words">{run.workbook_filename}</h3>
-        <span className="shrink-0 rounded border px-2 py-0.5 text-xs" role="status">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <h3 className="text-heading min-w-0 font-semibold wrap-anywhere">
+          {run.workbook_filename}
+        </h3>
+        <WorkbenchStatus live tone={documentTones[run.status]}>
           {labels[run.status]}
-        </span>
+        </WorkbenchStatus>
       </div>
-      <div className="space-y-1 text-sm">
-        <p className="break-words">
+      <div className="text-body space-y-1">
+        <p className="wrap-anywhere">
           근거 파일 ·{" "}
           <a
-            className="underline"
+            className="text-link underline underline-offset-2"
             href={getFileUrl(run.source_id) + "?disposition=attachment"}
             download
           >
             {run.source_filename}
           </a>
         </p>
-        <p className="text-muted-foreground break-all">기준 버전 · {run.base_version_id}</p>
+        <p className={hintClass}>기준 버전 · {run.base_version_id}</p>
       </div>
       {run.diagnostics.length > 0 && (
-        <details className="text-sm">
-          <summary>검증 내역</summary>
-          <ul>
+        <details className="text-body">
+          <summary className={disclosureClass}>검증 내역</summary>
+          <ul className="mt-2 space-y-1 wrap-anywhere">
             {run.diagnostics.map((d) => (
               <li key={d}>{d}</li>
             ))}
@@ -106,9 +121,10 @@ function RunCard({
         <div className="space-y-3">
           <ManualChange run={run} path={path} complete={selectNewRun} />
           {run.status === "REVIEW_REQUIRED" && (
-            <label className="flex gap-2 text-sm">
+            <label className="text-body flex items-start gap-2">
               <input
                 type="checkbox"
+                className={checkboxClass}
                 checked={confirm}
                 onChange={(e) => setConfirm(e.target.checked)}
               />
@@ -133,9 +149,10 @@ function RunCard({
       )}
       {restore && (
         <div className="space-y-2">
-          <label className="flex gap-2 text-sm">
+          <label className="text-body flex items-start gap-2">
             <input
               type="checkbox"
+              className={checkboxClass}
               checked={confirm}
               onChange={(e) => setConfirm(e.target.checked)}
             />
@@ -143,7 +160,7 @@ function RunCard({
           </label>
           <Button
             variant="outline"
-            size="sm"
+            size="decision"
             disabled={!confirm || action.isPending}
             onClick={() =>
               action.mutate(() =>
@@ -213,11 +230,11 @@ export function DocumentPanel({
     <div className="space-y-4">
       {current.length > 0 && (
         <section className={sectionClass}>
-          <h3 className="font-semibold">현재 확정본</h3>
+          <h3 className="text-heading font-semibold">현재 확정본</h3>
           {current.map((r) => (
             <div key={r.id} className="flex flex-wrap items-center gap-2">
               <FileSpreadsheet className="size-4" aria-hidden />
-              <span className="mr-auto text-sm break-all">{r.workbook_filename}</span>
+              <span className="text-body mr-auto min-w-0 wrap-anywhere">{r.workbook_filename}</span>
               <DownloadFile id={r.draft_file_id!}>다운로드</DownloadFile>
             </div>
           ))}
@@ -231,15 +248,15 @@ export function DocumentPanel({
         snapshot={snapshot}
         created={selectNewRun}
       />
-      <div className="flex items-center justify-between">
-        <h3 className="font-semibold">작업 · 버전 기록</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-heading font-semibold">작업 · 버전 기록</h3>
         <Button variant="ghost" size="sm" disabled={query.isFetching} onClick={refresh}>
           새로고침
         </Button>
       </div>
       <Notice error={query.error ?? heads.error} />
       {(page > 0 || runs.length === pageSize) && (
-        <nav className="flex items-center gap-2 text-sm" aria-label="문서 기록 페이지">
+        <nav className="text-body flex flex-wrap items-center gap-2" aria-label="문서 기록 페이지">
           <Button size="sm" variant="outline" disabled={!page} onClick={() => setPage(page - 1)}>
             최근 기록
           </Button>

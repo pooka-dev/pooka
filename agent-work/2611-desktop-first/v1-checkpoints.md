@@ -12,6 +12,8 @@
   [DMG 검증 기록](progress/261125_004_macos-desktop-release.md). HWP 5개 근거 → Excel 승인, 트레이 복귀, 앱 재실행 후 파일 재열기.
 - [x] **일반 CLI 채팅의 목적지 보내기·최근 대화·방별 실행기 설정**
   [채팅 기본 경험](progress/261126_022_agent-chat-basics.md). 버튼·Enter 전송과 한 턴 제외, 방별 설정 저장 및 재진입을 검증했다.
+- [x] **POOKA 디자인 시스템의 제품 적용과 macOS 앱 확인**
+  [디자인 시스템 작업](progress/261125_024_design-system.md). 채팅·방 작업·화면 설정과 최소창, 두 테마, 200% 글자 확대를 검증했다. OS 입력기와 보조기기 등 수동 확인은 작업 문서에 남겼다.
 - [ ] **CLI 가명 처리 단계, 지원 기능 보고서, Claude 요청 카드**
   [채팅 기본 경험](progress/261126_022_agent-chat-basics.md), [실제 PII 왕복](progress/261126_021_cli-pii-roundtrip-e2e.md). 합성 transcript부터 연결하고, 실제 계정에서 가명 요청·스트리밍·취소를 검증한다.
 - [x] **기본 스킬 목록과 macOS 앱 번들 검증**

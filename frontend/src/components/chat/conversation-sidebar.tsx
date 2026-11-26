@@ -1,10 +1,26 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useEffect, useRef, useState } from "react";
+import { useLocale, useTranslations } from "next-intl";
 import { useConversations } from "@/hooks";
-import { Button, Skeleton } from "@/components/ui";
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetClose } from "@/components/ui";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { Button, Input, Skeleton } from "@/components/ui";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { DialogOverlay } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { useChatSidebarStore, useCliRunGuardStore } from "@/stores";
 import {
@@ -18,6 +34,7 @@ import {
   Share2,
   SquarePen,
   Trash2,
+  X,
 } from "lucide-react";
 import type { Conversation } from "@/types";
 import { ShareDialog } from "./share-dialog";
@@ -30,7 +47,7 @@ interface ConversationItemProps {
   onArchive: () => void;
   onUnarchive: () => void;
   onRename: (title: string) => void;
-  onShare: () => void;
+  onShare: (opener: HTMLButtonElement | null) => void;
 }
 
 function ConversationItem({
@@ -44,138 +61,147 @@ function ConversationItem({
   onShare,
 }: ConversationItemProps) {
   const t = useTranslations("chat");
-  const [showMenu, setShowMenu] = useState(false);
+  const ko = useLocale() === "ko";
   const [isEditing, setIsEditing] = useState(false);
-  const [editTitle, setEditTitle] = useState(conversation.title || "");
-
-  const handleRename = () => {
-    if (editTitle.trim()) {
-      onRename(editTitle.trim());
-    }
-    setIsEditing(false);
-  };
-
+  const [editTitle, setEditTitle] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const renameFinished = useRef(true);
+  const menu = useRef<HTMLButtonElement>(null);
+  const nextFocus = useRef<"rename" | "delete" | "share" | null>(null);
   const displayTitle = conversation.title || t("newConversation");
+  const date = new Date(conversation.updated_at || conversation.created_at).toLocaleDateString(
+    ko ? "ko" : undefined,
+    { month: "short", day: "numeric" },
+  );
+
+  useEffect(() => {
+    if (isEditing) input.current?.focus();
+  }, [isEditing]);
+
+  const finishRename = (save: boolean, restoreFocus: boolean) => {
+    if (renameFinished.current) return;
+    renameFinished.current = true;
+    const title = editTitle.trim();
+    if (save && title && title !== conversation.title) onRename(title);
+    setIsEditing(false);
+    if (restoreFocus) requestAnimationFrame(() => menu.current?.focus({ preventScroll: true }));
+  };
 
   return (
     <div
       className={cn(
-        "group min-h-control relative flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm",
-        isActive
-          ? "bg-accent text-foreground font-medium"
-          : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
+        "group min-h-control relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1 rounded-md pr-1",
+        isActive ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted",
       )}
-      onClick={onSelect}
     >
-      <MessageSquare className={cn("h-4 w-4 shrink-0", isActive && "text-foreground")} />
       {isEditing ? (
-        <input
+        <Input
+          ref={input}
           type="text"
+          aria-label={t("renameConversation")}
+          data-conversation-rename
           value={editTitle}
-          onChange={(e) => setEditTitle(e.target.value)}
-          onBlur={handleRename}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") handleRename();
-            if (e.key === "Escape") setIsEditing(false);
+          onChange={(event) => setEditTitle(event.target.value)}
+          onBlur={() => finishRename(true, false)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.key === "Enter" || event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              finishRename(event.key === "Enter", true);
+            }
           }}
-          className="text-foreground flex-1 bg-transparent outline-none"
-          autoFocus
-          onClick={(e) => e.stopPropagation()}
         />
       ) : (
-        <div className="min-w-0 flex-1">
-          <span className="block truncate">{displayTitle}</span>
-          <span className="text-muted-foreground block truncate text-[10px]">
-            {new Date(conversation.updated_at || conversation.created_at).toLocaleDateString(
-              undefined,
-              { month: "short", day: "numeric" },
-            )}
-          </span>
-        </div>
-      )}
-
-      <div className="relative">
-        <Button
-          variant="ghost"
-          size="sm"
+        <button
+          type="button"
+          aria-current={isActive ? "page" : undefined}
+          title={`${displayTitle} · ${date}`}
           className={cn(
-            "touch:opacity-100 h-8 w-8 p-0 opacity-0 group-hover:opacity-100",
-            showMenu && "opacity-100",
+            "text-body focus-visible:outline-ring min-h-control flex min-w-0 items-center gap-2 rounded-md py-1.5 pr-1 pl-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2",
+            isActive && "font-semibold",
           )}
-          onClick={(e) => {
-            e.stopPropagation();
-            setShowMenu(!showMenu);
+          onClick={onSelect}
+        >
+          <MessageSquare className="size-4 shrink-0" aria-hidden="true" />
+          <span className="truncate">{displayTitle}</span>
+        </button>
+      )}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            ref={menu}
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={ko ? `${displayTitle} 채팅방 작업` : `Actions for ${displayTitle}`}
+            className="text-muted-foreground"
+          >
+            <MoreVertical aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="end"
+          onCloseAutoFocus={(event) => {
+            const action = nextFocus.current;
+            nextFocus.current = null;
+            if (!action) return;
+            event.preventDefault();
+            // Hand off focus after the menu's focus scope has closed.
+            if (action === "rename") {
+              renameFinished.current = false;
+              setEditTitle(conversation.title || "");
+              setIsEditing(true);
+            } else if (action === "share") {
+              onShare(menu.current);
+            } else {
+              setConfirmDelete(true);
+            }
           }}
         >
-          <MoreVertical className="h-4 w-4" />
-        </Button>
-
-        {showMenu && (
-          <>
-            <div className="fixed inset-0 z-10" onClick={() => setShowMenu(false)} />
-            <div className="bg-popover shadow-menu absolute top-8 right-0 z-20 w-40 rounded-lg border">
-              <button
-                className="hover:bg-secondary flex min-h-[44px] w-full items-center gap-2 px-3 py-3 text-sm"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setIsEditing(true);
-                  setShowMenu(false);
-                }}
-              >
-                <Pencil className="h-4 w-4" />
-                {t("rename")}
-              </button>
-              <button
-                className="hover:bg-secondary flex min-h-[44px] w-full items-center gap-2 px-3 py-3 text-sm"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onShare();
-                  setShowMenu(false);
-                }}
-              >
-                <Share2 className="h-4 w-4" />
-                {t("share")}
-              </button>
-              {conversation.is_archived ? (
-                <button
-                  className="hover:bg-secondary flex min-h-[44px] w-full items-center gap-2 px-3 py-3 text-sm"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onUnarchive();
-                    setShowMenu(false);
-                  }}
-                >
-                  <ArchiveRestore className="h-4 w-4" />
-                  Restore
-                </button>
-              ) : (
-                <button
-                  className="hover:bg-secondary flex min-h-[44px] w-full items-center gap-2 px-3 py-3 text-sm"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onArchive();
-                    setShowMenu(false);
-                  }}
-                >
-                  <Archive className="h-4 w-4" />
-                  {t("archive")}
-                </button>
-              )}
-              <button
-                className="text-destructive hover:bg-destructive/10 flex min-h-[44px] w-full items-center gap-2 px-3 py-3 text-sm"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onDelete();
-                  setShowMenu(false);
-                }}
-              >
-                <Trash2 className="h-4 w-4" />
-                {t("delete")}
-              </button>
-            </div>
-          </>
-        )}
-      </div>
+          <DropdownMenuItem onSelect={() => (nextFocus.current = "rename")}>
+            <Pencil aria-hidden="true" /> {t("rename")}
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => (nextFocus.current = "share")}>
+            <Share2 aria-hidden="true" /> {t("share")}
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={conversation.is_archived ? onUnarchive : onArchive}>
+            {conversation.is_archived ? (
+              <ArchiveRestore aria-hidden="true" />
+            ) : (
+              <Archive aria-hidden="true" />
+            )}
+            {conversation.is_archived ? (ko ? "보관 해제" : "Restore") : t("archive")}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            className="text-status-danger focus:text-status-danger"
+            onSelect={() => (nextFocus.current = "delete")}
+          >
+            <Trash2 aria-hidden="true" /> {t("delete")}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+        <AlertDialogContent
+          className="w-[calc(100%-2rem)]"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            menu.current?.focus({ preventScroll: true });
+          }}
+        >
+          <AlertDialogTitle>{t("deleteConversation")}</AlertDialogTitle>
+          <AlertDialogDescription className="text-body wrap-anywhere">
+            {ko ? `‘${displayTitle}’ 채팅방을 삭제합니다.` : `Delete “${displayTitle}”?`}
+          </AlertDialogDescription>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{ko ? "취소" : "Cancel"}</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={onDelete}>
+              {t("delete")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
@@ -212,6 +238,24 @@ function ConversationList({
   const t = useTranslations("chat");
   const [view, setView] = useState<ConversationView>("active");
   const [shareConversationId, setShareConversationId] = useState<string | null>(null);
+  const shareOpener = useRef<HTMLButtonElement | null>(null);
+  const newChatButton = useRef<HTMLButtonElement>(null);
+
+  const restoreShareFocus = () => {
+    const opener = shareOpener.current;
+    shareOpener.current = null;
+    requestAnimationFrame(() => {
+      for (const target of [
+        opener,
+        newChatButton.current,
+        document.querySelector<HTMLElement>("[data-chat-room-heading]"),
+      ]) {
+        if (!target?.isConnected) continue;
+        target.focus({ preventScroll: true });
+        if (document.activeElement === target) break;
+      }
+    });
+  };
 
   const all = conversations ?? [];
   const activeCount = all.filter((c) => !c.is_archived).length;
@@ -234,6 +278,7 @@ function ConversationList({
     <>
       <div className="px-3 pt-3 pb-2">
         <button
+          ref={newChatButton}
           type="button"
           onClick={handleNewChat}
           className="text-muted-foreground hover:text-foreground hover:bg-secondary h-control flex w-full items-center gap-2 rounded-md px-2 text-sm font-medium"
@@ -306,7 +351,10 @@ function ConversationList({
                 onArchive={() => onArchive(conversation.id)}
                 onUnarchive={() => onUnarchive(conversation.id)}
                 onRename={(title) => onRename(conversation.id, title)}
-                onShare={() => setShareConversationId(conversation.id)}
+                onShare={(opener) => {
+                  shareOpener.current = opener;
+                  setShareConversationId(conversation.id);
+                }}
               />
             ))}
           </div>
@@ -316,6 +364,7 @@ function ConversationList({
         <ShareDialog
           conversationId={shareConversationId}
           open={!!shareConversationId}
+          onRestoreFocus={restoreShareFocus}
           onOpenChange={(open) => {
             if (!open) setShareConversationId(null);
           }}
@@ -333,6 +382,7 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
   const t = useTranslations("chat");
   const [isCollapsed, setIsCollapsed] = useState(false);
   const { isOpen, close } = useChatSidebarStore();
+  const sidebarOpener = useRef<HTMLElement | null>(null);
   const {
     conversations,
     currentConversationId,
@@ -367,68 +417,105 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
     onLoadMore: fetchMoreConversations,
   };
 
-  if (isCollapsed) {
-    return (
-      <div
-        className={cn(
-          "bg-background hidden w-12 flex-col items-center border-r py-4 md:flex",
-          className,
-        )}
-      >
-        <Button
-          variant="ghost"
-          size="sm"
-          className="size-control mb-4 p-0"
-          onClick={() => setIsCollapsed(false)}
-          aria-label="Expand conversations sidebar"
-        >
-          <ChevronRight className="h-4 w-4" aria-hidden />
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="size-control p-0"
-          onClick={newChat}
-          title="New Chat"
-          aria-label="New chat"
-        >
-          <SquarePen className="h-4 w-4" aria-hidden />
-        </Button>
-      </div>
-    );
-  }
-
   return (
     <>
-      <aside
-        className={cn("bg-background hidden w-56 shrink-0 flex-col border-r md:flex", className)}
-      >
-        <div className="h-bar flex items-center justify-between border-b px-3">
-          <h2 className="text-sm font-semibold">{t("conversations")}</h2>
+      {isCollapsed ? (
+        <div
+          className={cn(
+            "bg-background hidden w-12 flex-col items-center border-r py-4 md:flex",
+            className,
+          )}
+        >
           <Button
             variant="ghost"
             size="sm"
-            className="h-8 w-8 p-0"
-            onClick={() => setIsCollapsed(true)}
-            aria-label="Collapse conversations sidebar"
+            className="size-control mb-4 p-0"
+            onClick={() => setIsCollapsed(false)}
+            aria-label="Expand conversations sidebar"
           >
-            <ChevronLeft className="h-4 w-4" aria-hidden />
+            <ChevronRight className="h-4 w-4" aria-hidden />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="size-control p-0"
+            onClick={newChat}
+            title="New Chat"
+            aria-label="New chat"
+          >
+            <SquarePen className="h-4 w-4" aria-hidden />
           </Button>
         </div>
-        <ConversationList {...listProps} />
-      </aside>
-
-      <Sheet open={isOpen} onOpenChange={close}>
-        <SheetContent side="left" className="w-80 p-0">
-          <SheetHeader className="h-bar px-3">
-            <SheetTitle>{t("conversations")}</SheetTitle>
-            <SheetClose onClick={close} />
-          </SheetHeader>
-          <div className="flex h-[calc(100%-48px)] flex-col">
-            <ConversationList {...listProps} onNavigate={close} />
+      ) : (
+        <aside
+          className={cn("bg-background hidden w-56 shrink-0 flex-col border-r md:flex", className)}
+        >
+          <div className="h-bar flex items-center justify-between border-b px-3">
+            <h2 className="text-sm font-semibold">{t("conversations")}</h2>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="size-control p-0"
+              onClick={() => setIsCollapsed(true)}
+              aria-label="Collapse conversations sidebar"
+            >
+              <ChevronLeft className="h-4 w-4" aria-hidden />
+            </Button>
           </div>
-        </SheetContent>
-      </Sheet>
+          <ConversationList {...listProps} />
+        </aside>
+      )}
+
+      <DialogPrimitive.Root open={isOpen} onOpenChange={(open) => !open && close()}>
+        <DialogPrimitive.Portal>
+          <DialogOverlay />
+          <DialogPrimitive.Content
+            aria-describedby={undefined}
+            className="bg-background fixed inset-y-0 left-0 z-50 flex w-56 max-w-full flex-col border-r"
+            onOpenAutoFocus={() => {
+              sidebarOpener.current =
+                document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              const opener = sidebarOpener.current;
+              const target =
+                opener?.isConnected && (opener.checkVisibility?.() ?? true)
+                  ? opener
+                  : document.querySelector<HTMLElement>("[data-chat-room-heading]");
+              target?.focus({ preventScroll: true });
+            }}
+            onEscapeKeyDown={(event) => {
+              // Radix handles Escape at document capture before the rename input.
+              if (
+                event.isComposing ||
+                event.keyCode === 229 ||
+                (event.target instanceof HTMLInputElement &&
+                  event.target.hasAttribute("data-conversation-rename"))
+              ) {
+                event.preventDefault();
+              }
+            }}
+          >
+            <div className="h-bar flex shrink-0 items-center justify-between gap-2 border-b px-3">
+              <DialogPrimitive.Title className="text-heading">
+                {t("conversations")}
+              </DialogPrimitive.Title>
+              <DialogPrimitive.Close asChild>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Close conversations"
+                >
+                  <X aria-hidden="true" />
+                </Button>
+              </DialogPrimitive.Close>
+            </div>
+            <ConversationList {...listProps} onNavigate={close} />
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
     </>
   );
 }
@@ -448,20 +535,16 @@ function ViewTab({
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={active}
       className={cn(
-        "flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+        "min-h-control-compact text-meta focus-visible:outline-ring flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2",
         active
           ? "bg-card text-foreground shadow-raised"
           : "text-muted-foreground hover:text-foreground",
       )}
     >
       {label}
-      <span
-        className={cn(
-          "text-[10px] tabular-nums",
-          active ? "text-foreground" : "text-muted-foreground/60",
-        )}
-      >
+      <span className={cn("tabular-nums", active ? "text-foreground" : "text-muted-foreground")}>
         {count}
       </span>
     </button>

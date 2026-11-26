@@ -46,9 +46,9 @@ export function ChatControls({
         side="top"
         align="start"
         aria-label="실행기 설정"
-        className="grid max-w-[var(--radix-popover-content-available-width)] gap-3"
+        className="grid max-h-[var(--radix-popover-content-available-height)] max-w-[var(--radix-popover-content-available-width)] gap-3 overflow-y-auto"
       >
-        <label className="grid gap-1.5 text-sm">
+        <label className="text-body grid min-w-0 gap-1">
           실행기
           <select
             className={selectClass}
@@ -69,7 +69,7 @@ export function ChatControls({
             ))}
           </select>
         </label>
-        <label className="grid gap-1.5 text-sm">
+        <label className="text-body grid min-w-0 gap-1">
           노력 수준
           <select
             className={selectClass}

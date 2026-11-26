@@ -1,11 +1,13 @@
 "use client";
 
+import type { MouseEventHandler } from "react";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 import type { ChatMessage, ChatMessageFile } from "@/types";
 import { ToolCallCard } from "./tool-call-card";
 import { A2uiSurfaces } from "@/components/a2ui";
 import { uiFromToolCall } from "@/lib/a2ui-protocol";
-import { MarkdownContent } from "./markdown-content";
+import { MarkdownContent, type MarkdownContentProps } from "./markdown-content";
 import { CopyButton } from "./copy-button";
 import { RatingButtons } from "./rating-buttons";
 import { useChatStore, useFilePreviewStore } from "@/stores";
@@ -54,19 +56,19 @@ function TextBubble({
   text: string;
   showCursor: boolean;
   isUser: boolean;
-  onCiteClick?: (index: number) => void;
+  onCiteClick?: MarkdownContentProps["onCiteClick"];
 }) {
   return (
     <div
       className={cn(
-        "relative rounded-lg px-3 py-2",
-        isUser ? "bg-foreground text-background rounded-tr-sm" : "bg-muted rounded-tl-sm",
+        "text-body relative min-w-0",
+        isUser ? "bg-muted rounded-card px-3 py-2" : "max-w-prose",
       )}
     >
       {isUser ? (
-        <p className="text-sm break-words whitespace-pre-wrap">{text}</p>
+        <p className="wrap-anywhere whitespace-pre-wrap">{text}</p>
       ) : (
-        <div className="prose-sm max-w-none text-sm">
+        <div className="max-w-none min-w-0">
           <MarkdownContent content={text} onCiteClick={onCiteClick} />
           {showCursor && (
             <span className="ml-1 inline-block h-4 w-1.5 animate-pulse rounded-full bg-current" />
@@ -77,16 +79,18 @@ function TextBubble({
   );
 }
 
-function SourcesButton({ sources, onClick }: { sources: SourceItem[]; onClick: () => void }) {
+function SourcesButton({
+  sources,
+  onClick,
+}: {
+  sources: SourceItem[];
+  onClick: MouseEventHandler<HTMLButtonElement>;
+}) {
   const ragCount = sources.filter((s) => s.type === "rag").length;
   const webCount = sources.filter((s) => s.type === "web").length;
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="border-foreground/15 bg-background hover:border-foreground/30 hover:bg-foreground/5 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition-colors"
-    >
+    <Button type="button" onClick={onClick} variant="outline" size="compact">
       <span className="flex -space-x-1">
         {ragCount > 0 && (
           <span className="bg-muted border-background inline-flex h-4 w-4 items-center justify-center rounded-full border">
@@ -99,10 +103,8 @@ function SourcesButton({ sources, onClick }: { sources: SourceItem[]; onClick: (
           </span>
         )}
       </span>
-      <span className="text-foreground/60 text-[11px] font-medium">
-        {sources.length} source{sources.length !== 1 ? "s" : ""}
-      </span>
-    </button>
+      <span className="text-meta">출처 {sources.length}개</span>
+    </Button>
   );
 }
 
@@ -115,24 +117,32 @@ interface MessageItemProps {
 export function MessageItem({ message, groupPosition, onRegenerate }: MessageItemProps) {
   const isUser = message.role === "user";
   const updateMessage = useChatStore((state) => state.updateMessage);
-  const openPreview = useFilePreviewStore((s) => s.open);
-  const openSources = useSourcesPanelStore((s) => s.open);
+  const openPreview = (file: ChatMessageFile, invoker: HTMLButtonElement) => {
+    useSourcesPanelStore.getState().close();
+    useFilePreviewStore.getState().open(file, invoker);
+  };
+  const openSources = (items: SourceItem[], index: number | null, invoker: HTMLButtonElement) => {
+    useFilePreviewStore.getState().close();
+    useSourcesPanelStore.getState().open(items, index, invoker);
+  };
   const { user: authUser, avatarVersion } = useAuthStore();
   const isGrouped = groupPosition && groupPosition !== "single";
 
   const sources = !isUser ? extractSources(message) : [];
   const hasSources = sources.length > 0 && !message.isStreaming;
-  const onCiteClick = hasSources ? (index: number) => openSources(sources, index) : undefined;
+  const onCiteClick: MarkdownContentProps["onCiteClick"] = hasSources
+    ? (index, invoker) => openSources(sources, index, invoker)
+    : undefined;
 
   return (
     <div
       className={cn(
-        "group relative flex gap-2 overflow-visible sm:gap-4",
+        "group relative flex min-w-0 gap-2 overflow-visible sm:gap-4",
         isGrouped ? "py-2 sm:py-3" : "py-3 sm:py-4",
         isUser && "flex-row-reverse",
       )}
     >
-      {" "}
+      <span className="sr-only">{isUser ? "나" : "에이전트"}</span>
       {isGrouped && !isUser && (
         <div
           className="bg-border absolute left-[15px] w-0.5 sm:left-[17px]"
@@ -169,7 +179,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
       </div>
       <div
         className={cn(
-          "max-w-[88%] flex-1 space-y-2 overflow-hidden sm:max-w-[85%]",
+          "max-w-[88%] min-w-0 flex-1 space-y-2 sm:max-w-[85%]",
           isUser && "flex flex-col items-end",
         )}
       >
@@ -181,14 +191,14 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                 : (message.fileIds ?? []).map((id) => ({ kind: "unknown" as const, id }));
             if (attachments.length === 0) return null;
             return (
-              <div className="flex flex-wrap gap-2">
+              <div className="flex max-w-full flex-wrap gap-2">
                 {attachments.map((att) =>
                   att.kind === "image" ? (
                     <button
                       type="button"
                       key={att.file.id}
-                      onClick={() => openPreview(att.file)}
-                      className="hover:ring-foreground/30 block overflow-hidden rounded-lg border ring-2 ring-transparent transition-all"
+                      onClick={(event) => openPreview(att.file, event.currentTarget)}
+                      className="focus-visible:outline-ring hover:border-input rounded-card block max-w-full overflow-hidden border focus-visible:outline-2 focus-visible:outline-offset-2"
                       title={`Open ${att.file.filename}`}
                     >
                       <Image
@@ -196,7 +206,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                         alt={att.file.filename}
                         width={320}
                         height={256}
-                        className="h-auto max-h-64 w-auto max-w-xs object-contain"
+                        className="h-auto max-h-64 w-auto max-w-full object-contain"
                         unoptimized
                       />
                     </button>
@@ -205,7 +215,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                       key={att.file.id}
                       filename={att.file.filename}
                       hint={att.file.mime_type}
-                      onClick={() => openPreview(att.file)}
+                      onClick={(event) => openPreview(att.file, event.currentTarget)}
                     />
                   ) : (
                     <FileChip key={att.id} filename="Attached file" href={getFileUrl(att.id)} />
@@ -332,7 +342,10 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
 
         {hasSources && !isUser && (
           <div className="mt-1">
-            <SourcesButton sources={sources} onClick={() => openSources(sources, null)} />
+            <SourcesButton
+              sources={sources}
+              onClick={(event) => openSources(sources, null, event.currentTarget)}
+            />
           </div>
         )}
 
@@ -407,7 +420,7 @@ function FileChip({
   filename: string;
   hint?: string;
   /** When provided, clicking opens the file in the preview panel. */
-  onClick?: () => void;
+  onClick?: MouseEventHandler<HTMLButtonElement>;
   /** Fallback for legacy attachments without full metadata — opens in new tab. */
   href?: string;
 }) {

@@ -10,6 +10,7 @@ import { uploadFile } from "@/lib/file-api";
 import type { ChatMessageFile } from "@/types";
 import {
   Notice,
+  disclosureClass,
   fieldClass,
   sectionClass,
   selectClass,
@@ -39,8 +40,8 @@ function FilePicker({
     new Map([...known, ...(value ? [value] : [])].map((f) => [f.id, f])).values(),
   );
   return (
-    <fieldset disabled={disabled || upload.isPending} className="min-w-0 space-y-1.5">
-      <legend className="text-sm font-medium">{label}</legend>
+    <fieldset disabled={disabled || upload.isPending} className="min-w-0 space-y-1">
+      <legend className="text-body font-medium">{label}</legend>
       {!!choices.length && (
         <select
           className={selectClass}
@@ -132,7 +133,7 @@ export function DocumentInputs({
         });
       }}
     >
-      <h3 className="font-semibold">Excel 변경안 만들기</h3>
+      <h3 className="text-heading font-semibold">Excel 변경안 만들기</h3>
       <div className="grid gap-3 sm:grid-cols-2">
         <FilePicker
           label="기준 통합문서"
@@ -188,7 +189,7 @@ export function DocumentInputs({
         </label>
       </div>
       <details>
-        <summary className="cursor-pointer text-sm">여러 셀 선택</summary>
+        <summary className={disclosureClass}>여러 셀 선택</summary>
         <label className={fieldClass}>
           추가 셀 (한 줄에 한 개)
           <textarea

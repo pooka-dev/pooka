@@ -1,15 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { AliasPanel, type WorkAlias } from "./alias-panel";
 import { ColumnRules, useColumnRules } from "./column-rules";
 import { ExternalPreview } from "./external-preview";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { EvidenceSelection } from "./evidence-selection";
 import { ManualChange } from "./manual-change";
 import { apiClient } from "@/lib/api-client";
 import {
   Notice,
+  disclosureClass,
   roomPath,
   fieldClass,
   hintClass,
@@ -31,6 +33,7 @@ export function DraftEditor({
   path: string;
   refresh: () => Promise<unknown>;
 }) {
+  const termsId = useId();
   const [refs, setRefs] = useState<string[]>([]);
   const [engine, setEngine] = useState("");
   const [workAliases, setWorkAliases] = useState<WorkAlias[]>([]);
@@ -123,7 +126,7 @@ export function DraftEditor({
           </select>
         </label>
         {runtime && (
-          <p className={hintClass}>
+          <p className="text-body wrap-anywhere">
             {runtime.label}
             {runtime.model && " · " + runtime.model} ·{" "}
             {runtime.location === "local" ? "이 기기에서 추론" : "외부 제공자에서 추론"}
@@ -137,20 +140,26 @@ export function DraftEditor({
         <Notice error={doctor.error} />
         <ColumnRules run={run} controls={columns} />
         <details>
-          <summary className="cursor-pointer text-sm">이번 작업에 추가할 마스킹 표현</summary>
-          <label className={fieldClass}>
+          <summary className={disclosureClass}>이번 작업에 추가할 마스킹 표현</summary>
+          <label className={fieldClass} htmlFor={termsId}>
             한 줄에 한 개 (최대 64개)
-            <textarea
-              className={selectClass}
+            <Textarea
+              id={termsId}
+              aria-invalid={terms.length > 64}
+              aria-describedby={terms.length > 64 ? termsId + "-error" : undefined}
               value={termsText}
               maxLength={16384}
               onChange={(e) => setTermsText(e.target.value)}
             />
           </label>
-          {terms.length > 64 && <p role="alert">64개 이하로 줄여주세요.</p>}
+          {terms.length > 64 && (
+            <p id={termsId + "-error"} role="alert" className="text-body text-status-danger mt-1">
+              64개 이하로 줄여주세요.
+            </p>
+          )}
         </details>
         <details>
-          <summary className="cursor-pointer text-sm">이번 작업의 별칭 확인</summary>
+          <summary className={disclosureClass}>이번 작업의 별칭 확인</summary>
           <p className={hintClass}>
             같은 대상인지 확인한 표기만 적용하세요. 결정을 보류하면 별도 표기로 처리합니다.
           </p>
@@ -159,9 +168,9 @@ export function DraftEditor({
               {workAliases.map((entry) => (
                 <li
                   key={entry.alias}
-                  className="flex items-center justify-between gap-2 py-1 text-sm"
+                  className="text-body flex flex-wrap items-center justify-between gap-2 py-1"
                 >
-                  <span>
+                  <span className="min-w-0 wrap-anywhere">
                     {entry.alias} → {entry.canonical} · 이번 작업
                   </span>
                   <Button

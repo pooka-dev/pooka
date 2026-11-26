@@ -24,7 +24,8 @@ import {
   type Effort,
 } from "@/lib/cli-chat-preferences";
 import { PHASE_LABEL, settledPhase, type CliPhase } from "@/lib/cli-session";
-import { useAuthStore } from "@/stores";
+import { useAuthStore, useFilePreviewStore } from "@/stores";
+import { useSourcesPanelStore } from "@/stores/sources-panel-store";
 import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
 import {
   CliSessionView,
@@ -58,6 +59,7 @@ interface CliThreadProps {
   createRoom: CreateRoom;
   /** Shown in the session view as "<room> · 읽기 전용". */
   roomTitle?: string;
+  detailOpen?: boolean;
   children: ReactNode;
 }
 
@@ -86,7 +88,13 @@ function chatLabel(run: CurrentRun) {
   return PHASE_LABEL[run.phase];
 }
 
-export function CliThread({ initialRoom, createRoom, roomTitle, children }: CliThreadProps) {
+export function CliThread({
+  initialRoom,
+  createRoom,
+  roomTitle,
+  detailOpen,
+  children,
+}: CliThreadProps) {
   const [openedRoom] = useState(initialRoom);
   const doctor = useWorkbenchData<Doctor>("runtime/doctor");
   const userId = useAuthStore((state) => state.user?.id);
@@ -125,6 +133,7 @@ export function CliThread({ initialRoom, createRoom, roomTitle, children }: CliT
       initialRoom={openedRoom}
       createRoom={createRoom}
       roomTitle={roomTitle}
+      detailOpen={detailOpen}
       history={history.data?.messages ?? EMPTY_HISTORY}
       initialPreference={history.data?.preferences ?? null}
       engines={candidates}
@@ -144,6 +153,7 @@ function InteractiveThread({
   engines,
   createRoom,
   roomTitle,
+  detailOpen,
   children,
   checking,
   doctorError,
@@ -337,6 +347,7 @@ function InteractiveThread({
   const memory = useRef<PanelMemory>({ top: 0, follow: true, focus: null });
   const opener = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
   const live = !!current && LIVE.has(current.phase);
   const busy = !!current && BUSY.has(current.phase);
   const target: SessionTarget | null = useMemo(
@@ -349,6 +360,9 @@ function InteractiveThread({
   const feed = useSessionFeed(target, viewing && !!target);
   const canOpen = !!target && !!current && current.phase !== "accepted" && live;
   useEffect(() => setViewing(false), [current?.run]);
+  useEffect(() => {
+    if (detailOpen) setViewing(false);
+  }, [detailOpen]);
   const closeViewer = useCallback(() => {
     setViewing(false);
     memory.current = { top: 0, follow: true, focus: null };
@@ -369,10 +383,14 @@ function InteractiveThread({
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
+      <ThreadPrimitive.Root className="flex min-h-0 min-w-0 flex-1 flex-col">
         <ThreadPrimitive.Viewport
-          className="flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-7"
-          aria-live="polite"
+          ref={viewport}
+          role="region"
+          aria-label="채팅 메시지"
+          tabIndex={0}
+          scrollToBottomOnRunStart={false}
+          className="focus-visible:outline-ring min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 focus-visible:outline-2 focus-visible:-outline-offset-2 sm:px-6"
         >
           {children}
           <ThreadPrimitive.Messages>
@@ -380,12 +398,12 @@ function InteractiveThread({
               <MessagePrimitive.Root
                 className={
                   message.role === "user"
-                    ? "bg-muted ml-auto w-fit max-w-[86%] rounded-lg px-3 py-2"
-                    : "max-w-prose px-1 py-2"
+                    ? "bg-muted rounded-card ml-auto w-fit max-w-[86%] min-w-0 px-3 py-2"
+                    : "max-w-prose min-w-0 px-1 py-2"
                 }
               >
                 <span className="sr-only">{message.role === "user" ? "나" : "에이전트"}</span>
-                <div className="text-sm leading-relaxed break-words whitespace-pre-wrap">
+                <div className="text-body wrap-anywhere whitespace-pre-wrap">
                   <MessagePrimitive.Parts
                     components={message.role === "assistant" ? markdownParts : undefined}
                   />
@@ -394,11 +412,7 @@ function InteractiveThread({
             )}
           </ThreadPrimitive.Messages>
           {current && (
-            <section
-              aria-labelledby="cli-response-title"
-              aria-live={viewing ? "off" : undefined}
-              className="max-w-prose space-y-2 px-1"
-            >
+            <section aria-labelledby="cli-response-title" className="max-w-prose space-y-2 px-1">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                 <h2
                   id="cli-response-title"
@@ -408,7 +422,9 @@ function InteractiveThread({
                 >
                   {runnerLabel(current.engine)}
                 </h2>
-                <p className="text-meta text-muted-foreground">{chatLabel(current)}</p>
+                <p className="text-meta text-muted-foreground wrap-anywhere">
+                  {chatLabel(current)}
+                </p>
               </div>
               {canOpen && (
                 <Button
@@ -418,7 +434,11 @@ function InteractiveThread({
                   size="compact"
                   aria-controls="cli-session-panel"
                   aria-expanded={viewing}
-                  onClick={() => setViewing(true)}
+                  onClick={() => {
+                    useFilePreviewStore.getState().close();
+                    useSourcesPanelStore.getState().close();
+                    setViewing(true);
+                  }}
                 >
                   {runnerLabel(current.engine)} 세션 보기
                 </Button>
@@ -426,6 +446,9 @@ function InteractiveThread({
             </section>
           )}
         </ThreadPrimitive.Viewport>
+        <p className="sr-only" role="status" aria-atomic="true">
+          {current && !viewing ? `${runnerLabel(current.engine)} · ${chatLabel(current)}` : ""}
+        </p>
         {viewing && target && (
           <CliSessionView
             target={target}
@@ -438,9 +461,18 @@ function InteractiveThread({
             memory={memory}
           />
         )}
-        <div className="mx-3 mb-3 space-y-2 sm:mx-6">
+        <div className="mx-3 mb-3 min-w-0 space-y-2 sm:mx-6">
+          <ThreadPrimitive.ScrollToBottom
+            asChild
+            behavior="instant"
+            onClick={() => viewport.current?.focus({ preventScroll: true })}
+          >
+            <Button size="compact" variant="outline" className="mx-auto flex disabled:hidden">
+              최신 메시지로 이동
+            </Button>
+          </ThreadPrimitive.ScrollToBottom>
           {pending && (
-            <div className="bg-muted rounded-card space-y-2 border p-3 text-sm" role="alert">
+            <div className="bg-muted rounded-card text-body space-y-2 border p-3" role="alert">
               <p>다른 방으로 이동하면 이 실행의 연결이 종료됩니다.</p>
               <div className="flex flex-wrap gap-2">
                 <Button
@@ -476,7 +508,7 @@ function InteractiveThread({
             </Button>
           )}
           {!ready && (
-            <div className="rounded border p-3 text-sm" role="status">
+            <div className="bg-card rounded-card text-body border p-3 wrap-anywhere" role="status">
               {checking ? (
                 "설치된 CLI와 로그인 상태를 확인하고 있습니다…"
               ) : (
@@ -498,7 +530,7 @@ function InteractiveThread({
                             href={safeLink(r.install_url)}
                             target="_blank"
                             rel="noreferrer"
-                            className="underline"
+                            className="text-link focus-visible:outline-ring underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
                           >
                             설치 안내
                           </a>
@@ -519,7 +551,7 @@ function InteractiveThread({
             </div>
           )}
           {preferenceError && (
-            <p className="text-destructive text-xs" role="status">
+            <p className="text-status-danger text-meta" role="status">
               이 방의 실행기 설정을 저장하지 못했습니다.
             </p>
           )}
@@ -584,59 +616,69 @@ function Composer({
   const running = useAuiState((s) => s.thread.isRunning);
   const canSend = useAuiState((s) => s.composer.canSend && !!s.composer.text.trim());
   const label = engine ? runnerLabel(engine) : "";
+  const selectedEngine = engines.find((item) => item.id === engine);
   return (
-    <ComposerPrimitive.Root
-      className="bg-card border-input rounded-dialog space-y-3 border p-3"
-      onSubmit={(event) => {
-        if (!canSend || running || busy || !onSubmit()) event.preventDefault();
-      }}
-    >
-      <ComposerPrimitive.Input
-        className="focus-visible:outline-ring w-full resize-none rounded-sm bg-transparent p-0.5 text-sm focus-visible:outline-2 focus-visible:outline-offset-2"
-        aria-label="CLI 입력"
-        placeholder="에이전트에게 보낼 메시지"
-        submitMode={ready && !busy ? "enter" : "none"}
-        disabled={running}
-      />
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <ChatControls
-            engines={engines}
-            engine={engine}
-            engineLabel={label}
-            effort={effort}
-            disabled={running || checking}
-            onEngineChange={onEngine}
-            onEffortChange={onEffort}
-          />
-          {recentTurns > 0 && (
-            <Button
-              type="button"
-              size="compact"
-              variant={includeRecent ? "secondary" : "outline"}
-              aria-pressed={includeRecent}
-              disabled={running}
-              onClick={() => onRecent(!includeRecent)}
-            >
-              최근 대화 최대 {recentTurns}턴 포함
+    <div className="grid gap-1">
+      <ComposerPrimitive.Root
+        className="bg-card border-input rounded-dialog grid min-w-0 gap-1.5 border p-1.5"
+        onSubmit={(event) => {
+          if (!canSend || running || busy || !onSubmit()) event.preventDefault();
+        }}
+      >
+        <ComposerPrimitive.Input
+          className="text-body focus-visible:outline-ring min-h-control w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-1.5 focus-visible:outline-2 focus-visible:-outline-offset-2"
+          aria-label="CLI 입력"
+          aria-describedby="cli-composer-scope"
+          cancelOnEscape={false}
+          placeholder="에이전트에게 보낼 메시지"
+          submitMode={ready && !busy ? "enter" : "none"}
+          disabled={running}
+        />
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-1 pb-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <ChatControls
+              engines={engines}
+              engine={engine}
+              engineLabel={label}
+              effort={effort}
+              disabled={running || checking}
+              onEngineChange={onEngine}
+              onEffortChange={onEffort}
+            />
+            {recentTurns > 0 && (
+              <Button
+                type="button"
+                size="compact"
+                variant={includeRecent ? "secondary" : "outline"}
+                aria-pressed={includeRecent}
+                disabled={running}
+                onClick={() => onRecent(!includeRecent)}
+              >
+                최근 대화 최대 {recentTurns}턴 포함
+              </Button>
+            )}
+          </div>
+          {running ? (
+            <ComposerPrimitive.Cancel asChild>
+              <Button size="decision" variant="outline">
+                실행 중지
+              </Button>
+            </ComposerPrimitive.Cancel>
+          ) : (
+            <Button type="submit" size="decision" disabled={!ready || !canSend || busy}>
+              {label ? `${label}로 보내기` : "CLI에 보내기"}
             </Button>
           )}
         </div>
-        {running ? (
-          <ComposerPrimitive.Cancel asChild>
-            <Button size="decision" variant="outline">
-              실행 중지
-            </Button>
-          </ComposerPrimitive.Cancel>
-        ) : (
-          <Button type="submit" size="decision" disabled={!ready || !canSend || busy}>
-            {label ? `${label}로 보내기` : "CLI에 보내기"}
-          </Button>
-        )}
-      </div>
-      <p className="text-muted-foreground text-xs">
-        탐지한 개인정보를 기기에서 가명으로 바꾼 뒤 선택한 실행기로 보냅니다.
+      </ComposerPrimitive.Root>
+      <p
+        id="cli-composer-scope"
+        className="text-meta text-muted-foreground px-2 pb-1 wrap-anywhere"
+      >
+        {selectedEngine?.location === "external" &&
+          `외부 추론${selectedEngine.model ? ` · ${selectedEngine.model}` : ""} · `}
+        탐지한 개인정보를 이 기기에서 가명으로 바꿔 보냅니다.
       </p>
-    </ComposerPrimitive.Root>
+    </div>
   );
 }

@@ -7,15 +7,20 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { apiClient } from "@/lib/api-client";
+import { describeScheduleStatus } from "@/lib/schedule/status";
 import { monitorStatusGuidance, monitorStatusLabel } from "./monitor-status";
 import {
   Notice,
+  WorkbenchStatus,
+  checkboxClass,
+  disclosureClass,
   orderedRuntimes,
   fieldClass,
   hintClass,
   roomPath,
   safeLink,
   sectionClass,
+  selectClass,
   useWorkbenchAction,
   useWorkbenchData,
 } from "./shared";
@@ -48,6 +53,25 @@ interface History {
   source_file_id?: string | null;
 }
 type UseSource = (id: string, name: string) => void;
+
+function formatRunTime(value: string, timezone: string) {
+  const date = new Date(value);
+  try {
+    return date.toLocaleString(undefined, { timeZone: timezone, timeZoneName: "short" });
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return date.toLocaleString(undefined, { timeZone: "UTC", timeZoneName: "short" });
+  }
+}
+
+function MonitorRunStatus({ code, live }: { code: string; live?: boolean }) {
+  const tone = code === "FAILED" ? "danger" : describeScheduleStatus(code).tone;
+  return (
+    <WorkbenchStatus live={live} tone={tone}>
+      {monitorStatusLabel(code)}
+    </WorkbenchStatus>
+  );
+}
 
 function MonitorForm({
   rule,
@@ -118,7 +142,7 @@ function MonitorForm({
       )}
       {!rule && (
         <details>
-          <summary className="cursor-pointer text-sm">YAML 설정 가져오기</summary>
+          <summary className={disclosureClass}>YAML 설정 가져오기</summary>
           <Textarea
             aria-label="예약 YAML"
             className="mt-2 font-mono text-xs"
@@ -151,7 +175,7 @@ function MonitorForm({
       <label className={fieldClass}>
         변경 요약 실행기
         <select
-          className="rounded-md border p-2"
+          className={selectClass}
           value={form.summary_engine ?? "diff"}
           onChange={(e) =>
             setForm({ ...form, summary_engine: e.target.value, allow_external: false })
@@ -167,10 +191,11 @@ function MonitorForm({
         </select>
       </label>
       {["managed", "claude-managed", "company"].includes(form.summary_engine ?? "") && (
-        <label className="flex gap-2 text-sm">
+        <label className="text-body flex items-start gap-2">
           <input
             required
             type="checkbox"
+            className={checkboxClass}
             checked={form.allow_external ?? false}
             onChange={(e) => setForm({ ...form, allow_external: e.target.checked })}
           />{" "}
@@ -200,7 +225,7 @@ function MonitorForm({
         />
       </label>
       <details>
-        <summary className="cursor-pointer text-sm">같은 사이트의 JSON 응답 필드 읽기</summary>
+        <summary className={disclosureClass}>같은 사이트의 JSON 응답 필드 읽기</summary>
         <label htmlFor={formId + "-response-path"} className={fieldClass}>
           응답 경로
           <Input
@@ -256,7 +281,7 @@ function MonitorForm({
       <label className={fieldClass}>
         실행 방식
         <select
-          className="rounded-md border p-2"
+          className={selectClass}
           value={form.at_time ? (form.weekday != null ? "weekly" : "daily") : "interval"}
           onChange={(e) =>
             setForm({
@@ -272,9 +297,10 @@ function MonitorForm({
         </select>
       </label>
       {form.at_time && (
-        <label className={fieldClass}>
+        <label className={fieldClass} htmlFor={formId + "-time"}>
           실행 시각
-          <input
+          <Input
+            id={formId + "-time"}
             type="time"
             required
             value={form.at_time}
@@ -286,6 +312,7 @@ function MonitorForm({
         <label className={fieldClass}>
           요일
           <select
+            className={selectClass}
             value={form.weekday}
             onChange={(e) => setForm({ ...form, weekday: Number(e.target.value) })}
           >
@@ -297,7 +324,7 @@ function MonitorForm({
           </select>
         </label>
       )}
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
         <label hidden={!!form.at_time} htmlFor={formId + "-3"} className={fieldClass}>
           주기 (분)
           <Input
@@ -322,7 +349,7 @@ function MonitorForm({
           />
         </label>
       </div>
-      <Button size="sm" disabled={action.isPending} type="submit">
+      <Button size="decision" disabled={action.isPending} type="submit">
         {rule ? "변경 저장" : "예약 추가"}
       </Button>
       <Notice error={action.error} />
@@ -330,21 +357,32 @@ function MonitorForm({
   );
 }
 
-function RunHistory({ path, onUseSource }: { path: string; onUseSource: UseSource }) {
+function RunHistory({
+  path,
+  timezone,
+  onUseSource,
+}: {
+  path: string;
+  timezone: string;
+  onUseSource: UseSource;
+}) {
   const history = useWorkbenchData<History[]>(path + "/history", 5000);
   return (
-    <div className="space-y-2 text-sm">
+    <div className="text-body space-y-2">
       <Notice error={history.error} />
       {history.isPending && <p>기록 조회 중…</p>}
       {history.data?.length === 0 && <p>실행 기록이 없습니다.</p>}
       <ol className="divide-y">
         {history.data?.map((h) => (
           <li key={h.id} className="space-y-1 py-2">
-            <p>
-              {monitorStatusLabel(h.status)} · {new Date(h.created_at).toLocaleString()}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <MonitorRunStatus code={h.status} />
+              <time dateTime={h.created_at} className={hintClass}>
+                {formatRunTime(h.created_at, timezone)}
+              </time>
+            </div>
             {h.summary ? (
-              <p className="break-words whitespace-pre-wrap">{h.summary}</p>
+              <p className="wrap-anywhere whitespace-pre-wrap">{h.summary}</p>
             ) : (
               monitorStatusGuidance(h.status) && (
                 <p className={hintClass}>{monitorStatusGuidance(h.status)}</p>
@@ -352,7 +390,7 @@ function RunHistory({ path, onUseSource }: { path: string; onUseSource: UseSourc
             )}
             {safeLink(h.source_url) && (
               <a
-                className="mr-3 underline"
+                className="text-link mr-3 underline underline-offset-2"
                 target="_blank"
                 rel="noreferrer"
                 href={safeLink(h.source_url)}
@@ -367,7 +405,7 @@ function RunHistory({ path, onUseSource }: { path: string; onUseSource: UseSourc
                 onClick={() =>
                   onUseSource(
                     h.source_file_id!,
-                    "웹 수집 · " + new Date(h.created_at).toLocaleString(),
+                    "웹 수집 · " + formatRunTime(h.created_at, timezone),
                   )
                 }
               >
@@ -400,12 +438,10 @@ function RuleCard({
   const busy = action.isPending;
   const waiting = r.last_status === "WAITING_AUTH";
   return (
-    <section className={sectionClass}>
-      <div className="flex justify-between gap-2">
-        <h3 className="min-w-0 font-semibold break-words">{r.name}</h3>
-        <span role="status" className="shrink-0 text-sm">
-          {r.enabled ? "예약 켜짐" : "예약 꺼짐"}
-        </span>
+    <section className={sectionClass} aria-busy={busy}>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <h3 className="text-heading min-w-0 font-semibold wrap-anywhere">{r.name}</h3>
+        <WorkbenchStatus live>{r.enabled ? "예약 켜짐" : "예약 꺼짐"}</WorkbenchStatus>
       </div>
       <p className={hintClass}>
         {r.at_time
@@ -416,18 +452,18 @@ function RuleCard({
             r.at_time
           : r.interval_minutes + "분마다"}{" "}
         · {r.timezone}
-        <br />
-        {r.enabled &&
-          r.next_due &&
-          "다음 실행 " +
-            new Date(r.next_due).toLocaleString(undefined, {
-              timeZone: r.timezone,
-              timeZoneName: "short",
-            })}
+      </p>
+      <p className="text-body">
+        <span className="font-medium">다음 실행</span>{" "}
+        {r.enabled && r.next_due ? (
+          <time dateTime={r.next_due}>{formatRunTime(r.next_due, r.timezone)}</time>
+        ) : (
+          "예정 없음"
+        )}
       </p>
       {safeLink(r.url) && (
         <a
-          className="block text-sm break-all underline"
+          className="text-body text-link block wrap-anywhere underline underline-offset-2"
           href={safeLink(r.url)}
           target="_blank"
           rel="noreferrer"
@@ -436,15 +472,16 @@ function RuleCard({
         </a>
       )}
       {r.last_status && (
-        <p role="status" className="text-sm">
-          {monitorStatusLabel(r.last_status)}
-        </p>
+        <div className="text-body flex flex-wrap items-center gap-2">
+          <span className="font-medium">최근 회차</span>
+          <MonitorRunStatus code={r.last_status} live />
+        </div>
       )}
       {r.last_status && monitorStatusGuidance(r.last_status) && (
         <p className={hintClass}>{monitorStatusGuidance(r.last_status)}</p>
       )}
       {waiting && (
-        <div className="space-y-2 rounded border p-3 text-sm">
+        <div className="text-body bg-status-warning/10 rounded-card space-y-2 p-3">
           <p>ego-lite의 작업 창에서 로그인한 뒤 같은 작업을 재개하세요.</p>
           <Button size="decision" disabled={busy} onClick={() => post("resume")}>
             로그인 완료 · 재개
@@ -452,13 +489,13 @@ function RuleCard({
         </div>
       )}
       {r.missed_count > 0 && (
-        <div className="space-y-2 rounded border p-3 text-sm">
+        <div className="text-body bg-status-warning/10 rounded-card space-y-2 p-3">
           <p>놓친 예약 {r.missed_count}회를 한 번으로 묶었습니다.</p>
-          <div className="flex gap-2">
-            <Button size="sm" disabled={busy} onClick={() => post("confirm")}>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="decision" disabled={busy} onClick={() => post("confirm")}>
               확인 후 실행
             </Button>
-            <Button variant="outline" size="sm" disabled={busy} onClick={() => post("skip")}>
+            <Button variant="outline" size="decision" disabled={busy} onClick={() => post("skip")}>
               건너뛰기
             </Button>
           </div>
@@ -518,17 +555,22 @@ function RuleCard({
             }}
           />
           {deleting ? (
-            <div className="flex items-center gap-2 text-sm">
+            <div className="text-body flex flex-wrap items-center gap-2">
               예약을 삭제할까요?
               <Button
                 variant="destructive"
-                size="sm"
+                size="decision"
                 disabled={busy}
                 onClick={() => action.mutate(() => apiClient.delete(path))}
               >
                 삭제 확인
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => setDeleting(false)}>
+              <Button
+                variant="outline"
+                size="decision"
+                disabled={busy}
+                onClick={() => setDeleting(false)}
+              >
                 취소
               </Button>
             </div>
@@ -539,7 +581,13 @@ function RuleCard({
           )}
         </>
       )}
-      {history && <RunHistory path={path.slice("/workbench/".length)} onUseSource={onUseSource} />}
+      {history && (
+        <RunHistory
+          path={path.slice("/workbench/".length)}
+          timezone={r.timezone}
+          onUseSource={onUseSource}
+        />
+      )}
       <Notice error={action.error} />
     </section>
   );
@@ -551,8 +599,8 @@ export function MonitorPanel({ roomId, onUseSource }: { roomId: string; onUseSou
   const [adding, setAdding] = useState(false);
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h3 className="font-semibold">이 방의 웹 예약</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-heading font-semibold">이 방의 웹 예약</h3>
         <Button
           size="sm"
           variant="outline"
@@ -564,7 +612,7 @@ export function MonitorPanel({ roomId, onUseSource }: { roomId: string; onUseSou
       </div>
       {adding && (
         <section className={sectionClass}>
-          <h3 className="font-semibold">새 예약</h3>
+          <h3 className="text-heading font-semibold">새 예약</h3>
           <MonitorForm
             path={"/workbench/" + path}
             saved={async () => {

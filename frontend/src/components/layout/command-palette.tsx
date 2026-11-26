@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { Command } from "cmdk";
 import {
   Activity,
-  ArrowRight,
   Bell,
   BookOpen,
   LayoutDashboard,
@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
+import { DialogOverlay } from "@/components/ui/dialog";
 import { useAuth } from "@/hooks";
 import { apiClient } from "@/lib/api-client";
 import { ROUTES } from "@/lib/constants";
@@ -37,27 +38,40 @@ interface ConversationItem {
 export function CommandPalette() {
   const router = useRouter();
   const t = useTranslations("nav");
+  const paletteText = useTranslations("commandPalette");
   const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
+  const opener = useRef<HTMLElement | null>(null);
 
   // Global ⌘K / Ctrl+K shortcut + a custom event so UI buttons can open it.
   useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setOpen((o) => !o);
+    const openHandler = (event?: Event) => {
+      if (open) return;
+      const element = event instanceof CustomEvent ? event.detail : document.activeElement;
+      opener.current = element instanceof HTMLElement ? element : null;
+      setOpen(true);
+    };
+    const handler = (event: KeyboardEvent) => {
+      if (
+        !event.isComposing &&
+        !event.repeat &&
+        (event.metaKey || event.ctrlKey) &&
+        event.key.toLowerCase() === "k"
+      ) {
+        event.preventDefault();
+        if (open) setOpen(false);
+        else openHandler();
       }
     };
-    const openHandler = () => setOpen(true);
     document.addEventListener("keydown", handler);
     window.addEventListener("command-palette:open", openHandler);
     return () => {
       document.removeEventListener("keydown", handler);
       window.removeEventListener("command-palette:open", openHandler);
     };
-  }, []);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -74,139 +88,150 @@ export function CommandPalette() {
   };
 
   return (
-    <Command.Dialog
-      open={open}
-      onOpenChange={setOpen}
-      label="Command palette"
-      shouldFilter
-      overlayClassName="bg-background/50 fixed inset-0 z-[60] backdrop-blur-sm"
-      contentClassName="border-foreground/15 bg-card text-foreground fixed left-1/2 top-[12vh] z-[61] w-[min(92vw,640px)] -translate-x-1/2 overflow-hidden rounded-2xl border shadow-2xl"
-    >
-      <div className="border-foreground/10 flex items-center gap-3 border-b px-4 py-3">
-        <Search className="text-foreground/45 h-4 w-4" />
-        <Command.Input
-          autoFocus
-          value={search}
-          onValueChange={setSearch}
-          placeholder="Search or jump to…"
-          className="text-foreground placeholder:text-foreground/45 flex-1 bg-transparent text-sm outline-none"
-        />
-        <kbd className="border-foreground/15 text-foreground/55 hidden rounded-md border px-1.5 py-0.5 font-mono text-[10px] sm:inline-block">
-          ESC
-        </kbd>
-      </div>
-
-      <Command.List className="max-h-[60vh] overflow-y-auto px-2 py-2">
-        <Command.Empty className="text-foreground/55 px-4 py-10 text-center text-sm">
-          No matches.
-        </Command.Empty>
-
-        <Group heading="Quick actions">
-          <PaletteItem
-            icon={Plus}
-            label="Start new chat"
-            onSelect={() => go(ROUTES.CHAT)}
-            shortcut="⌘N"
-          />
-        </Group>
-
-        {conversations.length > 0 && (
-          <Group heading="Recent conversations">
-            {conversations.slice(0, 8).map((c) => (
-              <PaletteItem
-                key={c.id}
-                icon={MessageSquare}
-                label={c.title?.trim() || "Untitled conversation"}
-                onSelect={() => go(`${ROUTES.CHAT}?id=${c.id}`)}
+    <Dialog.Root open={open} onOpenChange={setOpen}>
+      <Dialog.Portal>
+        <DialogOverlay className="z-[60]" />
+        <Dialog.Content
+          aria-describedby={undefined}
+          className="bg-popover text-popover-foreground shadow-dialog rounded-dialog fixed top-[min(12dvh,4rem)] left-1/2 z-[61] w-[calc(100%_-_1.5rem)] max-w-[40rem] -translate-x-1/2 border"
+          onCloseAutoFocus={(event) => {
+            const previous = opener.current;
+            const target =
+              previous?.isConnected && previous.getClientRects().length
+                ? previous
+                : document.getElementById("main");
+            if (target) {
+              event.preventDefault();
+              target.focus();
+            }
+          }}
+        >
+          <Dialog.Title className="sr-only">{paletteText("title")}</Dialog.Title>
+          <Command label={paletteText("search")} className="flex max-h-[80dvh] flex-col">
+            <div className="flex shrink-0 items-center gap-2 border-b p-3">
+              <Search className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+              <Command.Input
+                value={search}
+                onValueChange={setSearch}
+                placeholder={paletteText("search")}
+                className="min-h-control border-input focus-visible:outline-ring text-body placeholder:text-muted-foreground min-w-0 flex-1 rounded-md border px-3 focus-visible:outline-2 focus-visible:outline-offset-2"
               />
-            ))}
-          </Group>
-        )}
+            </div>
 
-        <Group heading={t("navigate")}>
-          <PaletteItem
-            icon={LayoutDashboard}
-            label={t("dashboard")}
-            onSelect={() => go(ROUTES.DASHBOARD)}
-          />
-          <PaletteItem icon={MessageSquare} label={t("chat")} onSelect={() => go(ROUTES.CHAT)} />
-          <PaletteItem icon={UserCircle} label={t("profile")} onSelect={() => go(ROUTES.PROFILE)} />
-          <PaletteItem icon={Settings} label={t("settings")} onSelect={() => go(ROUTES.SETTINGS)} />
-          <PaletteItem
-            icon={BookOpen}
-            label={t("apiDocs")}
-            onSelect={() => {
-              setOpen(false);
-              window.open("/docs", "_blank");
-            }}
-          />
-        </Group>
+            <Command.List className="min-h-0 overflow-y-auto p-2">
+              <Command.Empty className="text-muted-foreground text-body px-3 py-4 text-center">
+                {paletteText("empty")}
+              </Command.Empty>
 
-        <Group heading={t("settingsSection")}>
-          <PaletteItem
-            icon={UserCircle}
-            label={t("profile")}
-            onSelect={() => go(ROUTES.SETTINGS_PROFILE)}
-          />
-          <PaletteItem
-            icon={Shield}
-            label={t("account")}
-            onSelect={() => go(ROUTES.SETTINGS_ACCOUNT)}
-          />
-          <PaletteItem
-            icon={Palette}
-            label={t("appearance")}
-            onSelect={() => go(ROUTES.SETTINGS_APPEARANCE)}
-          />
-          <PaletteItem
-            icon={Bell}
-            label={t("notifications")}
-            onSelect={() => go(ROUTES.SETTINGS_NOTIFICATIONS)}
-          />
-          <PaletteItem
-            icon={Slash}
-            label={t("slashCommands")}
-            onSelect={() => go(ROUTES.SETTINGS_SLASH_COMMANDS)}
-          />
-        </Group>
-        {isAppAdmin(user) && (
-          <Group heading={t("admin")}>
-            <PaletteItem
-              icon={Star}
-              label={t("responseRatings")}
-              onSelect={() => go(ROUTES.ADMIN_RATINGS)}
-            />
-            <PaletteItem
-              icon={Activity}
-              label={t("allConversations")}
-              onSelect={() => go(ROUTES.ADMIN_CONVERSATIONS)}
-            />
-          </Group>
-        )}
+              <Group heading={paletteText("actions")}>
+                <PaletteItem
+                  icon={Plus}
+                  label={paletteText("newChat")}
+                  onSelect={() => go(ROUTES.CHAT)}
+                />
+              </Group>
 
-        <Group heading={t("account")}>
-          <PaletteItem
-            icon={LogOut}
-            label={t("logout")}
-            onSelect={() => {
-              setOpen(false);
-              logout();
-            }}
-          />
-        </Group>
-      </Command.List>
+              {conversations.length > 0 && (
+                <Group heading={paletteText("recent")}>
+                  {conversations.slice(0, 8).map((c) => (
+                    <PaletteItem
+                      key={c.id}
+                      icon={MessageSquare}
+                      label={c.title?.trim() || paletteText("untitled")}
+                      onSelect={() => go(`${ROUTES.CHAT}?id=${c.id}`)}
+                    />
+                  ))}
+                </Group>
+              )}
 
-      <div className="border-foreground/10 text-foreground/45 flex items-center justify-between border-t px-4 py-2 font-mono text-[10px] tracking-wider uppercase">
-        <span className="inline-flex items-center gap-1.5">
-          <kbd className="border-foreground/15 rounded border px-1 py-0.5">↑↓</kbd>
-          Navigate
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <kbd className="border-foreground/15 rounded border px-1 py-0.5">↵</kbd>
-          Open
-        </span>
-      </div>
-    </Command.Dialog>
+              <Group heading={t("navigate")}>
+                <PaletteItem
+                  icon={LayoutDashboard}
+                  label={t("dashboard")}
+                  onSelect={() => go(ROUTES.DASHBOARD)}
+                />
+                <PaletteItem
+                  icon={MessageSquare}
+                  label={t("chat")}
+                  onSelect={() => go(ROUTES.CHAT)}
+                />
+                <PaletteItem
+                  icon={UserCircle}
+                  label={t("profile")}
+                  onSelect={() => go(ROUTES.PROFILE)}
+                />
+                <PaletteItem
+                  icon={Settings}
+                  label={t("settings")}
+                  onSelect={() => go(ROUTES.SETTINGS)}
+                />
+                <PaletteItem
+                  icon={BookOpen}
+                  label={t("apiDocs")}
+                  onSelect={() => {
+                    setOpen(false);
+                    window.open("/docs", "_blank");
+                  }}
+                />
+              </Group>
+
+              <Group heading={t("settingsSection")}>
+                <PaletteItem
+                  icon={UserCircle}
+                  label={t("profile")}
+                  onSelect={() => go(ROUTES.SETTINGS_PROFILE)}
+                />
+                <PaletteItem
+                  icon={Shield}
+                  label={t("account")}
+                  onSelect={() => go(ROUTES.SETTINGS_ACCOUNT)}
+                />
+                <PaletteItem
+                  icon={Palette}
+                  label={t("appearance")}
+                  onSelect={() => go(ROUTES.SETTINGS_APPEARANCE)}
+                />
+                <PaletteItem
+                  icon={Bell}
+                  label={t("notifications")}
+                  onSelect={() => go(ROUTES.SETTINGS_NOTIFICATIONS)}
+                />
+                <PaletteItem
+                  icon={Slash}
+                  label={t("slashCommands")}
+                  onSelect={() => go(ROUTES.SETTINGS_SLASH_COMMANDS)}
+                />
+              </Group>
+              {isAppAdmin(user) && (
+                <Group heading={t("admin")}>
+                  <PaletteItem
+                    icon={Star}
+                    label={t("responseRatings")}
+                    onSelect={() => go(ROUTES.ADMIN_RATINGS)}
+                  />
+                  <PaletteItem
+                    icon={Activity}
+                    label={t("allConversations")}
+                    onSelect={() => go(ROUTES.ADMIN_CONVERSATIONS)}
+                  />
+                </Group>
+              )}
+
+              <Group heading={t("account")}>
+                <PaletteItem
+                  icon={LogOut}
+                  label={t("logout")}
+                  onSelect={() => {
+                    setOpen(false);
+                    logout();
+                  }}
+                />
+              </Group>
+            </Command.List>
+          </Command>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 
@@ -214,7 +239,7 @@ function Group({ heading, children }: { heading: string; children: React.ReactNo
   return (
     <Command.Group
       heading={heading}
-      className="[&_[cmdk-group-heading]]:text-foreground/45 [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-3 [&_[cmdk-group-heading]]:pb-1.5 [&_[cmdk-group-heading]]:font-mono [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:uppercase"
+      className="[&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:text-meta [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1"
     >
       {children}
     </Command.Group>
@@ -225,27 +250,18 @@ function PaletteItem({
   icon: Icon,
   label,
   onSelect,
-  shortcut,
 }: {
   icon: LucideIcon;
   label: string;
   onSelect: () => void;
-  shortcut?: string;
 }) {
   return (
     <Command.Item
       onSelect={onSelect}
-      className="text-foreground/85 hover:bg-foreground/5 data-[selected=true]:bg-foreground/8 data-[selected=true]:text-foreground flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors"
+      className="text-body hover:bg-accent data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground min-h-control flex cursor-pointer items-center gap-2 rounded-md px-3 py-1"
     >
-      <Icon className="h-4 w-4 shrink-0 opacity-70" />
-      <span className="flex-1 truncate">{label}</span>
-      {shortcut ? (
-        <kbd className="border-foreground/15 text-foreground/55 rounded border px-1.5 py-0.5 font-mono text-[10px]">
-          {shortcut}
-        </kbd>
-      ) : (
-        <ArrowRight className="text-foreground/30 h-3.5 w-3.5 opacity-0 transition-opacity data-[selected=true]:opacity-100" />
-      )}
+      <Icon className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+      <span className="min-w-0 flex-1 wrap-anywhere">{label}</span>
     </Command.Item>
   );
 }

@@ -33,14 +33,17 @@ it("keeps finished runs without guidance and unknown codes visible as sent", () 
   expect(monitorStatusLabel("NEW_BACKEND_CODE")).toBe("NEW_BACKEND_CODE");
 });
 
-it("shows the label and guidance on the rule and in its run history", async () => {
+it.each([
+  ["Asia/Seoul", "Asia/Seoul"],
+  ["posixrules", "UTC"],
+])("shows run labels and the occurrence time for %s", async (timezone, displayedZone) => {
   const rule = {
     id: "r1",
     name: "구매 공지",
     url: "https://vendor.example/notices",
     selector: "main",
     interval_minutes: 60,
-    timezone: "UTC",
+    timezone,
     enabled: true,
     next_due: null,
     missed_count: 0,
@@ -70,4 +73,9 @@ it("shows the label and guidance on the rule and in its run history", async () =
   expect(await screen.findByText(/계정·읽기 범위 확인 필요/)).toBeInTheDocument();
   expect(screen.getByText(monitorStatusGuidance("SCOPE_MISMATCH")!)).toBeInTheDocument();
   expect(screen.queryByText("SCOPE_MISMATCH")).toBeNull();
+  const occurrenceTime = new Date(run.created_at).toLocaleString(undefined, {
+    timeZone: displayedZone,
+    timeZoneName: "short",
+  });
+  expect(screen.getByText(occurrenceTime)).toHaveAttribute("datetime", run.created_at);
 });

@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/api-client";
-import { Notice, hintClass, type RuntimeInfo } from "./shared";
+import { Notice, checkboxClass, disclosureClass, hintClass, type RuntimeInfo } from "./shared";
 
 export interface ExecutionScope {
   engine: string;
@@ -36,6 +36,8 @@ export function ExternalPreview({
   disabled: boolean;
   execute: (id: string) => void;
 }) {
+  const previewButton = useRef<HTMLButtonElement>(null);
+  const approval = useRef<HTMLDivElement>(null);
   const [consent, setConsent] = useState(false);
   const [expired, setExpired] = useState(false);
   const preview = useMutation({
@@ -50,6 +52,7 @@ export function ExternalPreview({
   useEffect(() => {
     if (!preview.data) return;
     const timer = window.setTimeout(() => {
+      if (approval.current?.contains(document.activeElement)) previewButton.current?.focus();
       setConsent(false);
       setExpired(true);
     }, preview.data.expires_in_seconds * 1000);
@@ -57,8 +60,9 @@ export function ExternalPreview({
   }, [preview.data]);
   const data = preview.data;
   return (
-    <div className="space-y-3 rounded-md border p-3">
+    <section className="rounded-card min-w-0 space-y-3 border p-3" aria-label="외부 전송 확인">
       <Button
+        ref={previewButton}
         size="sm"
         variant="outline"
         disabled={disabled || preview.isPending}
@@ -67,66 +71,85 @@ export function ExternalPreview({
           preview.mutate();
         }}
       >
-        {preview.isPending ? "기기에서 가명처리 중…" : "전송 내용 미리보기"}
+        {preview.isPending
+          ? "기기에서 가명처리 중…"
+          : expired
+            ? "전송 내용 다시 확인"
+            : "전송 내용 미리보기"}
       </Button>
       <Notice error={preview.error} />
-      {data && !expired && (
+      {expired && (
+        <p role="status" className="text-body text-status-warning">
+          미리보기가 만료됐습니다. 전송 내용을 다시 확인하세요.
+        </p>
+      )}
+      {data && (
         <>
-          <p className={hintClass}>
-            이번에 {runtime.label}에 보낼 내용입니다. 원문이 남아 있으면 마스킹 표현을 추가한 뒤
-            다시 확인하세요.
-          </p>
-          <div className="bg-muted max-h-64 space-y-2 overflow-auto rounded p-2 text-sm">
+          {!expired && (
+            <p className={hintClass}>
+              이번에 {runtime.label}에 보낼 내용입니다. 원문이 남아 있으면 마스킹 표현을 추가한 뒤
+              다시 확인하세요.
+            </p>
+          )}
+          <div
+            role="region"
+            aria-label="가명 처리된 내용"
+            className="text-body bg-muted rounded-card focus-visible:outline-ring max-h-64 min-w-0 space-y-2 overflow-auto p-2 focus-visible:outline-2 focus-visible:outline-offset-2"
+          >
             {(Array.isArray(data.payload.messages) ? data.payload.messages : []).map(
               (message, i) => (
-                <pre key={i} className="break-words whitespace-pre-wrap">
+                <pre key={i} className="wrap-anywhere whitespace-pre-wrap">
                   {typeof message?.content === "string" ? message.content : JSON.stringify(message)}
                 </pre>
               ),
             )}
           </div>
           <details>
-            <summary className="cursor-pointer text-sm">
+            <summary className={disclosureClass}>
               전체 전송 본문 · {data.body_bytes.toLocaleString("ko-KR")}바이트
             </summary>
             <p className={hintClass}>
-              받는 주소 <span className="break-all">{data.destination}</span> · SHA-256{" "}
-              <span className="font-mono break-all">{data.body_sha256}</span>
+              SHA-256 <span className="font-mono break-all">{data.body_sha256}</span>
             </p>
             <pre
               data-testid="outbound-body"
-              className="bg-muted max-h-60 overflow-auto rounded p-2 text-xs break-all whitespace-pre-wrap"
+              role="region"
+              aria-label="전체 전송 본문"
+              className="text-meta bg-muted rounded-card focus-visible:outline-ring max-h-60 min-w-0 overflow-auto p-2 wrap-anywhere whitespace-pre-wrap focus-visible:outline-2 focus-visible:outline-offset-2"
             >
               {data.body}
             </pre>
           </details>
-          <label className="flex gap-2 text-sm">
-            <input
-              type="checkbox"
-              disabled={disabled}
-              checked={consent}
-              onChange={(e) => setConsent(e.target.checked)}
-            />
-            확인한 내용을 {runtime.label}에 전송하는 데 동의합니다.
-          </label>
-          <Button
-            size="decision"
-            disabled={disabled || !consent}
-            onClick={() => {
-              setConsent(false);
-              preview.reset();
-              execute(data.preview_id);
-            }}
-          >
-            승인한 내용으로 실행
-          </Button>
+          <p className="text-body wrap-anywhere">
+            <span className="font-medium">받는 주소</span> {data.destination}
+          </p>
+          {!expired && (
+            <div ref={approval} className="space-y-3">
+              <label className="text-body flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  className={checkboxClass}
+                  disabled={disabled}
+                  checked={consent}
+                  onChange={(e) => setConsent(e.target.checked)}
+                />
+                확인한 내용을 {runtime.label}에 전송하는 데 동의합니다.
+              </label>
+              <Button
+                size="decision"
+                disabled={disabled || !consent}
+                onClick={() => {
+                  setConsent(false);
+                  preview.reset();
+                  execute(data.preview_id);
+                }}
+              >
+                승인한 내용으로 실행
+              </Button>
+            </div>
+          )}
         </>
       )}
-      {expired && (
-        <p role="status" className={hintClass}>
-          미리보기가 만료됐습니다. 전송 내용을 다시 확인하세요.
-        </p>
-      )}
-    </div>
+    </section>
   );
 }

@@ -24,12 +24,14 @@ test.beforeEach(async ({ page }) => {
 test("the destination button and Enter each send a single CLI message", async ({ page }) => {
   const input = page.getByRole("textbox", { name: "CLI 입력" });
   const send = page.getByRole("button", { name: "Claude Code로 보내기" });
-  await page.getByRole("button", { name: /실행기 설정 Claude Code · 보통/ }).click();
+  const runtimeSettings = page.getByRole("button", { name: /실행기 설정 Claude Code · 보통/ });
+  await runtimeSettings.click();
   const selected = page.getByRole("combobox", { name: "실행기", exact: true });
   await expect(selected).toHaveValue("claude");
   await expect(selected.locator("option")).toHaveCount(2);
   await expect(page.getByLabel("노력 수준")).toHaveValue("medium");
   await page.keyboard.press("Escape");
+  await expect(runtimeSettings).toBeFocused();
   await expect(send).toBeDisabled();
 
   let release!: () => void;
