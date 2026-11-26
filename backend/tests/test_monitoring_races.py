@@ -148,7 +148,7 @@ async def test_edit_clears_a_baseline_published_after_the_rule_was_read(database
 
 
 @pytest.mark.anyio
-async def test_a_run_is_labelled_with_the_scope_it_was_queued_for(database):
+async def test_a_stale_run_never_becomes_the_first_baseline(database):
     factory, _room, rule = database
     job = await claim(factory, rule.id)
     async with factory.begin() as db:
@@ -156,10 +156,47 @@ async def test_a_run_is_labelled_with_the_scope_it_was_queued_for(database):
         assert (run.selector, run.response_scope) == ("main", None)
         # Injected: the rule changes without an edit while the run reads <main>.
         (await db.get(MonitorRule, rule.id)).selector = "article"
-    await finish(factory, job, "MAIN-ONLY text")
+    stale = await finish(factory, job, "MAIN-ONLY text")
     async with factory.begin() as db:
-        assert (await db.get(MonitorRule, rule.id)).baseline_scope["selector"] == "main"
-    assert (await publish(factory, rule.id, "ARTICLE text")).status == "SCOPE_MISMATCH"
+        current = await db.get(MonitorRule, rule.id)
+        assert stale.status == "SCOPE_MISMATCH" and current.baseline_id is None
+    run = await publish(factory, rule.id, "ARTICLE text")
+    async with factory.begin() as db:
+        current = await db.get(MonitorRule, rule.id)
+    assert run.status == "BASELINE_SAVED" and current.baseline_scope["selector"] == "article"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("action", ["run", "confirm", "schedule"])
+async def test_a_run_queued_from_a_stale_rule_copy_reads_the_committed_scope(database, action):
+    """A request read the rule, an edit committed, then the request queued the run."""
+    factory, room, rule = database
+    async with factory.begin() as db:
+        current = await db.get(MonitorRule, rule.id)
+        current.next_due = datetime(2026, 11, 25, tzinfo=UTC)
+        current.missed_count = 1 if action == "confirm" else 0
+    api = factory()
+    await api.begin()
+    try:
+        loaded = await service.get_rule(api, room.id, rule.id)
+        async with factory.begin() as db:
+            edited = MonitorEdit(selector="article", account="acct-b")
+            await service.edit(db, await service.get_rule(db, room.id, rule.id), edited)
+        if action == "schedule":
+            await service.advance_due(api, loaded.next_due)
+        else:
+            await service.act(api, loaded, action)
+        await api.commit()
+    finally:
+        await api.close()
+    async with factory.begin() as db:
+        current = await db.get(MonitorRule, rule.id)
+        run = await db.get(MonitorRun, current.active_id)
+        assert (run.selector, run.account) == ("article", "acct-b")
+        job = await service.claim_job(db, datetime.now(UTC))
+    assert job[2] == "article"
+    assert (await finish(factory, job, "ARTICLE text")).status == "BASELINE_SAVED"
+    assert (await publish(factory, rule.id, "ARTICLE text v2")).status == "CHANGED"
 
 
 @pytest.mark.anyio
@@ -274,3 +311,100 @@ async def test_yaml_definition_carries_the_account_into_the_rule(database):
 def test_yaml_definition_rejects_an_invalid_account(label):
     with pytest.raises(BadRequestError):
         preview(DEFINITION.replace("account: acct-a", f"account: {label}"))
+
+
+# ------------------------------------------------- refusals through the isolated Claude relay
+
+FAKE_CLI = """
+import json, os, sys, urllib.request
+prompt = sys.stdin.read()
+content = [{"type": "text", "text": prompt}]
+body = json.dumps({"model": "x", "messages": [{"role": "user", "content": content}]}).encode()
+request = urllib.request.Request(
+    os.environ["ANTHROPIC_BASE_URL"] + "/v1/messages", data=body, method="POST",
+    headers={"x-api-key": os.environ["ANTHROPIC_API_KEY"], "content-type": "application/json"},
+)
+try:
+    raw = urllib.request.urlopen(request, timeout=30).read().decode()
+except Exception:
+    print(json.dumps({"is_error": True, "result": ""}))
+    sys.exit(1)
+text = "".join(
+    json.loads(line[6:])["delta"]["text"]
+    for line in raw.splitlines()
+    if line.startswith("data: ") and json.loads(line[6:]).get("type") == "content_block_delta"
+)
+print(json.dumps({"is_error": False, "result": text}))
+"""
+
+
+@pytest.fixture
+def isolated_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Stand in for the pinned Claude binary and its sandbox with a relay client in Python."""
+    import sys
+
+    from app.services.protected_runtime import isolated_claude
+
+    script = tmp_path / "fake_claude.py"
+    script.write_text(FAKE_CLI)
+    monkeypatch.setattr(isolated_claude, "supported_binary", lambda: Path(sys.executable))
+    monkeypatch.setattr(
+        isolated_claude, "sandbox_argv", lambda _binary, _work, _port: [sys.executable, str(script)]
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("short", "sent", "status"), [(False, 1, "CHANGED"), (True, 0, None)])
+async def test_isolated_engine_reports_a_short_lease_as_such(
+    database, wire, isolated_cli, short, sent, status
+):
+    factory, _room, rule = database
+    await summarized_rule(factory, rule.id, "claude-managed")
+    async with factory.begin() as db:
+        (await db.get(MonitorRule, rule.id)).allow_external = True
+    left = summary.completion_bound("claude-managed") - timedelta(seconds=1 if short else -5)
+    async with factory.begin() as db:
+        await service.act(db, await db.get(MonitorRule, rule.id), "run")
+        job = await service.claim_job(db, datetime.now(UTC) - (service.RUN_LEASE - left))
+    run = await run_with(factory, job, "공통 제목\n15000")
+    assert len(wire) == sent
+    assert run.status == (status or "SUMMARY_LEASE_SHORT")
+
+
+@pytest.mark.anyio
+async def test_isolated_engine_reports_a_revoked_summary_as_such(database, wire, isolated_cli):
+    factory, _room, rule = database
+    await summarized_rule(factory, rule.id, "claude-managed")
+    async with factory.begin() as db:
+        (await db.get(MonitorRule, rule.id)).allow_external = True
+    job = await claim(factory, rule.id)
+    async with factory.begin() as db:
+        request = await summary.prepare(db, job[0], "공통 제목\n15000")
+    async with factory.begin() as db:
+        await service.act(db, await db.get(MonitorRule, rule.id), "cancel")
+    with pytest.raises(ProtectionError) as refused:
+        await summary.summarize(request)
+    assert refused.value.code == "SUMMARY_REVOKED" and wire == []
+
+
+@pytest.mark.anyio
+async def test_isolated_engine_keeps_upstream_failures_generic(
+    database, wire, isolated_cli, monkeypatch
+):
+    from app.core.exceptions import ExternalServiceError
+
+    async def failing(*_args):
+        raise RuntimeError("provider detail that must not surface")
+
+    monkeypatch.setattr(summary, "complete_request", failing)
+    factory, _room, rule = database
+    await summarized_rule(factory, rule.id, "claude-managed")
+    async with factory.begin() as db:
+        (await db.get(MonitorRule, rule.id)).allow_external = True
+    job = await claim(factory, rule.id)
+    async with factory.begin() as db:
+        request = await summary.prepare(db, job[0], "공통 제목\n15000")
+    with pytest.raises(ExternalServiceError) as failed:
+        await summary.summarize(request)
+    assert failed.value.code == "EXTERNAL_SERVICE_ERROR"
+    assert "provider detail" not in failed.value.message

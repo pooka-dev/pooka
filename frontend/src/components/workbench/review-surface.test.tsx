@@ -58,6 +58,9 @@ it.each([
   ["ROW_KEY_STALE_BINDING", "승인한 행 라벨이 지금 Excel 행의 값과 달라"],
   ["ROW_KEY_AMBIGUOUS_COLUMN", "이름이 같은 열이 둘 이상"],
   ["ROW_KEY_MISMATCH", "근거 행의 식별 값이 대상 행과 다릅니다."],
+  ["COLUMN_HEADER_AMBIGUOUS", "같은 머리글의 열이나 표가 둘 이상"],
+  ["ROW_KEY_AMBIGUOUS_RECORD", "여러 행이 같은 식별 값을 써서"],
+  ["COLUMN_LAYOUT_UNCLEAR", "배치(세로 항목표, 비교표, 표 안의 표 등)를 확인하지 못해"],
 ] as const)("explains why a change waits for review (%s)", async (issue, text) => {
   const waiting = {
     ...run,
@@ -98,4 +101,14 @@ it("shows one run notice instead of per-cell warnings when no identifier column 
   expect(screen.getAllByRole("status")).toHaveLength(1);
   expect(screen.getByTestId("row-key-unbound")).toHaveTextContent("승인한 식별 열이 없어");
   expect(screen.getByText("9000")).toBeVisible();
+});
+it("shows the run notice for a run saved before the unbound diagnostic existed", () => {
+  const legacy = {
+    ...run,
+    a2ui: [],
+    diagnostics: [],
+    changes: [{ ...change, grounding: "unbound" as const, grounding_issues: [] }],
+  };
+  render(<ReviewSurface run={legacy} />);
+  expect(screen.getByTestId("row-key-unbound")).toHaveTextContent("승인한 식별 열이 없어");
 });

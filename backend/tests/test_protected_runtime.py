@@ -1260,3 +1260,75 @@ async def test_unencodable_request_closes_the_vault_and_fails_as_an_executor_err
         else:
             await run_protected_document(**args)
     assert len(made) == 1 and made[0]._closed and not made[0]._values and not seen
+
+
+def _scoped_vault(monkeypatch, scope: str, terms: dict[str, str]) -> DocumentVault:
+    from types import SimpleNamespace
+
+    from app.services.protected_runtime import privacy
+
+    monkeypatch.setattr(privacy, "secrets", SimpleNamespace(token_hex=lambda size: scope))
+    return DocumentVault(terms)
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        "{inner}",
+        "({inner})",
+        "{{{inner}}}",
+        "<{inner}>",
+        "**{inner}**",
+        "`{inner}`",
+        "{code} # {salt}",
+        "{code}​#{salt}",
+        "ＰＬＡＣＥ",
+    ],
+)
+def test_restore_rejects_a_registered_token_left_without_its_brackets(shape, monkeypatch):
+    with _scoped_vault(monkeypatch, "d5a7f3c2e1b0", {"김가람": "PER"}) as vault:
+        token = vault.mask("김가람")
+        inner = token[1:-1]
+        code, salt = inner.split("#")
+        fullwidth = "".join(chr(ord(c) + 0xFEE0) for c in inner)
+        text = shape.replace("ＰＬＡＣＥ", fullwidth).format(inner=inner, code=code, salt=salt)
+        answer = f"담당자는 {text} 입니다."
+        with pytest.raises(ProtectionError, match="수정되거나 불완전한"):
+            vault.restore(answer)
+        stream = RestoredStream(vault)
+        middle = len("담당자는 ") + len(text) // 2
+        stream.feed(answer[:middle])
+        stream.feed(answer[middle:])
+        with pytest.raises(ProtectionError, match="수정되거나 불완전한"):
+            stream.finish()
+
+
+def test_bracketless_check_keeps_ordinary_text(monkeypatch):
+    # Salt `ab` is chosen so that a lowercase URL fragment shares it with the registered token.
+    with _scoped_vault(monkeypatch, "ab12cd34ef56", {"김가람": "PER"}) as vault:
+        token = vault.mask("김가람")
+        phone = vault.mask("010-1234-5678")
+        assert (token, phone) == ("[P1#ab]", "[T1#ab12cd34]")
+        answer = (
+            f"## 요약\n- 담당: {token}님 ({phone})\n- 금액: ₩15,000 (▲1,200), 이슈 #12, [이슈 #12]\n"
+            "```css\n.btn[data-x] { color: #ffaa00; }\n```\n"
+            "[링크](https://x.test/p1#ab) C# 1#2 A1#12 B4 #ab P2#ab T9#ab12 ㈜가상 １２３\n"
+        )
+        restored = vault.restore(answer)
+        assert "김가람님 (010-1234-5678)" in restored and "/p1#ab" in restored
+        assert "P2#ab T9#ab12" in restored
+        stream = RestoredStream(vault)
+        chunks = [stream.feed(answer[i : i + 3]) for i in range(0, len(answer), 3)]
+        assert "".join(chunks) + stream.finish() == restored
+
+
+def test_documents_use_the_same_vault_free_token_check():
+    from app.services.documents import facade
+    from app.services.protected_runtime import privacy
+
+    assert facade.token_shaped is privacy.token_shaped
+    for value in ("[P1#d5]", "[p1#d5]", "［P1#d5］", "[ P1 # d5 ]", "[PII:PER_x]", "[P1#", "1#d5]"):
+        assert privacy.token_shaped(f"값 {value}"), value
+    # Without a vault a bare inner part is indistinguishable from an ordinary code.
+    for value in ("15000", "#12", "[이슈 #12]", "C# 1#2", "A1#12", "P1#d5", "[P1", "[P1d5]"):
+        assert not privacy.token_shaped(f"값 {value}"), value

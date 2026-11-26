@@ -48,7 +48,23 @@ def of_baseline(rule: MonitorRule) -> Scope | None:
     }
 
 
+def of_rule(rule: MonitorRule) -> Scope:
+    """The scope the rule reads now, after every committed edit."""
+    return {
+        "room": str(rule.conversation_id),
+        "account": rule.account,
+        "url": rule.url,
+        "selector": rule.selector,
+        "response_scope": rule.response_scope,
+    }
+
+
 def comparable(rule: MonitorRule, run: MonitorRun) -> bool:
-    """True when the run may be compared with, and summarized against, the current baseline."""
+    """True when the run may be published, compared and summarized.
+
+    A run whose scope is no longer the rule's (queued from a copy older than an edit) is stale:
+    it never becomes a baseline, not even the first one, and is never compared.
+    """
+    current = of_run(rule, run)
     baseline = of_baseline(rule)
-    return baseline is None or baseline == of_run(rule, run)
+    return current == of_rule(rule) and (baseline is None or baseline == current)

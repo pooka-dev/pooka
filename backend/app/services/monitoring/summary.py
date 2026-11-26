@@ -11,7 +11,7 @@ from uuid import UUID
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import ExternalServiceError
+from app.core.exceptions import AppException, ExternalServiceError
 from app.db.models.chat_file import ChatFile
 from app.db.models.conversation import Conversation
 from app.db.models.monitor import MonitorRule, MonitorRun
@@ -22,7 +22,7 @@ from app.services.protected_runtime.engines import (
     connection,
     protected_projection,
 )
-from app.services.protected_runtime.isolated_claude import run_isolated
+from app.services.protected_runtime.isolated_claude import NotSent, run_isolated
 from app.services.protected_runtime.ner import active_profile, ner_spans
 from app.services.protected_runtime.preferences import (
     LocalModelConfig,
@@ -215,29 +215,42 @@ async def summarize(request: SummaryRequest, prepared: PreparedSummary | None = 
     return await _send(request, prepared)
 
 
+async def _refusal(request: SummaryRequest) -> AppException | None:
+    """Why this summary must not be sent now, or ``None``. Checked at the send itself."""
+    now = datetime.now(UTC)
+    if request.lease_until is not None and request.lease_until <= now:
+        return ExternalServiceError(message="예약 실행권이 만료됐습니다.")
+    if request.lease_until is not None and (
+        request.lease_until - now < completion_bound(request.engine)
+    ):
+        # The reply could only arrive after the lease; it would be discarded unpublished.
+        return ExternalServiceError(
+            message="남은 실행 시간 안에 요약을 받을 수 없어 보내지 않았습니다.",
+            code="SUMMARY_LEASE_SHORT",
+        )
+    if not await _still_current(request, now):
+        return ProtectionError(
+            message="실행이 취소됐거나 요약 설정이 바뀌어 변경 요약을 보내지 않았습니다.",
+            code="SUMMARY_REVOKED",
+        )
+    return None
+
+
 async def _send(request: SummaryRequest, prepared: PreparedSummary) -> str:
     async def infer() -> str:
-        # Checked at the send itself; for an isolated CLI this is when its request arrives.
-        now = datetime.now(UTC)
-        if request.lease_until is not None and request.lease_until <= now:
-            raise ExternalServiceError(message="예약 실행권이 만료됐습니다.")
-        if request.lease_until is not None and (
-            request.lease_until - now < completion_bound(request.engine)
-        ):
-            # The reply could only arrive after the lease; it would be discarded unpublished.
-            raise ExternalServiceError(
-                message="남은 실행 시간 안에 요약을 받을 수 없어 보내지 않았습니다.",
-                code="SUMMARY_LEASE_SHORT",
-            )
-        if not await _still_current(request, now):
-            raise ProtectionError(
-                message="실행이 취소됐거나 요약 설정이 바뀌어 변경 요약을 보내지 않았습니다.",
-                code="SUMMARY_REVOKED",
-            )
+        if refusal := await _refusal(request):
+            raise refusal
+        return await complete_request(prepared.url, prepared.headers, prepared.body)
+
+    async def relayed() -> str:
+        # For the isolated CLI the check runs when its request reaches the relay. The relay
+        # keeps upstream failures generic, so a refusal travels as NotSent with its own code.
+        if refusal := await _refusal(request):
+            raise NotSent(refusal)
         return await complete_request(prepared.url, prepared.headers, prepared.body)
 
     output = (
-        await run_isolated(prompt=prepared.masked, infer=infer)
+        await run_isolated(prompt=prepared.masked, infer=relayed)
         if request.engine.startswith("claude-")
         else await infer()
     )

@@ -119,6 +119,17 @@ def token_parts(token: str) -> tuple[str, int, str] | None:
     return (kind, int(index), salt) if kind else None
 
 
+def token_shaped(text: str) -> bool:
+    """Whether text holds a token shape that no restore can account for, without a vault.
+
+    Checked on NFKC text without format characters: a bracketed token in any casing, width or
+    spacing, the earlier `[PII` form, a token head `[P1#` or a tail with its index `1#d4]`. A
+    vault's restore also rejects its own tokens' inner parts left without brackets.
+    """
+    normalized = _shadow(text)[0]
+    return bool(_RESERVED.search(normalized) or _TOKEN_FRAGMENT.search(normalized))
+
+
 def _salt_length(display: str, code: str, index: int) -> int:
     # Keep the token about as long as the value it replaces: 2 to 12 random hex characters.
     fixed = len(code) + len(str(index)) + 3
@@ -188,6 +199,26 @@ class DocumentVault:
                 raise ProtectionError(message="대표 표기와 개인정보 유형을 일치시켜 주세요.")
             self._terms.setdefault(master, self._terms[alias])
         self._dictionary = self._build_dictionary()
+        self._bare: ahocorasick.Automaton | None = None
+        self._bare_count = 0
+
+    def _bare_inner(self, normalized: str) -> bool:
+        """Whether a registered token's inner part (`P1#55`) appears without its brackets.
+
+        ``normalized`` is NFKC text without format characters and without the exact tokens.
+        Whitespace is ignored and the minted casing is required, so ordinary text such as a
+        lowercase URL fragment (`/p1#ab`) or an issue number (`#12`) does not match.
+        """
+        if not self._values:
+            return False
+        if self._bare is None or self._bare_count != len(self._values):
+            index = ahocorasick.Automaton()
+            for token in self._values:
+                index.add_word(token[1:-1], True)
+            index.make_automaton()
+            self._bare, self._bare_count = index, len(self._values)
+        compact = "".join(normalized.split())
+        return next(self._bare.iter(compact), None) is not None
 
     def _build_dictionary(self) -> ahocorasick.Automaton | None:
         if not self._terms:
@@ -220,6 +251,7 @@ class DocumentVault:
         self._aliases.clear()
         self._terms.clear()
         self._dictionary = None
+        self._bare = None
         self._closed = True
 
     def mask(
@@ -325,9 +357,9 @@ class DocumentVault:
         self._check()
         remainder = _shadow(TOKEN.sub("", text))[0]
         if (
-            _RESERVED.search(remainder)
-            or _TOKEN_FRAGMENT.search(remainder)
+            token_shaped(remainder)
             or self._scope in remainder.lower()
+            or self._bare_inner(remainder)
         ):
             raise ProtectionError(message="수정되거나 불완전한 토큰이 반환됐습니다.")
 

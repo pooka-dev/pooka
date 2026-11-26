@@ -85,4 +85,4 @@ HWP/HWPX·Excel·웹의 확인 가능한 원문 위치를 하나의 계약으로
 
 ## 2026-11-26 행 식별 계약 추가
 
-사용자 결정(승인된 식별 열 기준)에 따라 `Evidence.row_key`, `Target.row_key`, 실행 요청의 `entity_binding`, 저장된 변경의 `row_key`·`grounding`(`verified`·`unverified_row`·`unsupported`)을 추가했다. 두 행 키가 모두 있고 다르면 `REVIEW_REQUIRED`, 어느 쪽이든 비어 있으면 미검증 표시(`ROW_KEY_UNVERIFIED`)와 함께 초안까지 진행한다. 판정 규칙과 검증은 [261126_001 결정](261126_001_agent-corpus-green.md)과 [문서 검토 사양](../../../docs/specs/document-review.md)에 있다.
+사용자 결정(승인된 식별 열 기준)에 따라 `Evidence.row_key`, `Target.row_key`, 실행 요청의 `entity_binding`, 저장된 변경의 `row_key`·`grounding`(`verified`·`unverified_row`·`unsupported`)을 추가했다. 두 행 키가 모두 있고 다르면 `REVIEW_REQUIRED`, 어느 쪽이든 비어 있으면 미검증 표시(`ROW_KEY_UNVERIFIED`)와 함께 초안까지 진행한다. 판정 규칙과 검증은 [261126_001 결정](../done/261126_001_agent-corpus-green.md)과 [문서 검토 사양](../../../docs/specs/document-review.md)에 있다.

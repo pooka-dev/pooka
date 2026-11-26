@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { apiClient } from "@/lib/api-client";
+import { monitorStatusGuidance, monitorStatusLabel } from "./monitor-status";
 import {
   Notice,
   orderedRuntimes,
@@ -47,33 +48,6 @@ interface History {
   source_file_id?: string | null;
 }
 type UseSource = (id: string, name: string) => void;
-
-const statuses: Record<string, string> = {
-  OCR_MISSING: "로컬 OCR 설치 필요",
-  OCR_UNCERTAIN: "이미지 판독 결과 확인 필요",
-  SUMMARY_FAILED: "변경분 요약 실패",
-  SUMMARIZING: "변경분 요약 중",
-  BASELINE_SAVED: "기준 페이지 저장",
-  CHANGED: "변경 감지",
-  BROWSER_MISSING: "ego-lite 설치 필요",
-  BROWSER_ERROR: "브라우저 연결 오류",
-  INCOMPLETE: "읽기 범위 확인 필요",
-  STORAGE_FULL: "저장 한도 도달",
-  EXPIRED: "확인 시간 만료",
-  QUEUED: "실행 대기",
-  PROTECTION_BLOCKED: "개인정보 검사로 중단",
-  WAITING_AUTH: "로그인 대기",
-  READY: "예약 대기",
-  COLLECTED: "수집 완료",
-  SKIPPED_MISSED: "놓친 예약 건너뜀",
-  RUNNING: "페이지 확인 중",
-  DRAFT_READY: "초안 준비",
-  SKIPPED_NO_CHANGE: "변경 없음",
-  FAILED: "실패",
-  CANCELED: "취소",
-  CANCELLED: "취소",
-  PAUSED: "일시 정지",
-};
 
 function MonitorForm({
   rule,
@@ -367,9 +341,15 @@ function RunHistory({ path, onUseSource }: { path: string; onUseSource: UseSourc
         {history.data?.map((h) => (
           <li key={h.id} className="space-y-1 py-2">
             <p>
-              {statuses[h.status] ?? h.status} · {new Date(h.created_at).toLocaleString()}
+              {monitorStatusLabel(h.status)} · {new Date(h.created_at).toLocaleString()}
             </p>
-            <p className="break-words whitespace-pre-wrap">{h.summary}</p>
+            {h.summary ? (
+              <p className="break-words whitespace-pre-wrap">{h.summary}</p>
+            ) : (
+              monitorStatusGuidance(h.status) && (
+                <p className={hintClass}>{monitorStatusGuidance(h.status)}</p>
+              )
+            )}
             {safeLink(h.source_url) && (
               <a
                 className="mr-3 underline"
@@ -457,8 +437,11 @@ function RuleCard({
       )}
       {r.last_status && (
         <p role="status" className="text-sm">
-          {statuses[r.last_status] ?? r.last_status}
+          {monitorStatusLabel(r.last_status)}
         </p>
+      )}
+      {r.last_status && monitorStatusGuidance(r.last_status) && (
+        <p className={hintClass}>{monitorStatusGuidance(r.last_status)}</p>
       )}
       {waiting && (
         <div className="space-y-2 rounded border p-3 text-sm">

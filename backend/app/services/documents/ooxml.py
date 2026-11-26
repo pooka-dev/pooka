@@ -225,15 +225,48 @@ FIELD_LABELS = {
 }
 
 
+def _top_rows(archive: ZipFile, root: Any) -> dict[int, dict[str, str]]:
+    """Text of the string cells in rows 1-3 by column letters: the candidate header rows."""
+    rows: dict[int, dict[str, str]] = {1: {}, 2: {}, 3: {}}
+    for node in root.iterfind(f"{MAIN}sheetData/{MAIN}row/{MAIN}c"):
+        match = ADDRESS.fullmatch(node.get("r", ""))
+        if not match or int(match[2]) not in rows or node.find(MAIN + "f") is not None:
+            continue
+        if node.get("t") not in {"s", "inlineStr", "str"}:
+            continue
+        try:
+            text = value_of(archive, node)
+        except BadRequestError:
+            continue
+        if isinstance(text, str) and text.strip():
+            rows[int(match[2])][match[1]] = text.strip()
+    return rows
+
+
+def _column_header(top: dict[int, dict[str, str]], column: str, row: int) -> str | None:
+    """The target column's header as written, for local grounding only (never sent to a model).
+
+    The header row is the nearest of rows 1-3 above the target that holds a known label; without
+    one, the nearest string cell above the target in those rows.
+    """
+    above = [r for r in (3, 2, 1) if r < row]
+    known = [r for r in above if any(text in FIELD_LABELS for text in top[r].values())]
+    if known:
+        return top[known[0]].get(column)
+    return next((top[r][column] for r in above if column in top[r]), None)
+
+
 def inspect_targets(data: bytes, addresses: list[tuple[str, str]]) -> list[Target]:
     if len(set(addresses)) != len(addresses):
         raise invalid("Select each worksheet cell only once.")
     result = []
     sheets: dict[str, Any] = {}
+    tops: dict[str, dict[int, dict[str, str]]] = {}
     with package(data) as archive:
         for sheet, address in addresses:
             if sheet not in sheets:
                 _, sheets[sheet] = _sheet(archive, sheet)
+                tops[sheet] = _top_rows(archive, sheets[sheet])
             root = sheets[sheet]
             cell = _editable(root, address)
             value = value_of(archive, cell, editable=True)
@@ -258,6 +291,7 @@ def inspect_targets(data: bytes, addresses: list[tuple[str, str]]) -> list[Targe
                     expected_value=value,
                     formatted_value=_display(archive, cell, value),
                     field_hint=hint,
+                    column_header=_column_header(tops[sheet], column, row),
                 )
             )
     return result

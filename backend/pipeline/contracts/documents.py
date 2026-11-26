@@ -20,18 +20,27 @@ Reference = Annotated[str, Field(min_length=1, max_length=80)]
 #   not compared (one run notice, `ROW_KEY_UNBOUND`, instead of a warning per change).
 # - `unsupported`: the change waits for review and no draft is made.
 Grounding = Literal["verified", "unverified_row", "unverified_column", "unbound", "unsupported"]
-# Why a unit has no usable row identifier although the run has an approved identifier column.
-# Empty, unapproved or absent identifiers are drafted with a warning; a stale binding or an
-# ambiguous identifier column sends the change to review. No binding at all leaves it unset.
+# Why a unit's row identifier cannot prove its row although the run has an approved identifier
+# column. Empty, unapproved or absent identifiers are drafted with a warning; a stale binding, an
+# ambiguous identifier column or an identifier shared by several records of one table sends the
+# change to review. No binding at all leaves it unset.
 RowKeyIssue = Literal[
     "ROW_KEY_EMPTY",
     "ROW_KEY_NOT_APPROVED",
     "ROW_KEY_NO_COLUMN",
     "ROW_KEY_STALE_BINDING",
     "ROW_KEY_AMBIGUOUS_COLUMN",
+    "ROW_KEY_AMBIGUOUS_RECORD",
 ]
 GroundingIssue = (
-    RowKeyIssue | Literal["ROW_KEY_MISMATCH", "COLUMN_HEADER_MISSING", "COLUMN_HEADER_MISMATCH"]
+    RowKeyIssue
+    | Literal[
+        "ROW_KEY_MISMATCH",
+        "COLUMN_HEADER_MISSING",
+        "COLUMN_HEADER_MISMATCH",
+        "COLUMN_HEADER_AMBIGUOUS",
+        "COLUMN_LAYOUT_UNCLEAR",
+    ]
 )
 
 
@@ -44,10 +53,21 @@ class Evidence(Contract):
     text: str
     location: str
     exact: bool = True
+    # The recognized header of the unit's column (or form row); privacy rules read it.
     column_header: str | None = None
     # Value of the user-approved identifier column (e.g. 거래처코드) in the same table row.
     row_key: str | None = None
     row_key_issue: RowKeyIssue | None = None
+    # Header cells above a table data cell, outermost group first and the leaf last, e.g.
+    # `["변경 전", "견적액"]`; a form table gives the row label. Header cells and text have none.
+    header_path: list[str] = Field(default_factory=list)
+    # Another column (or form row) of the same table has the same leaf header.
+    header_ambiguous: bool = False
+    # The table record of a data cell: `section:table:row`, or `section:table` for a form table.
+    record_ref: str | None = None
+    # The unit's place in the recognized table layout: a `data` cell, or a `header` cell (header
+    # rows, form labels, or any cell of a table whose layout is unclear). None outside tables.
+    cell_role: Literal["header", "data"] | None = None
 
 
 class Target(Contract):
@@ -61,6 +81,9 @@ class Target(Contract):
     # Identifier the user approved for the target row's label cell (e.g. A4 가상거래처 → V-001).
     row_key: str | None = None
     row_key_issue: RowKeyIssue | None = None
+    # The column's header as written (e.g. `견적액(천원)`), compared with the evidence header on
+    # the device. Unlike `field_hint` it is never sent to a model.
+    column_header: str | None = None
 
 
 class SourceIR(Contract):

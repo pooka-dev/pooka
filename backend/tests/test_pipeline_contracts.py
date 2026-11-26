@@ -44,6 +44,10 @@ def evidence(**fields: Any) -> dict[str, Any]:
         "column_header": "공급가",
         "row_key": "V-001",
         "row_key_issue": None,
+        "header_path": ["변경 후", "공급가"],
+        "header_ambiguous": False,
+        "record_ref": "1:1:3",
+        "cell_role": "data",
     } | fields
 
 
@@ -58,6 +62,7 @@ def target(**fields: Any) -> dict[str, Any]:
         "has_formula": False,
         "row_key": "V-001",
         "row_key_issue": None,
+        "column_header": "견적액(천원)",
     } | fields
 
 
@@ -250,6 +255,36 @@ def _without(data: dict[str, Any], key: str) -> dict[str, Any]:
             ("units", 0, "row_key_issue"),
             None,
         ),
+        (
+            "SourceIR",
+            source_ir(units=[_without(evidence(), "header_path")]),
+            ("units", 0, "header_path"),
+            [],
+        ),
+        (
+            "SourceIR",
+            source_ir(units=[_without(evidence(), "header_ambiguous")]),
+            ("units", 0, "header_ambiguous"),
+            False,
+        ),
+        (
+            "SourceIR",
+            source_ir(units=[_without(evidence(), "record_ref")]),
+            ("units", 0, "record_ref"),
+            None,
+        ),
+        (
+            "SourceIR",
+            source_ir(units=[_without(evidence(), "cell_role")]),
+            ("units", 0, "cell_role"),
+            None,
+        ),
+        (
+            "SourceIR",
+            source_ir(units=[_without(target(), "column_header")]),
+            ("units", 0, "column_header"),
+            None,
+        ),
         ("StageRequest", {}, ("schema_version",), 1),
         ("RunCreated", _without(run_created(), "schema_version"), ("schema_version",), 1),
         ("StageResult", _without(stage_result(), "schema_version"), ("schema_version",), 1),
@@ -367,6 +402,11 @@ def _agreement_samples() -> list[tuple[str, Any]]:
         ("ReviewedChange", reviewed(grounding="unbound")),
         ("ReviewedChange", reviewed(grounding_issues=["ROW_KEY_UNBOUND"])),
         ("ReviewedChange", reviewed(grounding_issues=["ROW_KEY_STALE_BINDING"])),
+        ("ReviewedChange", reviewed(grounding_issues=["COLUMN_HEADER_AMBIGUOUS"])),
+        ("ReviewedChange", reviewed(grounding_issues=["COLUMN_LAYOUT_UNCLEAR"])),
+        ("ReviewedChange", reviewed(grounding_issues=["ROW_KEY_AMBIGUOUS_RECORD"])),
+        ("SourceIR", source_ir(units=[evidence(cell_role="label")])),
+        ("SourceIR", source_ir(units=[evidence(header_path=["견적액", 3])])),
         ("SourceIR", source_ir(units=[evidence(row_key=None, row_key_issue="ROW_KEY_EMPTY")])),
         ("SourceIR", source_ir(units=[target(row_key_issue="ROW_KEY_MISMATCH")])),
         ("ReviewedChange", reviewed(grounding="unverified_row", origin="user")),

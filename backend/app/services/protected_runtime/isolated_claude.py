@@ -138,12 +138,25 @@ def _approved(envelope: dict[str, Any], prompt: str) -> bool:
     )
 
 
+class NotSent(Exception):
+    """Raised by ``infer`` when its caller declined before any upstream byte was sent.
+
+    The relay reports ``outcome`` (an app-authored error) as is; every other failure of the
+    upstream call stays generic.
+    """
+
+    def __init__(self, outcome: Exception) -> None:
+        super().__init__(str(outcome))
+        self.outcome = outcome
+
+
 class _Relay:
     def __init__(self, prompt: str, key: str, infer: Callable[[], Awaitable[str]]) -> None:
         self.prompt = prompt
         self.key = key
         self.infer = infer
         self.used = False
+        self.declined: Exception | None = None
         self.answer: str | None = None
         self.upstream_failed = asyncio.Event()
         self.tasks: set[asyncio.Task] = set()
@@ -194,6 +207,10 @@ class _Relay:
                         # The only upstream payload is the one assembled by run_protected_document.
                         try:
                             self.answer = await self.infer()
+                        except NotSent as declined:
+                            self.declined = declined.outcome
+                            self.upstream_failed.set()
+                            return
                         except Exception:
                             self.upstream_failed.set()
                             return
@@ -241,6 +258,8 @@ class _Relay:
         try:
             await asyncio.wait((result, failure), return_when=asyncio.FIRST_COMPLETED)
             if self.upstream_failed.is_set():
+                if self.declined is not None:
+                    raise self.declined
                 raise ExternalServiceError(
                     message="선택한 모델이 추론에 실패했습니다. 모델 서버 상태를 확인하세요."
                 )

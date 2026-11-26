@@ -127,7 +127,7 @@ flowchart LR
 | [261125_024_design-system](progress/261125_024_design-system.md) | pooka 공용 토큰·부품과 화면별 적용 검증 | progress |
 | [261125_025_agent-stage-apis](progress/261125_025_agent-stage-apis.md) | 에이전트 라이브러리 병렬 개발·단계 API·교체 검증 | progress |
 | [261125_026_product-landing](done/261125_026_product-landing.md) | 제품 랜딩과 교체 가능한 서비스 소개 | done |
-| [261126_001_agent-corpus-green](progress/261126_001_agent-corpus-green.md) | 동의·채점·예약·CLI 회귀 19건 수정 | progress |
+| [261126_001_agent-corpus-green](done/261126_001_agent-corpus-green.md) | v1 테스트셋 오답 24건 수정(묶음 1~7) | done |
 
 **016 문서 계약**의 합성 픽스처와 응답 검증을 다른 작업에서 함께 사용한다. 012와 013은 002·003·007·008의 필요한 부분을 합성 HWP·Excel 한 쌍의 추출→가명처리→CLI→사본 패치→승인으로 연결한다. 011의 폭넓은 평가와 005·010의 웹 수집·반복은 같은 계약을 재사용한다. 001과 004의 설치 검증은 015의 SQLite 개발 실행을 사용한다.
 

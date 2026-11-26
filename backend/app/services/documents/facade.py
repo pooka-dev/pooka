@@ -51,19 +51,21 @@ from app.services.documents.sources import source_ir
 from app.services.file_storage import get_file_storage
 from app.services.file_upload import FileUploadService
 from app.services.kordoc import hwp_table_source
-from app.services.protected_runtime.privacy import TOKEN as PRIVACY_TOKEN
+from app.services.protected_runtime.privacy import token_shaped
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 NUMBER = re.compile(
     r"(?:(?:견적액|금액|공급가액|단가|수량)\s*[:=]?\s*)?([+-]?(?:0|[1-9][0-9]{0,14}|[1-9][0-9]{0,2}(?:,[0-9]{3})+)(?:\.[0-9]+)?)\s*(?:원|개|KRW)?"
 )
-# An unresolved pseudonym in the current product format, or the earlier `[PII:` prefix.
-TOKEN = re.compile(rf"{PRIVACY_TOKEN.pattern}|\[\s*PII\s*:", re.IGNORECASE)
 # Reviewed-change fields the app sets. A correction is compared to its prior change without them.
 _APP_FIELDS = {"origin", "row_key", "grounding", "grounding_issues"}
 _IDENTIFIER_TAGS = ("번호", "계좌", "코드", "id", "연락처", "사번", "식별자")
-# Row problems the user must resolve before a draft exists (user decision 2026-11-26).
-_REVIEW_ROW_ISSUES = {"ROW_KEY_STALE_BINDING", "ROW_KEY_AMBIGUOUS_COLUMN"}
+# Row problems the user must resolve before a draft exists (user decisions 2026-11-26).
+_REVIEW_ROW_ISSUES = {
+    "ROW_KEY_STALE_BINDING",
+    "ROW_KEY_AMBIGUOUS_COLUMN",
+    "ROW_KEY_AMBIGUOUS_RECORD",
+}
 
 
 def _value_units(value: Scalar, evidence: list[Evidence]) -> list[Evidence]:
@@ -85,6 +87,22 @@ def _value_units(value: Scalar, evidence: list[Evidence]) -> list[Evidence]:
     return []
 
 
+def _leaf(item: Evidence) -> str | None:
+    """A data cell's own header: the leaf of its header path, normalized for width, case and
+    spaces only (`견적액(원)` stays a different header from `견적액`).
+
+    Units outside tables, and table units of an IR saved before header paths existed, have none.
+    """
+    if item.cell_role != "data" or not item.header_path:
+        return None
+    return label_key(item.header_path[-1])
+
+
+def _table_of(record_ref: str) -> str:
+    """`section:table` of a record reference (`section:table:row` or a form's `section:table`)."""
+    return ":".join(record_ref.split(":")[:2])
+
+
 def _supported(value: Scalar, evidence: list[Evidence]) -> bool:
     units = _value_units(value, evidence)
     if type(value) in {int, float}:
@@ -102,26 +120,43 @@ def _grounding(
 ) -> tuple[Grounding, list[GroundingIssue]]:
     """Direct evidence must hold the value in the target's field and in the target's row.
 
-    Only the cited units that carry the value are compared with the target's field; every cited
-    unit must agree on the row identifier. A header or identifier that differs, a stale approved
-    binding or an ambiguous identifier column sends the change to review. A missing header or an
-    empty identifier cannot prove the match: the change is drafted as unverified, with the cause
-    in the issues. Null never equals null. Without any approved binding rows are not compared.
+    Only the cited units that carry the value are compared with the target's field, by the leaf of
+    their header path; every cited unit must agree on the row. Review is the answer whenever the
+    match is in doubt: a value in a header cell or an unclear table, a header that differs or that
+    two columns (or two tables for the same identifier) share, an identifier that differs or that
+    several records share, cited data cells from different records of one table, a stale approved
+    binding or an ambiguous identifier column. A missing header or an empty identifier cannot prove the match either: the change is
+    drafted as unverified, with the cause in the issues. Null never equals null. Without any
+    approved binding, row identifiers are not compared.
     """
     if change.basis != "direct" or not _supported(change.value, evidence):
         return "unsupported", []
     values = _value_units(change.value, evidence)
-    field = label_key(target.field_hint)
-    headers = [label_key(item.column_header) for item in values]
+    field = label_key(target.column_header or target.field_hint)
+    headers = [_leaf(item) for item in values]
     review: set[GroundingIssue] = set()
+    if any(item.cell_role == "header" for item in values):
+        review.add("COLUMN_LAYOUT_UNCLEAR")
     if field is not None and any(header not in {None, field} for header in headers):
         review.add("COLUMN_HEADER_MISMATCH")
+    if field is not None and any(
+        item.header_ambiguous and header == field for item, header in zip(values, headers)
+    ):
+        review.add("COLUMN_HEADER_AMBIGUOUS")
     for issue in [target.row_key_issue, *(item.row_key_issue for item in values)]:
         if issue in _REVIEW_ROW_ISSUES:
             review.add(issue)
     row = identifier_key(target.row_key)
     known = {identifier_key(item.row_key) for item in evidence} - {None}
-    if len(known) > 1 or (row is not None and known - {row}):
+    records: dict[str, set[str]] = {}
+    for item in evidence:
+        if item.record_ref:
+            records.setdefault(_table_of(item.record_ref), set()).add(item.record_ref)
+    if (
+        len(known) > 1
+        or (row is not None and known - {row})
+        or any(len(refs) > 1 for refs in records.values())
+    ):
         review.add("ROW_KEY_MISMATCH")
     if review:
         return "unsupported", sorted(review)
@@ -287,7 +322,9 @@ class DocumentService:
         diagnostics = run.evidence_ir["diagnostics"] + run.workbook_ir["diagnostics"]
         # Each grounding cause once: why a draft is unverified or why a change waits for review.
         for change in run.changes or []:
-            for issue in change.get("grounding_issues") or []:
+            # Runs saved before `ROW_KEY_UNBOUND` was recorded at creation still get the notice.
+            unbound = ["ROW_KEY_UNBOUND"] if change.get("grounding") == "unbound" else []
+            for issue in [*unbound, *(change.get("grounding_issues") or [])]:
                 if issue not in diagnostics:
                     diagnostics = [*diagnostics, issue]
         return RunRead(
@@ -447,7 +484,8 @@ class DocumentService:
                 raise ValidationError(
                     message="Unknown or unapproved evidence.", code="INVALID_EVIDENCE"
                 )
-            if isinstance(change.value, str) and TOKEN.search(change.value):
+            # The same vault-free shape check that restore applies (privacy.token_shaped).
+            if isinstance(change.value, str) and token_shaped(change.value):
                 raise ValidationError(message="Unresolved privacy token.", code="INVALID_TOKEN")
             groundings[change.target_ref] = _grounding(
                 change, targets[change.target_ref], [evidence[r] for r in change.evidence_refs]

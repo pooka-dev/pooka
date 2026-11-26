@@ -14,6 +14,12 @@ export const GROUNDING_MESSAGES: Record<GroundingIssue, string> = {
   ROW_KEY_MISMATCH: "근거 행의 식별 값이 대상 행과 다릅니다.",
   COLUMN_HEADER_MISSING: "근거나 대상 셀의 열 머리글이 없어 같은 항목인지 확인하지 못했습니다.",
   COLUMN_HEADER_MISMATCH: "근거의 열 머리글이 대상 셀의 항목과 다릅니다.",
+  COLUMN_HEADER_AMBIGUOUS:
+    "공지에 대상 항목과 같은 머리글의 열이나 표가 둘 이상 있어(예: 변경 전·변경 후) 근거 열을 정할 수 없습니다.",
+  ROW_KEY_AMBIGUOUS_RECORD:
+    "공지 표의 여러 행이 같은 식별 값을 써서(예: 변경 전·변경 후 행) 근거 행을 정할 수 없습니다.",
+  COLUMN_LAYOUT_UNCLEAR:
+    "공지 표의 배치(세로 항목표, 비교표, 표 안의 표 등)를 확인하지 못해 근거 셀의 항목을 정할 수 없습니다.",
 };
 export const ROW_KEY_UNBOUND_MESSAGE =
   "승인한 식별 열이 없어 근거가 같은 거래처 행인지 비교하지 않습니다. 확정 전에 원문 행을 확인하세요.";

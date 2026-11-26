@@ -166,12 +166,22 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
 
 async def enqueue(db: AsyncSession, rule: MonitorRule, occurrence: str) -> None:
     run_id = uuid4()
-    claim = await db.scalar(
-        update(MonitorRule)
-        .where(MonitorRule.id == rule.id, MonitorRule.active_id.is_(None))
-        .values(active_id=run_id, last_status="QUEUED")
-        .returning(MonitorRule.id)
-    )
+    # The claim returns the committed scope under the writer lock. The caller's copy of the rule
+    # may predate an edit that has since committed, so its fields are never copied.
+    claim = (
+        await db.execute(
+            update(MonitorRule)
+            .where(MonitorRule.id == rule.id, MonitorRule.active_id.is_(None))
+            .values(active_id=run_id, last_status="QUEUED")
+            .returning(
+                MonitorRule.url,
+                MonitorRule.account,
+                MonitorRule.selector,
+                MonitorRule.response_scope,
+            )
+            .execution_options(synchronize_session=False)
+        )
+    ).first()
     if claim:
         db.add(
             MonitorRun(
@@ -179,10 +189,10 @@ async def enqueue(db: AsyncSession, rule: MonitorRule, occurrence: str) -> None:
                 rule_id=rule.id,
                 occurrence=occurrence,
                 status="QUEUED",
-                source_url=rule.url,
-                account=rule.account,
-                selector=rule.selector,
-                response_scope=rule.response_scope,
+                source_url=claim.url,
+                account=claim.account,
+                selector=claim.selector,
+                response_scope=claim.response_scope,
             )
         )
     await db.flush()

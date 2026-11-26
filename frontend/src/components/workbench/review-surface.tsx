@@ -78,7 +78,11 @@ export function ReviewSurface({ run }: { run: DocumentRun }) {
   }, [run]);
 
   // Without an approved identifier column rows are not compared: one notice for the whole run.
-  const unbound = run.diagnostics.includes("ROW_KEY_UNBOUND") && (
+  // A run saved before the diagnostic existed still has `unbound` changes.
+  const isUnbound =
+    run.diagnostics.includes("ROW_KEY_UNBOUND") ||
+    run.changes.some((change) => change.grounding === "unbound");
+  const unbound = isUnbound && (
     <p role="status" className="text-sm font-medium" data-testid="row-key-unbound">
       {ROW_KEY_UNBOUND_MESSAGE}
     </p>

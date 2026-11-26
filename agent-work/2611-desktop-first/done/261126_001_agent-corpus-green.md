@@ -3,8 +3,9 @@ id: 261126_001_agent-corpus-green
 date: 2026-11-26
 task: agent-corpus-green
 epic: 2611-desktop-first
-status: progress
+status: done
 started-at: 2026-11-26
+completed-at: 2026-11-26
 branch: feat/agent-corpus-green
 related-code:
   - backend/app/schemas/documents.py
@@ -35,7 +36,7 @@ links: [261125_011_agent-pipeline-eval, 261125_016_document-contracts, 261125_02
 - Claude Code·Codex 응답의 앞부분이나 뒷부분이 사라지지 않고, 저장에 실패한 턴이 성공으로 보이지 않는다.
 - 만료된 예약 실행과 비정상 종료한 브라우저의 결과가 게시되지 않는다.
 
-PII·Excel 평가기에서도 잘못된 가림과 사본 변조를 재현해 채점 오류를 수정한다. [TDD 설계](../agent-pipeline-tdd.md) · [v1 테스트셋](../../../backend/evals/corpus/README.md) · [평가 작업](261125_011_agent-pipeline-eval.md)
+PII·Excel 평가기에서도 잘못된 가림과 사본 변조를 재현해 채점 오류를 수정한다. [TDD 설계](../agent-pipeline-tdd.md) · [v1 테스트셋](../../../backend/evals/corpus/README.md) · [평가 작업](../progress/261125_011_agent-pipeline-eval.md)
 
 ## TDD 규칙
 
@@ -156,13 +157,13 @@ PII·Excel 평가기에서도 잘못된 가림과 사본 변조를 재현해 채
 - **포함.** 묶음 1~5의 제품·평가기 구현과 기존 xfail 19건의 일반 회귀 전환, 경계 대조 및 사양 갱신.
 - **후속.**
   - 묶음 6~7은 2026-11-26 사용자 결정 후 같은 브랜치에서 구현했다(아래 기록).
-  - 실행기가 없던 v1 예제는 [025](261125_025_agent-stage-apis.md)의 단계 실행기로 모두 연결했다.
+  - 실행기가 없던 v1 예제는 [025](../progress/261125_025_agent-stage-apis.md)의 단계 실행기로 모두 연결했다.
   - 실제 계정·포털·NER 품질 측정(`NAT-*`)은 별도 작업으로 둔다.
 
 ## 완료 조건
 
 - [x] 묶음 1~5의 기존 RED 19건을 기본 수집에서 일반 통과로 확인한다.
-- [x] v1 사례 89건과 고정 해시를 확인한다.
+- [x] v1 사례와 고정 해시를 확인한다(구현 시작 89건, 결정 반영 후 106건).
 - [x] `make lint`, `make test`, CI의 백엔드 커버리지 기준을 확인한다.
 - [x] 두 평가기를 실행하고 현재 사양을 갱신한다. [문서](../../../docs/specs/document-review.md) · [보호 실행](../../../docs/specs/protected-runtime.md) · [데스크톱](../../../docs/specs/desktop-runtime.md)
 - [x] 별도 리뷰 세션에서 실패 경로와 회귀를 재현한 뒤 보완한다.
@@ -223,5 +224,7 @@ PII·Excel 평가기에서도 잘못된 가림과 사본 변조를 재현해 채
 - strict xfail 5건을 모두 일반 회귀로 바꿨다. `doc.correct_wrong_vendor`는 제품 `/correct` 경로로 재생한다.
 - v1 변경: `core.public_item_allowed` 정답을 차단·발신 0회로 바꾸고, `doc.right_quote`에 `grounding`·`row_key` 관찰을 더했다. `doc.target_identifier_empty`, `doc.evidence_identifier_empty`와 픽스처 `line-items-blank-code.hwpx`를 추가했다.
 - 리뷰 반영: 값을 담은 인용 셀만 열을 비교하고 나머지는 행 기준으로 쓴다. 목록 밖 헤더도 원문을 비교한다. 오래된 바인딩·식별 열 중복은 검토 대기, 빈 식별 값·헤더 없음은 경고와 함께 초안, 바인딩 없음은 실행 단위 알림이다. 원인별 진단 코드(`ROW_KEY_EMPTY`, `ROW_KEY_STALE_BINDING` 등)를 저장한다. `doc.stale_binding`을 추가했다.
-- 검증: `make lint` 통과, 백엔드 911건 통과·9건 건너뜀·예상 실패 0건, 커버리지 78%, `evals.report` 106건 실패 0건, 프런트엔드 단위 테스트 78건 통과. 수정분은 재리뷰 중이다.
+- 검증: `make lint` 통과, 백엔드 985건 통과·9건 건너뜀·예상 실패 0건, 커버리지 80%, `evals.report` 106건 실패 0건, 계약 스냅샷 일치, 프런트엔드 단위 테스트 109건 통과.
+- 독립 리뷰(2026-11-26, 3회): 1차에서 열 비교가 알려진 헤더에만 적용되는 문제 등 중간 4건, 2차에서 그룹 헤더 아래 같은 이름의 열(높음), 3차에서 2차 수정의 회귀 3건(높음: 넓은 표를 항목표로 오인, 괄호 수식어·단위 제거)이 나왔다. 모두 반영했고 리뷰어의 재현 사례는 전부 검토 대기·초안 0건이다. 원칙: 검토 대기가 늘어도 틀린 값을 검증됨으로 보내지 않는다.
+- 알려진 한계: `견적액(원)`과 `견적액`, `견적 금액` 같은 표기 차이는 검토 대기로 간다(방 단위 헤더 별칭으로 해결 예정). 바인딩 있는 합계 행은 식별 값이 비어 경고와 함께 초안까지 가고, 바인딩 없는 실행은 표 반복을 검사하지 않고 실행 단위 알림만 보인다.
 - 남은 확인 사항: 대상 식별자는 실행마다 보내는 승인 행 바인딩에서만 읽고 방 단위로 저장하지 않는다. 바인딩을 만드는 화면은 아직 없다. 식별자 비교는 대소문자를 구분한다.
