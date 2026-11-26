@@ -35,7 +35,7 @@ links: [261125_002_sqlite-desktop-storage, 261125_016_document-contracts, 261126
 분리한 범위:
 
 - 보호 HWP → 복원 DOCX 결과, 근거 패널의 실제 표기, 형식별 입력·생성·미리보기·다운로드 → [261126_002](../pending/261126_002_protected-docx-output.md)
-- 설치본의 기본 스킬 지시 파일·고지, 도구 상태 표시, 외부 CLI에 연결하는 스킬·도구 범위 → [261126_003](../pending/261126_003_bundled-skill-packaging.md)
+- 설치본의 기본 스킬 지시 파일·고지, 도구 상태 표시, 외부 CLI에 연결하는 스킬·도구 범위 → [261126_003](../progress/261126_003_bundled-skill-packaging.md)
 
 ## 최종 사양
 

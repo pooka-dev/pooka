@@ -1,7 +1,7 @@
 # CLI 에이전트 채팅의 기본 경험
 
 - **설계 상태** 채택 (2026-11-26 사용자 결정 Q1~Q4, Q7~Q9, Q11과 ADR 0002 개정 반영. Q12 열림)
-- **관련 태스크** [261126_022 에이전트 채팅 기본 경험](../../agent-work/2611-desktop-first/pending/261126_022_agent-chat-basics.md) · [261126_021 가명처리 왕복 E2E](../../agent-work/2611-desktop-first/progress/261126_021_cli-pii-roundtrip-e2e.md)
+- **관련 태스크** [261126_022 에이전트 채팅 기본 경험](../../agent-work/2611-desktop-first/progress/261126_022_agent-chat-basics.md) · [261126_021 가명처리 왕복 E2E](../../agent-work/2611-desktop-first/progress/261126_021_cli-pii-roundtrip-e2e.md)
 - **현재 동작의 근거** [작성란 컨트롤](../../frontend/src/components/chat/chat-controls.tsx) · [CLI 스레드](../../frontend/src/components/workbench/cli-thread.tsx) · [세션 보기 패널](../../frontend/src/components/workbench/cli-session-panel.tsx) · [CLI 실행기](../../backend/app/services/protected_runtime/cli.py) · [보호 실행 사양](../../docs/specs/protected-runtime.md) · [CLI 세션 보기 설계](../zero-ui/desktop/cli-session.md)
 
 ## 사용자와 성공 조건
@@ -216,7 +216,7 @@
 | R3 같은 토큰 변형 응답 | 보내기 | 저장되지 않음 안내가 뜨고, 바뀐 표기가 강조되며, **다시 보내기**로 입력이 되살아난다. |
 | 820×600, 200% 확대 | 키보드만으로 위 흐름 수행 | 보내기 버튼이 항상 보이고, 포커스 순서가 위 키보드 규칙과 같다. |
 
-구현은 [261126_022](../../agent-work/2611-desktop-first/pending/261126_022_agent-chat-basics.md)에서 한다. 필요한 계약 변경:
+구현은 [261126_022](../../agent-work/2611-desktop-first/progress/261126_022_agent-chat-basics.md)에서 한다. 필요한 계약 변경:
 
 - 턴별 요약 저장: 가림·복원 수, 실행 시간, 이전 턴 수, 실행 명령
 - 방별 마지막 실행기·노력 수준

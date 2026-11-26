@@ -11,13 +11,15 @@ make install officecli archify kordoc
 make desktop
 ```
 
+설치 리소스의 `runtime/bundled-skills.json`에는 OfficeCLI, kordoc, Archify, ego-browser의 지시 파일, 공급자·버전·라이선스와 필수 런타임을 기록한다. ego-browser는 사용자가 설치하는 외부 런타임으로 표시한다. 스테이징은 지시·고지·런타임 파일과 고정 버전을 검사하며, 포함된 런타임으로 Archify 출력과 HWP·HWPX 추출을 실행한다. 설치본 스모크 테스트는 실제 리소스의 목록을 재검증한다. [번들 검사](../../desktop/bundled-skills.cjs)
+
 `make desktop-package`는 프런트엔드를 빌드하고 배포 가능한 CPython, Node, OfficeCLI, kordoc, Archify, 라이선스 고지를 앱에 스테이징한다. macOS에서는 DMG, Windows에서는 NSIS 설치 파일이 `desktop/dist/`에 생성된다. 기본 번들은 CPU용 OCR·NER 라이브러리를 포함한다. NER 가중치는 사용자가 선택해 별도로 설치한다. 작은 빌드는 `POOKA_DESKTOP_EXTRAS='' make desktop-package`로 만들 수 있다. 설치본 테스트는 `npm --prefix desktop run test:smoke`로 임시 프로필에서 두 번 기동해 채팅·접근 제어·로컬 파일 재열기를 검사한다. 소스 모드와 모델 설정은 [실행 환경](protected-runtime.md)을 따른다.
 
 [Archify로 보는 문서 검토와 웹 예약](../../.archify/architecture-agent-pipeline-20261125-142704/agent-pipeline.html)
 
 ## 일반 채팅
 
-자신의 컴퓨터에서 Claude Code 또는 Codex에 먼저 로그인한다. 채팅에서 실행기와 노력 수준을 선택하고 외부 전송을 확인해 보낸다. CLI가 설치되지 않았거나 계정·모델이 준비되지 않은 경우 실행 환경 점검에서 이유를 확인한다. 일반 채팅에는 모델 공급자 API 키를 입력할 필요가 없다. 원본 문서로 작업할 때는 같은 방의 **방 작업**에서 파일과 셀 범위를 지정한다. [지원 모델과 보호 경로](protected-runtime.md)
+자신의 컴퓨터에서 Claude Code 또는 Codex에 먼저 로그인한다. 채팅의 실행기 설정에서 실행기와 노력 수준을 고른 다음, 실행기 이름이 표시된 보내기 버튼 또는 Enter로 보낸다. 방을 다시 열면 저장한 실행기·노력 수준을 불러오고, 완료한 최근 대화를 포함할지는 전송할 때마다 바꿀 수 있다. CLI가 설치되지 않았거나 계정·모델이 준비되지 않은 경우 실행 환경 점검에서 이유를 확인한다. 일반 채팅에는 모델 공급자 API 키를 입력할 필요가 없다. 원본 문서로 작업할 때는 같은 방의 **방 작업**에서 파일과 셀 범위를 지정한다. [지원 모델과 보호 경로](protected-runtime.md)
 
 ## 방 작업
 

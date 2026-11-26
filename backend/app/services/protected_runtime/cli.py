@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import AppException, ExternalServiceError
 from app.db.models.conversation import Conversation
 from app.db.session import get_db_context
+from app.schemas.runtime import CliEffort, CliEngine
 from app.services.protected_runtime.chat_models import CLI_MODELS
 from app.services.protected_runtime.engines import protected_projection
 from app.services.protected_runtime.models import CliTurn
@@ -32,15 +33,14 @@ from app.services.protected_runtime.privacy import DocumentVault, ProtectionErro
 from app.services.protected_runtime.session_view import bind_signal, open_feed, run_signal
 from app.services.storage_budget import StorageFull
 
-Effort = Literal["low", "medium", "high"]
-
 
 class CliRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    engine: Literal["codex", "claude"]
-    effort: Effort = "medium"
+    engine: CliEngine
+    effort: CliEffort = "medium"
     text: str = Field(min_length=1, max_length=12000)
     include_recent: bool = False
+    recent_limit: int = Field(default=3, ge=1, le=3)
     allow_external: Literal[True]
     protected: Literal[False]
 
@@ -224,7 +224,7 @@ async def codex_session(
         )
 
 
-async def _codex(binary: str, cwd: str, text: str, effort: Effort) -> AsyncGenerator[str]:
+async def _codex(binary: str, cwd: str, text: str, effort: CliEffort) -> AsyncGenerator[str]:
     async with codex_session(binary, cwd) as (proc, efforts):
         if effort not in efforts:
             raise ExternalServiceError(
@@ -294,7 +294,7 @@ async def _codex(binary: str, cwd: str, text: str, effort: Effort) -> AsyncGener
         raise ExternalServiceError()
 
 
-async def _claude(binary: str, cwd: str, text: str, effort: Effort) -> AsyncGenerator[str]:
+async def _claude(binary: str, cwd: str, text: str, effort: CliEffort) -> AsyncGenerator[str]:
     opts = [
         "--print",
         "--model",
@@ -505,7 +505,9 @@ async def cli_history(db: AsyncSession, room: UUID) -> dict[str, list[dict[str, 
     return {"messages": messages}
 
 
-async def recent_cli_turns(db: AsyncSession, room: UUID) -> list[tuple[str, str]]:
+async def recent_cli_turns(
+    db: AsyncSession, room: UUID, *, limit: int = 3
+) -> list[tuple[str, str]]:
     """Take a contiguous suffix of complete turns, within a 12k-character context budget."""
     turns = []
     remaining = 12000
@@ -513,7 +515,7 @@ async def recent_cli_turns(db: AsyncSession, room: UUID) -> list[tuple[str, str]
         select(CliTurn.prompt, CliTurn.answer)
         .where(CliTurn.conversation_id == room)
         .order_by(CliTurn.id.desc())
-        .limit(3)
+        .limit(limit)
     )
     for prompt, answer in rows:
         size = len(prompt) + len(answer)
@@ -564,7 +566,7 @@ def chat_projection(
     request: CliRequest, history: list[tuple[str, str]]
 ) -> Callable[[DocumentVault], str]:
     """The pseudonymized CLI input of one turn. Recent completed turns join only on opt-in."""
-    turns = history if request.include_recent else []
+    turns = history[-request.recent_limit :] if request.include_recent else []
     return lambda vault: _chat_prompt(vault, request.text, turns)
 
 

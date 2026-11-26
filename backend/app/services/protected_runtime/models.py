@@ -17,6 +17,15 @@ class RuntimePriority(Base):
     engines: Mapped[list[str]] = mapped_column(JSON)
 
 
+class RoomCliPreferences(Base):
+    __tablename__ = "room_cli_preferences"
+    conversation_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("conversations.id", ondelete="CASCADE"), primary_key=True
+    )
+    engine: Mapped[str] = mapped_column(String(16))
+    effort: Mapped[str] = mapped_column(String(16))
+
+
 class RoomAlias(Base):
     __tablename__ = "alias_map"
     conversation_id: Mapped[UUID] = mapped_column(

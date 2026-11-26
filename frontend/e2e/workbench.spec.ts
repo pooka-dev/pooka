@@ -87,7 +87,7 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   await expect(page.getByRole("heading", { name: "현재 확정본" })).toBeVisible();
 });
 
-test("one-turn CLI consent only forwards the selected text through the AG-UI bridge", async ({
+test("an explicit CLI send forwards the selected context and keeps the room choice", async ({
   page,
 }) => {
   const requests: unknown[] = [];
@@ -114,15 +114,20 @@ test("one-turn CLI consent only forwards the selected text through the AG-UI bri
     }),
   );
   await page.route("**/cli-chat", async (route) => {
-    if (route.request().method() === "GET")
+    if (route.request().method() === "GET") {
+      const history = await route.fetch();
+      expect(history.ok()).toBeTruthy();
       return route.fulfill({
+        response: history,
         json: {
+          ...(await history.json()),
           messages: [
             { role: "user", content: "기존 기록" },
             { role: "assistant", content: "이전 답변" },
           ],
         },
       });
+    }
     requests.push(route.request().postDataJSON());
     return route.fulfill({
       contentType: "application/x-ndjson",
@@ -134,26 +139,33 @@ test("one-turn CLI consent only forwards the selected text through the AG-UI bri
   await expect(page).toHaveURL(/\?id=/);
   await page.reload();
   await expect(page.getByText("이전 답변", { exact: true })).toBeVisible();
-  await page.getByRole("combobox", { name: "실행기", exact: true }).selectOption("codex");
-  await page.getByLabel("CLI 입력").fill("합성 질문");
-  await expect(page.getByRole("button", { name: "CLI에 보내기" })).toBeDisabled();
-  await page.getByRole("checkbox", { name: /이번 입력의 외부/ }).check();
+  await page.getByRole("button", { name: /실행기 설정 Codex · 보통/ }).click();
+  await expect(page.getByRole("combobox", { name: "실행기", exact: true })).toHaveValue("codex");
+  const preferences = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/cli-preferences") && response.request().method() === "PUT",
+  );
   await page.getByLabel("노력 수준").selectOption("high");
-  await expect(page.getByRole("button", { name: "CLI에 보내기" })).toBeDisabled();
-  await page.getByRole("checkbox", { name: /이번 입력의 외부/ }).check();
-  await page.getByRole("checkbox", { name: /최근 CLI 대화 최대 3턴 포함/ }).check();
-  await expect(page.getByRole("button", { name: "CLI에 보내기" })).toBeDisabled();
-  await page.getByRole("checkbox", { name: /이번 입력과 최근 CLI 대화의 외부/ }).check();
-  await page.getByRole("button", { name: "CLI에 보내기" }).click();
+  await page.keyboard.press("Escape");
+  const savedPreferences = await preferences;
+  expect(savedPreferences.ok()).toBeTruthy();
+  expect(await savedPreferences.json()).toEqual({ engine: "codex", effort: "high" });
+  await page.reload();
+  await expect(page.getByRole("button", { name: /실행기 설정 Codex · 높음/ })).toBeVisible();
+  await page.getByLabel("CLI 입력").fill("합성 질문");
+  await expect(page.getByRole("button", { name: "최근 대화 최대 1턴 포함" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(requests).toHaveLength(0);
+  await page.getByRole("button", { name: "Codex로 보내기" }).click();
   await expect(page.getByText("합성 답변", { exact: true })).toBeVisible();
-  await expect(
-    page.getByRole("checkbox", { name: /이번 입력과 최근 CLI 대화의 외부/ }),
-  ).not.toBeChecked();
   expect(requests).toEqual([
     {
       engine: "codex",
       effort: "high",
       include_recent: true,
+      recent_limit: 1,
       text: "합성 질문",
       allow_external: true,
       protected: false,
@@ -164,9 +176,8 @@ test("one-turn CLI consent only forwards the selected text through the AG-UI bri
   await page.getByRole("button", { name: "New Chat" }).click();
   await expect(page).not.toHaveURL(/\?id=/);
   await page.getByLabel("CLI 입력").fill("새 방 첫 질문");
-  await expect(page.getByLabel("노력 수준")).toHaveValue("medium");
-  await page.getByRole("checkbox", { name: /이번 입력의 외부/ }).check();
-  await page.getByRole("button", { name: "CLI에 보내기" }).click();
+  await expect(page.getByRole("button", { name: /실행기 설정 Codex · 보통/ })).toBeVisible();
+  await page.getByRole("button", { name: "Codex로 보내기" }).click();
   await expect(page).toHaveURL(/\?id=/);
   await expect(page.getByText("합성 답변", { exact: true })).toBeVisible();
   expect(requests[1]).toEqual({

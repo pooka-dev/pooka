@@ -9,10 +9,11 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.types import Receive, Scope, Send
 
-from app.api.deps import ConversationSvc, CurrentUser, DBSession
+from app.api.deps import ConversationSvc, CurrentUser, DBSession, DBWriteSession
 from app.core.exceptions import NotFoundError
 from app.db.models.conversation import Conversation
 from app.db.session import get_db_context
+from app.schemas.runtime import CliPreferencesRead, CliPreferencesUpdate, CliTranscriptRead
 from app.services.protected_runtime import (
     AliasChoice,
     CliRequest,
@@ -26,12 +27,14 @@ from app.services.protected_runtime import (
     forget_alias,
     probe_models,
     read_aliases,
+    read_cli_preferences,
     read_local_model,
     read_priorities,
     recent_cli_turns,
     room_dictionary,
     run_feed,
     save_alias,
+    save_cli_preferences,
     save_local_model,
     stream_cli,
     until_disconnect,
@@ -114,12 +117,27 @@ async def suggest(
     return alias_candidates(body.text, body.masters, body.kind)
 
 
-@router.get("/rooms/{room}/cli-chat", response_model=dict[str, list[dict[str, str]]])
+@router.get("/rooms/{room}/cli-chat", response_model=CliTranscriptRead)
 async def cli_transcript(
     room: UUID, user: CurrentUser, db: DBSession, conversations: ConversationSvc
 ) -> Any:
     await _owner(room, user, conversations)
-    return await cli_history(db, room)
+    history = await cli_history(db, room)
+    return CliTranscriptRead(
+        messages=history["messages"], preferences=await read_cli_preferences(db, room)
+    )
+
+
+@router.put("/rooms/{room}/cli-preferences", response_model=CliPreferencesRead)
+async def edit_cli_preferences(
+    room: UUID,
+    choice: CliPreferencesUpdate,
+    user: CurrentUser,
+    db: DBWriteSession,
+    conversations: ConversationSvc,
+) -> Any:
+    await _owner(room, user, conversations)
+    return await save_cli_preferences(db, room, choice)
 
 
 class _CliStream(StreamingResponse):
@@ -141,7 +159,9 @@ async def cli_chat(
     await _owner(room, user, conversations)
     binary = await check_cli(body)
     terms, aliases = await room_dictionary(db, room)
-    history = await recent_cli_turns(db, room) if body.include_recent else []
+    history = (
+        await recent_cli_turns(db, room, limit=body.recent_limit) if body.include_recent else []
+    )
     return _CliStream(
         stream_cli(room, body, binary, terms, aliases, history, owner=user.id),
         media_type="application/x-ndjson",

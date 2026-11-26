@@ -16,20 +16,20 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/api/workbench/runtime/doctor", (r) => r.fulfill({ json: doctor }));
   // Every CLI endpoint is intercepted. Tests run without a provider account.
   await page.route("**/cli-chat", (r) => r.fulfill({ json: { messages: [] } }));
+  await page.route("**/cli-preferences", (r) => r.fulfill({ json: r.request().postDataJSON() }));
   await page.goto("/chat");
   await page.getByRole("button", { name: "Reject optional" }).click();
 });
 
-test("the primary composer uses the selected account CLI with per-message permission", async ({
-  page,
-}) => {
+test("the destination button and Enter each send a single CLI message", async ({ page }) => {
   const input = page.getByRole("textbox", { name: "CLI 입력" });
-  const consent = page.getByRole("checkbox", { name: "이번 입력의 외부 CLI 전송을 허용합니다." });
-  const send = page.getByRole("button", { name: "CLI에 보내기" });
+  const send = page.getByRole("button", { name: "Claude Code로 보내기" });
+  await page.getByRole("button", { name: /실행기 설정 Claude Code · 보통/ }).click();
   const selected = page.getByRole("combobox", { name: "실행기", exact: true });
   await expect(selected).toHaveValue("claude");
   await expect(selected.locator("option")).toHaveCount(2);
   await expect(page.getByLabel("노력 수준")).toHaveValue("medium");
+  await page.keyboard.press("Escape");
   await expect(send).toBeDisabled();
 
   let release!: () => void;
@@ -40,6 +40,12 @@ test("the primary composer uses the selected account CLI with per-message permis
   await page.route("**/cli-chat", async (r) => {
     if (r.request().method() === "GET") return r.fulfill({ json: { messages: [] } });
     count++;
+    expect(r.request().postDataJSON()).toMatchObject({
+      allow_external: true,
+      include_recent: count > 1,
+      ...(count > 1 ? { recent_limit: 1 } : {}),
+      engine: "claude",
+    });
     if (count === 1) await firstAnswer;
     const text = `실행 결과 ${count}`;
     return r.fulfill({
@@ -53,15 +59,20 @@ test("the primary composer uses the selected account CLI with per-message permis
   await input.press("Shift+Enter");
   await input.pressSequentially("second line");
   await expect(input).toHaveValue("첫 줄\nsecond line");
-  await consent.check();
+  expect(count).toBe(0);
+  await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await expect(input).toHaveValue("첫 줄\nsecond line");
+  expect(count).toBe(0);
   await input.press("Enter");
   await expect(page.getByRole("button", { name: "실행 중지" })).toBeVisible();
   await expect(input).toHaveValue("");
   release();
   await expect(page.getByText("실행 결과 1", { exact: true })).toBeVisible();
-  await expect(consent).not.toBeChecked();
+  await expect(page.getByRole("button", { name: "최근 대화 최대 1턴 포함" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   await input.fill("두 번째 질문");
-  await consent.check();
   await send.click();
   await expect(page.getByText("실행 결과 2", { exact: true })).toBeVisible();
   await expect(page.getByText("실행 결과 1", { exact: true })).toBeVisible();
@@ -82,7 +93,7 @@ test("an unavailable installation can still open local room tools", async ({ pag
     }),
   );
   await page.reload();
-  await expect(page.getByRole("combobox", { name: "실행기", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /실행기 설정 실행기 선택/ })).toBeDisabled();
   await expect(page.getByRole("button", { name: "CLI에 보내기" })).toBeDisabled();
   await page.getByRole("button", { name: "방 작업" }).click();
   await expect(page.getByRole("button", { name: "작업용 채팅방 만들기" })).toBeVisible();
@@ -97,8 +108,7 @@ test("a rejected CLI request shows its error without retrying another provider",
     return r.fulfill({ status: 503, json: { detail: "CLI 계정 로그인이 필요합니다." } });
   });
   await page.getByRole("textbox", { name: "CLI 입력" }).fill("합성 입력");
-  await page.getByRole("checkbox", { name: /이번 입력의 외부/ }).check();
-  await page.getByRole("button", { name: "CLI에 보내기" }).click();
+  await page.getByRole("button", { name: "Claude Code로 보내기" }).click();
   await expect(
     page.getByRole("alert").filter({ hasText: "CLI 계정 로그인이 필요합니다." }),
   ).toBeVisible();

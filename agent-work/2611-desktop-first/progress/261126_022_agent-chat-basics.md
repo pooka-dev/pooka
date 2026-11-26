@@ -3,8 +3,11 @@ id: "261126_022_agent-chat-basics"
 date: "2026-11-26"
 task: "agent-chat-basics"
 epic: "2611-desktop-first"
-status: pending
+status: progress
+started-at: 2026-11-26
 related-code:
+  - backend/alembic/versions/0039_room_cli_preferences.py
+  - backend/app/api/routes/v1/runtime.py
   - frontend/src/components/chat/chat-controls.tsx
   - frontend/src/components/workbench/cli-thread.tsx
   - frontend/src/components/workbench/cli-session-panel.tsx
@@ -12,7 +15,7 @@ related-code:
   - backend/app/services/protected_runtime/session_view.py
 spec: [docs/specs/protected-runtime.md]
 adr: docs/adr/0002-subscription-cli-chat.md (2026-11-26 개정)
-review: pending
+review: 2026-11-26 작성란·방 설정 구현 범위 독립 리뷰 2회. 전체 채팅 인터랙션 리뷰는 후속 단계에서 진행.
 acceptance:
   - 동의 체크·확인 대화상자 없이 실행기를 고르고 보내기 한 번으로 전송한다
   - 이전 턴이 있으면 최근 대화를 기본으로 포함하고, 방마다 마지막 실행기·노력 수준을 이어받는다
@@ -86,3 +89,16 @@ Codex의 자동 모드는 `--approve-for-me`(자동 검토, `workspace-write` �
 - pooka는 지금 두 CLI 모두 3단계만 노출한다(`CliRequest.effort`, Doctor의 `{low, medium, high}` 검사).
 
 실행기·노력 수준이 방 재진입 때 초기화되는 문제도 함께 고친다. 현재 Codex 서버 요청은 실행을 끝낸다(`cli.py`의 “이 채팅은 도구와 권한 요청을 지원하지 않습니다”).
+
+## 2026-11-26 작업 체크포인트
+
+- [x] 일반 채팅의 목적지 보내기 버튼과 Enter 전송, 최근 대화 기본 포함 및 이번 전송 제외.
+- [x] 방 소유자의 실행기·노력 수준을 SQLite에 저장하고, 정상 진입 경로를 통해 다시 읽는다.
+- [ ] 실행기 지원 기능 보고서, 가명 처리·실행·복원 단계와 턴 요약, Claude 요청·답 카드.
+- [ ] 가명 처리 왕복 실계정 검증과 820×600·200% 키보드 전 과정 검증.
+
+[현재 보호 실행 사양](../../../docs/specs/protected-runtime.md#채팅방의-실행기) · [v1 체크포인트](../v1-checkpoints.md#데스크톱)
+
+검증: 프런트엔드 타입 검사와 Vitest 133개, Playwright 데스크톱 Chromium 7개·Mobile Chrome 3개 통과. Playwright에서 외부 CLI 응답은 합성하고, 방별 설정은 실제 Next.js 프록시·FastAPI·SQLite로 저장 및 재조회했다. 임시 SQLite에서 마이그레이션 0039의 적용·하향·재적용과 이전 방의 마지막 실행기 이관을 확인했다. 실제 구독 발신은 [별도 왕복 작업](261126_021_cli-pii-roundtrip-e2e.md)에 남아 있다.
+
+리뷰에서 확인한 전송·저장 경계: 설정을 커밋한 뒤에만 성공을 응답한다. 화면에서 고른 최근 턴 상한을 요청에도 전달한다. 중지와 SQLite 저장이 경합해 저장 완료를 읽어 온 경우도 다음 턴의 최근 대화에 반영한다. 사전 점검 거절로 초안이 돌아오는 경우에는 현재 전송에서 최근 대화를 제외한 선택도 유지한다.

@@ -1,7 +1,7 @@
 # 0002 개인 CLI 계정을 쓰는 기본 채팅
 
 - 날짜 2026-11-25
-- 상태 채택 · 2026-11-26 개정(구현: [261126_022](../../agent-work/2611-desktop-first/pending/261126_022_agent-chat-basics.md))
+- 상태 채택 · 2026-11-26 개정(구현: [261126_022](../../agent-work/2611-desktop-first/progress/261126_022_agent-chat-basics.md))
 
 ## 맥락
 

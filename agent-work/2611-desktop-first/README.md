@@ -4,6 +4,8 @@
 - **계획일** 2026-11-25
 - **첫 배포 대상** macOS Apple Silicon 단일 사용자
 
+[v1 데스크톱·백엔드 진행 체크포인트](v1-checkpoints.md)에서 확인된 구현, 검증 근거와 다음 작업을 확인한다.
+
 ## 제품 목표
 
 사용자가 기기에서 자료를 읽고, 선택한 모델이나 에이전트로 검토한 뒤 같은 채팅방에서 출처가 있는 Office 파일을 확정한다. 문서와 반복 웹 업무의 실행·저장은 사용자 기기에서 관리한다. [제품 목표와 대표 업무](../../docs/product-plan.md#제품-목표)
@@ -129,14 +131,14 @@ flowchart LR
 | [261125_026_product-landing](done/261125_026_product-landing.md) | pooka 랜딩과 교체 가능한 서비스 소개 | done |
 | [261126_001_agent-corpus-green](done/261126_001_agent-corpus-green.md) | v1 테스트셋의 재현된 오답 수정 | done |
 | [261126_002_protected-docx-output](pending/261126_002_protected-docx-output.md) | 보호 근거에 결합한 DOCX 결과 | pending |
-| [261126_003_bundled-skill-packaging](pending/261126_003_bundled-skill-packaging.md) | 설치본의 기본 스킬 패키징과 도구 연결 | pending |
+| [261126_003_bundled-skill-packaging](progress/261126_003_bundled-skill-packaging.md) | 설치본의 기본 스킬 패키징과 도구 연결 | progress |
 | [261126_004_windows-light-pii-gateway](pending/261126_004_windows-light-pii-gateway.md) | 저사양 Windows 경량 PII 경로 | pending |
 | [261126_005_windows-desktop-release](pending/261126_005_windows-desktop-release.md) | Windows 설치본과 트레이 실측 | pending |
 | [261126_010_cli-session-view](done/261126_010_cli-session-view.md) | 실행 중 CLI 세션 보기 | done |
 | [261126_011_stage-eval-contracts](done/261126_011_stage-eval-contracts.md) | 단계 평가 앱과 공용 계약 패키지 | done |
 | [261126_020_daily-summary-consent](pending/261126_020_daily-summary-consent.md) | 예약 외부 요약의 하루 단위 동의와 방문 화면 기본 보관 | pending |
 | [261126_021_cli-pii-roundtrip-e2e](progress/261126_021_cli-pii-roundtrip-e2e.md) | 실제 Claude Code·Codex의 개인정보 가명처리 왕복 E2E (NAT-07) | progress |
-| [261126_022_agent-chat-basics](pending/261126_022_agent-chat-basics.md) | CLI 에이전트 채팅 기본 경험(보내기 한 번, 단계별 가명 처리 표시, 가명 처리된 에이전트 요청 카드, 실행기 어댑터 · MVP Claude) | pending |
+| [261126_022_agent-chat-basics](progress/261126_022_agent-chat-basics.md) | CLI 에이전트 채팅 기본 경험(보내기 한 번, 단계별 가명 처리 표시, 가명 처리된 에이전트 요청 카드, 실행기 어댑터 · MVP Claude) | progress |
 | [261126_023_file-pseudonymization](progress/261126_023_file-pseudonymization.md) | 파일 가명 사본과 복원(같은 형식 사본, 잔여 검사, 돌아온 파일 복원) · F4 이미지 보류 | progress |
 | [261126_012_native-cli-round-trip](../manual-task/261126_012_native-cli-round-trip.md) | 로그인한 Claude Code·Codex 실제 왕복 기록 (NAT-01·NAT-06) (수동) | pending |
 

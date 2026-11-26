@@ -1,6 +1,6 @@
 """Agent pipeline libraries that run without the product app.
 
-Code here may import only the standard library, Pydantic and other ``pipeline`` modules. FastAPI,
-SQLAlchemy sessions, the app settings and ``app.*`` are wired in by the product's assembly code.
+Libraries use the standard library, their declared dependencies and shared ``pipeline`` contracts.
+The product wires in FastAPI, database sessions and app settings.
 :mod:`pipeline.contracts` holds the shared stage request and result types.
 """

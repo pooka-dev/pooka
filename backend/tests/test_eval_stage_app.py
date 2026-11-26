@@ -11,6 +11,7 @@ from app.main import app as product_app
 from evals import report, stages
 from evals.corpus_io import asset_path, compare, load_cases
 from evals.eval_app import PREFIX, create_eval_app
+from pipeline import workbook
 from pipeline.contracts import OUTCOMES, Skipped
 
 CASES = load_cases()
@@ -154,6 +155,37 @@ async def test_effect_trap_counts_real_sends(tmp_path):
         ) as http:
             await http.get("https://inference.example.test/extra")
     assert trap.counts["outbound"] == 1
+
+
+@pytest.mark.anyio
+async def test_draft_route_returns_typed_failure_without_reopening_unreadable_candidate(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    invalid = b"not a spreadsheet"
+    broken_ref = CASES["doc.value_only"]["input"]["candidate"]
+    read_file = stages._file
+    read_package = workbook.package
+
+    def candidate_file(ref: dict[str, str]) -> bytes:
+        return invalid if ref == broken_ref else read_file(ref)
+
+    def diagnostic_package(data: bytes):
+        assert data != invalid, "Do not reopen rejected package bytes for diagnostics."
+        return read_package(data)
+
+    monkeypatch.setattr(stages, "_file", candidate_file)
+    monkeypatch.setattr(workbook, "package", diagnostic_package)
+    created = await start(client, "doc.value_only")
+    response = await client.post(f"{PREFIX}/runs/{created['run_id']}/draft")
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert (result["stage"], result["outcome"], result["reason_code"]) == (
+        "workbook",
+        "FAILED",
+        "INVALID_DOCUMENT",
+    )
+    assert result["result"]["effects"] == {"head_updates": 0}
+    assert result["matches_oracle"] is False
 
 
 @pytest.mark.anyio

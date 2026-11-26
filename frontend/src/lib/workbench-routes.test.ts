@@ -14,6 +14,15 @@ describe("authenticated workbench forwarding", () => {
       `/api/v1/runtime/rooms/${id}/cli-runs/${id}/events`,
     );
   });
+  it("allows room CLI preference updates without opening another operation", () => {
+    const path = ["runtime", "rooms", id, "cli-preferences"];
+    expect(workbenchBackendPath("PUT", path)).toBe(`/api/v1/runtime/rooms/${id}/cli-preferences`);
+    expect(workbenchBackendPath("GET", path)).toBeUndefined();
+    expect(workbenchBackendPath("POST", path)).toBeUndefined();
+    expect(
+      workbenchBackendPath("PUT", ["runtime", "rooms", "room", "cli-preferences"]),
+    ).toBeUndefined();
+  });
   it("keeps the session view read-only and scoped to one issued attempt", () => {
     expect(
       workbenchBackendPath("POST", ["runtime", "rooms", id, "cli-runs", id, "events"]),

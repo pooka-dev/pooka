@@ -41,11 +41,11 @@ from app.services.conversation import ConversationService
 from app.services.documents import columns, workflow
 from app.services.documents.entities import identifier_key, label_key
 from app.services.documents.ooxml import (
+    DEFAULT_WORKBOOK,
+    WorkbookAdapter,
     cell_labels,
     coordinate,
     digest,
-    inspect_targets,
-    patch_many,
 )
 from app.services.documents.sources import source_ir
 from app.services.file_storage import get_file_storage
@@ -209,10 +209,18 @@ def _bind_rows(data: bytes, targets: list[Target], binding: EntityBinding) -> No
 
 
 class DocumentService:
-    def __init__(self, db: AsyncSession, room: UUID, user: UUID):
+    def __init__(
+        self,
+        db: AsyncSession,
+        room: UUID,
+        user: UUID,
+        *,
+        workbook: WorkbookAdapter = DEFAULT_WORKBOOK,
+    ) -> None:
         self.db = db
         self.room = room
         self.user = user
+        self.workbook = workbook
         self.files = FileUploadService(db)
         self.storage = get_file_storage()
 
@@ -254,7 +262,7 @@ class DocumentService:
         current = await repo.open_head(self.db, self.room, book.id)
         _, data = await self.load(current)
         cells = await asyncio.to_thread(
-            inspect_targets,
+            self.workbook.inspect_targets,
             data,
             [(address.sheet, address.cell) for address in [request, *request.additional_targets]],
         )
@@ -443,7 +451,7 @@ class DocumentService:
     ) -> tuple[UUID, str]:
         targets = {t["target_ref"]: Target.model_validate(t) for t in run.workbook_ir["units"]}
         output = await asyncio.to_thread(
-            patch_many, data, [(targets[c.target_ref], c.value) for c in changes]
+            self.workbook.patch_many, data, [(targets[c.target_ref], c.value) for c in changes]
         )
         draft = await self._copy(run.workbook_filename, output)
         return draft.id, digest(output)
@@ -661,7 +669,7 @@ class DocumentService:
                 ) from exc
             # The completing session atomically publishes the proposal if the claim is still live.
             async with sessions.begin() as finishing:
-                completed = DocumentService(finishing, self.room, self.user)
+                completed = DocumentService(finishing, self.room, self.user, workbook=self.workbook)
                 return await completed.propose(run_id, proposal, allowed=set(request.evidence_refs))
 
         except BaseException as exc:

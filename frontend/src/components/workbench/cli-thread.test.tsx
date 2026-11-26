@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { apiClient } from "@/lib/api-client";
+import { readCliChat, saveCliChatPreference } from "@/lib/cli-chat-preferences";
 import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
 import { CliThread } from "./cli-thread";
 
@@ -20,13 +22,20 @@ const doctor = {
       install_url: null,
       detail: "",
     },
+    {
+      id: "codex",
+      label: "Codex",
+      model: "gpt-6.2-astra",
+      available: true,
+    },
   ],
-  priorities: { chat: ["claude"], document: [], web: [] },
+  priorities: { chat: ["claude", "codex"], document: [], web: [] },
 };
 
 vi.mock("@/lib/api-client", () => ({
   apiClient: {
     get: vi.fn(async (path: string) => (path.includes("doctor") ? doctor : { messages: [] })),
+    put: vi.fn(async () => ({})),
   },
 }));
 
@@ -34,17 +43,21 @@ const encoder = new TextEncoder();
 const line = (value: object) => encoder.encode(JSON.stringify(value) + "\n");
 let chat: ReadableStreamDefaultController<Uint8Array> | null;
 let posts: number;
+let sent: Record<string, unknown>[];
 let views: string[];
 let fetchSpy: { mockRestore: () => void };
 
 beforeEach(() => {
   chat = null;
   posts = 0;
+  sent = [];
   views = [];
+  vi.mocked(apiClient.put).mockClear();
   fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
     if (url.endsWith("/cli-chat") && init?.method === "POST") {
       posts += 1;
+      sent.push(JSON.parse(String(init.body)));
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
           chat = controller;
@@ -102,8 +115,7 @@ async function send() {
   );
   const input = await screen.findByLabelText("CLI 입력");
   fireEvent.change(input, { target: { value: "공지 일정을 정리해 줘" } });
-  fireEvent.click(screen.getByLabelText("이번 입력의 외부 CLI 전송을 허용합니다."));
-  fireEvent.click(screen.getByRole("button", { name: "CLI에 보내기" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Claude Code로 보내기" }));
   return screen.findByRole("button", { name: "Claude Code 세션 보기" });
 }
 
@@ -159,6 +171,14 @@ it("keeps the draft and offers a runtime check when the CLI is refused before st
         { status: 502 },
       ),
     );
+  vi.mocked(apiClient.get)
+    .mockImplementationOnce(async () => doctor)
+    .mockImplementationOnce(async () => ({
+      messages: [
+        { role: "user", content: "이전 질문" },
+        { role: "assistant", content: "이전 답변" },
+      ],
+    }));
   render(
     <QueryClientProvider client={new QueryClient()}>
       <CliThread initialRoom={room} createRoom={vi.fn()} roomTitle="납품 공지 확인">
@@ -167,12 +187,14 @@ it("keeps the draft and offers a runtime check when the CLI is refused before st
     </QueryClientProvider>,
   );
   const input = await screen.findByLabelText("CLI 입력");
+  const recent = screen.getByRole("button", { name: "최근 대화 최대 1턴 포함" });
+  fireEvent.click(recent);
   fireEvent.change(input, { target: { value: "로그인 확인용 초안" } });
-  fireEvent.click(screen.getByLabelText("이번 입력의 외부 CLI 전송을 허용합니다."));
-  fireEvent.click(screen.getByRole("button", { name: "CLI에 보내기" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Claude Code로 보내기" }));
   expect(await screen.findByText(/claude auth login/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "실행 환경 점검" })).toBeInTheDocument();
   await waitFor(() => expect(screen.getByLabelText("CLI 입력")).toHaveValue("로그인 확인용 초안"));
+  expect(recent).toHaveAttribute("aria-pressed", "false");
   expect(screen.queryByRole("button", { name: /세션 보기$/ })).toBeNull();
 });
 
@@ -194,8 +216,7 @@ it("does not stay busy when the user stops before the server accepted the attemp
     </QueryClientProvider>,
   );
   fireEvent.change(await screen.findByLabelText("CLI 입력"), { target: { value: "합성" } });
-  fireEvent.click(screen.getByLabelText("이번 입력의 외부 CLI 전송을 허용합니다."));
-  fireEvent.click(screen.getByRole("button", { name: "CLI에 보내기" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Claude Code로 보내기" }));
   await screen.findByText("요청을 보내는 중");
   expect(useCliRunGuardStore.getState().busy).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "실행 중지" }));
@@ -211,18 +232,172 @@ it("settles a stop during saving from the server's closed phase", async () => {
   await screen.findByText("CLI 응답 완료 · 답변 저장 중");
   expect(useCliRunGuardStore.getState().busy).toBe(true);
   fetchSpy.mockRestore();
+  let finish!: (result: Response) => void;
+  const lastPhase = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
   fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     expect(String(input)).toContain(`/cli-runs/${run}/events?after=`);
-    return new Response(
+    return lastPhase;
+  });
+  fireEvent.click(screen.getByRole("button", { name: "실행 중지" }));
+  const sendNext = await screen.findByRole("button", { name: "Claude Code로 보내기" });
+  const input = screen.getByLabelText("CLI 입력");
+  fireEvent.change(input, { target: { value: "다음 질문" } });
+  expect(input).toHaveValue("다음 질문");
+  expect(sendNext).toBeDisabled();
+  finish(
+    new Response(
       [
         { type: "hello", engine: "claude", phase: "saving", first: 1, last: 5 },
         { type: "end", phase: "saved" },
       ]
         .map((item) => JSON.stringify(item))
         .join("\n") + "\n",
-    );
-  });
-  fireEvent.click(screen.getByRole("button", { name: "실행 중지" }));
+    ),
+  );
   await screen.findByText("답변 저장 완료");
+  expect(sendNext).toBeEnabled();
   expect(useCliRunGuardStore.getState().busy).toBe(false);
+  expect(screen.getByRole("button", { name: "최근 대화 최대 1턴 포함" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});
+
+it("uses the saved room selection and skips recent context for only one send", async () => {
+  vi.mocked(apiClient.get)
+    .mockImplementationOnce(async () => doctor)
+    .mockImplementationOnce(async () => ({
+      messages: [
+        { role: "user", content: "이전 질문" },
+        { role: "assistant", content: "이전 답변" },
+      ],
+      preferences: { engine: "codex", effort: "high" },
+    }));
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CliThread initialRoom={room} createRoom={vi.fn()}>
+        {null}
+      </CliThread>
+    </QueryClientProvider>,
+  );
+  const input = await screen.findByLabelText("CLI 입력");
+  const recent = screen.getByRole("button", { name: "최근 대화 최대 1턴 포함" });
+  expect(screen.getByRole("button", { name: /실행기 설정 Codex · 높음/ })).toBeVisible();
+  expect(recent).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(recent);
+  fireEvent.change(input, { target: { value: "이번 질문만" } });
+  expect(posts).toBe(0);
+  fireEvent.click(screen.getByRole("button", { name: "Codex로 보내기" }));
+  await waitFor(() =>
+    expect(sent).toEqual([
+      expect.objectContaining({
+        engine: "codex",
+        effort: "high",
+        include_recent: false,
+        allow_external: true,
+        protected: false,
+      }),
+    ]),
+  );
+  expect(apiClient.put).not.toHaveBeenCalled();
+  await act(async () => {
+    chat?.enqueue(line({ type: "done", text: "" }));
+    chat?.close();
+  });
+  expect(await screen.findByRole("button", { name: "최근 대화 최대 2턴 포함" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});
+
+it("does not switch or dispatch when a saved runner is unavailable", async () => {
+  vi.mocked(apiClient.get)
+    .mockImplementationOnce(async () => ({
+      ...doctor,
+      runtimes: doctor.runtimes.map((item) => ({ ...item, available: item.id === "codex" })),
+    }))
+    .mockImplementationOnce(async () => ({
+      messages: [],
+      preferences: { engine: "claude", effort: "medium" },
+    }));
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CliThread initialRoom={room} createRoom={vi.fn()}>
+        {null}
+      </CliThread>
+    </QueryClientProvider>,
+  );
+  const input = await screen.findByLabelText("CLI 입력");
+  fireEvent.change(input, { target: { value: "보낼 초안" } });
+  expect(await screen.findByText("Claude Code를 사용할 수 없습니다.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Claude Code로 보내기" })).toBeDisabled();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(posts).toBe(0);
+  expect(input).toHaveValue("보낼 초안");
+  fireEvent.click(screen.getByRole("button", { name: /실행기 설정 Claude Code · 보통/ }));
+  fireEvent.change(screen.getByRole("combobox", { name: "실행기" }), {
+    target: { value: "codex" },
+  });
+  await waitFor(() =>
+    expect(apiClient.put).toHaveBeenCalledWith(`/workbench/runtime/rooms/${room}/cli-preferences`, {
+      engine: "codex",
+      effort: "medium",
+    }),
+  );
+  expect(posts).toBe(0);
+});
+
+it("reads a reopened room after its pending choice changes in order", async () => {
+  const firstChoice = { engine: "claude", effort: "high" } as const;
+  const secondChoice = { engine: "codex", effort: "low" } as const;
+  let finishFirst!: () => void;
+  const blockFirst = new Promise<void>((resolve) => {
+    finishFirst = resolve;
+  });
+  vi.mocked(apiClient.get).mockClear();
+  vi.mocked(apiClient.put).mockImplementationOnce(() => blockFirst);
+  const first = saveCliChatPreference(room, firstChoice);
+  const second = saveCliChatPreference(room, secondChoice);
+  const reopened = readCliChat(room, new AbortController().signal);
+
+  await waitFor(() => expect(apiClient.put).toHaveBeenCalledTimes(1));
+  expect(apiClient.get).not.toHaveBeenCalled();
+  finishFirst();
+  await Promise.all([first, second, reopened]);
+
+  const path = `/workbench/runtime/rooms/${room}/cli-preferences`;
+  expect(apiClient.put).toHaveBeenNthCalledWith(1, path, firstChoice);
+  expect(apiClient.put).toHaveBeenNthCalledWith(2, path, secondChoice);
+  expect(apiClient.get).toHaveBeenCalledTimes(1);
+});
+
+it("includes newly completed recent context after refreshing the room history", async () => {
+  const queryClient = new QueryClient();
+  render(
+    <QueryClientProvider client={queryClient}>
+      <CliThread initialRoom={room} createRoom={vi.fn()}>
+        {null}
+      </CliThread>
+    </QueryClientProvider>,
+  );
+  const input = await screen.findByLabelText("CLI 입력");
+  expect(screen.queryByRole("button", { name: /최근 대화 최대/ })).toBeNull();
+  vi.mocked(apiClient.get).mockImplementationOnce(async () => ({
+    messages: [
+      { role: "user", content: "다른 창의 질문" },
+      { role: "assistant", content: "다른 창에서 저장된 답변" },
+    ],
+  }));
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: ["cli-transcript"] });
+  });
+  expect(await screen.findByRole("button", { name: "최근 대화 최대 1턴 포함" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  fireEvent.change(input, { target: { value: "이어서 질문" } });
+  fireEvent.click(screen.getByRole("button", { name: "Claude Code로 보내기" }));
+  await waitFor(() => expect(sent[0]).toMatchObject({ include_recent: true, recent_limit: 1 }));
 });

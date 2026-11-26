@@ -5,6 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { DatabaseSync, backup } = require("node:sqlite");
 const test = require("node:test");
+const { verifyBundledSkills } = require("./bundled-skills.cjs");
 const { _electron } = require(
   require.resolve("playwright", {
     paths: [path.resolve(__dirname, "../frontend")],
@@ -95,6 +96,27 @@ async function approveWorkbook(page) {
     .getAttribute("href");
   assert.ok(url);
   return url;
+}
+
+async function checkChatControls(page) {
+  const settings = page.getByRole("button", { name: /실행기 설정/ });
+  await settings.waitFor();
+  await page
+    .getByText("설치된 CLI와 로그인 상태를 확인하고 있습니다…")
+    .waitFor({ state: "hidden", timeout: 30000 });
+  if (await settings.isDisabled()) {
+    assert.ok(await page.getByRole("button", { name: "CLI에 보내기" }).isDisabled());
+    await page.getByRole("button", { name: "다시 점검" }).waitFor();
+    return;
+  }
+  await settings.click();
+  const effort = page.getByRole("combobox", { name: "노력 수준" });
+  assert.equal(await effort.inputValue(), "medium");
+  assert.deepEqual(
+    await effort.locator("option").evaluateAll((options) => options.map((o) => o.value)),
+    ["low", "medium", "high"],
+  );
+  await page.keyboard.press("Escape");
 }
 
 // Playwright has no native tray driver. Select the real Electron MenuItems from the main process.
@@ -207,19 +229,17 @@ test(
         const running = await app.evaluate(({ app }) => ({
           name: app.getName(),
           data: app.getPath("userData"),
+          resources: process.resourcesPath,
         }));
         assert.equal(running.name, "pooka");
         assert.equal(fs.realpathSync(running.data), fs.realpathSync(profile));
+        if (launch === 0 && !source) {
+          verifyBundledSkills(path.join(running.resources, "runtime"));
+        }
         const page = await app.firstWindow({ timeout: 60000 });
         await page.waitForURL(/\/chat\/?$/, { timeout: 60000 });
         await page.getByRole("button", { name: "방 작업" }).first().waitFor();
-        const effort = page.getByRole("combobox", { name: "노력 수준" });
-        await effort.waitFor();
-        assert.equal(await effort.inputValue(), "medium");
-        assert.deepEqual(
-          await effort.locator("option").evaluateAll((options) => options.map((o) => o.value)),
-          ["low", "medium", "high"],
-        );
+        await checkChatControls(page);
         const profileInfo = await page.evaluate(async () => {
           const r = await fetch("/api/auth/me");
           const user = await r.json();

@@ -20,6 +20,8 @@ Claude Code, Codex, Gemini CLI가 같은 파일로 일을 이어갑니다. 세�
 | --- | --- |
 | [2611-desktop-first](2611-desktop-first/README.md) | 한 채팅방에서 자료를 읽고 Office 문서를 확정하는 로컬 전용 데스크톱 앱. macOS 설치본과 기기 내 웹 모니터링을 검증 |
 
+이 에픽의 데스크톱과 백엔드 검증은 [v1 진행 체크포인트](2611-desktop-first/v1-checkpoints.md)에서 확인합니다.
+
 ## 구조
 
 ```text

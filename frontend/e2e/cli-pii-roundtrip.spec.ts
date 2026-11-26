@@ -110,13 +110,18 @@ for (const engine of engines) {
     await page.keyboard.press("Escape");
 
     // A cold first check can exceed the 3-second probe limit; check again before giving up.
+    const controls = page.getByRole("button", { name: /^실행기 설정/ });
     const runner = page.getByRole("combobox", { name: "실행기", exact: true });
     const option = runner.locator(`option[value="${engine.id}"]`);
     for (let attempt = 0; attempt < 3 && !(await option.count()); attempt++) {
       await expect(page.getByText("설치된 CLI와 로그인 상태를 확인하고 있습니다…")).toHaveCount(0, {
         timeout: 30_000,
       });
-      if (await option.count()) break;
+      if (await controls.isEnabled()) {
+        await controls.click();
+        if (await option.count()) break;
+        await page.keyboard.press("Escape");
+      }
       await page.getByRole("button", { name: "방 작업" }).click();
       await page.getByRole("tab", { name: "실행 환경" }).click();
       await page.getByRole("button", { name: "다시 점검" }).click();
@@ -128,24 +133,27 @@ for (const engine of engines) {
     await expect(option).toHaveCount(1, { timeout: 10_000 });
     await runner.selectOption(engine.id);
     await expect(page.getByLabel("노력 수준")).toHaveValue("medium");
+    await page.keyboard.press("Escape");
     const input = page.getByRole("textbox", { name: "CLI 입력" });
-    const recent = page.getByRole("checkbox", { name: "이 방의 최근 CLI 대화 최대 3턴 포함" });
-    const consent = page.getByRole("checkbox", { name: /외부 (CLI )?전송을 허용합니다/ });
+    const recent = page.getByRole("button", { name: /최근 대화 최대 \d+턴 포함/ });
 
     let savedMessages = 0;
     for (const turn of turns) {
       const prefix = `${engine.id}-${turn.id}`;
       await input.fill(turn.text);
-      if (turn.recent) await recent.check();
-      else await recent.uncheck();
-      await consent.check();
+      if (turn.recent) await expect(recent).toHaveAttribute("aria-pressed", "true");
+      else if (
+        (await recent.getAttribute("aria-pressed", { timeout: 500 }).catch(() => null)) === "true"
+      ) {
+        await recent.click();
+      }
       await shot(page, `${prefix}-S2-compose`);
 
       const response = page.waitForResponse(
         (r) => r.url().endsWith("/cli-chat") && r.request().method() === "POST",
         { timeout: 60_000 },
       );
-      await page.getByRole("button", { name: "CLI에 보내기" }).click();
+      await page.getByRole("button", { name: `${engine.label}로 보내기` }).click();
 
       // The session view button exists only while the attempt runs.
       let sessionShot = false;

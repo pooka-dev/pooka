@@ -7,15 +7,21 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select, text
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from starlette.types import Message as ASGIMessage
+from starlette.types import Receive, Scope, Send
 
 from app.core.config import settings
+from app.core.security import create_access_token
 from app.db.models import ChatFile, CliTurn, Conversation, Message, ToolCall, User
-from app.db.session import create_sqlite_engine
+from app.db.session import create_sqlite_engine, get_db_session
+from app.main import app
 from app.repositories import conversation as conversation_repo
 from app.services import storage_budget
+from app.services.protected_runtime.models import RoomCliPreferences
 from app.services.storage_budget import StorageFull
 
 
@@ -281,3 +287,90 @@ async def test_cli_turn_counts_match_in_owner_and_admin_views_but_stay_private(
             assert [message.content for message in detail.messages] == ["legacy message"]
         demo, _ = await conversation_repo.get_demo_conversations_with_count(db)
         assert demo[0][1] == 1
+
+
+@pytest.mark.anyio
+async def test_cli_preferences_are_durable_and_room_owned(
+    session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def db_session() -> AsyncIterator[AsyncSession]:
+        async with session_factory.begin() as db:
+            yield db
+
+    monkeypatch.setitem(app.dependency_overrides, get_db_session, db_session)
+    async with session_factory.begin() as db:
+        owner = User(email="owner@example.com")
+        visitor = User(email="visitor@example.com")
+        db.add_all([owner, visitor])
+        await db.flush()
+        room = await conversation_repo.create_conversation(db, user_id=owner.id)
+        another = await conversation_repo.create_conversation(db, user_id=owner.id)
+        db.add(
+            CliTurn(
+                conversation_id=room.id, engine="claude", prompt="이전 질문", answer="이전 답변"
+            )
+        )
+
+    owner_headers = {"Authorization": f"Bearer {create_access_token(str(owner.id))}"}
+    visitor_headers = {"Authorization": f"Bearer {create_access_token(str(visitor.id))}"}
+    room_url = f"/api/v1/runtime/rooms/{room.id}"
+    settings_url = f"{room_url}/cli-preferences"
+    history_url = f"{room_url}/cli-chat"
+    choice = {"engine": "codex", "effort": "high"}
+    committed: list[dict[str, str]] = []
+
+    async def observe_response(scope: Scope, receive: Receive, send: Send) -> None:
+        async def observe_start(event: ASGIMessage) -> None:
+            if (
+                event["type"] == "http.response.start"
+                and event["status"] == 200
+                and scope["method"] == "PUT"
+                and scope["path"] == settings_url
+            ):
+                async with session_factory() as db:
+                    row = await db.get(RoomCliPreferences, room.id)
+                    assert row is not None
+                    committed.append({"engine": row.engine, "effort": row.effort})
+            await send(event)
+
+        await app(scope, receive, observe_start)
+
+    async with AsyncClient(
+        transport=ASGITransport(app=observe_response), base_url="http://test"
+    ) as client:
+        history = await client.get(history_url, headers=owner_headers)
+        assert history.json() == {
+            "messages": [
+                {"role": "user", "content": "이전 질문"},
+                {"role": "assistant", "content": "이전 답변"},
+            ],
+            "preferences": None,
+        }
+        assert (await client.put(settings_url, json=choice)).status_code == 401
+        assert (
+            await client.put(settings_url, json=choice, headers=visitor_headers)
+        ).status_code == 404
+        assert (await client.get(history_url, headers=visitor_headers)).status_code == 404
+
+        old_choice = {"engine": "claude", "effort": "low"}
+        for saved in (old_choice, choice):
+            response = await client.put(settings_url, json=saved, headers=owner_headers)
+            assert response.status_code == 200
+            assert response.json() == saved
+        assert committed == [old_choice, choice]
+
+        invalid = await client.put(
+            settings_url, json={**choice, "effort": True}, headers=owner_headers
+        )
+        assert invalid.status_code == 422
+        revisited = await client.get(history_url, headers=owner_headers)
+        assert revisited.json() == {**history.json(), "preferences": choice}
+        other_room = await client.get(
+            f"/api/v1/runtime/rooms/{another.id}/cli-chat", headers=owner_headers
+        )
+        assert other_room.json() == {"messages": [], "preferences": None}
+
+    async with session_factory.begin() as db:
+        await db.delete(await db.merge(room))
+    async with session_factory() as db:
+        assert await db.get(RoomCliPreferences, room.id) is None

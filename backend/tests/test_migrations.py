@@ -57,3 +57,31 @@ def test_existing_sqlite_conversation_survives_upgrade(
     with closing(sqlite3.connect(sqlite_db_path)) as db:
         row = db.execute("SELECT content, thinking FROM messages WHERE id = ?", (message_id,))
         assert row.fetchone() == ("기존 메시지", None)
+
+
+def test_room_cli_preferences_keep_the_latest_historical_engine(
+    run_alembic: Callable[..., str], sqlite_db_path: Path
+) -> None:
+    run_alembic("upgrade", "0038_monitor_account_scope")
+    cli_room, empty_room, other_room, unsupported_room = (uuid4().hex for _ in range(4))
+    with closing(sqlite3.connect(sqlite_db_path)) as db:
+        db.executemany(
+            "INSERT INTO conversations (id, created_at) VALUES (?, CURRENT_TIMESTAMP)",
+            [(room_id,) for room_id in (cli_room, empty_room, other_room, unsupported_room)],
+        )
+        db.executemany(
+            "INSERT INTO cli_turns (conversation_id, engine, prompt, answer) VALUES (?, ?, '', '')",
+            [
+                (cli_room, "claude"),
+                (cli_room, "codex"),
+                (other_room, "claude"),
+                (unsupported_room, "legacy"),
+            ],
+        )
+        db.commit()
+
+    run_alembic("upgrade", "head")
+
+    with closing(sqlite3.connect(sqlite_db_path)) as db:
+        rows = db.execute("SELECT conversation_id, engine, effort FROM room_cli_preferences")
+        assert set(rows) == {(cli_room, "codex", "medium"), (other_room, "claude", "medium")}

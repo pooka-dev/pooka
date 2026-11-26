@@ -8,13 +8,14 @@ started-at: 2026-11-26
 related-code:
   - backend/app/api/routes/v1/documents.py
   - backend/app/services/documents
+  - backend/pipeline/workbook
   - backend/app/services/protected_runtime
   - backend/app/services/monitoring
   - backend/evals
   - backend/tests/test_document_workflow.py
 spec: [docs/specs/document-review.md, docs/specs/protected-runtime.md, docs/specs/desktop-runtime.md]
 adr: [docs/adr/0003-agent-runtime-contract.md, docs/adr/0004-outbound-privacy-boundary.md]
-review: 2026-11-25 기획 독립 검토 완료. 2026-11-26 구현분(평가 앱·공용 계약·결정 8건)의 독립 리뷰는 261126_011에 기록. CTR-06·07 구현 후 리뷰 필요
+review: 2026-11-25 기획 독립 검토 완료. 2026-11-26 구현분(평가 앱·공용 계약·결정 8건)의 독립 리뷰는 261126_011에 기록. Excel 독립 설치·사본 교체 범위 독립 리뷰 3회. 독립 읽기 교체와 남은 단계 리뷰 필요
 acceptance:
   - 버전이 있는 최소 계약과 합성 입력·출력을 공유하고 각 라이브러리가 이웃 구현 없이 개발·평가된다
   - 앱이 시작한 Claude Code와 Codex의 응답·완료·오류·로컬 중단 신호를 같은 실행 계약으로 받는다
@@ -155,3 +156,16 @@ L1~L6와 웹·예약, 실행 조정까지 각 구현을 독립 라이브러리�
 - 앱이 식별 열 바인딩을 아직 보내지 않아 문서 실행마다 "바인딩 없음" 알림이 한 번 표시된다. 바인딩 승인 화면과 감시 규칙의 계정 입력은 UI 설계가 필요하다.
 - 실제 ego-browser가 로그인 대기 넘김 뒤 0이 아닌 코드로 끝나는지 확인하지 않았다. 그렇다면 로그인 재개가 브라우저 오류가 된다.
 - 실제 ego-lite, 실제 NER·OCR 품질, 계약 패키지 단독 설치(CTR-07의 깨끗한 환경 설치)는 별도 검증으로 남는다. 앱 없이 import되는지는 `tests/test_pipeline_contracts.py`의 CTR-07 테스트가 확인한다.
+
+## 2026-11-26 작업 체크포인트
+
+- [x] Excel 읽기·적용 구현을 `pipeline/workbook`으로 분리했다. 제품과 평가 앱은 공용 계약 v1을 호출한다.
+- [x] Excel 단계의 깨끗한 가상 환경 wheel 설치(CTR-07)와 대체 쓰기 구현을 사용한 보호 문서 제품 HTTP 흐름을 확인했다. 대체 읽기 결과는 기본 OOXML 읽기와 교차 검사한다.
+- [ ] 기본 워크북 읽기 구현을 호출하지 않는 읽기 교체(CTR-06 전체), 문서 추출·엔티티·PII·실행기·제안·게시, 웹·예약의 독립 설치와 교체.
+- [ ] 새 제품 조립의 적격 외부 CLI 발신과 보호 문서 E2E, 품질 및 Windows 자원 검증.
+
+[현재 문서 사양](../../../docs/specs/document-review.md#적용-범위) · [v1 체크포인트](../v1-checkpoints.md#백엔드)
+
+검증: `python -m evals.report`에서 106개 중 직접 실행 54개 통과, pytest 담당 46개, 런타임 조건으로 6개 건너뜀. 깨끗한 가상 환경에 독립 wheel을 설치한 뒤 `B4` 값 변경, `C4` 수식·병합 보존, 수식 셀·낡은 기준 거부와 앱 모듈 비의존성을 확인했다. 제품 wheel에도 단계 모듈이 포함된다.
+
+리뷰 결과: 대체 구현이 다른 대상이나 바뀐 기준 자료를 돌려주면 거절하고, 사본은 기기에서 보존 검사를 통과한 뒤에만 초안으로 저장한다. 기본 작성기와 사본 검사 모두 워크시트 루트 밖의 XML 주석과 처리 명령을 보존한다. 두 시트가 같은 워크시트 파일을 참조하면 선택 범위를 분리할 수 없어 거절한다. 유효숫자 한계와 편집 불가 문자열을 공개 검사에도 적용한다. 손상된 후보 ZIP은 HTTP 500 없이 단계 평가의 `INVALID_DOCUMENT` 결과로 남는다.

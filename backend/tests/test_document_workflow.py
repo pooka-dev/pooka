@@ -3,7 +3,7 @@
 import io
 import json
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zipfile import ZipFile
 
 import httpx
@@ -12,16 +12,21 @@ import pytest
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.api.deps import get_current_user, get_db_session
+from app.api.deps import CurrentUser, DBSession, get_current_user, get_db_session
+from app.api.routes.v1.documents import owned_service
 from app.core.config import settings
 from app.core.exceptions import BadRequestError
 from app.db.models import Conversation, User
 from app.db.session import create_sqlite_engine
 from app.main import app
-from app.services.documents.facade import XLSX
-from app.services.documents.ooxml import MAIN, inspect_target, patch
+from app.services.documents.facade import XLSX, DocumentService
+from app.services.documents.ooxml import MAIN, WorkbookAdapter, inspect_target, patch
 from app.services.documents.sources import source_ir
 from app.services.protected_runtime import engines
+from pipeline import workbook
+from pipeline.contracts import Scalar, Target
+from pipeline.contracts.workbook import WorkbookStage
+from pipeline.workbook import ooxml
 
 FIXTURES = Path(__file__).parent / "fixtures" / "documents"
 BOOK = (FIXTURES / "master.xlsx").read_bytes()
@@ -68,8 +73,6 @@ def test_changed_expected_value_type_is_rejected() -> None:
 
 
 def test_copy_verifier_blocks_neighboring_formula_corruption(monkeypatch):
-    from app.services.documents import ooxml
-
     real_set = ooxml._set_value
 
     def corrupt_neighbor(cell, value):
@@ -165,8 +168,106 @@ async def workflow(tmp_path, run_alembic, sqlite_db_path, monkeypatch):
         await engine.dispose()
 
 
+class FixtureWorkbook:
+    """Replay known workbook responses without calling the selected implementation."""
+
+    schema_version = 1
+
+    def __init__(self) -> None:
+        self.inspected: list[tuple[str, str]] = []
+        self.applied: list[Scalar] = []
+        original = workbook.inspect_targets(BOOK, [("Sheet1", "B4")])[0]
+        first_draft = workbook.patch_many(BOOK, [(original, 15000)])
+        revised = workbook.inspect_targets(first_draft, [("Sheet1", "B4")])[0]
+        self.targets = {BOOK: original.model_dump_json(), first_draft: revised.model_dump_json()}
+        self.copies = {
+            (BOOK, 12000, 15000): first_draft,
+            (first_draft, 15000, 16000): workbook.patch_many(first_draft, [(revised, 16000)]),
+        }
+
+    def inspect_targets(self, data: bytes, addresses: list[tuple[str, str]]) -> list[Target]:
+        assert addresses == [("Sheet1", "B4")]
+        self.inspected.extend(addresses)
+        target = Target.model_validate_json(self.targets[data])
+        return [target.model_copy(update={"target_ref": uuid4().hex})]
+
+    def patch_many(self, data: bytes, updates: list[tuple[Target, Scalar]]) -> bytes:
+        ((target, value),) = updates
+        assert (target.sheet, target.cell) == ("Sheet1", "B4")
+        self.applied.append(value)
+        return self.copies[data, target.expected_value, value]
+
+
 @pytest.mark.anyio
 async def test_protected_local_run_and_version_history(workflow, monkeypatch):
+    await _protected_local_run_and_version_history(workflow, monkeypatch)
+
+
+def _replace_workbook(stage: WorkbookStage, monkeypatch: pytest.MonkeyPatch) -> None:
+    adapter = WorkbookAdapter(stage)
+
+    async def with_workbook(
+        conversation_id: UUID, db: DBSession, user: CurrentUser
+    ) -> DocumentService:
+        service = DocumentService(db, conversation_id, user.id, workbook=adapter)
+        await service.authorize()
+        return service
+
+    monkeypatch.setitem(app.dependency_overrides, owned_service, with_workbook)
+
+
+@pytest.mark.anyio
+async def test_protected_local_run_and_version_history_with_replacement(workflow, monkeypatch):
+    stage = FixtureWorkbook()
+    _replace_workbook(stage, monkeypatch)
+    await _protected_local_run_and_version_history(workflow, monkeypatch)
+    assert set(stage.inspected) == {("Sheet1", "B4")}
+    assert stage.applied == [15000, 15000, 16000]
+
+
+@pytest.mark.anyio
+async def test_workbook_replacement_cannot_publish_corrupted_formula(workflow, monkeypatch):
+    fixture = Path(__file__).parents[1] / "evals/corpus/v1/documents/quote-wrong-formula.xlsx"
+
+    class CorruptsFormula:
+        schema_version = 1
+        inspect_targets = staticmethod(workbook.inspect_targets)
+
+        def patch_many(self, data: bytes, updates: list[tuple[Target, Scalar]]) -> bytes:
+            return fixture.read_bytes()
+
+    _replace_workbook(CorruptsFormula(), monkeypatch)
+    client, path, request, _, _ = workflow
+    run = (await client.post(path, json=request)).json()
+    run_path = f"{path}/{run['id']}"
+    proposal = await client.post(
+        run_path + "/propose",
+        json={
+            "schema_version": 1,
+            "changes": [
+                {
+                    "op": "set_cell_value",
+                    "target_ref": run["targets"][0]["target_ref"],
+                    "evidence_refs": [run["evidence"][0]["evidence_ref"]],
+                    "value": 17000,
+                }
+            ],
+        },
+    )
+    assert proposal.status_code == 200 and proposal.json()["status"] == "REVIEW_REQUIRED"
+    approval = await client.post(
+        run_path + "/approve",
+        json={"base_version_id": run["base_version_id"], "confirm_unverified": True},
+    )
+    assert approval.status_code == 400 and approval.json()["error"]["code"] == "INVALID_DOCUMENT"
+    unchanged = (await client.get(run_path)).json()
+    assert unchanged["status"] == "REVIEW_REQUIRED" and unchanged["draft_file_id"] is None
+    assert (await client.post(path, json=request)).json()["base_version_id"] == run[
+        "base_version_id"
+    ]
+
+
+async def _protected_local_run_and_version_history(workflow, monkeypatch):
     client, path, request, other, second = workflow
 
     async def start():

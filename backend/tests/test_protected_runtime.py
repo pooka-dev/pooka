@@ -332,6 +332,7 @@ async def test_real_sqlite_room_alias_and_priorities_survive_restart_and_do_not_
             assert await cli.recent_cli_turns(db, room.id) == [
                 (str(i), str(i)) for i in range(1, 4)
             ]
+            assert await cli.recent_cli_turns(db, room.id, limit=1) == [("3", "3")]
             db.add(
                 CliTurn(
                     conversation_id=room.id, engine="claude", prompt="oversized", answer="a" * 12000

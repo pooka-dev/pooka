@@ -1,12 +1,18 @@
 "use client";
 
+import { ChevronDown } from "lucide-react";
 import type { RuntimeInfo } from "@/components/workbench/shared";
+import { selectClass } from "@/components/workbench/shared";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import type { Effort } from "@/lib/cli-chat-preferences";
 
-export type Effort = "low" | "medium" | "high";
+const EFFORT_LABEL: Record<Effort, string> = { low: "낮음", medium: "보통", high: "높음" };
 
 interface Props {
   engines: RuntimeInfo[];
   engine: string;
+  engineLabel: string;
   effort: Effort;
   onEngineChange: (engine: string) => void;
   onEffortChange: (effort: Effort) => void;
@@ -16,45 +22,69 @@ interface Props {
 export function ChatControls({
   engines,
   engine,
+  engineLabel,
   effort,
   disabled,
   onEngineChange,
   onEffortChange,
 }: Props) {
   return (
-    <div className="flex flex-wrap items-center gap-3 text-sm">
-      <label className="inline-flex items-center gap-1.5">
-        실행기
-        <select
-          className="bg-card border-input min-h-control max-w-full rounded-md border px-2"
-          value={engine}
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          size="compact"
+          variant="outline"
           disabled={disabled || !engines.length}
-          onChange={(e) => onEngineChange(e.target.value)}
         >
-          {!engine && (
-            <option value="">{engines.length ? "실행기 선택" : "설치·로그인 필요"}</option>
-          )}
-          {engines.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.label}
-              {item.model && " · " + item.model}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="inline-flex items-center gap-1.5">
-        노력 수준
-        <select
-          className="bg-card border-input min-h-control rounded-md border px-2"
-          value={effort}
-          disabled={disabled}
-          onChange={(e) => onEffortChange(e.target.value as Effort)}
-        >
-          <option value="low">낮음</option>
-          <option value="medium">보통</option>
-          <option value="high">높음</option>
-        </select>
-      </label>
-    </div>
+          <span className="sr-only">실행기 설정</span>
+          {engineLabel ? `${engineLabel} · ${EFFORT_LABEL[effort]}` : "실행기 선택"}
+          <ChevronDown aria-hidden="true" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        align="start"
+        aria-label="실행기 설정"
+        className="grid max-w-[var(--radix-popover-content-available-width)] gap-3"
+      >
+        <label className="grid gap-1.5 text-sm">
+          실행기
+          <select
+            className={selectClass}
+            value={engine}
+            disabled={disabled}
+            onChange={(e) => onEngineChange(e.target.value)}
+          >
+            {!engines.some((item) => item.id === engine) && (
+              <option value={engine} disabled>
+                {engineLabel ? `${engineLabel} · 사용 불가` : "실행기 선택"}
+              </option>
+            )}
+            {engines.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+                {item.model && " · " + item.model}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="grid gap-1.5 text-sm">
+          노력 수준
+          <select
+            className={selectClass}
+            value={effort}
+            disabled={disabled || !engines.some((item) => item.id === engine)}
+            onChange={(e) => onEffortChange(e.target.value as Effort)}
+          >
+            {Object.entries(EFFORT_LABEL).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </PopoverContent>
+    </Popover>
   );
 }

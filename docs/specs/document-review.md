@@ -76,4 +76,6 @@ PNG·JPEG·WebP 단일 이미지(최대 400만 픽셀)를 로컬 CPU에서 읽�
 
 문서 DTO `SourceIR`, `Evidence`, `Target`, `ModelProposal`, `Proposal`, `ReviewedChange`는 앱 없이 가져다 쓰는 공용 계약 [`pipeline/contracts/documents.py`](../../backend/pipeline/contracts/documents.py)에 있습니다. 제품은 같은 클래스를 `app.schemas.documents`에서 다시 내보내므로 API 요청·응답 형식과 검증은 바뀌지 않습니다. 실행 생성·조회 같은 제품 요청·응답 모델은 `app.schemas.documents`에 남습니다. 평가 앱의 단계 응답 봉투와 오류 코드는 [`pipeline/contracts/stages.py`](../../backend/pipeline/contracts/stages.py)에 있습니다. 모델별 JSON Schema는 `backend/pipeline/contracts/schema/`에 커밋합니다. 계약을 바꾸면 `backend/`에서 `python -m pipeline.contracts.schema --write`로 다시 만들고, `uv run pytest tests/test_pipeline_contracts.py`로 스냅샷·JSON 왕복 타입·앱 없는 import를 확인합니다.
 
+Excel 읽기·적용의 v1 인터페이스는 [공용 workbook 계약](../../backend/pipeline/contracts/workbook.py)에 있고, 기본 구현은 [workbook 라이브러리](../../backend/pipeline/workbook/)에 있습니다. 앱과 단계 평가가 같은 구현을 사용합니다. 제품의 조립 지점에서 같은 계약 버전의 구현을 연결할 수 있습니다. 대체 읽기 결과는 기준 OOXML의 선택 범위·값과 대조하고, 승인에 쓰는 대상 참조는 앱이 발급합니다. 대체 구현이 만든 사본은 앱의 보존 검사를 거친 뒤에만 저장합니다. 구현에서 거절한 문서는 기존 제품 오류로 반환합니다. 독립 wheel을 만들려면 저장소 루트에서 `uv build backend/pipeline`을 실행합니다. 산출물의 의존성은 Python, lxml, Pydantic이며 FastAPI나 SQLite 초기화 없이 대상 검사와 사본 생성을 호출할 수 있습니다.
+
 문서 회귀 행렬은 `backend/`에서 `python -m evals.document_matrix`로 실행합니다. 합성 HWP/HWPX 10건의 근거 위치와 보호 헤더를 검사합니다. Excel 5건의 변경 값과 타입을 읽고 허용한 셀의 값 표현을 제외한 시트 XML과 나머지 ZIP 항목의 바이트를 각각 비교합니다.

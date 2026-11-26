@@ -10,10 +10,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.exceptions import ExternalServiceError, ValidationError
-from app.schemas.runtime import AliasChoice
+from app.schemas.runtime import AliasChoice, CliPreferencesRead, CliPreferencesUpdate
 from app.services.protected_runtime.connection import LocalModelConfig, loopback
 from app.services.protected_runtime.engines import read_json
-from app.services.protected_runtime.models import RoomAlias, RuntimeLocalModel, RuntimePriority
+from app.services.protected_runtime.models import (
+    RoomAlias,
+    RoomCliPreferences,
+    RuntimeLocalModel,
+    RuntimePriority,
+)
 from app.services.protected_runtime.privacy import DocumentVault
 
 Engine = Literal["local", "codex", "claude", "managed", "claude-local", "claude-managed", "company"]
@@ -68,6 +73,20 @@ async def update_priority(
         )
     )
     return await read_priorities(db, user_id)
+
+
+async def read_cli_preferences(db: AsyncSession, room: UUID) -> CliPreferencesRead | None:
+    row = await db.get(RoomCliPreferences, room)
+    return CliPreferencesRead.model_validate(row, from_attributes=True) if row else None
+
+
+async def save_cli_preferences(
+    db: AsyncSession, room: UUID, choice: CliPreferencesUpdate
+) -> CliPreferencesRead:
+    values = choice.model_dump()
+    stmt = insert(RoomCliPreferences).values(conversation_id=room, **values)
+    await db.execute(stmt.on_conflict_do_update(index_elements=["conversation_id"], set_=values))
+    return CliPreferencesRead.model_validate(values)
 
 
 async def read_aliases(db: AsyncSession, conversation_id: UUID) -> list[AliasChoice]:

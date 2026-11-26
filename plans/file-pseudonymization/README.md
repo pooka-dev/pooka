@@ -1,7 +1,7 @@
 # 파일을 가명 사본으로 보내고 원래 값으로 되돌리기
 
 - **설계 상태** 채택(1단계) · F4 이미지 보류
-- **관련 태스크** [261126_023 파일 가명 사본과 복원](../../agent-work/2611-desktop-first/progress/261126_023_file-pseudonymization.md) · [261126_022 에이전트 채팅 기본 경험](../../agent-work/2611-desktop-first/pending/261126_022_agent-chat-basics.md)
+- **관련 태스크** [261126_023 파일 가명 사본과 복원](../../agent-work/2611-desktop-first/progress/261126_023_file-pseudonymization.md) · [261126_022 에이전트 채팅 기본 경험](../../agent-work/2611-desktop-first/progress/261126_022_agent-chat-basics.md)
 - **현재 동작의 근거** [규칙 탐지](../../backend/app/services/pii/rules.py) · [실행 금고](../../backend/app/services/protected_runtime/privacy.py) · [암호화 저장 금고](../../backend/app/services/pii/vault.py) · [OOXML 셀 읽기·쓰기](../../backend/app/services/documents/ooxml.py) · [HWPX 근거 추출](../../backend/app/services/documents/sources.py) · [OCR 작업자](../../backend/app/services/documents/ocr_worker.py) · [보호 실행 사양](../../docs/specs/protected-runtime.md)
 
 ## 사용자와 성공 조건

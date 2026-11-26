@@ -579,10 +579,12 @@ def test_ctr07_contracts_import_without_the_product_app(tmp_path):
     assert loaded & FORBIDDEN_ROOTS == set()
 
 
-def test_ctr07_pipeline_sources_import_only_stdlib_pydantic_and_pipeline():
-    allowed = set(sys.stdlib_module_names) | {"pydantic", "pipeline"}
+def test_ctr07_pipeline_sources_import_only_declared_dependencies():
+    common = set(sys.stdlib_module_names) | {"pydantic", "pipeline"}
     offenders = []
-    for path in sorted((BACKEND / "pipeline").rglob("*.py")):
+    root = BACKEND / "pipeline"
+    for path in sorted(root.rglob("*.py")):
+        allowed = common | {"lxml"} if path.is_relative_to(root / "workbook") else common
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Import):
                 roots = {alias.name.split(".")[0] for alias in node.names}

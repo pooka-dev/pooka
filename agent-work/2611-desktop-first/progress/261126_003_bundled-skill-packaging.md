@@ -3,14 +3,17 @@ id: 261126_003_bundled-skill-packaging
 date: 2026-11-26
 task: bundled-skill-packaging
 epic: 2611-desktop-first
-status: pending
+status: progress
+started-at: 2026-11-26
 related-code:
   - backend/skills
   - backend/app/agents/assistant.py
   - desktop/stage.cjs
+  - desktop/bundled-skills.cjs
+  - desktop/verify_bundle.py
 spec: [docs/specs/desktop-runtime.md]
 adr: docs/adr/0001-local-only-runtime.md
-review: pending
+review: 2026-11-26 번들 목록·스테이징 구현 범위 독립 리뷰 3회. 상류 고지와 배포 검증은 진행 중.
 acceptance:
   - 배포본에 기본 스킬 지시 파일과 공급자·버전·라이선스·필수 런타임을 기록한다
   - 설치·버전·연결 상태와 현재 작업 권한에 따라 스킬과 도구를 활성화하고 상태를 표시한다
@@ -43,3 +46,18 @@ links: [261125_004_macos-desktop-release, 261125_008_bundled-skills-and-office-w
 ## 메모
 
 [008](../progress/261125_008_bundled-skills-and-office-workflow.md)에서 분리했다. 설치본 검증은 [004](../progress/261125_004_macos-desktop-release.md)와 함께 진행한다.
+
+## 2026-11-26 작업 체크포인트
+
+- [x] OfficeCLI·kordoc·Archify·ego-browser의 지시와 런타임 버전·라이선스 목록 생성.
+- [x] 스테이징과 macOS Apple Silicon 앱에서 번들 리소스를 검사한다.
+- [ ] 스킬별 도구 준비·작업 권한 상태 표시와 외부 CLI에 허용 도구만 연결.
+- [ ] 서명·공증 및 Windows 설치본에서 같은 번들 검증.
+
+[현재 데스크톱 사양](../../../docs/specs/desktop-runtime.md#시작과-종료) · [v1 체크포인트](../v1-checkpoints.md#데스크톱)
+
+검증: 데스크톱 단위 테스트에서 필수 스키마, 예제, 렌더러와 서드파티 고지 누락을 재현했다. macOS arm64에서 오프라인 스테이징, 생성된 목록, Archify의 지원 10종 참조 생성과 HTML·SVG 출력, kordoc의 HWP·HWPX 추출, 서명하지 않은 앱의 실제 리소스를 확인했다. 스모크는 배포용 Electron을 임시 프로필에서 두 번 열고 승인한 파일 재열기와 트레이 복귀를 검사했다. 최종 앱의 스테이징에서 최신 Next.js 빌드 ID, SQLite 마이그레이션, 워크북 모듈이 현재 소스와 일치하는지 확인했다. 데스크톱 단위 테스트 17개 통과, Windows 전용 1개 건너뜀.
+
+리뷰에서 발견한 필수 Archify·kordoc 자산 누락·변조 감지와 앱 도구 연결 메타데이터를 보완했다. 런타임과 작업 권한에 따른 동적 활성화는 위 체크포인트에서 계속 관리한다.
+
+배포 전 확인: 고정된 kordoc 4.25.14 번들에서 `NOTICE`가 가리키는 `THIRD_PARTY/hwp-auto-docfit.LICENSE`가 누락되어 있다. 스테이징에서는 수록된 고지를 확인했고, 배포 전에 이 항목의 고지 원문과 포함 방식을 확인해야 한다. [macOS 배포](261125_004_macos-desktop-release.md)

@@ -1,0 +1,64 @@
+"""Check the staged document runtime using only disposable local workspaces."""
+
+import asyncio
+import os
+import runpy
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+
+async def verify_tools(bundle: Path, workspace: Path, fixtures: Path) -> None:
+    # The staged sidecar sets the app import path before loading its packaged services.
+    runpy.run_path(str(bundle / "sidecar.py"))
+    from app.services.diagram.facade import get_diagram_service
+    from app.services.diagram.spec import DIAGRAM_TYPES, load_example
+    from app.services.kordoc import extract_hancom_text
+
+    diagram = get_diagram_service()
+    for kind in DIAGRAM_TYPES:
+        diagram.reference(kind)
+    sample = load_example(Path(os.environ["ARCHIFY_DIR"]), "architecture")
+    result = await diagram.render(workspace, "architecture", sample, "bundle-smoke")
+    if not (result.ok and result.html and result.svg):
+        raise RuntimeError(
+            f"Bundled Archify could not render and export SVG: {result.message}"
+        )
+    if any(
+        (workspace / name).stat().st_size == 0 for name in (result.html, result.svg)
+    ):
+        raise RuntimeError("Bundled Archify generated an empty file")
+
+    for file_type in ("hwp", "hwpx"):
+        text = await extract_hancom_text(
+            (fixtures / f"notice.{file_type}").read_bytes(), file_type
+        )
+        if not text or "15000" not in text:
+            raise RuntimeError(
+                f"Bundled kordoc did not extract the sample {file_type} document"
+            )
+
+
+def main(bundle: Path) -> None:
+    fixtures = Path(__file__).resolve().parents[1] / "backend/tests/fixtures/documents"
+    bin_dir = bundle / "backend/.bin"
+    with TemporaryDirectory(prefix="pooka-verify-bundle-") as directory:
+        temporary = Path(directory)
+        os.environ.update(
+            NODE_BIN=str(bundle / ("node.exe" if os.name == "nt" else "node")),
+            ARCHIFY_DIR=str(bin_dir / "archify"),
+            ARCHIFY_QUALITY="standard",
+            KORDOC_DIR=str(bin_dir / "kordoc"),
+            KORDOC_ENABLED="true",
+            MEDIA_DIR=str(temporary / "media"),
+            OFFICE_WORKSPACE_DIR=str(temporary / "workspaces"),
+            SQLITE_DB_PATH=str(temporary / "smoke.sqlite3"),
+        )
+        asyncio.run(verify_tools(bundle, temporary / "diagram", fixtures))
+    print(
+        "Verified packaged Archify reference/render/SVG and kordoc HWP/HWPX extraction"
+    )
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]).resolve())

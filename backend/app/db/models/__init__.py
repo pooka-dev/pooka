@@ -10,7 +10,12 @@ from app.db.models.user_slash_command import UserSlashCommand
 
 from app.db.models.document import DocumentRun, WorkbookHead
 from app.db.models.monitor import MonitorRule, MonitorRun
-from app.services.protected_runtime.models import CliTurn, RoomAlias, RuntimePriority
+from app.services.protected_runtime.models import (
+    CliTurn,
+    RoomAlias,
+    RoomCliPreferences,
+    RuntimePriority,
+)
 
 __all__ = [
     "User",
@@ -27,5 +32,6 @@ __all__ = [
     "MonitorRun",
     "CliTurn",
     "RoomAlias",
+    "RoomCliPreferences",
     "RuntimePriority",
 ]

@@ -8,7 +8,7 @@
   "main": "main.cjs",
   "scripts": {
     "start": "node start.cjs",
-    "test": "node --test runtime.test.cjs sample-memory.test.cjs",
+    "test": "node --test runtime.test.cjs sample-memory.test.cjs bundled-skills.test.cjs",
     "test:smoke": "node --test smoke.cjs",
     "package": "node stage.cjs && electron-builder --publish never"
   },

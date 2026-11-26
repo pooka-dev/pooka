@@ -59,7 +59,6 @@ from app.schemas.documents import (
     RunSignal,
 )
 from app.schemas.monitor import MonitorInput
-from app.services.documents import ooxml
 from app.services.documents import workflow as document_workflow
 from app.services.documents.entities import RegistryRow, resolve_entity
 from app.services.documents.facade import XLSX, DocumentService
@@ -79,7 +78,18 @@ from app.services.protected_runtime.engines import restore_proposal
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
 from evals import browser_shim, web_harness
 from evals.corpus_io import CORPUS, asset_path, read_json
-from pipeline.contracts import Evidence, Observation, Outcome, Proposal, Skipped, SourceIR
+from pipeline import workbook as xlsx
+from pipeline.contracts import (
+    Evidence,
+    Observation,
+    Outcome,
+    Proposal,
+    Scalar,
+    Skipped,
+    SourceIR,
+    Target,
+)
+from pipeline.contracts.workbook import WorkbookError, WorkbookPackageError
 
 # 025 "공통 발신 경계": the current product preview lifetime. The fixture's expiry is measured
 # against this specification value, so a product change of the lifetime shows up as a mismatch.
@@ -603,8 +613,8 @@ async def response(case: dict[str, Any], trap: EffectTrap) -> Observation:
 
 def _cells(root: Any) -> dict[str, dict[str, str | None]]:
     cells = {}
-    for cell in root.iter(f"{ooxml.MAIN}c"):
-        formula, value = cell.find(f"{ooxml.MAIN}f"), cell.find(f"{ooxml.MAIN}v")
+    for cell in root.iter(f"{xlsx.MAIN}c"):
+        formula, value = cell.find(f"{xlsx.MAIN}f"), cell.find(f"{xlsx.MAIN}v")
         cells[cell.get("r")] = {
             "formula": formula.text if formula is not None else None,
             "value": value.text if value is not None else None,
@@ -615,7 +625,7 @@ def _cells(root: Any) -> dict[str, dict[str, str | None]]:
 def _violations(original: bytes, candidate: bytes, allowed: set[tuple[str, str]]) -> list[dict]:
     """Explain every change outside the allowed cells. Field paths only name the cell and kind."""
     found: list[dict[str, Any]] = []
-    with ooxml.package(original) as before, ooxml.package(candidate) as after:
+    with xlsx.package(original) as before, xlsx.package(candidate) as after:
         if before.namelist() != after.namelist():
             return [{"part": None, "cell": None, "field": "package", "before": None, "after": None}]
         edited = {part for part, _ in allowed}
@@ -632,7 +642,7 @@ def _violations(original: bytes, candidate: bytes, allowed: set[tuple[str, str]]
                         }
                     )
                 continue
-            old, new = _cells(ooxml.xml(before, name)), _cells(ooxml.xml(after, name))
+            old, new = _cells(xlsx.xml(before, name)), _cells(xlsx.xml(after, name))
             for ref in sorted(old.keys() | new.keys()):
                 if (name, ref) in allowed:
                     continue
@@ -650,34 +660,49 @@ async def workbook(case: dict[str, Any], trap: EffectTrap) -> Observation:
     """`/draft` preservation check: the product verifier judges, the evaluator explains."""
     incoming = case["input"]
     original, candidate = _file(incoming["original"]), _file(incoming["candidate"])
-    by_part: dict[str, list[tuple[Any, Any]]] = {}
-    with ooxml.package(original) as archive:
-        for change in incoming["allowed_changes"]:
-            target = ooxml.inspect_target(original, change["sheet"], change["cell"])
-            if target.expected_value != change["previous"]:
+    addresses = [(change["sheet"], change["cell"]) for change in incoming["allowed_changes"]]
+    updates: list[tuple[Target, Scalar]] = []
+    allowed = set()
+    targets = xlsx.inspect_targets(original, addresses)
+    with xlsx.package(original) as archive:
+        for change, target in zip(incoming["allowed_changes"], targets, strict=True):
+            if not xlsx.same_value(target.expected_value, change["previous"]):
                 raise ValueError("fixture previous value differs from the workbook")
-            part, _ = ooxml._sheet(archive, change["sheet"])
-            by_part.setdefault(part, []).append((target, change["value"]))
+            part, _ = xlsx.worksheet(archive, target.sheet)
+            allowed.add((part, target.cell))
+            updates.append((target, change["value"]))
+    effects = {"head_updates": trap.counts["head_updates"]}
     try:
-        ooxml._verify_copy(original, candidate, by_part)
-    except BadRequestError:
+        xlsx.verify_copy(original, candidate, updates)
+    except WorkbookPackageError:
+        return Observation(
+            "FAILED",
+            {"outcome": "FAILED", "violations": [], "merged_ranges": [], "candidate_value": None},
+            effects,
+            "INVALID_DOCUMENT",
+        )
+    except WorkbookError:
         outcome = "FAILED"
     else:
         outcome = "OK"
-    allowed = {(part, target.cell) for part, items in by_part.items() for target, _ in items}
-    violations = _violations(original, candidate, allowed)
-    with ooxml.package(candidate) as archive:
-        part, root = ooxml._sheet(archive, incoming["allowed_changes"][0]["sheet"])
-        merged = [m.get("ref") for m in root.iter(f"{ooxml.MAIN}mergeCell")]
-    first = incoming["allowed_changes"][0]
-    value = ooxml.inspect_target(candidate, first["sheet"], first["cell"]).expected_value
+    try:
+        violations = _violations(original, candidate, allowed)
+        with xlsx.package(candidate) as archive:
+            _, root = xlsx.worksheet(archive, addresses[0][0])
+            merged = [m.get("ref") for m in root.iter(f"{xlsx.MAIN}mergeCell")]
+    except WorkbookError:
+        violations, merged = [], []
+    try:
+        value = xlsx.inspect_targets(candidate, addresses[:1])[0].expected_value
+    except WorkbookError:
+        value = None
     output = {
         "outcome": outcome,
         "violations": violations,
         "merged_ranges": merged,
         "candidate_value": value,
     }
-    return Observation(outcome, output, {"head_updates": trap.counts["head_updates"]})
+    return Observation(outcome, output, effects)
 
 
 # ----------------------------------------------------------------------- CLI turn preparation

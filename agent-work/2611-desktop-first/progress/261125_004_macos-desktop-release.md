@@ -32,7 +32,7 @@ macOS Apple Silicon용 설치본에서 문서 기능을 실행한다. 앱은 기
 
 ## 범위
 
-- Electron 설치본에 Next.js `standalone`·FastAPI 실행 환경과 OfficeCLI·kordoc, 앱 기본 스킬을 포함한다. Archify는 배포 대상 자산과 라이선스가 확인된 번들을 쓴다. 실행 파일, 서드파티 구성요소와 고지를 실제 산출물에서 확인한다. 스킬 패키징은 [261126_003](../pending/261126_003_bundled-skill-packaging.md)에서 다룬다.
+- Electron 설치본에 Next.js `standalone`·FastAPI 실행 환경과 OfficeCLI·kordoc, 앱 기본 스킬을 포함한다. Archify는 배포 대상 자산과 라이선스가 확인된 번들을 쓴다. 실행 파일, 서드파티 구성요소와 고지를 실제 산출물에서 확인한다. 스킬 패키징은 [261126_003](../progress/261126_003_bundled-skill-packaging.md)에서 다룬다.
 - 첫 실행 시 준비 상태, 설치된 CLI·ego-lite 상태, 모델 선택과 연결 실패를 표시한다. 키 없는 데모, 문서 작업, 설치된 Codex 세션을 각각 검증한다. [022 실행기 계약](261125_022_agent-runtime-contract.md)
 - macOS 코드 서명·공증, 신규 설치·업그레이드·삭제 시 SQLite와 앱 데이터 폴더의 수명. [002 저장](261125_002_sqlite-desktop-storage.md)
 

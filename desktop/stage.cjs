@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const { writeBundledSkills } = require("./bundled-skills.cjs");
 const here = __dirname;
 const root = path.dirname(here);
 const stage = path.join(here, "stage");
@@ -155,8 +156,10 @@ for (const family of ["inter", "bricolage-grotesque", "geist-mono"]) {
   );
 }
 
-// Import the real sidecar with only packaged dependencies before building an installer.
-run(interpreter, ["-B", "-c", "import runpy; runpy.run_path('../sidecar.py')"], {
+writeBundledSkills(stage);
+
+// Exercise the bundled sidecar and document tools before building an installer.
+run(interpreter, ["-B", path.join(here, "verify_bundle.py"), stage], {
   cwd: path.join(stage, "backend"),
   env: {
     ...process.env,

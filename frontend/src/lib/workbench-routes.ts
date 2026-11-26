@@ -37,6 +37,7 @@ const allowed = {
     column,
     `pages/${uuid}`,
     `runtime/rooms/${uuid}/aliases`,
+    `runtime/rooms/${uuid}/cli-preferences`,
     "runtime/priorities",
     "runtime/local-model",
     "storage",
