@@ -33,9 +33,11 @@ def _reclaim(session: Session) -> None:
         pending.setdefault(tx.parent, []).extend(changes)
         return
     for room, keys in changes:
+        from app.services.protected_runtime.cli import forget_room_workdir
         from app.services.protected_runtime.session_view import forget_room
 
         forget_room(room)
+        forget_room_workdir(room)
         storage = get_file_storage()
         for key in keys:
             try:

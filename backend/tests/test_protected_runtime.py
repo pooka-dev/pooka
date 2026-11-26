@@ -3,6 +3,8 @@ import base64
 import hashlib
 import json
 import os
+import tempfile
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
@@ -34,6 +36,12 @@ from app.services.protected_runtime import (
 )
 from app.services.protected_runtime.models import CliTurn, RuntimePriority
 from app.services.protected_runtime.privacy import TOKEN, RestoredStream
+
+
+@pytest.fixture(autouse=True)
+def _isolated_cli_workdirs(monkeypatch, tmp_path):
+    """CLI turns create a per-room working directory under the temporary directory."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
 
 
 @pytest.fixture
@@ -470,6 +478,17 @@ async def test_cli_doctor_requires_subscriber_login_and_current_claude(monkeypat
         AsyncMock(side_effect=[(0, "stdio://"), (0, "Logged in using an API key")]),
     )
     assert not (await doctor._cli("codex")).available
+
+
+def test_cli_environment_keeps_keychain_account_and_drops_app_secrets(monkeypatch):
+    monkeypatch.setenv("HOME", "/Users/fixture")
+    monkeypatch.setenv("USER", "fixture")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "app-provider-key")
+    monkeypatch.setenv("SQLITE_DB_PATH", "/tmp/app.db")
+    env = cli.cli_environment()
+    # Claude Code finds a macOS Keychain subscription login under the USER account.
+    assert env["USER"] == "fixture" and env["HOME"] == "/Users/fixture"
+    assert "ANTHROPIC_API_KEY" not in env and "SQLITE_DB_PATH" not in env
 
 
 def test_cli_request_offers_only_supported_models_and_efforts_and_masks_opt_in_context():
@@ -1176,6 +1195,177 @@ async def test_cli_turn_with_an_altered_token_ends_in_error_and_saves_nothing(
         assert "토큰" in events[-1]["text"]
         async with sessions() as db:
             assert await cli.recent_cli_turns(db, room) == []
+    finally:
+        await dbengine.dispose()
+
+
+@pytest.mark.anyio
+async def test_cli_turns_of_one_room_share_one_empty_workdir_removed_with_the_room(
+    tmp_path, monkeypatch
+):
+    from pathlib import Path
+    from uuid import uuid4
+
+    from app.services.documents.cleanup import _reclaim
+
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    dbengine = create_sqlite_engine(
+        URL.create("sqlite+aiosqlite", database=str(tmp_path / "workdir.sqlite3"))
+    )
+    sessions = async_sessionmaker(dbengine, expire_on_commit=False)
+    seen: list[str] = []
+
+    async def reply(binary, cwd, text, effort):
+        seen.append(cwd)
+        assert list(Path(cwd).iterdir()) == []
+        Path(cwd, "left-by-cli.txt").write_text("x")
+        yield "답변"
+
+    monkeypatch.setattr(cli, "_claude", reply)
+    monkeypatch.setattr(cli, "get_db_context", sessions.begin)
+    monkeypatch.setattr(cli, "ner_spans", lambda _: [])
+    request = cli.CliRequest(engine="claude", text="질문", allow_external=True, protected=False)
+    rooms = [uuid4(), uuid4()]
+    try:
+        async with dbengine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with sessions.begin() as db:
+            db.add_all([Conversation(id=room, title="합성 방") for room in rooms])
+        for room in [rooms[0], rooms[0], rooms[1]]:
+            events = [
+                json.loads(line) async for line in cli.stream_cli(room, request, "fake", {}, {}, [])
+            ]
+            assert events[-1]["type"] == "done"
+        # A CLI keys its local project by working directory: one directory per room.
+        assert seen[0] == seen[1] != seen[2]
+        assert all(Path(cwd).is_dir() and not any(Path(cwd).iterdir()) for cwd in seen)
+        # Outside any repository: the temporary directory, never the app or source folder.
+        assert Path(seen[0]).parent == tmp_path.resolve() / "pooka-cli-rooms"
+        # Claude Code leaves an empty project per working directory; a non-empty one stays.
+        projects = [cli._cli_project_dir(Path(cwd)) for cwd in (seen[0], seen[2])]
+        for project in projects:
+            (project / "memory").mkdir(parents=True)
+        (projects[1] / "memory" / "kept.md").write_text("x")
+
+        session = SimpleNamespace(
+            info={"deleted_document_rooms": {None: [(rooms[0], [])]}},
+            get_nested_transaction=lambda: None,
+            get_transaction=lambda: None,
+        )
+        monkeypatch.setattr(
+            "app.services.documents.cleanup.get_office_service",
+            lambda: SimpleNamespace(delete_workspace=lambda room: None),
+        )
+        _reclaim(session)
+        assert not Path(seen[0]).exists() and Path(seen[2]).is_dir()
+        assert not projects[0].exists()
+        cli.forget_room_workdir(rooms[1])
+        assert not Path(seen[2]).exists() and (projects[1] / "memory" / "kept.md").exists()
+    finally:
+        await dbengine.dispose()
+
+
+def test_room_workdir_is_emptied_only_when_no_run_of_the_room_is_active():
+    from pathlib import Path
+    from uuid import uuid4
+
+    room = uuid4()
+    with cli.room_workdir(room) as first:
+        Path(first, "left-by-first.txt").write_text("x")
+        with cli.room_workdir(room) as second:
+            # Another agent joins the same room without wiping the running one.
+            assert second == first and Path(first, "left-by-first.txt").exists()
+        assert Path(first, "left-by-first.txt").exists()
+    assert not any(Path(first).iterdir())
+
+
+def test_room_workdir_respects_a_run_held_by_another_local_process(tmp_path):
+    import subprocess
+    import sys
+    from pathlib import Path
+    from uuid import uuid4
+
+    room = uuid4()
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import fcntl, os, sys, time\n"
+            "fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)\n"
+            "fcntl.flock(fd, fcntl.LOCK_SH)\n"
+            "print('held', flush=True)\n"
+            "time.sleep(30)",
+            str(cli._lock_path(room)),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        path = cli._room_workdir_path(room)
+        path.mkdir(parents=True, exist_ok=True)
+        Path(path, "other-process.txt").write_text("x")
+        with cli.room_workdir(room) as cwd:
+            assert Path(cwd, "other-process.txt").exists()
+        assert Path(cwd, "other-process.txt").exists()
+    finally:
+        holder.kill()
+        holder.wait()
+    with cli.room_workdir(room) as cwd:
+        assert not any(Path(cwd).iterdir())
+
+
+@pytest.mark.anyio
+async def test_claude_and_codex_run_in_one_room_at_once_in_one_workdir(tmp_path, monkeypatch):
+    import asyncio
+    from pathlib import Path
+    from uuid import uuid4
+
+    dbengine = create_sqlite_engine(
+        URL.create("sqlite+aiosqlite", database=str(tmp_path / "agents.sqlite3"))
+    )
+    sessions = async_sessionmaker(dbengine, expire_on_commit=False)
+    both_running = asyncio.Barrier(2)
+    seen: dict[str, str] = {}
+
+    def runner(name):
+        async def reply(binary, cwd, text, effort):
+            seen[name] = cwd
+            Path(cwd, name + ".txt").write_text("x")
+            await both_running.wait()
+            # The other agent's file survives while both runs are active.
+            assert {p.name for p in Path(cwd).iterdir()} == {"claude.txt", "codex.txt"}
+            yield name + " 답변"
+
+        return reply
+
+    monkeypatch.setattr(cli, "_claude", runner("claude"))
+    monkeypatch.setattr(cli, "_codex", runner("codex"))
+    monkeypatch.setattr(cli, "get_db_context", sessions.begin)
+    monkeypatch.setattr(cli, "ner_spans", lambda _: [])
+    room = uuid4()
+
+    async def turn(engine):
+        request = cli.CliRequest(engine=engine, text="질문", allow_external=True, protected=False)
+        return [
+            json.loads(line) async for line in cli.stream_cli(room, request, "fake", {}, {}, [])
+        ]
+
+    try:
+        async with dbengine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with sessions.begin() as db:
+            db.add(Conversation(id=room, title="합성 방"))
+        results = await asyncio.wait_for(asyncio.gather(turn("claude"), turn("codex")), 10)
+        assert [events[-1]["type"] for events in results] == ["done", "done"]
+        assert seen["claude"] == seen["codex"]
+        assert not any(Path(seen["claude"]).iterdir())
+        async with sessions() as db:
+            history = await cli.cli_history(db, room)
+        assert sorted(m["content"] for m in history["messages"] if m["role"] == "assistant") == [
+            "claude 답변",
+            "codex 답변",
+        ]
     finally:
         await dbengine.dispose()
 

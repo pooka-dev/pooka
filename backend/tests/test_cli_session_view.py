@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import tempfile
 from contextlib import aclosing
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -35,8 +36,10 @@ _PEM_END = "-----END " + "PRIVATE KEY-----"
 
 
 @pytest.fixture(autouse=True)
-def _fresh_feeds(monkeypatch):
+def _fresh_feeds(monkeypatch, tmp_path):
     monkeypatch.setattr(session_view, "_FEEDS", type(session_view._FEEDS)())
+    # CLI turns create a per-room working directory under the temporary directory.
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
 
 
 def _feed_lines(chunks: list[str], **kwargs) -> list[str]:

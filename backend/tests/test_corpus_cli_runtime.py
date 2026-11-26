@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import tempfile
 from collections import Counter
 from contextlib import aclosing, asynccontextmanager
 from types import SimpleNamespace
@@ -24,6 +25,12 @@ from evals.stages import fixture_scope
 
 # `/cli/prepare` records in the same suite are compared by the evaluation stage runner.
 CASES = {key: row for key, row in load_cases("cli").items() if row["stage"] == "cli"}
+
+
+@pytest.fixture(autouse=True)
+def _isolated_cli_workdirs(monkeypatch, tmp_path):
+    """CLI turns create a per-room working directory under the temporary directory."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
 
 
 class ReplayPipes:

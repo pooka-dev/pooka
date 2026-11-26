@@ -3,12 +3,16 @@
 import asyncio
 import json
 import os
+import re
+import shutil
 import signal
 import tempfile
-from collections import deque
-from collections.abc import AsyncGenerator, Callable
-from contextlib import aclosing, asynccontextmanager, suppress
+import threading
+from collections import Counter, deque
+from collections.abc import AsyncGenerator, Callable, Iterator
+from contextlib import aclosing, asynccontextmanager, contextmanager, suppress
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 
@@ -53,8 +57,10 @@ _END = object()
 def cli_environment() -> dict[str, str]:
     # Existing CLI account credentials are managed by the CLI. Do not inherit
     # the application's provider keys, database settings or desktop session token.
+    # USER names the macOS Keychain account that holds a Claude Code subscription login.
     allowed = (
         "HOME",
+        "USER",
         "USERPROFILE",
         "PATH",
         "SystemRoot",
@@ -369,6 +375,119 @@ async def _claude(binary: str, cwd: str, text: str, effort: Effort) -> AsyncGene
         raise ExternalServiceError()
 
 
+def _workdir_root() -> Path:
+    # The user's temporary directory, never the app data or source folder: a CLI walks up from
+    # its working directory to a repository root and loads that project's memory and instructions.
+    root = Path(tempfile.gettempdir()).resolve() / "pooka-cli-rooms"
+    root.mkdir(mode=0o700, exist_ok=True)
+    if root.is_symlink() or (hasattr(os, "getuid") and root.stat().st_uid != os.getuid()):
+        raise ExternalServiceError(message="CLI 작업 폴더를 안전하게 만들 수 없습니다.")
+    return root
+
+
+def _room_workdir_path(room: UUID) -> Path:
+    return _workdir_root() / str(room)
+
+
+def _cli_project_dir(workdir: Path) -> Path:
+    """Where Claude Code keeps the project state of a working directory."""
+    config = os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude")
+    return Path(config) / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(workdir))
+
+
+def _empty(path: Path) -> None:
+    for child in path.iterdir():
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child, ignore_errors=True)
+        else:
+            child.unlink(missing_ok=True)
+
+
+try:
+    import fcntl
+except ImportError:  # Windows: runs share one backend process, counted below.
+    fcntl = None  # type: ignore[assignment]
+
+_ROOM_USERS: Counter[UUID] = Counter()
+_ROOM_USERS_LOCK = threading.Lock()
+
+
+def _lock_path(room: UUID) -> Path:
+    return _workdir_root() / f"{room}.lock"
+
+
+@contextmanager
+def _room_claim(room: UUID, path: Path) -> Iterator[None]:
+    """A shared claim on a room directory. Only a run that is alone empties it.
+
+    Several agents can run in one room at once, from this or another local process. Each holds
+    a shared lock for its whole run; emptying needs the exclusive lock, so it happens only when
+    no other run holds the directory.
+    """
+    if fcntl is None:
+        with _ROOM_USERS_LOCK:
+            if not _ROOM_USERS[room]:
+                _empty(path)
+            _ROOM_USERS[room] += 1
+        try:
+            yield
+        finally:
+            with _ROOM_USERS_LOCK:
+                _ROOM_USERS[room] -= 1
+                if not _ROOM_USERS[room]:
+                    del _ROOM_USERS[room]
+                    _empty(path)
+        return
+    fd = os.open(_lock_path(room), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fcntl.flock(fd, fcntl.LOCK_SH)
+        else:
+            _empty(path)
+            fcntl.flock(fd, fcntl.LOCK_SH)
+        yield
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            pass
+        else:
+            _empty(path)
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def room_workdir(room: UUID) -> Iterator[str]:
+    """The CLI working directory of one room, shared by every agent that runs in the room.
+
+    A CLI keys its local project state by working directory, so one stable directory per room
+    keeps every turn of a room, from any agent, in one CLI project. The directory sits outside
+    any repository and the app places nothing in it, so attachments and other rooms stay out of
+    reach. Anything runs leave behind is removed once no run of the room is active.
+    """
+    path = _room_workdir_path(room)
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with _room_claim(room, path):
+        yield str(path)
+
+
+def forget_room_workdir(room: UUID) -> None:
+    """Remove a deleted room's CLI working directory and the empty CLI project it left.
+
+    Claude Code creates an empty project folder for the working directory even without
+    session persistence. Only empty folders are removed; anything else stays with the CLI.
+    """
+    path = _room_workdir_path(room)
+    shutil.rmtree(path, ignore_errors=True)
+    _lock_path(room).unlink(missing_ok=True)
+    project = _cli_project_dir(path)
+    for folder in (project / "memory", project):
+        with suppress(OSError):
+            folder.rmdir()
+
+
 async def cli_history(db: AsyncSession, room: UUID) -> dict[str, list[dict[str, str]]]:
     rows = list(
         await db.scalars(
@@ -474,7 +593,7 @@ async def stream_cli(
     try:
         async with protected_projection(project, terms, aliases) as (vault, prompt):
             stream = RestoredStream(vault)
-            with tempfile.TemporaryDirectory(prefix="pooka-turn-") as cwd:
+            with room_workdir(room) as cwd:
                 runner = _codex if request.engine == "codex" else _claude
                 chunks = []
                 total = 0
