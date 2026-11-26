@@ -66,7 +66,7 @@ function SampleThread({ copy }: { copy: ChatCopy }) {
             <Button
               type="button"
               variant="outline"
-              className="ds-control"
+              className="ds-outline-action ds-control-box"
               onClick={() => {
                 aui.composer.setText(copy.question);
                 input.current?.focus();
@@ -81,7 +81,7 @@ function SampleThread({ copy }: { copy: ChatCopy }) {
             <MessagePrimitive.Root
               className={
                 message.role === "user"
-                  ? "bg-muted ml-auto w-fit max-w-[90%] rounded-[1rem] px-3 py-2"
+                  ? "bg-muted ml-auto w-fit max-w-[90%] rounded-[8px] px-3 py-2"
                   : "max-w-prose"
               }
             >
@@ -99,7 +99,7 @@ function SampleThread({ copy }: { copy: ChatCopy }) {
         <Button
           type="button"
           variant="ghost"
-          className="disabled:hidden"
+          className="ds-control-box pl-3.5 disabled:hidden"
           onClick={() => viewport.current?.focus({ preventScroll: true })}
         >
           <ArrowDown aria-hidden />
@@ -117,8 +117,10 @@ function SampleThread({ copy }: { copy: ChatCopy }) {
               ? copy.succeeded
               : null}
       </p>
-      <ComposerPrimitive.Root className="ds-control bg-background space-y-2 rounded-[1rem] border p-3">
-        <Label htmlFor={inputId}>{copy.input}</Label>
+      <ComposerPrimitive.Root className="ds-control bg-background space-y-2 rounded-[12px] border p-1.5">
+        <Label htmlFor={inputId} className="px-2 pt-1">
+          {copy.input}
+        </Label>
         <ComposerPrimitive.Input
           id={inputId}
           ref={input}
@@ -137,7 +139,7 @@ function SampleThread({ copy }: { copy: ChatCopy }) {
               <Button
                 type="button"
                 variant="outline"
-                className="ds-control min-h-11"
+                className="ds-outline-action ds-control-box ds-confirmation-control pl-3.5"
                 onClick={() => input.current?.focus({ preventScroll: true })}
               >
                 <Square aria-hidden />
@@ -148,7 +150,7 @@ function SampleThread({ copy }: { copy: ChatCopy }) {
             <ComposerPrimitive.Send asChild>
               <Button
                 type="button"
-                className="min-h-11"
+                className="ds-control-box ds-confirmation-control pl-3.5"
                 onClick={() => input.current?.focus({ preventScroll: true })}
               >
                 <ArrowUp aria-hidden />

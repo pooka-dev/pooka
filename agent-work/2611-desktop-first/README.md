@@ -122,7 +122,7 @@ flowchart LR
 | [261125_019_ui-ux-planning-workspace](done/261125_019_ui-ux-planning-workspace.md) | UI/UX 설계 작업공간과 공용 스킬 | done |
 | [261125_020_current-screen-inventory](pending/261125_020_current-screen-inventory.md) | 현재 화면 역기획과 캡처 | pending |
 | [261125_021_schedule-prompt-result](pending/261125_021_schedule-prompt-result.md) | 예약시간·프롬프트·결과로 단순화하는 화면 설계 | pending |
-| [261125_022_agent-runtime-contract](pending/261125_022_agent-runtime-contract.md) | 실행기 교체 시 업무 상태와 보호 정책을 유지하는 공통 계약 | pending |
+| [261125_022_agent-runtime-contract](progress/261125_022_agent-runtime-contract.md) | 실행기 교체 시 업무 상태와 보호 정책을 유지하는 공통 계약 | progress |
 | [261125_023_zero-ui-workspace](pending/261125_023_zero-ui-workspace.md) | 현재 화면별 선택지와 반복 입력 단순화 | pending |
 | [261125_024_design-system](progress/261125_024_design-system.md) | pooka 공용 토큰·부품과 화면별 적용 검증 | progress |
 | [261125_025_agent-stage-apis](progress/261125_025_agent-stage-apis.md) | 에이전트 라이브러리 병렬 개발·단계 API·교체 검증 | progress |

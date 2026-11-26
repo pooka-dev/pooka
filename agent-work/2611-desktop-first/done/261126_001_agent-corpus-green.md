@@ -101,7 +101,7 @@ PII·Excel 평가기에서도 잘못된 가림과 사본 변조를 재현해 채
 
 ### 5. 일반 CLI 신호와 저장 (`CLI-05`, `CLI-08`, `CLI-09`, `CLI-12`, `CLI-13`)
 
-[022 계약](../pending/261125_022_agent-runtime-contract.md)의 일반 CLI 신호와 저장 조건을 적용한다.
+[022 계약](../progress/261125_022_agent-runtime-contract.md)의 일반 CLI 신호와 저장 조건을 적용한다.
 
 - **Codex의 확인 전 알림.** [cli.py:115](../../../backend/app/services/protected_runtime/cli.py#L115)의 `_rpc`는 응답 ID가 올 때까지 다른 알림을 버린다. 그래서 `turn/start` 응답 전에 온 delta와 `turn/completed`가 사라진다.
   - `turn/start` 호출에 한해, 같은 `threadId`의 알림을 최대 N개(예: 256개, 1 MB)까지 보관한다.

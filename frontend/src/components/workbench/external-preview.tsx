@@ -110,7 +110,7 @@ export function ExternalPreview({
             확인한 내용을 {runtime.label}에 전송하는 데 동의합니다.
           </label>
           <Button
-            size="sm"
+            size="decision"
             disabled={disabled || !consent}
             onClick={() => {
               setConsent(false);

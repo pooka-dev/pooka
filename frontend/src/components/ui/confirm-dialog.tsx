@@ -82,11 +82,17 @@ export function ConfirmDialog({
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={loading}>
+          <Button
+            variant="outline"
+            size="decision"
+            onClick={() => onOpenChange(false)}
+            disabled={loading}
+          >
             {cancelLabel}
           </Button>
           <Button
             variant={destructive ? "destructive" : "default"}
+            size="decision"
             disabled={!canConfirm}
             onClick={() => void onConfirm()}
           >

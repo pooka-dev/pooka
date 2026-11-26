@@ -43,9 +43,9 @@ export function Notice({ error }: { error?: unknown }) {
 }
 
 export const selectClass =
-  "w-full min-w-0 rounded-md border border-input bg-background px-2 py-2 text-sm";
+  "min-h-control w-full min-w-0 rounded-md border border-input bg-card px-2 py-1 text-sm";
 export const fieldClass = "grid min-w-0 gap-1.5 text-sm font-medium";
-export const sectionClass = "space-y-3 rounded-xl border bg-card p-4";
+export const sectionClass = "space-y-3 rounded-card border bg-card p-4";
 export const hintClass = "text-sm leading-relaxed text-muted-foreground";
 
 export interface RuntimeInfo {

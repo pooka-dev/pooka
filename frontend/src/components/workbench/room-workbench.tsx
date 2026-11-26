@@ -67,7 +67,7 @@ export function RoomWorkbench({ files, busy }: { files: ChatMessageFile[]; busy:
   return (
     <Dialog>
       <DialogTrigger asChild>
-        <Button type="button" variant="outline" size="sm">
+        <Button type="button" variant="outline" size="sm" className="shrink-0">
           <FolderOpen aria-hidden />방 작업
         </Button>
       </DialogTrigger>

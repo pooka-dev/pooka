@@ -1,6 +1,7 @@
 """Replay monitor lease and browser termination vectors through the production services."""
 
 import asyncio
+import shutil
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -79,6 +80,91 @@ async def test_browser_child_rejects_array_result(
     output = tmp_path / "array.stdout"
     output.write_bytes(b"POOKA_RESULT []\n")
     assert await capture_child_output(output, 0, monkeypatch) == Capture("BROWSER_ERROR")
+
+
+# Execute the product script in Node with only the ego Space API replaced.
+_PROFILE_SPACE_PROBE = """\
+import assert from "node:assert/strict";
+
+const scenario = process.argv[1];
+const calls = [];
+const space = {
+  spaceId: 73,
+  page: () => ({
+    goto: async () => {},
+    evaluate: async () => scenario === "resume" ? { text: "notice" } : { auth: true },
+  }),
+  tabs: async () => [],
+  handOff: async () => {},
+  finish: async () => {},
+};
+globalThis.profiles = async () => {
+  calls.push(["profiles"]);
+  return scenario === "missing" ? [] : [{ id: "first-profile" }, { id: "second-profile" }];
+};
+globalThis.taskSpace = async (_name, options) => {
+  calls.push(["taskSpace", options]);
+  if (scenario === "rejected") throw new Error("Profile not found");
+  return space;
+};
+globalThis.takeOverTaskSpace = async (...args) => {
+  calls.push(["takeOverTaskSpace", ...args]);
+  return space;
+};
+
+const chunks = [];
+for await (const chunk of process.stdin) chunks.push(chunk);
+await import("data:text/javascript;base64," + Buffer.concat(chunks).toString("base64"));
+const expected = scenario === "resume" ? [["takeOverTaskSpace", 73]] : [["profiles"]];
+if (scenario === "fresh" || scenario === "rejected") {
+  expected.push(["taskSpace", { profileId: "first-profile" }]);
+}
+assert.deepEqual(calls, expected);
+"""
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("scenario", "space_id", "expected"),
+    [
+        ("fresh", None, Capture("WAITING_AUTH", space=73)),
+        ("missing", None, Capture("BROWSER_ERROR")),
+        ("rejected", None, Capture("BROWSER_ERROR")),
+        ("resume", 73, Capture("COLLECTED", "notice")),
+    ],
+)
+async def test_browser_space_selects_profile_only_for_fresh_runs(
+    scenario: str, space_id: int | None, expected: Capture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is needed to run the monitor capture script")
+    run_id = uuid4()
+    launch = asyncio.create_subprocess_exec
+    children = []
+
+    async def start_child(binary: str, command: str, **kwargs: Any) -> asyncio.subprocess.Process:
+        assert (binary, command) == ("profile-browser", "nodejs")
+        child = await launch(
+            node,
+            "--input-type=module",
+            "--eval",
+            _PROFILE_SPACE_PROBE,
+            scenario,
+            **kwargs,
+        )
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(
+        browser.shutil, "which", lambda name: "profile-browser" if name == "ego-browser" else None
+    )
+    monkeypatch.setattr(browser.asyncio, "create_subprocess_exec", start_child)
+    actual = await browser.capture_page(run_id, "https://vendor.example/notices", "main", space_id)
+
+    (child,) = children
+    assert child.returncode == 0
+    assert actual == expected
 
 
 async def saved_counts(db: AsyncSession) -> tuple[int, int]:

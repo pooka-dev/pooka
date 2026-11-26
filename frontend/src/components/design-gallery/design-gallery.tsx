@@ -15,21 +15,26 @@ import {
   type GalleryTheme,
   type PreviewWidth,
 } from "./gallery-toolbar";
+import { DayStory, PartsStory } from "./schedule-stories";
+import { SystemStory } from "./system-story";
 import { DocumentStory, ScheduleStory } from "./work-stories";
 
 const stories = {
   tokens: FoundationStory,
   controls: ControlsStory,
+  system: SystemStory,
   chat: ChatStory,
   consent: ConsentStory,
   document: DocumentStory,
   schedule: ScheduleStory,
+  day: DayStory,
+  parts: PartsStory,
 };
 
 type StoryId = keyof typeof stories;
 const groups: { label: "foundations" | "workflows"; ids: StoryId[] }[] = [
-  { label: "foundations", ids: ["tokens", "controls"] },
-  { label: "workflows", ids: ["chat", "consent", "document", "schedule"] },
+  { label: "foundations", ids: ["tokens", "controls", "system"] },
+  { label: "workflows", ids: ["chat", "consent", "document", "schedule", "day", "parts"] },
 ];
 
 function getStory() {
@@ -118,6 +123,7 @@ function Gallery({ onLocaleChange }: { onLocaleChange: (locale: GalleryLocale) =
               type="button"
               size="sm"
               variant="ghost"
+              className="ds-control-box pl-2.5"
               onClick={() => setRevision((n) => n + 1)}
             >
               <RotateCcw aria-hidden />
@@ -127,7 +133,7 @@ function Gallery({ onLocaleChange }: { onLocaleChange: (locale: GalleryLocale) =
           <section
             aria-label={t("preview")}
             data-preview-width={width}
-            className="bg-card border-border @container mx-auto min-w-0 rounded-md border px-3 py-4 @sm:px-4"
+            className="bg-card border-border @container mx-auto min-w-0 rounded-lg border px-3 py-4 @sm:px-4"
             style={{ maxInlineSize: width === "auto" ? "56rem" : `${width}px` }}
           >
             <Story key={`${story}:${revision}`} locale={locale} />
@@ -154,7 +160,7 @@ function StoryNavigation({ story }: { story: StoryId }) {
                 <a
                   href={`#${id}`}
                   aria-current={story === id ? "location" : undefined}
-                  className="ds-control-text hover:bg-accent aria-[current=location]:bg-secondary block min-h-9 rounded-md px-2 py-2 aria-[current=location]:font-semibold"
+                  className="ds-control-text hover:bg-accent aria-[current=location]:bg-secondary block min-h-8 rounded-md px-2 py-2 aria-[current=location]:font-semibold"
                 >
                   {t(`${id}.title`)}
                   <span className="ds-meta hidden font-normal lg:block">{t(`${id}.detail`)}</span>

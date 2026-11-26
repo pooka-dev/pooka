@@ -48,6 +48,11 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
         if (value !== null) target.searchParams.set(key, value);
       }
     }
+    const sessionEvents = request.method === "GET" && path.endsWith("/events");
+    if (sessionEvents) {
+      const after = request.nextUrl.searchParams.get("after");
+      if (after !== null && /^[0-9]{1,10}$/.test(after)) target.searchParams.set("after", after);
+    }
     const body = request.method === "GET" ? undefined : await smallBody(request);
     if (body === null)
       return NextResponse.json({ detail: "요청 크기가 5 MiB를 초과했습니다." }, { status: 413 });
@@ -74,7 +79,7 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
       headers: {
         "Cache-Control": "private, no-store",
         "Content-Type":
-          path.endsWith("/cli-chat") && request.method === "POST"
+          (path.endsWith("/cli-chat") && request.method === "POST") || sessionEvents
             ? "application/x-ndjson"
             : "application/json",
       },

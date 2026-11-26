@@ -10,6 +10,7 @@ const allowed = {
   GET: [
     "pages",
     `runtime/rooms/${uuid}/cli-chat`,
+    `runtime/rooms/${uuid}/cli-runs/${uuid}/events`,
     `runtime/rooms/${uuid}/aliases`,
     "storage",
     `runtime/doctor`,

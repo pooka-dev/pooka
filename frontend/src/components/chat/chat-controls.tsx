@@ -22,11 +22,11 @@ export function ChatControls({
   onEffortChange,
 }: Props) {
   return (
-    <div className="flex flex-wrap items-center gap-3 text-xs">
+    <div className="flex flex-wrap items-center gap-3 text-sm">
       <label className="inline-flex items-center gap-1.5">
         실행기
         <select
-          className="bg-background max-w-full rounded border p-1.5"
+          className="bg-card border-input min-h-control max-w-full rounded-md border px-2"
           value={engine}
           disabled={disabled || !engines.length}
           onChange={(e) => onEngineChange(e.target.value)}
@@ -45,7 +45,7 @@ export function ChatControls({
       <label className="inline-flex items-center gap-1.5">
         노력 수준
         <select
-          className="bg-background rounded border p-1.5"
+          className="bg-card border-input min-h-control rounded-md border px-2"
           value={effort}
           disabled={disabled}
           onChange={(e) => onEffortChange(e.target.value as Effort)}

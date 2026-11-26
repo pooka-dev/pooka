@@ -3,6 +3,10 @@
 import { Check, CircleAlert, Clock3 } from "lucide-react";
 import { useTranslations } from "next-intl";
 
+import { cn } from "@/lib/utils";
+
+import { TokenTable } from "./token-table";
+
 const palette = [
   {
     label: "surface",
@@ -27,17 +31,18 @@ const palette = [
 const spacing = [
   { label: "linked", value: 4 },
   { label: "related", value: 8 },
-  { label: "inset", value: 16 },
-  { label: "section", value: 24 },
+  { label: "inset", value: 12 },
+  { label: "section", value: 16 },
+  { label: "majorSection", value: 24 },
 ] as const;
 
 const typography = [
-  { role: "title", size: 20, line: 28, className: "ds-title", tight: true },
-  { role: "heading", size: 18, line: 25.2, className: "ds-heading", tight: true },
-  { role: "body", size: 15, line: 24, className: "ds-body", tight: false },
-  { role: "control", size: 14, line: 20.3, className: "ds-control-text font-medium", tight: false },
-  { role: "id", size: 14, line: 20.3, className: "ds-code", tight: false },
-  { role: "meta", size: 13, line: 19.5, className: "ds-meta", tight: false },
+  { role: "title", size: 18, line: 28, className: "ds-title", tight: true },
+  { role: "heading", size: 16, line: 24, className: "ds-heading", tight: true },
+  { role: "body", size: 14, line: 20, className: "ds-body", tight: false },
+  { role: "control", size: 14, line: 20, className: "ds-control-text font-medium", tight: false },
+  { role: "id", size: 12, line: 16, className: "ds-code", tight: false },
+  { role: "meta", size: 12, line: 16, className: "ds-meta", tight: false },
 ] as const;
 
 export function FoundationStory() {
@@ -54,29 +59,34 @@ export function FoundationStory() {
   return (
     <div className="space-y-6">
       <section className="space-y-3">
+        <h3 className="ds-heading">{t("tokenTable")}</h3>
+        <p className="ds-meta">{t("tokenTableHint")}</p>
+        <TokenTable />
+      </section>
+      <section className="space-y-3">
         <h3 className="ds-heading">{t("palette")}</h3>
         <div className="grid gap-2 @sm:grid-cols-2 @2xl:grid-cols-3">
           {palette.map(({ label, token, className }) => (
             <div
               key={label}
-              className={`${className} flex min-w-0 flex-col gap-1 rounded-md border p-3`}
+              className={cn(className, "flex min-w-0 flex-col gap-1 rounded-lg border p-3")}
             >
               <span className="ds-body font-medium">{t(label)}</span>
               <code className="ds-code [overflow-wrap:anywhere]">{token}</code>
             </div>
           ))}
         </div>
-        <ul className="ds-body flex flex-wrap gap-x-4 gap-y-2">
-          <li className="ds-status-success flex items-center gap-1">
-            <Check size={16} aria-hidden />
+        <ul className="flex flex-wrap gap-2">
+          <li className="ds-status-chip ds-status-success">
+            <Check size={14} aria-hidden />
             {t("success")}
           </li>
-          <li className="ds-status-warning flex items-center gap-1">
-            <Clock3 size={16} aria-hidden />
+          <li className="ds-status-chip ds-status-warning">
+            <Clock3 size={14} aria-hidden />
             {t("warning")}
           </li>
-          <li className="ds-status-danger flex items-center gap-1">
-            <CircleAlert size={16} aria-hidden />
+          <li className="ds-status-chip ds-status-danger">
+            <CircleAlert size={14} aria-hidden />
             {t("danger")}
           </li>
         </ul>

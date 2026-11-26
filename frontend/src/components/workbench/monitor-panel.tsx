@@ -446,7 +446,7 @@ function RuleCard({
       {waiting && (
         <div className="space-y-2 rounded border p-3 text-sm">
           <p>ego-lite의 작업 창에서 로그인한 뒤 같은 작업을 재개하세요.</p>
-          <Button size="sm" disabled={busy} onClick={() => post("resume")}>
+          <Button size="decision" disabled={busy} onClick={() => post("resume")}>
             로그인 완료 · 재개
           </Button>
         </div>

@@ -20,7 +20,7 @@ export function ScheduleStory() {
         <Label htmlFor={scenarioId}>{copy.scenario}</Label>
         <select
           id={scenarioId}
-          className="ds-control ds-control-text bg-card h-9 max-w-full rounded-md border px-3"
+          className="ds-control ds-control-text ds-control-box bg-card max-w-full rounded-md border px-3"
           value={scenario}
           onChange={(event) => {
             const next = scenarios.find((value) => value === event.currentTarget.value);
@@ -41,7 +41,7 @@ export function ScheduleStory() {
               <CalendarClock aria-hidden="true" className="mt-1 size-4 shrink-0" />
               {copy.title}
             </h3>
-            <Label htmlFor={enabledId} className="flex min-h-9 cursor-pointer items-center gap-2">
+            <Label htmlFor={enabledId} className="flex min-h-8 cursor-pointer items-center gap-2">
               <Switch
                 id={enabledId}
                 aria-label={copy.toggle}

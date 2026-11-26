@@ -35,7 +35,7 @@
 
 어댑터는 `capabilities()`로 기능을 알리고, 허용된 요청에 대해 `start(request)`와 `stream(session)`을 제공한다. `cancel(session)`은 중단 처리가 끝났는지 구분한다. `resume(session, context)`은 지원하는 실행기에서만 호출한다. 중단 결과가 불명확하면 회차를 보류하고, 안전한 재개나 사용자 확인을 거친 새 실행으로 이어간다.
 
-첫 범위는 앱이 시작한 로컬 CLI 프로세스의 왕복이다. pooka가 실행·시도 ID를 부여하고 Claude Code의 스트림 출력과 Codex App Server의 표준 입출력을 어댑터에서 정규화한다. 표준 출력에서 진행·성공·실패를 판단하고, 로컬 프로세스가 종료된 것을 확인한 뒤 취소 상태를 기록한다. SQLite 기록과 산출물 검증·승인은 앱에서 확정한다. 라이브러리 호출과 실행 조정은 단일 로컬 백엔드에서 이루어진다. [CLI 왕복 수용 조건](../../agent-work/2611-desktop-first/pending/261125_022_agent-runtime-contract.md)
+첫 범위는 앱이 시작한 로컬 CLI 프로세스의 왕복이다. pooka가 실행·시도 ID를 부여하고 Claude Code의 스트림 출력과 Codex App Server의 표준 입출력을 어댑터에서 정규화한다. 표준 출력에서 진행·성공·실패를 판단하고, 로컬 프로세스가 종료된 것을 확인한 뒤 취소 상태를 기록한다. SQLite 기록과 산출물 검증·승인은 앱에서 확정한다. 라이브러리 호출과 실행 조정은 단일 로컬 백엔드에서 이루어진다. [CLI 왕복 수용 조건](../../agent-work/2611-desktop-first/progress/261125_022_agent-runtime-contract.md)
 
 ### 사용자 정책에 따른 실행 환경 선택
 
@@ -53,4 +53,4 @@
 
 ## 검증과 영향
 
-첫 비교 대상은 Claude Code와 Codex의 일반 채팅이다. 동일한 가명 입력을 사용해 허용된 문맥, 결과 이벤트, 취소 뒤 남은 상태를 비교한다. 문서 검증에는 적격 실행기 또는 합성 어댑터를 사용해 같은 HWPX·Excel 자료에서 원문 근거와 수식이 보존되고, 중복 완료 이벤트에도 승인된 사본이 한 번만 반영되는지 확인한다. 실행 능력과 보호 조건이 다르면 차이도 결과에 남긴다. [공통 계약 검증 태스크](../../agent-work/2611-desktop-first/pending/261125_022_agent-runtime-contract.md)
+첫 비교 대상은 Claude Code와 Codex의 일반 채팅이다. 동일한 가명 입력을 사용해 허용된 문맥, 결과 이벤트, 취소 뒤 남은 상태를 비교한다. 문서 검증에는 적격 실행기 또는 합성 어댑터를 사용해 같은 HWPX·Excel 자료에서 원문 근거와 수식이 보존되고, 중복 완료 이벤트에도 승인된 사본이 한 번만 반영되는지 확인한다. 실행 능력과 보호 조건이 다르면 차이도 결과에 남긴다. [공통 계약 검증 태스크](../../agent-work/2611-desktop-first/progress/261125_022_agent-runtime-contract.md)

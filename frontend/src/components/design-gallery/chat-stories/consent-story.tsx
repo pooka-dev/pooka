@@ -65,7 +65,7 @@ export function ConsentStory({ locale = "ko" }: { locale?: StoryLocale }) {
           <dd>{includeChange ? copy.expanded : copy.basic}</dd>
         </div>
       </dl>
-      <Label htmlFor={`${id}-scope`} className="flex min-h-9 items-center gap-2">
+      <Label htmlFor={`${id}-scope`} className="flex min-h-8 items-center gap-2">
         <Checkbox
           id={`${id}-scope`}
           className="ds-control size-6 shrink-0"
@@ -81,7 +81,7 @@ export function ConsentStory({ locale = "ko" }: { locale?: StoryLocale }) {
         ref={previewButton}
         type="button"
         variant={preview ? "outline" : "default"}
-        className={preview ? "ds-control min-h-11" : "min-h-11"}
+        className={preview ? "ds-outline-action ds-control-box" : "ds-control-box"}
         onClick={() => {
           setPreview({ includesChange: includeChange });
           setAgreed(false);
@@ -102,7 +102,7 @@ export function ConsentStory({ locale = "ko" }: { locale?: StoryLocale }) {
           <h4 id={`${id}-preview`} className="ds-heading">
             {copy.ready}
           </h4>
-          <div className="ds-body bg-muted space-y-1 rounded-md p-3">
+          <div className="ds-body bg-muted space-y-1 rounded-lg p-3">
             <p>{payload.excerpt}</p>
             {preview.includesChange && <p>{copy.change}</p>}
           </div>
@@ -110,12 +110,12 @@ export function ConsentStory({ locale = "ko" }: { locale?: StoryLocale }) {
             <summary className="ds-control-text ds-link w-fit cursor-pointer">
               {copy.fullJson}
             </summary>
-            <pre className="ds-code bg-muted mt-2 rounded-md p-3 wrap-anywhere whitespace-pre-wrap">
+            <pre className="ds-code bg-muted mt-2 rounded-lg p-3 wrap-anywhere whitespace-pre-wrap">
               {JSON.stringify(payload, null, 2)}
             </pre>
           </details>
           <p className="ds-body">{copy.duration}</p>
-          <Label htmlFor={`${id}-agree`} className="flex min-h-9 items-center gap-2">
+          <Label htmlFor={`${id}-agree`} className="flex min-h-8 items-center gap-2">
             <Checkbox
               id={`${id}-agree`}
               className="ds-control size-6 shrink-0"
@@ -127,17 +127,27 @@ export function ConsentStory({ locale = "ko" }: { locale?: StoryLocale }) {
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
-              className="min-h-11"
+              className="ds-control-box ds-confirmation-control pl-3.5"
               disabled={!agreed}
               onClick={() => closePreview("sent")}
             >
               <ArrowUpRight aria-hidden />
               {copy.send}
             </Button>
-            <Button type="button" variant="ghost" onClick={() => closePreview("declined")}>
+            <Button
+              type="button"
+              variant="ghost"
+              className="ds-control-box ds-confirmation-control"
+              onClick={() => closePreview("declined")}
+            >
               {copy.decline}
             </Button>
-            <Button type="button" variant="ghost" onClick={() => closePreview("expired")}>
+            <Button
+              type="button"
+              variant="ghost"
+              className="ds-control-box ds-confirmation-control"
+              onClick={() => closePreview("expired")}
+            >
               {copy.expire}
             </Button>
           </div>

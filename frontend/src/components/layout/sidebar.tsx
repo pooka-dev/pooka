@@ -5,12 +5,7 @@ import { usePathname } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { cn, isAppAdmin } from "@/lib/utils";
 import { APP_NAME, ROUTES } from "@/lib/constants";
-import {
-  LayoutDashboard,
-  MessageSquare,
-  UserCircle,
-  ShieldAlert,
-} from "lucide-react";
+import { LayoutDashboard, MessageSquare, UserCircle, ShieldAlert } from "lucide-react";
 import { useSidebarStore, useAuthStore } from "@/stores";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetClose } from "@/components/ui";
 
@@ -73,7 +68,7 @@ export function Sidebar() {
   return (
     <Sheet open={isOpen} onOpenChange={close}>
       <SheetContent side="left" className="w-72 p-0">
-        <SheetHeader className="h-14 px-4">
+        <SheetHeader className="h-bar px-3">
           <SheetTitle>{APP_NAME}</SheetTitle>
           <SheetClose onClick={close} />
         </SheetHeader>

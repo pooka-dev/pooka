@@ -22,6 +22,15 @@
   --gallery-danger: #9f2d30;
   --gallery-warning: #7a4b11;
   --gallery-success: #225e45;
+  --color-status-warning: var(--gallery-warning);
+  --color-status-danger: var(--gallery-danger);
+  --color-status-success: var(--gallery-success);
+  --color-destructive: var(--destructive-red);
+  --color-destructive-foreground: var(--destructive-red-foreground);
+  --gallery-segment-selected: var(--color-card);
+  --gallery-raised-shadow: 0 1px 2px rgb(11 11 11 / 0.08), 0 0 0 1px rgb(11 11 11 / 0.04);
+  --gallery-dialog-shadow: 0 16px 40px rgb(11 11 11 / 0.12), 0 2px 8px rgb(11 11 11 / 0.06);
+  --gallery-scrim: rgb(11 11 11 / 0.24);
 }
 
 :root:has([data-gallery-theme="dark"]) {
@@ -47,17 +56,22 @@
   --gallery-danger: #ffb2b0;
   --gallery-warning: #ffd091;
   --gallery-success: #98d6b2;
+  --color-status-warning: var(--gallery-warning);
+  --color-status-danger: var(--gallery-danger);
+  --color-status-success: var(--gallery-success);
+  --color-destructive: var(--destructive-red-dark);
+  --color-destructive-foreground: var(--destructive-red-dark-foreground);
+  --gallery-segment-selected: oklch(33% 0.005 90);
+  --gallery-raised-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+  --gallery-dialog-shadow: 0 16px 40px rgb(0 0 0 / 0.5), 0 2px 8px rgb(0 0 0 / 0.3);
+  --gallery-scrim: rgb(0 0 0 / 0.56);
 }
 
 :root:has([data-design-gallery]) {
   --gallery-tracking-tight: -0.02em;
   --gallery-tracking-normal: 0em;
-  --gallery-control-standard: 2.25rem;
-  --gallery-control-confirmation: 2.75rem;
-}
-
-:root:has([data-design-gallery]) :is(button, input, select, textarea) {
-  box-shadow: none;
+  --gallery-control-standard: 2rem;
+  --gallery-control-confirmation: 2.25rem;
 }
 
 :root:has([data-design-gallery]) :focus-visible {
@@ -70,63 +84,79 @@
   max-block-size: calc(100dvh - 1.5rem);
   overflow-y: auto;
   border-radius: 12px;
+  box-shadow: var(--gallery-dialog-shadow);
 }
 
-:root:has([data-design-gallery]) [role="dialog"] > button:last-child {
-  inline-size: var(--gallery-control-standard);
-  block-size: var(--gallery-control-standard);
+/* The overlay is the element rendered just before the dialog content. */
+:root:has([data-design-gallery]) [data-state]:has(+ :is([role="dialog"], [role="alertdialog"])) {
+  background: var(--gallery-scrim);
 }
 
-:root:has([data-design-gallery]) [role="dialog"] > button:last-child > svg {
-  margin: auto;
+/* Korean wraps between words; only an overlong file name or URL breaks inside a word. */
+:root:has([data-design-gallery]) body {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+/* Hover, press and selection are used constantly, so they change instantly. */
+:root:has([data-design-gallery])
+  :is(a, button, select, input, textarea, summary, [role="checkbox"], [role="switch"]) {
+  transition: none;
 }
 
 .ds-surface {
   border: 1px solid var(--color-border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--color-card);
-  padding: 1rem;
+  padding: 0.75rem;
 }
 
+/* v2 business density: every size and line height lands on an even CSS px at a 16px root. */
 .ds-title,
 .ds-heading {
   font-family: var(--font-display), system-ui, sans-serif;
   font-weight: 600;
-  line-height: 1.4;
   letter-spacing: var(--gallery-tracking-tight);
+  text-wrap-style: balance;
 }
 
 .ds-title {
-  font-size: 1.25rem;
+  font-size: 1.125rem;
+  line-height: 1.75rem;
 }
 
 .ds-heading {
-  font-size: 1.125rem;
+  font-size: 1rem;
+  line-height: 1.5rem;
 }
 
 .ds-body,
 .ds-control[aria-invalid="true"] + p {
-  font-size: 0.9375rem;
-  line-height: 1.6;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
   letter-spacing: var(--gallery-tracking-normal);
+  text-wrap-style: pretty;
 }
 
+/* Buttons and inputs take their type from the product components; labels and native selects here. */
 .ds-control-text,
-.ds-code,
-:root:has([data-design-gallery]) :is(button, input, label, select) {
+:where(:root:has([data-design-gallery])) :where(label, select) {
   font-size: 0.875rem;
-  line-height: 1.45;
+  line-height: 1.25rem;
   letter-spacing: var(--gallery-tracking-normal);
 }
 
 .ds-code {
   font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  letter-spacing: var(--gallery-tracking-normal);
 }
 
 .ds-meta {
   color: var(--color-muted-foreground);
-  font-size: 0.8125rem;
-  line-height: 1.5;
+  font-size: 0.75rem;
+  line-height: 1rem;
   letter-spacing: var(--gallery-tracking-normal);
 }
 
@@ -136,16 +166,73 @@
   text-underline-offset: 0.2em;
 }
 
+/* Required input boundary: inputs, selects, checkboxes and the composer. */
 .ds-control {
   border-color: var(--color-input);
+}
+
+/* Outline actions are named by their label, so they take the decorative border. */
+.ds-outline-action {
+  border-color: var(--color-border);
+}
+
+/* Equal filters and view switches: muted track with a raised selection. */
+.ds-segment {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+  gap: 2px;
+  padding: 2px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--color-muted);
+}
+
+.ds-segment-item {
+  block-size: auto;
+  min-block-size: 1.75rem;
+  padding-inline: 0.625rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-muted-foreground);
+}
+
+.ds-segment-item:not([aria-pressed="true"]):hover {
+  background: color-mix(in oklab, var(--color-foreground) 6%, transparent);
+  color: var(--color-foreground);
+}
+
+:root:has([data-design-gallery]) .ds-segment-item[aria-pressed="true"] {
+  background: var(--gallery-segment-selected);
+  color: var(--color-foreground);
+  font-weight: 500;
+  box-shadow: var(--gallery-raised-shadow);
+}
+
+/* Status chip: status text on a 10% tint of the same color, no outline. */
+.ds-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-block-size: 1.5rem;
+  padding-inline: 0.5rem;
+  border-radius: 4px;
+  background: color-mix(in oklab, currentColor 10%, transparent);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
 }
 
 .ds-control-box {
   box-sizing: border-box;
   block-size: auto;
   min-block-size: var(--gallery-control-standard);
-  padding-block: 0.375rem;
+  padding-block: 0.25rem;
   white-space: normal;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
 }
 
 .ds-square-control {
@@ -155,6 +242,20 @@
 
 .ds-confirmation-control {
   min-block-size: var(--gallery-control-confirmation);
+}
+
+/* 28px text control inside table rows, panel heads and the composer (12/16 text). */
+.ds-compact-control {
+  box-sizing: border-box;
+  block-size: auto;
+  min-block-size: 1.75rem;
+  padding-block: 0.125rem;
+  padding-inline: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  white-space: normal;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
 }
 
 .ds-control[aria-invalid="true"],

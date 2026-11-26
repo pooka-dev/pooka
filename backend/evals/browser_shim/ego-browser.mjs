@@ -22,6 +22,7 @@ import { readFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 
 const SERVED_ORIGIN = "https://vendor.example";
+const PROFILE_ID = "fixture-profile";
 const LAUNCH = {
   headless: true,
   args: [
@@ -208,7 +209,9 @@ async function main() {
   try {
     const context = await browser.newContext({ serviceWorkers: "block" });
     await context.route("**/*", (route) => serve(route, fixture));
-    globalThis.taskSpace = async () => {
+    globalThis.profiles = async () => [{ id: PROFILE_ID, name: "Fixture" }];
+    globalThis.taskSpace = async (_name, { profileId } = {}) => {
+      if (profileId !== PROFILE_ID) throw new Error("EGO_PROFILE_NOT_FOUND");
       const space = new ShimSpace(context, fixture, "agent");
       await space.open("p1");
       return space;

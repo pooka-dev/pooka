@@ -25,6 +25,7 @@ from app.services.protected_runtime.engines import protected_projection
 from app.services.protected_runtime.models import CliTurn
 from app.services.protected_runtime.ner import ner_spans
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError, RestoredStream
+from app.services.protected_runtime.session_view import bind_signal, open_feed, run_signal
 from app.services.storage_budget import StorageFull
 
 Effort = Literal["low", "medium", "high"]
@@ -45,6 +46,8 @@ _RPC_FRAME_LIMIT = 128
 _TURN_ACK_BUFFER_COUNT = 256
 _TURN_ACK_BUFFER_BYTES = 1024 * 1024
 _TURN_NOTIFICATIONS = ("item/agentMessage/delta", "turn/completed", "model/rerouted")
+_RUN_SECONDS = 120
+_END = object()
 
 
 def cli_environment() -> dict[str, str]:
@@ -241,6 +244,7 @@ async def _codex(binary: str, cwd: str, text: str, effort: Effort) -> AsyncGener
         if not isinstance(thread, str) or not thread:
             raise ExternalServiceError()
         early: deque[dict[str, Any]] = deque()
+        run_signal("sent")
         started = await _rpc(
             proc,
             31,
@@ -257,6 +261,7 @@ async def _codex(binary: str, cwd: str, text: str, effort: Effort) -> AsyncGener
         turn = started["turn"]["id"]
         if not isinstance(turn, str) or not turn:
             raise ExternalServiceError()
+        run_signal("ready")
         for _ in range(8192):
             if early:
                 frame = early.popleft()
@@ -309,6 +314,7 @@ async def _claude(binary: str, cwd: str, text: str, effort: Effort) -> AsyncGene
     ]
     async with _child(binary, opts, cwd) as proc:
         assert proc.stdin is not None
+        run_signal("sent")
         proc.stdin.write(text.encode())
         await proc.stdin.drain()
         proc.stdin.close()
@@ -321,6 +327,7 @@ async def _claude(binary: str, cwd: str, text: str, effort: Effort) -> AsyncGene
                 raise ExternalServiceError(
                     message="Claude Code 응답의 모델을 확인할 수 없어 실행을 중단했습니다."
                 )
+            run_signal("ready")
 
         for _ in range(8192):
             frame, _ = await _read(proc)
@@ -398,6 +405,9 @@ async def recent_cli_turns(db: AsyncSession, room: UUID) -> list[tuple[str, str]
     return list(reversed(turns))
 
 
+_HISTORY_PREAMBLE = "Answer the final user message in this conversation.\n"
+
+
 def _chat_prompt(vault: DocumentVault, text: str, history: list[tuple[str, str]]) -> str:
     def mask(value: str) -> str:
         return vault.mask(value, entities=ner_spans(value))
@@ -413,9 +423,22 @@ def _chat_prompt(vault: DocumentVault, text: str, history: list[tuple[str, str]]
             ]
         )
     messages.append({"role": "user", "content": mask(text)})
-    return "Answer the final user message in this conversation.\n" + json.dumps(
-        messages, ensure_ascii=False
-    )
+    return _HISTORY_PREAMBLE + json.dumps(messages, ensure_ascii=False)
+
+
+def _sent_parts(prompt: str) -> list[str]:
+    """The texts the CLI received, so the session view can hide a response that repeats them."""
+    if not prompt.startswith(_HISTORY_PREAMBLE):
+        return [prompt]
+    try:
+        messages = json.loads(prompt[len(_HISTORY_PREAMBLE) :])
+    except ValueError:
+        return [prompt]
+    return [prompt] + [
+        item["content"]
+        for item in messages
+        if isinstance(item, dict) and isinstance(item.get("content"), str)
+    ]
 
 
 def chat_projection(
@@ -433,11 +456,21 @@ async def stream_cli(
     terms: dict[str, str],
     aliases: dict[str, str],
     history: list[tuple[str, str]],
+    *,
+    owner: UUID | None = None,
 ) -> AsyncGenerator[bytes]:
-    def event(kind: str, text: str = "") -> bytes:
-        return (json.dumps({"type": kind, "text": text}, ensure_ascii=False) + "\n").encode()
+    """Chat NDJSON: `start` (accepted, with the run id), `text`, `saving`, then `done` or `error`.
+
+    The same attempt publishes its allowed display events to the session view feed. That feed
+    only observes: it never changes what is sent, streamed or saved here.
+    """
+
+    def event(kind: str, text: str = "", **extra: str) -> bytes:
+        body = {"type": kind, "text": text, **extra}
+        return (json.dumps(body, ensure_ascii=False) + "\n").encode()
 
     project = chat_projection(request, history)
+    feed = None
     try:
         async with protected_projection(project, terms, aliases) as (vault, prompt):
             stream = RestoredStream(vault)
@@ -445,27 +478,50 @@ async def stream_cli(
                 runner = _codex if request.engine == "codex" else _claude
                 chunks = []
                 total = 0
-                yield event("start")
-                async with (
-                    asyncio.timeout(120),
-                    aclosing(runner(binary, cwd, prompt, request.effort)) as output,
-                ):
-                    async for chunk in output:
-                        if not isinstance(chunk, str):
-                            raise ExternalServiceError()
-                        total += len(chunk)
-                        if total > _LIMIT:
-                            raise ExternalServiceError()
-                        part = stream.feed(chunk)
-                        if part:
-                            chunks.append(part)
-                            yield event("text", part)
-                    tail = stream.finish()
-                    if tail:
-                        chunks.append(tail)
-                        yield event("text", tail)
+                feed = open_feed(
+                    room,
+                    owner,
+                    request.engine,
+                    sent=_sent_parts(prompt),
+                    terms=[*terms, *aliases, *aliases.values()],
+                )
+                bind_signal(feed)
+                yield event("start", run=str(feed.id), engine=request.engine)
+                deadline = asyncio.get_running_loop().time() + _RUN_SECONDS
+                try:
+                    async with aclosing(runner(binary, cwd, prompt, request.effort)) as output:
+                        while True:
+                            # The deadline bounds CLI reads only, so it never fires while this
+                            # generator waits at a yield for the HTTP client to take a chunk.
+                            async with asyncio.timeout_at(deadline):
+                                chunk = await anext(output, _END)
+                            if chunk is _END:
+                                break
+                            if not isinstance(chunk, str):
+                                raise ExternalServiceError()
+                            total += len(chunk)
+                            if total > _LIMIT:
+                                raise ExternalServiceError()
+                            feed.output(chunk)
+                            part = stream.feed(chunk)
+                            if part:
+                                chunks.append(part)
+                                yield event("text", part)
+                        tail = stream.finish()
+                        if tail:
+                            chunks.append(tail)
+                            yield event("text", tail)
+                except (GeneratorExit, asyncio.CancelledError):
+                    feed.stopping()
+                    raise
         if not chunks:
             raise ExternalServiceError()
+        feed.completed()
+        try:
+            yield event("saving")
+        except GeneratorExit:
+            feed.stopping("저장 전에 중단됨 · 답변을 저장하지 않았습니다")
+            raise
         try:
             async with get_db_context() as db:
                 saved_room = await db.scalar(
@@ -487,18 +543,34 @@ async def stream_cli(
                     )
                 )
         except (SQLAlchemyError, StorageFull):
+            feed.fail("저장")
             yield event("error", "응답을 저장하지 못했습니다. 로컬 저장 상태를 확인하세요.")
             return
+        except asyncio.CancelledError:
+            feed.stopping("중단됨 · 답변 저장 여부를 확인하지 못했습니다")
+            raise
+        feed.close("saved", "채팅 답변 저장 완료")
         yield event("done")
     except ExternalServiceError as exc:
-        yield event(
-            "error",
+        message = (
             exc.message
             if exc.message != ExternalServiceError.message
-            else "CLI 실행이 중단됐습니다. 모델과 계정 상태를 확인하세요.",
+            else "CLI 실행이 중단됐습니다. 모델과 계정 상태를 확인하세요."
         )
+        if feed is not None:
+            feed.fail(message)
+        yield event("error", message)
     except ProtectionError as exc:
         # Includes an answer whose tokens fail the whole-answer check; no turn is saved.
+        if feed is not None:
+            feed.fail(exc.message)
         yield event("error", exc.message)
     except (AppException, OSError, TimeoutError, ValueError, KeyError, TypeError):
-        yield event("error", "실행이 중단됐습니다. 설치·로그인 상태를 확인하고 다시 요청하세요.")
+        message = "실행이 중단됐습니다. 설치·로그인 상태를 확인하고 다시 요청하세요."
+        if feed is not None:
+            feed.fail(message)
+        yield event("error", message)
+    finally:
+        # The child process and work directory are released by now.
+        if feed is not None:
+            feed.settle()

@@ -6,7 +6,7 @@ import { useConversations } from "@/hooks";
 import { Button, Skeleton } from "@/components/ui";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetClose } from "@/components/ui";
 import { cn } from "@/lib/utils";
-import { useChatSidebarStore } from "@/stores";
+import { useChatSidebarStore, useCliRunGuardStore } from "@/stores";
 import {
   Archive,
   ArchiveRestore,
@@ -60,19 +60,13 @@ function ConversationItem({
   return (
     <div
       className={cn(
-        "group relative flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl px-3 py-3 text-sm transition-all",
+        "group min-h-control relative flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm",
         isActive
-          ? "bg-accent text-foreground border-border border"
-          : "text-muted-foreground hover:bg-secondary/50 hover:text-secondary-foreground border border-transparent",
+          ? "bg-accent text-foreground font-medium"
+          : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
       )}
       onClick={onSelect}
     >
-      {isActive && (
-        <span
-          aria-hidden
-          className="bg-foreground absolute top-1/2 left-0 h-5 w-0.5 -translate-y-1/2 rounded-r-full"
-        />
-      )}
       <MessageSquare className={cn("h-4 w-4 shrink-0", isActive && "text-foreground")} />
       {isEditing ? (
         <input
@@ -119,7 +113,7 @@ function ConversationItem({
         {showMenu && (
           <>
             <div className="fixed inset-0 z-10" onClick={() => setShowMenu(false)} />
-            <div className="bg-popover absolute top-8 right-0 z-20 w-40 rounded-md border shadow-lg">
+            <div className="bg-popover shadow-menu absolute top-8 right-0 z-20 w-40 rounded-lg border">
               <button
                 className="hover:bg-secondary flex min-h-[44px] w-full items-center gap-2 px-3 py-3 text-sm"
                 onClick={(e) => {
@@ -242,7 +236,7 @@ function ConversationList({
         <button
           type="button"
           onClick={handleNewChat}
-          className="text-muted-foreground hover:text-foreground hover:bg-secondary flex h-9 w-full items-center gap-2 rounded-lg px-3 text-sm font-medium transition-colors"
+          className="text-muted-foreground hover:text-foreground hover:bg-secondary h-control flex w-full items-center gap-2 rounded-md px-2 text-sm font-medium"
         >
           <SquarePen className="h-4 w-4 shrink-0" />
           {t("newChat")}
@@ -278,7 +272,7 @@ function ConversationList({
         {isLoading && conversations.length === 0 ? (
           <div className="space-y-2 py-2">
             {[1, 2, 3, 4].map((i) => (
-              <Skeleton key={i} className="h-9 w-full rounded-md" />
+              <Skeleton key={i} className="h-control w-full rounded-md" />
             ))}
           </div>
         ) : visible.length === 0 ? (
@@ -356,17 +350,20 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
   useEffect(() => {
     fetchConversations();
   }, [fetchConversations]);
+  // A running CLI attempt asks before the room changes (leaving stops it).
+  const guard = useCliRunGuardStore((state) => state.guard);
+  const newChat = () => guard(startNewChat);
 
   const listProps = {
     conversations,
     currentConversationId,
     isLoading,
-    onSelect: selectConversation,
+    onSelect: (id: string) => guard(() => void selectConversation(id)),
     onDelete: deleteConversation,
     onArchive: archiveConversation,
     onUnarchive: unarchiveConversation,
     onRename: renameConversation,
-    onNewChat: startNewChat,
+    onNewChat: newChat,
     onLoadMore: fetchMoreConversations,
   };
 
@@ -381,7 +378,7 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
         <Button
           variant="ghost"
           size="sm"
-          className="mb-4 h-10 w-10 p-0"
+          className="size-control mb-4 p-0"
           onClick={() => setIsCollapsed(false)}
           aria-label="Expand conversations sidebar"
         >
@@ -390,8 +387,8 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
         <Button
           variant="ghost"
           size="sm"
-          className="h-10 w-10 p-0"
-          onClick={startNewChat}
+          className="size-control p-0"
+          onClick={newChat}
           title="New Chat"
           aria-label="New chat"
         >
@@ -404,9 +401,9 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
   return (
     <>
       <aside
-        className={cn("bg-background hidden w-64 shrink-0 flex-col border-r md:flex", className)}
+        className={cn("bg-background hidden w-56 shrink-0 flex-col border-r md:flex", className)}
       >
-        <div className="flex h-12 items-center justify-between border-b px-4 py-3">
+        <div className="h-bar flex items-center justify-between border-b px-3">
           <h2 className="text-sm font-semibold">{t("conversations")}</h2>
           <Button
             variant="ghost"
@@ -423,7 +420,7 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
 
       <Sheet open={isOpen} onOpenChange={close}>
         <SheetContent side="left" className="w-80 p-0">
-          <SheetHeader className="h-12 px-4">
+          <SheetHeader className="h-bar px-3">
             <SheetTitle>{t("conversations")}</SheetTitle>
             <SheetClose onClick={close} />
           </SheetHeader>
@@ -454,14 +451,14 @@ function ViewTab({
       className={cn(
         "flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
         active
-          ? "bg-background text-foreground shadow-sm"
+          ? "bg-card text-foreground shadow-raised"
           : "text-muted-foreground hover:text-foreground",
       )}
     >
       {label}
       <span
         className={cn(
-          "tabular-nums text-[10px]",
+          "text-[10px] tabular-nums",
           active ? "text-foreground" : "text-muted-foreground/60",
         )}
       >
@@ -470,4 +467,3 @@ function ViewTab({
     </button>
   );
 }
-

@@ -1,6 +1,6 @@
 # 261125_022_agent-runtime-contract 야간 진행 결과
 
-2026-11-26 · 실행기 교체 시 업무 상태와 보호 정책을 유지하는 공통 계약 · [작업 문서](../../pending/261125_022_agent-runtime-contract.md)
+2026-11-26 · 실행기 교체 시 업무 상태와 보호 정책을 유지하는 공통 계약 · [작업 문서](../../progress/261125_022_agent-runtime-contract.md)
 
 ## 결과
 

@@ -10,6 +10,17 @@ describe("authenticated workbench forwarding", () => {
     expect(workbenchBackendPath("GET", ["runtime", "rooms", id, "cli-chat"])).toContain(
       "/cli-chat",
     );
+    expect(workbenchBackendPath("GET", ["runtime", "rooms", id, "cli-runs", id, "events"])).toBe(
+      `/api/v1/runtime/rooms/${id}/cli-runs/${id}/events`,
+    );
+  });
+  it("keeps the session view read-only and scoped to one issued attempt", () => {
+    expect(
+      workbenchBackendPath("POST", ["runtime", "rooms", id, "cli-runs", id, "events"]),
+    ).toBeUndefined();
+    expect(workbenchBackendPath("GET", ["runtime", "rooms", id, "cli-runs", "events"])).toBe(
+      undefined,
+    );
   });
   it("rejects external targets, unexpected routes, and methods", () => {
     for (const path of [

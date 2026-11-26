@@ -28,7 +28,7 @@ function ThinkingBlock({
 }) {
   return (
     <details
-      className="border-foreground/10 bg-muted/40 group rounded-2xl rounded-tl-sm border px-3 py-2 sm:px-4"
+      className="border-foreground/10 bg-muted/40 group rounded-lg border px-3 py-2"
       open={open}
     >
       <summary className="text-foreground/55 hover:text-foreground/80 flex cursor-pointer items-center gap-2 font-mono text-[10px] tracking-wider uppercase select-none">
@@ -59,7 +59,7 @@ function TextBubble({
   return (
     <div
       className={cn(
-        "relative rounded-2xl px-3 py-2 sm:px-4 sm:py-2.5",
+        "relative rounded-lg px-3 py-2",
         isUser ? "bg-foreground text-background rounded-tr-sm" : "bg-muted rounded-tl-sm",
       )}
     >
@@ -188,7 +188,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                       type="button"
                       key={att.file.id}
                       onClick={() => openPreview(att.file)}
-                      className="hover:ring-foreground/30 block overflow-hidden rounded-xl border ring-2 ring-transparent transition-all"
+                      className="hover:ring-foreground/30 block overflow-hidden rounded-lg border ring-2 ring-transparent transition-all"
                       title={`Open ${att.file.filename}`}
                     >
                       <Image
@@ -232,7 +232,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
             <>
               {showPlaceholder && (
                 <div
-                  className="bg-muted flex items-center gap-2 rounded-2xl rounded-tl-sm px-4 py-2.5"
+                  className="bg-muted flex items-center gap-2 rounded-lg px-3 py-2"
                   role="status"
                   aria-live="polite"
                 >
@@ -413,7 +413,7 @@ function FileChip({
 }) {
   const ext = filename.includes(".") ? filename.split(".").pop()!.toLowerCase() : null;
   const className =
-    "border-foreground/15 bg-card hover:border-foreground/40 inline-flex max-w-xs items-center gap-2 rounded-xl border px-3 py-2 transition-colors text-left";
+    "border-foreground/15 bg-card hover:border-foreground/40 inline-flex max-w-xs items-center gap-2 rounded-lg border px-3 py-2 text-left";
   const inner = (
     <>
       <span className="bg-foreground/8 text-foreground/65 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">

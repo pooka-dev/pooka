@@ -68,7 +68,7 @@ export function DocumentStory() {
               { label: copy.before, value: "12,000" },
               { label: copy.proposed, value: "15,000" },
             ].map(({ label, value }) => (
-              <div key={label} className="bg-muted min-w-0 space-y-1 rounded-md p-3">
+              <div key={label} className="bg-muted min-w-0 space-y-1 rounded-lg p-3">
                 <dt className="ds-meta text-muted-foreground">{label}</dt>
                 <dd className="ds-body font-mono font-semibold tabular-nums">{value}</dd>
                 <dd className="ds-meta text-muted-foreground">{copy.number}</dd>
@@ -84,7 +84,7 @@ export function DocumentStory() {
         </div>
         <div className="space-y-3 border-t pt-4">
           {approval === "draft" && (
-            <Label htmlFor={conflictId} className="flex min-h-9 cursor-pointer items-center gap-2">
+            <Label htmlFor={conflictId} className="flex min-h-8 cursor-pointer items-center gap-2">
               <Switch
                 id={conflictId}
                 className="h-6"
@@ -104,7 +104,7 @@ export function DocumentStory() {
               <Button
                 ref={approvalButton}
                 type="button"
-                className="h-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                className="ds-control-box ds-confirmation-control aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                 aria-disabled={!canApprove}
                 aria-describedby={reviewed ? undefined : requirementId}
                 onClick={() => {
@@ -128,7 +128,7 @@ export function DocumentStory() {
               ref={resetButton}
               type="button"
               variant="outline"
-              className="ds-control h-11"
+              className="ds-outline-action ds-control-box"
               onClick={() => {
                 setApproval("draft");
                 setReviewed(false);

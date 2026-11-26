@@ -2,7 +2,7 @@
 
 2026-11-25 · 설계 · 단일 사용자 데스크톱 백엔드
 
-첫 제품 사례는 **HWP/HWPX 공지의 표를 근거로 Excel `Sheet1!B4`를 숫자 `12000 → 15000`으로 바꾸는 작업**이다. 각각의 라이브러리는 앞 단계의 합성 출력을 받아 병렬로 테스트한다. Claude Code와 Codex의 요청·신호 왕복은 문서 작업과 병렬로 검증한다. 첫 통합 검사는 FE를 실행할 필요 없이 기존 루프백 API로 수행한다. [025 백엔드 계획](progress/261125_025_agent-stage-apis.md) · [022 CLI 계약](pending/261125_022_agent-runtime-contract.md) · [011 평가 계획](progress/261125_011_agent-pipeline-eval.md)
+첫 제품 사례는 **HWP/HWPX 공지의 표를 근거로 Excel `Sheet1!B4`를 숫자 `12000 → 15000`으로 바꾸는 작업**이다. 각각의 라이브러리는 앞 단계의 합성 출력을 받아 병렬로 테스트한다. Claude Code와 Codex의 요청·신호 왕복은 문서 작업과 병렬로 검증한다. 첫 통합 검사는 FE를 실행할 필요 없이 기존 루프백 API로 수행한다. [025 백엔드 계획](progress/261125_025_agent-stage-apis.md) · [022 CLI 계약](progress/261125_022_agent-runtime-contract.md) · [011 평가 계획](progress/261125_011_agent-pipeline-eval.md)
 
 첫 RED의 입력과 합격 조건은 [심층 검토에서 재현한 사례](#심층-검토에서-재현한-사례)를 함께 적용한다. 해당 표의 사례는 기존 ID의 세부 입력이다.
 
@@ -181,7 +181,7 @@ XLSX 비교는 실제 사본을 별도로 열어 확인한다. 시트 XML은 허
 
 ### L4 Claude Code·Codex의 일반 채팅 신호
 
-합성 로컬 자식 실행기는 명령행·stdin·stdout·종료 상태만 재현한다. `/cli/prepare`에 가명 입력, `/cli/replay`에 고정 프레임을 주입하고, 제품 경로에서는 실제 FastAPI 스트림과 임시 SQLite를 사용한다. CLI 프레임은 022의 실행기별 규칙에 맞게 정규화한다. [런타임 신호 계약](pending/261125_022_agent-runtime-contract.md) · [CLI 어댑터](../../backend/app/services/protected_runtime/cli.py) · [스트림 라우트](../../backend/app/api/routes/v1/runtime.py)
+합성 로컬 자식 실행기는 명령행·stdin·stdout·종료 상태만 재현한다. `/cli/prepare`에 가명 입력, `/cli/replay`에 고정 프레임을 주입하고, 제품 경로에서는 실제 FastAPI 스트림과 임시 SQLite를 사용한다. CLI 프레임은 022의 실행기별 규칙에 맞게 정규화한다. [런타임 신호 계약](progress/261125_022_agent-runtime-contract.md) · [CLI 어댑터](../../backend/app/services/protected_runtime/cli.py) · [스트림 라우트](../../backend/app/api/routes/v1/runtime.py)
 
 | ID | 입력과 동작 | 기대 결과 |
 | --- | --- | --- |
@@ -282,7 +282,7 @@ XLSX 비교는 실제 사본을 별도로 열어 확인한다. 시트 XML은 허
 
 ### 실행 조정
 
-`POST /workflow/replay`의 단계 대역은 단계 순서·시도 ID·호출 횟수와 정리 여부를 기록한다. 원격 응답과 파일 저장은 각각 배리어로 멈춰 중단, 중복, 준비 버전 변경 타이밍을 고정한다. 단계의 원문 데이터와 RAM 금고 값을 테스트 로그에 기록하지 않는다. [단계별 HTTP 계약](progress/261125_025_agent-stage-apis.md#단계별-http-계약) · [로컬 CLI 신호 계약](pending/261125_022_agent-runtime-contract.md)
+`POST /workflow/replay`의 단계 대역은 단계 순서·시도 ID·호출 횟수와 정리 여부를 기록한다. 원격 응답과 파일 저장은 각각 배리어로 멈춰 중단, 중복, 준비 버전 변경 타이밍을 고정한다. 단계의 원문 데이터와 RAM 금고 값을 테스트 로그에 기록하지 않는다. [단계별 HTTP 계약](progress/261125_025_agent-stage-apis.md#단계별-http-계약) · [로컬 CLI 신호 계약](progress/261125_022_agent-runtime-contract.md)
 
 | ID | 입력·행동 | 기대 결과 |
 | --- | --- | --- |

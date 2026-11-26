@@ -1,4 +1,6 @@
 // Only the serialized rule comes from the host. Page content is always data.
+const MONITOR_PROFILE_INDEX = 1; // One-based position in the ego-lite profile list.
+
 function selectedValues(document, field) {
   let values = [document];
   for (const part of field.split(".")) {
@@ -150,12 +152,20 @@ async function responseField(page, scope) {
   }
 }
 
+async function createMonitorSpace() {
+  const profile = (await profiles())[MONITOR_PROFILE_INDEX - 1];
+  if (typeof profile?.id !== "string" || !profile.id) {
+    throw new Error("The monitoring browser profile is unavailable.");
+  }
+  return taskSpace("pooka " + input.run, { profileId: profile.id });
+}
+
 let task;
 let delegated = false;
 try {
   task =
     input.space === null
-      ? await taskSpace("pooka " + input.run)
+      ? await createMonitorSpace()
       : await takeOverTaskSpace(input.space);
   let page = task.page("p1");
   if (input.space === null) await page.goto(input.url);

@@ -29,17 +29,17 @@ export function GalleryToolbar({
   const t = useTranslations("gallery");
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-      <fieldset className="flex min-w-0 items-center gap-1">
+      <fieldset className="ds-segment min-w-0">
         <legend className="sr-only">{t("theme")}</legend>
         {(["light", "dark"] as const).map((value) => (
           <Button
             key={value}
             type="button"
             size="sm"
-            variant={theme === value ? "secondary" : "ghost"}
+            variant="ghost"
             aria-pressed={theme === value}
             onClick={() => onThemeChange(value)}
-            className="min-h-9 px-2.5"
+            className="ds-segment-item"
           >
             {t(value)}
           </Button>
@@ -48,7 +48,7 @@ export function GalleryToolbar({
       <Label className="flex min-w-0 flex-wrap items-center gap-2">
         {t("width")}
         <select
-          className="ds-control ds-control-text bg-card min-h-9 rounded-md border px-2"
+          className="ds-control ds-control-text bg-card min-h-8 rounded-md border px-2"
           value={width}
           onChange={(event) => onWidthChange(event.target.value as PreviewWidth)}
         >
@@ -62,7 +62,7 @@ export function GalleryToolbar({
       <Label className="flex min-w-0 items-center gap-2">
         <span className="sr-only">{t("language")}</span>
         <select
-          className="ds-control ds-control-text bg-card min-h-9 rounded-md border px-2"
+          className="ds-control ds-control-text bg-card min-h-8 rounded-md border px-2"
           value={locale}
           onChange={(event) => onLocaleChange(event.target.value as GalleryLocale)}
         >

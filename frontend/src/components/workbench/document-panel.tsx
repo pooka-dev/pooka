@@ -116,7 +116,7 @@ function RunCard({
             </label>
           )}
           <Button
-            size="sm"
+            size="decision"
             disabled={action.isPending || (run.status === "REVIEW_REQUIRED" && !confirm)}
             onClick={() =>
               action.mutate(() =>

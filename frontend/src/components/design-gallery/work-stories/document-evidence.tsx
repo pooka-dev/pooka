@@ -33,7 +33,7 @@ export function DocumentEvidence({
           ref={triggerRef}
           type="button"
           variant="outline"
-          className="ds-control h-11 max-w-full"
+          className="ds-outline-action ds-control-box max-w-full pl-3.5"
         >
           <FileSearch aria-hidden="true" />
           {copy.openEvidence}
@@ -59,13 +59,21 @@ export function DocumentEvidence({
         </blockquote>
         <div className="flex flex-wrap justify-end gap-2">
           <DialogClose asChild>
-            <Button type="button" variant="ghost" className="h-11">
+            <Button
+              type="button"
+              variant="ghost"
+              className="ds-control-box ds-confirmation-control"
+            >
               {copy.close}
             </Button>
           </DialogClose>
           {!reviewed && (
             <DialogClose asChild>
-              <Button type="button" className="h-11" onClick={onReviewed}>
+              <Button
+                type="button"
+                className="ds-control-box ds-confirmation-control"
+                onClick={onReviewed}
+              >
                 {copy.markReviewed}
               </Button>
             </DialogClose>

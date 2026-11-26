@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useConversations } from "@/hooks";
 import { conversationMessagesToChatMessages } from "@/lib/conversation-to-chat";
 import { useConversationStore } from "@/stores";
 import { A2uiHostProvider } from "@/components/a2ui";
 import { CliThread } from "@/components/workbench/cli-thread";
+import { SessionDockContext, useWideEnough } from "@/components/workbench/session-dock";
 import { FilePreviewPanel } from "./file-preview-panel";
 import { MessageList } from "./message-list";
 import { SourcesPanel } from "./sources-panel";
@@ -60,26 +61,39 @@ export function ChatContainer() {
     [currentMessages, currentConversationId],
   );
   const title = conversations.find((c) => c.id === currentConversationId)?.title;
+  // The CLI session view docks here when the chat and the panel both fit.
+  const row = useRef<HTMLDivElement>(null);
+  const wide = useWideEnough(row);
+  const [dock, setDock] = useState<HTMLDivElement | null>(null);
+  const dockValue = useMemo(() => ({ node: dock, wide }), [dock, wide]);
   return (
     <A2uiHostProvider value={{ conversationId: currentConversationId }}>
-      <div className="flex h-full min-h-0">
-        <section
-          aria-label="에이전트 대화"
-          className="mx-auto flex min-h-0 max-w-5xl min-w-0 flex-1 flex-col"
-        >
-          <header className="flex items-center justify-between gap-3 border-b px-4 py-2">
-            <h1 className="truncate text-sm font-medium">
-              {title || (currentConversationId ? "대화" : "새 대화")}
-            </h1>
-            <RoomWorkbench busy={isLoading} files={saved.flatMap((m) => m.files ?? [])} />
-          </header>
-          <CliThread key={key} initialRoom={currentConversationId} createRoom={createRoom}>
-            {saved.length > 0 && <MessageList messages={saved} />}
-          </CliThread>
-        </section>
-        <FilePreviewPanel />
-        <SourcesPanel />
-      </div>
+      <SessionDockContext.Provider value={dockValue}>
+        <div ref={row} className="flex h-full min-h-0">
+          <section
+            aria-label="에이전트 대화"
+            className="mx-auto flex min-h-0 max-w-5xl min-w-0 flex-1 flex-col"
+          >
+            <header className="flex items-center justify-between gap-3 border-b px-4 py-2">
+              <h1 className="truncate text-sm font-medium">
+                {title || (currentConversationId ? "대화" : "새 대화")}
+              </h1>
+              <RoomWorkbench busy={isLoading} files={saved.flatMap((m) => m.files ?? [])} />
+            </header>
+            <CliThread
+              key={key}
+              initialRoom={currentConversationId}
+              createRoom={createRoom}
+              roomTitle={title || (currentConversationId ? "대화" : "새 대화")}
+            >
+              {saved.length > 0 && <MessageList messages={saved} />}
+            </CliThread>
+          </section>
+          <div ref={setDock} className="contents" />
+          <FilePreviewPanel />
+          <SourcesPanel />
+        </div>
+      </SessionDockContext.Provider>
     </A2uiHostProvider>
   );
 }

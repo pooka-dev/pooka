@@ -22,6 +22,7 @@ from app.services.protected_runtime.preferences import (
 )
 from app.services.protected_runtime.preview import PreviewExpiredError
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError, alias_candidates
+from app.services.protected_runtime.session_view import forget_room, run_feed
 
 __all__ = [
     "DEFAULT_TARGET_TEXT",
@@ -39,6 +40,7 @@ __all__ = [
     "cli_history",
     "discover",
     "forget_alias",
+    "forget_room",
     "preview_protected_document",
     "probe_models",
     "read_aliases",
@@ -46,6 +48,7 @@ __all__ = [
     "read_priorities",
     "recent_cli_turns",
     "room_dictionary",
+    "run_feed",
     "run_protected_document",
     "save_alias",
     "save_local_model",

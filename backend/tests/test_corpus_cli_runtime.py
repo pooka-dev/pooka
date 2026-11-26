@@ -260,7 +260,7 @@ async def test_subscription_cli(case, sessions, monkeypatch, tmp_path):
     types = [item["type"] for item in events]
     counts = Counter(types)
     assert types[0] == "start"
-    assert all(kind in {"start", "text", "done", "error"} for kind in types)
+    assert all(kind in {"start", "text", "saving", "done", "error"} for kind in types)
     assert all(kind not in {"done", "error"} for kind in types[:-1])
     assert len(runtime) == 1
     observed = {

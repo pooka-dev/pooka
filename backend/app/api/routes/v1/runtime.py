@@ -1,14 +1,18 @@
 import asyncio
+import json
+from collections.abc import AsyncGenerator
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.types import Receive, Scope, Send
 
 from app.api.deps import ConversationSvc, CurrentUser, DBSession
 from app.core.exceptions import NotFoundError
+from app.db.models.conversation import Conversation
+from app.db.session import get_db_context
 from app.services.protected_runtime import (
     AliasChoice,
     CliRequest,
@@ -26,6 +30,7 @@ from app.services.protected_runtime import (
     read_priorities,
     recent_cli_turns,
     room_dictionary,
+    run_feed,
     save_alias,
     save_local_model,
     stream_cli,
@@ -138,7 +143,36 @@ async def cli_chat(
     terms, aliases = await room_dictionary(db, room)
     history = await recent_cli_turns(db, room) if body.include_recent else []
     return _CliStream(
-        stream_cli(room, body, binary, terms, aliases, history),
+        stream_cli(room, body, binary, terms, aliases, history, owner=user.id),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/rooms/{room}/cli-runs/{run}/events", response_model=None)
+async def cli_run_events(
+    room: UUID,
+    run: UUID,
+    user: CurrentUser,
+    conversations: ConversationSvc,
+    after: int = Query(0, ge=0, le=2**31, description="Last display sequence the viewer has"),
+) -> StreamingResponse:
+    """Read-only display events of one app-started CLI attempt. Never starts or stops a run."""
+    await _owner(room, user, conversations)
+    feed = run_feed(room, run, user.id)
+    owner = user.id
+
+    async def alive() -> bool:
+        async with get_db_context() as db:
+            row = await db.get(Conversation, room)
+            return row is not None and row.user_id == owner
+
+    async def lines() -> AsyncGenerator[bytes]:
+        async for item in feed.follow(after, alive):
+            yield (json.dumps(item, ensure_ascii=False) + "\n").encode()
+
+    return _CliStream(
+        lines(),
         media_type="application/x-ndjson",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )

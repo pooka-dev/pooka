@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CircleCheck, Clock3, LogIn, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui";
+import { cn } from "@/lib/utils";
 import type { ScheduleCopy } from "./schedule-messages";
 
 export const scenarios = ["waiting", "unchanged", "missed", "failed"] as const;
@@ -59,29 +60,37 @@ export function ScheduleRun({
         </h4>
         <p className="ds-code text-muted-foreground">web-{runNumber}</p>
       </div>
-      <div className="bg-muted space-y-2 rounded-md p-3">
+      <div className="bg-muted space-y-2 rounded-lg p-3">
         <p
           role="status"
-          className={`ds-body flex items-start gap-2 font-medium ${statusClasses[phase]}`}
+          className={cn("ds-body flex items-start gap-2 font-medium", statusClasses[phase])}
         >
           <StatusIcon aria-hidden="true" className="mt-1 size-4 shrink-0" />
           {copy[phase]}
         </p>
         <p className="ds-body">{copy[`${phase}Hint`]}</p>
         {phase === "waiting" && (
-          <Button type="button" className="h-11" onClick={() => moveRun("running")}>
+          <Button
+            type="button"
+            className="ds-control-box ds-confirmation-control"
+            onClick={() => moveRun("running")}
+          >
             {copy.resume}
           </Button>
         )}
         {phase === "missed" && (
           <div className="flex flex-wrap gap-2">
-            <Button type="button" className="h-11" onClick={() => moveRun("running", true)}>
+            <Button
+              type="button"
+              className="ds-control-box ds-confirmation-control"
+              onClick={() => moveRun("running", true)}
+            >
               {copy.runOnce}
             </Button>
             <Button
               type="button"
               variant="outline"
-              className="ds-control h-11"
+              className="ds-outline-action ds-control-box ds-confirmation-control"
               onClick={() => moveRun("skipped")}
             >
               {copy.skip}
@@ -89,7 +98,11 @@ export function ScheduleRun({
           </div>
         )}
         {phase === "failed" && (
-          <Button type="button" className="h-11" onClick={() => moveRun("running", true)}>
+          <Button
+            type="button"
+            className="ds-control-box ds-confirmation-control"
+            onClick={() => moveRun("running", true)}
+          >
             {copy.retry}
           </Button>
         )}

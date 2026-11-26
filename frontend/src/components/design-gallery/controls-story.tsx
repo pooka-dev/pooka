@@ -43,7 +43,9 @@ export function ControlsStory() {
               key={label}
               type="button"
               variant={variant}
-              className="ds-control-box"
+              className={
+                variant === "outline" ? "ds-outline-action ds-control-box" : "ds-control-box"
+              }
               onClick={() => setActiveAction(label)}
             >
               {t(label)}
@@ -138,7 +140,7 @@ function FormStory() {
             variant="outline"
             aria-label={t("formClear")}
             disabled={state === "pending" || !name}
-            className="ds-control-box ds-square-control"
+            className="ds-outline-action ds-control-box ds-square-control"
             onClick={() => {
               setName("");
               setState("idle");
@@ -212,7 +214,7 @@ function ConfirmationStory() {
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter className="flex-row flex-wrap justify-end gap-2 sm:space-x-0">
-              <AlertDialogCancel className="ds-control ds-control-box ds-confirmation-control mt-0">
+              <AlertDialogCancel className="ds-outline-action ds-control-box ds-confirmation-control mt-0">
                 {t("cancel")}
               </AlertDialogCancel>
               <AlertDialogAction asChild>
@@ -234,7 +236,7 @@ function ConfirmationStory() {
           ref={restore}
           type="button"
           variant="outline"
-          className="ds-control-box"
+          className="ds-outline-action ds-control-box"
           onClick={() => {
             setRemoved(false);
             requestAnimationFrame(() => trigger.current?.focus());

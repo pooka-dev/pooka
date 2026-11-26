@@ -109,9 +109,9 @@ export function Header() {
 
   return (
     <header className="bg-background/95 supports-[backdrop-filter]:bg-background/70 sticky top-0 z-40 w-full border-b backdrop-blur">
-      <div className="flex h-14 items-center justify-between gap-2 px-3 sm:px-6">
+      <div className="h-bar flex items-center justify-between gap-2 px-3">
         <div className="flex items-center gap-1 sm:gap-3">
-          <Button variant="ghost" size="sm" className="h-9 w-9 p-0 lg:hidden" onClick={toggle}>
+          <Button variant="ghost" size="sm" className="size-control p-0 lg:hidden" onClick={toggle}>
             <Menu className="h-5 w-5" />
             <span className="sr-only">Toggle menu</span>
           </Button>
@@ -159,12 +159,12 @@ export function Header() {
             onClick={openSearch}
             aria-label="Search"
             title="Search (⌘K)"
-            className="text-muted-foreground hover:text-foreground hover:bg-accent focus-visible:ring-ring inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors outline-none focus-visible:ring-1"
+            className="text-muted-foreground hover:text-foreground hover:bg-accent focus-visible:ring-ring size-control inline-flex items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-1"
           >
             <Search className="h-[1.1rem] w-[1.1rem]" />
             <span className="sr-only">Search</span>
           </button>
-          <ThemeToggle className="text-muted-foreground hover:text-foreground hover:bg-accent h-9 w-9 rounded-lg [&_svg]:size-[1.1rem]" />
+          <ThemeToggle className="text-muted-foreground hover:text-foreground hover:bg-accent size-control rounded-md [&_svg]:size-4" />
 
           {isAuthenticated && <div className="bg-border mx-1.5 hidden h-5 w-px sm:block" />}
 
@@ -174,7 +174,10 @@ export function Header() {
                 <button className="hover:bg-accent focus-visible:ring-ring ml-0.5 flex items-center gap-1.5 rounded-full p-0.5 pr-2 transition-colors outline-none focus-visible:ring-1">
                   <Avatar className="h-7 w-7">
                     {user?.avatar_url && (
-                      <AvatarImage src={`/api/users/avatar/${user.id}?v=${avatarVersion}`} alt={user.email} />
+                      <AvatarImage
+                        src={`/api/users/avatar/${user.id}?v=${avatarVersion}`}
+                        alt={user.email}
+                      />
                     )}
                     <AvatarFallback className="bg-foreground text-background text-[10px] font-semibold">
                       {user?.email?.substring(0, 2).toUpperCase() || "U"}
@@ -206,7 +209,10 @@ export function Header() {
                   </Link>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={logout} className="text-destructive focus:text-destructive">
+                <DropdownMenuItem
+                  onClick={logout}
+                  className="text-destructive focus:text-destructive"
+                >
                   <LogOut className="mr-2 h-4 w-4" />
                   Logout
                 </DropdownMenuItem>
@@ -214,10 +220,10 @@ export function Header() {
             </DropdownMenu>
           ) : (
             <div className="ml-1 flex items-center gap-1.5">
-              <Button variant="ghost" size="sm" asChild className="h-9 rounded-lg">
+              <Button variant="ghost" size="sm" asChild className="h-control rounded-md">
                 <Link href={ROUTES.LOGIN}>Login</Link>
               </Button>
-              <Button size="sm" asChild className="h-9 rounded-lg">
+              <Button size="sm" asChild className="h-control rounded-md">
                 <Link href={ROUTES.REGISTER}>Register</Link>
               </Button>
             </div>
