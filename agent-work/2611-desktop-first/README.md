@@ -136,6 +136,8 @@ flowchart LR
 | [261126_011_stage-eval-contracts](done/261126_011_stage-eval-contracts.md) | 단계 평가 앱과 공용 계약 패키지 | done |
 | [261126_020_daily-summary-consent](pending/261126_020_daily-summary-consent.md) | 예약 외부 요약의 하루 단위 동의와 방문 화면 기본 보관 | pending |
 | [261126_021_cli-pii-roundtrip-e2e](progress/261126_021_cli-pii-roundtrip-e2e.md) | 실제 Claude Code·Codex의 개인정보 가명처리 왕복 E2E (NAT-07) | progress |
+| [261126_022_agent-chat-basics](pending/261126_022_agent-chat-basics.md) | CLI 에이전트 채팅 기본 경험(보내기 한 번, 단계별 가명 처리 표시, 가명 처리된 에이전트 요청 카드, 실행기 어댑터 · MVP Claude) | pending |
+| [261126_023_file-pseudonymization](progress/261126_023_file-pseudonymization.md) | 파일 가명 사본과 복원(같은 형식 사본, 잔여 검사, 돌아온 파일 복원) · F4 이미지 보류 | progress |
 | [261126_012_native-cli-round-trip](../manual-task/261126_012_native-cli-round-trip.md) | 로그인한 Claude Code·Codex 실제 왕복 기록 (NAT-01·NAT-06) (수동) | pending |
 
 **016 문서 계약**의 합성 픽스처와 응답 검증을 다른 작업에서 함께 사용한다. 025(012 통합)와 013은 002·003·007·008의 필요한 부분을 합성 HWP·Excel 한 쌍의 추출→가명처리→CLI→사본 패치→승인으로 연결한다. 011의 폭넓은 평가와 005·010의 웹 수집·반복은 같은 계약을 재사용한다. 001과 004의 설치 검증은 015의 SQLite 개발 실행을 사용한다.

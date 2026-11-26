@@ -1,0 +1,88 @@
+---
+id: "261126_022_agent-chat-basics"
+date: "2026-11-26"
+task: "agent-chat-basics"
+epic: "2611-desktop-first"
+status: pending
+related-code:
+  - frontend/src/components/chat/chat-controls.tsx
+  - frontend/src/components/workbench/cli-thread.tsx
+  - frontend/src/components/workbench/cli-session-panel.tsx
+  - backend/app/services/protected_runtime/cli.py
+  - backend/app/services/protected_runtime/session_view.py
+spec: [docs/specs/protected-runtime.md]
+adr: docs/adr/0002-subscription-cli-chat.md (2026-11-26 개정)
+review: pending
+acceptance:
+  - 동의 체크·확인 대화상자 없이 실행기를 고르고 보내기 한 번으로 전송한다
+  - 이전 턴이 있으면 최근 대화를 기본으로 포함하고, 방마다 마지막 실행기·노력 수준을 이어받는다
+  - 채팅 안에서 가명 처리 → 실행 명령·가명 입력 → CLI 가명 출력 → 복원 → 결과를 단계별로 보이고, 끝나면 한 줄 요약으로 접는다
+  - 에이전트의 질문·선택지·입력·권한 요청을 UI 카드로 답하고, 요청과 답은 모두 가명 처리를 거친다
+  - 공통 요청 모델과 실행기 어댑터로 여러 에이전트를 같은 방에서 처리한다(MVP Claude Code)
+  - 권한 모드·요청 종류·추론 정도를 공급자 값 그대로 쓰고(기본 권한은 자동 모드), 실행 환경 점검에서 실행기별 지원 기능 보고서로 확인한다
+  - 실행 중 추가 입력, 요청에 대한 답, pooka 중계 도구의 입력·결과를 같은 실행 금고로 가명 처리한다
+links:
+  - plans/agent-chat/README.md
+  - 261126_021_cli-pii-roundtrip-e2e
+  - 261126_010_cli-session-view
+---
+
+# CLI 에이전트 채팅의 기본 경험
+
+## 목표
+
+일반 에이전트 앱처럼 실행기를 고르고 보내기 한 번으로 시작한다. 진행 중에는 가명 처리가 실제로 일어나는 과정을 단계별로 보여주고, 에이전트의 요청에는 화면에서 답한다. 설계: [plans/agent-chat](../../../plans/agent-chat/README.md)
+
+## 범위
+
+- 작성란: 동의 체크 제거, 실행기·노력 칩, 최근 대화 칩(기본 켬), 목적지 보내기 버튼, 방별 선택 유지.
+- 진행 표시: 채팅 안의 단계(가명 처리 → 실행 명령·가명 입력 → CLI 가명 출력 → 복원 → 결과)와 한 줄 요약. 토큰 유형 칩. 코드·도구 호출 텍스트 접기. 세션 보기는 원문 로그로 축소.
+- 에이전트 요청: 공통 요청 모델과 실행기 어댑터. MVP는 Claude Code의 원래 방식(질문 도구 `AskUserQuestion`, 권한 확인, 양방향 stream-json)이다. 대체 경로는 `pooka-request` 블록이고, 그다음이 Codex app-server 입력·권한 요청이다. 요청은 복원해 표시하고, 답은 같은 실행 금고로 가명 처리해 돌려보낸다. 답을 기다리는 동안 실행 시간 제한과 금고 만료를 멈추고 상한을 둔다.
+- 백엔드: 턴별 요약 저장, 방별 마지막 선택, 세션 피드 `sent` 이벤트, 채팅 스트림 `request` 이벤트, CLI 프롬프트의 토큰 보존·유형·요청 형식 안내.
+- 실행기 기능: Doctor의 지원 기능 보고서(effort 단계·기본값, 권한 모드, 요청 종류, 출처, CLI 버전, 버전 변경 비교), 실행 환경 점검 표, 개발용 `pooka runtime capabilities`. effort 3단계 고정을 없애고 실행기별 검증으로 바꾼다(설계 5절, Q7·Q9·Q11).
+- 기본 권한: Claude `--permission-mode auto`, Codex 자동 검토(`--approve-for-me`에 해당하는 app-server 설정). 자동 모드가 판단하는 도구는 경계 안의 것만(설계 6절, Q7).
+- 추가 요청 가명 처리: Claude 양방향 `stream-json` 사용자 메시지와 Codex `turn/steer`의 추가 입력, 요청 답, pooka 중계 도구의 인자 복원·결과 가림(설계 6절).
+- 정책 개정: ADR 0002와 AGENTS.md는 2026-11-26 개정 완료. 사양은 구현 검증 뒤 갱신.
+
+## 완료 조건
+
+- [x] 설계 Q1~Q4를 사용자와 정했다(2026-11-26).
+- [x] 설계 Q7·Q9·Q11 방향을 정했다(2026-11-26): 공급자와 동일, 지원 여부는 앱이 실행기에서 읽어 확인.
+- [x] ADR 0002·AGENTS.md를 개정했다(2026-11-26: 공급자 단계·모드, 기본 자동 모드, 모든 전송 가명 처리).
+- [ ] Q12(자동 모드의 CLI 내장 도구)를 정하고 Codex 자동 검토의 app-server 설정 키를 확인했다.
+- [ ] 구현을 검증한 뒤 보호 실행 사양을 갱신했다.
+- [ ] 설계의 검증 표 8행을 브라우저(Playwright)와 합성 transcript로 확인하고 스크린샷을 남겼다.
+- [ ] 021 E2E 6가지 시나리오를 다시 실행해 1·3단계가 통과하고, R3 거절과 토큰 유형 오해가 줄었는지 기록했다.
+- [ ] 바뀐 동작을 `docs/specs/protected-runtime.md`와 CLI 세션 보기 설계에 반영했다.
+
+## 체크리스트
+
+- [x] Q1~Q4 결정
+- [x] Q8 결정: Claude 원래 요청 방식 사용(MVP)
+- [x] Q7·Q9·Q11 방향 결정
+- [ ] 지원 기능 보고서(Doctor·화면·CLI 명령·스냅샷 테스트)
+- [ ] 설치된 Claude Code 2.1.332에서 질문 도구만 켜는 인자 조합과 답 반환 형식 확인(합성 질문)
+- [ ] 백엔드 계약(턴 요약, 방별 선택, `sent`·`request` 이벤트, 요청 응답 API, 프롬프트 안내)과 테스트
+- [ ] 작성란·단계 진행·요청 카드·원문 로그 UI와 단위 테스트
+- [ ] E2E·접근성 확인
+
+## 메모
+
+2026-11-26 사용자 검토(작성란 스크린샷)와 021 E2E 관찰에서 시작했다. 사용자 결정(2026-11-26):
+1. 전송 동의를 없앤다. 실행기를 고르고 보내는 동작이 전송이다.
+2. 최근 대화는 기본으로 켠다.
+3. 가명 처리 과정을 채팅에서 단계별로 보여준다. 실행 명령과 가명 입력 → CLI 화면의 가명 출력 → 결과 복원 중 → 결과.
+4. 에이전트의 선택지 등 요청을 모두 UI에서 처리한다.
+5. 요청과 답도 가명 처리를 거쳐 넘기는 것이 기본이다.
+6. 각 CLI의 원래 요청 방식과 호환되는 것이 목표다. MVP는 Claude Code로 하고, 여러 에이전트를 처리할 수 있는 구조로 만든다.
+7. 권한·프로토콜·추론 정도는 각 회사 API·CLI와 같게 하고, 지원 여부를 앱에서 확인할 수 있게 한다.
+8. 기존 정책(ADR 0002, AGENTS.md)을 개정한다. 기본 권한은 자동 모드다. 추가 요청이 들어갈 때의 가명 처리를 설계에 넣는다.
+
+Codex의 자동 모드는 `--approve-for-me`(자동 검토, `workspace-write` 샌드박스)이고, 실행 중 추가 입력은 `turn/steer`로 확인했다(2026-11-26, `codex --help`와 app-server 스키마).
+
+2026-11-26 프롬프트 발신 없이 확인한 값:
+- Claude Code 2.1.332: `--effort` `low/medium/high/xhigh/max`. `--permission-mode` `acceptEdits/auto/bypassPermissions/manual/dontAsk/plan`. `--permission-prompt-tool`과 `--input-format stream-json` 지원.
+- Codex `gpt-6.2-astra`: `supportedReasoningEfforts` `low/medium/high/xhigh/max/ultra`. 스키마의 `AskForApproval` `never/on-request/untrusted`, `SandboxMode` `read-only/workspace-write/danger-full-access`. 서버 요청: 명령 실행·파일 변경·권한 승인, 사용자 입력, MCP elicitation.
+- pooka는 지금 두 CLI 모두 3단계만 노출한다(`CliRequest.effort`, Doctor의 `{low, medium, high}` 검사).
+
+실행기·노력 수준이 방 재진입 때 초기화되는 문제도 함께 고친다. 현재 Codex 서버 요청은 실행을 끝낸다(`cli.py`의 “이 채팅은 도구와 권한 요청을 지원하지 않습니다”).
