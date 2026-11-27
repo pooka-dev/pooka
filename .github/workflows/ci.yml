@@ -50,7 +50,7 @@ jobs:
         run: uv sync --directory backend --dev
 
       - name: Run tests
-        run: uv run --directory backend pytest tests/ -v --cov=app --cov-report=xml
+        run: uv run --directory backend pytest tests/ -v --cov=app --cov-report=xml --cov-fail-under=65
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
