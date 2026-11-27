@@ -3,8 +3,9 @@ id: 261127_003_private-prerelease
 date: 2026-11-27
 task: private-prerelease
 epic: 2611-desktop-first
-status: progress
+status: done
 started-at: 2026-11-27
+completed-at: 2026-11-27
 related-code: [docs/releases/v0.1.0-rc.1.md, .github/workflows/desktop-package.yml]
 spec: [docs/specs/desktop-runtime.md]
 adr: 기존 로컬 런타임과 배포 결정 적용
@@ -20,7 +21,7 @@ links: [261125_004_macos-desktop-release, 261127_002_release-bundle-audit, 26112
 
 ## 목표
 
-저장소에 접근할 수 있는 테스터가 검증한 macOS Apple Silicon 후보와 재현 자료를 한 곳에서 받을 수 있게 한다. [설치본 검증](261125_004_macos-desktop-release.md#2026-11-27-릴리즈-후보-검증)
+저장소에 접근할 수 있는 테스터가 검증한 macOS Apple Silicon 후보와 재현 자료를 한 곳에서 받을 수 있게 한다. [설치본 검증](../progress/261125_004_macos-desktop-release.md#2026-11-27-릴리즈-후보-검증)
 
 ## 결정
 
@@ -41,5 +42,7 @@ macOS Gatekeeper 정책에 따라 테스트 설치본의 실행이 차단될 수
 
 ## 검증
 
-- 로컬 후보 DMG 369,663,964바이트와 `SHA256SUMS` 일치. [빌드 및 스모크 기록](261125_004_macos-desktop-release.md#2026-11-27-릴리즈-후보-검증)
-- GitHub 저장소 `doooss/pooka`의 가시성 `PRIVATE`, 계정 권한 `ADMIN`. 새 태그와 자산 이름은 게시 전 원격 상태와 대조한다.
+- 로컬 후보 DMG 369,663,964바이트와 `SHA256SUMS` 일치. [빌드 및 스모크 기록](../progress/261125_004_macos-desktop-release.md#2026-11-27-릴리즈-후보-검증)
+- 원격 태그 `v0.1.0-rc.1`의 대상은 `4c4394d853afaed632bc19a39e70ab55a6ae75b6`이다. 게시 전 GitHub 자산 API의 업로드 상태·크기·SHA-256을 파일 세 개와 대조했다.
+- 2026-11-27 15:06 KST에 초안을 프리릴리즈로 게시했다. `gh release view`에서 `isDraft=false`, `isPrerelease=true`를 확인했다. 새 디렉터리에서 세 자산을 다시 내려받아 `cmp`로 고지·체크섬을 대조하고 `shasum -a 256 -c SHA256SUMS`를 통과했다. DMG SHA-256은 `668d757393b9b72bb1ed1eed1d1eba91812e513079d9d3621a320b2c38ab751f`다. [GitHub 프리릴리즈](https://github.com/doooss/pooka/releases/tag/v0.1.0-rc.1)
+- 대상 저장소 `doooss/pooka`의 가시성 `PRIVATE`를 확인했다. 같은 커밋에서 macOS·Windows 패키징 검증을 실행했다. [패키징 검증](https://github.com/doooss/pooka/actions/runs/45949671995)
