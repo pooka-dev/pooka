@@ -8,7 +8,7 @@
 
 ## 데스크톱
 
-2026-11-27 일반 공개 판단은 **보류**다. 새 Mac의 파일 보호, 실제 계정의 발신, 놓친 예약·포털 복구, 서명된 설치본 업데이트의 통과 기준을 [출고 계획 HTML](../../plans/reports/release-plan.html)에 기록했다. 각 작업의 설치본 근거가 추가되면 공개 판단도 함께 갱신한다.
+2026-11-27 일반 공개 판단은 **보류**다. [PL-001 역산 계획](../../plans/001-macos-release/README.md)의 첫 작업은 [021 빈 프로필의 파일 보호](../2611-release-file-protection/pending/261127_021_first-file-protection.md)다. 후보 해시와 네 에픽의 최종 판정은 [030 공개 판정 기록](../2611-release-macos/pending/261127_030_release-decision.md)에 남긴다. 새 Mac의 파일 보호, 실제 계정의 발신, 놓친 예약·포털 복구, 서명된 설치본 업데이트의 통과 기준을 [출고 계획 HTML](../../plans/reports/release-plan.html)에 기록했다. 각 작업의 설치본 근거가 추가되면 공개 판단도 함께 갱신한다.
 
 [Phase 1·Phase 2와 OS 범위](../roadmap.md#단계별-범위)에 맞춰 아래 완료 조건을 확인한다. 설치본의 실행 순서와 결과 기록 위치는 [데스크톱 계획](../../plans/desktop-delivery/README.md)에 있다.
 

@@ -20,9 +20,13 @@ Claude Code, Codex, Gemini CLI가 같은 파일로 일을 이어갑니다. 세�
 
 | 에픽 | 범위 |
 | --- | --- |
+| [1 · 파일 보호](2611-release-file-protection/README.md) | 새 프로필의 첫 TXT와 지원 형식별 독립 보호·복원 판정 |
+| [2 · AI 입출력](2611-release-agent-io/README.md) | 이름·연락처를 유지하는 답변, 클라이언트별 실계정 승인·중단·저장 |
+| [3 · 예약·포털 복구](2611-release-schedule-recovery/README.md) | 물리 절전과 실제 포털 로그인 만료에서 같은 회차를 한 번 재개 |
+| [4 · Mac 설치·문서·공개 판정](2611-release-macos/README.md) | 서명·공증한 후보 고정, 문서·업데이트 복구와 대표 업무를 거친 공개 결정 |
 | [2611-desktop-first](2611-desktop-first/README.md) | 한 채팅방에서 자료를 읽고 Office 문서를 확정하는 로컬 전용 데스크톱 앱. macOS 설치본과 기기 내 웹 모니터링을 검증 |
 
-이 에픽의 데스크톱과 백엔드 검증은 [v1 진행 체크포인트](2611-desktop-first/v1-checkpoints.md)에서 확인합니다.
+[PL-001 공개 역산 계획](../plans/001-macos-release/README.md)에서 에픽 간 선행 조건과 첫 작업을 확인한다. 기존 데스크톱·백엔드 구현 내역은 [v1 진행 체크포인트](2611-desktop-first/v1-checkpoints.md)에서 확인합니다.
 
 ## 구조
 

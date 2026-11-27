@@ -24,7 +24,7 @@ Apply only the work authorized in the current request.
 
 ## UI/UX design
 
-For a UI/UX design or review request, use the [pooka-ux-plan skill](.claude/skills/pooka-ux-plan/SKILL.md). Start from the [design index](plans/README.md) and update the existing topic or create `plans/<slug>/README.md`. Keep requested wireframes and interaction decisions with that topic. A design-only request ends with the plan and its open questions.
+For a UI/UX design or review request, use the [pooka-ux-plan skill](.claude/skills/pooka-ux-plan/SKILL.md). Start from the [numbered plan index](plans/README.md), update an existing topic at its registered path, or register the next permanent plan number and create `plans/<NNN>-<slug>/README.md`. Keep requested wireframes and interaction decisions with that topic. A design-only request ends with the plan and its open questions.
 
 When implementing a planned interaction, read the linked design and its acceptance scenarios from the `agent-work/` task. Record verified behavior in the current specs after implementation.
 

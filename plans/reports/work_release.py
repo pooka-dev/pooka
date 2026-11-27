@@ -7,8 +7,8 @@ from pathlib import Path
 
 from content import sections_from_markdown
 
-EPIC = Path("agent-work/2611-desktop-first")
 REPORTS = Path("plans/reports")
+RELEASE_PLAN = Path("plans/001-macos-release/README.md")
 STATUS_LABELS = {
     "progress": "진행 중",
     "in-progress": "진행 중",
@@ -19,22 +19,10 @@ STATUS_LABELS = {
 TASK_HEADERS = ["상태", "작업 · 기록", "착수일", "완료일"]
 
 
-def task_register(root: Path) -> tuple[list[list[str]], Counter]:
-    epic = root / EPIC
-    files = sorted(
-        path
-        for state in ("pending", "progress", "done", "drop")
-        for path in (epic / state).glob("*.md")
-    )
-    # Only the manual tasks linked by this epic belong in its register.
-    index = (epic / "README.md").read_text(encoding="utf-8")
-    manual_paths = re.findall(
-        r"\]\((\.\./manual-task/[^)#\s]+\.md)(?:#[^)]*)?\)", index
-    )
-    files.extend(sorted({(epic / path).resolve() for path in manual_paths}))
+def task_register(root: Path, files: list[Path]) -> tuple[list[list[str]], Counter]:
     rows = []
     counts = Counter()
-    for path in files:
+    for path in sorted(files):
         record = path.read_text(encoding="utf-8")
         _, metadata, body = record.split("---", 2)
         fields = dict(re.findall(r"^([\w-]+):[ \t]*([^\n]*)$", metadata, re.MULTILINE))
@@ -66,7 +54,45 @@ def work_report(root: Path) -> dict:
     modules = sections_from_markdown(
         roadmap, headings=["모듈별 진행 상태"], link_base=root / REPORTS
     )
-    rows, counts = task_register(root)
+    work = root / "agent-work"
+    index = (work / "README.md").read_text(encoding="utf-8")
+    # Use the epic order maintained in the shared entry point.
+    epics = re.findall(
+        r"^\|\s*\[([^\]]+)\]\((\d{4}-[\w-]+/README\.md)\)", index, re.MULTILINE
+    )
+    if not epics:
+        raise ValueError("No epics registered in agent-work/README.md")
+    counts = Counter()
+    sections = []
+    manual_files = set()
+    for label, relative in epics:
+        readme = work / relative
+        files = [
+            path
+            for state in ("pending", "progress", "done", "drop")
+            for path in (readme.parent / state).glob("*.md")
+        ]
+        rows, totals = task_register(root, files)
+        counts.update(totals)
+        href = Path(os.path.relpath(readme, root / REPORTS)).as_posix()
+        sections.append(
+            {
+                "title": label,
+                "body": [f"[에픽 목표와 작업 순서]({href})"],
+                "table": {"headers": TASK_HEADERS, "rows": rows},
+            }
+        )
+        referenced = re.findall(
+            r"\]\((\.\./manual-task/[^)#\s]+\.md)(?:#[^)]*)?\)",
+            readme.read_text(encoding="utf-8"),
+        )
+        manual_files.update((readme.parent / path).resolve() for path in referenced)
+    if manual_files:
+        rows, totals = task_register(root, list(manual_files))
+        counts.update(totals)
+        sections.append(
+            {"title": "수동 작업", "table": {"headers": TASK_HEADERS, "rows": rows}}
+        )
     return {
         "title": "데스크톱·백엔드 작업표",
         "summary": (
@@ -82,7 +108,15 @@ def work_report(root: Path) -> dict:
                     if re.match(r"\d{4}-\d{2}-\d{2} 기준", line)
                 ),
             ],
-            ["작업 수", f"{len(rows)}건"],
+            [
+                "진행 기록",
+                (
+                    "[PL-001 공개 역산 계획](../001-macos-release/README.md) · "
+                    "[v1 체크포인트](../../agent-work/2611-desktop-first/v1-checkpoints.md) · "
+                    "[Phase 1·2 잔여 작업](../../agent-work/2611-desktop-first/phase-1-2-remaining.md)"
+                ),
+            ],
+            ["작업 수", f"{sum(counts.values())}건"],
             [
                 "상태별 집계",
                 " · ".join(
@@ -92,20 +126,8 @@ def work_report(root: Path) -> dict:
             ],
         ],
         "sections": [
+            *sections,
             *modules,
-            {
-                "title": "에픽 작업표",
-                "body": [
-                    (
-                        "각 작업명을 열면 완료 조건과 검증 근거를 확인할 수 있다. "
-                        "완료일은 태스크의 `completed-at` 기록을 따른다. "
-                        "[에픽](../../agent-work/2611-desktop-first/README.md) · "
-                        "[v1 체크포인트](../../agent-work/2611-desktop-first/v1-checkpoints.md) · "
-                        "[Phase 1·2 잔여 작업](../../agent-work/2611-desktop-first/phase-1-2-remaining.md)"
-                    )
-                ],
-                "table": {"headers": TASK_HEADERS, "rows": rows},
-            },
         ],
     }
 
@@ -161,9 +183,19 @@ def release_report(root: Path) -> dict:
         "summary": intro.split(" [", 1)[0],
         "meta": [
             ["계획 기준", basis],
+            [
+                "출시 에픽",
+                "[PL-001 Mac 일반 공개 역산 계획](../001-macos-release/README.md)",
+            ],
             ["계획 원본", "[데스크톱 실행·출고 계획](../desktop-delivery/README.md)"],
         ],
-        "sections": sections_from_markdown(plan, link_base=root / REPORTS),
+        "sections": [
+            *sections_from_markdown(
+                root / RELEASE_PLAN,
+                headings=["일반 공개에서 거꾸로 본 순서", "에픽별 착수와 인계"],
+            ),
+            *sections_from_markdown(plan, link_base=root / REPORTS),
+        ],
     }
 
 

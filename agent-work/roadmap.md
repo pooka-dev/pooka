@@ -10,7 +10,7 @@ POOKA v1의 대표 업무는 같은 채팅방에서 정기적으로 거래처 �
 
 [Phase 1·2 잔여 작업](2611-desktop-first/phase-1-2-remaining.md)에는 열린 수용 기준과 실환경 의존 조건을 정리했다. [라이브러리 후보와 벤치마크](../plans/module-benchmarks/README.md)에는 모듈별 비교 후보·실행법과 첫 측정을 기록했다.
 
-[데스크톱 실행·출고 계획](../plans/desktop-delivery/README.md)에서 OS별 설치 검증 순서와 기존 태스크의 연결을 확인한다.
+[PL-001 Mac 일반 공개 역산 계획](../plans/001-macos-release/README.md)에서 네 출고 에픽과 오늘 시작할 작업을 확인한다. OS별 설치와 기능별 수용 기준은 [PL-002 데스크톱 실행·출고 계획](../plans/desktop-delivery/README.md)에서 관리한다.
 
 ## 단계별 범위
 
