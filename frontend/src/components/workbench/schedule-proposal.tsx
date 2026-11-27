@@ -1,11 +1,13 @@
 "use client";
 
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { apiClient } from "@/lib/api-client";
+import { formatRunTime } from "./monitor-status";
+import type { ScheduleTaskKind } from "@/lib/schedule/contract";
 import {
   Notice,
   fieldClass,
@@ -16,7 +18,6 @@ import {
   useWorkbenchData,
 } from "./shared";
 
-type Kind = "web" | "reminder" | "review" | "summary" | "modify";
 type Recurrence = {
   interval_minutes: number;
   timezone: string;
@@ -24,12 +25,16 @@ type Recurrence = {
   weekday: number | null;
 };
 type Source = { id: string; filename: string; format: "text" | "workbook" };
-type Proposal = { id: string; deadline: string };
-type Intent = { status: "ordinary" | "needs_time" | "proposal"; recurrence: Recurrence | null };
+type Proposal = { id: string; deadline: string; next_due: string };
+type Intent = {
+  status: "ordinary" | "needs_time" | "proposal" | "unsupported_once";
+  recurrence: Recurrence | null;
+};
 
-const labels: Record<Kind, string> = {
+const labels: Record<ScheduleTaskKind, string> = {
   web: "웹 페이지 확인",
   reminder: "고정 알림",
+  checklist: "체크리스트",
   review: "방 자료 검토",
   summary: "방 자료 요약",
   modify: "XLSX 변경 초안",
@@ -42,8 +47,82 @@ const abbreviatedReservation =
   /예약(?:을)?\s*(?:(?:등록|설정)\s*)?(?:해\s*)?(?:줘|주세요|줄래요)?[.!?。]*$/u;
 const recurrencePhrase =
   /매일|날마다|매주|요일마다|분마다|분\s*간격으로|격주|평일|주말|매월|매달|매년/u;
-const command =
+const knownCommand =
   /(?:알려|확인해|실행해|점검해|보내|정리해|찾아|걸어|요약해|검토해|수정해|고쳐|바꿔|업데이트해)\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
+
+const directEnding = /[가-힣]\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
+const scheduleQuestion =
+  /(?:알림|알람|예약|스케줄).{0,24}(?:하는|하는지|되는)\s*(?:법|방법)|(?:알림|알람)(?:을|은)?\s*(?:취소|해제|삭제|조회|중지)/u;
+const taskDescription = /^[가-힣]+(?:는|던|하는지|되는지)(?=\s|$)/u;
+const onceModifier = /(?:^|\s)(?:딱\s*)?한\s*번(?:만)?(?=\s|$)/u;
+const alarmObject = /(?:^|\s)(?:알림|알람)(?:을)?\s*[가-힣]+\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
+const notRequest =
+  /(?:하지\s*(?:마|말|않)|안\s*해|예약(?:을|은)?\s*(?:취소|해제|삭제|조회|중지)|예약(?:된|\s*(?:방법|가능)|할\s*수|하는\s*(?:법|방법)))/u;
+const checklistPost =
+  /체크리스트(?:를)?\s*(?:(?:이\s*방|여기)(?:에|로)\s*)?올려\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
+const clockPrefix =
+  /^(?:(?:아침|저녁|오전|오후)\s*)?(?:\d{1,2}|열한|열두|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(?:시(?:\s*(?:반|\d{1,2}\s*분))?|:\s*\d{2})(?:에)?(?=\s|$)/u;
+const reminderCommand =
+  /^(?:(?:알림|알람)(?:을)?\s*)?(?:알려|보내|예약해|등록해|설정해|걸어)\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
+const alarmDelivery =
+  /(?:^|\s)(?:알림|알람)(?:을)?\s*(?:울려|알려|보내|걸어)\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
+const eventReminder =
+  /^.{0,80}(?:시작|종료|마감)(?:을|를)?\s*알려\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
+const alarmReservation =
+  /(?:알림|알람)(?:을)?\s*(?:예약(?:을)?\s*(?:등록|설정)?|등록|설정)(?:해\s*)?(?:줘|주세요|줄래요)?[.!?。]*$/u;
+const quotedRecord = /^(?:예시|예문|기록|이전 요청|과거 요청|대화 기록)\s*:/u;
+const recurringPrefix =
+  /^(?:(?:이걸|이것을)\s+)?(?:매일|날마다|매주\s*[월화수목금토일]요일(?:마다)?|[월화수목금토일]요일마다|(?:매\s*)?\d+\s*분(?:마다|\s*간격으로))(?:에)?\s+/u;
+
+function isDatedReminder(row: string): boolean {
+  const day = /^(?:오늘|내일|모레)\s+/u.exec(row);
+  if (!day) return false;
+  const rest = row.slice(day[0].length);
+  const normalized = rest.replace(onceModifier, " ").trim();
+  const clock = clockPrefix.exec(normalized);
+  if (!clock) return false;
+  const task = normalized.slice(clock[0].length).trim();
+  // An explicit once-only or alarm instruction gets a local decision even for a new verb.
+  return (
+    (directEnding.test(task) && onceModifier.test(rest)) ||
+    alarmObject.test(task) ||
+    alarmReservation.test(task) ||
+    reminderCommand.test(task) ||
+    eventReminder.test(task)
+  );
+}
+
+function isRecurringRequest(row: string): boolean {
+  const cadence = recurringPrefix.exec(row);
+  if (cadence) {
+    const task = row.slice(cadence[0].length);
+    return (
+      !taskDescription.test(task) &&
+      (directEnding.test(task) || abbreviatedReservation.test(task) || alarmReservation.test(task))
+    );
+  }
+  // Handle abbreviated cadence and timing that follows the subject.
+  return (
+    recurrencePhrase.test(row) &&
+    (knownCommand.test(row) ||
+      checklistPost.test(row) ||
+      alarmReservation.test(row) ||
+      abbreviatedReservation.test(row))
+  );
+}
+
+function isRecurringReminder(row: string): boolean {
+  const cadence = recurringPrefix.exec(row);
+  if (!cadence) return false;
+  const task = row.slice(cadence[0].length).replace(clockPrefix, "").trim();
+  const roomPost =
+    /(?:이\s*방|여기)(?:에|로)/u.test(task) &&
+    /공지|안내|메시지|메모|알림/u.test(task) &&
+    /(?:올려|게시해|남겨)\s*(?:줘|주세요|줄래요)[.!?。]*$/u.test(task);
+  return (
+    roomPost || reminderCommand.test(task) || alarmDelivery.test(task) || eventReminder.test(task)
+  );
+}
 
 export function isScheduleComposerCandidate(text: string): boolean {
   const plain = text
@@ -55,18 +134,24 @@ export function isScheduleComposerCandidate(text: string): boolean {
     return (
       !!row &&
       !row.startsWith(">") &&
-      (reservation.test(row) ||
-        (recurrencePhrase.test(row) && (command.test(row) || abbreviatedReservation.test(row))))
+      !quotedRecord.test(row) &&
+      (!row.endsWith("?") || row.endsWith("줄래요?")) &&
+      !notRequest.test(row) &&
+      !scheduleQuestion.test(row) &&
+      (reservation.test(row) || isDatedReminder(row) || isRecurringRequest(row))
     );
   });
 }
 
-function taskKind(text: string): Kind {
+function taskKind(text: string): ScheduleTaskKind {
   if (/https?:\/\//u.test(text)) return "web";
+  if (checklistPost.test(text.trim())) return "checklist";
+  const request = text.normalize("NFKC").trim();
+  if (alarmReservation.test(request) || isRecurringReminder(request)) return "reminder";
   if (/수정|고쳐|셀 .+바꿔/u.test(text)) return "modify";
   if (/요약/u.test(text)) return "summary";
   if (/검토/u.test(text)) return "review";
-  if (/알림|체크리스트/u.test(text)) return "reminder";
+  if (/체크리스트(?:를)?\s*예약/u.test(text)) return "checklist";
   return "web";
 }
 
@@ -82,9 +167,14 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
   const path = "/workbench/" + roomPath(room) + "/monitors";
   const formId = useId();
   const cache = useQueryClient();
-  const [kind, setKind] = useState<Kind>(() => taskKind(text));
+  const [kind, setKind] = useState<ScheduleTaskKind>(() => taskKind(text));
   const [name, setName] = useState("");
   const [instruction, setInstruction] = useState(text);
+  const [itemText, setItemText] = useState("");
+  const items = itemText
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter(Boolean);
   const [url, setUrl] = useState(() => text.match(/https?:\/\/[^\s]+/u)?.[0] ?? "");
   const [period, setPeriod] = useState(
     recurrence ? (recurrence.at_time ? "clock" : "interval") : "",
@@ -99,7 +189,12 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
   const [valueType, setValueType] = useState("text");
   const [value, setValue] = useState("");
   const [proposal, setProposal] = useState<Proposal>();
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus();
+  }, [proposal?.id]);
   const [error, setError] = useState<unknown>();
+  const requiresFreshPreview = error instanceof Error && "status" in error && error.status === 409;
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
   const needsSource = ["review", "summary", "modify"].includes(kind);
@@ -134,7 +229,13 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
     event.preventDefault();
     void act(async () => {
       let parsed: string | number | boolean | null = value;
-      if (valueType === "number") {
+      if (kind === "checklist") {
+        if (!items.length || items.length > 20)
+          throw new Error("체크리스트 항목을 1개부터 20개까지 입력하세요.");
+        if (items.some((item) => Array.from(item).length > 160))
+          throw new Error("각 체크리스트 항목을 160자 이내로 입력하세요.");
+      }
+      if (kind === "modify" && valueType === "number") {
         parsed = Number(value);
         if (!value.trim() || !Number.isFinite(parsed)) throw new Error("유효한 숫자를 입력하세요.");
       } else if (valueType === "boolean") {
@@ -152,7 +253,8 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
           weekday: period === "clock" && day ? Number(day) : null,
           task: {
             kind,
-            instruction: instruction.trim(),
+            instruction: kind === "checklist" ? name.trim() : instruction.trim(),
+            ...(kind === "checklist" && { items }),
             source_id: needsSource ? source : null,
             operation: extractive ? "leading_lines" : null,
             change:
@@ -175,7 +277,9 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
 
   return (
     <section className={sectionClass} aria-label="예약 제안">
-      <h3 className="text-heading font-semibold">{proposal ? "예약 내용 확인" : "새 예약 제안"}</h3>
+      <h3 ref={heading} tabIndex={-1} className="text-heading font-semibold">
+        {proposal ? "예약 내용 확인" : "새 예약 제안"}
+      </h3>
       {proposal ? (
         <>
           <p className="text-body break-words">
@@ -187,7 +291,23 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
               : `${day ? `매주 ${days[Number(day)]}요일` : "매일"} ${time}`}{" "}
             · {timezone}
           </p>
-          <p className="text-body break-words whitespace-pre-wrap">{instruction}</p>
+          {proposal.next_due && (
+            <p className="text-body">
+              다음 실행 예상{" "}
+              <time dateTime={proposal.next_due}>{formatRunTime(proposal.next_due, timezone)}</time>
+            </p>
+          )}
+          {kind === "checklist" ? (
+            <ul aria-label="게시할 체크리스트" className="text-body list-disc space-y-1 pl-5">
+              {items.map((item, index) => (
+                <li className="wrap-anywhere" key={index}>
+                  {item}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-body break-words whitespace-pre-wrap">{instruction}</p>
+          )}
           {extractive && <p className="text-body">{extraction} 결과는 이 방에 남습니다.</p>}
           {kind === "web" && <p className={hintClass}>{url}</p>}
           {needsSource && (
@@ -205,7 +325,7 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
             <Button
               type="button"
               size="decision"
-              disabled={busy}
+              disabled={busy || requiresFreshPreview}
               onClick={() =>
                 void act(async () => {
                   await apiClient.post(path + "/proposals/" + proposal.id + "/confirm");
@@ -235,7 +355,7 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
           </div>
         </>
       ) : (
-        <form className="space-y-3" onSubmit={preview}>
+        <form className="space-y-3" onSubmit={preview} inert={busy} aria-busy={busy}>
           <label className={fieldClass} htmlFor={formId + "-name"}>
             예약 이름
             <Input
@@ -251,7 +371,7 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
             <select
               className={selectClass}
               value={kind}
-              onChange={(event) => setKind(event.target.value as Kind)}
+              onChange={(event) => setKind(event.target.value as ScheduleTaskKind)}
             >
               {Object.entries(labels).map(([key, label]) => (
                 <option key={key} value={key}>
@@ -260,15 +380,34 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
               ))}
             </select>
           </label>
-          <label className={fieldClass}>
-            {kind === "reminder" ? "알림 내용" : "예약 메모"}
-            <Textarea
-              value={instruction}
-              required
-              maxLength={2048}
-              onChange={(event) => setInstruction(event.target.value)}
-            />
-          </label>
+          {kind === "checklist" ? (
+            <div className="space-y-1">
+              <label className={fieldClass} htmlFor={formId + "-items"}>
+                체크리스트 항목
+              </label>
+              <Textarea
+                id={formId + "-items"}
+                aria-describedby={formId + "-items-hint"}
+                value={itemText}
+                rows={4}
+                required
+                onChange={(event) => setItemText(event.target.value)}
+              />
+              <p id={formId + "-items-hint"} className={hintClass}>
+                한 줄에 한 항목씩 입력하세요. 최대 20개, 항목당 160자까지 입력할 수 있습니다.
+              </p>
+            </div>
+          ) : (
+            <label className={fieldClass}>
+              {kind === "reminder" ? "알림 내용" : "예약 메모"}
+              <Textarea
+                value={instruction}
+                required
+                maxLength={2048}
+                onChange={(event) => setInstruction(event.target.value)}
+              />
+            </label>
+          )}
           {kind === "web" && (
             <label className={fieldClass} htmlFor={formId + "-url"}>
               페이지 URL
@@ -468,13 +607,52 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
   );
 }
 
+export const ordinaryScheduleNotice = "예약 요청으로 해석하지 못했습니다.";
+
+// Bind a local detection result to this input revision, even when the user edits away and back.
+export function useScheduleFallback(text: string) {
+  const revision = useRef(0);
+  const [declined, setDeclined] = useState<string>();
+  useEffect(() => {
+    setDeclined(undefined);
+    return () => {
+      revision.current += 1;
+    };
+  }, [text]);
+  return {
+    ordinary: declined === text,
+    onOrdinary() {
+      const submitted = revision.current;
+      return () => {
+        if (revision.current === submitted) setDeclined(text);
+      };
+    },
+  };
+}
+
 export function useScheduleComposer() {
-  const [draft, setDraft] = useState<{ room: string; text: string; recurrence?: Recurrence }>();
+  const [draft, setDraft] = useState<{
+    room: string;
+    text: string;
+    recurrence?: Recurrence;
+    version: number;
+    clearConfirmedInput: () => void;
+  }>();
   const [failure, setFailure] = useState<unknown>();
   const [notice, setNotice] = useState("");
   const draftVersion = useRef(0);
+  useEffect(
+    () => () => {
+      draftVersion.current += 1;
+    },
+    [],
+  );
   return {
-    async intercept(text: string, ensureRoom: () => Promise<string>): Promise<boolean> {
+    async intercept(
+      text: string,
+      ensureRoom: () => Promise<string>,
+      clearConfirmedInput: () => void,
+    ): Promise<boolean> {
       if (!isScheduleComposerCandidate(text)) return false;
       if (draft) {
         setNotice("열려 있는 예약 제안을 먼저 확정하거나 취소하세요.");
@@ -490,8 +668,19 @@ export function useScheduleComposer() {
           { text, timezone: zone() },
         );
         if (reply.status === "ordinary") return false;
+        if (reply.status === "unsupported_once") {
+          if (version === draftVersion.current)
+            setNotice("현재는 반복 예약만 등록할 수 있습니다. 일회성 예약은 등록되지 않았습니다.");
+          return true;
+        }
         if (version === draftVersion.current)
-          setDraft({ room, text, recurrence: reply.recurrence ?? undefined });
+          setDraft({
+            room,
+            text,
+            recurrence: reply.recurrence ?? undefined,
+            version,
+            clearConfirmedInput,
+          });
       } catch (error) {
         if (version === draftVersion.current) setFailure(error);
       }
@@ -500,15 +689,21 @@ export function useScheduleComposer() {
     card: (
       <>
         {draft && (
-          <ScheduleDraft
-            key={draftVersion.current}
-            {...draft}
-            onCancel={() => setDraft(undefined)}
-            onDone={() => {
-              setDraft(undefined);
-              setNotice("POOKA에 예약을 등록했습니다.");
-            }}
-          />
+          <div className="max-h-[50dvh] overflow-y-auto overscroll-contain p-1">
+            <ScheduleDraft
+              key={draft.version}
+              room={draft.room}
+              text={draft.text}
+              recurrence={draft.recurrence}
+              onCancel={() => setDraft(undefined)}
+              onDone={() => {
+                if (draft.version !== draftVersion.current) return;
+                draft.clearConfirmedInput();
+                setDraft(undefined);
+                setNotice("POOKA에 예약을 등록했습니다.");
+              }}
+            />
+          </div>
         )}
         <Notice error={failure} />
         {notice && (

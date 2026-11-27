@@ -10,17 +10,23 @@ import {
   selectedInput,
   type InputPlan,
 } from "./cli-input-plan";
-import { isScheduleComposerCandidate } from "./schedule-proposal";
+import {
+  isScheduleComposerCandidate,
+  ordinaryScheduleNotice,
+  useScheduleFallback,
+} from "./schedule-proposal";
 
 export function CliFollowup({
   endpoint,
+  engineLabel,
   onSchedule,
   disabled,
   finished,
   onMoveDraft,
 }: {
   endpoint: string;
-  onSchedule: (text: string) => Promise<boolean>;
+  engineLabel: string;
+  onSchedule: (text: string, clearConfirmedInput: () => void) => Promise<boolean>;
   disabled: boolean;
   finished: boolean;
   onMoveDraft: (text: string) => void;
@@ -32,11 +38,13 @@ export function CliFollowup({
   const [error, setError] = useState("");
   const attempt = useRef<string | null>(null);
   const sending = useRef(false);
-  const schedule = isScheduleComposerCandidate(text);
+  const fallback = useScheduleFallback(text);
+  const schedule = isScheduleComposerCandidate(text) && !fallback.ordinary;
 
-  async function send(fragment?: number) {
+  async function send(fragment?: number, explicitMessage?: string) {
     if (disabled || sending.current || !text.trim()) return;
     const draft = text;
+    if (explicitMessage !== undefined && explicitMessage !== draft) return;
     const length = Array.from(draft).length;
     if (length > FULL_DRAFT_LIMIT) {
       setError("추가 입력은 최대 32,000자까지 검사할 수 있습니다.");
@@ -49,7 +57,18 @@ export function CliFollowup({
     setWaiting(true);
     setError("");
     try {
-      if (fragment === undefined && schedule && (await onSchedule(draft))) return;
+      if (
+        fragment === undefined &&
+        explicitMessage === undefined &&
+        isScheduleComposerCandidate(draft)
+      ) {
+        const onOrdinary = fallback.onOrdinary();
+        const intercepted = await onSchedule(draft, () => {
+          setText((current) => (current === draft ? "" : current));
+        });
+        if (!intercepted) onOrdinary();
+        return;
+      }
       if (fragment === undefined && length > CLI_TEXT_LIMIT) {
         setPlan(await planCliFollowup(endpoint, draft));
         return;
@@ -89,7 +108,7 @@ export function CliFollowup({
 
   return (
     <section
-      aria-label="Claude Code 실행 중 입력"
+      aria-label={engineLabel + " 실행 중 입력"}
       className="rounded-dialog bg-card min-w-0 space-y-2 border px-3 py-2"
     >
       <label className="text-body grid gap-1">
@@ -111,7 +130,7 @@ export function CliFollowup({
         <InputPlanReview
           key={review.id}
           plan={review}
-          label="Claude Code"
+          label={engineLabel}
           onConfirm={(index) => void send(index)}
           onClose={() => setPlan(null)}
         />
@@ -133,17 +152,30 @@ export function CliFollowup({
             type="button"
             size="decision"
             disabled={disabled || waiting || !text.trim()}
-            onClick={() => void send()}
+            onClick={() => void send(undefined, fallback.ordinary ? text : undefined)}
           >
-            {waiting ? "확인 중…" : schedule ? "예약 제안 보기" : "추가 입력 보내기"}
+            {waiting
+              ? "확인 중…"
+              : fallback.ordinary
+                ? "일반 추가 입력 보내기"
+                : schedule
+                  ? "예약 제안 보기"
+                  : "추가 입력 보내기"}
           </Button>
         ) : null}
         {!finished && (
           <p className="text-meta text-muted-foreground">
-            개인정보를 가린 뒤 현재 응답에 이어 전달합니다.
+            {schedule
+              ? "POOKA에서 예약 요청을 확인합니다."
+              : "개인정보를 가린 뒤 현재 응답에 이어 전달합니다."}
           </p>
         )}
       </div>
+      {fallback.ordinary && (
+        <p role="status" className="text-meta">
+          {ordinaryScheduleNotice}
+        </p>
+      )}
       {receipt && (
         <details className="text-body">
           <summary>추가 입력을 받았습니다 · 가명 본문</summary>

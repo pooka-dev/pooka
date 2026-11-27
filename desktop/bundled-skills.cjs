@@ -49,25 +49,25 @@ function bundledSkills(root) {
       directory.startsWith(bundleRoot + path.sep),
       `Package outside bundle: ${relative}`,
     );
-    const files = fs
-      .readdirSync(directory, { recursive: true, withFileTypes: true })
-      .filter((entry) => entry.isFile())
-      .map((entry) =>
-        path
-          .relative(directory, path.join(entry.parentPath, entry.name))
-          .split(path.sep)
-          .join("/"),
-      )
-      .sort();
-    assert.ok(files.length > 0, `Empty runtime package: ${relative}`);
+    // Disk images can decompose a Korean filename while preserving all its bytes.
+    // Use the directory entry to read the file and its NFC name for the manifest.
+    const files = new Map();
+    for (const entry of fs.readdirSync(directory, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const actualPath = path.join(entry.parentPath, entry.name);
+      const name = path.relative(directory, actualPath).split(path.sep).join("/").normalize("NFC");
+      assert.ok(!files.has(name), `Duplicate normalized runtime path: ${name}`);
+      files.set(name, actualPath);
+    }
+    assert.ok(files.size > 0, `Empty runtime package: ${relative}`);
     const contents = createHash("sha256");
-    for (const file of files) {
+    for (const file of [...files.keys()].sort()) {
       contents.update(file).update("\0");
-      contents.update(createHash("sha256").update(fs.readFileSync(path.join(directory, file))).digest());
+      contents.update(createHash("sha256").update(fs.readFileSync(files.get(file))).digest());
     }
     return {
       directory: relative,
-      fileCount: files.length,
+      fileCount: files.size,
       contentsSha256: contents.digest("hex"),
     };
   }

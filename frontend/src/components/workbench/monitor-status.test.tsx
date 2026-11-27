@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { apiClient } from "@/lib/api-client";
 import { MonitorPanel } from "./monitor-panel";
@@ -78,4 +79,65 @@ it.each([
     timeZoneName: "short",
   });
   expect(screen.getByText(occurrenceTime)).toHaveAttribute("datetime", run.created_at);
+});
+
+it("saves an explicit checklist value per run, keeps failed edits visible and reloads the server state", async () => {
+  const rule = {
+    id: "rule",
+    name: "주간 마감",
+    url: "",
+    interval_minutes: 60,
+    enabled: true,
+    timezone: "Asia/Seoul",
+    missed_count: 0,
+    last_status: "CHECKLIST_POSTED",
+    task: { kind: "checklist", instruction: "주간 마감", items: ["발주 확인"] },
+  };
+  const first = {
+    id: "first",
+    status: "CHECKLIST_POSTED",
+    summary: "• 발주 확인",
+    source_url: "",
+    created_at: "2026-11-26T00:00:00Z",
+    checklist: [{ label: "발주 확인", checked: false }],
+  };
+  const second = { ...first, id: "second", created_at: "2026-11-25T00:00:00Z" };
+  const rows = [first, second];
+  const history = vi
+    .spyOn(apiClient, "get")
+    .mockImplementation(async (path: string) =>
+      path.endsWith("/history") ? structuredClone(rows) : [rule],
+    );
+  const patch = vi
+    .spyOn(apiClient, "patch")
+    .mockRejectedValueOnce(new Error("저장 실패"))
+    .mockImplementation(async () => {
+      first.checklist = [{ label: "발주 확인", checked: true }];
+      return null;
+    });
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MonitorPanel roomId="room" onUseSource={vi.fn()} onOpenDocument={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByRole("button", { name: "실행 기록" }));
+  const [newest, older] = await screen.findAllByRole("checkbox", { name: "발주 확인" });
+  expect(screen.getAllByText("모델 호출 없음")).toHaveLength(2);
+  expect(newest).toBeDefined();
+  newest!.focus();
+  await user.keyboard("[Space]");
+  expect(await screen.findByRole("alert")).toHaveTextContent("저장 실패");
+  expect(newest).not.toBeChecked();
+  expect(newest).toHaveFocus();
+  await user.keyboard("[Space]");
+  await waitFor(() => expect(newest).toBeChecked());
+  expect(older).not.toBeChecked();
+  expect(patch).toHaveBeenCalledTimes(2);
+  expect(patch).toHaveBeenNthCalledWith(
+    2,
+    "/workbench/conversations/room/monitors/rule/runs/first/checklist/0",
+    { checked: true },
+  );
+  expect(history.mock.calls.filter(([path]) => path.endsWith("/history"))).toHaveLength(3);
 });

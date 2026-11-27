@@ -36,6 +36,7 @@ vi.mock("@/lib/api-client", () => ({
   apiClient: {
     get: vi.fn(async (path: string) => (path.includes("doctor") ? doctor : { messages: [] })),
     put: vi.fn(async () => ({})),
+    post: vi.fn(),
   },
 }));
 
@@ -400,4 +401,172 @@ it("includes newly completed recent context after refreshing the room history", 
   fireEvent.change(input, { target: { value: "이어서 질문" } });
   fireEvent.click(screen.getByRole("button", { name: "Claude Code로 보내기" }));
   await waitFor(() => expect(sent[0]).toMatchObject({ include_recent: true, recent_limit: 1 }));
+});
+
+it.each(["unchanged", "edited", "other room"])(
+  "clears only the original room composer on a confirmed schedule (%s)",
+  async (mode) => {
+    const source = "매일 오전 9시에 알려줘";
+    let finish!: () => void;
+    const confirm = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    vi.mocked(apiClient.post).mockImplementation(async (path: string) => {
+      if (path.endsWith("/schedule-detection"))
+        return {
+          status: "proposal",
+          recurrence: { interval_minutes: 1440, timezone: "UTC", weekday: null, at_time: "09:00" },
+        };
+      if (path.endsWith("/proposals")) return { id: "proposal", next_due: "2027-01-01T09:00:00Z" };
+      if (path.endsWith("/confirm")) return confirm;
+      throw new Error(path);
+    });
+    const client = new QueryClient();
+    const roomView = (id: string) => (
+      <QueryClientProvider client={client}>
+        <CliThread key={id} initialRoom={id} createRoom={vi.fn()}>
+          {null}
+        </CliThread>
+      </QueryClientProvider>
+    );
+    const view = render(roomView(room));
+    const initial = await screen.findByLabelText("CLI 입력");
+    fireEvent.change(initial, { target: { value: source } });
+    fireEvent.click(await screen.findByRole("button", { name: "예약 제안 보기" }));
+    fireEvent.change(await screen.findByLabelText("예약 이름"), { target: { value: "아침" } });
+    fireEvent.click(screen.getByRole("button", { name: "예약 미리보기" }));
+    fireEvent.click(await screen.findByRole("button", { name: "예약 확정" }));
+    expect(initial).toHaveValue(source);
+    if (mode === "edited") fireEvent.change(initial, { target: { value: "새로운 초안" } });
+    if (mode === "other room") {
+      view.rerender(roomView(run));
+      fireEvent.change(await screen.findByLabelText("CLI 입력"), { target: { value: source } });
+    }
+    await act(async () => {
+      finish();
+    });
+    if (mode !== "other room") await screen.findByText("POOKA에 예약을 등록했습니다.");
+    expect(screen.getByLabelText("CLI 입력")).toHaveValue(
+      mode === "other room" ? source : mode === "edited" ? "새로운 초안" : "",
+    );
+    expect(posts).toBe(0);
+  },
+);
+
+it("requires an explicit CLI button after a local schedule check is declined", async () => {
+  const text = "매일 오전 9시에 알려줘";
+  const check = vi
+    .mocked(apiClient.post)
+    .mockReset()
+    .mockResolvedValue({ status: "ordinary", recurrence: null });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CliThread initialRoom={room} createRoom={vi.fn()}>
+        {null}
+      </CliThread>
+    </QueryClientProvider>,
+  );
+  const input = await screen.findByLabelText("CLI 입력");
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.click(await screen.findByRole("button", { name: "예약 제안 보기" }));
+  expect(
+    await screen.findByRole("button", { name: "Claude Code로 일반 메시지 보내기" }),
+  ).toBeEnabled();
+  expect(screen.getByText("예약 요청으로 해석하지 못했습니다.")).toBeVisible();
+  expect(input).toHaveValue(text);
+  fireEvent.submit(input.closest("form")!);
+  expect(check).toHaveBeenCalledTimes(1);
+  expect(posts).toBe(0);
+  fireEvent.change(input, { target: { value: "다른 원문" } });
+  fireEvent.change(input, { target: { value: text } });
+  expect(screen.queryByRole("button", { name: "Claude Code로 일반 메시지 보내기" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "예약 제안 보기" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Claude Code로 일반 메시지 보내기" }));
+  await waitFor(() => expect(posts).toBe(1));
+  expect(check).toHaveBeenCalledTimes(2);
+});
+
+it.each(["edit away and back", "switch rooms"])(
+  "ignores a late ordinary decision after the user chooses to %s",
+  async (mode) => {
+    const text = "매일 오전 9시에 알려줘";
+    let finish!: (result: { status: "ordinary" }) => void;
+    const response = new Promise<{ status: "ordinary" }>((resolve) => {
+      finish = resolve;
+    });
+    const check = vi.mocked(apiClient.post).mockReset().mockReturnValue(response);
+    const client = new QueryClient();
+    const roomView = (id: string) => (
+      <QueryClientProvider client={client}>
+        <CliThread key={id} initialRoom={id} createRoom={vi.fn()}>
+          {null}
+        </CliThread>
+      </QueryClientProvider>
+    );
+    const view = render(roomView(room));
+    const input = await screen.findByLabelText("CLI 입력");
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.click(await screen.findByRole("button", { name: "예약 제안 보기" }));
+    await waitFor(() => expect(check).toHaveBeenCalledTimes(1));
+    if (mode === "switch rooms") view.rerender(roomView(run));
+    else fireEvent.change(input, { target: { value: "다른 원문" } });
+    fireEvent.change(await screen.findByLabelText("CLI 입력"), { target: { value: text } });
+    await act(async () => {
+      finish({ status: "ordinary" });
+    });
+    expect(screen.queryByText("예약 요청으로 해석하지 못했습니다.")).toBeNull();
+    expect(screen.getByRole("button", { name: "예약 제안 보기" })).toBeEnabled();
+    expect(posts).toBe(0);
+  },
+);
+
+it("orders a live checklist between earlier CLI turns and the next send without including it in the CLI request", async () => {
+  const history = [
+    { role: "user", content: "날짜가 없는 질문" },
+    { role: "assistant", content: "날짜가 없는 답변" },
+    { role: "user", content: "이전에 저장한 질문", started_at: "2020-01-01T08:00:00Z" },
+    { role: "assistant", content: "이전에 저장한 답변", started_at: "2020-01-01T08:00:00Z" },
+  ];
+  vi.mocked(apiClient.get)
+    .mockImplementationOnce(async () => doctor)
+    .mockImplementationOnce(async () => ({ messages: history }));
+  const client = new QueryClient();
+  const checklist = {
+    id: "daily-post",
+    role: "assistant" as const,
+    origin: "local-schedule" as const,
+    content: "출근 전 확인할 체크리스트",
+    timestamp: new Date("2020-01-01T09:00:00Z"),
+  };
+  const thread = (saved: typeof checklist[]) => (
+    <QueryClientProvider client={client}>
+      <CliThread initialRoom={room} createRoom={vi.fn()} savedMessages={saved} />
+    </QueryClientProvider>
+  );
+  const view = render(thread([]));
+  const input = await screen.findByLabelText("CLI 입력");
+  await screen.findByText("이전에 저장한 답변");
+  view.rerender(thread([checklist]));
+  await screen.findByText(checklist.content);
+  fireEvent.change(input, { target: { value: "새 문장을 적어 줘" } });
+  fireEvent.click(screen.getByRole("button", { name: "Claude Code로 보내기" }));
+  await screen.findByText("납품 예정일은");
+  const viewport = screen.getByRole("region", { name: "채팅 메시지" });
+  const orderedText = [
+    ...history.map((message) => message.content),
+    checklist.content,
+    "새 문장을 적어 줘",
+    "납품 예정일은",
+  ];
+  const indices = orderedText.map((word) => viewport.textContent!.indexOf(word));
+  expect(indices.every((index) => index >= 0)).toBe(true);
+  expect(indices).toEqual([...indices].sort((a, b) => a - b));
+  expect(screen.getAllByText(checklist.content)).toHaveLength(1);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ text: "새 문장을 적어 줘", include_recent: true });
+  expect(JSON.stringify(sent[0])).not.toContain(checklist.content);
+  await act(async () => {
+    chat?.enqueue(line({ type: "done", text: "" }));
+    chat?.close();
+  });
 });

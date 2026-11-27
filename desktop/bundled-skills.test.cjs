@@ -163,3 +163,21 @@ test("packaged verification detects changed bytes at a known runtime path", (t) 
   fs.writeFileSync(path.join(root, importedHelper), "");
   assert.throws(() => verifyBundledSkills(root), { code: "ERR_ASSERTION" });
 });
+
+test("DMG filename decomposition preserves the inventory and still detects changed bytes", (t) => {
+  const root = fixture(t);
+  const dir = path.join(root, kordoc, "templates");
+  fs.mkdirSync(dir);
+  const composed = "간이기안문_서식.hwpx";
+  const decomposed = composed.normalize("NFD");
+  // "가" sorts between the raw NFD and NFC names. The canonical name must also govern sorting.
+  fs.writeFileSync(path.join(dir, "가.hwpx"), "other fixture");
+  fs.writeFileSync(path.join(dir, composed), "document fixture");
+  writeBundledSkills(root);
+  const temporary = path.join(dir, "renaming.tmp");
+  fs.renameSync(path.join(dir, composed), temporary);
+  fs.renameSync(temporary, path.join(dir, decomposed));
+  verifyBundledSkills(root);
+  fs.writeFileSync(path.join(dir, decomposed), "changed");
+  assert.throws(() => verifyBundledSkills(root), { code: "ERR_ASSERTION" });
+});

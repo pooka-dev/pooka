@@ -19,6 +19,7 @@ export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
  */
 export const SCHEDULE_STATUS_CODES = [
   "READY",
+  "CHECKLIST_POSTED",
   "QUEUED",
   "RUNNING",
   "SUMMARIZING",
@@ -52,6 +53,12 @@ export type OccurrenceStatus = ScheduleStatusCode | "PLANNED";
 
 export type SummaryEngine =
   "diff" | "local" | "claude-local" | "managed" | "claude-managed" | "company";
+
+export type ScheduleTaskKind = "web" | "reminder" | "checklist" | "review" | "summary" | "modify";
+export interface RunChecklistItem {
+  label: string;
+  checked: boolean;
+}
 
 export type ScheduleAction = "run" | "resume" | "confirm" | "skip" | "cancel";
 
@@ -88,6 +95,7 @@ export interface RunView {
   summary: string;
   source_url: string;
   source_file_id: string | null;
+  checklist?: RunChecklistItem[];
   /** @proposed G3 – "<ISO>", "missed:<ISO>" or "manual:<uuid>"; stored on the model already. */
   occurrence?: string;
   /** @proposed G3 */

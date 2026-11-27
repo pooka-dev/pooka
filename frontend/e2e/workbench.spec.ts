@@ -385,13 +385,14 @@ test("a chat reservation stays local and posts one reminder in its room", async 
     if (request.method() === "POST" && request.url().endsWith("/cli-chat"))
       outbound.push(request.url());
   });
-  await page.getByLabel("CLI 입력").fill("매일 오후 3시에 고정 알림을 예약해");
+  await page.getByLabel("CLI 입력").fill("매일 오전 9시에 알려줘");
   await page.getByRole("button", { name: "예약 제안 보기" }).click();
   const proposal = page.getByRole("region", { name: "예약 제안" });
   await expect(proposal).toBeVisible();
   await proposal.getByLabel("예약 이름").fill("매일 자료 확인");
   await proposal.getByLabel("알림 내용").fill("자료를 검토하세요.");
-  await expect(proposal.getByLabel("시각")).toHaveValue("15:00");
+  await expect(proposal.getByLabel("업무")).toHaveValue("reminder");
+  await expect(proposal.getByLabel("시각")).toHaveValue("09:00");
   await proposal.getByRole("button", { name: "예약 미리보기" }).click();
   await expect(proposal.getByRole("heading", { name: "예약 내용 확인" })).toBeVisible();
   await proposal.getByRole("button", { name: "예약 확정" }).click();
@@ -409,6 +410,185 @@ test("a chat reservation stays local and posts one reminder in its room", async 
   await expect(rule.getByText("알림 게시", { exact: true })).toBeVisible({ timeout: 15_000 });
   await rule.getByRole("button", { name: "실행 기록", exact: true }).click();
   await expect(rule.getByText("자료를 검토하세요.", { exact: true })).toBeVisible();
+});
+
+test("a weekly checklist keeps separate progress and one local message for every run", async ({
+  page,
+}) => {
+  test.setTimeout(75_000);
+  const room = new URL(page.url()).searchParams.get("id");
+  let laterTurnAt: string | null = null;
+  await page.route(`**/runtime/rooms/${room}/cli-chat`, async (route) => {
+    if (route.request().method() !== "GET") return route.abort();
+    const response = await route.fetch();
+    expect(response.ok()).toBeTruthy();
+    return route.fulfill({
+      response,
+      json: {
+        ...(await response.json()),
+        messages: [
+          { role: "user", content: "지난 회의의 인계 사항", started_at: "2020-01-02T01:00:00Z" },
+          {
+            role: "assistant",
+            content: "인계 내용을 정리했습니다.",
+            started_at: "2020-01-02T01:00:00Z",
+          },
+          ...(laterTurnAt
+            ? [
+                { role: "user", content: "마감 후 결과 확인", started_at: laterTurnAt },
+                {
+                  role: "assistant",
+                  content: "다음 업무를 준비했습니다.",
+                  started_at: laterTurnAt,
+                },
+              ]
+            : []),
+        ],
+      },
+    });
+  });
+  await page.reload();
+  const transcript = page.getByLabel("채팅 메시지");
+  await expect(transcript.getByText("인계 내용을 정리했습니다.", { exact: true })).toBeVisible();
+  const labels = ["남은 업무 확인", "마감 자료 보관", "담당자에게 인계"];
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST") writes.push(new URL(request.url()).pathname);
+  });
+  await page.getByLabel("CLI 입력").fill("매주 금요일 4시에 이 방에 마감 체크리스트를 올려 줘.");
+  await page.getByRole("button", { name: "예약 제안 보기" }).click();
+  const proposal = page.getByRole("region", { name: "예약 제안" });
+  await expect(proposal.getByLabel("업무")).toHaveValue("checklist");
+  await proposal.getByLabel("예약 이름").fill("주간 마감 확인");
+  await proposal.getByLabel("체크리스트 항목", { exact: true }).fill(labels.join("\n"));
+  await proposal.getByRole("button", { name: "예약 미리보기" }).click();
+  for (const item of labels) await expect(proposal.getByText(item, { exact: true })).toBeVisible();
+  await expect(proposal).toContainText("매주 금요일");
+  await expect(proposal).toContainText("다음 실행 예상");
+  const stamp = await proposal.locator("time").getAttribute("datetime");
+  expect(Date.parse(stamp ?? "")).toBeGreaterThan(Date.now());
+  expect(writes.filter((path) => path.endsWith("/confirm"))).toHaveLength(0);
+  await proposal.getByRole("button", { name: "예약 확정" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "POOKA에 예약을 등록했습니다." }),
+  ).toBeVisible();
+
+  await expect(page.getByLabel("CLI 입력")).toHaveValue("");
+  const work = page.getByRole("dialog", { name: "방 작업" });
+  const rule = work
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "주간 마감 확인" }) });
+  const firstItem = rule.getByRole("checkbox", { name: labels[0], exact: true });
+  const messages = async () => {
+    const response = await page.request.get(`/api/conversations/${room}/messages`);
+    expect(response.ok()).toBeTruthy();
+    return (await response.json()).items.map((message: { content: string }) => message.content);
+  };
+  async function openHistory() {
+    await page.getByRole("button", { name: "방 작업", exact: true }).click();
+    await work.getByRole("tab", { name: "예약", exact: true }).click();
+    await rule.getByRole("button", { name: "실행 기록", exact: true }).click();
+  }
+  await openHistory();
+  await rule.getByRole("button", { name: "지금 확인", exact: true }).click();
+  await expect(firstItem).toHaveCount(1, { timeout: 15_000 });
+  for (const label of labels)
+    await expect(rule.getByRole("checkbox", { name: label })).not.toBeChecked();
+  await expect(rule.getByText("모델 호출 없음", { exact: false }).first()).toBeVisible();
+  const firstPosted = await messages();
+  expect(firstPosted).toHaveLength(1);
+  for (const label of labels) expect(firstPosted[0]).toContain(label);
+
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PATCH" && response.url().endsWith("/checklist/0"),
+  );
+  await firstItem.focus();
+  await firstItem.press("Space");
+  expect((await saved).ok()).toBeTruthy();
+  await page.keyboard.press("Escape");
+  await expect(work).toHaveCount(0);
+  const title = transcript.getByText("주간 마감 확인", { exact: true });
+  await expect(title).toHaveCount(1, { timeout: 15_000 });
+  await expect(transcript.getByText("인계 내용을 정리했습니다.", { exact: true })).toBeVisible();
+  const visibleText = await transcript.innerText();
+  expect(visibleText.indexOf("주간 마감 확인")).toBeGreaterThan(
+    visibleText.indexOf("인계 내용을 정리했습니다."),
+  );
+  const postedItems = transcript.getByRole("listitem");
+  await expect(postedItems).toHaveText(labels);
+  laterTurnAt = new Date().toISOString();
+  await page.reload();
+  await expect(title).toHaveCount(1);
+  await expect(transcript.getByText("다음 업무를 준비했습니다.", { exact: true })).toBeVisible();
+  const reopenedText = await transcript.innerText();
+  expect(reopenedText.indexOf("인계 내용을 정리했습니다.")).toBeLessThan(
+    reopenedText.indexOf("주간 마감 확인"),
+  );
+  expect(reopenedText.indexOf("주간 마감 확인")).toBeLessThan(
+    reopenedText.indexOf("다음 업무를 준비했습니다."),
+  );
+  await openHistory();
+  await expect(firstItem).toBeChecked();
+  await rule.getByRole("button", { name: "지금 확인", exact: true }).click();
+  await expect(firstItem).toHaveCount(2, { timeout: 15_000 });
+  for (const label of labels)
+    await expect(rule.getByRole("checkbox", { name: label }).first()).not.toBeChecked();
+  await expect(firstItem.last()).toBeChecked();
+  const both = await messages();
+  expect(both).toHaveLength(2);
+  for (const message of both) for (const label of labels) expect(message).toContain(label);
+  expect(writes.filter((path) => path.endsWith("/confirm"))).toHaveLength(1);
+  expect(writes.filter((path) => path.endsWith("/cli-chat"))).toHaveLength(0);
+});
+
+test("a one-time request stays in the composer and recurring web checks still select a URL", async ({
+  page,
+}) => {
+  await page.keyboard.press("Escape");
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST") writes.push(new URL(request.url()).pathname);
+  });
+  await expect(page.getByRole("dialog", { name: "방 작업" })).toHaveCount(0);
+  // Keep a protocol mismatch from dispatching a real CLI during this regression.
+  await page.route("**/cli-chat", (route) =>
+    route.request().method() === "POST" ? route.abort() : route.continue(),
+  );
+  const input = page.getByLabel("CLI 입력");
+  const oneTimeRequests = [
+    "내일 아침 9시에 알려줘",
+    "내일 아침 9시에 알림 예약해줘",
+    "내일 9시에 한 번만 알려줘",
+  ];
+  for (const text of oneTimeRequests) {
+    await input.fill(text);
+    const detected = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/schedule-detection") && response.request().method() === "POST",
+    );
+    await page.getByRole("button", { name: "예약 제안 보기", exact: true }).click();
+    expect((await (await detected).json()).status).toBe("unsupported_once");
+    await expect(page.getByText(/일회성 예약은 등록되지 않았습니다/)).toBeVisible();
+    await expect(input).toHaveValue(text);
+  }
+  const proposal = page.getByRole("region", { name: "예약 제안" });
+  await expect(proposal).toHaveCount(0);
+  await input.fill("1분마다 고정 알림을 예약해");
+  await page.getByRole("button", { name: "예약 제안 보기" }).click();
+  await expect(proposal.getByLabel("업무")).toHaveValue("reminder");
+  await expect(proposal.getByLabel("분 간격", { exact: true })).toHaveValue("1");
+  await proposal.getByRole("button", { name: "취소", exact: true }).click();
+  await expect(input).toHaveValue("1분마다 고정 알림을 예약해");
+  await input.fill("매일 오전 9시에 알람 설정해줘");
+  await page.getByRole("button", { name: "예약 제안 보기" }).click();
+  await expect(proposal.getByLabel("업무")).toHaveValue("reminder");
+  await expect(proposal.getByLabel("시각")).toHaveValue("09:00");
+  await proposal.getByRole("button", { name: "취소", exact: true }).click();
+  await input.fill("매일 오전 9시에 https://example.com/notice 확인해 줘");
+  await page.getByRole("button", { name: "예약 제안 보기" }).click();
+  await expect(proposal.getByLabel("업무")).toHaveValue("web");
+  expect(writes.filter((path) => /\/(cli-chat|proposals|confirm)$/.test(path))).toHaveLength(0);
 });
 
 test("chat waits for the startup schedule check before showing its composer", async ({ page }) => {

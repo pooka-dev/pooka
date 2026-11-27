@@ -20,6 +20,7 @@ export interface RawMessage {
   created_at: string;
   tool_calls?: RawToolCall[] | null;
   thinking?: string | null;
+  model_name?: string | null;
   user_rating?: number | null;
   rating_count?: { likes: number; dislikes: number } | null;
   files?: ChatMessageFile[] | null;
@@ -69,6 +70,9 @@ export function conversationMessageToChatMessage(msg: RawMessage): ChatMessage {
   return {
     id: msg.id,
     role: msg.role,
+    ...(msg.role === "assistant" && msg.model_name === "local-schedule"
+      ? { origin: "local-schedule" as const }
+      : {}),
     content: msg.content,
     thinking: msg.thinking ?? undefined,
     timestamp: new Date(msg.created_at),

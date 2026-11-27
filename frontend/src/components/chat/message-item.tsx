@@ -12,7 +12,7 @@ import { CopyButton } from "./copy-button";
 import { RatingButtons } from "./rating-buttons";
 import { useChatStore, useFilePreviewStore } from "@/stores";
 import { useSourcesPanelStore } from "@/stores/sources-panel-store";
-import { Bot, FileText, Globe, Paperclip, RefreshCw, User } from "lucide-react";
+import { Bot, CalendarClock, FileText, Globe, Paperclip, RefreshCw, User } from "lucide-react";
 import Image from "next/image";
 import { useAuthStore } from "@/stores";
 import { getFileUrl } from "@/lib/file-api";
@@ -79,6 +79,28 @@ function TextBubble({
   );
 }
 
+function ScheduledPost({ text }: { text: string }) {
+  const separator = text.indexOf("\n\n");
+  if (separator < 0) return <p className="text-body wrap-anywhere whitespace-pre-wrap">{text}</p>;
+  const title = text.slice(0, separator);
+  const body = text.slice(separator + 2);
+  const lines = body.split("\n");
+  return (
+    <div className="text-body max-w-prose space-y-1 wrap-anywhere">
+      <p className="font-medium whitespace-pre-wrap">{title}</p>
+      {lines.every((line) => line.startsWith("• ")) ? (
+        <ul aria-label="예약 게시 항목" className="list-disc space-y-1 pl-5">
+          {lines.map((line, index) => (
+            <li key={index}>{line.slice(2)}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="whitespace-pre-wrap">{body}</p>
+      )}
+    </div>
+  );
+}
+
 function SourcesButton({
   sources,
   onClick,
@@ -116,6 +138,7 @@ interface MessageItemProps {
 
 export function MessageItem({ message, groupPosition, onRegenerate }: MessageItemProps) {
   const isUser = message.role === "user";
+  const scheduled = message.origin === "local-schedule";
   const updateMessage = useChatStore((state) => state.updateMessage);
   const openPreview = (file: ChatMessageFile, invoker: HTMLButtonElement) => {
     useSourcesPanelStore.getState().close();
@@ -142,7 +165,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
         isUser && "flex-row-reverse",
       )}
     >
-      <span className="sr-only">{isUser ? "나" : "에이전트"}</span>
+      <span className="sr-only">{isUser ? "나" : scheduled ? "POOKA 예약" : "에이전트"}</span>
       {isGrouped && !isUser && (
         <div
           className="bg-border absolute left-[15px] w-0.5 sm:left-[17px]"
@@ -173,6 +196,8 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
           />
         ) : isUser ? (
           <User className="h-4 w-4" />
+        ) : scheduled ? (
+          <CalendarClock aria-hidden className="h-4 w-4 sm:h-5 sm:w-5" />
         ) : (
           <Bot className="h-4 w-4 sm:h-5 sm:w-5" />
         )}
@@ -226,6 +251,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
           })()}
 
         {(() => {
+          if (scheduled) return <ScheduledPost text={message.content} />;
           const rawParts = message.parts ?? [];
           const parts = rawParts;
           const useParts = !isUser && parts.length > 0;
@@ -366,7 +392,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                 isUser ? "bg-secondary hover:bg-secondary/80" : "bg-muted hover:bg-muted/80",
               )}
             />
-            {!isUser && onRegenerate && (
+            {!isUser && !scheduled && onRegenerate && (
               <button
                 type="button"
                 onClick={onRegenerate}
@@ -377,7 +403,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                 <RefreshCw className="h-3 w-3" />
               </button>
             )}
-            {!isUser && (
+            {!isUser && !scheduled && (
               <RatingButtons
                 messageId={message.id}
                 conversationId={message.conversationId ?? ""}

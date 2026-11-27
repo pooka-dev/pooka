@@ -35,6 +35,7 @@ const STATUS: Record<OccurrenceStatus, Omit<ScheduleStatusInfo, "unknown">> = {
   QUEUED: { group: "running", tone: "neutral", label: "실행 대기" },
   RUNNING: { group: "running", tone: "neutral", label: "페이지 확인 중" },
   SUMMARIZING: { group: "running", tone: "neutral", label: "변경분 요약 중" },
+  CHECKLIST_POSTED: { group: "done", tone: "success", label: "체크리스트 게시" },
   CHANGED: { group: "done", tone: "success", label: "변경 감지" },
   BASELINE_SAVED: { group: "done", tone: "success", label: "기준 페이지 저장" },
   COLLECTED: { group: "done", tone: "success", label: "수집 완료" },

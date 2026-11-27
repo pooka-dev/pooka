@@ -1,0 +1,66 @@
+{
+  "cliPosts": 0,
+  "registrations": 1,
+  "missedApprovals": 1,
+  "steps": [
+    {
+      "action": "실행 전에 요일·시각·실제 다음 회차와 세 항목이 보이고 등록 건수는 0",
+      "time": "2026-11-27T02:28:41.803Z",
+      "nextDue": "2026-12-03T19:00:00Z"
+    },
+    {
+      "action": "예약을 확정하자 제출한 원문이 입력란에서 지워짐",
+      "time": "2026-11-27T02:28:43.687Z"
+    },
+    {
+      "action": "열려 있던 채팅 본문에 중복 없이 제목과 세 항목 표시",
+      "time": "2026-11-27T02:28:49.300Z"
+    },
+    {
+      "action": "예약 한 건에서 첫 회차를 실행해 방 메시지 한 건 게시, 키보드로 1개 완료",
+      "time": "2026-11-27T02:28:49.322Z",
+      "registrationCount": 1,
+      "firstRun": "41c3087d-50c8-44b0-9f6c-03d1b64cabaf",
+      "messages": 1
+    },
+    {
+      "action": "동일 프로필 재실행 후 체크 상태 보존, 밀린 여러 회차를 먼저 보여줌",
+      "time": "2026-11-27T02:28:54.132Z",
+      "missed": 3,
+      "syntheticDue": "2026-11-12 19:00:00.000000",
+      "successfulBeforeDecision": 1
+    },
+    {
+      "action": "밀린 세 회차를 한 번 실행, 새 체크리스트는 미완료 3개, 이전 체크는 유지",
+      "time": "2026-11-27T02:29:01.011Z",
+      "actualMissed": 3,
+      "runs": [
+        {
+          "id": "222f3072-efc9-4748-89c8-573703465b46",
+          "checked": [
+            false,
+            false,
+            false
+          ]
+        },
+        {
+          "id": "41c3087d-50c8-44b0-9f6c-03d1b64cabaf",
+          "checked": [
+            true,
+            false,
+            false
+          ]
+        }
+      ],
+      "messages": 2,
+      "missedApprovals": 1,
+      "cliPosts": 0,
+      "registrations": 1
+    }
+  ],
+  "pass": true,
+  "platform": "macOS 26.5.2 arm64",
+  "version": "0.1.0",
+  "dmgSha256": "cd716e600025423988d48f28917d4d085ef9e5f078b2b3e0c29fa99625d53773",
+  "fixture": "임시 프로필에서 앱 완전 종료 후 주간 회차의 next_due를 21일 앞당겨 세 회차 누락을 재현했다."
+}

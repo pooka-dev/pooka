@@ -1,6 +1,7 @@
 /** Korean labels and guidance for the run statuses the room monitor records. */
 
 const labels: Record<string, string> = {
+  CHECKLIST_POSTED: "체크리스트 게시",
   REMINDER_POSTED: "알림 게시",
   ROOM_REVIEW_READY: "검토 자료 준비",
   ROOM_SUMMARY_READY: "발췌 요약 완료",
@@ -59,4 +60,14 @@ export function monitorStatusLabel(code: string): string {
 
 export function monitorStatusGuidance(code: string): string | undefined {
   return guidance[code];
+}
+
+export function formatRunTime(value: string, timezone: string) {
+  const date = new Date(value);
+  try {
+    return date.toLocaleString(undefined, { timeZone: timezone, timeZoneName: "short" });
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return date.toLocaleString(undefined, { timeZone: "UTC", timeZoneName: "short" });
+  }
 }

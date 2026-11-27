@@ -8,8 +8,10 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { apiClient } from "@/lib/api-client";
+import { RunChecklist } from "./run-checklist";
+import type { RunChecklistItem, ScheduleTaskKind } from "@/lib/schedule/contract";
 import { describeScheduleStatus } from "@/lib/schedule/status";
-import { monitorStatusGuidance, monitorStatusLabel } from "./monitor-status";
+import { formatRunTime, monitorStatusGuidance, monitorStatusLabel } from "./monitor-status";
 import {
   Notice,
   WorkbenchStatus,
@@ -32,7 +34,7 @@ interface RuleForm {
   selector: string;
   at_time?: string | null;
   weekday?: number | null;
-  task?: { kind: "web" | "reminder" | "review" | "summary" | "modify"; instruction: string } | null;
+  task?: { kind: ScheduleTaskKind; instruction: string; items?: string[] } | null;
   summary_engine?: string;
   allow_external?: boolean;
   response_scope?: { path: string; field: string } | null;
@@ -55,6 +57,7 @@ interface History {
   source_file_id?: string | null;
   checkpoint?: string | null;
   document_run_id?: string | null;
+  checklist?: RunChecklistItem[];
 }
 type UseSource = (id: string, name: string) => void;
 type OpenDocument = (runId: string) => void;
@@ -67,16 +70,6 @@ const checkpointLabels: Record<string, string> = {
   collected: "자료 읽기",
   published: "결과 저장",
 };
-
-function formatRunTime(value: string, timezone: string) {
-  const date = new Date(value);
-  try {
-    return date.toLocaleString(undefined, { timeZone: timezone, timeZoneName: "short" });
-  } catch (error) {
-    if (!(error instanceof RangeError)) throw error;
-    return date.toLocaleString(undefined, { timeZone: "UTC", timeZoneName: "short" });
-  }
-}
 
 function MonitorRunStatus({ code, live }: { code: string; live?: boolean }) {
   const tone = code === "FAILED" ? "danger" : describeScheduleStatus(code).tone;
@@ -465,6 +458,11 @@ function RunHistory({
   return (
     <div className="text-body space-y-2">
       <Notice error={history.error} />
+      {history.isError && (
+        <Button type="button" size="sm" variant="outline" onClick={() => void history.refetch()}>
+          실행 기록 다시 조회
+        </Button>
+      )}
       {history.isPending && <p>기록 조회 중…</p>}
       {history.data?.length === 0 && <p>실행 기록이 없습니다.</p>}
       <ol className="divide-y">
@@ -476,7 +474,13 @@ function RunHistory({
                 {formatRunTime(h.created_at, timezone)}
               </time>
             </div>
-            {h.summary ? (
+            {h.status === "CHECKLIST_POSTED" && h.checklist?.length ? (
+              <RunChecklist
+                path={"/workbench/" + path + "/runs/" + h.id + "/checklist"}
+                items={h.checklist}
+                refresh={history.refetch}
+              />
+            ) : h.summary ? (
               <p className="wrap-anywhere whitespace-pre-wrap">{h.summary}</p>
             ) : (
               monitorStatusGuidance(h.status) && (
@@ -670,7 +674,13 @@ function RuleCard({
               }}
             />
           )}
-          {r.task && r.task.kind !== "web" && <p className={hintClass}>{r.task.instruction}</p>}
+          {r.task?.kind === "checklist" ? (
+            <ul aria-label="게시할 체크리스트" className="text-body list-disc space-y-1 pl-5">
+              {r.task.items?.map((item, index) => <li key={index} className="wrap-anywhere">{item}</li>)}
+            </ul>
+          ) : (
+            r.task && r.task.kind !== "web" && <p className={hintClass}>{r.task.instruction}</p>
+          )}
           {deleting ? (
             <div className="text-body flex flex-wrap items-center gap-2">
               예약을 삭제할까요?

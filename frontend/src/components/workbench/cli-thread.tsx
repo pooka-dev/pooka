@@ -7,14 +7,15 @@ import {
   AssistantRuntimeProvider,
   ComposerPrimitive,
   ExportedMessageRepository,
-  MessagePrimitive,
   ThreadPrimitive,
   useAuiState,
   type ThreadHistoryAdapter,
 } from "@assistant-ui/react";
 import { fromAgUiMessages, useAgUiRuntime } from "@assistant-ui/react-ag-ui";
-import { MarkdownContent } from "@/components/chat/markdown-content";
+import type { ChatMessage } from "@/types";
+import { RoomTimeline } from "./room-timeline";
 import { ChatControls } from "@/components/chat/chat-controls";
+import { MessageList } from "@/components/chat/message-list";
 import { Button } from "@/components/ui/button";
 import { cliEventStream, type CliQuestionData, type CliStatus } from "@/lib/cli-agui";
 import {
@@ -39,7 +40,7 @@ import {
 } from "./cli-input-plan";
 import { CliFollowup } from "./cli-followup";
 import { CliQuestion } from "./cli-question";
-import { isScheduleComposerCandidate, useScheduleComposer } from "./schedule-proposal";
+import { isScheduleComposerCandidate, ordinaryScheduleNotice, useScheduleComposer, useScheduleFallback } from "./schedule-proposal";
 import {
   CliSessionView,
   useSessionFeed,
@@ -55,7 +56,7 @@ import {
   type RuntimeInfo,
 } from "./shared";
 
-type CliMessage = { role: "user" | "assistant"; content: string };
+type CliMessage = { role: "user" | "assistant"; content: string; started_at?: string };
 type CliTranscript = { messages: CliMessage[]; preferences?: CliChatPreference | null };
 type Submission = InputDestination & {
   text: string;
@@ -68,7 +69,7 @@ type Submission = InputDestination & {
 type CreateRoom = (prompt: string, signal?: AbortSignal | null) => Promise<string>;
 const RECENT_LIMIT = 3;
 const EMPTY_HISTORY: CliMessage[] = [];
-const markdownParts = { Text: ({ text }: { text: string }) => <MarkdownContent content={text} /> };
+const EMPTY_ROOM_MESSAGES: ChatMessage[] = [];
 
 interface CliThreadProps {
   initialRoom: string | null;
@@ -76,7 +77,8 @@ interface CliThreadProps {
   /** Shown in the session view as "<room> · 읽기 전용". */
   roomTitle?: string;
   detailOpen?: boolean;
-  children: ReactNode;
+  children?: ReactNode;
+  savedMessages?: ChatMessage[];
 }
 
 /** The runner name a response shows, independent of the doctor's longer labels. */
@@ -112,6 +114,7 @@ export function CliThread({
   roomTitle,
   detailOpen,
   children,
+  savedMessages = EMPTY_ROOM_MESSAGES,
 }: CliThreadProps) {
   const [openedRoom] = useState(initialRoom);
   const doctor = useWorkbenchData<Doctor>("runtime/doctor");
@@ -133,6 +136,7 @@ export function CliThread({
     return (
       <div className="p-4" role="status">
         {children}
+        {savedMessages.length > 0 && <MessageList messages={savedMessages} />}
         {historyError ? (
           <>
             <Notice error={historyError} />
@@ -152,6 +156,7 @@ export function CliThread({
       createRoom={createRoom}
       roomTitle={roomTitle}
       detailOpen={detailOpen}
+      savedMessages={savedMessages}
       history={history.data?.messages ?? EMPTY_HISTORY}
       initialPreference={history.data?.preferences ?? null}
       engines={candidates}
@@ -165,6 +170,7 @@ export function CliThread({
 }
 
 function InteractiveThread({
+  savedMessages = EMPTY_ROOM_MESSAGES,
   initialRoom,
   history,
   initialPreference,
@@ -360,7 +366,7 @@ function InteractiveThread({
     [agent],
   );
 
-  const [adapters] = useState(() => {
+  const [{ adapters, historyTimes }] = useState(() => {
     const saved = history.map((m, i): Message => ({
       id: "history-" + i,
       role: m.role,
@@ -368,7 +374,13 @@ function InteractiveThread({
     }));
     const snapshot = ExportedMessageRepository.fromArray(fromAgUiMessages(saved));
     const adapter: ThreadHistoryAdapter = { load: async () => snapshot, append: async () => {} };
-    return { history: adapter };
+    const historyTimes = new Map(
+      saved.map((message, index) => {
+        const start = history[index]?.started_at;
+        return [message.id, start ? Date.parse(start) : null] as const;
+      }),
+    );
+    return { adapters: { history: adapter }, historyTimes };
   });
   const runtime = useAgUiRuntime({ agent, adapters, onError: setError });
   draft.current = (text) => {
@@ -403,10 +415,11 @@ function InteractiveThread({
     composer.send();
   }
 
-  async function prepareInput() {
+  async function prepareInput(onOrdinary: () => void, explicitMessage?: string) {
     const composer = runtime.thread.composer;
     const source = composer.getState().text;
     if (!source.trim() || preparingNow.current || busy) return;
+    if (explicitMessage !== undefined && explicitMessage !== source) return;
     preparingNow.current = true;
     setPreparing(true);
     setError(null);
@@ -419,8 +432,13 @@ function InteractiveThread({
         activeRoom.current = room;
         return room;
       };
-      if (isScheduleComposerCandidate(source) && (await schedule.intercept(source, ensureRoom)))
+      if (explicitMessage === undefined && isScheduleComposerCandidate(source)) {
+        const intercepted = await schedule.intercept(source, ensureRoom, () => {
+          if (composer.getState().text === source) composer.setText("");
+        });
+        if (!intercepted) onOrdinary();
         return;
+      }
       if (composer.getState().text !== source || !ready) return;
       const destination = { engine, effort, recentLimit: includeRecent ? recentTurns : 0 };
       if (length <= CLI_TEXT_LIMIT) {
@@ -507,24 +525,7 @@ function InteractiveThread({
           className="focus-visible:outline-ring min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 focus-visible:outline-2 focus-visible:-outline-offset-2 sm:px-6"
         >
           {children}
-          <ThreadPrimitive.Messages>
-            {({ message }) => (
-              <MessagePrimitive.Root
-                className={
-                  message.role === "user"
-                    ? "bg-muted rounded-card ml-auto w-fit max-w-[86%] min-w-0 px-3 py-2"
-                    : "max-w-prose min-w-0 px-1 py-2"
-                }
-              >
-                <span className="sr-only">{message.role === "user" ? "나" : "에이전트"}</span>
-                <div className="text-body wrap-anywhere whitespace-pre-wrap">
-                  <MessagePrimitive.Parts
-                    components={message.role === "assistant" ? markdownParts : undefined}
-                  />
-                </div>
-              </MessagePrimitive.Root>
-            )}
-          </ThreadPrimitive.Messages>
+          <RoomTimeline saved={savedMessages} historyTimes={historyTimes} />
           {current && (
             <section aria-labelledby="cli-response-title" className="max-w-prose space-y-2 px-1">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -687,9 +688,12 @@ function InteractiveThread({
           )}
           {current?.run && current.followup && (
             <CliFollowup
+              engineLabel={runnerLabel(current.engine)}
               key={current.run}
               endpoint={`/api/workbench/runtime/rooms/${current.room}/cli-runs/${current.run}/input`}
-              onSchedule={(text) => schedule.intercept(text, async () => current.room)}
+              onSchedule={(text, clearConfirmedInput) =>
+                schedule.intercept(text, async () => current.room, clearConfirmedInput)
+              }
               disabled={
                 !!current.question ||
                 (current.phase !== "running" && current.phase !== "connecting")
@@ -759,12 +763,13 @@ function Composer({
   plan: InitialInputPlan | null;
   onClosePlan: () => void;
   onConfirmFragment: (index: number) => void;
-  onSubmit: () => Promise<void>;
+  onSubmit: (onOrdinary: () => void, explicitMessage?: string) => Promise<void>;
 }) {
   const running = useAuiState((s) => s.thread.isRunning);
   const text = useAuiState((s) => s.composer.text);
   const canSend = useAuiState((s) => s.composer.canSend) && !!text.trim();
-  const localSchedule = isScheduleComposerCandidate(text);
+  const fallback = useScheduleFallback(text);
+  const localSchedule = isScheduleComposerCandidate(text) && !fallback.ordinary;
   const readyToSend = ready || localSchedule;
   const review =
     plan?.source === text &&
@@ -783,7 +788,16 @@ function Composer({
         className="bg-card border-input rounded-dialog grid min-w-0 gap-1.5 border p-1.5"
         onSubmit={(event) => {
           event.preventDefault();
-          if (readyToSend && canSend && !running && !busy && !preparing && !review) void onSubmit();
+          if (
+            !fallback.ordinary &&
+            readyToSend &&
+            canSend &&
+            !running &&
+            !busy &&
+            !preparing &&
+            !review
+          )
+            void onSubmit(fallback.onOrdinary());
         }}
       >
         <ComposerPrimitive.Input
@@ -792,7 +806,9 @@ function Composer({
           aria-describedby="cli-composer-scope"
           cancelOnEscape={false}
           placeholder="에이전트에게 보낼 메시지"
-          submitMode={readyToSend && !busy && !preparing && !review ? "enter" : "none"}
+          submitMode={
+            !fallback.ordinary && readyToSend && !busy && !preparing && !review ? "enter" : "none"
+          }
           disabled={running}
         />
         {review && (
@@ -836,28 +852,44 @@ function Composer({
             </ComposerPrimitive.Cancel>
           ) : !review ? (
             <Button
-              type="submit"
+              type={fallback.ordinary ? "button" : "submit"}
+              onClick={
+                fallback.ordinary ? () => void onSubmit(fallback.onOrdinary(), text) : undefined
+              }
               size="decision"
               disabled={!readyToSend || !canSend || busy || preparing}
             >
               {preparing
                 ? "입력 확인 중…"
-                : localSchedule
-                  ? "예약 제안 보기"
-                  : label
-                    ? `${label}로 보내기`
-                    : "CLI에 보내기"}
+                : fallback.ordinary
+                  ? (label || "CLI") + "로 일반 메시지 보내기"
+                  : localSchedule
+                    ? "예약 제안 보기"
+                    : label
+                      ? `${label}로 보내기`
+                      : "CLI에 보내기"}
             </Button>
           ) : null}
         </div>
       </ComposerPrimitive.Root>
+      {fallback.ordinary && (
+        <p role="status" className="text-meta px-2">
+          {ordinaryScheduleNotice}
+        </p>
+      )}
       <p
         id="cli-composer-scope"
         className="text-meta text-muted-foreground px-2 pb-1 wrap-anywhere"
       >
-        {selectedEngine?.location === "external" &&
-          `외부 추론${selectedEngine.model ? ` · ${selectedEngine.model}` : ""} · `}
-        탐지한 개인정보를 이 기기에서 가명으로 바꿔 보냅니다.
+        {localSchedule ? (
+          "POOKA에서 예약 요청을 확인합니다."
+        ) : (
+          <>
+            {selectedEngine?.location === "external" &&
+              `외부 추론${selectedEngine.model ? ` · ${selectedEngine.model}` : ""} · `}
+            탐지한 개인정보를 이 기기에서 가명으로 바꿔 보냅니다.
+          </>
+        )}
       </p>
     </div>
   );

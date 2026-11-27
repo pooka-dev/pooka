@@ -6,7 +6,7 @@ import dynamic from "next/dynamic";
 import { PanelLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useConversations } from "@/hooks";
-import { conversationMessagesToChatMessages } from "@/lib/conversation-to-chat";
+import { useSavedRoomMessages } from "./saved-room-messages";
 import { useChatSidebarStore, useCliRunGuardStore, useConversationStore, useFilePreviewStore } from "@/stores";
 import { useSourcesPanelStore } from "@/stores/sources-panel-store";
 import { A2uiHostProvider } from "@/components/a2ui";
@@ -14,7 +14,6 @@ import { CliThread } from "@/components/workbench/cli-thread";
 import { MissedSchedules, useMissedSchedules } from "@/components/workbench/missed-schedules";
 import { SessionDockContext, useDetailWidth } from "@/components/workbench/session-dock";
 import { FilePreviewPanel } from "./file-preview-panel";
-import { MessageList } from "./message-list";
 import { SourcesPanel } from "./sources-panel";
 
 const RoomWorkbench = dynamic(() =>
@@ -101,13 +100,7 @@ export function ChatContainer({ sidebar }: { sidebar: ReactNode }) {
     [createConversation, selectConversation],
   );
 
-  const saved = useMemo(
-    () =>
-      conversationMessagesToChatMessages(
-        currentMessages.filter((m) => m.conversation_id === currentConversationId),
-      ),
-    [currentMessages, currentConversationId],
-  );
+  const saved = useSavedRoomMessages(currentConversationId, currentMessages);
   const title = conversations.find((c) => c.id === currentConversationId)?.title;
   // The CLI session view docks here when the chat and the panel both fit.
   const row = useRef<HTMLDivElement>(null);
@@ -197,9 +190,8 @@ export function ChatContainer({ sidebar }: { sidebar: ReactNode }) {
                       createRoom={createRoom}
                       roomTitle={title || (currentConversationId ? "대화" : "새 대화")}
                       detailOpen={detailOpen || sourcesOpen}
-                    >
-                      {saved.length > 0 && <MessageList messages={saved} />}
-                    </CliThread>
+                      savedMessages={saved}
+                    />
                   </section>
                   <div ref={setDock} className="contents" />
                   <FilePreviewPanel />

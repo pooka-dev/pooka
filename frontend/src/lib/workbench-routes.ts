@@ -20,7 +20,7 @@ const allowed = {
     columns,
     monitors,
     "schedules/missed",
-    `${monitors}/(?:task-sources|external-destinations)`,
+    `${monitors}/(?:task-sources|external-destinations|posts)`,
     `${monitors}/${uuid}/history`,
   ],
   POST: [
@@ -48,7 +48,7 @@ const allowed = {
     "runtime/local-model",
     "storage",
   ],
-  PATCH: [`${monitors}/${uuid}`],
+  PATCH: [`${monitors}/${uuid}`, `${monitors}/${uuid}/runs/${uuid}/checklist/(?:[0-9]|1[0-9])`],
   DELETE: [column, `pages/${uuid}`, `runtime/rooms/${uuid}/aliases`, `${monitors}/${uuid}`, `${monitors}/proposals/${uuid}`],
 };
 const routes = new Map(
