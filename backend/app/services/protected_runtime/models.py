@@ -1,11 +1,12 @@
 """SQLite preferences and room-approved aliases. Token mappings exist only in RAM."""
 
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import JSON, ForeignKey, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base
+from app.db.base import Base, UTCDateTime
 
 
 class RuntimePriority(Base):
@@ -45,6 +46,7 @@ class CliTurn(Base):
         Uuid, ForeignKey("conversations.id", ondelete="CASCADE"), index=True
     )
     engine: Mapped[str] = mapped_column(String(16))
+    started_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     prompt: Mapped[str] = mapped_column(String)
     answer: Mapped[str] = mapped_column(String)
 

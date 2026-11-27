@@ -15,7 +15,7 @@ from app.schemas.monitor import (
     ScheduleIntentInput,
     ScheduleIntentRead,
 )
-from pipeline.schedule_intent import looks_like_schedule, recognize
+from pipeline.schedule_intent import is_one_time_reminder, looks_like_schedule, recognize
 
 
 class Task(BaseModel):
@@ -70,6 +70,8 @@ def detect_intent(body: ScheduleIntentInput) -> ScheduleDetection:
     timing = preview_intent(body)
     if timing is not None:
         return ScheduleDetection(status="proposal", recurrence=timing)
+    if is_one_time_reminder(body.text):
+        return ScheduleDetection(status="unsupported_once")
     return ScheduleDetection(status="needs_time" if looks_like_schedule(body.text) else "ordinary")
 
 

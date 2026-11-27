@@ -105,6 +105,11 @@ async def test_local_proposal_confirmation_and_recovery_are_idempotent(schedule_
     history = (await client.get(path + f"/{rule_id}/history")).json()
     assert len(history) == 1
     assert history[0]["status"] == "REMINDER_POSTED"
+    assert history[0]["checklist"] == []
+    response = await client.patch(
+        path + f"/{rule_id}/runs/{history[0]['id']}/checklist/0", json={"checked": True}
+    )
+    assert response.status_code == 404
     assert history[0]["checkpoint"] == "room-task"
     async with factory.begin() as db:
         assert await db.scalar(select(func.count()).select_from(Message)) == 1
@@ -488,3 +493,349 @@ async def test_manual_run_cannot_bypass_an_unreconciled_wake(schedule_api, monke
     assert missed.status_code == 200 and missed.json()[0]["missed_count"] == 1
     async with factory.begin() as db:
         assert await service.claim_job(db, now) is None
+
+
+@pytest.mark.anyio
+async def test_weekly_checklist_occurrences_are_local_independent_and_room_owned(
+    schedule_api, monkeypatch
+):
+    factory, room, client, path = schedule_api
+    detection = await client.post(
+        path + "/schedule-detection",
+        json={
+            "text": "매주 금요일 4시에 이 방에 마감 체크리스트를 올려 줘.",
+            "timezone": "Asia/Seoul",
+        },
+    )
+    recurrence = detection.json()["recurrence"]
+    assert detection.json()["status"] == "proposal"
+    assert (recurrence["weekday"], recurrence["at_time"]) == (4, "04:00")
+    labels = ["자료 확인", "담당자 서명", "마감 공유"]
+    body = {
+        "name": "주간 마감",
+        "url": "",
+        **recurrence,
+        "task": {
+            "kind": "checklist",
+            "instruction": "마감 체크리스트",
+            "items": ["  자료 확인  ", *labels[1:]],
+        },
+    }
+    old_rule = (await client.get(path)).json()[0]["id"]
+    proposed = await client.post(path + "/proposals", json=body)
+    assert proposed.status_code == 201, proposed.text
+    assert len((await client.get(path)).json()) == 1
+    async with factory.begin() as db:
+        assert await db.scalar(select(func.count()).select_from(Message)) == 0
+        (await db.get(MonitorRule, UUID(old_rule))).enabled = False
+    confirmed = await client.post(path + "/proposals/" + proposed.json()["id"] + "/confirm")
+    assert confirmed.status_code == 200, confirmed.text
+    rule = confirmed.json()
+    assert rule["next_due"] == proposed.json()["next_due"]
+    assert rule["task"]["items"] == labels
+    rule_path = path + "/" + rule["id"]
+
+    async def unexpected_capture(*_args):
+        pytest.fail("The local checklist launched a browser")
+
+    async def run_at_due():
+        async with factory.begin() as db:
+            stored = await service.get_rule(db, room.id, UUID(rule["id"]))
+            assert await service.advance_due(db, stored.next_due) == 1
+            job = await service.claim_job(db, datetime.now(UTC))
+            assert job
+        await service.run_job(job, factory.begin, unexpected_capture)
+        await service.run_job(job, factory.begin, unexpected_capture)
+        return (await client.get(rule_path + "/history")).json()[0]
+
+    first = await run_at_due()
+    unchecked = [{"label": label, "checked": False} for label in labels]
+    assert first["status"] == "CHECKLIST_POSTED" and first["checklist"] == unchecked
+    async with factory.begin() as db:
+        posted = (await db.scalars(select(Message).where(Message.conversation_id == room.id))).one()
+        assert posted.model_name == "local-schedule" and all(
+            label in posted.content for label in labels
+        )
+    suffix = "/runs/" + first["id"] + "/checklist/"
+    item_path = rule_path + suffix
+    checks = await asyncio.gather(
+        *(client.patch(item_path + str(index), json={"checked": True}) for index in (0, 1, 1))
+    )
+    assert [response.status_code for response in checks] == [204] * 3
+    second = await run_at_due()
+    assert second["id"] != first["id"] and second["checklist"] == unchecked
+    assert (await client.patch(item_path + "0", json={"checked": False})).status_code == 204
+    assert (await client.patch(item_path + "1", json={"checked": "false"})).status_code == 422
+    for index, status in ((-1, 422), (3, 404), (20, 422)):
+        assert (
+            await client.patch(item_path + str(index), json={"checked": False})
+        ).status_code == status
+    assert (
+        await client.patch(path + "/" + old_rule + suffix + "1", json={"checked": False})
+    ).status_code == 404
+    other_room = uuid4()
+    async with factory.begin() as db:
+        db.add(Conversation(id=other_room, user_id=room.user_id))
+    wrong_room_path = item_path.replace(str(room.id), str(other_room))
+    assert (await client.patch(wrong_room_path + "1", json={"checked": False})).status_code == 404
+    with monkeypatch.context() as context:
+        context.setitem(
+            app.dependency_overrides, get_current_user, lambda: SimpleNamespace(id=uuid4())
+        )
+        assert (await client.patch(item_path + "1", json={"checked": False})).status_code == 404
+    latest, saved = (await client.get(rule_path + "/history")).json()
+    assert latest["checklist"] == unchecked
+    assert [item["checked"] for item in saved["checklist"]] == [False, True, False]
+    async with factory.begin() as db:
+        assert await db.scalar(select(func.count()).select_from(Message)) == 2
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("kind", "items"),
+    [
+        ("checklist", []),
+        ("checklist", [" "]),
+        ("checklist", ["a\nb"]),
+        ("checklist", ["a" * 161]),
+        ("checklist", ["a"] * 21),
+        ("reminder", ["a"]),
+    ],
+)
+async def test_proposal_rejects_invalid_checklist_items(schedule_api, kind, items):
+    _, _, client, path = schedule_api
+    task = {"kind": kind, "instruction": "자료 확인", "items": items}
+    assert (
+        await client.post(path + "/proposals", json={**reminder(), "task": task})
+    ).status_code == 422
+
+
+@pytest.mark.anyio
+async def test_desktop_intent_contract_matches_cli_guard(schedule_api):
+    import json
+    from pathlib import Path
+
+    from pipeline.schedule_intent import looks_like_schedule
+
+    _, _, client, path = schedule_api
+    examples = Path(__file__).parent / "fixtures/schedule/desktop-inputs.json"
+    for case in json.loads(examples.read_text(encoding="utf-8")):
+        text, status = case["text"], case["status"]
+        response = await client.post(path + "/schedule-detection", json={"text": text})
+        assert response.json()["status"] == status, text
+        assert looks_like_schedule(text) == (status != "ordinary"), text
+
+
+@pytest.mark.anyio
+async def test_one_time_reminders_and_incomplete_recurring_requests_stay_local(schedule_api):
+    from pipeline.schedule_intent import looks_like_schedule
+
+    _, _, client, path = schedule_api
+    for text, status in (
+        ("내일 아침 9시에 알려줘", "unsupported_once"),
+        ("내일 아침 9시에 알림 예약해줘", "unsupported_once"),
+        ("내일 9시에 한 번만 알려줘", "unsupported_once"),
+        ("내일 오전 9시에 딱 한 번 알림 예약해줘", "unsupported_once"),
+        ("내일 9시에 회의 알림을 예약해줘", "unsupported_once"),
+        ("내일 9시에 회의 시작을 알려줘", "unsupported_once"),
+        ("내일 9시에 비가 올지 알려줘", "ordinary"),
+        ("내일 9시에 회의가 있는지 알려줘", "ordinary"),
+        ("내일 9시에 현재 가격을 알려줘", "ordinary"),
+        ("\u2018내일 9시에 한 번만 알려줘\u2019의 뜻을 알려줘", "ordinary"),
+        ("내일 9시에 회의 알림을 예약하지 마", "ordinary"),
+        ("내일 회의 내용을 매일 알려줘", "needs_time"),
+        ("매일 오전 9시에 알려줘", "proposal"),
+        ("'내일 아침 9시에 알려줘'라는 요청의 기록을 보여줘", "ordinary"),
+        ("어제 아침 9시에 보낸 알림을 알려줘", "ordinary"),
+        ("과거 요청: 내일 아침 9시에 알림 예약해줘", "ordinary"),
+        ("내일 아침 9시에 알림 예약해줘?", "ordinary"),
+        ("내일 아침 9시에 알림 예약하지 마", "ordinary"),
+        ("내일 아침 9시에 예약된 알림을 취소해줘", "ordinary"),
+    ):
+        result = await client.post(path + "/schedule-detection", json={"text": text})
+        assert result.json()["status"] == status, text
+        assert (result.json()["recurrence"] is None) == (status != "proposal")
+        # The CLI preflight, first turn and follow-up routes use this guard before dispatch.
+        assert looks_like_schedule(text) == (status != "ordinary"), text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "text",
+    [
+        "내일 아침 9시에 알림 예약해줘",
+        "내일 9시에 한 번만 알려줘",
+        "내일 오전 9시에 딱 한 번 알림 예약해줘",
+        "내일 9시에 회의 알림을 예약해줘",
+        "내일 오전 9시에 알림을 한 번만 보내줘",
+        "매일 오전 9시에 알람 설정해줘",
+        "내일 오전 9시에 알람을 한 번만 울려줘",
+        "내일 한 번만 오전 9시에 알려줘",
+        "내일 아침 9시에 한 번만 알려줘.\n내용은 '마감 확인'이야.",
+    ],
+)
+async def test_schedule_request_cannot_reach_first_turn_or_live_cli_inputs(schedule_api, text):
+    from app.services.protected_runtime.input_plan import CLI_TEXT_LIMIT
+
+    _, room, client, _ = schedule_api
+    base = f"{settings.API_V1_STR}/runtime/rooms/{room.id}"
+    run_path = f"{base}/cli-runs/{uuid4()}"
+    long_text = "가" * CLI_TEXT_LIMIT + "\n" + text
+    for url, body in (
+        (
+            base + "/cli-chat",
+            {"engine": "claude", "text": text, "allow_external": True, "protected": False},
+        ),
+        (base + "/cli-input-plan", {"engine": "claude", "text": long_text}),
+        (run_path + "/input", {"attempt": str(uuid4()), "text": text}),
+        (run_path + "/input-plan", {"text": long_text}),
+        (run_path + "/answer", {"question": "q", "answers": [{"text": text}]}),
+    ):
+        response = await client.post(url, json=body)
+        assert response.status_code == 422, response.text
+        error = response.json()["error"]
+        assert error["code"] == "VALIDATION_ERROR" and "예약" in error["message"]
+
+
+@pytest.mark.anyio
+async def test_posts_returns_latest_thirty_only_from_room_in_chronological_order(
+    schedule_api, monkeypatch
+):
+    factory, room, client, path = schedule_api
+    timestamp = datetime.now(UTC)
+    other = uuid4()
+    ids = [UUID(int=n + 1) for n in range(33)]
+    async with factory.begin() as db:
+        db.add(Conversation(id=other, user_id=room.user_id))
+        await db.flush()
+        for n in reversed(range(len(ids))):
+            db.add(
+                Message(
+                    id=ids[n],
+                    conversation_id=room.id,
+                    role="assistant",
+                    model_name="local-schedule",
+                    content=str(n),
+                    created_at=timestamp + timedelta(seconds=n // 3),
+                )
+            )
+        db.add_all(
+            [
+                Message(
+                    conversation_id=room.id,
+                    role="user",
+                    content="사용자 글",
+                    model_name="local-schedule",
+                ),
+                Message(
+                    conversation_id=room.id,
+                    role="assistant",
+                    content="CLI 답변",
+                    model_name="claude",
+                ),
+                Message(
+                    conversation_id=other,
+                    role="assistant",
+                    content="다른 방",
+                    model_name="local-schedule",
+                ),
+            ]
+        )
+    response = await client.get(path + "/posts")
+    assert response.status_code == 200, response.text
+    posts = response.json()
+    assert [post["id"] for post in posts] == [str(item) for item in ids[-30:]]
+    assert all(post["conversation_id"] == str(room.id) for post in posts)
+    assert set(posts[0]) == {"id", "conversation_id", "role", "content", "created_at", "model_name"}
+    assert (await client.get(path + "/posts")).json() == posts
+    elsewhere = (await client.get(path.replace(str(room.id), str(other)) + "/posts")).json()
+    assert [post["content"] for post in elsewhere] == ["다른 방"]
+    monkeypatch.setitem(
+        app.dependency_overrides, get_current_user, lambda: SimpleNamespace(id=uuid4())
+    )
+    assert (await client.get(path + "/posts")).status_code == 404
+
+
+@pytest.mark.anyio
+async def test_weekly_first_occurrence_must_still_be_in_the_future_at_confirmation(
+    schedule_api, monkeypatch
+):
+    from zoneinfo import ZoneInfo
+
+    from app.services.monitoring import proposals
+
+    _, _, client, path = schedule_api
+    seoul = ZoneInfo("Asia/Seoul")
+    # Friday 03:59 KST. A weekly rule previewed here should say 04:00 that same day.
+    now = datetime(2026, 11, 27, 3, 59, tzinfo=seoul).astimezone(UTC)
+    monkeypatch.setattr(proposals, "utc_now", lambda: now)
+    body = {**reminder(), "at_time": "04:00", "weekday": 4, "timezone": "Asia/Seoul"}
+    view = (await client.post(path + "/proposals", json=body)).json()
+    expected = now + timedelta(minutes=1)
+    assert datetime.fromisoformat(view["next_due"]) == expected
+
+    now += timedelta(minutes=2)
+    confirm = path + "/proposals/" + view["id"] + "/confirm"
+    rejected = await client.post(confirm)
+    assert (
+        rejected.status_code == 409
+        and rejected.json()["error"]["code"] == "SCHEDULE_REVIEW_REQUIRED"
+    )
+    assert len((await client.get(path)).json()) == 1
+    assert (await client.delete(path + "/proposals/" + view["id"])).status_code == 204
+    assert (await client.post(confirm)).status_code == 409
+
+    fresh = (await client.post(path + "/proposals", json=body)).json()
+    assert datetime.fromisoformat(fresh["next_due"]) == expected + timedelta(weeks=1)
+    confirmed = await client.post(path + "/proposals/" + fresh["id"] + "/confirm")
+    assert confirmed.status_code == 200 and confirmed.json()["next_due"] == fresh["next_due"]
+
+
+@pytest.mark.anyio
+async def test_interval_rule_pins_preview_and_confirmed_retries_survive_expiration(
+    schedule_api, monkeypatch
+):
+    from app.services.monitoring import proposals
+
+    _, _, client, path = schedule_api
+    now = datetime(2026, 11, 27, 1, 2, 3, tzinfo=UTC)
+    monkeypatch.setattr(proposals, "utc_now", lambda: now)
+    first, stale = [
+        (await client.post(path + "/proposals", json=reminder())).json() for _ in range(2)
+    ]
+    assert datetime.fromisoformat(first["next_due"]) == now + timedelta(minutes=5)
+    now += timedelta(minutes=4)
+    confirm = path + "/proposals/" + first["id"] + "/confirm"
+    saved = await client.post(confirm)
+    assert saved.status_code == 200 and saved.json()["next_due"] == first["next_due"]
+    now += timedelta(minutes=1)  # Exactly at the reviewed occurrence is already due.
+    rejected = await client.post(path + "/proposals/" + stale["id"] + "/confirm")
+    assert (
+        rejected.status_code == 409
+        and rejected.json()["error"]["code"] == "SCHEDULE_REVIEW_REQUIRED"
+    )
+    now += timedelta(hours=1)
+    retry = await client.post(confirm)
+    assert retry.status_code == 200 and retry.json() == saved.json()
+    assert len((await client.get(path)).json()) == 2
+
+
+@pytest.mark.anyio
+async def test_unconfirmed_legacy_proposal_requires_review_of_its_first_occurrence(schedule_api):
+    factory, room, client, path = schedule_api
+    async with factory.begin() as db:
+        old = ScheduleProposal(
+            conversation_id=room.id,
+            owner_id=room.user_id,
+            data=reminder(),
+            deadline=datetime.now(UTC) + timedelta(minutes=10),
+        )
+        db.add(old)
+        await db.flush()
+        proposal_id = old.id
+    rejected = await client.post(path + f"/proposals/{proposal_id}/confirm")
+    assert (
+        rejected.status_code == 409
+        and rejected.json()["error"]["code"] == "SCHEDULE_REVIEW_REQUIRED"
+    )
+    assert len((await client.get(path)).json()) == 1

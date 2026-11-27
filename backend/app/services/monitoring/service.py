@@ -76,12 +76,15 @@ async def get_rule(db: AsyncSession, room: UUID, rule_id: UUID) -> MonitorRule:
     return rule
 
 
-async def create(db: AsyncSession, room: UUID, body: MonitorInput) -> MonitorRule:
+async def create(
+    db: AsyncSession, room: UUID, body: MonitorInput, *, first_due: datetime | None = None
+) -> MonitorRule:
     await validate_task(db, room, body.task)
     rule = MonitorRule(
         conversation_id=room,
         **body.model_dump(mode="json", exclude={"external_consent_destination"}),
-        next_due=next_due(
+        next_due=first_due
+        or next_due(
             datetime.now(UTC), body.interval_minutes, body.timezone, body.at_time, body.weekday
         ),
     )

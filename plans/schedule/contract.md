@@ -30,8 +30,13 @@
 | --- | --- |
 | `GET ""` | `MonitorView[]`. 규칙 정의(`name`, `url`, `selector`, `at_time` `HH:MM`, `weekday` 0=월요일, `interval_minutes`, `timezone` IANA 기본 `UTC`, `summary_engine`, `allow_external`, `response_scope`, `account`)와 `enabled`, `next_due`(UTC), `missed_count`, `last_status` |
 | `POST "/schedule-intent"` | 방 소유자가 `text`와 선택적인 IANA `timezone`(기본 `UTC`)을 보낸다. 분 간격·매일·매주 한 요일을 인식해 `interval_minutes`, `timezone`, `at_time`, `weekday`를 반환한다. 모호하거나 지원하지 않는 주기는 `200`과 `null`, 잘못된 시간대는 `422`다. |
+| `POST "/schedule-detection"` | `status`로 일반 대화, 주기 확인, 해석한 주기, 단발 알림(`unsupported_once`)을 구분한다. 단발 알림은 `recurrence: null`이다. |
+| `POST "/proposals"` | 예약안과 만료 시각, 서버가 계산한 다음 실행 예상(`next_due`)을 반환한다. 체크리스트는 `task.kind = checklist`와 순서가 있는 `items`를 저장한다. 확인 전에는 실행되지 않는다. |
+| `POST "/proposals/{proposal_id}/confirm"` | 미리 본 첫 실행 시각을 그대로 등록한다. 그 시각이 이미 지나면 규칙을 생성하지 않고 409와 `SCHEDULE_REVIEW_REQUIRED`를 반환한다. 이미 확정한 요청을 재전송하면 같은 규칙을 돌려준다. |
+| `GET "/posts"` | 방 소유자에게 최근 로컬 예약 게시물 최대 30개를 시간순으로 돌려준다. 방 대화는 같은 메시지 ID를 한 번만 표시한다. |
+| `PATCH "/{rule_id}/runs/{run_id}/checklist/{index}"` | `{"checked": true}` 또는 `false`로 해당 회차의 0부터 시작하는 항목 하나만 갱신한다. 성공은 204다. |
 | `POST ""` | URL·읽을 범위·주기가 포함된 `MonitorInput`으로 규칙을 등록한다. 미리보기 요청은 규칙이나 회차를 저장하지 않는다. |
-| `GET "/{rule_id}/history"` | `RunView[]` 최근 100건, 최신순. `id`, `status`, `created_at`, `summary`, `source_url`, `source_file_id` |
+| `GET "/{rule_id}/history"` | `RunView[]` 최근 100건, 최신순. `id`, `status`, `created_at`, `summary`, `source_url`, `source_file_id`. `CHECKLIST_POSTED` 회차에는 확인 상태 `checklist: [{label, checked}]`가 들어가고 기존 회차는 빈 배열을 받는다. |
 | `POST "/{rule_id}/{action}"` | `action`은 `run`, `resume`, `confirm`, `skip`, `cancel`. 갱신된 `MonitorView` |
 | `PATCH "/{rule_id}"`, `DELETE "/{rule_id}"` | 규칙 수정·삭제. 시간 변경은 이후 모든 회차에 적용된다 |
 
@@ -43,6 +48,7 @@ BE 예약 서비스가 실제로 쓰는 값과 FE 라벨을 맞춘 표다. FE의
 
 | 코드 | 묶음 | 칩 | 문구 |
 | --- | --- | --- | --- |
+| `CHECKLIST_POSTED` | 완료 | 성공 | 체크리스트 게시 |
 | `WAITING_AUTH` | 확인 필요 | 주의 | 로그인 대기 |
 | `SKIPPED_MISSED` | 확인 필요 | 주의 | 놓친 예약 건너뜀 |
 | `EXPIRED` | 확인 필요 | 주의 | 확인 시간 만료 |

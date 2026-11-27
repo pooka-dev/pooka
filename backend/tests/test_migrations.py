@@ -85,3 +85,34 @@ def test_room_cli_preferences_keep_the_latest_historical_engine(
     with closing(sqlite3.connect(sqlite_db_path)) as db:
         rows = db.execute("SELECT conversation_id, engine, effort FROM room_cli_preferences")
         assert set(rows) == {(cli_room, "codex", "medium"), (other_room, "claude", "medium")}
+        assert list(db.execute("SELECT DISTINCT started_at FROM cli_turns")) == [(None,)]
+
+
+def test_historical_monitor_run_upgrades_to_an_empty_checklist(
+    run_alembic: Callable[..., str], sqlite_db_path: Path
+) -> None:
+    run_alembic("upgrade", "0041_file_pseudonym_vault")
+    room, rule, run = (uuid4().hex for _ in range(3))
+    due = "2026-11-25 09:00:00"
+    with closing(sqlite3.connect(sqlite_db_path)) as db:
+        db.execute("INSERT INTO conversations (id, created_at) VALUES (?, ?)", (room, due))
+        db.execute(
+            "INSERT INTO monitor_rules (id, conversation_id, name, url, selector, interval_minutes, "
+            "timezone, enabled, next_due, missed_count, last_status) "
+            "VALUES (?, ?, '어제 알림', '', 'main', 60, 'UTC', 1, ?, 0, 'REMINDER_POSTED')",
+            (rule, room, due),
+        )
+        db.execute(
+            "INSERT INTO monitor_runs (id, rule_id, occurrence, status, created_at, summary, source_url) "
+            "VALUES (?, ?, ?, 'REMINDER_POSTED', ?, '이전 알림', '')",
+            (run, rule, due, due),
+        )
+        db.commit()
+    run_alembic("upgrade", "head")
+    with closing(sqlite3.connect(sqlite_db_path)) as db:
+        assert db.execute(
+            "SELECT summary, checklist FROM monitor_runs WHERE id = ?", (run,)
+        ).fetchone() == (
+            "이전 알림",
+            "[]",
+        )

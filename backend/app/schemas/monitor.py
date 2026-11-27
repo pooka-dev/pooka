@@ -88,14 +88,19 @@ class ScheduledCellChange(CellAddress):
 
 class ScheduledTask(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    kind: Literal["web", "reminder", "review", "summary", "modify"]
+    kind: Literal["web", "reminder", "checklist", "review", "summary", "modify"]
     instruction: Annotated[str, Field(min_length=1, max_length=2048)]
     source_id: UUID | None = None
     operation: Literal["leading_lines"] | None = None
     change: ScheduledCellChange | None = None
+    items: list[Annotated[str, Field(min_length=1, max_length=160, pattern=r"^[^\r\n]+$")]] = Field(
+        default_factory=list, max_length=20
+    )
 
     @model_validator(mode="after")
     def check_targets(self) -> Self:
+        if (self.kind == "checklist") != bool(self.items):
+            raise ValueError("Provide checklist items only for a checklist")
         if (self.kind in {"review", "summary", "modify"}) != (self.source_id is not None):
             raise ValueError("Select one source from this room")
         if (self.kind in {"review", "summary"}) != (self.operation == "leading_lines"):
@@ -192,10 +197,11 @@ class ScheduleProposalRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     deadline: datetime
+    next_due: datetime
 
 
 class ScheduleDetection(BaseModel):
-    status: Literal["ordinary", "needs_time", "proposal"]
+    status: Literal["ordinary", "needs_time", "unsupported_once", "proposal"]
     recurrence: ScheduleIntentRead | None = None
 
 
@@ -213,6 +219,26 @@ class MissedSchedule(BaseModel):
     missed_count: int
 
 
+class SchedulePost(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    conversation_id: UUID
+    role: Literal["assistant"]
+    content: str
+    created_at: datetime
+    model_name: Literal["local-schedule"]
+
+
+class ChecklistItem(BaseModel):
+    label: str
+    checked: bool
+
+
+class ChecklistUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    checked: StrictBool
+
+
 class RunView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
@@ -223,3 +249,4 @@ class RunView(BaseModel):
     source_file_id: UUID | None
     checkpoint: str | None
     document_run_id: UUID | None
+    checklist: list[ChecklistItem]

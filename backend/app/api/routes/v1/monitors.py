@@ -1,12 +1,14 @@
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Path, Response
 from sqlalchemy import select
 
 from app.api.deps import CurrentUser, DBSession, DBWriteSession
+from app.db.models.conversation import Message
 from app.db.models.monitor import MonitorRule, MonitorRun
 from app.schemas.monitor import (
+    ChecklistUpdate,
     LegacyMonitorInput,
     MissedSchedule,
     MonitorEdit,
@@ -16,13 +18,14 @@ from app.schemas.monitor import (
     ScheduleDetection,
     ScheduleIntentInput,
     ScheduleIntentRead,
+    SchedulePost,
     ScheduleProposalRead,
     ScheduleSource,
 )
 from app.services.monitoring import consent, proposals, service
 from app.services.monitoring.definition import YamlInput, detect_intent, preview, preview_intent
 from app.services.monitoring.search import PublicResult, SearchHandoff, SearchRequest, public_search
-from app.services.monitoring.tasks import sources
+from app.services.monitoring.tasks import set_checklist_item, sources
 from app.services.protected_runtime import room_dictionary
 
 router = APIRouter(tags=["monitoring"])
@@ -93,6 +96,22 @@ async def external_destinations(room: UUID, db: DBSession, user: CurrentUser) ->
     }
 
 
+@room_router.get("/posts", response_model=list[SchedulePost])
+async def schedule_posts(room: UUID, db: DBSession, user: CurrentUser) -> Any:
+    await service.check_room(db, room, user.id)
+    recent = await db.scalars(
+        select(Message)
+        .where(
+            Message.conversation_id == room,
+            Message.role == "assistant",
+            Message.model_name == "local-schedule",
+        )
+        .order_by(Message.created_at.desc(), Message.id.desc())
+        .limit(30)
+    )
+    return list(reversed(recent.all()))
+
+
 @room_router.get("/task-sources", response_model=list[ScheduleSource])
 async def task_sources(room: UUID, db: DBSession, user: CurrentUser) -> Any:
     await service.check_room(db, room, user.id)
@@ -136,6 +155,20 @@ async def edit_rule(
 async def delete_rule(room: UUID, rule_id: UUID, db: DBWriteSession, user: CurrentUser) -> Response:
     await service.check_room(db, room, user.id)
     await db.delete(await service.get_rule(db, room, rule_id))
+    return Response(status_code=204)
+
+
+@room_router.patch("/{rule_id}/runs/{run_id}/checklist/{index}", status_code=204)
+async def update_checklist_item(
+    room: UUID,
+    rule_id: UUID,
+    run_id: UUID,
+    index: Annotated[int, Path(ge=0, le=19)],
+    body: ChecklistUpdate,
+    db: DBWriteSession,
+    user: CurrentUser,
+) -> Response:
+    await set_checklist_item(db, room, user.id, rule_id, run_id, index, body.checked)
     return Response(status_code=204)
 
 

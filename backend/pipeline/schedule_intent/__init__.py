@@ -1,6 +1,7 @@
 """Recognize a Korean recurring request locally and return a recurrence for preview."""
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from unicodedata import normalize
 
@@ -33,15 +34,35 @@ _CLOCK = re.compile(
     r"(?::\s*(?P<colon>[0-9]{2})|시(?:\s*(?:(?P<minutes>[0-9]{1,2})\s*분|(?P<half>반)))?)"
     r"(?:에)?(?=$|\s|[,.;!?])"
 )
+_QUOTED_RECORD = re.compile(r"^(?:예시|예문|기록|이전 요청|과거 요청|대화 기록)\s*:")
+_RELATIVE_DAY = re.compile(r"^(?:오늘|내일|모레)\s+")
+# Korean allows the once-only modifier before or after the object.
+_ONCE = re.compile(r"(?<!\S)(?:딱\s*)?한\s*번(?:만)?(?=\s|$)")
+_ALARM_REGISTRATION = (
+    r"(?:알림|알람)(?:을)?\s*(?:예약(?:을)?\s*(?:등록|설정)?|등록|설정)"
+    r"(?:해\s*)?(?:줘|주세요|줄래요)?[.!?。]*$"
+)
+_REGISTER_ALARM = re.compile(_ALARM_REGISTRATION)
+_DIRECT_COMMAND = re.compile(r"(?:줘|주세요|줄래요)[.!?。]*$")
+_ALARM_ACTION = re.compile(
+    r"(?:알림|알람)(?:을|를)?\s*(?:울려|보내|걸어|설정해|등록해)\s*(?:줘|주세요|줄래요)[.!?。]*$"
+)
+_REMINDER_COMMAND = re.compile(
+    r"(?:(?:(?:알림|알람)(?:을)?\s*)?(?:알려|보내|예약해|설정해|걸어)"
+    r"|[\w-][\w -]{0,79}\s+(?:알림|알람)(?:을)?\s*(?:보내|걸어)"
+    r"|(?:[\w-][\w -]{0,79}\s+)?(?:시작|종료|마감)(?:을|를)?\s*알려)"
+    r"\s*(?:줘|주세요|줄래요)[.!?。]*$"
+    r"|(?:[\w-][\w -]{0,79}\s+)?" + _ALARM_REGISTRATION
+)
 _RESERVATION = re.compile(
     r"(?<!\w)예약(?:을)?\s*(?:(?:등록|설정)\s*)?(?:해\s*)?(?:줘|주세요|줄래요)?[.!?。]*$"
 )
 _TASK = re.compile(
-    r"(?:알려|확인해|실행해|점검해|보내|정리해|찾아|걸어|요약해|검토해|수정해|고쳐|바꿔|업데이트해)\s*(?:줘|주세요|줄래요)[.!?。]*$"
+    r"(?:알려|올려|확인해|실행해|점검해|보내|정리해|찾아|걸어|요약해|검토해|수정해|고쳐|바꿔|업데이트해)\s*(?:줘|주세요|줄래요)[.!?。]*$"
 )
 _NOT_REQUEST = re.compile(
     r"(?:하지\s*(?:마|말|않)|안\s*해|예약(?:을|은)?\s*(?:취소|해제|삭제|조회|중지)|"
-    r"예약(?:된|\s*(?:방법|가능)|할\s*수|하는\s*(?:법|방법)))"
+    r"(?:알람|알림)(?:을|를)?\s*(?:취소|해제|삭제|조회|중지|꺼|끄)|예약(?:된|\s*(?:방법|가능)|할\s*수|하는\s*(?:법|방법)))"
 )
 _OTHER_CADENCE = re.compile(
     r"(?:격주|평일(?:마다)?|주말(?:마다)?|매월|매달|매년|하루\s*걸러|한\s*번만|"
@@ -101,10 +122,14 @@ def recognize(text: str) -> ScheduleIntent | None:
     if len(text) > 2048 or len(text.splitlines()) != 1:
         return None
     request = normalize("NFKC", text).strip()
-    if request.startswith(">"):
+    if request.startswith(">") or _QUOTED_RECORD.match(request):
         return None
     request = _QUOTE.sub(" ", request).strip()
-    explicit = _RESERVATION.search(request) is not None
+    explicit = bool(
+        _RESERVATION.search(request)
+        or _REGISTER_ALARM.search(request)
+        or _ALARM_ACTION.search(request)
+    )
     if (
         (request.endswith("?") and not request.endswith("줄래요?"))
         or _NOT_REQUEST.search(request)
@@ -138,16 +163,52 @@ def recognize(text: str) -> ScheduleIntent | None:
     return ScheduleIntent(at_time=at_time, weekday=_WEEKDAYS.index(day) if day else None)
 
 
+def _active_lines(text: str) -> Iterator[str]:
+    request = _QUOTE.sub(" ", _CODE_BLOCK.sub(" ", normalize("NFKC", text)))
+    for line in request.splitlines():
+        row = line.strip()
+        if (
+            row
+            and not row.startswith(">")
+            and not _QUOTED_RECORD.match(row)
+            and not _NOT_REQUEST.search(row)
+            and (not row.endswith("?") or row.endswith("줄래요?"))
+        ):
+            yield row
+
+
+def _one_time_line(request: str) -> bool:
+    day = _RELATIVE_DAY.match(request)
+    if not day or len(request) > 2048 or _CADENCE.search(request) or _INTERVAL.search(request):
+        return False
+    body = request[day.end() :]
+    instruction = _ONCE.sub("", body).strip()
+    clock = _CLOCK.match(instruction)
+    if not clock or _clock_value(clock) is None:
+        return False
+    task = instruction[clock.end() :].strip()
+    return bool(
+        _REMINDER_COMMAND.fullmatch(task)
+        or _ALARM_ACTION.search(task)
+        or (_ONCE.search(body) and _DIRECT_COMMAND.search(task))
+    )
+
+
+def is_one_time_reminder(text: str) -> bool:
+    """A relative-day alarm stays one-off even when its message is on another line."""
+    return any(_one_time_line(row) for row in _active_lines(text))
+
+
 def looks_like_schedule(text: str) -> bool:
     """Separate active scheduling requests from ordinary chat and quoted content."""
     if recognize(text) is not None:
         return True
-    request = _QUOTE.sub(" ", _CODE_BLOCK.sub(" ", normalize("NFKC", text))).strip()
-    for row in request.splitlines():
-        row = row.strip()
-        if not row or row.startswith(">") or _NOT_REQUEST.search(row):
-            continue
-        if _SCHEDULING_COMMAND.search(row):
+    for row in _active_lines(text):
+        if _one_time_line(row) or _SCHEDULING_COMMAND.search(row):
+            return True
+        # A subject can precede an explicit cadence ("내일 회의 내용을 매일 알려줘").
+        cadence = _CADENCE.search(row)
+        if cadence and _TASK.fullmatch(row[cadence.end() :].strip()):
             return True
         without_reference = re.sub(r"^(?:이걸|이것을)\s+", "", row)
         recurring = (
@@ -155,7 +216,12 @@ def looks_like_schedule(text: str) -> bool:
             or _INTERVAL.match(without_reference)
             or _CADENCE_PREFIX.match(without_reference)
         )
-        if recurring and (_TASK.search(row) or _RESERVATION.search(row)):
+        if recurring and (
+            _TASK.search(row)
+            or _RESERVATION.search(row)
+            or _REGISTER_ALARM.search(row)
+            or _ALARM_ACTION.search(row)
+        ):
             task = without_reference[recurring.end() :].lstrip()
             if not (_DESCRIBES_TASK_SUBJECT.match(task) or _IMMEDIATE.search(task)):
                 return True

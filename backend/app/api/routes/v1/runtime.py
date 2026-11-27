@@ -53,7 +53,7 @@ from app.services.protected_runtime.live_input import (
     FollowupReceipt,
     find_input,
 )
-from pipeline.schedule_intent import looks_like_schedule
+from pipeline.schedule_intent import is_one_time_reminder, looks_like_schedule
 
 router = APIRouter(prefix="/runtime", tags=["runtime"])
 
@@ -154,6 +154,13 @@ async def edit_cli_preferences(
     return await save_cli_preferences(db, room, choice)
 
 
+def _check_schedule_request(text: str) -> None:
+    if is_one_time_reminder(text):
+        raise ValidationError(message="현재 POOKA에서는 반복 예약만 지원합니다.")
+    if looks_like_schedule(text):
+        raise ValidationError(message="예약 요청은 POOKA의 예약 제안에서 확인하세요.")
+
+
 class _CliStream(StreamingResponse):
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         try:
@@ -175,8 +182,7 @@ async def cli_input_plan(
     conversations: ConversationSvc,
 ) -> Any:
     await _owner(room, user, conversations)
-    if looks_like_schedule(body.text):
-        raise ValidationError(message="예약 요청은 POOKA의 예약 제안에서 확인하세요.")
+    _check_schedule_request(body.text)
     terms, aliases = await room_dictionary(db, room)
     history = (
         await recent_cli_turns(db, room, limit=body.recent_limit) if body.include_recent else []
@@ -189,8 +195,7 @@ async def cli_chat(
     room: UUID, body: CliRequest, user: CurrentUser, db: DBSession, conversations: ConversationSvc
 ) -> StreamingResponse:
     await _owner(room, user, conversations)
-    if looks_like_schedule(body.text):
-        raise ValidationError(message="예약 요청은 POOKA의 예약 제안에서 확인하세요.")
+    _check_schedule_request(body.text)
     binary = await check_cli(body)
     terms, aliases = await room_dictionary(db, room)
     history = (
@@ -214,8 +219,7 @@ async def cli_followup(
     conversations: ConversationSvc,
 ) -> Any:
     await _owner(room, user, conversations)
-    if looks_like_schedule(body.text):
-        raise ValidationError(message="예약 요청은 POOKA의 예약 제안에서 확인하세요.")
+    _check_schedule_request(body.text)
     return await find_input(user.id, room, run).append(body)
 
 
@@ -228,8 +232,7 @@ async def cli_followup_plan(
     conversations: ConversationSvc,
 ) -> Any:
     await _owner(room, user, conversations)
-    if looks_like_schedule(body.text):
-        raise ValidationError(message="예약 요청은 POOKA의 예약 제안에서 확인하세요.")
+    _check_schedule_request(body.text)
     return await find_input(user.id, room, run).plan(body)
 
 
@@ -242,10 +245,9 @@ async def cli_answer(
     conversations: ConversationSvc,
 ) -> Any:
     await _owner(room, user, conversations)
-    if any(
-        isinstance(value, AnswerText) and looks_like_schedule(value.text) for value in body.answers
-    ):
-        raise ValidationError(message="예약 요청은 POOKA의 예약 제안에서 확인하세요.")
+    for value in body.answers:
+        if isinstance(value, AnswerText):
+            _check_schedule_request(value.text)
     return await find_input(user.id, room, run).answer(body)
 
 

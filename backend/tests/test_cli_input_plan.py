@@ -3,6 +3,7 @@
 import json
 import sys
 import tempfile
+from datetime import UTC, datetime
 from textwrap import dedent
 from unittest.mock import AsyncMock
 
@@ -20,7 +21,7 @@ from app.db.session import create_sqlite_engine
 from app.main import app
 from app.repositories import conversation as conversation_repo
 from app.services.protected_runtime import cli
-from app.services.protected_runtime.input_plan import CLI_TEXT_LIMIT
+from app.services.protected_runtime.input_plan import CLI_TEXT_LIMIT, HISTORY_PREAMBLE
 
 
 @pytest.mark.anyio
@@ -97,6 +98,7 @@ async def test_plan_masks_across_boundary_and_only_runs_confirmed_fragment(tmp_p
             )
             assert json.loads(crossed.text)["type"] == "error"
             assert not sent.exists()
+            before_run = datetime.now(UTC)
             finished = await http.post(f"{url}/cli-chat", json=payload, headers=headers(owner))
             assert [json.loads(line)["type"] for line in finished.text.splitlines()][-1] == "done"
             assert sent.read_text() == second["preview"] + "\n"
@@ -104,9 +106,33 @@ async def test_plan_masks_across_boundary_and_only_runs_confirmed_fragment(tmp_p
             assert json.loads(replay.text)["type"] == "error"
             assert sent.read_text() == second["preview"] + "\n"
             history = await http.get(f"{url}/cli-chat", headers=headers(owner))
-            assert history.json()["messages"] == [
-                {"role": "user", "content": remainder},
-                {"role": "assistant", "content": "확인"},
+            messages = history.json()["messages"]
+            started_at = messages[0]["started_at"]
+            assert before_run <= datetime.fromisoformat(started_at) <= datetime.now(UTC)
+            assert messages == [
+                {"role": "user", "content": remainder, "started_at": started_at},
+                {"role": "assistant", "content": "확인", "started_at": started_at},
             ]
+            async with sessions.begin() as db:
+                await conversation_repo.create_message(
+                    db,
+                    conversation_id=room.id,
+                    role="assistant",
+                    model_name="local-schedule",
+                    content="체크리스트 전용 항목",
+                )
+            previous_input = sent.read_text()
+            followup = await http.post(
+                f"{url}/cli-chat",
+                json={**choose, "text": "계속", "include_recent": True},
+                headers=headers(owner),
+            )
+            assert json.loads(followup.text.splitlines()[-1])["type"] == "done"
+            followup_input = sent.read_text()[len(previous_input) :]
+            assert followup_input.startswith(HISTORY_PREAMBLE)
+            projected = json.loads(followup_input[len(HISTORY_PREAMBLE) :])
+            assert [item["role"] for item in projected] == ["user", "assistant", "user"]
+            assert [item["content"] for item in projected[1:]] == ["확인", "계속"]
+            assert "체크리스트 전용 항목" not in followup_input
     finally:
         await database.dispose()

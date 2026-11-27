@@ -11,7 +11,7 @@ from app.services.protected_runtime.models import CliTurn
 
 
 async def save_cli_turn(
-    db: AsyncSession, *, room: UUID, engine: str, prompt: str, answer: str
+    db: AsyncSession, *, room: UUID, engine: str, prompt: str, answer: str, started_at: datetime
 ) -> CliTurn | None:
     """Save the turn and touch its room in the same transaction if the room still exists."""
     saved_room = await db.scalar(
@@ -22,7 +22,9 @@ async def save_cli_turn(
     )
     if saved_room is None:
         return None
-    turn = CliTurn(conversation_id=room, engine=engine, prompt=prompt, answer=answer)
+    turn = CliTurn(
+        conversation_id=room, engine=engine, prompt=prompt, answer=answer, started_at=started_at
+    )
     db.add(turn)
     await db.flush()
     await db.refresh(turn)
@@ -40,8 +42,13 @@ async def cli_history(db: AsyncSession, room: UUID) -> dict[str, list[dict[str, 
     )
     messages = []
     for row in reversed(rows):
+        # Old turns predate the room timeline. Their original order is still known.
+        timestamp = {"started_at": row.started_at.isoformat()} if row.started_at else {}
         messages.extend(
-            [{"role": "user", "content": row.prompt}, {"role": "assistant", "content": row.answer}]
+            [
+                {"role": "user", "content": row.prompt, **timestamp},
+                {"role": "assistant", "content": row.answer, **timestamp},
+            ]
         )
     return {"messages": messages}
 

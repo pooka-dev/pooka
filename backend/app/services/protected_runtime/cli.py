@@ -10,6 +10,7 @@ import threading
 from collections import Counter
 from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import aclosing, asynccontextmanager, contextmanager, suppress
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal
@@ -281,6 +282,7 @@ async def stream_cli(
 
     feed = None
     local_prompt = request.text
+    started_at = datetime.now(UTC)
     try:
         async with _input_projection(owner, room, request, history, terms, aliases) as (
             vault,
@@ -389,6 +391,7 @@ async def stream_cli(
                     engine=request.engine,
                     prompt=local_prompt,
                     answer="".join(chunks),
+                    started_at=started_at,
                 )
                 if saved is None:
                     raise ExternalServiceError(

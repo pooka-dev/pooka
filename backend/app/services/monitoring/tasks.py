@@ -3,10 +3,10 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import AppException, BadRequestError
+from app.core.exceptions import AppException, BadRequestError, NotFoundError
 from app.db.models.chat_file import ChatFile
 from app.db.models.conversation import Conversation, Message
 from app.db.models.monitor import MonitorRule, MonitorRun
@@ -42,6 +42,42 @@ async def sources(db: AsyncSession, room: UUID) -> list[ScheduleSource]:
         for file in rows
         if file.file_type == "xlsx" or file.parsed_content
     ]
+
+
+async def set_checklist_item(
+    db: AsyncSession,
+    room: UUID,
+    owner: UUID,
+    rule_id: UUID,
+    run_id: UUID,
+    index: int,
+    checked: bool,
+) -> None:
+    # Set one element against the current row so concurrent checks keep their siblings.
+    owned_rule = (
+        select(MonitorRule.id)
+        .join(Conversation, Conversation.id == MonitorRule.conversation_id)
+        .where(MonitorRule.id == rule_id, Conversation.id == room, Conversation.user_id == owner)
+    )
+    changed = await db.scalar(
+        update(MonitorRun)
+        .where(
+            MonitorRun.id == run_id,
+            MonitorRun.rule_id.in_(owned_rule),
+            MonitorRun.status == "CHECKLIST_POSTED",
+            func.json_array_length(MonitorRun.checklist) > index,
+        )
+        .values(
+            checklist=func.json_set(
+                MonitorRun.checklist,
+                f"$[{index}].checked",
+                func.json("true" if checked else "false"),
+            )
+        )
+        .returning(MonitorRun.id)
+    )
+    if changed is None:
+        raise NotFoundError("이 방의 체크리스트 항목을 찾을 수 없습니다.")
 
 
 async def _room_file(db: AsyncSession, room: UUID, file_id: UUID) -> ChatFile:
@@ -158,6 +194,12 @@ async def process(db: AsyncSession, run_id: UUID) -> None:
                 if task.kind == "modify":
                     status, summary, file_key = await _draft(
                         db, rule.conversation_id, owner, task, run
+                    )
+                elif task.kind == "checklist":
+                    run.checklist = [{"label": label, "checked": False} for label in task.items]
+                    status, summary = (
+                        "CHECKLIST_POSTED",
+                        "\n".join(f"• {label}" for label in task.items),
                     )
                 elif task.kind == "reminder":
                     status, summary = "REMINDER_POSTED", task.instruction

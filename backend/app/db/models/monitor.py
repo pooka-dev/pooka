@@ -57,6 +57,7 @@ class MonitorRun(Base):
     summary: Mapped[str] = mapped_column(default="")
     source_url: Mapped[str]
     task: Mapped[dict | None] = mapped_column(JSON)
+    checklist: Mapped[list[dict]] = mapped_column(JSON, default=list, server_default="[]")
     checkpoint: Mapped[str | None]
     document_run_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("document_runs.id", ondelete="SET NULL")
