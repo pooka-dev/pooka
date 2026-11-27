@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 
-import { ThemeToggle } from "@/components/theme";
+import { AppearanceSettingsButton } from "@/components/settings/appearance-settings-button";
 import {
   Avatar,
   AvatarFallback,
@@ -178,6 +178,7 @@ function AccountMenu() {
 export function Header() {
   const user = useAuthStore((state) => state.user);
   const t = useTranslations("nav");
+  const isActive = useActiveRoute();
 
   return (
     <header className="bg-background z-40 w-full shrink-0">
@@ -218,7 +219,7 @@ export function Header() {
           >
             <Search aria-hidden="true" />
           </Button>
-          <ThemeToggle className="text-muted-foreground" />
+          {!isActive(ROUTES.SETTINGS) && <AppearanceSettingsButton />}
           <AccountMenu />
         </div>
       </div>

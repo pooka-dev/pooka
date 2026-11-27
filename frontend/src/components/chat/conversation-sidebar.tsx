@@ -38,8 +38,7 @@ import {
 } from "lucide-react";
 import type { Conversation } from "@/types";
 import { ShareDialog } from "./share-dialog";
-import { WorkspaceLayoutButton } from "@/components/settings/workspace-layout";
-import { initializeWorkspaceView, useWorkspaceViewStore } from "@/stores/workspace-view-store";
+import { useWorkspaceViewStore } from "@/stores/workspace-view-store";
 import styles from "./conversation-layout.module.css";
 
 interface ConversationItemProps {
@@ -387,9 +386,6 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
   const t = useTranslations("chat");
   const roomWidth = useWorkspaceViewStore((state) => state.roomWidth);
   const density = useWorkspaceViewStore((state) => state.density);
-  useEffect(() => {
-    initializeWorkspaceView();
-  }, []);
   const [isCollapsed, setIsCollapsed] = useState(false);
   const { isOpen, close } = useChatSidebarStore();
   const sidebarOpener = useRef<HTMLElement | null>(null);
@@ -475,7 +471,6 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
             >
               {t("conversations")}
             </h2>
-            <WorkspaceLayoutButton />
             <Button
               variant="ghost"
               size="sm"
@@ -533,7 +528,6 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
               >
                 {t("conversations")}
               </DialogPrimitive.Title>
-              <WorkspaceLayoutButton />
               <DialogPrimitive.Close asChild>
                 <Button
                   type="button"

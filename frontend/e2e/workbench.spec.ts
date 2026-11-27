@@ -279,7 +279,8 @@ test("a room saves an explicitly selected alias independently from sending a mod
     if (req.method() === "POST" && req.url().endsWith("/execute")) transmitted.push(req.url());
   });
   await page.getByRole("tab", { name: "실행 환경" }).click();
-  await expect(page.getByLabel("로컬 서버 주소")).toBeVisible();
+  await expect(page.getByRole("link", { name: "기기 실행 환경 설정 열기" })).toHaveAttribute("href", "/settings/runtime");
+  await expect(page.getByLabel("로컬 서버 주소")).toHaveCount(0);
   await page.getByLabel("별칭", { exact: true }).fill("한빛테크놀로지");
   await page.getByText("유사한 기준 표기 찾기", { exact: true }).click();
   await page.getByLabel("기준표 후보 (한 줄에 한 개)").fill("한빛테크놀로지(주)\n부산물류");
@@ -301,6 +302,11 @@ test("a room saves an explicitly selected alias independently from sending a mod
     0,
   );
   expect(transmitted).toEqual([]);
+  await page.getByRole("link", { name: "기기 실행 환경 설정 열기" }).click();
+  await expect(page).toHaveURL(/\/settings\/runtime$/);
+  await expect(page.getByRole("heading", { name: "실행 환경 점검" })).toBeVisible();
+  await expect(page.getByLabel("로컬 서버 주소")).toBeVisible();
+  await expect(page.getByText("사용량 확인", { exact: true })).toBeVisible();
 });
 
 test("a long CLI draft shows protected ranges and sends only the confirmed selection", async ({

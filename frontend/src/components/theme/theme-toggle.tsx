@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useId } from "react";
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { useThemeStore } from "@/stores/theme-store";
+import { useWorkspaceViewStore } from "@/stores/workspace-view-store";
 
 const themes = [
   { value: "light", Icon: Sun },
@@ -20,16 +20,16 @@ interface ThemeToggleProps {
 }
 
 export function ThemeToggle({ variant = "icon", className }: ThemeToggleProps) {
-  const { theme, setTheme } = useThemeStore();
+  const current = useWorkspaceViewStore((state) => state.theme);
+  const ready = useWorkspaceViewStore((state) => state.ready);
+  const setView = useWorkspaceViewStore((state) => state.setView);
   const t = useTranslations("appearance");
   const group = useId();
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
-  const current = mounted ? theme : "system";
 
   if (variant === "options")
     return (
       <fieldset
+        disabled={!ready}
         role="radiogroup"
         aria-labelledby={group + "-label"}
         className={cn(
@@ -47,13 +47,13 @@ export function ThemeToggle({ variant = "icon", className }: ThemeToggleProps) {
               name={group}
               value={value}
               checked={current === value}
-              onChange={() => setTheme(value)}
+              onChange={() => setView({ theme: value })}
               className="peer sr-only"
             />
             <span
               className={cn(
                 buttonVariants({ size: "compact", variant: "ghost" }),
-                "text-muted-foreground peer-checked:bg-card peer-checked:text-foreground peer-checked:shadow-raised peer-focus-visible:outline-ring peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2",
+                "text-muted-foreground peer-checked:bg-card peer-checked:text-foreground peer-checked:shadow-raised peer-focus-visible:outline-ring peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-disabled:opacity-60 pointer-coarse:min-h-11",
               )}
             >
               <Icon aria-hidden="true" />
@@ -68,7 +68,7 @@ export function ThemeToggle({ variant = "icon", className }: ThemeToggleProps) {
   const choice = themes.find(({ value }) => value === current) ?? themes[2];
   const cycle = () => {
     const next = (themes.indexOf(choice) + 1) % themes.length;
-    setTheme(themes[next]!.value);
+    setView({ theme: themes[next]!.value });
   };
 
   return (
@@ -76,6 +76,7 @@ export function ThemeToggle({ variant = "icon", className }: ThemeToggleProps) {
       type="button"
       variant="ghost"
       size="icon"
+      disabled={!ready}
       onClick={cycle}
       className={className}
       aria-label={t("change", { theme: t(choice.value) })}

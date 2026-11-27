@@ -226,6 +226,7 @@
   /* Smooth scroll on document. Dashboard scrolls its <main> element, not the
      document, so this only affects public/marketing pages where html scrolls. */
   html {
+    font-size: var(--pooka-ui-scale, 100%);
     scroll-behavior: smooth;
   }
   @media (prefers-reduced-motion: reduce) {
@@ -338,6 +339,11 @@
   }
   .font-body {
     font-family: var(--font-body);
+  }
+  .text-chat-content {
+    font-family: var(--pooka-chat-font, var(--font-body));
+    font-size: var(--pooka-chat-size, var(--text-body));
+    line-height: max(var(--text-body--line-height), 1.4em);
   }
   .font-accent {
     font-family: var(--font-accent);

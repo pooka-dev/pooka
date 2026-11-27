@@ -1,12 +1,16 @@
 "use client";
 
 import { useId, useState } from "react";
+import Link from "next/link";
 import { ArrowUp, ArrowDown } from "lucide-react";
 import { LocalModelPanel } from "./local-model-panel";
 import { AliasPanel } from "./alias-panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiClient } from "@/lib/api-client";
+import { ROUTES } from "@/lib/constants";
+import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
+import { UsageGuidance } from "./usage-guidance";
 import {
   Notice,
   WorkbenchStatus,
@@ -171,8 +175,9 @@ function StoragePanel() {
   );
 }
 
-export function RuntimePanel({ roomId }: { roomId: string }) {
+export function RuntimePanel({ roomId }: { roomId?: string }) {
   const query = useWorkbenchData<Doctor>("runtime/doctor");
+  const runActive = useCliRunGuardStore((state) => state.busy);
   return (
     <div className="space-y-4">
       <section className={sectionClass}>
@@ -219,10 +224,25 @@ export function RuntimePanel({ roomId }: { roomId: string }) {
           </div>
         ))}
       </section>
-      <LocalModelPanel refreshDoctor={query.refetch} />
-      {query.data && <Routing doctor={query.data} refresh={query.refetch} />}
-      <AliasPanel roomId={roomId} />
-      <StoragePanel />
+      {roomId ? (
+        <>
+          <AliasPanel roomId={roomId} />
+          {runActive ? (
+            <p role="status" className={hintClass}>실행이 끝나면 기기 실행 환경 설정을 열 수 있습니다.</p>
+          ) : (
+            <Button variant="outline" asChild>
+              <Link href={ROUTES.SETTINGS_RUNTIME}>기기 실행 환경 설정 열기</Link>
+            </Button>
+          )}
+        </>
+      ) : (
+        <>
+          <section className={sectionClass}><UsageGuidance /></section>
+          <LocalModelPanel refreshDoctor={query.refetch} />
+          {query.data && <Routing doctor={query.data} refresh={query.refetch} />}
+          <StoragePanel />
+        </>
+      )}
     </div>
   );
 }

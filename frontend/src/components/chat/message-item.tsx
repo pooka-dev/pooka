@@ -61,7 +61,7 @@ function TextBubble({
   return (
     <div
       className={cn(
-        "text-body relative min-w-0",
+        "text-chat-content relative min-w-0",
         isUser ? "bg-muted rounded-card px-3 py-2" : "max-w-prose",
       )}
     >
@@ -81,12 +81,12 @@ function TextBubble({
 
 function ScheduledPost({ text }: { text: string }) {
   const separator = text.indexOf("\n\n");
-  if (separator < 0) return <p className="text-body wrap-anywhere whitespace-pre-wrap">{text}</p>;
+  if (separator < 0) return <p className="text-chat-content wrap-anywhere whitespace-pre-wrap">{text}</p>;
   const title = text.slice(0, separator);
   const body = text.slice(separator + 2);
   const lines = body.split("\n");
   return (
-    <div className="text-body max-w-prose space-y-1 wrap-anywhere">
+    <div className="text-chat-content max-w-prose space-y-1 wrap-anywhere">
       <p className="font-medium whitespace-pre-wrap">{title}</p>
       {lines.every((line) => line.startsWith("• ")) ? (
         <ul aria-label="예약 게시 항목" className="list-disc space-y-1 pl-5">

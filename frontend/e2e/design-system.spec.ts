@@ -34,7 +34,7 @@ async function expectNoHorizontalOverflow(target: Locator) {
     .toBeLessThanOrEqual(1);
 }
 
-test("workspace dimensions follow the worker across settings, reload and the narrow drawer", async ({
+test("appearance settings keep the chat open and restore each group independently", async ({
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 1320, height: 860 });
@@ -46,12 +46,15 @@ test("workspace dimensions follow the worker across settings, reload and the nar
     ).toBeTruthy();
   }
   await page.reload();
-  const draft = page.getByRole("textbox", { name: "CLI 입력" });
-  await draft.fill("확인할 납기를 작성 중입니다.");
   const sidebar = page.locator("aside[data-room-width]");
   const row = sidebar.getByRole("button", { name: title, exact: true });
-  const button = sidebar.getByRole("button", { name: "Workspace layout" });
-  const panel = page.getByRole("dialog", { name: "Workspace layout" });
+  const roomHeading = page.locator("[data-chat-room-heading]");
+  await row.click();
+  await expect(roomHeading).toHaveText(title);
+  const draft = page.getByRole("textbox", { name: "CLI 입력" });
+  await draft.fill("확인할 납기를 작성 중입니다.");
+  const button = page.getByRole("button", { name: "Appearance settings" });
+  const panel = page.getByRole("dialog", { name: "Appearance settings" });
   const reading = page.locator('[data-reading-column="composer"]');
   const messages = page.locator('[data-reading-column="messages"]');
   const header = page.getByRole("region", { name: "에이전트 대화" }).locator("header").first();
@@ -63,6 +66,7 @@ test("workspace dimensions follow the worker across settings, reload and the nar
     await expect(radio).toBeChecked();
   };
   await expect(sidebar).toHaveCSS("width", "240px");
+  await expect(sidebar.getByRole("button", { name: "Workspace layout" })).toHaveCount(0);
   await expect(row).toHaveCSS("height", "32px");
   await expect(reading).toHaveCSS("width", "960px");
   await button.focus();
@@ -70,15 +74,16 @@ test("workspace dimensions follow the worker across settings, reload and the nar
   await choose("List width", "Wide");
   await choose("Row spacing", "Compact");
   await choose("Reading width", "Focused");
+  await page.screenshot({ path: testInfo.outputPath("workspace-layout.png") });
+  await page.keyboard.press("Escape");
+  await expect(button).toBeFocused();
   await expect(reading).toHaveCSS("width", "736px");
   await expect(messages).toHaveCSS("width", "736px");
   expect((await header.boundingBox())!.width).toBeGreaterThan(736);
   await expect(sidebar).toHaveCSS("width", "288px");
   await expect(row).toHaveCSS("height", "28px");
   await expect(row).toHaveCSS("font-size", "14px");
-  await page.screenshot({ path: testInfo.outputPath("workspace-layout.png") });
-  await page.keyboard.press("Escape");
-  await expect(button).toBeFocused();
+  await expect(roomHeading).toHaveText(title);
   await expect(draft).toHaveValue("확인할 납기를 작성 중입니다.");
 
   await page.reload();
@@ -109,23 +114,44 @@ test("workspace dimensions follow the worker across settings, reload and the nar
   await scrollFixture.evaluate((el) => el.parentNode?.removeChild(el));
   await button.click();
   await page.setViewportSize({ width: 720, height: 520 });
-  await expect(panel).toBeHidden();
+  await expect(panel).toBeVisible();
   await expect(sidebar).toBeHidden();
+  await expect(group("Row spacing").getByRole("radio", { name: "Roomy" })).toBeChecked();
+  await choose("Interface size", "125%");
+  await choose("Chat font", "System serif");
+  await choose("Chat text size", "18 px");
+  await expect(panel.getByText("거래처 공지에서 바뀐 납기일을 확인했습니다.")).toHaveCSS("font-size", "22.5px");
+  await expect(page.locator("html")).toHaveCSS("font-size", "20px");
+  await expectNoHorizontalOverflow(panel);
+  await page.keyboard.press("Escape");
+  await expect(button).toBeFocused();
+  await expect(draft).toHaveCSS("font-size", "22.5px");
+  await expect(draft).toHaveCSS("font-family", /ui-serif/);
   const opener = page.getByRole("button", { name: "채팅방 목록 열기" });
-  await expect(opener).toBeFocused();
   await opener.click();
   const drawer = page.getByRole("dialog", { name: "Conversations" });
-  await expect(drawer).toHaveCSS("width", "200px");
-  await drawer.getByRole("button", { name: "Workspace layout" }).click();
-  await expect(group("Row spacing").getByRole("radio", { name: "Roomy" })).toBeChecked();
-  await page.keyboard.press("Escape");
-  await expect(drawer.getByRole("button", { name: "Workspace layout" })).toBeFocused();
+  await expect(drawer).toHaveCSS("width", "250px");
   await page.keyboard.press("Escape");
   await expect(opener).toBeFocused();
   await expectNoHorizontalOverflow(page.locator("html"));
 
-  await page.goto("/settings/appearance");
-  await page.getByRole("button", { name: "Restore default layout" }).click();
+  await page.goto("/settings");
+  await expect(page).toHaveURL(/\/settings\/appearance$/);
+  await expect(page.getByRole("radio", { name: "18 px" })).toBeChecked();
+  await expect(page.getByRole("radio", { name: "System serif" })).toBeChecked();
+  await expect(page.getByRole("radio", { name: "125%" })).toBeChecked();
+  await page.setViewportSize({ width: 320, height: 640 });
+  const extraLarge = page.getByRole("radio", { name: "150%" });
+  await extraLarge.focus();
+  await page.keyboard.press("Space");
+  await expect(extraLarge).toBeChecked();
+  await expectNoHorizontalOverflow(page.locator("html"));
+  await expectNoHorizontalOverflow(page.getByRole("main"));
+  await page.getByRole("button", { name: "Restore chat defaults" }).click();
+  await expect(extraLarge).toBeChecked();
+  await expect(page.getByRole("radio", { name: "Roomy" })).toBeChecked();
+  await page.getByRole("button", { name: "Restore interface defaults" }).click();
+  await page.getByRole("button", { name: "Restore list defaults" }).click();
   await page.goto("/chat");
   await page.setViewportSize({ width: 1320, height: 860 });
   await expect(sidebar).toHaveCSS("width", "240px");

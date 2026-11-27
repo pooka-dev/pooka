@@ -330,7 +330,7 @@ export function ChatInput({
           placeholder="Type a message..."
           disabled={disabled}
           rows={1}
-          className="placeholder:text-muted-foreground min-h-[40px] flex-1 resize-none scrollbar-thin bg-transparent py-2.5 text-sm focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:text-base"
+          className="text-chat-content placeholder:text-muted-foreground min-h-[40px] flex-1 resize-none scrollbar-thin bg-transparent py-2.5 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
         />
 
         <div className="flex shrink-0 items-center gap-0.5 pb-1">

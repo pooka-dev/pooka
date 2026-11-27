@@ -19,7 +19,7 @@ function CliMessageRow() {
       }
     >
       <span className="sr-only">{role === "user" ? "나" : "에이전트"}</span>
-      <div className="text-body wrap-anywhere whitespace-pre-wrap">
+      <div className="text-chat-content wrap-anywhere whitespace-pre-wrap">
         <MessagePrimitive.Parts components={role === "assistant" ? markdownParts : undefined} />
       </div>
     </MessagePrimitive.Root>

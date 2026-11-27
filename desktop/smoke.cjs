@@ -18,7 +18,15 @@ const fixtures = path.resolve(__dirname, "../backend/tests/fixtures/documents");
 const demoPrompt = "Show the local demo report.";
 
 const { packagedExecutable } = require("./packaged-executable.cjs");
-const workspaceView = { density: "compact", roomWidth: "wide", readingWidth: "focused" };
+const workspaceView = {
+  density: "compact",
+  roomWidth: "wide",
+  readingWidth: "focused",
+  theme: "dark",
+  uiScale: "110",
+  chatFont: "systemSerif",
+  chatSize: "18",
+};
 
 // Simulate an installed profile using only this test's disposable data. SQLite backup
 // also captures committed WAL pages if a sidecar is still finishing shutdown.
@@ -508,6 +516,7 @@ async function checkMemoryRelease(app, page, profileInfo, approved) {
     workspaceView,
   );
   await restored.locator('aside[data-room-width="wide"]').waitFor();
+  await restored.locator("html.dark").waitFor();
   assert.deepEqual(result, {
     file: true,
     api: profileInfo.port,
@@ -573,10 +582,13 @@ test(
         await checkChatControls(page);
         const viewSettings = await page.evaluate(() => window.agentKitDesktop.getWorkspaceView());
         if (launch === 0) {
-          assert.deepEqual(viewSettings, { density: "standard", roomWidth: "standard", readingWidth: "standard" });
-          const layoutButton = page.locator("aside[data-room-width]").getByRole("button", { name: "Workspace layout" });
+          assert.deepEqual(viewSettings, {
+            density: "standard", roomWidth: "standard", readingWidth: "standard",
+            uiScale: "100", chatFont: "app", chatSize: "14",
+          });
+          const layoutButton = page.getByRole("button", { name: "Appearance settings" });
           await layoutButton.click();
-          const panel = page.getByRole("dialog", { name: "Workspace layout" });
+          const panel = page.getByRole("dialog", { name: "Appearance settings" });
           for (const option of Object.values(workspaceView)) {
             const radio = panel.locator('input[type="radio"][value="' + option + '"]');
             await radio.focus();

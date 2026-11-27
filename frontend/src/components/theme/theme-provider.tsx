@@ -1,44 +1,49 @@
 "use client";
 
 import { useEffect } from "react";
-import { useThemeStore, getResolvedTheme } from "@/stores/theme-store";
+import { initializeWorkspaceView, useWorkspaceViewStore } from "@/stores/workspace-view-store";
+
+const chatFonts = {
+  app: "var(--font-body)",
+  systemSans: "system-ui, sans-serif",
+  systemSerif: 'ui-serif, Georgia, "AppleMyungjo", Batang, serif',
+};
 
 interface ThemeProviderProps {
   children: React.ReactNode;
 }
 
 export function ThemeProvider({ children }: ThemeProviderProps) {
-  const { theme } = useThemeStore();
+  const theme = useWorkspaceViewStore((state) => state.theme);
+  const uiScale = useWorkspaceViewStore((state) => state.uiScale);
+  const chatFont = useWorkspaceViewStore((state) => state.chatFont);
+  const chatSize = useWorkspaceViewStore((state) => state.chatSize);
+
+  useEffect(() => {
+    void initializeWorkspaceView();
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
-    const resolvedTheme = getResolvedTheme(theme);
-
-    root.classList.remove("light", "dark");
-    root.classList.add(resolvedTheme);
-
-    // Update color-scheme for native elements
-    root.style.colorScheme = resolvedTheme;
-  }, [theme]);
-
-  // Listen for system theme changes when using "system" theme
-  useEffect(() => {
-    if (theme !== "system") return;
-
     const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-
-    const handleChange = () => {
-      const root = document.documentElement;
-      const resolvedTheme = mediaQuery.matches ? "dark" : "light";
-
+    const apply = () => {
+      const resolvedTheme = theme === "system" ? (mediaQuery.matches ? "dark" : "light") : theme;
       root.classList.remove("light", "dark");
       root.classList.add(resolvedTheme);
       root.style.colorScheme = resolvedTheme;
     };
-
-    mediaQuery.addEventListener("change", handleChange);
-    return () => mediaQuery.removeEventListener("change", handleChange);
+    apply();
+    if (theme !== "system") return;
+    mediaQuery.addEventListener("change", apply);
+    return () => mediaQuery.removeEventListener("change", apply);
   }, [theme]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty("--pooka-ui-scale", uiScale + "%");
+    root.style.setProperty("--pooka-chat-font", chatFonts[chatFont]);
+    root.style.setProperty("--pooka-chat-size", Number(chatSize) / 16 + "rem");
+  }, [uiScale, chatFont, chatSize]);
 
   return <>{children}</>;
 }

@@ -806,7 +806,7 @@ function Composer({
         }}
       >
         <ComposerPrimitive.Input
-          className="text-body focus-visible:outline-ring min-h-control max-h-36 w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-1.5 focus-visible:outline-2 focus-visible:-outline-offset-2"
+          className="text-chat-content focus-visible:outline-ring min-h-control max-h-36 w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-1.5 focus-visible:outline-2 focus-visible:-outline-offset-2"
           aria-label="CLI 입력"
           aria-describedby="cli-composer-scope"
           cancelOnEscape={false}
