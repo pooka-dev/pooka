@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import schema from "../../../desktop/workspace-view-options.json";
 import { fields, isValue, readValues } from "../../../desktop/workspace-view-values.cjs";
+import type { DarkThemeId } from "@/components/theme/dark-themes";
 
 export type WorkspaceView = {
   density: number;
@@ -10,6 +11,7 @@ export type WorkspaceView = {
   readingWidth: number;
   readingFullWidth: boolean;
   theme: "light" | "dark" | "system";
+  darkTheme: DarkThemeId;
   accent: string;
   uiScale: number;
   uiFont: string;

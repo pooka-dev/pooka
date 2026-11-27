@@ -34,6 +34,15 @@ async function expectNoHorizontalOverflow(target: Locator) {
     .toBeLessThanOrEqual(1);
 }
 
+const setValue = async (input: Locator, value: string) => {
+  await input.evaluate((el: HTMLInputElement, next) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, next);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }, value);
+  await expect(input).toHaveValue(value);
+};
+
 test("appearance settings keep the chat open and restore each group independently", async ({
   page,
 }, testInfo) => {
@@ -59,14 +68,6 @@ test("appearance settings keep the chat open and restore each group independentl
   const messages = page.locator('[data-reading-column="messages"]');
   const header = page.getByRole("region", { name: "에이전트 대화" }).locator("header").first();
   const slider = (label: string) => page.getByRole("slider", { name: label, exact: true });
-  const setValue = async (input: Locator, value: string) => {
-    await input.evaluate((el: HTMLInputElement, next) => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, next);
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-    }, value);
-    await expect(input).toHaveValue(value);
-  };
   const range = (label: string, value: number) => setValue(slider(label), String(value));
   await expect(sidebar).toHaveCSS("width", "240px");
   await expect(sidebar.getByRole("button", { name: "Workspace layout" })).toHaveCount(0);
@@ -125,7 +126,7 @@ test("appearance settings keep the chat open and restore each group independentl
   await panel.getByRole("textbox", { name: "Installed font family" }).fill("Georgia");
   await panel.getByRole("button", { name: "Apply font" }).click();
   await setValue(panel.getByLabel("Theme accent color"), "#174a63");
-  await expect(page.locator("html")).toHaveCSS("--primary", "#174a63");
+  await expect(page.locator("html")).toHaveCSS("--pooka-action", "#174a63");
   await range("Chat line spacing", 160);
   await range("Chat text size", 18);
   await expect(panel.getByText("거래처 공지에서 바뀐 납기일을 확인했습니다.")).toHaveCSS("font-size", "22.5px");
@@ -147,7 +148,7 @@ test("appearance settings keep the chat open and restore each group independentl
   await expect(page).toHaveURL(/\/settings\/appearance$/);
   await expect(slider("Chat text size")).toHaveValue("18");
   await expect(slider("Chat line spacing")).toHaveValue("160");
-  await expect(page.locator("html")).toHaveCSS("--primary", "#174a63");
+  await expect(page.locator("html")).toHaveCSS("--pooka-action", "#174a63");
   await page.getByRole("checkbox", { name: "Use full chat width" }).uncheck();
   await expect(slider("Reading width")).toHaveValue("735");
   await expect(page.getByRole("textbox", { name: "Installed font family" })).toHaveValue("Georgia");
@@ -385,4 +386,55 @@ test("local storage settings save range and memory limits through the actual API
       sqlite_cache_kib: before.sqlite_cache_kib,
     } });
   }
+});
+
+test("dark palettes preview in light, follow System, and restore from the saved preference", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 600 });
+  await openChat(page, "light");
+  const root = page.locator("html");
+  const initialBackground = await root.evaluate((element) => getComputedStyle(element).getPropertyValue("--color-background"));
+  const draft = page.getByRole("textbox", { name: "CLI 입력" });
+  await draft.fill("어두운 화면에서도 이어 쓰는 합성 초안");
+  const opener = page.getByRole("button", { name: "Appearance settings" });
+  await opener.click();
+  const dialog = page.getByRole("dialog", { name: "Appearance settings" });
+  const picker = dialog.getByRole("combobox", { name: "Dark theme" });
+  await expect(picker.locator("option")).toHaveCount(8);
+  await picker.focus();
+  await expect(picker).toBeFocused();
+  await picker.selectOption("dracula");
+  await expect(picker).toHaveValue("dracula");
+  await expect(root).toHaveCSS("--color-background", initialBackground.trim());
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(root).toHaveClass(/\bdark\b/);
+  await expect(root).toHaveCSS("--color-background", "#282a36");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(40, 42, 54)");
+  await expect(dialog).toHaveCSS("color", "rgb(248, 248, 242)");
+  await expect(root).toHaveCSS("--pooka-syntax-keyword", "#ff79c6");
+  await picker.selectOption("nord");
+  await expect(root).toHaveCSS("--color-background", "#2e3440");
+  await expect(root).toHaveCSS("--pooka-action", "#88c0d0");
+  const accent = dialog.getByLabel("Theme accent color");
+  await expect(accent).toHaveValue("#88c0d0");
+  await setValue(accent, "#767676");
+  await expect(root).toHaveCSS("--pooka-action", "#767676");
+  await expect(root).toHaveCSS("--color-link", "#b0d6d7");
+  await dialog.getByRole("button", { name: "Use theme accent" }).click();
+  await expect(root).toHaveCSS("--pooka-action", "#88c0d0");
+  await expect(accent).toHaveValue("#88c0d0");
+  await page.keyboard.press("Escape");
+  await expect(opener).toBeFocused();
+  await expect(draft).toHaveValue("어두운 화면에서도 이어 쓰는 합성 초안");
+  await expect(page.getByRole("button", { name: "Claude Code로 보내기" })).toHaveCSS("background-color", "rgb(136, 192, 208)");
+  await page.goto("/settings/appearance");
+  const saved = page.getByRole("combobox", { name: "Dark theme" });
+  await expect(saved).toHaveValue("nord");
+  await expect(root).toHaveCSS("--color-background", "#2e3440");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(root).toHaveClass(/\blight\b/);
+  await expect(saved).toHaveValue("nord");
+  await expect(root).toHaveCSS("--color-background", initialBackground.trim());
+  await page.getByRole("button", { name: "Restore interface defaults" }).click();
+  await expect(saved).toHaveValue("default");
+  await expectNoHorizontalOverflow(page.getByRole("main"));
 });

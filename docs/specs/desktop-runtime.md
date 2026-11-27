@@ -35,11 +35,13 @@ make desktop
 
 | 설정 | 조절 범위 | 기본값 |
 | --- | --- | --- |
-| Color scheme · Theme accent color | 라이트·다크·시스템과 선택한 강조색 | 시스템 테마, 기본 강조색 |
+| Color scheme · Dark theme · Theme accent color | 라이트·다크·시스템, POOKA Dark와 오픈소스 다크 팔레트 7개, 사용자 지정 강조색 | 시스템, POOKA Dark, 테마 강조색 |
 | Interface size · Interface font | 70–200%, 앱·시스템 글꼴 또는 기기에 설치된 글꼴 이름 | 100%, 앱 글꼴 |
 | Chat font · Chat text size · Chat line spacing | 앱·시스템 글꼴 또는 설치된 글꼴 이름, 10–32px, 줄 간격 110–220% | 앱 글꼴, 14px, 145% |
 | List width · Row spacing | 160–420px, 24–64px. 터치 조작은 최소 44px로 표시한다. | 240px, 32px |
 | Reading width | 480–1440px 또는 전체 폭. 전체 폭을 끄면 직전 조절값이 돌아온다. | 960px |
+
+다크 팔레트는 현재 화면이 다크일 때 배경·표면·텍스트·버튼·상태와 코드 구문에 적용한다. 라이트 화면에서도 미리 보고 선택할 수 있다. 선택은 라이트로 돌아간 뒤에도 보관한다. 사용자 지정 강조색은 버튼에 우선 적용하며 **Use theme accent**로 현재 팔레트 색을 복원한다. [테마 출처와 라이선스](../../THIRD_PARTY_NOTICES.md#dark-theme-palettes--mit)
 
 화면 크기는 키보드로도 조절한다. px 수치는 UI 크기 100% 기준이다. 글꼴과 채팅 줄 간격은 같은 화면에서 한글·파일명·셀 주소로 미리 본다. 복원은 인터페이스·채팅·방 목록에서 각각 적용한다. Electron은 앱 프로필의 `workspace-view.json`을 읽고, 웹에서는 같은 출처의 로컬 저장소 JSON을 읽는다. 이전 화면 값은 현재 형식으로 읽는다. 조회가 실패하면 값을 편집하기 전에 **Reload settings**로 다시 읽는다. 읽은 값을 쓰다가 실패하면 **Save current settings**로 재시도한다. [화면 설정 기준](../../plans/design-system/appearance-settings.md)
 

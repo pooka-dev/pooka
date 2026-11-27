@@ -25,6 +25,7 @@ const workspaceView = {
   roomWidth: 287,
   readingWidth: 735,
   theme: "dark",
+  darkTheme: "nord",
   uiScale: 110,
   chatFont: "systemSerif",
   chatSize: 18,
@@ -583,6 +584,9 @@ async function checkMemoryRelease(app, page, profileInfo, approved) {
   );
   await restored.locator(`aside[data-room-width="${workspaceView.roomWidth}"]`).waitFor();
   await restored.locator("html.dark").waitFor();
+  await restored.waitForFunction(() =>
+    getComputedStyle(document.documentElement).getPropertyValue("--color-background").trim() === "#2e3440",
+  );
   assert.deepEqual(result, {
     file: true,
     api: profileInfo.port,
@@ -655,6 +659,7 @@ test(
           const panel = page.getByRole("dialog", { name: "Appearance settings" });
           await panel.getByRole("radio", { name: "Dark" }).focus();
           await page.keyboard.press("Space");
+          await panel.getByRole("combobox", { name: "Dark theme" }).selectOption("nord");
           await panel.getByRole("combobox", { name: "Chat font" }).selectOption("systemSerif");
           for (const [label, key] of [
             ["Row spacing", "density"], ["List width", "roomWidth"], ["Reading width", "readingWidth"],

@@ -2,6 +2,8 @@
 
 import { useTranslations } from "next-intl";
 import { ThemeToggle } from "@/components/theme";
+import { darkThemeColors } from "@/components/theme/dark-themes";
+import { useColorScheme } from "@/components/theme/use-color-scheme";
 import { Button } from "@/components/ui/button";
 import {
   workspaceViewDefaults as defaults,
@@ -11,10 +13,12 @@ import {
 } from "@/stores/workspace-view-store";
 import { AppearanceFont } from "./appearance-font";
 import { AppearanceRange } from "./appearance-range";
+import { DarkThemePicker } from "./dark-theme-picker";
 import { SectionCard } from "./settings-section";
 
 const interfaceDefaults = {
-  theme: defaults.theme, accent: defaults.accent, uiScale: defaults.uiScale, uiFont: defaults.uiFont,
+  theme: defaults.theme, darkTheme: defaults.darkTheme, accent: defaults.accent,
+  uiScale: defaults.uiScale, uiFont: defaults.uiFont,
 };
 const chatDefaults = {
   chatFont: defaults.chatFont,
@@ -29,6 +33,8 @@ export function AppearanceSettings() {
   const t = useTranslations("appearance");
   const view = useWorkspaceViewStore();
   const { ready, setView } = view;
+  const mode = useColorScheme(view.theme);
+  const themeAccent = mode === "dark" ? darkThemeColors(view.darkTheme)?.accent ?? "#ededed" : "#0d0d0d";
   const reset = (values: Parameters<typeof setView>[0], label: string) => (
     <Button
       type="button"
@@ -68,12 +74,21 @@ export function AppearanceSettings() {
             <p className="text-body mb-1.5 font-medium">{t("scheme")}</p>
             <ThemeToggle variant="options" />
           </div>
-          <label className="text-body flex flex-wrap items-center gap-3 font-medium">
-            {t("interface.accent")}
-            <input type="color" className="focus-visible:outline-ring size-9 rounded-sm focus-visible:outline-2"
-              value={view.accent === "default" ? "#737373" : view.accent}
-              disabled={!ready} onChange={(event) => setView({ accent: event.currentTarget.value })} />
-          </label>
+          <DarkThemePicker />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-body flex flex-wrap items-center gap-3 font-medium">
+              {t("interface.accent")}
+              <input type="color" className="focus-visible:outline-ring size-9 rounded-sm focus-visible:outline-2"
+                value={view.accent === "default" ? themeAccent : view.accent}
+                disabled={!ready} onChange={(event) => setView({ accent: event.currentTarget.value })} />
+            </label>
+            {view.accent !== "default" && (
+              <Button type="button" size="compact" variant="outline" disabled={!ready}
+                onClick={() => setView({ accent: "default" })}>
+                {t("interface.resetAccent")}
+              </Button>
+            )}
+          </div>
           <AppearanceRange label={t("interface.scale")} {...ranges.uiScale} value={view.uiScale}
             unit="%" onChange={(uiScale) => setView({ uiScale })} disabled={!ready} />
           <AppearanceFont label={t("interface.font")} value={view.uiFont}

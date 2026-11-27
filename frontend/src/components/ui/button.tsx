@@ -11,7 +11,7 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/90",
+        default: "border border-action-border bg-action text-action-foreground hover:bg-action-hover",
         destructive: "bg-destructive text-destructive-foreground hover:bg-destructive/90",
         // Outline actions are named by their label, so they take the decorative border.
         outline: "border border-border bg-card hover:bg-accent hover:text-accent-foreground",

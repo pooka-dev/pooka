@@ -3,6 +3,47 @@
 pooka is built from the following open-source projects. Their
 licenses are reproduced or referenced below.
 
+## Dark theme palettes — MIT
+
+The values in `desktop/workspace-dark-themes.json` are adapted from these
+sources. Palette colors are mapped to pooka's UI and syntax roles. Some
+colors are adjusted for text and control contrast. Upstream extension code
+and assets are outside these adaptations.
+
+| Palette | Pinned source | Copyright |
+| --- | --- | --- |
+| Dracula | [VS Code color source](https://github.com/dracula/visual-studio-code/blob/b50e62e320906d5f57a8bf05fd6ddf23b890d6dd/src/dracula.yml) · [License](https://github.com/dracula/visual-studio-code/blob/b50e62e320906d5f57a8bf05fd6ddf23b890d6dd/LICENSE) | Copyright (c) 2016 Dracula Theme |
+| Catppuccin Mocha | [Official VS Code port](https://github.com/catppuccin/vscode/tree/befc9e6fc41980f4241408f7049755d47c06ff45) · [Mocha source](https://github.com/catppuccin/palette/blob/07d02aa110ef9eb7e7427afca5c73ba9cf7f8ebd/palette.json) · [Palette license](https://github.com/catppuccin/palette/blob/07d02aa110ef9eb7e7427afca5c73ba9cf7f8ebd/LICENSE) | Copyright (c) 2021 Catppuccin |
+| Tokyo Night | [VS Code color source](https://github.com/tokyo-night/tokyo-night-vscode-theme/blob/7c0f11eaef322f293621ca7befe462214b7ea468/themes/tokyo-night-color-theme.json) · [License](https://github.com/tokyo-night/tokyo-night-vscode-theme/blob/7c0f11eaef322f293621ca7befe462214b7ea468/LICENSE.txt) | Copyright (c) 2018-present Enkia |
+| Nord | [VS Code color source](https://github.com/nordtheme/visual-studio-code/blob/8ead09822c02d0d49d0f764104505e5a34d3689f/themes/nord-color-theme.json) · [License](https://github.com/nordtheme/visual-studio-code/blob/8ead09822c02d0d49d0f764104505e5a34d3689f/license) | Copyright (c) 2016-present Sven Greb <development@svengreb.de> (https://www.svengreb.de) |
+| Rosé Pine | [VS Code color source](https://github.com/rose-pine/vscode/blob/d8f5ebe8e096fa833e997c07eb7685ee1677a4ba/themes/rose-pine-color-theme.json) · [License](https://github.com/rose-pine/vscode/blob/d8f5ebe8e096fa833e997c07eb7685ee1677a4ba/LICENSE) | Copyright (c) 2021 Rosé Pine |
+| Ayu Mirage | [VS Code color source](https://github.com/ayu-theme/vscode-ayu/blob/605c9c8504682854d77adc0b630742182a86676b/ayu-mirage.json) · [License](https://github.com/ayu-theme/vscode-ayu/blob/605c9c8504682854d77adc0b630742182a86676b/LICENSE) | Copyright (c) 2016 Ike Kurghinyan |
+| GitHub Dark | [VS Code color source](https://github.com/primer/github-vscode-theme/blob/cd78e5e4e7bcf132a6f428ae0f32264bb1b729cf/src/colors.js) · [Theme license](https://github.com/primer/github-vscode-theme/blob/cd78e5e4e7bcf132a6f428ae0f32264bb1b729cf/LICENSE) · [Primer Primitives 7.10.0 colors](https://unpkg.com/@primer/primitives@7.10.0/dist/json/colors/dark.json) · [Primitives license](https://unpkg.com/@primer/primitives@7.10.0/LICENSE) | Copyright (c) 2020 Primer. Copyright (c) 2018 GitHub Inc. |
+
+The following license terms apply to each palette and copyright above.
+
+```
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## full-stack-ai-agent-template — MIT
 
 <https://github.com/vstorm-co/full-stack-ai-agent-template>, release 0.2.21

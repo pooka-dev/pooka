@@ -103,11 +103,17 @@
     "system": "System",
     "change": "Change color scheme (current: {theme})",
     "current": "Color scheme: {theme}",
+    "darkTheme": {
+      "label": "Dark theme",
+      "default": "POOKA Dark",
+      "description": "Applies in Dark mode and when System uses dark colors."
+    },
     "interface": {
       "title": "Interface",
       "scale": "Interface size",
       "font": "Interface font",
       "accent": "Theme accent color",
+      "resetAccent": "Use theme accent",
       "reset": "Restore interface defaults"
     },
     "chat": {

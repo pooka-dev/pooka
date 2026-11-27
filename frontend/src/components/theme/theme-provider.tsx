@@ -2,6 +2,8 @@
 
 import { useEffect } from "react";
 import { initializeWorkspaceView, useWorkspaceViewStore } from "@/stores/workspace-view-store";
+import { applyWorkspaceColors } from "./dark-themes";
+import { useColorScheme } from "./use-color-scheme";
 
 function fontStack(value: string, fallback: string) {
   if (value === "app") return fallback;
@@ -10,21 +12,14 @@ function fontStack(value: string, fallback: string) {
   return JSON.stringify(value) + ", " + fallback;
 }
 
-function foregroundFor(hex: string) {
-  const linear = [1, 3, 5].map((start) => {
-    const channel = Number.parseInt(hex.slice(start, start + 2), 16) / 255;
-    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
-  });
-  const luminance = linear[0]! * 0.2126 + linear[1]! * 0.7152 + linear[2]! * 0.0722;
-  return luminance > 0.179 ? "#000000" : "#ffffff";
-}
-
 interface ThemeProviderProps {
   children: React.ReactNode;
 }
 
 export function ThemeProvider({ children }: ThemeProviderProps) {
   const theme = useWorkspaceViewStore((state) => state.theme);
+  const colorScheme = useColorScheme(theme);
+  const darkTheme = useWorkspaceViewStore((state) => state.darkTheme);
   const accent = useWorkspaceViewStore((state) => state.accent);
   const uiScale = useWorkspaceViewStore((state) => state.uiScale);
   const uiFont = useWorkspaceViewStore((state) => state.uiFont);
@@ -42,29 +37,11 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
 
   useEffect(() => {
     const root = document.documentElement;
-    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => {
-      const resolvedTheme = theme === "system" ? (mediaQuery.matches ? "dark" : "light") : theme;
-      root.classList.remove("light", "dark");
-      root.classList.add(resolvedTheme);
-      root.style.colorScheme = resolvedTheme;
-    };
-    apply();
-    if (theme !== "system") return;
-    mediaQuery.addEventListener("change", apply);
-    return () => mediaQuery.removeEventListener("change", apply);
-  }, [theme]);
-
-  useEffect(() => {
-    const style = document.documentElement.style;
-    if (accent === "default") {
-      style.removeProperty("--primary");
-      style.removeProperty("--primary-foreground");
-    } else {
-      style.setProperty("--primary", accent);
-      style.setProperty("--primary-foreground", foregroundFor(accent));
-    }
-  }, [accent]);
+    root.classList.remove("light", "dark");
+    root.classList.add(colorScheme);
+    root.style.colorScheme = colorScheme;
+    applyWorkspaceColors(root.style, colorScheme === "dark" ? darkTheme : "default", accent);
+  }, [colorScheme, darkTheme, accent]);
 
   useEffect(() => {
     const root = document.documentElement;

@@ -10,6 +10,7 @@ const defaults = {
   roomWidth: 240,
   readingWidth: 960,
   readingFullWidth: false,
+  darkTheme: "default",
   accent: "default",
   uiScale: 100,
   uiFont: "app",
@@ -24,6 +25,7 @@ const selected = {
   readingFullWidth: false,
   accent: "#174a63",
   theme: "dark",
+  darkTheme: "catppuccin-mocha",
   uiScale: 123,
   uiFont: "Helvetica Neue",
   chatFont: "systemSerif",
@@ -95,7 +97,7 @@ test("legacy settings migrate per field and malformed JSON is reported", (t) => 
   }
   fs.writeFileSync(
     target,
-    JSON.stringify({ density: "unknown", roomWidth: "wide" }),
+    JSON.stringify({ density: "unknown", roomWidth: "wide", darkTheme: "removed-theme" }),
   );
   assert.deepEqual(app.read(), { ...defaults, roomWidth: 288 });
   app.write(selected);
@@ -105,6 +107,8 @@ test("legacy settings migrate per field and malformed JSON is reported", (t) => 
     {},
     { density: "compact" },
     { ...selected, roomWidth: 12 },
+    { ...selected, darkTheme: "constructor" },
+    { ...selected, darkTheme: "removed-theme" },
     { ...selected, readingWidth: "narrow" },
     { ...selected, uiScale: "200" },
     { ...selected, chatFont: "https://example.com/font" },

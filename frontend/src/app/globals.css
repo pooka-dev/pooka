@@ -112,6 +112,13 @@
   --duration-slow: 400ms;
 }
 
+@theme inline {
+  --color-action: var(--pooka-action, var(--color-primary));
+  --color-action-foreground: var(--pooka-action-foreground, var(--color-primary-foreground));
+  --color-action-hover: var(--pooka-action-hover, color-mix(in srgb, var(--color-primary) 90%, var(--color-background)));
+  --color-action-border: var(--pooka-action-border, transparent);
+}
+
 /* Dark theme — softer near-black */
 @media (prefers-color-scheme: dark) {
   :root:not(.light) {
@@ -1049,13 +1056,13 @@
 
   .dark .hljs,
   .theme-dark .hljs {
-    color: #e1e4e8;
+    color: var(--pooka-syntax-text, #e1e4e8);
   }
   .dark .hljs-comment,
   .dark .hljs-quote,
   .theme-dark .hljs-comment,
   .theme-dark .hljs-quote {
-    color: #6a737d;
+    color: var(--pooka-syntax-comment, #6a737d);
   }
   .dark .hljs-keyword,
   .dark .hljs-selector-tag,
@@ -1063,19 +1070,19 @@
   .theme-dark .hljs-keyword,
   .theme-dark .hljs-selector-tag,
   .theme-dark .hljs-literal {
-    color: #ff7b72;
+    color: var(--pooka-syntax-keyword, #ff7b72);
   }
   .dark .hljs-name,
   .dark .hljs-tag,
   .theme-dark .hljs-name,
   .theme-dark .hljs-tag {
-    color: #7ee787;
+    color: var(--pooka-syntax-string, #7ee787);
   }
   .dark .hljs-attr,
   .dark .hljs-attribute,
   .theme-dark .hljs-attr,
   .theme-dark .hljs-attribute {
-    color: #d2a8ff;
+    color: var(--pooka-syntax-function, #d2a8ff);
   }
   .dark .hljs-string,
   .dark .hljs-symbol,
@@ -1083,11 +1090,11 @@
   .theme-dark .hljs-string,
   .theme-dark .hljs-symbol,
   .theme-dark .hljs-bullet {
-    color: #a5d6ff;
+    color: var(--pooka-syntax-string, #a5d6ff);
   }
   .dark .hljs-number,
   .theme-dark .hljs-number {
-    color: #79c0ff;
+    color: var(--pooka-syntax-number, #79c0ff);
   }
   .dark .hljs-meta,
   .dark .hljs-built_in,
@@ -1099,20 +1106,20 @@
   .theme-dark .hljs-builtin-name,
   .theme-dark .hljs-type,
   .theme-dark .hljs-params {
-    color: #ffa657;
+    color: var(--pooka-syntax-number, #ffa657);
   }
   .dark .hljs-function .hljs-title,
   .theme-dark .hljs-function .hljs-title {
-    color: #d2a8ff;
+    color: var(--pooka-syntax-function, #d2a8ff);
   }
   .dark .hljs-addition,
   .theme-dark .hljs-addition {
-    color: #aff5b4;
-    background-color: #033a16;
+    color: var(--pooka-syntax-added, #aff5b4);
+    background-color: var(--pooka-syntax-added-bg, #033a16);
   }
   .dark .hljs-deletion,
   .theme-dark .hljs-deletion {
-    color: #ffdcd7;
-    background-color: #67060c;
+    color: var(--pooka-syntax-removed, #ffdcd7);
+    background-color: var(--pooka-syntax-removed-bg, #67060c);
   }
 }

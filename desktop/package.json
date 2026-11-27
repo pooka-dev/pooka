@@ -22,6 +22,7 @@
       "preview.cjs",
       "workspace-view.cjs",
       "workspace-view-options.json",
+      "workspace-dark-themes.json",
       "workspace-view-values.cjs",
       "approved-export.cjs",
       "package.json",

@@ -5,6 +5,7 @@
     "readingWidth": 960,
     "readingFullWidth": false,
     "theme": "system",
+    "darkTheme": "default",
     "accent": "default",
     "uiScale": 100,
     "uiFont": "app",
