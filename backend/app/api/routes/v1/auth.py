@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 
-from app.api.deps import CurrentUser, UserSvc
+from app.api.deps import CurrentUser, UserSvc, UserWriteSvc
 from app.core.exceptions import AuthenticationError
 from app.core.security import (
     create_access_token,
@@ -45,7 +45,7 @@ async def login(
 )
 async def register(
     user_in: UserCreate,
-    user_service: UserSvc,
+    user_service: UserWriteSvc,
 ) -> Any:
     """Register a new user."""
     user = await user_service.register(user_in)

@@ -1,7 +1,8 @@
-# ruff: noqa: I001 - Imports structured for Jinja2 template conditionals
 """Tests for authentication routes."""
 
+from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 ServiceMock = AsyncMock
@@ -9,13 +10,16 @@ from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy.engine import URL
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from starlette.types import Message, Receive, Scope, Send
 
-from app.api.deps import get_current_user, get_user_service
+from app.api.deps import get_current_user, get_db_session, get_user_service, get_user_write_service
 from app.core.config import settings
 from app.core.exceptions import AlreadyExistsError, AuthenticationError
 from app.core.security import create_access_token, create_refresh_token
+from app.db import session as db_session
 from app.main import app
-from app.api.deps import get_db_session
 
 
 class MockUser:
@@ -64,6 +68,7 @@ async def client_with_mock_service(
 ) -> AsyncClient:
     """Client with mocked user service."""
     app.dependency_overrides[get_user_service] = lambda: mock_user_service
+    app.dependency_overrides[get_user_write_service] = lambda: mock_user_service
     app.dependency_overrides[get_db_session] = lambda: mock_db_session
 
     async with AsyncClient(
@@ -120,6 +125,53 @@ async def test_register_success(client_with_mock_service: AsyncClient):
     assert response.status_code == 201
     data = response.json()
     assert data["email"] == "test@example.com"  # From mock
+
+
+@pytest.mark.anyio
+async def test_registered_user_can_log_in_when_creation_response_starts(
+    sqlite_db_path: Path,
+    run_alembic: Callable[..., str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run_alembic("upgrade", "head")
+    engine = db_session.create_sqlite_engine(
+        URL.create("sqlite+aiosqlite", database=str(sqlite_db_path))
+    )
+    monkeypatch.setattr(
+        db_session, "async_session_maker", async_sessionmaker(engine, expire_on_commit=False)
+    )
+    credentials = {"email": "registered@example.com", "password": "synthetic-QA1!"}
+    login_status: list[int] = []
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+
+            async def observe_registration(scope: Scope, receive: Receive, send: Send) -> None:
+                async def observe_response(message: Message) -> None:
+                    if message["type"] == "http.response.start" and message["status"] == 201:
+                        login = await client.post(
+                            f"{settings.API_V1_STR}/auth/login",
+                            data={
+                                "username": credentials["email"],
+                                "password": credentials["password"],
+                            },
+                        )
+                        login_status.append(login.status_code)
+                    await send(message)
+
+                await app(scope, receive, observe_response)
+
+            async with AsyncClient(
+                transport=ASGITransport(app=observe_registration), base_url=client.base_url
+            ) as observer:
+                registered = await observer.post(
+                    f"{settings.API_V1_STR}/auth/register", json=credentials
+                )
+    finally:
+        await engine.dispose()
+
+    assert registered.status_code == 201
+    assert login_status == [200]
 
 
 @pytest.mark.anyio
