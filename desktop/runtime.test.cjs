@@ -79,8 +79,17 @@ test("failed sidecar start rejects", async () => {
   );
 });
 test("packaged resources resolve inside the installation", () => {
-  for (const value of Object.values(paths("/app/runtime", true)))
-    assert.ok(value.startsWith("/app/runtime"));
+  const root = path.join(os.tmpdir(), "pooka installation", "resources", "runtime");
+  const win = process.platform === "win32";
+  assert.deepEqual(paths(root, true), {
+    backend: path.join(root, "backend"),
+    web: path.join(root, "web"),
+    python: win
+      ? path.join(root, "python", "python.exe")
+      : path.join(root, "python", "bin", "python3"),
+    node: path.join(root, win ? "node.exe" : "node"),
+    scripts: root,
+  });
 });
 test("a separate preview is limited to a document route on the app origin", () => {
   const { isLocalDocument } = require("./preview.cjs");
