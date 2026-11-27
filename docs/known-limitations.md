@@ -2,7 +2,7 @@
 
 | 영역 | 확인한 동작과 현재 범위 |
 | --- | --- |
-| 배포 | macOS Apple Silicon의 서명 전 RC 1·RC 2를 비공개로 게시했다. 이 후보는 Archify 런타임을 제외해 다이어그램 생성이 비활성화된다. 일반 공개에는 Developer ID 서명·Apple 공증, 별도 Mac의 클린 설치와 업그레이드 검증이 필요하다. Windows CI에서 앱 스모크와 NSIS 생성이 통과했으며, RAM 8 GB 실기기의 유휴·피크 메모리와 트레이 동작은 미측정이다. [Mac 후보 검증](../agent-work/2611-desktop-first/progress/261125_004_macos-desktop-release.md) · [Windows CI](../agent-work/2611-desktop-first/done/261127_006_windows-package-regression.md) |
+| 배포 | macOS Apple Silicon의 서명 전 RC 1·RC 2를 비공개로 게시했다. 이 후보는 Archify 런타임을 제외해 다이어그램 생성이 비활성화된다. 일반 공개에는 Developer ID 서명·Apple 공증, 별도 Mac의 클린 설치와 업그레이드 검증이 필요하다. Windows CI에서 앱 스모크와 NSIS 생성이 통과했으며, RAM 8 GB 실기기의 유휴·피크 메모리와 트레이 동작은 미측정이다. [현재 사양](specs/README.md) |
 | 계정과 추론 | 개인 Claude Code·Codex 계정 채팅은 사용자가 한 턴씩 허용한다. 일반 채팅은 지정된 Claude·GPT 모델을 지원하는 CLI 버전과 계정이 필요하다. 보호 문서에서 실제 검증한 CLI는 특정 macOS arm64 Claude Code 실행 파일과 앱이 관리하는 모델 연결이다. Qwen2.5-0.5B와 llama.cpp로 실제 기기 내 추론을 확인했다. 소형 모델은 전화번호가 포함된 문장 전체를 셀 값으로 제안하기도 했다. 일반 계정 로그인과 보호 문서에서의 모델 연결은 별도 검증 범위다. [실행기 지원표](specs/protected-runtime.md) |
 | 개인정보 | 기본 탐지는 표·규칙·사전을 사용한다. 합성 평가에서 규칙은 12개 구간 중 11개, 선택형 한국어 NER를 더한 구성은 12개를 모두 가렸다. 일반 문서의 누락률·오병합률 보증에는 별도 평가 자료가 필요하다. 자유 본문은 전송 미리보기에서 확인한다. |
 | Excel | 일반 XLSX의 선택한 기존 셀에 값 변경을 제안한다. 매크로·서명·암호화된 문서, 수식 변경, 임의 구조 편집은 이 승인 경로에서 거절한다. 공통 토큰에 연결한 별칭은 대표 표기로 복원한다. 원래 철자와 서식은 보존된 근거 파일에서 확인한다. [문서 검토 범위](specs/document-review.md) |

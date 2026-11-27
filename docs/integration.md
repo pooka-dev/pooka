@@ -274,7 +274,7 @@ The stdio command starts with `ENVIRONMENT=local` or `development`,
 or synthetic inputs. For PII-protected work, use the app's built-in diagram
 tools. The external CLI controls its own model requests and account. Starting
 that CLI from the app's chat and streaming its output are part of the
-[desktop CLI plan](../agent-work/2611-desktop-first/progress/261125_007_cli-agent-runtime.md).
+[보호 실행 사양](specs/protected-runtime.md).
 
 ## Personal-data protection (optional)
 

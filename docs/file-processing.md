@@ -100,4 +100,4 @@ The `ChatFile` database model tracks uploaded files:
   file is missing. The same ownership check applies to admin accounts.
 - Deleting a conversation removes its database records and generated-file
   workspace. Original attachments can remain on disk under `MEDIA_DIR`.
-  [Desktop storage deletion requirements](../agent-work/2611-desktop-first/progress/261125_002_sqlite-desktop-storage.md)
+  [현재 사양](specs/README.md)

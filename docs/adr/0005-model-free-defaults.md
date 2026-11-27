@@ -24,4 +24,4 @@
 - 로컬 모델이 없는 기기에서 자연어 요약을 원하면 외부 엔진에 동의해야 한다. 규칙 전용 상태에서는 글자가 있는 요약을 보낼 수 없다.
 - 에픽과 태스크에 남은 "기본은 로컬 LLM" 문장은 이 결정에 맞춰 고친다.
 
-[방 작업](../specs/desktop-runtime.md#방-작업) · [보호 실행 사양](../specs/protected-runtime.md) · [모니터링 스키마](../../backend/app/schemas/monitor.py) · [경량 PII 게이트웨이](../../agent-work/2611-desktop-first/lightweight-pii-gateway.md)
+[방 작업](../specs/desktop-runtime.md#방-작업) · [보호 실행 사양](../specs/protected-runtime.md) · [모니터링 스키마](../../backend/app/schemas/monitor.py) · [보호 실행 사양](../specs/protected-runtime.md)

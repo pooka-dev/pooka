@@ -1,6 +1,6 @@
 # 에이전트 입출력 테스트셋 v1
 
-한글 공지와 Excel 현황표, 채팅 텍스트, 웹페이지, 이미지, Claude Code·Codex 응답을 로컬에서 재생할 수 있는 합성 자료다. 106개 사례 각각에 입력, 직전 단계의 고정 상태, 관찰할 출력과 부작용 횟수가 있다. 같은 금액·URL·응답 본문을 유지하면서 행, 계정, 신호 순서, 시각 또는 입력 타입만 바꾼 사례를 함께 사용한다. [v1 파일 및 SHA-256 목록](v1/manifest.json) · [원래 TDD 설계](../../../agent-work/2611-desktop-first/agent-pipeline-tdd.md)
+한글 공지와 Excel 현황표, 채팅 텍스트, 웹페이지, 이미지, Claude Code·Codex 응답을 로컬에서 재생할 수 있는 합성 자료다. 106개 사례 각각에 입력, 직전 단계의 고정 상태, 관찰할 출력과 부작용 횟수가 있다. 같은 금액·URL·응답 본문을 유지하면서 행, 계정, 신호 순서, 시각 또는 입력 타입만 바꾼 사례를 함께 사용한다. [v1 파일 및 SHA-256 목록](v1/manifest.json) · [파이프라인 검증표](../../../docs/testing.md#에이전트-파이프라인-검증)
 
 | 테스트셋 | 입력 매체 | 대표 입력과 기대 출력 |
 | --- | --- | --- |
@@ -61,7 +61,7 @@ DEBUG=false .venv/bin/python -m pytest -q tests/test_eval_stage_app.py
 
 v1의 레코드 106개가 설계 ID 67개를 참조한다. 60개는 [평가 앱](../eval_app.py)의 단계 실행기가 제품 서비스를 호출해 비교하고, 46개는 pytest 모듈이 제품 HTTP·CLI·브라우저 자식·평가기 경로에서 비교한다. 보류한 레코드는 없다. 레코드별 처리 방식은 `GET /api/v1/eval/cases`의 `disposition`에 있다. 같은 레코드를 여러 매개변수로 재생하거나 파일·해시·정답 자체를 검사해도 레코드 수는 늘지 않는다.
 
-2026-11-26 사용자 결정으로 v1을 아래와 같이 바꿨다. 사례 17건을 추가했고 기존 정답 2건(`core.public_item_allowed`: 발신 1회 → 차단·발신 0회, `doc.right_quote`: `grounding`·`row_key` 관찰 추가)과 가명 토큰 형식(`[PII:KIND_scope_NN]` → `[P1#a7]`)을 갱신했다. [결정 기록](../../../agent-work/2611-desktop-first/progress/261125_025_agent-stage-apis.md)
+2026-11-26 사용자 결정으로 v1을 아래와 같이 바꿨다. 사례 17건을 추가했고 기존 정답 2건(`core.public_item_allowed`: 발신 1회 → 차단·발신 0회, `doc.right_quote`: `grounding`·`row_key` 관찰 추가)과 가명 토큰 형식(`[PII:KIND_scope_NN]` → `[P1#a7]`)을 갱신했다. [파이프라인 사양](../../../docs/specs/agent-pipeline.md)
 
 풀어 쓴 중복 레코드 8개를 정리했다. 잘못된 행과 열을 동시에 인용하는 제안과 숫자 승인은 HTTP 매개변수로 계속 재생한다. 발신 동의의 생략·거짓·문자열·숫자·null은 요청 스키마에서 구분한다. Excel 유효숫자 경계 세 값은 실제 사본 쓰기·재읽기 테스트에서 확인한다. 목적지 변경·동의 만료, DST fold의 두 시각, PDF·DOCX 같은 서로 다른 매체는 각자 입력을 유지한다. [문서 요청 검사](../../tests/test_corpus_document_runtime.py) · [Excel 사본 검사](../../tests/test_document_workflow.py)
 
@@ -76,10 +76,10 @@ v1의 레코드 106개가 설계 ID 67개를 참조한다. 60개는 [평가 앱]
 | PII·Excel 평가기 | 9 | 0 | 반복·부분 마스킹 오류, 변경된 수식과 허용 셀의 추가 값 표현을 검출한다. |
 | 문서 동의 필드 스키마 | 7 | 0 | JSON 불리언과 생략을 처리하고 문자열·숫자·`null`을 거절한다. |
 
-기존 예상 실패 24건 중 19건을 일반 회귀 테스트로 전환했다. 표의 단위는 pytest 테스트다. 원본 매체·추적 표·비교기·예약 계획을 포함한 전체 corpus 실행은 84건 통과·5건 예상 실패다. 실제 계정·브라우저 로그인과 NER·OCR 품질은 별도 환경에서 측정한다. [구현과 검증 기록](../../../agent-work/2611-desktop-first/done/261126_001_agent-corpus-green.md)
+기존 예상 실패 24건 중 19건을 일반 회귀 테스트로 전환했다. 표의 단위는 pytest 테스트다. 원본 매체·추적 표·비교기·예약 계획을 포함한 전체 corpus 실행은 84건 통과·5건 예상 실패다. 실제 계정·브라우저 로그인과 NER·OCR 품질은 별도 환경에서 측정한다. [현재 사양](../../../docs/specs/README.md)
 
 ## 2026-11-26 결정 반영 후 검증
 
-남은 예상 실패는 0건이다. 백엔드 전체는 911건 통과, 선택 런타임(kordoc·Chromium 등)이 없을 때의 건너뜀 9건이다. `python -m evals.report`는 106건 중 실행기 60건이 정답과 일치하고 46건은 pytest 모듈이 비교한다. 브라우저 사례는 Playwright Chromium 대체 실행기로 제품 스크립트를 실행하며, 실제 ego-lite 검증은 별도로 남는다. [결정과 구현 기록](../../../agent-work/2611-desktop-first/progress/261125_025_agent-stage-apis.md)
+남은 예상 실패는 0건이다. 백엔드 전체는 911건 통과, 선택 런타임(kordoc·Chromium 등)이 없을 때의 건너뜀 9건이다. `python -m evals.report`는 106건 중 실행기 60건이 정답과 일치하고 46건은 pytest 모듈이 비교한다. 브라우저 사례는 Playwright Chromium 대체 실행기로 제품 스크립트를 실행하며, 실제 ego-lite 검증은 별도로 남는다. [파이프라인 사양](../../../docs/specs/agent-pipeline.md)
 
 CI는 백엔드 테스트를 한 번 실행하고 같은 측정 파일로 전체 커버리지 기준 75%를 판정한다. [CI 작업](../../../.github/workflows/ci.yml) · [커버리지 설정](../../pyproject.toml)

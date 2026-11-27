@@ -6,29 +6,16 @@ and other coding agents. Keep shared guidance here and in the files it links.
 ## Start work
 
 1. Read the [product goal](docs/product-plan.md#제품-목표) and
-   [agent-work/README.md](agent-work/README.md), then check `git status --short`.
-2. Read the relevant module and milestone in the [project roadmap](agent-work/roadmap.md),
-   then the epic and task that match the user's request. Use the
-   [project plan](docs/product-plan.md) to resolve product scope and priorities.
-   Reuse an existing task or create one for a new implementation scope. Preserve
-   other work in the checkout.
-3. When implementation begins, move the task from `pending/` to `progress/` and
-   update its frontmatter in the same change. Planning requests stay in `pending/`.
-4. Before closing a task, run the relevant checks, arrange an independent review,
-   and record the actual behavior, decisions and verification. Follow the shared
-   [completion rules](agent-work/README.md#진행과-출고) for `done/` and commit scope.
-
-Use [current specs](docs/specs/README.md) for implemented behavior and the
-[desktop epic](agent-work/2611-desktop-first/README.md) for implementation tasks.
-Apply only the work authorized in the current request.
+   [current specs](docs/specs/README.md), then check `git status --short`.
+2. Read the issue or task that matches the request. When the checkout has local
+   `agent-work/` notes, use its workflow to track progress. Preserve other work
+   in the checkout and apply the scope authorized by the user.
+3. Run the relevant [checks](docs/testing.md) and arrange an independent review.
+   Update the owning specification and keep decision history in [ADRs](docs/adr/README.md).
 
 ## UI/UX design
 
-For a UI/UX design or review request, use the [pooka-ux-plan skill](.claude/skills/pooka-ux-plan/SKILL.md). Start from the [numbered plan index](plans/README.md), update an existing topic at its registered path, or register the next permanent plan number and create `plans/<NNN>-<slug>/README.md`. Keep requested wireframes and interaction decisions with that topic. A design-only request ends with the plan and its open questions.
-
-When implementing a planned interaction, read the linked design and its acceptance scenarios from the `agent-work/` task. Record verified behavior in the current specs after implementation.
-
-For UI changes, use the [pooka design system](plans/design-system/README.md) to choose tokens and components and record the applicable checks. Use the current specs to verify runtime behavior.
+For UI/UX design or review, use the [pooka-ux-plan skill](.claude/skills/pooka-ux-plan/SKILL.md) with any local plans or acceptance criteria provided for the issue. Use the [frontend guide](frontend/README.md) and current specs to choose components and verify runtime behavior. Record verified changes in the owning specification.
 
 ## Current runtime
 
@@ -116,4 +103,4 @@ for implementation examples.
   features. Review what each tool can send outside the device before restoring
   original values or enabling a web action.
 - User-enabled external model providers and web sources are outbound
-  integrations. See the [desktop epic](agent-work/2611-desktop-first/README.md).
+  integrations. See [protected execution](docs/specs/protected-runtime.md).

@@ -8,7 +8,7 @@ licenses are reproduced or referenced below.
 POOKA includes the structured detector from the VeilKit Python worktree
 and adapts its Word inline hyphen handling in the protected file pipeline.
 The source snapshots and their SHA-256 values are recorded in
-[the integration task](agent-work/2611-desktop-first/done/261128_011_veilkit-integration.md).
+[현재 사양](docs/specs/README.md).
 The original MIT notice is in
 [VEILKIT-LICENSE.txt](backend/pipeline/privacy/VEILKIT-LICENSE.txt) and ships
 with the privacy pipeline.

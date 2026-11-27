@@ -77,7 +77,7 @@ from app.services.protected_runtime.chat_models import CLI_MODELS
 from app.services.protected_runtime.engines import restore_proposal
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
 from evals import browser_shim, web_harness
-from evals.corpus_io import CORPUS, asset_path, read_json
+from evals.corpus_io import CORPUS, asset_bytes, asset_path, read_json
 from pipeline import workbook as xlsx
 from pipeline.contracts import (
     Evidence,
@@ -161,7 +161,7 @@ Runner = Callable[[dict[str, Any], EffectTrap], Awaitable[Observation]]
 
 
 def _file(reference: dict[str, str]) -> bytes:
-    return asset_path(reference["$file"]).read_bytes()
+    return asset_bytes(reference["$file"])
 
 
 def _evidence(result: SourceIR) -> list[Evidence]:

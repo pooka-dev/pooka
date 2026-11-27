@@ -131,17 +131,9 @@ backend/app/
 ├── services/             # Business logic — raises domain exceptions
 ├── agents/               # Demo PydanticAI agent + tools (AI_MODEL=demo)
 └── commands/             # Click CLI commands (auto-discovered by `pooka cmd …`)
-
-frontend/src/
-├── app/
-│   ├── [locale]/         # next-intl routes (en)
-│   │   └── (dashboard)/  # Authenticated app
-│   └── api/              # Server-side API proxies (forward auth cookies)
-├── components/           # React components (chat, marketing, ui primitives)
-├── hooks/                # useAuth, useChat, useConversations, …
-├── stores/               # Zustand stores
-└── lib/                  # api-client, server-api, utils
 ```
+
+The frontend guide lists the current layers and links to each layer's specification. [Frontend structure](frontend/README.md#project-structure)
 
 ---
 
@@ -171,12 +163,9 @@ Desktop chat uses the CLI account. The optional `AI_MODEL=demo` WebSocket is ava
 
 ## Development
 
-The [project roadmap](agent-work/roadmap.md),
-[desktop implementation plan](agent-work/2611-desktop-first/README.md), and
-tasks live in [agent-work](agent-work/README.md). Claude Code, Codex and Gemini CLI
-share the repository instructions in [AGENTS.md](AGENTS.md).
-
-Start a UI/UX design or continue a review in [plans/](plans/README.md).
+Use the [product plan](docs/product-plan.md), [current specs](docs/specs/README.md),
+and [repository instructions](AGENTS.md) when contributing. Local planning notes
+and Word documents are ignored by Git.
 
 | Command | What it does |
 |---|---|
@@ -196,23 +185,13 @@ See the [commands reference](docs/commands.md) for every Make target and CLI com
 
 ## Frontend
 
-```bash
-cd frontend
-bun install
-bun dev          # http://127.0.0.1:3000
-bun run lint
-bun run build
-```
-
-The frontend talks to the backend through Next.js API route handlers in `src/app/api/*` (server-side proxy that forwards auth cookies to the FastAPI backend), so HTTP traffic never leaves the frontend origin. The one exception is the demo agent WebSocket (`/api/v1/ws/agent`, `AI_MODEL=demo` only). The browser opens it against the backend at `NEXT_PUBLIC_WS_URL`, which defaults to `ws://127.0.0.1:8000`, the `make run` port. The desktop app passes the API's loopback port to the window instead.
-
-i18n ships with English only (`messages/en.json`) via `next-intl`. Add a locale by adding `messages/<lang>.json` and extending `locales` in `src/i18n.ts`.
+The frontend guide covers local setup, API and demo WebSocket configuration, and the English and Korean catalogs. [Frontend guide](frontend/README.md)
 
 ### Design system and component gallery
 
 Start the frontend with `bun dev` or `npm run dev`, then open the [component gallery](http://127.0.0.1:3000/dev/components). The development gallery uses synthetic data and runs without a backend or login.
 
-See the [design system](plans/design-system/README.md) for the shared UI rules, [font sizes and letter spacing](plans/design-system/README.md#글자-크기와-자간), and the [gallery walkthrough](plans/design-system/README.md#컴포넌트-갤러리).
+See the [frontend guide](frontend/README.md) for the shared component structure.
 
 ---
 

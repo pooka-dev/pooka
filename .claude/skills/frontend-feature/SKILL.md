@@ -5,7 +5,7 @@ description: Build a new page, view, or data-driven feature in the Next.js front
 
 # Frontend Feature (Next.js 15 + React 19)
 
-For a design or review request, use [pooka-ux-plan](../pooka-ux-plan/SKILL.md). For implementation, check the task for a linked [UI/UX plan](../../../plans/README.md) and use its accepted flows and scenarios.
+For a design or review request, use [pooka-ux-plan](../pooka-ux-plan/SKILL.md). For implementation, use any design and acceptance scenarios supplied with the task, and check the [current specs](../../../docs/specs/README.md).
 
 The frontend lives in `frontend/src/` — App Router, TypeScript, Tailwind, `next-intl`, and Zustand. Routes are **locale-prefixed**: `app/[locale]/…`.
 

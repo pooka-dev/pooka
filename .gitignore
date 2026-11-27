@@ -117,6 +117,12 @@ Thumbs.db
 .fastapi-fullstack.json.candidate
 
 # Project specific
+# Local planning and Word documents
+/agent-work/
+/plans/
+/docx/
+*.[dD][oO][cC][xX]
+
 # OfficeCLI binary installed by `make officecli`
 backend/.bin/
 # Uploaded files and agent document workspaces

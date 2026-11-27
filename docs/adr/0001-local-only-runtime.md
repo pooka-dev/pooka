@@ -17,4 +17,4 @@ pooka의 주 흐름은 사용자 기기의 문서와 브라우저 세션을 활�
 
 앱을 시작하고 로컬 자료를 처리하는 데 프로젝트 운영 서버나 별도 데이터베이스가 필요하지 않다. 패키징, 로컬 파일의 보존과 용량 한도, 완전 오프라인 자산은 각 작업에서 검증한다. 독립 호스팅 계획은 폐기하고 공개 검색과 출처 인용은 로컬 브라우저 작업에 포함한다.
 
-[제품 목표](../product-plan.md#제품-목표) · [015 실행 기반](../../agent-work/2611-desktop-first/done/261125_015_local-only-runtime.md) · [006 폐기 기록](../../agent-work/2611-desktop-first/drop/261125_006_hosted-mode.md)
+[제품 목표](../product-plan.md#제품-목표) · [현재 사양](../specs/README.md)
