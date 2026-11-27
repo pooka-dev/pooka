@@ -110,6 +110,13 @@ bun test:e2e
 bun test:e2e --headed
 ```
 
+## Product Workbench E2E
+
+The `test-frontend` CI job runs the product workbench scenarios in Chromium.
+It starts FastAPI and a production Next.js build on loopback with a disposable
+SQLite database, media directory and demo model. The tests create their own
+users and run `e2e/workbench.spec.ts` without the shared browser login setup.
+
 ## Test Database
 
 Tests don't hit a real database. The `client` fixture in `tests/conftest.py` overrides

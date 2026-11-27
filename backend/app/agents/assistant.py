@@ -1,5 +1,6 @@
 import logging
 import shutil
+import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,6 +31,8 @@ from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.providers.openrouter import OpenRouterProvider
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import ToolDefinition
+from pydantic_ai.workspaces import ReadOnlyWorkspace, WindowsWorkspaceBackend, Workspace
+from pydantic_ai_harness import Skills
 from pydantic_ai_skills import SkillsCapability
 
 from app.agents.a2ui import compile_ui, diagram_surface, document_surface
@@ -217,10 +220,21 @@ class AssistantAgent:
 
         skills_dir = Path(__file__).parent.parent.parent / "skills"
         if skills_dir.exists():
-            # Instructions only: bundled skill scripts never run on the server.
-            capabilities.append(
-                SkillsCapability(skills_dir, exclude=_hidden_skills(skills_dir), scripts=False)
-            )
+            hidden = _hidden_skills(skills_dir)
+            if sys.platform == "win32":
+                # SkillsCapability uses a POSIX backend. Provide only a read-only source for bundled instructions.
+                workspace = ReadOnlyWorkspace(Workspace(WindowsWorkspaceBackend(skills_dir)))
+                capabilities.append(
+                    Skills(
+                        ".",
+                        workspace=workspace,
+                        exclude=hidden,
+                        unknown_names="skip",
+                        read_files=False,
+                    )
+                )
+            else:
+                capabilities.append(SkillsCapability(skills_dir, exclude=hidden, scripts=False))
 
         agent = Agent[Deps, str](
             model=model,

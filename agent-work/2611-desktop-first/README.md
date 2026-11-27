@@ -122,10 +122,11 @@ flowchart LR
 | [261127_003_private-prerelease](done/261127_003_private-prerelease.md) | macOS 테스트용 비공개 프리릴리즈 | done |
 | [261127_004_prerelease-feedback](done/261127_004_prerelease-feedback.md) | 프리릴리즈 피드백과 설치본 문서 실습 | done |
 | [261127_005_macos-signing-pipeline](progress/261127_005_macos-signing-pipeline.md) | macOS 안정판 서명·공증 실행 경로 | progress |
-| [261127_006_windows-package-regression](progress/261127_006_windows-package-regression.md) | Windows 패키징 워크플로 회귀 복구 | progress |
+| [261127_006_windows-package-regression](done/261127_006_windows-package-regression.md) | Windows 패키징 워크플로 회귀 복구 | done |
 | [261127_007_desktop-first-use](done/261127_007_desktop-first-use.md) | 빈 채팅의 문서 작업 진입 | done |
 | [261127_008_document-commit-visibility](done/261127_008_document-commit-visibility.md) | 승인 응답 직후 확정본 조회 일관성 | done |
-| [261127_009_private-rc2](progress/261127_009_private-rc2.md) | 첫 사용 피드백을 반영한 비공개 RC 2 | progress |
+| [261127_009_private-rc2](done/261127_009_private-rc2.md) | 첫 사용 피드백을 반영한 비공개 RC 2 | done |
+| [261127_010_product-e2e-ci](progress/261127_010_product-e2e-ci.md) | 소스 CI에서 제품 작업대 재현 | progress |
 
 **016 문서 계약**의 합성 픽스처와 응답 검증을 다른 작업에서 함께 사용한다. 012와 013은 002·003·007·008의 필요한 부분을 합성 HWP·Excel 한 쌍의 추출→가명처리→CLI→사본 패치→승인으로 연결한다. 011의 폭넓은 평가와 005·010의 웹 수집·반복은 같은 계약을 재사용한다. 001과 004의 설치 검증은 015의 SQLite 개발 실행을 사용한다.
 
@@ -144,7 +145,7 @@ flowchart LR
 
 Windows 8 GB 메모리·트레이 실측, 독립 한국어 정확도 평가와 실제 외부 포털·계정의 지원 확대는 해당 작업에 남긴다. 기존 합성 결과와 macOS 측정치를 첫 릴리즈의 측정 범위와 함께 공개한다.
 
-서명 환경을 준비하는 동안 검증한 macOS 설치 후보를 [비공개 테스트 프리릴리즈](done/261127_003_private-prerelease.md)로 배포했다.
+서명 환경을 준비하는 동안 검증한 macOS 설치 후보를 [비공개 RC 1](done/261127_003_private-prerelease.md)과 [첫 사용 피드백을 반영한 비공개 RC 2](done/261127_009_private-rc2.md)로 배포했다.
 
 ## 통합 검증 기록
 

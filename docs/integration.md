@@ -243,7 +243,7 @@ stories, explainers and PR diagrams are not exposed.
 | Links | `sources`, `repository`, `href`, `drilldowns`, `parentHref` removed (they point the viewer at other files); `feedback_links` forced off | `prepare_spec` |
 | Size | Spec ≤ 150k characters | `MAX_SPEC_CHARS` |
 | Viewer | Served by the preview endpoint under `PREVIEW_CSP` (`sandbox allow-scripts`, `connect-src 'none'`, `img-src data: blob:`) in `<iframe sandbox="allow-scripts">`. Archify's HTML is self-contained (inline scripts, styles, fonts); verified to render with zero CSP errors | `OfficeService.render_preview`, `office-catalog.tsx` |
-| Skills | `SkillsCapability(..., scripts=False)`: skill files are instructions only, never executed on the server | `assistant.py` |
+| Skills | Bundled skill files are instructions only. The Windows agent reads them through a read-only Windows workspace. The POSIX path uses `SkillsCapability(..., scripts=False)`. | `assistant.py` |
 
 **Cost.** Measured on an M2 Pro: one render ≈ 0.3–0.5 s and ≈ 105–125 MB peak
 for the Node process, gone when it exits; the package is 22 MB on disk. Archify
