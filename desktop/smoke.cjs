@@ -21,6 +21,7 @@ const { packagedExecutable } = require("./packaged-executable.cjs");
 const { defaults } = require("./workspace-view-options.json");
 const workspaceView = {
   ...defaults,
+  locale: "ko",
   density: 28,
   roomWidth: 287,
   readingWidth: 735,
@@ -130,7 +131,7 @@ async function expectMissedAndStart(page, roomId, ruleId) {
 }
 
 async function approveWorkbook(app, page, root) {
-  const cookies = page.getByRole("button", { name: "Reject optional" });
+  const cookies = page.getByRole("button", { name: "선택 쿠키 거부" });
   if (await cookies.isVisible()) await cookies.click();
   await page.getByRole("button", { name: "문서 작업 열기", exact: true }).click();
   await page.getByRole("button", { name: "작업용 채팅방 만들기" }).click();
@@ -403,8 +404,8 @@ async function checkDemoChat(app, page, root, onDemoFailure) {
     .getByTestId("office-document")
     .filter({ hasText: "report.docx" });
   try {
-    await page.getByPlaceholder("Type a message...").fill(demoPrompt);
-    await page.getByRole("button", { name: "Send message" }).click();
+    await page.getByPlaceholder("메시지를 입력하세요…").fill(demoPrompt);
+    await page.getByRole("button", { name: "메시지 보내기" }).click();
     await card.waitFor({ timeout: 60000 });
   } catch (error) {
     await onDemoFailure?.();
@@ -412,13 +413,13 @@ async function checkDemoChat(app, page, root, onDemoFailure) {
   }
   await card.scrollIntoViewIfNeeded();
   await card
-    .frameLocator('iframe[title="Preview of report.docx"]')
+    .frameLocator('iframe[title="report.docx 미리보기"]')
     .getByText("Highlights", { exact: true })
     .waitFor({ timeout: 30000 });
   const report = await download(
     app,
     page,
-    card.getByRole("link", { name: "Download" }),
+    card.getByRole("link", { name: "다운로드" }),
     path.join(root, "report.docx"),
   );
   assert.equal(report.subarray(0, 2).toString(), "PK");
@@ -435,7 +436,7 @@ async function checkDemoChat(app, page, root, onDemoFailure) {
   const original = await download(
     app,
     page,
-    attachment.getByRole("link", { name: "다운로드", exact: true }),
+    attachment.getByLabel("다운로드", { exact: true }),
     path.join(root, "notice.hwp"),
   );
   assert.deepEqual(original, fs.readFileSync(notice));
@@ -648,8 +649,6 @@ test(
         const page = await app.firstWindow({ timeout: 60000 });
         await page.waitForURL(/\/chat\/?$/, { timeout: 60000 });
         if (launch === 1) await expectMissedAndStart(page, roomId, reminderId);
-        await page.getByRole("button", { name: "방 작업" }).first().waitFor();
-        await checkChatControls(page);
         const viewSettings = await page.evaluate(() => window.agentKitDesktop.getWorkspaceView());
         if (launch === 0) {
           const { theme: _theme, ...withoutTheme } = defaults;
@@ -671,11 +670,20 @@ test(
               input.dispatchEvent(new Event("change", { bubbles: true }));
             }, String(workspaceView[key]));
           }
+          await panel.getByRole("combobox", { name: "Language", exact: true }).selectOption("ko");
+          await page.waitForFunction(() => document.documentElement.lang === "ko");
+          await waitUntil(
+            () => app.evaluate(() => globalThis.smokeMenu?.getMenuItemById("open-chat")?.label === "채팅 열기"),
+            "the native tray should use Korean",
+          );
           await page.keyboard.press("Escape");
           assert.deepEqual(await page.evaluate(() => window.agentKitDesktop.getWorkspaceView()), workspaceView);
         } else {
           assert.deepEqual(viewSettings, workspaceView);
         }
+        await page.locator('html[lang="ko"]').waitFor();
+        await page.getByRole("button", { name: "방 작업" }).first().waitFor();
+        await checkChatControls(page);
         const profileInfo = await page.evaluate(async () => {
           const r = await fetch("/api/auth/me");
           const user = await r.json();

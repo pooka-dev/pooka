@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useRef, useState } from "react";
 import { ListChecks } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -34,6 +35,7 @@ export function Attention({
 }: {
   onChoose: (item: AttentionItem, reopen: (message?: string) => void) => void;
 }) {
+  const ui = useWorkspaceText();
   const [open, setOpen] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [selectionError, setSelectionError] = useState("");
@@ -72,11 +74,11 @@ export function Attention({
           type="button"
           size="sm"
           variant="ghost"
-          aria-label="확인 필요"
-          title="확인 필요"
+          aria-label={ui("확인 필요")}
+          title={ui("확인 필요")}
         >
           <ListChecks aria-hidden="true" />
-          <span className="hidden sm:inline">확인 필요</span>
+          <span className="hidden sm:inline">{ui("확인 필요")}</span>
         </Button>
       </DialogTrigger>
       <DialogContent
@@ -94,21 +96,20 @@ export function Attention({
         className="max-h-[85dvh] w-[calc(100%_-_1.5rem)] overflow-y-auto"
       >
         <DialogHeader>
-          <DialogTitle>확인 필요</DialogTitle>
-          <DialogDescription>로그인, 발신 동의, 문서 검토가 필요한 방을 엽니다.</DialogDescription>
+          <DialogTitle>{ui("확인 필요")}</DialogTitle>
+          <DialogDescription>{ui("로그인, 발신 동의, 문서 검토가 필요한 방을 엽니다.")}</DialogDescription>
         </DialogHeader>
         <Notice error={query.error} />
         {selectionError && (
           <p role="alert" className="text-status-danger text-body">
-            {selectionError}
+            {ui(selectionError)}
           </p>
         )}
         {query.isPending && (
-          <p role="status" className="text-body">
-            확인할 작업을 불러오고 있습니다…
+          <p role="status" className="text-body">{ui("확인할 작업을 불러오고 있습니다…")}
           </p>
         )}
-        {query.data?.length === 0 && <p className="text-body">현재 확인할 작업이 없습니다.</p>}
+        {query.data?.length === 0 && <p className="text-body">{ui("현재 확인할 작업이 없습니다.")}</p>}
         {!!query.data?.length && (
           <ul className="grid gap-1">
             {query.data.map((item) => (
@@ -119,11 +120,11 @@ export function Attention({
                   disabled={selecting}
                   onClick={() => void choose(item)}
                 >
-                  <span>{labels[item.kind]} · {item.title}</span>
+                  <span>{ui(labels[item.kind])} · {item.title}</span>
                   <span className="text-meta text-muted-foreground">
-                    {item.room_title || "채팅방"} ·{" "}
+                    {item.room_title || ui("채팅방")} ·{" "}
                     <time dateTime={item.occurred_at}>
-                      {new Date(item.occurred_at).toLocaleString()}
+                      {new Date(item.occurred_at).toLocaleString(ui.locale)}
                     </time>
                   </span>
                 </Button>

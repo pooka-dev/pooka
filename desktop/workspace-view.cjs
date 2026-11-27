@@ -62,7 +62,7 @@ function requireWorkspace(contents, origin, event) {
     }
 }
 
-function registerWorkspaceView(contents, origin, profile) {
+function registerWorkspaceView(contents, origin, profile, onSave) {
   // Preview windows have separate WebContents. Retiring the app view drops its handlers.
   contents.ipc.handle("pooka:get-workspace-view", (event) => {
     requireWorkspace(contents, origin, event);
@@ -71,7 +71,8 @@ function registerWorkspaceView(contents, origin, profile) {
   contents.ipc.handle("pooka:set-workspace-view", (event, view) => {
     requireWorkspace(contents, origin, event);
     writeWorkspaceView(profile, view);
+    onSave?.(view);
   });
 }
 
-module.exports = { registerWorkspaceView, requireWorkspace };
+module.exports = { readWorkspaceView, registerWorkspaceView, requireWorkspace };

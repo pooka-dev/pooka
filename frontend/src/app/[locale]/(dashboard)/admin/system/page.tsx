@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
@@ -141,6 +142,7 @@ const STATUS_TEXT: Record<ServiceStatus, string> = {
 };
 
 export default function SystemHealthPage() {
+  const ui = useWorkspaceText();
   const [resp, setResp] = useState<BackendHealthResp | null>(null);
   const [loading, setLoading] = useState(true);
   const [lastChecked, setLastChecked] = useState<Date | null>(null);
@@ -211,7 +213,7 @@ export default function SystemHealthPage() {
         </Button>
         <Button size="sm" variant="outline" onClick={load}>
           <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
-          Refresh
+          {ui("Refresh")}
         </Button>
       </div>
 
@@ -226,7 +228,7 @@ export default function SystemHealthPage() {
               )}
             </span>
             <div>
-              <p className="text-muted-foreground text-xs">Overall status</p>
+              <p className="text-muted-foreground text-xs">{ui("Overall status")}</p>
               <div className="mt-1 flex items-center gap-2">
                 <span
                   aria-hidden
@@ -238,7 +240,7 @@ export default function SystemHealthPage() {
           </div>
           {lastChecked && (
             <span className="text-muted-foreground text-xs">
-              Checked {lastChecked.toLocaleTimeString()}
+              {ui("Checked")} {lastChecked.toLocaleTimeString()}
             </span>
           )}
         </div>
@@ -249,15 +251,15 @@ export default function SystemHealthPage() {
       ) : error ? (
         <div className="border-border bg-card rounded-xl border p-8 text-center">
           <AlertCircle className="text-destructive mx-auto h-6 w-6" />
-          <p className="text-foreground mt-3 text-sm font-medium">Couldn&apos;t fetch health</p>
+          <p className="text-foreground mt-3 text-sm font-medium">{ui("Couldn't fetch health")}</p>
           <p className="text-muted-foreground mt-1 text-xs">{error}</p>
         </div>
       ) : (
         <section className="border-border bg-card rounded-xl border">
           <div className="border-border border-b px-5 py-4">
-            <h2 className="text-foreground text-sm font-semibold">Services</h2>
+            <h2 className="text-foreground text-sm font-semibold">{ui("Services")}</h2>
             <p className="text-muted-foreground text-xs">
-              Live readiness for each backing service. Auto-refreshes every 30s.
+              {ui("Live readiness for each backing service. Auto-refreshes every 30s.")}
             </p>
           </div>
           <ul className="divide-border divide-y">
@@ -299,8 +301,7 @@ export default function SystemHealthPage() {
       )}
 
       <p className="text-muted-foreground text-xs">
-        Backend wishlist: <code className="font-mono">/health/ready</code> with per-service detail.
-        90d uptime is currently illustrative.
+        {ui("Backend wishlist:")} <code className="font-mono">/health/ready</code> {ui("with per-service detail. 90d uptime is currently illustrative.")}
       </p>
     </div>
   );

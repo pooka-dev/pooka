@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useId } from "react";
 import { CalendarClock, ChevronRight, Globe, Link2, LoaderCircle, Play } from "lucide-react";
 import {
@@ -60,7 +61,7 @@ const SEOUL_TIME_ZONE = "Asia/Seoul";
 const SEOUL_HOUR_OFFSET = 9;
 // Anchor the example to 2026-11-25 at 09:00 KST in every renderer time zone.
 const PROTOTYPE_NOW = Date.UTC(2026, 10, 25);
-const runDateFormatter = new Intl.DateTimeFormat("ko-KR", {
+const runDateFormatter = (locale: string) => new Intl.DateTimeFormat(locale, {
   timeZone: SEOUL_TIME_ZONE,
   month: "long",
   day: "numeric",
@@ -105,16 +106,16 @@ function ScheduleSettings({
   schedule,
   onScheduleChange,
 }: Pick<SchedulePanelProps, "schedule" | "onScheduleChange">) {
+  const ui = useWorkspaceText();
   const settingsId = useId();
 
   return (
     <Card className="space-y-3.5 rounded-xl border-[#2c3139] bg-[#20242b] p-3.5 text-[#e8ecf2] shadow-none">
       <div className="flex items-center justify-between gap-2 border-b border-[#2c3139] pb-3">
         <div className="space-y-1">
-          <Label htmlFor={`${settingsId}-active`} className="text-[13px]">
-            정기 실행
+          <Label htmlFor={`${settingsId}-active`} className="text-[13px]">{ui("정기 실행")}
           </Label>
-          <p className="text-[11px] text-[#a4adbb]">앱 실행 중 예약 시간에 확인</p>
+          <p className="text-[11px] text-[#a4adbb]">{ui("앱 실행 중 예약 시간에 확인")}</p>
         </div>
         <Switch
           id={`${settingsId}-active`}
@@ -125,8 +126,7 @@ function ScheduleSettings({
       </div>
 
       <div className="space-y-1.5">
-        <Label htmlFor={`${settingsId}-cadence`} className="text-xs text-[#a4adbb]">
-          반복 주기
+        <Label htmlFor={`${settingsId}-cadence`} className="text-xs text-[#a4adbb]">{ui("반복 주기")}
         </Label>
         <Select
           value={schedule.cadence}
@@ -140,7 +140,7 @@ function ScheduleSettings({
           <SelectContent className={menuClass}>
             {CADENCES.map(({ value, label }) => (
               <SelectItem className={itemClass} key={value} value={value}>
-                {label}
+                {ui(label)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -150,8 +150,7 @@ function ScheduleSettings({
       <div className={cn("grid gap-2", schedule.cadence === "weekly" && "grid-cols-2")}>
         {schedule.cadence === "weekly" && (
           <div className="min-w-0 space-y-1.5">
-            <Label htmlFor={`${settingsId}-day`} className="text-xs text-[#a4adbb]">
-              요일
+            <Label htmlFor={`${settingsId}-day`} className="text-xs text-[#a4adbb]">{ui("요일")}
             </Label>
             <Select
               value={String(schedule.weekday)}
@@ -173,8 +172,7 @@ function ScheduleSettings({
           </div>
         )}
         <div className="min-w-0 space-y-1.5">
-          <Label htmlFor={`${settingsId}-time`} className="text-xs text-[#a4adbb]">
-            실행 시간
+          <Label htmlFor={`${settingsId}-time`} className="text-xs text-[#a4adbb]">{ui("실행 시간")}
           </Label>
           <Input
             id={`${settingsId}-time`}
@@ -197,9 +195,10 @@ function MonitoredSources({
   sources,
   onOpenSource,
 }: Pick<SchedulePanelProps, "sources" | "onOpenSource">) {
+  const ui = useWorkspaceText();
   return (
-    <section aria-label="확인할 출처">
-      <h3 className="mb-2 text-xs font-medium text-[#a4adbb]">확인할 출처</h3>
+    <section aria-label={ui("확인할 출처")}>
+      <h3 className="mb-2 text-xs font-medium text-[#a4adbb]">{ui("확인할 출처")}</h3>
       {sources.length > 0 ? (
         <ul className="divide-y divide-[#2c3139] overflow-hidden rounded-xl border border-[#2c3139] bg-[#20242b]">
           {sources.map((source) => (
@@ -224,8 +223,7 @@ function MonitoredSources({
           ))}
         </ul>
       ) : (
-        <p className="rounded-xl border border-[#2c3139] bg-[#20242b] p-3 text-xs text-[#a4adbb]">
-          등록된 출처가 없습니다.
+        <p className="rounded-xl border border-[#2c3139] bg-[#20242b] p-3 text-xs text-[#a4adbb]">{ui("등록된 출처가 없습니다.")}
         </p>
       )}
     </section>
@@ -233,9 +231,10 @@ function MonitoredSources({
 }
 
 function RunHistory({ runs }: { runs: PrototypeRun[] }) {
+  const ui = useWorkspaceText();
   const firstRun = runs[0];
   if (!firstRun) {
-    return <p className="py-3 text-xs text-[#a4adbb]">실행 기록이 없습니다.</p>;
+    return <p className="py-3 text-xs text-[#a4adbb]">{ui("실행 기록이 없습니다.")}</p>;
   }
 
   return (
@@ -249,13 +248,13 @@ function RunHistory({ runs }: { runs: PrototypeRun[] }) {
             className="rounded-xl border border-[#2c3139] bg-[#20242b] px-3"
           >
             <AccordionTrigger className="min-w-0 gap-2 py-3 text-xs text-[#e8ecf2] hover:no-underline focus-visible:outline-2 focus-visible:outline-[#8ee0b9]">
-              <span className="min-w-0 flex-1 truncate tabular-nums">{run.time}</span>
+              <span className="min-w-0 flex-1 truncate tabular-nums">{ui(run.time)}</span>
               <span className={cn("shrink-0 rounded-full px-2 py-1 text-[10px]", status.color)}>
-                {status.label}
+                {ui(status.label)}
               </span>
             </AccordionTrigger>
             <AccordionContent className="pb-3 text-xs leading-relaxed break-words whitespace-pre-wrap text-[#a4adbb]">
-              {run.summary}
+              {ui(run.summary)}
             </AccordionContent>
           </AccordionItem>
         );
@@ -274,6 +273,7 @@ export function SchedulePanel({
   running,
   onOpenSource,
 }: SchedulePanelProps) {
+  const ui = useWorkspaceText();
   const nextRun = getNextRun(schedule);
   const headingId = useId();
 
@@ -287,8 +287,7 @@ export function SchedulePanel({
           <CalendarClock aria-hidden="true" className="size-4" />
         </span>
         <div className="min-w-0">
-          <h2 id={headingId} className="text-sm font-semibold">
-            예약 실행
+          <h2 id={headingId} className="text-sm font-semibold">{ui("예약 실행")}
           </h2>
           <p className="mt-0.5 truncate text-xs text-[#a4adbb]" title={title}>
             {title}
@@ -298,14 +297,12 @@ export function SchedulePanel({
 
       <Tabs defaultValue="settings" className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         <TabsList
-          aria-label="예약 관리"
+          aria-label={ui("예약 관리")}
           className="h-9 w-full gap-1 border border-[#2c3139] bg-[#14171c] p-1"
         >
-          <TabsTrigger className={tabClass} value="settings">
-            설정
+          <TabsTrigger className={tabClass} value="settings">{ui("설정")}
           </TabsTrigger>
-          <TabsTrigger className={tabClass} value="history">
-            실행 기록
+          <TabsTrigger className={tabClass} value="history">{ui("실행 기록")}
           </TabsTrigger>
         </TabsList>
 
@@ -314,14 +311,14 @@ export function SchedulePanel({
             aria-live="polite"
             className="space-y-1.5 rounded-xl border-[#34453f] bg-[#202c28] p-3.5 text-[#e8ecf2] shadow-none"
           >
-            <p className="text-[11px] font-medium text-[#8ee0b9]">다음 실행</p>
+            <p className="text-[11px] font-medium text-[#8ee0b9]">{ui("다음 실행")}</p>
             {nextRun ? (
               <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[15px] font-semibold tabular-nums">
-                {runDateFormatter.format(nextRun)} <span>{schedule.time}</span>
+                {runDateFormatter(ui.locale).format(nextRun)} <span>{schedule.time}</span>
               </p>
             ) : (
               <p className="text-xs text-[#c4cdd7]">
-                {schedule.enabled ? "실행 시간을 확인하세요." : "정기 실행이 꺼져 있습니다."}
+                {schedule.enabled ? ui("실행 시간을 확인하세요.") : ui("정기 실행이 꺼져 있습니다.")}
               </p>
             )}
           </Card>
@@ -347,7 +344,7 @@ export function SchedulePanel({
           ) : (
             <Play aria-hidden="true" />
           )}
-          {running ? "실행 중" : "지금 실행"}
+          {running ? ui("실행 중") : ui("지금 실행")}
         </Button>
       </footer>
     </aside>

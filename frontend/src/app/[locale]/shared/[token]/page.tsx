@@ -1,7 +1,9 @@
 import { desktopBackendFetch } from "@/lib/desktop-backend-fetch";
 import { MessageSquare } from "lucide-react";
 
-import { formatDateTime } from "@/lib/utils";
+import { getLocale } from "next-intl/server";
+import { workspaceText } from "@/lib/workspace-text";
+import { defaultLocale, isLocale } from "@/lib/workspace-locale";
 
 interface SharedConversationPageProps {
   params: Promise<{ token: string; locale: string }>;
@@ -20,6 +22,9 @@ async function fetchSharedConversation(token: string) {
 
 export default async function SharedConversationPage({ params }: SharedConversationPageProps) {
   const { token } = await params;
+  const detected = await getLocale();
+  const locale = isLocale(detected) ? detected : defaultLocale;
+  const ui = (key: string) => workspaceText(locale, key);
   const data = await fetchSharedConversation(token);
 
   if (!data || !data.conversation) {
@@ -27,9 +32,9 @@ export default async function SharedConversationPage({ params }: SharedConversat
       <div className="flex min-h-screen items-center justify-center">
         <div className="text-center">
           <MessageSquare className="text-muted-foreground mx-auto h-12 w-12" />
-          <h1 className="mt-4 text-xl font-semibold">Share link not found</h1>
+          <h1 className="mt-4 text-xl font-semibold">{ui("Share link not found")}</h1>
           <p className="text-muted-foreground mt-2">
-            This share link may have expired or been revoked.
+            {ui("This share link may have expired or been revoked.")}
           </p>
         </div>
       </div>
@@ -42,9 +47,9 @@ export default async function SharedConversationPage({ params }: SharedConversat
   return (
     <div className="mx-auto max-w-3xl px-4 py-8">
       <div className="mb-6 border-b pb-4">
-        <h1 className="text-xl font-semibold">{conversation.title || "Shared Conversation"}</h1>
+        <h1 className="text-xl font-semibold">{conversation.title || ui("Shared conversation")}</h1>
         <p className="text-muted-foreground text-sm">
-          Shared conversation — {share.permission === "view" ? "read-only" : "view & edit"}
+          {ui(share.permission === "view" ? "Shared conversation · Read only" : "Shared conversation · View and edit")}
         </p>
       </div>
 
@@ -60,14 +65,14 @@ export default async function SharedConversationPage({ params }: SharedConversat
               }`}
             >
               <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
-              <p className="mt-1 text-xs opacity-60">{formatDateTime(msg.created_at)}</p>
+              <p className="mt-1 text-xs opacity-60">{new Date(msg.created_at).toLocaleString(locale)}</p>
             </div>
           </div>
         ))}
 
         {messages.length === 0 && (
           <p className="text-muted-foreground py-12 text-center">
-            This conversation has no messages yet.
+            {ui("This conversation has no messages yet.")}
           </p>
         )}
       </div>

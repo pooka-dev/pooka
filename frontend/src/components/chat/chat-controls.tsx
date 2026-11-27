@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { ChevronDown } from "lucide-react";
 import type { RuntimeInfo } from "@/components/workbench/shared";
 import { selectClass } from "@/components/workbench/shared";
@@ -29,6 +30,7 @@ export function ChatControls({
   onEngineChange,
   onEffortChange,
 }: Props) {
+  const ui = useWorkspaceText();
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -38,19 +40,18 @@ export function ChatControls({
           variant="outline"
           disabled={disabled || !engines.length}
         >
-          <span className="sr-only">실행기 설정</span>
-          {engineLabel ? `${engineLabel} · ${EFFORT_LABEL[effort]}` : "실행기 선택"}
+          <span className="sr-only">{ui("실행기 설정")}</span>
+          {engineLabel ? `${engineLabel} · ${ui(EFFORT_LABEL[effort])}` : ui("실행기 선택")}
           <ChevronDown aria-hidden="true" />
         </Button>
       </PopoverTrigger>
       <PopoverContent
         side="top"
         align="start"
-        aria-label="실행기 설정"
+        aria-label={ui("실행기 설정")}
         className="grid max-h-[var(--radix-popover-content-available-height)] max-w-[var(--radix-popover-content-available-width)] gap-3 overflow-y-auto"
       >
-        <label className="text-body grid min-w-0 gap-1">
-          실행기
+        <label className="text-body grid min-w-0 gap-1">{ui("실행기")}
           <select
             className={selectClass}
             value={engine}
@@ -59,7 +60,7 @@ export function ChatControls({
           >
             {!engines.some((item) => item.id === engine) && (
               <option value={engine} disabled>
-                {engineLabel ? `${engineLabel} · 사용 불가` : "실행기 선택"}
+                {engineLabel ? ui("{0} · 사용 불가", [engineLabel]) : ui("실행기 선택")}
               </option>
             )}
             {engines.map((item) => (
@@ -70,8 +71,7 @@ export function ChatControls({
             ))}
           </select>
         </label>
-        <label className="text-body grid min-w-0 gap-1">
-          노력 수준
+        <label className="text-body grid min-w-0 gap-1">{ui("노력 수준")}
           <select
             className={selectClass}
             value={effort}

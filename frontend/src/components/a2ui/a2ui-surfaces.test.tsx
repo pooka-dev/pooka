@@ -1,8 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render as renderReact, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { WorkspaceCopyProvider } from "@/lib/workspace-copy";
 import A2uiSurfaces from "./a2ui-surfaces";
 import { A2uiHostProvider } from "./a2ui-context";
 import { BASIC_CATALOG_ID, OFFICE_CATALOG_ID } from "@/lib/a2ui-protocol";
+
+const inEnglish = (child: ReactElement) => <WorkspaceCopyProvider value="en">{child}</WorkspaceCopyProvider>;
+const render = (child: ReactElement) => renderReact(inEnglish(child));
 
 // Same shape the backend's document_surface()/compile_ui() produce.
 const messages = [
@@ -107,8 +112,8 @@ describe("A2uiSurfaces", () => {
     );
     const view = render(tree());
     await screen.findByTestId("office-document");
-    view.rerender(tree());
-    view.rerender(tree());
+    view.rerender(inEnglish(tree()));
+    view.rerender(inEnglish(tree()));
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByText(/could not be displayed/)).toBeNull();
     expect(screen.getAllByTestId("office-document")).toHaveLength(1);

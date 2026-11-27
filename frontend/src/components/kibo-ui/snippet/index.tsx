@@ -5,6 +5,7 @@
  * pooka changes: the copy button stays visible for keyboard and touch, announces the result,
  * long commands scroll instead of being truncated, 8px surface radius and 12/16 code text.
  */
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { Check, Copy } from "lucide-react";
 import type { ComponentProps, HTMLAttributes } from "react";
 
@@ -40,11 +41,14 @@ export type SnippetCopyButtonProps = Omit<ComponentProps<typeof Button>, "value"
 
 export const SnippetCopyButton = ({
   value,
-  label = "명령 복사",
-  copiedLabel = "복사됨",
+  label: initialLabel,
+  copiedLabel: initialCopiedLabel,
   className,
   ...props
 }: SnippetCopyButtonProps) => {
+  const ui = useWorkspaceText();
+  const label = initialLabel ?? ui("명령 복사");
+  const copiedLabel = initialCopiedLabel ?? ui("복사됨");
   const { copy, copied } = useCopyToClipboard();
 
   return (

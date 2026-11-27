@@ -6,6 +6,7 @@ const path = require("node:path");
 const { registerWorkspaceView } = require("./workspace-view.cjs");
 
 const defaults = {
+  locale: "en",
   density: 32,
   roomWidth: 240,
   readingWidth: 960,
@@ -19,6 +20,7 @@ const defaults = {
   chatLineHeight: 145,
 };
 const selected = {
+  locale: "ko",
   density: 27,
   roomWidth: 287,
   readingWidth: 735,
@@ -108,6 +110,7 @@ test("legacy settings migrate per field and malformed JSON is reported", (t) => 
     { density: "compact" },
     { ...selected, roomWidth: 12 },
     { ...selected, darkTheme: "constructor" },
+    { ...selected, locale: "fr" },
     { ...selected, darkTheme: "removed-theme" },
     { ...selected, readingWidth: "narrow" },
     { ...selected, uiScale: "200" },

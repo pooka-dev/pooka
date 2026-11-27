@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
+import { WorkspaceCopyProvider } from "@/lib/workspace-copy";
 import { beforeEach, expect, it, vi } from "vitest";
 import { useChatSidebarStore } from "@/stores";
 import messages from "../../../messages/en.json";
@@ -45,7 +46,7 @@ function renderSidebar(withDrawerOpener = false) {
           Open conversation list
         </button>
       )}
-      <ConversationSidebar />
+      <WorkspaceCopyProvider value="en"><ConversationSidebar /></WorkspaceCopyProvider>
     </NextIntlClientProvider>,
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { useConversations } from "@/hooks";
@@ -62,6 +63,7 @@ function ConversationItem({
   onRename,
   onShare,
 }: ConversationItemProps) {
+  const ui = useWorkspaceText();
   const t = useTranslations("chat");
   const ko = useLocale() === "ko";
   const [isEditing, setIsEditing] = useState(false);
@@ -139,7 +141,7 @@ function ConversationItem({
             type="button"
             variant="ghost"
             size="icon-sm"
-            aria-label={ko ? `${displayTitle} 채팅방 작업` : `Actions for ${displayTitle}`}
+            aria-label={ko ? ui("{0} 채팅방 작업", [displayTitle]) : `Actions for ${displayTitle}`}
             className={cn(styles.rowMenu, "text-muted-foreground")}
           >
             <MoreVertical aria-hidden="true" />
@@ -176,7 +178,7 @@ function ConversationItem({
             ) : (
               <Archive aria-hidden="true" />
             )}
-            {conversation.is_archived ? (ko ? "보관 해제" : "Restore") : t("archive")}
+            {conversation.is_archived ? (ko ? ui("보관 해제") : "Restore") : t("archive")}
           </DropdownMenuItem>
           <DropdownMenuItem
             className="text-status-danger focus:text-status-danger"
@@ -196,10 +198,10 @@ function ConversationItem({
         >
           <AlertDialogTitle>{t("deleteConversation")}</AlertDialogTitle>
           <AlertDialogDescription className="text-body wrap-anywhere">
-            {ko ? `‘${displayTitle}’ 채팅방을 삭제합니다.` : `Delete “${displayTitle}”?`}
+            {ko ? ui("‘{0}’ 채팅방을 삭제합니다.", [displayTitle]) : `Delete “${displayTitle}”?`}
           </AlertDialogDescription>
           <AlertDialogFooter>
-            <AlertDialogCancel>{ko ? "취소" : "Cancel"}</AlertDialogCancel>
+            <AlertDialogCancel>{ko ? ui("취소") : "Cancel"}</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={onDelete}>
               {t("delete")}
             </AlertDialogAction>
@@ -277,6 +279,7 @@ function ConversationList({
   };
 
   const isArchivedView = view === "archived";
+  const ui = useWorkspaceText();
 
   return (
     <>
@@ -295,13 +298,13 @@ function ConversationList({
       <div className="px-3 pb-2">
         <div className="bg-secondary/50 flex rounded-lg p-0.5">
           <ViewTab
-            label="Active"
+            label={ui("Active")}
             count={activeCount}
             active={view === "active"}
             onClick={() => setView("active")}
           />
           <ViewTab
-            label="Archived"
+            label={ui("Archived")}
             count={archivedCount}
             active={view === "archived"}
             onClick={() => setView("archived")}
@@ -337,7 +340,7 @@ function ConversationList({
               )}
             </span>
             <p className="text-foreground text-sm font-medium">
-              {isArchivedView ? "No archived conversations" : t("noConversations")}
+              {isArchivedView ? ui("No archived conversations") : t("noConversations")}
             </p>
             <p className="text-muted-foreground mt-1 text-xs">
               {isArchivedView ? "Conversations you archive will appear here." : t("startNewChat")}
@@ -383,6 +386,7 @@ interface ConversationSidebarProps {
 }
 
 export function ConversationSidebar({ className }: ConversationSidebarProps) {
+  const ui = useWorkspaceText();
   const t = useTranslations("chat");
   const roomWidth = useWorkspaceViewStore((state) => state.roomWidth);
   const density = useWorkspaceViewStore((state) => state.density);
@@ -439,7 +443,7 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
               size="sm"
               className="size-control p-0 pointer-coarse:size-11"
               onClick={() => setIsCollapsed(false)}
-              aria-label="Expand conversations sidebar"
+              aria-label={ui("Expand conversations sidebar")}
             >
               <ChevronRight className="h-4 w-4" aria-hidden />
             </Button>
@@ -449,8 +453,8 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
             size="sm"
             className="size-control mt-2 p-0 pointer-coarse:size-11"
             onClick={newChat}
-            title="New Chat"
-            aria-label="New chat"
+            title={ui("New Chat")}
+            aria-label={ui("New chat")}
           >
             <SquarePen className="h-4 w-4" aria-hidden />
           </Button>
@@ -478,7 +482,7 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
               size="sm"
               className="size-control p-0 pointer-coarse:size-11"
               onClick={() => setIsCollapsed(true)}
-              aria-label="Collapse conversations sidebar"
+              aria-label={ui("Collapse conversations sidebar")}
             >
               <ChevronLeft className="h-4 w-4" aria-hidden />
             </Button>
@@ -536,7 +540,7 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
                   size="icon-sm"
                   variant="ghost"
                   className="shrink-0 pointer-coarse:size-11"
-                  aria-label="Close conversations"
+                  aria-label={ui("Close conversations")}
                 >
                   <X aria-hidden="true" />
                 </Button>

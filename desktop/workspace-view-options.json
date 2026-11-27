@@ -1,5 +1,6 @@
 {
   "defaults": {
+    "locale": "en",
     "density": 32,
     "roomWidth": 240,
     "readingWidth": 960,

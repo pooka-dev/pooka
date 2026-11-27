@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useId, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -31,6 +32,7 @@ export function AliasPanel({
   onUseOnce?: (choice: WorkAlias) => void;
   workbookValues?: string[];
 }) {
+  const ui = useWorkspaceText();
   const path = "runtime/rooms/" + roomId + "/aliases";
   const query = useWorkbenchData<WorkAlias[]>(path);
   const [alias, setAlias] = useState("");
@@ -49,9 +51,8 @@ export function AliasPanel({
   });
   return (
     <section className={sectionClass}>
-      <h3 className="font-semibold">이 방의 별칭</h3>
-      <p className={hintClass}>
-        같은 거래처나 담당자를 가리키는 두 표기를 등록하면 이 방의 다음 문서 작업에도 적용됩니다.
+      <h3 className="font-semibold">{ui("이 방의 별칭")}</h3>
+      <p className={hintClass}>{ui("같은 거래처나 담당자를 가리키는 두 표기를 등록하면 이 방의 다음 문서 작업에도 적용됩니다.")}
       </p>
       <Notice error={action.error ?? query.error} />
       {query.data && (
@@ -64,15 +65,14 @@ export function AliasPanel({
               <Button
                 size="sm"
                 variant="ghost"
-                aria-label={a.alias + " 별칭 삭제"}
+                aria-label={a.alias + (" " + ui("별칭 삭제") + "")}
                 disabled={action.isPending}
                 onClick={() =>
                   action.mutate(() =>
                     apiClient.delete("/workbench/" + path, { body: { alias: a.alias } }),
                   )
                 }
-              >
-                삭제
+              >{ui("삭제")}
               </Button>
             </li>
           ))}
@@ -93,18 +93,16 @@ export function AliasPanel({
           });
         }}
       >
-        <label className={fieldClass}>
-          분류
+        <label className={fieldClass}>{ui("분류")}
           <select className={selectClass} value={kind} onChange={(e) => setKind(e.target.value)}>
-            <option value="ORG">거래처·기관</option>
-            <option value="PER">담당자</option>
-            <option value="ADDR">주소</option>
-            <option value="TERM">내부 용어</option>
+            <option value="ORG">{ui("거래처·기관")}</option>
+            <option value="PER">{ui("담당자")}</option>
+            <option value="ADDR">{ui("주소")}</option>
+            <option value="TERM">{ui("내부 용어")}</option>
           </select>
         </label>
         <div className="grid grid-cols-2 gap-2">
-          <label htmlFor={formId + "-alias"} className={fieldClass}>
-            별칭
+          <label htmlFor={formId + "-alias"} className={fieldClass}>{ui("별칭")}
             <Input
               id={formId + "-alias"}
               required
@@ -112,8 +110,7 @@ export function AliasPanel({
               onChange={(e) => setAlias(e.target.value)}
             />
           </label>
-          <label htmlFor={formId + "-canonical"} className={fieldClass}>
-            기준 표기
+          <label htmlFor={formId + "-canonical"} className={fieldClass}>{ui("기준 표기")}
             <Input
               id={formId + "-canonical"}
               required
@@ -123,9 +120,8 @@ export function AliasPanel({
           </label>
         </div>
         <details>
-          <summary className="cursor-pointer text-sm">유사한 기준 표기 찾기</summary>
-          <label className={fieldClass}>
-            기준표 후보 (한 줄에 한 개)
+          <summary className="cursor-pointer text-sm">{ui("유사한 기준 표기 찾기")}</summary>
+          <label className={fieldClass}>{ui("기준표 후보 (한 줄에 한 개)")}
             <textarea
               className={selectClass}
               value={masters}
@@ -133,7 +129,7 @@ export function AliasPanel({
             />
           </label>
           {workbookValues.length > 0 && (
-            <p className={hintClass}>선택한 Excel 셀의 기존 문자 값도 후보에 포함합니다.</p>
+            <p className={hintClass}>{ui("선택한 Excel 셀의 기존 문자 값도 후보에 포함합니다.")}</p>
           )}
           <Button
             type="button"
@@ -162,27 +158,25 @@ export function AliasPanel({
                 setSuggestion({ key: searchKey, options });
               })
             }
-          >
-            로컬에서 후보 비교
+          >{ui("로컬에서 후보 비교")}
           </Button>
           <Notice error={lookup.error} />
           {candidates && (
             <ul className="space-y-1 pt-2" aria-live="polite">
               {candidates.length === 0 ? (
-                <li className={hintClass}>검토할 후보가 없습니다.</li>
+                <li className={hintClass}>{ui("검토할 후보가 없습니다.")}</li>
               ) : (
                 candidates.map(([name, score]) => (
                   <li key={name} className="flex items-center gap-2 text-sm">
                     <span className="mr-auto">
-                      {name} · 유사도 {score}
+                      {ui("{0} · 유사도 {1}", [name, score])}
                     </span>
                     <Button
                       size="sm"
                       variant="ghost"
                       type="button"
                       onClick={() => setCanonical(name)}
-                    >
-                      기준으로 선택
+                    >{ui("기준으로 선택")}
                     </Button>
                     <Button
                       size="sm"
@@ -194,8 +188,7 @@ export function AliasPanel({
                           options: candidates.filter(([v]) => v !== name),
                         })
                       }
-                    >
-                      별개
+                    >{ui("별개")}
                     </Button>
                   </li>
                 ))
@@ -214,8 +207,7 @@ export function AliasPanel({
               setAlias("");
               setCanonical("");
             }}
-          >
-            이번 작업에만 적용
+          >{ui("이번 작업에만 적용")}
           </Button>
         )}
         <Button
@@ -223,8 +215,7 @@ export function AliasPanel({
           size="sm"
           variant="outline"
           disabled={!alias.trim() || !canonical.trim() || action.isPending}
-        >
-          이 방에 같은 대상으로 저장
+        >{ui("이 방에 같은 대상으로 저장")}
         </Button>
       </form>
     </section>

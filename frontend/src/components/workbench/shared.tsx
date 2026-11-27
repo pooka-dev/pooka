@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { badgeVariants } from "@/components/ui/badge";
 import { cn, getErrorMessage } from "@/lib/utils";
 import { useAuthStore } from "@/stores";
@@ -33,13 +34,28 @@ export function useWorkbenchAction(after: () => void | Promise<unknown>) {
   });
 }
 
+const messagesByCode: Record<string, string> = {
+  WORKBENCH_UNKNOWN_OPERATION: "Unknown operation",
+  WORKBENCH_AUTH_REQUIRED: "로그인이 필요합니다.",
+  WORKBENCH_FORBIDDEN: "허용되지 않은 요청입니다.",
+  WORKBENCH_REQUEST_TOO_LARGE: "요청 크기가 5 MiB를 초과했습니다.",
+  WORKBENCH_UNAVAILABLE: "로컬 서버에 연결할 수 없습니다.",
+  STORAGE_FULL: "로컬 저장 공간이 부족합니다. 한도를 늘리거나 필요 없는 항목을 삭제하세요.",
+  STORAGE_SETTINGS_UNREADABLE: "저장 설정 JSON을 읽지 못했습니다. 앱 데이터 폴더의 media/.storage-limit.json을 확인하세요.",
+  SQLITE_MEMORY_FULL: "SQLite 메모리가 부족합니다. 데이터베이스 캐시 한도를 낮추거나 다른 앱을 닫고 다시 시도하세요.",
+  SCHEDULE_REVIEW_REQUIRED: "예약을 다시 미리 보고 확정하세요.",
+};
+
 export function Notice({ error }: { error?: unknown }) {
+  const ui = useWorkspaceText();
+  const code = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined;
+  const key = code && Object.hasOwn(messagesByCode, code) ? messagesByCode[code] : undefined;
   return error ? (
     <p
       role="alert"
       className="text-body text-status-danger bg-status-danger/10 rounded-card min-w-0 p-3 wrap-anywhere"
     >
-      {getErrorMessage(error)}
+      {ui(key ?? getErrorMessage(error))}
     </p>
   ) : null;
 }

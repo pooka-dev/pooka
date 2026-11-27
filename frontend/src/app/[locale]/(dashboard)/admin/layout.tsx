@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import type { ReactNode } from "react";
 import { Activity, LayoutDashboard, MessageSquare, Star, Users } from "lucide-react";
 
@@ -16,14 +17,15 @@ const ADMIN_TABS: PageTab[] = [
 ];
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
+  const ui = useWorkspaceText();
   return (
     <div className="space-y-6 pb-8">
       <PageHeader
-        eyebrow="Admin"
-        title="Workspace administration"
-        description="Users, conversations, ratings, billing webhooks, and system health."
+        eyebrow={ui("Admin")}
+        title={ui("Workspace administration")}
+        description={ui("Users, conversations, ratings, billing webhooks, and system health.")}
       />
-      <PageTabs tabs={ADMIN_TABS} />
+      <PageTabs tabs={ADMIN_TABS.map((tab) => ({ ...tab, label: ui(tab.label) }))} />
       <div className="min-w-0">{children}</div>
     </div>
   );

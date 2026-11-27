@@ -1,12 +1,26 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 
+import { WorkspaceLanguageProvider } from "@/components/layout/workspace-language-provider";
 import { PrototypeWorkspace } from "@/components/prototype/prototype-workspace";
+import { defaultLocale, isLocale, localeCookie } from "@/lib/workspace-locale";
 
-export const metadata: Metadata = {
-  title: "프로토타입",
-  robots: { index: false, follow: false },
-};
+async function getPrototypeLocale() {
+  const preference = (await cookies()).get(localeCookie)?.value;
+  return isLocale(preference) ? preference : defaultLocale;
+}
 
-export default function PrototypePage() {
-  return <PrototypeWorkspace />;
+export async function generateMetadata(): Promise<Metadata> {
+  return {
+    title: (await getPrototypeLocale()) === "ko" ? "프로토타입" : "Prototype",
+    robots: { index: false, follow: false },
+  };
+}
+
+export default async function PrototypePage() {
+  return (
+    <WorkspaceLanguageProvider initialLocale={await getPrototypeLocale()}>
+      <PrototypeWorkspace />
+    </WorkspaceLanguageProvider>
+  );
 }

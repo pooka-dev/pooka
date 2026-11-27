@@ -21,6 +21,7 @@
       "preload.cjs",
       "preview.cjs",
       "workspace-view.cjs",
+      "native-messages.json",
       "workspace-view-options.json",
       "workspace-dark-themes.json",
       "workspace-view-values.cjs",

@@ -4,8 +4,10 @@ import { create } from "zustand";
 import schema from "../../../desktop/workspace-view-options.json";
 import { fields, isValue, readValues } from "../../../desktop/workspace-view-values.cjs";
 import type { DarkThemeId } from "@/components/theme/dark-themes";
+import { readLocaleCookie, type Locale } from "@/lib/workspace-locale";
 
 export type WorkspaceView = {
+  locale: Locale;
   density: number;
   roomWidth: number;
   readingWidth: number;
@@ -67,19 +69,24 @@ function legacyTheme(): WorkspaceView["theme"] | undefined {
 let revision = 0;
 let loading = false;
 
-function readBrowserView() {
+function readBrowserView(initialLocale?: Locale) {
+  const locale = readLocaleCookie() ?? initialLocale;
   const current = localStorage.getItem(key);
   if (current !== null) {
     const stored = JSON.parse(current);
     if (!stored || typeof stored !== "object" || Array.isArray(stored)) {
       throw new TypeError("Invalid workspace view settings");
     }
-    return parseView(stored);
+    return parseView({ ...stored, locale: stored.locale ?? locale });
   }
   const values = Object.fromEntries(fields.map((field) => [
     field, localStorage.getItem(legacyPrefix + field),
   ]));
-  return parseView({ ...values, theme: values.theme ?? legacyTheme() });
+  return parseView({
+    ...values,
+    locale,
+    theme: values.theme ?? legacyTheme(),
+  });
 }
 
 function onBrowserStorage(event: StorageEvent) {
@@ -123,7 +130,7 @@ export const useWorkspaceViewStore = create<WorkspaceViewState>((set, get) => ({
   retrySave: () => get().setView(parseView(get())),
 }));
 
-export async function initializeWorkspaceView(): Promise<void> {
+export async function initializeWorkspaceView(initialLocale?: Locale): Promise<void> {
   if (typeof window === "undefined" || loading || useWorkspaceViewStore.getState().ready) return;
   loading = true;
   useWorkspaceViewStore.setState({ loadError: false });
@@ -131,7 +138,7 @@ export async function initializeWorkspaceView(): Promise<void> {
     const desktop = desktopPreferences();
     if (!desktop) {
       window.addEventListener("storage", onBrowserStorage);
-      useWorkspaceViewStore.setState({ ...readBrowserView(), ready: true, error: false });
+      useWorkspaceViewStore.setState({ ...readBrowserView(initialLocale), ready: true, error: false });
       return;
     }
     const stored = (await desktop.getWorkspaceView()) ?? {};

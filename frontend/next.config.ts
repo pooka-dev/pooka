@@ -64,7 +64,7 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return { beforeFiles: [
       { source: "/", destination: "/en" },
-      { source: "/:path((?!(?:en|api|_next|static|prototype|dev/(?:components|eval)|icon|apple-icon|opengraph-image|twitter-image|manifest|robots|sitemap)(?:/|$))[^.]+)", destination: "/en/:path" },
+      { source: "/:path((?!(?:en|ko|api|_next|static|prototype|dev/(?:components|eval)|icon|apple-icon|opengraph-image|twitter-image|manifest|robots|sitemap)(?:/|$))[^.]+)", destination: "/en/:path" },
     ], afterFiles: [], fallback: [] };
   },
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { Download, FileSpreadsheet } from "lucide-react";
@@ -77,6 +78,7 @@ function RunCard({
   roomId: string;
   refresh: () => Promise<unknown>;
 }) {
+  const ui = useWorkspaceText();
   const action = useWorkbenchAction(refresh);
   const [confirm, setConfirm] = useState(false);
   const readyToApprove = run.status === "REVIEW_REQUIRED" || run.status === "DRAFT_READY";
@@ -88,12 +90,11 @@ function RunCard({
           {run.workbook_filename}
         </h3>
         <WorkbenchStatus live tone={documentTones[run.status]}>
-          {labels[run.status]}
+          {ui(labels[run.status])}
         </WorkbenchStatus>
       </div>
       <div className="text-body space-y-1">
-        <p className="wrap-anywhere">
-          근거 파일 ·{" "}
+        <p className="wrap-anywhere">{ui("근거 파일 ·")}{" "}
           <a
             className="text-link underline underline-offset-2"
             href={getFileUrl(run.source_id) + "?disposition=attachment"}
@@ -102,12 +103,12 @@ function RunCard({
             {run.source_filename}
           </a>
         </p>
-        <p className={hintClass}>기준 버전 · {run.base_version_id}</p>
-        {run.status === "APPROVED" && <p className={hintClass}>확정 버전 · {run.id.slice(0, 8)}</p>}
+        <p className={hintClass}>{ui("기준 버전 ·")} {run.base_version_id}</p>
+        {run.status === "APPROVED" && <p className={hintClass}>{ui("확정 버전 ·")} {run.id.slice(0, 8)}</p>}
       </div>
       {run.diagnostics.length > 0 && (
         <details className="text-body">
-          <summary className={disclosureClass}>검증 내역</summary>
+          <summary className={disclosureClass}>{ui("검증 내역")}</summary>
           <ul className="mt-2 space-y-1 wrap-anywhere">
             {run.diagnostics.map((d) => (
               <li key={d}>{d}</li>
@@ -130,8 +131,7 @@ function RunCard({
                 className={checkboxClass}
                 checked={confirm}
                 onChange={(e) => setConfirm(e.target.checked)}
-              />
-              자동 검증되지 않은 변경 값을 원문에서 확인했습니다.
+              />{ui("자동 검증되지 않은 변경 값을 원문에서 확인했습니다.")}
             </label>
           )}
           <Button
@@ -145,8 +145,7 @@ function RunCard({
                 }),
               )
             }
-          >
-            검토한 초안 확정
+          >{ui("검토한 초안 확정")}
           </Button>
         </div>
       )}
@@ -158,8 +157,7 @@ function RunCard({
               className={checkboxClass}
               checked={confirm}
               onChange={(e) => setConfirm(e.target.checked)}
-            />
-            이 버전을 새 확정본으로 복원합니다.
+            />{ui("이 버전을 새 확정본으로 복원합니다.")}
           </label>
           <Button
             variant="outline"
@@ -170,8 +168,7 @@ function RunCard({
                 apiClient.post(path + "/restore", { base_version_id: current?.draft_file_id }),
               )
             }
-          >
-            이 버전 복원
+          >{ui("이 버전 복원")}
           </Button>
         </div>
       )}
@@ -179,7 +176,7 @@ function RunCard({
         {run.status === "APPROVED" && run.draft_file_id ? (
           <ApprovedDocumentActions room={roomId} version={run} />
         ) : run.draft_file_id ? (
-          <DownloadFile id={run.draft_file_id}>초안 다운로드</DownloadFile>
+          <DownloadFile id={run.draft_file_id}>{ui("초안 다운로드")}</DownloadFile>
         ) : null}
         {(readyToApprove || ["READY", "EXECUTING", "FAILED"].includes(run.status)) && (
           <Button
@@ -187,15 +184,13 @@ function RunCard({
             variant="ghost"
             disabled={action.isPending}
             onClick={() => action.mutate(() => apiClient.post(path + "/reject"))}
-          >
-            작업 반려
+          >{ui("작업 반려")}
           </Button>
         )}
       </div>
       <Notice error={action.error} />
       {action.error && (
-        <Button variant="outline" size="sm" onClick={refresh}>
-          최신 상태 확인
+        <Button variant="outline" size="sm" onClick={refresh}>{ui("최신 상태 확인")}
         </Button>
       )}
     </section>
@@ -213,6 +208,7 @@ export function DocumentPanel({
   snapshot?: { id: string; filename: string };
   selectedRunId?: string;
 }) {
+  const ui = useWorkspaceText();
   const path = roomPath(roomId) + "/documents/runs";
   const [page, setPage] = useState(0);
   const pageSize = 20;
@@ -257,7 +253,7 @@ export function DocumentPanel({
     <div className="space-y-4">
       {current.length > 0 && (
         <section className={sectionClass}>
-          <h3 className="text-heading font-semibold">현재 확정본</h3>
+          <h3 className="text-heading font-semibold">{ui("현재 확정본")}</h3>
           {current.map((r) => (
             <div key={r.id} className="flex flex-wrap items-center gap-2">
               <FileSpreadsheet className="size-4" aria-hidden />
@@ -268,7 +264,7 @@ export function DocumentPanel({
                   focusWhenLoaded.current = r.id;
                   setId(r.id);
                 }
-              }}>확정본 보기</Button>
+              }}>{ui("확정본 보기")}</Button>
             </div>
           ))}
         </section>
@@ -283,16 +279,14 @@ export function DocumentPanel({
         created={selectNewRun}
       />
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-heading font-semibold">작업 · 버전 기록</h3>
-        <Button variant="ghost" size="sm" disabled={query.isFetching} onClick={refresh}>
-          새로고침
+        <h3 className="text-heading font-semibold">{ui("작업 · 버전 기록")}</h3>
+        <Button variant="ghost" size="sm" disabled={query.isFetching} onClick={refresh}>{ui("새로고침")}
         </Button>
       </div>
       <Notice error={selected.error ?? query.error ?? heads.error} />
       {(page > 0 || runs.length === pageSize) && (
-        <nav className="text-body flex flex-wrap items-center gap-2" aria-label="문서 기록 페이지">
-          <Button size="sm" variant="outline" disabled={!page} onClick={() => setPage(page - 1)}>
-            최근 기록
+        <nav className="text-body flex flex-wrap items-center gap-2" aria-label={ui("문서 기록 페이지")}>
+          <Button size="sm" variant="outline" disabled={!page} onClick={() => setPage(page - 1)}>{ui("최근 기록")}
           </Button>
           <span>{page + 1}</span>
           <Button
@@ -300,28 +294,25 @@ export function DocumentPanel({
             variant="outline"
             disabled={runs.length < pageSize}
             onClick={() => setPage(page + 1)}
-          >
-            이전 기록
+          >{ui("이전 기록")}
           </Button>
         </nav>
       )}
       {(query.isPending || (!!requestedId && !requested && selected.isPending)) && (
-        <p role="status" className={hintClass}>
-          기록을 불러오고 있습니다…
+        <p role="status" className={hintClass}>{ui("기록을 불러오고 있습니다…")}
         </p>
       )}
       {query.data?.length === 0 && (
-        <p className={hintClass}>이 방에 저장된 문서 작업이 없습니다.</p>
+        <p className={hintClass}>{ui("이 방에 저장된 문서 작업이 없습니다.")}</p>
       )}
       {run && (
         <section ref={detail} id="selected-document-version" tabIndex={-1} className="grid gap-3">
-          <label className={fieldClass}>
-            작업 선택
+          <label className={fieldClass}>{ui("작업 선택")}
             <select className={selectClass} value={run.id} onChange={(e) => setId(e.target.value)}>
               {runOptions.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.workbook_filename} · {r.targets[0]?.cell} · {labels[r.status]} ·{" "}
-                  {new Date(r.created_at).toLocaleString()}
+                  {r.workbook_filename} · {r.targets[0]?.cell} · {ui(labels[r.status])} ·{" "}
+                  {new Date(r.created_at).toLocaleString(ui.locale)}
                 </option>
               ))}
             </select>

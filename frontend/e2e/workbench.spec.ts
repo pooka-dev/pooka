@@ -4,7 +4,8 @@ import { expect, test, type Page } from "@playwright/test";
 
 const fixtures = path.resolve(__dirname, "../../backend/tests/fixtures/documents");
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page, baseURL }) => {
+  await page.context().addCookies([{ name: "pooka_locale", value: "ko", url: baseURL! }]);
   // This test creates a local user and documents. Run against a disposable database.
   const credentials = {
     email: `document-${randomUUID()}@example.com`,
@@ -19,14 +20,14 @@ async function openSavedRoom(page: Page) {
   expect(response.ok()).toBeTruthy();
   const room = await response.json();
   await page.goto("/chat?id=" + room.id);
-  await page.getByRole("button", { name: "Reject optional" }).click();
+  await page.getByRole("button", { name: "선택 쿠키 거부" }).click();
   await expect(page.getByRole("heading", { name: "문서 작업", exact: true })).toBeVisible();
   return room.id as string;
 }
 
 async function openWorkbench(page: Page) {
   await page.getByRole("button", { name: "방 작업", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "방 작업" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "방 작업", exact: true })).toBeVisible();
 }
 
 test("a room records a cited HWPX change and downloads the approved Excel copy", async ({
@@ -34,7 +35,7 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
 }) => {
   test.setTimeout(90_000);
   await page.goto("/chat");
-  await page.getByRole("button", { name: "Reject optional" }).click();
+  await page.getByRole("button", { name: "선택 쿠키 거부" }).click();
 
   const entry = page.getByRole("button", { name: "문서 작업 열기", exact: true });
   const footer = page.getByRole("button", { name: "방 작업", exact: true });
@@ -47,7 +48,7 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   await expect(dialog).toBeHidden();
   await expect(entry).toBeFocused();
   await footer.click();
-  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await dialog.getByRole("button", { name: "닫기", exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(footer).toBeFocused();
   await entry.click();
@@ -145,7 +146,7 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   await page.getByRole("button", { name: "채팅의 확정본 보기" }).click();
   await expect(dialog.getByRole("link", { name: "사본 저장", exact: true })).toHaveAttribute("href", restoredUrl);
   await page.reload();
-  await page.getByRole("button", { name: "방 작업" }).click();
+  await page.getByRole("button", { name: "방 작업", exact: true }).click();
   await expect(page.getByRole("heading", { name: "현재 확정본" })).toBeVisible();
 });
 
@@ -234,7 +235,7 @@ test("an explicit CLI send forwards the selected context and keeps the room choi
   ]);
 
   // Sending the first message creates a durable room and preserves the active stream.
-  await page.getByRole("button", { name: "New Chat" }).click();
+  await page.getByRole("button", { name: "새 대화" }).click();
   await expect(page).not.toHaveURL(/\?id=/);
   await page.getByLabel("CLI 입력").fill("새 방 첫 질문");
   await expect(page.getByRole("button", { name: /실행기 설정 Codex · 보통/ })).toBeVisible();
@@ -279,10 +280,10 @@ test("a YAML schedule stays editable and a new chat leaves a document-only room"
   await page.getByRole("button", { name: "예약 끄기" }).click();
   await expect(page.getByText("예약 꺼짐", { exact: true })).toBeVisible();
   await page
-    .getByRole("dialog", { name: "방 작업" })
-    .getByRole("button", { name: "Close" })
+    .getByRole("dialog", { name: "방 작업", exact: true })
+    .getByRole("button", { name: "닫기" })
     .click();
-  await page.getByRole("button", { name: "New Chat" }).click();
+  await page.getByRole("button", { name: "새 대화" }).click();
   await page.getByRole("button", { name: "방 작업", exact: true }).click();
   await expect(page.getByRole("button", { name: "작업용 채팅방 만들기" })).toBeVisible();
 });
@@ -310,7 +311,7 @@ test("a room saves an explicitly selected alias independently from sending a mod
     page.getByText("한빛테크놀로지 → 한빛테크놀로지(주)", { exact: true }),
   ).toBeVisible();
   await page.reload();
-  await page.getByRole("button", { name: "방 작업" }).click();
+  await page.getByRole("button", { name: "방 작업", exact: true }).click();
   await page.getByRole("tab", { name: "실행 환경" }).click();
   await expect(
     page.getByText("한빛테크놀로지 → 한빛테크놀로지(주)", { exact: true }),
@@ -368,7 +369,7 @@ test("a long CLI draft shows protected ranges and sends only the confirmed selec
   });
 
   await openSavedRoom(page);
-  await expect(page.getByRole("dialog", { name: "방 작업" })).toBeHidden();
+  await expect(page.getByRole("dialog", { name: "방 작업", exact: true })).toBeHidden();
   const prefix = "읽을 본문\n" + "a".repeat(11_980) + "\n";
   const selected = "전화 010-0000-1234\n두 번째 자료";
   const input = page.getByRole("textbox", { name: "CLI 입력" });
@@ -437,7 +438,7 @@ test("file pseudonym controls either reject an unavailable detector or offer a m
 
 test("a chat reservation stays local and posts one reminder in its room", async ({ page }) => {
   await openSavedRoom(page);
-  await expect(page.getByRole("dialog", { name: "방 작업" })).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "방 작업", exact: true })).toHaveCount(0);
   const outbound: string[] = [];
   page.on("request", (request) => {
     if (request.method() === "POST" && request.url().endsWith("/cli-chat"))
@@ -532,7 +533,7 @@ test("a weekly checklist keeps separate progress and one local message for every
   ).toBeVisible();
 
   await expect(page.getByLabel("CLI 입력")).toHaveValue("");
-  const work = page.getByRole("dialog", { name: "방 작업" });
+  const work = page.getByRole("dialog", { name: "방 작업", exact: true });
   const rule = work
     .locator("section")
     .filter({ has: page.getByRole("heading", { name: "주간 마감 확인" }) });
@@ -608,7 +609,7 @@ test("a one-time request stays in the composer and recurring web checks still se
   page.on("request", (request) => {
     if (request.method() === "POST") writes.push(new URL(request.url()).pathname);
   });
-  await expect(page.getByRole("dialog", { name: "방 작업" })).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "방 작업", exact: true })).toHaveCount(0);
   // Keep a protocol mismatch from dispatching a real CLI during this regression.
   await page.route("**/cli-chat", (route) =>
     route.request().method() === "POST" ? route.abort() : route.continue(),
@@ -758,7 +759,7 @@ test("an unavailable schedule check can be deferred without losing chat and loca
   await page.route("**/api/workbench/schedules/missed", (route) =>
     route.fulfill({ status: 503, json: { detail: "Synthetic schedule failure" } }));
   await page.goto("/chat");
-  await page.getByRole("button", { name: "Reject optional" }).click();
+  await page.getByRole("button", { name: "선택 쿠키 거부" }).click();
   await page.getByRole("button", { name: "채팅 먼저 열기" }).click();
   await expect(page.getByRole("textbox", { name: "CLI 입력" })).toBeVisible();
   await expect(page.getByRole("button", { name: "예약 조회 다시 하기" })).toBeVisible();

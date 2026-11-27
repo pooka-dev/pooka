@@ -5,6 +5,7 @@
  * pooka changes: muted surface with status tones instead of the black primary fill, local
  * controllable state, 32px action and 28px close button, Korean default label, status role.
  */
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { type LucideIcon, X } from "lucide-react";
 import {
   type ComponentProps,
@@ -139,9 +140,10 @@ export type BannerCloseProps = ComponentProps<typeof Button>;
 export const BannerClose = ({
   onClick,
   className,
-  "aria-label": ariaLabel = "알림 닫기",
+  "aria-label": ariaLabel,
   ...props
 }: BannerCloseProps) => {
+  const ui = useWorkspaceText();
   const { setShow } = useContext(BannerContext);
   const handleClick: MouseEventHandler<HTMLButtonElement> = (event) => {
     setShow(false);
@@ -152,7 +154,7 @@ export const BannerClose = ({
     <Button
       variant="ghost"
       size="icon-sm"
-      aria-label={ariaLabel}
+      aria-label={ariaLabel ?? ui("알림 닫기")}
       className={cn("shrink-0", className)}
       onClick={handleClick}
       {...props}

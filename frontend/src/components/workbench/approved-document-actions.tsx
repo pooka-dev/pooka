@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ export function ApprovedDocumentActions({
   room: string;
   version: Pick<DocumentRun, "id" | "workbook_filename">;
 }) {
+  const ui = useWorkspaceText();
   const [nativeSave, setNativeSave] = useState<SaveDocument | null>();
   useEffect(() => {
     const bridge = (
@@ -47,21 +49,18 @@ export function ApprovedDocumentActions({
           variant="outline"
           disabled={!nativeSave || save.isPending}
           onClick={() => save.mutate()}
-        >
-          사본 저장
+        >{ui("사본 저장")}
         </Button>
       ) : (
         <Button asChild size="sm" variant="outline">
-          <a href={url} download>
-            사본 저장
+          <a href={url} download>{ui("사본 저장")}
           </a>
         </Button>
       )}
       <Notice error={save.error} />
       {save.data && (
-        <p className="text-meta wrap-anywhere" role="status">
-          저장 위치 · {save.data.path}
-          {save.data.cleanupWarning && " · 임시 파일을 정리하지 못했습니다."}
+        <p className="text-meta wrap-anywhere" role="status">{ui("저장 위치 ·")} {save.data.path}
+          {save.data.cleanupWarning && (" " + ui("· 임시 파일을 정리하지 못했습니다.") + "")}
         </p>
       )}
     </div>

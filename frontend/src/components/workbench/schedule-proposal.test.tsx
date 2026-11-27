@@ -113,7 +113,7 @@ it("previews exactly the fixed items and server-projected next run in the schedu
       }),
     }),
   );
-  const formatted = new Date(next).toLocaleString(undefined, {
+  const formatted = new Date(next).toLocaleString("ko", {
     timeZone: recurrence.timezone,
     timeZoneName: "short",
   });

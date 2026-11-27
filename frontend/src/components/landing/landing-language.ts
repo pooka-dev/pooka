@@ -1,5 +1,7 @@
 import { createTranslator } from "next-intl";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
+
+import { isLocale, localeCookie } from "@/lib/workspace-locale";
 
 import en from "../../../messages/product-landing/en.json";
 import ko from "../../../messages/product-landing/ko.json";
@@ -11,7 +13,9 @@ export type LandingParams = Promise<{ lang?: string | string[] }>;
 // Language is scoped to the public home. Desktop routes keep their configured locale.
 export async function landingLanguage(params: LandingParams): Promise<LandingLanguage> {
   const { lang } = await params;
-  if (lang === "en" || lang === "ko") return lang;
+  if (isLocale(lang)) return lang;
+  const preference = (await cookies()).get(localeCookie)?.value;
+  if (isLocale(preference)) return preference;
   const accepted = (await headers()).get("accept-language") ?? "";
   const supported = accepted
     .split(",")

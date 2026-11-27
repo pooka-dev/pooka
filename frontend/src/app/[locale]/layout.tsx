@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
-import { NextIntlClientProvider } from "next-intl";
-import { getMessages, getTranslations } from "next-intl/server";
+import { getLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { CookieBanner } from "@/components/marketing/cookie-banner";
+import { WorkspaceLanguageProvider } from "@/components/layout/workspace-language-provider";
 import { locales, type Locale } from "@/i18n";
+import { defaultLocale, isLocale } from "@/lib/workspace-locale";
 import { OG_LOCALE, SITE } from "@/lib/seo";
 
 import { Providers } from "../providers";
@@ -51,18 +52,15 @@ export default async function LocaleLayout({
     notFound();
   }
 
-  const messages = await getMessages();
-  const t = await getTranslations("common");
+  const requested = await getLocale();
+  const initialLocale = isLocale(requested) ? requested : defaultLocale;
 
   return (
     <Providers>
-      <NextIntlClientProvider messages={messages}>
-        <a href="#main" className="skip-link">
-          {t("skipToContent")}
-        </a>
+      <WorkspaceLanguageProvider initialLocale={initialLocale}>
         {children}
         <CookieBanner />
-      </NextIntlClientProvider>
+      </WorkspaceLanguageProvider>
     </Providers>
   );
 }

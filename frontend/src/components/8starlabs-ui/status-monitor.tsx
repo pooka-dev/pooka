@@ -6,6 +6,7 @@
  * newest), 6px bars with 2px gaps, design-system tones, a spoken summary instead of 90 focusable
  * bars, and Korean labels. Each bar keeps a native title for pointer users.
  */
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useRef, useState } from "react";
 
 import type { HistorySummary } from "@/lib/schedule/adapters";
@@ -41,6 +42,7 @@ export default function StatusMonitor({
   formatTime,
   className,
 }: StatusMonitorProps) {
+  const ui = useWorkspaceText();
   const ref = useRef<HTMLDivElement>(null);
   const [slots, setSlots] = useState<number>(30);
 
@@ -58,8 +60,8 @@ export default function StatusMonitor({
   const ran = history.success + history.attention + history.neutral;
   const spoken =
     ran === 0
-      ? `${title}: 아직 끝난 회차가 없습니다.`
-      : `${title}: 최근 ${ran}회 중 확인 필요 ${history.attention}회, 성공 ${history.success}회, 변경 없음 등 ${history.neutral}회.`;
+      ? ui("{0}: 아직 끝난 회차가 없습니다.", [title])
+      : ui("{0}: 최근 {1}회 중 확인 필요 {2}회, 성공 {3}회, 변경 없음 등 {4}회.", [title, ran, history.attention, history.success, history.neutral]);
 
   return (
     <div ref={ref} className={cn("w-full min-w-0", className)}>
@@ -67,7 +69,7 @@ export default function StatusMonitor({
         <div className="flex items-baseline justify-between gap-2 text-sm leading-5">
           <span className="font-medium">{title}</span>
           <span className="text-muted-foreground text-xs leading-4 tabular-nums">
-            {history.rate === null ? "기록 없음" : `확인 필요 없이 끝남 ${history.rate}%`}
+            {history.rate === null ? ui("기록 없음") : ui("확인 필요 없이 끝남 {0}%", [history.rate])}
           </span>
         </div>
         <p className="sr-only">{spoken}</p>
@@ -84,7 +86,7 @@ export default function StatusMonitor({
                     ]
                       .filter(Boolean)
                       .join(" · ")
-                  : "기록 없음"
+                  : ui("기록 없음")
               }
               className={cn(
                 "h-full w-1.5 shrink-0",
@@ -96,8 +98,8 @@ export default function StatusMonitor({
           ))}
         </ol>
         <div className="text-muted-foreground flex justify-between text-xs leading-4">
-          <span>{slots}회 전</span>
-          <span>최근</span>
+          <span>{slots}{ui("회 전")}</span>
+          <span>{ui("최근")}</span>
         </div>
       </div>
     </div>

@@ -7,6 +7,7 @@
  * change both together.
  */
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useState } from "react";
 import { z } from "zod";
 import { Catalog } from "@a2ui/web_core";
@@ -52,6 +53,7 @@ export function OfficeDocumentCard({
   title?: string;
   showPreview?: boolean;
 }) {
+  const ui = useWorkspaceText();
   const host = useA2uiHost();
   const storeConversationId = useConversationStore((s) => s.currentConversationId);
   const conversationId = host.conversationId ?? storeConversationId;
@@ -88,8 +90,8 @@ export function OfficeDocumentCard({
             type="button"
             onClick={() => setPreviewOpen((v) => !v)}
             className="hover:bg-foreground/5 text-foreground/70 inline-flex h-8 w-8 items-center justify-center rounded-md"
-            title={previewOpen ? "Hide preview" : "Show preview"}
-            aria-label={previewOpen ? "Hide preview" : "Show preview"}
+            title={previewOpen ? ui("Hide preview") : ui("Show preview")}
+            aria-label={previewOpen ? ui("Hide preview") : ui("Show preview")}
           >
             {previewOpen ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
           </button>
@@ -98,8 +100,8 @@ export function OfficeDocumentCard({
             target="_blank"
             rel="noopener noreferrer"
             className="hover:bg-foreground/5 text-foreground/70 inline-flex h-8 w-8 items-center justify-center rounded-md"
-            title="Open preview in a new tab"
-            aria-label="Open preview in a new tab"
+            title={ui("Open preview in a new tab")}
+            aria-label={ui("Open preview in a new tab")}
           >
             <ExternalLink className="h-4 w-4" />
           </a>
@@ -109,13 +111,13 @@ export function OfficeDocumentCard({
             className="bg-foreground text-background inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium"
           >
             <Download className="h-3.5 w-3.5" />
-            Download
+            {ui("Download")}
           </a>
         </div>
       </div>
       {previewOpen && (
         <iframe
-          title={`Preview of ${file}`}
+          title={ui("Preview of {0}", [file])}
           src={previewUrl}
           // The preview is OfficeCLI's HTML rendering of the document. It runs
           // scripts (KaTeX, slide scaling) but in an opaque origin: no cookies,
@@ -158,6 +160,7 @@ export function DiagramCard({
   image?: string;
   title?: string;
 }) {
+  const ui = useWorkspaceText();
   const host = useA2uiHost();
   const storeConversationId = useConversationStore((s) => s.currentConversationId);
   const conversationId = host.conversationId ?? storeConversationId;
@@ -184,7 +187,7 @@ export function DiagramCard({
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-medium">{title || file}</div>
           <div className="text-muted-foreground truncate font-mono text-[10px] tracking-wider uppercase">
-            {title ? `${file} · ` : ""}Diagram
+            {title ? `${file} · ` : ""}{ui("Diagram")}
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
@@ -192,7 +195,7 @@ export function DiagramCard({
             type="button"
             onClick={() => setOpen((v) => !v)}
             className={iconButton}
-            title={open ? "Hide diagram" : "Show diagram"}
+            title={open ? ui("Hide diagram") : ui("Show diagram")}
             aria-label={open ? "Hide diagram" : "Show diagram"}
           >
             {open ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -202,8 +205,8 @@ export function DiagramCard({
             target="_blank"
             rel="noopener noreferrer"
             className={iconButton}
-            title="Open the diagram in a new tab"
-            aria-label="Open the diagram in a new tab"
+            title={ui("Open the diagram in a new tab")}
+            aria-label={ui("Open the diagram in a new tab")}
           >
             <ExternalLink className="h-4 w-4" />
           </a>
@@ -212,8 +215,8 @@ export function DiagramCard({
               href={workspaceFileUrl(conversationId, svg)}
               download={svg}
               className={iconButton}
-              title="Download SVG image"
-              aria-label="Download SVG image"
+              title={ui("Download SVG image")}
+              aria-label={ui("Download SVG image")}
             >
               <ImageIcon className="h-4 w-4" />
             </a>
@@ -230,7 +233,7 @@ export function DiagramCard({
       </div>
       {open && (
         <iframe
-          title={`Diagram ${title || file}`}
+          title={ui("Diagram {0}", [title || file])}
           src={viewerUrl}
           // Archify's self-contained viewer (pan/zoom, themes, export). Same
           // opaque-origin sandbox and backend CSP as document previews.

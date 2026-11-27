@@ -29,8 +29,10 @@ export const PHASE_LABEL: Record<CliPhase, string> = {
   stopped: "중단됨",
 };
 
+type SessionFailure = { reason: string; possibly_sent: boolean };
+
 export type SessionRow =
-  | { kind: "event"; seq: number; at: string; source: "pooka" | "cli"; text: string }
+  | { kind: "event"; seq: number; at: string; source: "pooka" | "cli"; text: string; failure?: SessionFailure }
   | { kind: "gap"; from: number; to: number; initial: boolean };
 
 /** `revoked`: the room or access is gone. `ended`: the run closed and every event arrived. */
@@ -72,6 +74,7 @@ export type FeedItem =
       source: "pooka" | "cli";
       text: string;
       phase: CliPhase;
+      failure?: SessionFailure;
     }
   | { type: "end"; phase: CliPhase; reason?: string }
   | { type: "ping" };
@@ -81,6 +84,14 @@ const isPhase = (value: unknown): value is CliPhase =>
   typeof value === "string" && PHASES.has(value);
 const isSeq = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+function parseFailure(value: unknown): SessionFailure | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { reason, possibly_sent } = value as Partial<SessionFailure>;
+  if (typeof reason === "string" && typeof possibly_sent === "boolean") {
+    return { reason: reason.slice(0, 4000), possibly_sent };
+  }
+}
 
 /** Accept only the documented frame shapes; anything else is dropped. */
 export function parseFeedItem(line: string): FeedItem | null {
@@ -123,6 +134,9 @@ export function parseFeedItem(line: string): FeedItem | null {
             source: item.source,
             text: item.text.slice(0, 4000),
             phase: item.phase,
+            ...(item.source === "pooka" && item.phase === "failed" && {
+              failure: parseFailure(item.failure),
+            }),
           }
         : null;
     case "end":
@@ -168,7 +182,14 @@ export function reduceSession(state: SessionState, item: FeedItem): SessionState
         last: item.seq,
         rows: trim([
           ...state.rows,
-          { kind: "event", seq: item.seq, at: item.at, source: item.source, text: item.text },
+          {
+            kind: "event",
+            seq: item.seq,
+            at: item.at,
+            source: item.source,
+            text: item.text,
+            ...(item.failure && { failure: item.failure }),
+          },
         ]),
       };
     case "end":

@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
@@ -9,6 +10,7 @@ import { useAuthStore } from "@/stores";
 import type { User } from "@/types";
 
 export default function AuthCallbackPage() {
+  const ui = useWorkspaceText();
   const router = useRouter();
   const searchParams = useSearchParams();
   const [error, setError] = useState<string | null>(null);
@@ -57,7 +59,7 @@ export default function AuthCallbackPage() {
   return (
     <div className="flex min-h-[50vh] items-center justify-center">
       {error ? (
-        <p className="text-foreground/65 text-sm">Sign-in failed. Redirecting…</p>
+        <p className="text-foreground/65 text-sm">{ui("Sign-in failed. Redirecting…")}</p>
       ) : (
         <LoadingState variant="dot-pulse" label="Completing sign-in…" />
       )}

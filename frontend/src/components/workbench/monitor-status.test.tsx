@@ -74,7 +74,7 @@ it.each([
   expect(await screen.findByText(/계정·읽기 범위 확인 필요/)).toBeInTheDocument();
   expect(screen.getByText(monitorStatusGuidance("SCOPE_MISMATCH")!)).toBeInTheDocument();
   expect(screen.queryByText("SCOPE_MISMATCH")).toBeNull();
-  const occurrenceTime = new Date(run.created_at).toLocaleString(undefined, {
+  const occurrenceTime = new Date(run.created_at).toLocaleString("ko", {
     timeZone: displayedZone,
     timeZoneName: "short",
   });

@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useId } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,31 +53,31 @@ export function EntityBindingFields({
   disabled: boolean;
   onChange: (value: EntityBindingDraft) => void;
 }) {
+  const ui = useWorkspaceText();
   const fieldId = useId();
   return (
     <details>
-      <summary className={disclosureClass}>식별 열 연결</summary>
+      <summary className={disclosureClass}>{ui("식별 열 연결")}</summary>
       <fieldset className="mt-2 space-y-3" disabled={disabled}>
-        <p className={hintClass}>근거 자료와 Excel에서 어느 행이 같은 대상을 뜻하는지 연결합니다.</p>
-        <label htmlFor={fieldId + "-source"} className={fieldClass}>
-          근거 자료의 식별 열 이름
+        <p className={hintClass}>{ui("근거 자료와 Excel에서 어느 행이 같은 대상을 뜻하는지 연결합니다.")}</p>
+        <label htmlFor={fieldId + "-source"} className={fieldClass}>{ui("근거 자료의 식별 열 이름")}
           <Input
             id={fieldId + "-source"}
             value={draft.sourceColumn}
             maxLength={64}
-            placeholder="거래처 코드"
+            placeholder={ui("거래처 코드")}
             onChange={(event) => onChange({ ...draft, sourceColumn: event.target.value })}
           />
         </label>
         {draft.rows.map((row, index) => (
           <fieldset key={index} className="space-y-2">
-            <legend className={hintClass}>연결 {index + 1}</legend>
+            <legend className={hintClass}>{ui("연결")} {index + 1}</legend>
             <div className="grid gap-2 sm:grid-cols-2">
               {([
-                ["sheet", "식별 셀의 시트", 31, "현황"],
-                ["cell", "식별 셀 주소", 10, "A4"],
-                ["label", "현재 셀 값", 255, "가상거래처"],
-                ["entityId", "근거의 식별 값", 128, "V-001"],
+                ["sheet", ui("식별 셀의 시트"), 31, ui("현황")],
+                ["cell", ui("식별 셀 주소"), 10, "A4"],
+                ["label", ui("현재 셀 값"), 255, ui("가상거래처")],
+                ["entityId", ui("근거의 식별 값"), 128, "V-001"],
               ] as const).map(([key, label, limit, placeholder]) => (
                 <label key={key} htmlFor={fieldId + index + key} className={fieldClass}>
                   {label}
@@ -110,8 +111,7 @@ export function EntityBindingFields({
               ...draft,
               rows: [...draft.rows, { sheet, cell: "", label: "", entityId: "" }],
             })}
-          >
-            연결할 행 추가
+          >{ui("연결할 행 추가")}
           </Button>
           {draft.rows.length > 0 && (
             <Button
@@ -119,8 +119,7 @@ export function EntityBindingFields({
               variant="ghost"
               size="sm"
               onClick={() => onChange({ ...draft, rows: draft.rows.slice(0, -1) })}
-            >
-              마지막 연결 제거
+            >{ui("마지막 연결 제거")}
             </Button>
           )}
         </div>

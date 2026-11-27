@@ -28,7 +28,7 @@ async function saveCopy(response, destination, profile) {
   return { path: target, cleanupWarning };
 }
 
-function registerApprovedExport(view, { origin, token, profile, dialog }) {
+function registerApprovedExport(view, { origin, token, profile, dialog, copy }) {
   const contents = view.webContents;
   let saving = false;
   contents.ipc.handle("pooka:save-approved-document", async (event, room, run, filename) => {
@@ -40,8 +40,8 @@ function registerApprovedExport(view, { origin, token, profile, dialog }) {
     try {
       const stem = filename.replace(/\.xlsx$/i, "").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_");
       const target = await dialog.showSaveDialog(view, {
-        title: "확정본 사본 저장 · " + run.slice(0, 8),
-        defaultPath: (stem || "확정본") + "-" + run.slice(0, 8) + ".xlsx",
+        title: copy().exportTitle + " · " + run.slice(0, 8),
+        defaultPath: (stem || copy().exportName) + "-" + run.slice(0, 8) + ".xlsx",
         filters: [{ name: "Excel", extensions: ["xlsx"] }],
       });
       if (target.canceled || !target.filePath) return { cancelled: true };
@@ -61,10 +61,10 @@ function registerApprovedExport(view, { origin, token, profile, dialog }) {
         if (response.body && !response.body.locked) await response.body.cancel().catch(() => {});
       }
     } catch (error) {
-      if (error.code === "EEXIST") return { error: "이 이름의 파일이 있습니다. 다른 이름이나 폴더를 선택하세요." };
+      if (error.code === "EEXIST") return { error: copy().exportExists };
       if (error.code === "ENOTSUP" || error.code === "EOPNOTSUPP")
-        return { error: "이 볼륨은 안전한 사본 저장을 지원하지 않습니다. 다른 폴더를 선택하세요." };
-      return { error: "사본을 저장하지 못했습니다. 확정본과 저장 위치를 다시 확인하세요." };
+        return { error: copy().exportVolume };
+      return { error: copy().exportFailure };
     } finally {
       saving = false;
     }

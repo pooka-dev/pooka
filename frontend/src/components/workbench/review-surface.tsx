@@ -9,6 +9,7 @@ import {
 } from "@a2ui/react";
 import { Catalog, MessageProcessor } from "@a2ui/web_core";
 import { ROW_KEY_UNBOUND_MESSAGE, VerifiedCellRow } from "./verified-cell-row";
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import type { DocumentRun } from "./shared";
 
 const reviewId = "https://agent-kit.local/catalogs/document-review/v1/catalog.json";
@@ -48,6 +49,7 @@ const update = z
   .strict();
 
 export function ReviewSurface({ run }: { run: DocumentRun }) {
+  const ui = useWorkspaceText();
   const surfaces = useMemo(() => {
     const frames = run.a2ui ?? [];
     if (frames.length !== run.changes.length * 2) return null;
@@ -88,7 +90,7 @@ export function ReviewSurface({ run }: { run: DocumentRun }) {
       className="text-body text-status-warning font-medium"
       data-testid="row-key-unbound"
     >
-      {ROW_KEY_UNBOUND_MESSAGE}
+      {ui(ROW_KEY_UNBOUND_MESSAGE)}
     </p>
   );
   if (!surfaces?.length)

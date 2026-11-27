@@ -417,6 +417,10 @@ async def test_a_timeout_while_the_client_is_slow_is_a_failure_not_a_stop(sessio
     assert [item["type"] for item in rest] == ["error"]
     feed = session_view._FEEDS[UUID(start["run"])]
     assert feed.phase == "failed" and "실행 실패" in feed._events[-1].text
+    assert feed._events[-1].as_dict()["failure"] == {
+        "reason": rest[0]["text"],
+        "possibly_sent": False,
+    }
 
 
 @pytest.mark.anyio

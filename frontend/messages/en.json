@@ -109,6 +109,7 @@
       "description": "Applies in Dark mode and when System uses dark colors."
     },
     "interface": {
+      "language": "Language",
       "title": "Interface",
       "scale": "Interface size",
       "font": "Interface font",
@@ -129,6 +130,7 @@
       "localFont": "Installed font family",
       "applyFont": "Apply font",
       "preview": "Text preview",
+      "previewSentence": "The supplier notice confirms a revised delivery date.",
       "reset": "Restore chat defaults"
     },
     "workspaceLayout": {

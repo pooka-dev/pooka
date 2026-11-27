@@ -37,11 +37,14 @@ make desktop
 
 | 설정 | 조절 범위 | 기본값 |
 | --- | --- | --- |
+| Language · 언어 | English 또는 한국어 | English |
 | Color scheme · Dark theme · Theme accent color | 라이트·다크·시스템, POOKA Dark와 오픈소스 다크 팔레트 7개, 사용자 지정 강조색 | 시스템, POOKA Dark, 테마 강조색 |
 | Interface size · Interface font | 70–200%, 앱·시스템 글꼴 또는 기기에 설치된 글꼴 이름 | 100%, 앱 글꼴 |
 | Chat font · Chat text size · Chat line spacing | 앱·시스템 글꼴 또는 설치된 글꼴 이름, 10–32px, 줄 간격 110–220% | 앱 글꼴, 14px, 145% |
 | List width · Row spacing | 160–420px, 24–64px. 터치 조작은 최소 44px로 표시한다. | 240px, 32px |
 | Reading width | 480–1440px 또는 전체 폭. 전체 폭을 끄면 직전 조절값이 돌아온다. | 960px |
+
+**Language · 언어**를 바꾸면 채팅, 방 작업, 설정과 앱 트레이의 문구와 날짜 표시가 함께 바뀐다. 같은 방, 작성 중인 입력과 진행 중인 실행은 이어진다. 입력한 제목, 파일명, 대화 본문, 실행기 출력은 원문을 사용한다. 예약의 시간대는 예약 설정을 따른다.
 
 다크 팔레트는 현재 화면이 다크일 때 배경·표면·텍스트·버튼·상태와 코드 구문에 적용한다. 라이트 화면에서도 미리 보고 선택할 수 있다. 선택은 라이트로 돌아간 뒤에도 보관한다. 사용자 지정 강조색은 버튼에 우선 적용하며 **Use theme accent**로 현재 팔레트 색을 복원한다. [테마 출처와 라이선스](../../THIRD_PARTY_NOTICES.md#dark-theme-palettes--mit)
 

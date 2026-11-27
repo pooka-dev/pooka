@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useState } from "react";
 import { Download, ExternalLink } from "lucide-react";
 
@@ -20,6 +21,7 @@ function clamp(n: number, min: number, max: number): number {
 }
 
 export function FilePreviewPanel() {
+  const ui = useWorkspaceText();
   const file = useFilePreviewStore((s) => s.file);
   const invoker = useFilePreviewStore((s) => s.invoker);
   const close = useFilePreviewStore((s) => s.close);
@@ -57,8 +59,8 @@ export function FilePreviewPanel() {
   const resize = canResize && (
     <input
       type="range"
-      aria-label="미리보기 너비 조절"
-      title="미리보기 너비 조절"
+      aria-label={ui("미리보기 너비 조절")}
+      title={ui("미리보기 너비 조절")}
       min={MIN_WIDTH}
       max={maxWidth}
       value={width}
@@ -75,7 +77,7 @@ export function FilePreviewPanel() {
       width={width}
       docked={dock.wide}
       onClose={close}
-      closeLabel="미리보기 닫기"
+      closeLabel={ui("미리보기 닫기")}
       resize={resize}
       actions={
         <>
@@ -84,13 +86,13 @@ export function FilePreviewPanel() {
               href={inlineUrl}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label="새 창에서 열기"
+              aria-label={ui("새 창에서 열기")}
             >
               <ExternalLink aria-hidden="true" />
             </a>
           </Button>
           <Button asChild variant="ghost" size="icon-sm">
-            <a href={downloadUrl} aria-label="다운로드">
+            <a href={downloadUrl} aria-label={ui("다운로드")}>
               <Download aria-hidden="true" />
             </a>
           </Button>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import Link from "next/link";
 import { useAuth } from "@/hooks";
 import { ThemeToggle } from "@/components/theme";
@@ -13,6 +14,7 @@ interface LandingNavProps {
 }
 
 export function LandingNav({ signInLabel, getStartedLabel, dashboardLabel }: LandingNavProps) {
+  const ui = useWorkspaceText();
   const { user, isAuthenticated, logout } = useAuth();
 
   return (
@@ -27,7 +29,7 @@ export function LandingNav({ signInLabel, getStartedLabel, dashboardLabel }: Lan
             href={ROUTES.PRICING}
             className="text-muted-foreground hover:text-foreground hidden rounded-full px-3 py-1.5 text-xs font-medium transition-colors sm:inline-flex"
           >
-            Pricing
+            {ui("Pricing")}
           </Link>
           <ThemeToggle />
           {isAuthenticated ? (
@@ -45,7 +47,7 @@ export function LandingNav({ signInLabel, getStartedLabel, dashboardLabel }: Lan
               <button
                 onClick={logout}
                 className="text-muted-foreground hover:text-foreground rounded-full p-1.5 transition-colors"
-                title="Logout"
+                title={ui("Logout")}
               >
                 <LogOut className="h-3.5 w-3.5" />
               </button>

@@ -4,6 +4,7 @@ const fields = Object.keys(schema.defaults);
 const fontPattern = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} _.-]{0,79}$/u;
 
 function isValue(key, value) {
+  if (key === "locale") return value === "en" || value === "ko";
   if (key === "theme") return ["light", "dark", "system"].includes(value);
   if (key === "darkTheme")
     return typeof value === "string" && (value === "default" || Object.hasOwn(darkThemes, value));

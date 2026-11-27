@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowUp, ArrowDown } from "lucide-react";
@@ -34,6 +35,7 @@ const authNames = {
 };
 
 function Routing({ doctor, refresh }: { doctor: Doctor; refresh: () => Promise<unknown> }) {
+  const ui = useWorkspaceText();
   const [task, setTask] = useState<TaskType>("document");
   const [order, setOrder] = useState<string[] | null>(null);
   const ids = order ?? doctor.priorities[task];
@@ -52,9 +54,8 @@ function Routing({ doctor, refresh }: { doctor: Doctor; refresh: () => Promise<u
   };
   return (
     <section className={sectionClass}>
-      <h3 className="text-heading font-semibold">실행 우선순위</h3>
-      <label className={fieldClass}>
-        작업 유형
+      <h3 className="text-heading font-semibold">{ui("실행 우선순위")}</h3>
+      <label className={fieldClass}>{ui("작업 유형")}
         <select
           className={selectClass}
           value={task}
@@ -66,7 +67,7 @@ function Routing({ doctor, refresh }: { doctor: Doctor; refresh: () => Promise<u
         >
           {Object.entries(taskNames).map(([id, label]) => (
             <option key={id} value={id}>
-              {label}
+              {ui(label)}
             </option>
           ))}
         </select>
@@ -82,7 +83,7 @@ function Routing({ doctor, refresh }: { doctor: Doctor; refresh: () => Promise<u
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label={label + " 우선순위 올리기"}
+                aria-label={label + (" " + ui("우선순위 올리기") + "")}
                 disabled={!i || save.isPending}
                 onClick={() => reorder(i, i - 1)}
               >
@@ -91,7 +92,7 @@ function Routing({ doctor, refresh }: { doctor: Doctor; refresh: () => Promise<u
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label={label + " 우선순위 내리기"}
+                aria-label={label + (" " + ui("우선순위 내리기") + "")}
                 disabled={i === ids.length - 1 || save.isPending}
                 onClick={() => reorder(i, i + 1)}
               >
@@ -107,8 +108,7 @@ function Routing({ doctor, refresh }: { doctor: Doctor; refresh: () => Promise<u
         onClick={() =>
           save.mutate(() => apiClient.put("/workbench/runtime/priorities", { task, order: ids }))
         }
-      >
-        순서 저장
+      >{ui("순서 저장")}
       </Button>
       <Notice error={save.error} />
     </section>
@@ -116,26 +116,25 @@ function Routing({ doctor, refresh }: { doctor: Doctor; refresh: () => Promise<u
 }
 
 export function RuntimePanel({ roomId }: { roomId?: string }) {
+  const ui = useWorkspaceText();
   const query = useWorkbenchData<Doctor>("runtime/doctor");
   const runActive = useCliRunGuardStore((state) => state.busy);
   return (
     <div className="space-y-4">
       <section className={sectionClass}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-heading font-semibold">실행 환경 점검</h3>
+          <h3 className="text-heading font-semibold">{ui("실행 환경 점검")}</h3>
           <Button
             size="sm"
             variant="outline"
             disabled={query.isFetching}
             onClick={() => query.refetch()}
-          >
-            다시 점검
+          >{ui("다시 점검")}
           </Button>
         </div>
         <Notice error={query.error} />
         {query.isPending && (
-          <p role="status" className={hintClass}>
-            로컬 환경을 확인하고 있습니다…
+          <p role="status" className={hintClass}>{ui("로컬 환경을 확인하고 있습니다…")}
           </p>
         )}
         {query.data?.runtimes.map((r) => (
@@ -144,21 +143,20 @@ export function RuntimePanel({ roomId }: { roomId?: string }) {
               {r.label} {r.model && <span className="text-muted-foreground">{r.model}</span>}
             </p>
             <div className="flex flex-wrap items-center gap-1">
-              <WorkbenchStatus>{r.installed ? "감지됨" : "미감지"}</WorkbenchStatus>
-              <WorkbenchStatus>{authNames[r.auth]}</WorkbenchStatus>
+              <WorkbenchStatus>{r.installed ? ui("감지됨") : ui("미감지")}</WorkbenchStatus>
+              <WorkbenchStatus>{ui(authNames[r.auth] ?? authNames.unknown)}</WorkbenchStatus>
               <WorkbenchStatus tone={r.protected && r.available ? "success" : "neutral"}>
-                {r.protected && r.available ? "보호 실행 가능" : "보호 실행 불가"}
+                {r.protected && r.available ? ui("보호 실행 가능") : ui("보호 실행 불가")}
               </WorkbenchStatus>
             </div>
-            <p className={hintClass}>{r.detail}</p>
+            <p className={hintClass}>{r.detail && ui(r.detail)}</p>
             {!r.installed && safeLink(r.install_url) && (
               <a
                 className="text-link underline underline-offset-2"
                 href={safeLink(r.install_url)}
                 target="_blank"
                 rel="noreferrer"
-              >
-                공식 설치 안내
+              >{ui("공식 설치 안내")}
               </a>
             )}
           </div>
@@ -168,10 +166,10 @@ export function RuntimePanel({ roomId }: { roomId?: string }) {
         <>
           <AliasPanel roomId={roomId} />
           {runActive ? (
-            <p role="status" className={hintClass}>실행이 끝나면 기기 실행 환경 설정을 열 수 있습니다.</p>
+            <p role="status" className={hintClass}>{ui("실행이 끝나면 기기 실행 환경 설정을 열 수 있습니다.")}</p>
           ) : (
             <Button variant="outline" asChild>
-              <Link href={ROUTES.SETTINGS_RUNTIME}>기기 실행 환경 설정 열기</Link>
+              <Link href={ROUTES.SETTINGS_RUNTIME}>{ui("기기 실행 환경 설정 열기")}</Link>
             </Button>
           )}
         </>

@@ -60,13 +60,13 @@ test("appearance settings keep the chat open and restore each group independentl
   const roomHeading = page.locator("[data-chat-room-heading]");
   await row.click();
   await expect(roomHeading).toHaveText(title);
-  const draft = page.getByRole("textbox", { name: "CLI 입력" });
+  const draft = page.getByRole("textbox", { name: "CLI input" });
   await draft.fill("확인할 납기를 작성 중입니다.");
   const button = page.getByRole("button", { name: "Appearance settings" });
   const panel = page.getByRole("dialog", { name: "Appearance settings" });
   const reading = page.locator('[data-reading-column="composer"]');
   const messages = page.locator('[data-reading-column="messages"]');
-  const header = page.getByRole("region", { name: "에이전트 대화" }).locator("header").first();
+  const header = page.getByRole("region", { name: "Agent conversation" }).locator("header").first();
   const slider = (label: string) => page.getByRole("slider", { name: label, exact: true });
   const range = (label: string, value: number) => setValue(slider(label), String(value));
   await expect(sidebar).toHaveCSS("width", "240px");
@@ -107,7 +107,7 @@ test("appearance settings keep the chat open and restore each group independentl
     content:
       '*::-webkit-scrollbar { width: 17px } [data-reading-column="messages"]::after { content: ""; display: block; height: 150vh }',
   });
-  const viewport = page.getByRole("region", { name: "채팅 메시지" });
+  const viewport = page.getByRole("region", { name: "Chat messages" });
   await expect
     .poll(() => viewport.evaluate((el) => el.scrollHeight - el.clientHeight))
     .toBeGreaterThan(0);
@@ -129,14 +129,14 @@ test("appearance settings keep the chat open and restore each group independentl
   await expect(page.locator("html")).toHaveCSS("--pooka-action", "#174a63");
   await range("Chat line spacing", 160);
   await range("Chat text size", 18);
-  await expect(panel.getByText("거래처 공지에서 바뀐 납기일을 확인했습니다.")).toHaveCSS("font-size", "22.5px");
+  await expect(panel.getByText("The supplier notice confirms a revised delivery date.")).toHaveCSS("font-size", "22.5px");
   await expect(page.locator("html")).toHaveCSS("font-size", "20px");
   await expectNoHorizontalOverflow(panel);
   await page.keyboard.press("Escape");
   await expect(button).toBeFocused();
   await expect(draft).toHaveCSS("font-size", "22.5px");
   await expect(draft).toHaveCSS("font-family", /Georgia/);
-  const opener = page.getByRole("button", { name: "채팅방 목록 열기" });
+  const opener = page.getByRole("button", { name: "Open conversations" });
   await opener.click();
   const drawer = page.getByRole("dialog", { name: "Conversations" });
   await expect(drawer).toHaveCSS("width", "250px");
@@ -177,11 +177,11 @@ for (const theme of ["light", "dark"] as const) {
     await page.setViewportSize({ width: 720, height: 520 });
     await openChat(page, theme);
 
-    const input = page.getByRole("textbox", { name: "CLI 입력" });
-    const send = page.getByRole("button", { name: "Claude Code로 보내기" });
+    const input = page.getByRole("textbox", { name: "CLI input" });
+    const send = page.getByRole("button", { name: "Send to Claude Code" });
     await input.fill("합성 문서와 예약의 다음 작업을 확인해 주세요.");
     await expect(send).toBeEnabled();
-    await expect(input).toHaveAccessibleDescription(/외부 추론 · claude-opus-5-5/);
+    await expect(input).toHaveAccessibleDescription(/External processing · claude-opus-5-5/);
     const composer = input.locator("xpath=ancestor::form");
     await expect(composer).toHaveCSS("padding-top", "6px");
     await expect(composer).toHaveCSS("border-top-left-radius", "12px");
@@ -197,11 +197,11 @@ for (const theme of ["light", "dark"] as const) {
     await expectNoHorizontalOverflow(page.locator("html"));
     await page.screenshot({ path: testInfo.outputPath("chat.png") });
 
-    const workbench = page.getByRole("button", { name: "방 작업" });
+    const workbench = page.getByRole("button", { name: "Room work" });
     await workbench.click();
-    const sheet = page.getByRole("dialog", { name: "방 작업" });
-    await sheet.getByRole("button", { name: "작업용 채팅방 만들기" }).click();
-    await expect(sheet.getByRole("tab", { name: "문서", exact: true })).toHaveAttribute(
+    const sheet = page.getByRole("dialog", { name: "Room work" });
+    await sheet.getByRole("button", { name: "Create a work conversation" }).click();
+    await expect(sheet.getByRole("tab", { name: "Documents", exact: true })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -244,17 +244,17 @@ test("room tabs reflow and resume the same waiting schedule once", async ({ page
     resumed = [...resumed, route.request().method()];
     return route.fulfill({ json: { id: ruleId } });
   });
-  await page.getByRole("button", { name: "방 작업" }).click();
-  const sheet = page.getByRole("dialog", { name: "방 작업" });
-  await sheet.getByRole("button", { name: "작업용 채팅방 만들기" }).click();
-  const documents = sheet.getByRole("tab", { name: "문서", exact: true });
-  const webMonitor = sheet.getByRole("tab", { name: "예약", exact: true });
+  await page.getByRole("button", { name: "Room work" }).click();
+  const sheet = page.getByRole("dialog", { name: "Room work" });
+  await sheet.getByRole("button", { name: "Create a work conversation" }).click();
+  const documents = sheet.getByRole("tab", { name: "Documents", exact: true });
+  const webMonitor = sheet.getByRole("tab", { name: "Schedules", exact: true });
   await documents.focus();
   await page.keyboard.press("ArrowRight");
   await expect(webMonitor).toBeFocused();
   await expect(webMonitor).toHaveAttribute("aria-selected", "true");
   await expect(sheet.getByRole("heading", { name: longTitle })).toBeVisible();
-  const resume = sheet.getByRole("button", { name: "로그인 완료 · 재개" });
+  const resume = sheet.getByRole("button", { name: "Signed in · Resume" });
   await resume.scrollIntoViewIfNeeded();
   await expectNoHorizontalOverflow(page.locator("html"));
   await expectNoHorizontalOverflow(sheet);
@@ -334,7 +334,7 @@ test("the narrow room drawer opens after collapsing the desktop room list", asyn
   await page.getByRole("button", { name: "Collapse conversations sidebar" }).click();
   await expect(page.getByRole("button", { name: "Expand conversations sidebar" })).toBeVisible();
   await page.setViewportSize({ width: 720, height: 520 });
-  const open = page.getByRole("button", { name: "채팅방 목록 열기" });
+  const open = page.getByRole("button", { name: "Open conversations" });
   await open.focus();
   await page.keyboard.press("Enter");
   const drawer = page.getByRole("dialog", { name: "Conversations" });
@@ -348,7 +348,7 @@ test("the narrow room drawer opens after collapsing the desktop room list", asyn
   await page.setViewportSize({ width: 1320, height: 860 });
   await page.keyboard.press("Escape");
   await expect(drawer).toBeHidden();
-  await expect(page.getByRole("heading", { name: "새 대화" })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "New conversation" })).toBeFocused();
 
   await page.setViewportSize({ width: 720, height: 520 });
   await page.getByRole("button", { name: "Open navigation menu" }).click();
@@ -365,19 +365,19 @@ test("local storage settings save range and memory limits through the actual API
   const before = await (await page.request.get("/api/workbench/storage")).json();
   try {
     await page.goto("/settings/runtime");
-    await page.getByRole("spinbutton", { name: "임시 출력 메모리 한도 (MiB)" }).fill("16");
-    await page.getByRole("spinbutton", { name: "SQLite 연결당 캐시 목표 (KiB)" }).fill("3072");
-    const threshold = page.getByRole("slider", { name: "저장 경고 및 임시 출력 정리 기준" });
+    await page.getByRole("spinbutton", { name: "Temporary Output Memory Limit (MiB)" }).fill("16");
+    await page.getByRole("spinbutton", { name: "Target Cache Size per SQLite Connection (KiB)" }).fill("3072");
+    const threshold = page.getByRole("slider", { name: "Storage Warning and Temporary Output Cleanup Criteria" });
     await threshold.focus();
     await page.keyboard.press("Home");
     await page.keyboard.press("ArrowRight");
     await expect(threshold).toHaveValue("51");
-    await page.getByRole("button", { name: "한도 저장" }).click();
-    await expect(page.getByRole("button", { name: "한도 저장" })).toBeDisabled();
+    await page.getByRole("button", { name: "Save Limit" }).click();
+    await expect(page.getByRole("button", { name: "Save Limit" })).toBeDisabled();
     await expect.poll(async () => (await (await page.request.get("/api/workbench/storage")).json()).memory_limit_bytes)
       .toBe(16 * 1024 * 1024);
     await page.reload();
-    await expect(page.getByRole("spinbutton", { name: "SQLite 연결당 캐시 목표 (KiB)" })).toHaveAttribute("placeholder", "3072");
+    await expect(page.getByRole("spinbutton", { name: "Target Cache Size per SQLite Connection (KiB)" })).toHaveAttribute("placeholder", "3072");
     await expect(threshold).toHaveValue("51");
   } finally {
     await page.request.put("/api/workbench/storage", { data: {
@@ -393,7 +393,7 @@ test("dark palettes preview in light, follow System, and restore from the saved 
   await openChat(page, "light");
   const root = page.locator("html");
   const initialBackground = await root.evaluate((element) => getComputedStyle(element).getPropertyValue("--color-background"));
-  const draft = page.getByRole("textbox", { name: "CLI 입력" });
+  const draft = page.getByRole("textbox", { name: "CLI input" });
   await draft.fill("어두운 화면에서도 이어 쓰는 합성 초안");
   const opener = page.getByRole("button", { name: "Appearance settings" });
   await opener.click();
@@ -425,7 +425,7 @@ test("dark palettes preview in light, follow System, and restore from the saved 
   await page.keyboard.press("Escape");
   await expect(opener).toBeFocused();
   await expect(draft).toHaveValue("어두운 화면에서도 이어 쓰는 합성 초안");
-  await expect(page.getByRole("button", { name: "Claude Code로 보내기" })).toHaveCSS("background-color", "rgb(136, 192, 208)");
+  await expect(page.getByRole("button", { name: "Send to Claude Code" })).toHaveCSS("background-color", "rgb(136, 192, 208)");
   await page.goto("/settings/appearance");
   const saved = page.getByRole("combobox", { name: "Dark theme" });
   await expect(saved).toHaveValue("nord");
@@ -446,7 +446,7 @@ test("workspace dividers share the active palette and line up across the chat co
   await openChat(page, "dark");
 
   const appBar = page.getByRole("banner").locator(".workspace-toolbar");
-  const roomBar = page.getByRole("region", { name: "에이전트 대화" }).locator("header");
+  const roomBar = page.getByRole("region", { name: "Agent conversation" }).locator("header");
   const sidebar = page.locator("aside[data-room-width]");
   const sidebarBar = sidebar.locator(".workspace-toolbar");
   const divider = (locator: Locator) =>
@@ -460,7 +460,7 @@ test("workspace dividers share the active palette and line up across the chat co
     });
 
   async function expectAligned(listBar: Locator) {
-    const [app, room, list] = await Promise.all([appBar, roomBar, listBar].map(divider));
+    const [app, room, list] = await Promise.all([divider(appBar), divider(roomBar), divider(listBar)]);
     expect(app.width).toBe("1px");
     expect(room.width).toBe("1px");
     expect(list.width).toBe("1px");
@@ -492,7 +492,7 @@ test("workspace dividers share the active palette and line up across the chat co
   await expand.click();
 
   await page.setViewportSize({ width: 720, height: 520 });
-  await page.getByRole("button", { name: "채팅방 목록 열기" }).click();
+  await page.getByRole("button", { name: "Open conversations" }).click();
   const drawerBar = page.getByRole("dialog", { name: "Conversations" }).locator(".workspace-toolbar");
   const appToolbar = page.locator("header > .workspace-toolbar");
   expect((await divider(drawerBar)).color).toBe((await divider(appToolbar)).color);

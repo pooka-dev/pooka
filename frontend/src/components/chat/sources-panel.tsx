@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useRef } from "react";
 import { Globe } from "lucide-react";
 import { useSourcesPanelStore } from "@/stores/sources-panel-store";
@@ -9,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { ChatDetailPanel } from "./chat-detail-panel";
 
 function SourceRow({ item, highlighted }: { item: SourceItem; highlighted: boolean }) {
+  const ui = useWorkspaceText();
   const ref = useRef<HTMLLIElement>(null);
   useEffect(() => {
     if (highlighted) ref.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
@@ -48,8 +50,7 @@ function SourceRow({ item, highlighted }: { item: SourceItem; highlighted: boole
         )}
         {item.content && <p className="text-body wrap-anywhere">{item.content}</p>}
         {item.score !== undefined && (
-          <p className="text-meta text-muted-foreground tabular-nums">
-            관련도 {item.score.toFixed(2)}
+          <p className="text-meta text-muted-foreground tabular-nums">{ui("관련도")} {item.score.toFixed(2)}
           </p>
         )}
       </div>
@@ -58,23 +59,24 @@ function SourceRow({ item, highlighted }: { item: SourceItem; highlighted: boole
 }
 
 export function SourcesPanel() {
+  const ui = useWorkspaceText();
   const { isOpen, sources, highlightedIndex, invoker, close } = useSourcesPanelStore();
   const { wide } = useSessionDock();
   if (!isOpen) return null;
 
   const groups = [
-    { type: "rag", label: "자료" },
-    { type: "web", label: "웹" },
+    { type: "rag", label: ui("자료") },
+    { type: "web", label: ui("웹") },
   ] as const;
 
   return (
     <ChatDetailPanel
       invoker={invoker}
-      title="출처"
-      subtitle={`${sources.length}개`}
+      title={ui("출처")}
+      subtitle={ui("{0}개", [sources.length])}
       docked={wide}
       onClose={close}
-      closeLabel="출처 닫기"
+      closeLabel={ui("출처 닫기")}
     >
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-3">
         {groups.map(({ type, label }) => {

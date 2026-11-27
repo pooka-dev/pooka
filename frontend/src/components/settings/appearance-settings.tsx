@@ -4,6 +4,8 @@ import { useTranslations } from "next-intl";
 import { ThemeToggle } from "@/components/theme";
 import { darkThemeColors } from "@/components/theme/dark-themes";
 import { useColorScheme } from "@/components/theme/use-color-scheme";
+import { isLocale } from "@/lib/workspace-locale";
+import { selectClass } from "@/components/workbench/shared";
 import { Button } from "@/components/ui/button";
 import {
   workspaceViewDefaults as defaults,
@@ -60,7 +62,7 @@ export function AppearanceSettings() {
             {t(view.loadError ? "loadError" : "saveError")}
           </p>
           <Button type="button" variant="outline" size="compact"
-            onClick={view.loadError ? initializeWorkspaceView : view.retrySave}>
+            onClick={view.loadError ? () => void initializeWorkspaceView() : view.retrySave}>
             {t(view.loadError ? "retryLoad" : "retrySave")}
           </Button>
         </div>
@@ -70,6 +72,17 @@ export function AppearanceSettings() {
         action={reset(interfaceDefaults, t("interface.reset"))}
       >
         <div className="grid gap-3">
+          <label className="text-body grid min-w-0 gap-1 font-medium">
+            {t("interface.language")}
+            <select className={selectClass} value={view.locale} disabled={!ready}
+              onChange={(event) => {
+                const locale = event.currentTarget.value;
+                if (isLocale(locale)) setView({ locale });
+              }}>
+              <option lang="en" value="en">English</option>
+              <option lang="ko" value="ko">한국어</option>
+            </select>
+          </label>
           <div>
             <p className="text-body mb-1.5 font-medium">{t("scheme")}</p>
             <ThemeToggle variant="options" />
@@ -118,7 +131,7 @@ export function AppearanceSettings() {
           <div className="bg-muted rounded-card min-w-0 space-y-1.5 p-3">
             <p className="text-meta text-muted-foreground">{t("chat.preview")}</p>
             <p className="text-chat-content wrap-anywhere">
-              <span lang="ko">거래처 공지에서 바뀐 납기일을 확인했습니다.</span>
+              <span>{t("chat.previewSentence")}</span>
             </p>
             <p className="text-chat-content wrap-anywhere">
               <span lang="ko">11월_거래처-ACME_최종-v12.xlsx</span> ·{" "}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -31,6 +32,7 @@ export function CliFollowup({
   finished: boolean;
   onMoveDraft: (text: string) => void;
 }) {
+  const ui = useWorkspaceText();
   const [text, setText] = useState("");
   const [waiting, setWaiting] = useState(false);
   const [receipt, setReceipt] = useState("");
@@ -86,7 +88,7 @@ export function CliFollowup({
       const result = await response.json();
       if (!response.ok || result.queued !== true || typeof result.preview !== "string") {
         throw new Error(
-          typeof result.detail === "string" ? result.detail : "실행 중 입력을 전달하지 못했습니다.",
+          typeof result.detail === "string" ? result.detail : ui("실행 중 입력을 전달하지 못했습니다."),
         );
       }
       setText(chosen?.remainder ?? "");
@@ -95,7 +97,7 @@ export function CliFollowup({
       attempt.current = null;
     } catch (reason) {
       setError(
-        reason instanceof Error ? reason.message : "추가 입력의 전달을 확인하지 못했습니다.",
+        reason instanceof Error ? reason.message : ui("추가 입력의 전달을 확인하지 못했습니다."),
       );
     } finally {
       sending.current = false;
@@ -108,11 +110,10 @@ export function CliFollowup({
 
   return (
     <section
-      aria-label={engineLabel + " 실행 중 입력"}
+      aria-label={engineLabel + (" " + ui("실행 중 입력") + "")}
       className="rounded-dialog bg-card min-w-0 space-y-2 border px-3 py-2"
     >
-      <label className="text-body grid gap-1">
-        실행에 입력 덧붙이기
+      <label className="text-body grid gap-1">{ui("실행에 입력 덧붙이기")}
         <textarea
           rows={2}
           value={text}
@@ -144,8 +145,7 @@ export function CliFollowup({
               onMoveDraft(text);
               setText("");
             }}
-          >
-            남은 초안을 입력창으로 옮기기
+          >{ui("남은 초안을 입력창으로 옮기기")}
           </Button>
         ) : !disabled && !review ? (
           <Button
@@ -155,19 +155,19 @@ export function CliFollowup({
             onClick={() => void send(undefined, fallback.ordinary ? text : undefined)}
           >
             {waiting
-              ? "확인 중…"
+              ? ui("확인 중…")
               : fallback.ordinary
-                ? "일반 추가 입력 보내기"
+                ? ui("일반 추가 입력 보내기")
                 : schedule
-                  ? "예약 제안 보기"
-                  : "추가 입력 보내기"}
+                  ? ui("예약 제안 보기")
+                  : ui("추가 입력 보내기")}
           </Button>
         ) : null}
         {!finished && (
           <p className="text-meta text-muted-foreground">
             {schedule
-              ? "POOKA에서 예약 요청을 확인합니다."
-              : "개인정보를 가린 뒤 현재 응답에 이어 전달합니다."}
+              ? ui("POOKA에서 예약 요청을 확인합니다.")
+              : ui("개인정보를 가린 뒤 현재 응답에 이어 전달합니다.")}
           </p>
         )}
       </div>
@@ -178,13 +178,13 @@ export function CliFollowup({
       )}
       {receipt && (
         <details className="text-body">
-          <summary>추가 입력을 받았습니다 · 가명 본문</summary>
+          <summary>{ui("추가 입력을 받았습니다 · 가명 본문")}</summary>
           <p className="wrap-anywhere whitespace-pre-wrap">{receipt}</p>
         </details>
       )}
       {error && (
         <p role="alert" className="text-body text-status-danger">
-          {error}
+          {ui(error)}
         </p>
       )}
     </section>

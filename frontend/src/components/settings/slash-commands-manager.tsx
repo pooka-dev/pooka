@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -24,6 +25,7 @@ import type { UserSlashCommandRecord } from "@/lib/slash-commands-api";
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
 export function SlashCommandsManager() {
+  const ui = useWorkspaceText();
   const {
     records,
     isLoading,
@@ -128,7 +130,7 @@ export function SlashCommandsManager() {
         <div className="border-destructive/30 bg-destructive/5 text-destructive flex items-center justify-between rounded-xl border px-4 py-3 text-sm">
           <span>{error}</span>
           <Button size="sm" variant="ghost" onClick={() => refresh()}>
-            Retry
+            {ui("Retry")}
           </Button>
         </div>
       )}
@@ -136,9 +138,9 @@ export function SlashCommandsManager() {
       <section className="space-y-3">
         <div className="flex items-baseline justify-between gap-3">
           <div>
-            <h3 className="text-foreground text-sm font-semibold">Built-in commands</h3>
+            <h3 className="text-foreground text-sm font-semibold">{ui("Built-in commands")}</h3>
             <p className="text-foreground/55 mt-0.5 text-xs">
-              Disable any you don&apos;t want to see in the palette.
+              {ui("Disable any you don't want to see in the palette.")}
             </p>
           </div>
         </div>
@@ -154,7 +156,7 @@ export function SlashCommandsManager() {
                     </code>
                     {cmd.action.kind === "client" && (
                       <span className="text-foreground/45 font-mono text-[10px] tracking-wider uppercase">
-                        local
+                        {ui("local")}
                       </span>
                     )}
                   </div>
@@ -175,22 +177,21 @@ export function SlashCommandsManager() {
       <section className="space-y-3">
         <div className="flex items-baseline justify-between gap-3">
           <div>
-            <h3 className="text-foreground text-sm font-semibold">Your custom commands</h3>
+            <h3 className="text-foreground text-sm font-semibold">{ui("Your custom commands")}</h3>
             <p className="text-foreground/55 mt-0.5 text-xs">
-              Slash shortcuts for prompts you type often. Typing <code>/name</code> in chat sends
-              the stored prompt.
+              {ui("Slash shortcuts for prompts you type often. Typing")} <code>/name</code> {ui("in chat sends the stored prompt.")}
             </p>
           </div>
           <Button size="sm" onClick={openCreate}>
             <Plus className="mr-1 h-3.5 w-3.5" />
-            New command
+            {ui("New command")}
           </Button>
         </div>
 
         {customs.length === 0 ? (
           <EmptyState
-            title="No custom commands yet"
-            description="Create one to send a long prompt with a few keystrokes."
+            title={ui("No custom commands yet")}
+            description={ui("Create one to send a long prompt with a few keystrokes.")}
           />
         ) : (
           <ul className="border-foreground/10 divide-foreground/8 divide-y rounded-xl border">
@@ -213,8 +214,8 @@ export function SlashCommandsManager() {
                   type="button"
                   onClick={() => openEdit(record)}
                   className="text-foreground/55 hover:bg-foreground/5 hover:text-foreground inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors"
-                  title="Edit"
-                  aria-label="Edit"
+                  title={ui("Edit")}
+                  aria-label={ui("Edit")}
                 >
                   <Pencil className="h-3.5 w-3.5" />
                 </button>
@@ -222,8 +223,8 @@ export function SlashCommandsManager() {
                   type="button"
                   onClick={() => handleDelete(record)}
                   className="text-foreground/55 hover:bg-destructive/10 hover:text-destructive inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors"
-                  title="Delete"
-                  aria-label="Delete"
+                  title={ui("Delete")}
+                  aria-label={ui("Delete")}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -242,7 +243,7 @@ export function SlashCommandsManager() {
           </DialogHeader>
           <div className="space-y-4">
             <div>
-              <Label htmlFor="cmd-name">Name</Label>
+              <Label htmlFor="cmd-name">{ui("Name")}</Label>
               <div className="mt-1.5 flex items-center gap-2">
                 <span className="text-foreground/45 font-mono text-sm">/</span>
                 <Input
@@ -255,36 +256,36 @@ export function SlashCommandsManager() {
                 />
               </div>
               <p className="text-foreground/45 mt-1 text-[11px]">
-                Lowercase letters, digits, hyphens. Max 32 chars.
+                {ui("Lowercase letters, digits, hyphens. Max 32 chars.")}
               </p>
             </div>
             <div>
-              <Label htmlFor="cmd-prompt">Prompt</Label>
+              <Label htmlFor="cmd-prompt">{ui("Prompt")}</Label>
               <Textarea
                 id="cmd-prompt"
                 value={draftPrompt}
                 onChange={(e) => setDraftPrompt(e.target.value)}
-                placeholder="Summarize the conversation as a checklist of action items."
+                placeholder={ui("Summarize the conversation as a checklist of action items.")}
                 rows={6}
                 maxLength={10_000}
                 className="mt-1.5 font-mono text-sm"
               />
               <p className="text-foreground/45 mt-1 text-[11px]">
-                Sent as a regular user message when you type <code>/{draftName || "name"}</code>.
+                {ui("Sent as a regular user message when you type")} <code>/{draftName || "name"}</code>.
               </p>
             </div>
             {editingId !== "new" && (
               <div className="flex items-center gap-3">
                 <Switch id="cmd-enabled" checked={draftEnabled} onCheckedChange={setDraftEnabled} />
                 <Label htmlFor="cmd-enabled" className="text-sm font-normal">
-                  Enabled
+                  {ui("Enabled")}
                 </Label>
               </div>
             )}
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={closeDialog} disabled={submitting}>
-              Cancel
+              {ui("Cancel")}
             </Button>
             <Button onClick={handleSubmit} disabled={submitting}>
               {submitting ? "Saving…" : editingId === "new" ? "Create" : "Save"}

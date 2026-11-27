@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useMemo, useState } from "react";
 import { CreditCard, MessageSquare, Sparkles, Users } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -74,6 +75,7 @@ function savePrefs(prefs: Prefs) {
 }
 
 export default function NotificationsSettingsPage() {
+  const ui = useWorkspaceText();
   const [prefs, setPrefs] = useState<Prefs>(defaultPrefs);
   const [dirty, setDirty] = useState(false);
   const initialPrefs = useMemo(loadPrefs, []);
@@ -96,7 +98,7 @@ export default function NotificationsSettingsPage() {
 
   const handleSave = () => {
     savePrefs(prefs);
-    toast.success("Notification preferences saved");
+    toast.success(ui("Notification preferences saved"));
     setDirty(false);
   };
 
@@ -108,15 +110,15 @@ export default function NotificationsSettingsPage() {
   return (
     <div className="space-y-6">
       <SectionCard
-        title="Notification preferences"
-        description="Pick which events we send by email versus only show in-app."
+        title={ui("Notification preferences")}
+        description={ui("Pick which events we send by email versus only show in-app.")}
         action={
           <div className="flex items-center gap-2">
             <Button variant="ghost" size="sm" onClick={handleReset}>
-              Reset to defaults
+              {ui("Reset to defaults")}
             </Button>
             <Button onClick={handleSave} disabled={!dirty} size="sm">
-              Save changes
+              {ui("Save changes")}
             </Button>
           </div>
         }
@@ -124,13 +126,13 @@ export default function NotificationsSettingsPage() {
         <div className="border-border overflow-hidden rounded-xl border">
           <div className="border-border bg-muted grid grid-cols-[1fr_70px_70px] items-center gap-2 border-b px-5 py-3 sm:grid-cols-[1.5fr_90px_90px]">
             <span className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
-              Category
+              {ui("Category")}
             </span>
             <span className="text-muted-foreground text-center text-[11px] font-medium tracking-wide uppercase">
-              Email
+              {ui("Email")}
             </span>
             <span className="text-muted-foreground text-center text-[11px] font-medium tracking-wide uppercase">
-              In-app
+              {ui("In-app")}
             </span>
           </div>
           <ul className="divide-border divide-y">
@@ -146,9 +148,9 @@ export default function NotificationsSettingsPage() {
                       <c.icon className="h-4 w-4" />
                     </span>
                     <div className="min-w-0">
-                      <p className="text-foreground text-sm font-medium">{c.label}</p>
+                      <p className="text-foreground text-sm font-medium">{ui(c.label)}</p>
                       <p className="text-muted-foreground mt-0.5 text-xs leading-relaxed">
-                        {c.description}
+                        {ui(c.description)}
                       </p>
                     </div>
                   </div>
@@ -156,14 +158,14 @@ export default function NotificationsSettingsPage() {
                     <Switch
                       checked={p.email}
                       onCheckedChange={() => toggle(c.key, "email")}
-                      aria-label={`Email notifications for ${c.label}`}
+                      aria-label={ui("Email notifications for {0}", [ui(c.label)])}
                     />
                   </div>
                   <div className="flex justify-center">
                     <Switch
                       checked={p.inApp}
                       onCheckedChange={() => toggle(c.key, "inApp")}
-                      aria-label={`In-app notifications for ${c.label}`}
+                      aria-label={ui("In-app notifications for {0}", [ui(c.label)])}
                     />
                   </div>
                 </li>
@@ -172,8 +174,7 @@ export default function NotificationsSettingsPage() {
           </ul>
         </div>
         <p className="text-muted-foreground mt-4 text-xs leading-relaxed">
-          Preferences are stored locally for now. Backend wiring required (
-          <code className="font-mono">/users/me/notifications</code>) to sync across devices.
+          {ui("Notification preferences are stored on this device.")}
         </p>
       </SectionCard>
     </div>

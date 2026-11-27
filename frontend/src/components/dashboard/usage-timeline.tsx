@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { Activity } from "lucide-react";
@@ -47,6 +48,7 @@ const METRIC_LABELS: Record<Metric, string> = {
 };
 
 export function UsageTimeline() {
+  const ui = useWorkspaceText();
   const [days, setDays] = useState<number>(30);
   const [metric, setMetric] = useState<Metric>("credits");
   const [data, setData] = useState<UsageBucket[] | null>(null);
@@ -97,7 +99,7 @@ export function UsageTimeline() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-foreground/55 font-mono text-[11px] tracking-wider uppercase">
-            Usage over time
+            {ui("Usage over time")}
           </p>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="font-display text-foreground text-2xl font-bold">
@@ -132,7 +134,7 @@ export function UsageTimeline() {
           <LoadingState variant="dot-pulse" label="Loading usage…" />
         ) : error ? (
           <ErrorState
-            title="Couldn't load usage"
+            title={ui("Couldn't load usage")}
             description={error}
             cta={{ label: "Retry", onClick: () => fetchTimeline(days) }}
             className="h-full"
@@ -140,8 +142,8 @@ export function UsageTimeline() {
         ) : !chartData || chartData.length === 0 ? (
           <EmptyState
             icon={Activity}
-            title="No usage yet"
-            description="Once you start sending messages, usage will appear here."
+            title={ui("No usage yet")}
+            description={ui("Once you start sending messages, usage will appear here.")}
             fill
           />
         ) : (
@@ -157,4 +159,3 @@ function formatDayLabel(day: string, _range: number): string {
   if (Number.isNaN(d.getTime())) return day;
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
-

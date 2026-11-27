@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useWorkspaceText } from "@/lib/workspace-copy";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { HttpAgent, type Message } from "@ag-ui/client";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import {
@@ -119,6 +120,7 @@ export function CliThread({
   children,
   savedMessages = EMPTY_ROOM_MESSAGES,
 }: CliThreadProps) {
+  const ui = useWorkspaceText();
   const [openedRoom] = useState(initialRoom);
   const doctor = useWorkbenchData<Doctor>("runtime/doctor");
   const userId = useAuthStore((state) => state.user?.id);
@@ -143,12 +145,11 @@ export function CliThread({
         {historyError ? (
           <>
             <Notice error={historyError} />
-            <Button variant="outline" onClick={() => history.refetch()}>
-              대화 기록 다시 읽기
+            <Button variant="outline" onClick={() => history.refetch()}>{ui("대화 기록 다시 읽기")}
             </Button>
           </>
         ) : (
-          "대화 기록을 불러오는 중…"
+          ui("대화 기록을 불러오는 중…")
         )}
       </div>
     );
@@ -193,6 +194,7 @@ function InteractiveThread({
   doctorError: unknown;
   refresh: () => void;
 }) {
+  const ui = useWorkspaceText();
   const activeRoom = useRef(initialRoom);
   const create = useRef(createRoom);
   create.current = createRoom;
@@ -529,7 +531,7 @@ function InteractiveThread({
   const stay = useCliRunGuardStore((state) => state.stay);
   const take = useCliRunGuardStore((state) => state.take);
   const stayButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => setBusy(busy), [busy, setBusy]);
+  useLayoutEffect(() => setBusy(busy), [busy, setBusy]);
   useEffect(() => () => setBusy(false), [setBusy]);
   useEffect(() => {
     if (pending) stayButton.current?.focus();
@@ -541,7 +543,7 @@ function InteractiveThread({
         <ThreadPrimitive.Viewport
           ref={viewport}
           role="region"
-          aria-label="채팅 메시지"
+          aria-label={ui("채팅 메시지")}
           tabIndex={0}
           scrollToBottomOnRunStart={false}
           className={`${layout.scrollGutter} focus-visible:outline-ring min-h-0 min-w-0 flex-1 overflow-y-auto py-4 focus-visible:outline-2 focus-visible:-outline-offset-2`}
@@ -561,7 +563,7 @@ function InteractiveThread({
                     {runnerLabel(current.engine)}
                   </h2>
                   <p className="text-meta text-muted-foreground wrap-anywhere">
-                    {chatLabel(current)}
+                    {ui(chatLabel(current))}
                   </p>
                 </div>
                 {canOpen && (
@@ -578,7 +580,7 @@ function InteractiveThread({
                       setViewing(true);
                     }}
                   >
-                    {runnerLabel(current.engine)} 세션 보기
+                    {ui("{0} 세션 보기", [runnerLabel(current.engine)])}
                   </Button>
                 )}
               </section>
@@ -586,12 +588,12 @@ function InteractiveThread({
           </div>
         </ThreadPrimitive.Viewport>
         <p className="sr-only" role="status" aria-atomic="true">
-          {current && !viewing ? `${runnerLabel(current.engine)} · ${chatLabel(current)}` : ""}
+          {current && !viewing ? `${runnerLabel(current.engine)} · ${ui(chatLabel(current))}` : ""}
         </p>
         {viewing && target && (
           <CliSessionView
             target={target}
-            roomTitle={roomTitle || "대화"}
+            roomTitle={roomTitle || ui("대화")}
             state={feed.state}
             error={feed.error}
             chatActive={live}
@@ -607,13 +609,12 @@ function InteractiveThread({
               behavior="instant"
               onClick={() => viewport.current?.focus({ preventScroll: true })}
             >
-              <Button size="compact" variant="outline" className="mx-auto flex disabled:hidden">
-                최신 메시지로 이동
+              <Button size="compact" variant="outline" className="mx-auto flex disabled:hidden">{ui("최신 메시지로 이동")}
               </Button>
             </ThreadPrimitive.ScrollToBottom>
             {pending && (
               <div className="bg-muted rounded-card text-body space-y-2 border p-3" role="alert">
-                <p>이 채팅을 나가면 실행 연결이 종료됩니다.</p>
+                <p>{ui("이 채팅을 나가면 실행 연결이 종료됩니다.")}</p>
                 <div className="flex flex-wrap gap-2">
                   <Button
                     ref={stayButton}
@@ -624,8 +625,7 @@ function InteractiveThread({
                       stay();
                       title.current?.focus();
                     }}
-                  >
-                    이 방에 머물기
+                  >{ui("이 방에 머물기")}
                   </Button>
                   <Button
                     type="button"
@@ -635,8 +635,7 @@ function InteractiveThread({
                       runtime.thread.cancelRun();
                       take()?.();
                     }}
-                  >
-                    실행을 중단하고 이동
+                  >{ui("실행을 중단하고 이동")}
                   </Button>
                 </div>
               </div>
@@ -646,36 +645,35 @@ function InteractiveThread({
               <section role="alert" className="bg-card rounded-card text-body space-y-2 border p-3">
                 <p className="font-medium">
                   {current.recovery.deliveryUnknown
-                    ? "전송 또는 완료 여부를 확인하지 못했습니다"
-                    : current.phase === "save_failed" ? "응답을 저장하지 못했습니다" : "실행을 완료하지 못했습니다"}
+                    ? ui("전송 또는 완료 여부를 확인하지 못했습니다")
+                    : current.phase === "save_failed" ? ui("응답을 저장하지 못했습니다") : ui("실행을 완료하지 못했습니다")}
                 </p>
-                {current.recovery.detail && <p className="wrap-anywhere">{current.recovery.detail}</p>}
+                {current.recovery.detail && <p className="wrap-anywhere">{ui(current.recovery.detail)}</p>}
                 {current.recovery.deliveryUnknown && (
-                  <p>다시 보내기 전에 이 방에 저장된 응답과 마지막 실행 상태를 확인하세요.</p>
+                  <p>{ui("다시 보내기 전에 이 방에 저장된 응답과 마지막 실행 상태를 확인하세요.")}</p>
                 )}
                 <Button type="button" size="sm" variant="outline" onClick={() => {
                   draft.current(current.recovery!.text);
                   document.getElementById("cli-message-input")?.focus();
-                }}>초안으로 돌아가기</Button>
+                }}>{ui("초안으로 돌아가기")}</Button>
               </section>
             )}
             {current?.phase === "failed" && !current.run && engine && (
-              <Button type="button" variant="outline" onClick={refresh}>
-                실행 환경 점검
+              <Button type="button" variant="outline" onClick={refresh}>{ui("실행 환경 점검")}
               </Button>
             )}
             {!ready && (
               <div className="bg-card rounded-card text-body border p-3 wrap-anywhere" role="status">
                 {checking ? (
-                  "설치된 CLI와 로그인 상태를 확인하고 있습니다…"
+                  ui("설치된 CLI와 로그인 상태를 확인하고 있습니다…")
                 ) : (
                   <>
                     <p>
                       {doctorError
-                        ? "실행 환경을 확인하지 못했습니다."
+                        ? ui("실행 환경을 확인하지 못했습니다.")
                         : engine
-                          ? `${runnerLabel(engine)}를 사용할 수 없습니다.`
-                          : "이 컴퓨터에 Claude Code 또는 Codex를 설치하고 해당 계정으로 로그인하세요."}
+                          ? ui("{0}를 사용할 수 없습니다.", [runnerLabel(engine)])
+                          : ui("이 컴퓨터에 Claude Code 또는 Codex를 설치하고 해당 계정으로 로그인하세요.")}
                     </p>
                     {engines
                       .filter((r) => !r.available)
@@ -688,8 +686,7 @@ function InteractiveThread({
                               target="_blank"
                               rel="noreferrer"
                               className="text-link focus-visible:outline-ring underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
-                            >
-                              설치 안내
+                            >{ui("설치 안내")}
                             </a>
                           )}
                         </p>
@@ -700,16 +697,14 @@ function InteractiveThread({
                       variant="outline"
                       className="mt-2"
                       onClick={refresh}
-                    >
-                      다시 점검
+                    >{ui("다시 점검")}
                     </Button>
                   </>
                 )}
               </div>
             )}
             {preferenceError && (
-              <p className="text-status-danger text-meta" role="status">
-                이 방의 실행기 설정을 저장하지 못했습니다.
+              <p className="text-status-danger text-meta" role="status">{ui("이 방의 실행기 설정을 저장하지 못했습니다.")}
               </p>
             )}
             {schedule.card}
@@ -808,6 +803,7 @@ function Composer({
   onConfirmFragment: (index: number) => void;
   onSubmit: (onOrdinary: () => void, explicitMessage?: string) => Promise<void>;
 }) {
+  const ui = useWorkspaceText();
   const running = useAuiState((s) => s.thread.isRunning);
   const text = useAuiState((s) => s.composer.text);
   const canSend = useAuiState((s) => s.composer.canSend) && !!text.trim();
@@ -846,10 +842,10 @@ function Composer({
         <ComposerPrimitive.Input
           id="cli-message-input"
           className="text-chat-content focus-visible:outline-ring min-h-control max-h-36 w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-1.5 focus-visible:outline-2 focus-visible:-outline-offset-2"
-          aria-label="CLI 입력"
+          aria-label={ui("CLI 입력")}
           aria-describedby="cli-composer-scope"
           cancelOnEscape={false}
-          placeholder="에이전트에게 보낼 메시지"
+          placeholder={ui("에이전트에게 보낼 메시지")}
           submitMode={
             !fallback.ordinary && readyToSend && !busy && !preparing && !review ? "enter" : "none"
           }
@@ -883,15 +879,13 @@ function Composer({
                 aria-pressed={includeRecent}
                 disabled={running || preparing}
                 onClick={() => onRecent(!includeRecent)}
-              >
-                최근 대화 최대 {recentTurns}턴 포함
+              >{ui("최근 대화 최대 {0}턴 포함", [recentTurns])}
               </Button>
             )}
           </div>
           {running ? (
             <ComposerPrimitive.Cancel asChild>
-              <Button size="decision" variant="outline">
-                실행 중지
+              <Button size="decision" variant="outline">{ui("실행 중지")}
               </Button>
             </ComposerPrimitive.Cancel>
           ) : !review ? (
@@ -904,14 +898,14 @@ function Composer({
               disabled={!readyToSend || !canSend || busy || preparing}
             >
               {preparing
-                ? "입력 확인 중…"
+                ? ui("입력 확인 중…")
                 : fallback.ordinary
-                  ? (label || "CLI") + "로 일반 메시지 보내기"
+                  ? ui("{0}로 일반 메시지 보내기", [label || "CLI"])
                   : localSchedule
-                    ? "예약 제안 보기"
+                    ? ui("예약 제안 보기")
                     : label
-                      ? `${label}로 보내기`
-                      : "CLI에 보내기"}
+                      ? ui("{0}로 보내기", [label])
+                      : ui("CLI에 보내기")}
             </Button>
           ) : null}
         </div>
@@ -926,12 +920,11 @@ function Composer({
         className="text-meta text-muted-foreground px-2 pb-1 wrap-anywhere"
       >
         {localSchedule ? (
-          "POOKA에서 예약 요청을 확인합니다."
+          ui("POOKA에서 예약 요청을 확인합니다.")
         ) : (
           <>
             {selectedEngine?.location === "external" &&
-              `외부 추론${selectedEngine.model ? ` · ${selectedEngine.model}` : ""} · `}
-            탐지한 개인정보를 이 기기에서 가명으로 바꿔 보냅니다.
+              ui("외부 추론{0} · 탐지한 개인정보를 이 기기에서 가명으로 바꿔 보냅니다.", [selectedEngine.model ? ` · ${selectedEngine.model}` : ""])}
           </>
         )}
       </p>

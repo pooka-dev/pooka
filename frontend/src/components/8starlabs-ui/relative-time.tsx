@@ -5,6 +5,7 @@
  * pooka changes: Radix tooltip, Korean default locale, the absolute time is shown in the rule's
  * time zone (not UTC), and `now` can be fixed for samples and tests.
  */
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import type { ComponentPropsWithoutRef } from "react";
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -41,16 +42,18 @@ export type RelativeTimeProps = Omit<ComponentPropsWithoutRef<"time">, "dateTime
 export default function RelativeTime({
   date: input,
   timeZone,
-  locale = "ko",
+  locale: requestedLocale,
   now = new Date(),
   showTooltip = true,
   className,
   children,
   ...props
 }: RelativeTimeProps) {
+  const ui = useWorkspaceText();
+  const locale = requestedLocale ?? ui.locale;
   const date = input instanceof Date ? input : new Date(input);
   if (Number.isNaN(date.getTime())) {
-    return <span className={cn("text-muted-foreground", className)}>시각 없음</span>;
+    return <span className={cn("text-muted-foreground", className)}>{ui("시각 없음")}</span>;
   }
 
   const absolute = new Intl.DateTimeFormat(locale, {

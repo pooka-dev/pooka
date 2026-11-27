@@ -1,4 +1,4 @@
-/** Korean labels and guidance for the run statuses the room monitor records. */
+/** Labels and guidance for the run statuses the room monitor records. */
 
 const labels: Record<string, string> = {
   CHECKLIST_POSTED: "체크리스트 게시",
@@ -45,7 +45,7 @@ const guidance: Record<string, string> = {
   SCOPE_MISMATCH:
     "저장된 기준과 계정 또는 읽기 범위가 달라 비교하지 않았습니다. 계정이 바뀌었다면 예약을 수정해 변경을 확정하세요. 다음 성공이 새 기준이 됩니다.",
   EXTERNAL_CONSENT_REQUIRED:
-    "외부 요약 전송 허용이 없어 변경분을 보내지 않았습니다. 예약을 수정해 외부 전송을 다시 확인하세요.",
+    "외부 요약 전송 허용이 없어 변경분을 보내지 않았습니다. 선택한 회차에서 외부 전송을 확인하세요.",
   RULES_ONLY_FREE_TEXT:
     "검증된 NER 프로필이 없어 문장이 바뀐 변경분은 외부로 요약하지 않았습니다. 기기 내 요약 엔진을 쓰거나 검증된 한국어 NER 프로필을 설치하세요.",
   SUMMARY_LEASE_SHORT:
@@ -62,12 +62,12 @@ export function monitorStatusGuidance(code: string): string | undefined {
   return guidance[code];
 }
 
-export function formatRunTime(value: string, timezone: string) {
+export function formatRunTime(value: string, timezone: string, locale?: string) {
   const date = new Date(value);
   try {
-    return date.toLocaleString(undefined, { timeZone: timezone, timeZoneName: "short" });
+    return date.toLocaleString(locale, { timeZone: timezone, timeZoneName: "short" });
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
-    return date.toLocaleString(undefined, { timeZone: "UTC", timeZoneName: "short" });
+    return date.toLocaleString(locale, { timeZone: "UTC", timeZoneName: "short" });
   }
 }

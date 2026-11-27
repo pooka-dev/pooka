@@ -21,7 +21,7 @@ function isLocalDocument(raw, origin) {
   );
 }
 
-async function openDocument(electron, parent, appSession, secret, target) {
+async function openDocument(electron, parent, appSession, secret, target, title = "File preview") {
   const previewSession = electron.session.fromPartition(
     "document-" + randomBytes(12).toString("hex"),
   );
@@ -64,7 +64,7 @@ async function openDocument(electron, parent, appSession, secret, target) {
     parent,
     width: 980,
     height: 760,
-    title: "파일 미리보기",
+    title,
     webPreferences: {
       session: previewSession,
       sandbox: true,

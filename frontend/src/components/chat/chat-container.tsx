@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import dynamic from "next/dynamic";
@@ -41,6 +42,7 @@ export function ChatContainer({
   sidebar: ReactNode;
   scriptedDemo?: boolean;
 }) {
+  const ui = useWorkspaceText();
   const {
     currentConversationId,
     currentMessages,
@@ -171,7 +173,7 @@ export function ChatContainer({
     <div className="bg-card rounded-card flex min-w-0 flex-wrap items-center gap-2 border p-3">
       <FileSpreadsheet className="size-4 shrink-0" aria-hidden="true" />
       <p className="text-body min-w-0 flex-1 wrap-anywhere">
-        {latestApproved.workbook_filename} · 확정본 {latestApproved.id.slice(0, 8)}
+        {ui("{0} · 확정본 {1}", [latestApproved.workbook_filename, latestApproved.id.slice(0, 8)])}
       </p>
       <Button type="button" variant="outline" size="sm" aria-haspopup="dialog"
         onClick={(event) => {
@@ -179,8 +181,7 @@ export function ChatContainer({
           setAttentionTarget(undefined);
           setApprovedTarget(latestApproved.id);
           setWorkbenchOpen(true);
-        }}>
-        채팅의 확정본 보기
+        }}>{ui("채팅의 확정본 보기")}
       </Button>
     </div>
   );
@@ -214,13 +215,13 @@ export function ChatContainer({
                 <div role="status" className="text-body space-y-3 p-4">
                   <p>
                     {missed.isError
-                      ? "놓친 예약을 확인하지 못했습니다."
-                      : "놓친 예약을 확인하고 있습니다…"}
+                      ? ui("놓친 예약을 확인하지 못했습니다.")
+                      : ui("놓친 예약을 확인하고 있습니다…")}
                   </p>
                   {missed.isError && (
                     <div className="flex flex-wrap gap-2">
-                      <Button size="sm" variant="outline" onClick={() => void missed.refetch()}>다시 확인</Button>
-                      <Button size="sm" variant="outline" onClick={() => setStartupFinished(true)}>채팅 먼저 열기</Button>
+                      <Button size="sm" variant="outline" onClick={() => void missed.refetch()}>{ui("다시 확인")}</Button>
+                      <Button size="sm" variant="outline" onClick={() => setStartupFinished(true)}>{ui("채팅 먼저 열기")}</Button>
                     </div>
                   )}
                 </div>
@@ -228,7 +229,7 @@ export function ChatContainer({
               {!startupReview && !checkingSchedules && (
                 <>
                   <section
-                    aria-label="에이전트 대화"
+                    aria-label={ui("에이전트 대화")}
                     data-reading-width={readingWidth}
                     className={`${styles.readingRegion} flex min-h-0 min-w-0 flex-1 flex-col`}
                   >
@@ -240,7 +241,7 @@ export function ChatContainer({
                           size="icon-sm"
                           className={`${styles.listOpener} shrink-0 pointer-coarse:size-11`}
                           data-room-list-opener
-                          aria-label="채팅방 목록 열기"
+                          aria-label={ui("채팅방 목록 열기")}
                           aria-haspopup="dialog"
                           onClick={openRoomList}
                         >
@@ -253,14 +254,13 @@ export function ChatContainer({
                           className="text-title min-w-0 truncate"
                           title={title}
                         >
-                          {title || (currentConversationId ? "대화" : "새 대화")}
+                          {title || (currentConversationId ? ui("대화") : ui("새 대화"))}
                         </h1>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
                         <Attention onChoose={openAttention} />
                         {missed.isError && (
-                          <Button type="button" size="sm" variant="ghost" onClick={() => void missed.refetch()}>
-                            예약 조회 다시 하기
+                          <Button type="button" size="sm" variant="ghost" onClick={() => void missed.refetch()}>{ui("예약 조회 다시 하기")}
                           </Button>
                         )}
                         {!!missed.data?.length && (
@@ -269,8 +269,7 @@ export function ChatContainer({
                             size="sm"
                             variant="ghost"
                             onClick={() => setDismissedRules([])}
-                          >
-                            놓친 예약
+                          >{ui("놓친 예약")}
                           </Button>
                         )}
                         <Button
@@ -282,7 +281,7 @@ export function ChatContainer({
                           aria-haspopup="dialog"
                           onClick={openWorkbench}
                         >
-                          <FolderOpen aria-hidden="true" />방 작업
+                          <FolderOpen aria-hidden="true" />{ui("방 작업")}
                         </Button>
                       </div>
                     </header>
@@ -293,7 +292,7 @@ export function ChatContainer({
                         key={key}
                         initialRoom={currentConversationId}
                         createRoom={createRoom}
-                        roomTitle={title || (currentConversationId ? "대화" : "새 대화")}
+                        roomTitle={title || (currentConversationId ? ui("대화") : ui("새 대화"))}
                         detailOpen={detailOpen || sourcesOpen}
                         savedMessages={saved}
                       >

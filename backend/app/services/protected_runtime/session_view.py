@@ -219,9 +219,10 @@ class DisplayEvent:
     source: Source
     text: str
     phase: Phase
+    failure: tuple[str, bool] | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "type": "event",
             "seq": self.seq,
             "at": self.at,
@@ -229,10 +230,19 @@ class DisplayEvent:
             "text": self.text,
             "phase": self.phase,
         }
+        if self.failure is not None:
+            reason, possibly_sent = self.failure
+            payload["failure"] = {"reason": reason, "possibly_sent": possibly_sent}
+        return payload
 
     @property
     def retained_bytes(self) -> int:
-        return sys.getsizeof(self.text) + sys.getsizeof(self.at) + 160
+        failure_size = (
+            sum(map(sys.getsizeof, self.failure)) + sys.getsizeof(self.failure)
+            if self.failure
+            else 0
+        )
+        return sys.getsizeof(self.text) + sys.getsizeof(self.at) + 160 + failure_size
 
 
 class CliRunFeed:
@@ -274,10 +284,15 @@ class CliRunFeed:
     def first(self) -> int:
         return self._events[0].seq if self._events else self._seq + 1
 
-    def _push(self, source: Source, text: str) -> None:
+    def _push(self, source: Source, text: str, failure: tuple[str, bool] | None = None) -> None:
         self._seq += 1
         event = DisplayEvent(
-            self._seq, datetime.now(UTC).isoformat(timespec="seconds"), source, text, self.phase
+            self._seq,
+            datetime.now(UTC).isoformat(timespec="seconds"),
+            source,
+            text,
+            self.phase,
+            failure,
         )
         self._events.append(event)
         self._size += event.retained_bytes
@@ -295,11 +310,11 @@ class CliRunFeed:
         self._events.clear()
         self._size = 0
 
-    def _status(self, phase: Phase, text: str) -> None:
+    def _status(self, phase: Phase, text: str, failure: tuple[str, bool] | None = None) -> None:
         if self.closed:
             return
         self.phase = phase
-        self._push("pooka", text)
+        self._push("pooka", text, failure)
 
     def signal(self, name: str) -> None:
         """Adapter signals: `sent` before the input is written, `ready` once model/turn match."""
@@ -335,10 +350,10 @@ class CliRunFeed:
         if not self.closed and self.phase != "stopping":
             self._status("stopping", "중지 요청 중")
 
-    def close(self, phase: Phase, text: str) -> None:
+    def close(self, phase: Phase, text: str, *, failure: tuple[str, bool] | None = None) -> None:
         if self.closed:
             return
-        self._status(phase, text)
+        self._status(phase, text, failure)
         self.closed_at = time.monotonic()
         self._filter = DisplayFilter()  # drop the sent-text fingerprints with the run
         _compact()
@@ -361,7 +376,7 @@ class CliRunFeed:
             if self.sent
             else "CLI에 입력을 보내기 전에 중단했습니다."
         )
-        self.close("failed", f"실행 실패 · {reason} {sent}")
+        self.close("failed", f"실행 실패 · {reason} {sent}", failure=(reason, self.sent))
 
     def settle(self) -> None:
         """Called after the child process has been released."""

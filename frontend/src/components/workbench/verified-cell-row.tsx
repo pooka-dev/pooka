@@ -1,3 +1,4 @@
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import {
   disclosureClass,
   showValue,
@@ -31,43 +32,46 @@ export const ROW_KEY_UNBOUND_MESSAGE =
   "승인한 식별 열이 없어 근거가 같은 거래처 행인지 비교하지 않습니다. 확정 전에 원문 행을 확인하세요.";
 
 function GroundingNote({ change }: { change: DocumentRun["changes"][number] }) {
+  const ui = useWorkspaceText();
   const issues = change.grounding_issues ?? [];
   const unverified =
     change.grounding === "unverified_row" || change.grounding === "unverified_column";
   if (!issues.length || !(unverified || change.grounding === "unsupported")) return null;
   return (
     <div role="status" className="text-status-warning space-y-1 font-medium">
-      <p>{unverified ? "확인하지 못한 항목" : "검토가 필요한 이유"}</p>
+      <p>{unverified ? ui("확인하지 못한 항목") : ui("검토가 필요한 이유")}</p>
       <ul className="list-disc pl-5">
         {issues.map((issue) => (
-          <li key={issue}>{GROUNDING_MESSAGES[issue] ?? issue}</li>
+          <li key={issue}>{ui(GROUNDING_MESSAGES[issue] ?? issue)}</li>
         ))}
       </ul>
-      {unverified && <p>확정 전에 원문 행과 열을 확인하세요.</p>}
+      {unverified && <p>{ui("확정 전에 원문 행과 열을 확인하세요.")}</p>}
     </div>
   );
 }
 
 function CellValue({ value }: { value: Scalar }) {
+  const ui = useWorkspaceText();
   const type =
     typeof value === "string"
       ? value === ""
-        ? "빈 문자열"
-        : "문자열"
+        ? ui("빈 문자열")
+        : ui("문자열")
       : typeof value === "number"
-        ? "숫자"
+        ? ui("숫자")
         : typeof value === "boolean"
-          ? "참/거짓"
+          ? ui("참/거짓")
           : null;
   return (
     <dd className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
-      <span className="font-mono wrap-anywhere tabular-nums">{showValue(value)}</span>
+      <span className="font-mono wrap-anywhere tabular-nums">{value === null ? ui("빈 셀") : showValue(value)}</span>
       {type && <span className="text-meta text-muted-foreground">{type}</span>}
     </dd>
   );
 }
 
 export function VerifiedCellRow({ run, targetRef }: { run: DocumentRun; targetRef: string }) {
+  const ui = useWorkspaceText();
   const target = run.targets.find((t) => t.target_ref === targetRef);
   if (!target) return null;
   const change = run.changes.find((c) => c.target_ref === targetRef);
@@ -77,16 +81,16 @@ export function VerifiedCellRow({ run, targetRef }: { run: DocumentRun; targetRe
         {target.sheet} · {target.cell}
       </strong>
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2 gap-y-1">
-        <dt className="text-muted-foreground">기준값</dt>
+        <dt className="text-muted-foreground">{ui("기준값")}</dt>
         <CellValue value={target.expected_value} />
         {change && (
           <>
-            <dt className="text-muted-foreground">변경 값</dt>
+            <dt className="text-muted-foreground">{ui("변경 값")}</dt>
             <CellValue value={change.value} />
             {change.origin && (
               <>
-                <dt className="text-muted-foreground">제안 출처</dt>
-                <dd>{change.origin === "user" ? "사용자 직접 입력" : "실행기 제안"}</dd>
+                <dt className="text-muted-foreground">{ui("제안 출처")}</dt>
+                <dd>{change.origin === "user" ? ui("사용자 직접 입력") : ui("실행기 제안")}</dd>
               </>
             )}
           </>
@@ -95,13 +99,13 @@ export function VerifiedCellRow({ run, targetRef }: { run: DocumentRun; targetRe
       {change && <GroundingNote change={change} />}
       {change && (
         <details>
-          <summary className={disclosureClass}>변경 근거 {change.evidence_refs.length}개</summary>
+          <summary className={disclosureClass}>{ui("변경 근거 {0}개", [change.evidence_refs.length])}</summary>
           {change.evidence_refs.map((ref) => {
             const e = run.evidence.find((item) => item.evidence_ref === ref);
             return (
               <blockquote key={ref} className="border-border my-2 border-l-2 pl-3 wrap-anywhere">
                 <p className="text-meta font-semibold">
-                  {e?.location ?? "원문을 찾을 수 없습니다"}
+                  {e?.location ?? ui("원문을 찾을 수 없습니다")}
                 </p>
                 <p className="wrap-anywhere whitespace-pre-wrap">{e?.text}</p>
               </blockquote>

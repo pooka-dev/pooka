@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 
+test.beforeEach(async ({ page, baseURL }) => {
+  await page.context().addCookies([{ name: "pooka_locale", value: "ko", url: baseURL! }]);
+});
 test("attention opens a different room and explicitly resumes only the selected login occurrence", async ({
   page,
 }) => {
@@ -56,7 +59,7 @@ test("attention opens a different room and explicitly resumes only the selected 
     return route.fulfill({ json: { ...rule, last_status: "QUEUED" } });
   });
   await page.goto("/chat");
-  await page.getByRole("button", { name: "Reject optional" }).click();
+  await page.getByRole("button", { name: "선택 쿠키 거부" }).click();
   await page.getByRole("button", { name: "확인 필요", exact: true }).click();
   const attention = page.getByRole("dialog", { name: "확인 필요" });
   await attention.getByRole("button", { name: /포털 로그인 · 납기 갱신/ }).click();
@@ -92,7 +95,7 @@ test("an unavailable attention room preserves the current chat and unsubmitted d
   await page.route(`**/api/conversations/${target}/messages`, (route) =>
     route.fulfill({ status: 404, json: { detail: "Synthetic missing room" } }));
   await page.goto(`/chat?id=${current.id}`);
-  await page.getByRole("button", { name: "Reject optional" }).click();
+  await page.getByRole("button", { name: "선택 쿠키 거부" }).click();
   await expect(page.locator("[data-chat-room-heading]")).toHaveText("초안 작성 중");
   await page.getByRole("textbox", { name: "CLI 입력" }).fill("작성한 합성 초안을 유지합니다.");
   await page.getByRole("button", { name: "확인 필요", exact: true }).click();

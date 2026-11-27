@@ -1,4 +1,5 @@
 "use client";
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useState, type MouseEvent } from "react";
 import { Card, CardContent, Button } from "@/components/ui";
 import type { ToolCall } from "@/types";
@@ -32,6 +33,7 @@ interface ToolCallCardProps {
 }
 
 export function ToolCallCard({ toolCall, defaultExpanded = false }: ToolCallCardProps) {
+  const ui = useWorkspaceText();
   // Collapsed by default — the bar acts as the toggle. `showRaw` swaps the
   // formatted view for args + raw output (the </> button). Charts are the
   // exception: they're only useful when visible, so expand them by default.
@@ -173,13 +175,13 @@ export function ToolCallCard({ toolCall, defaultExpanded = false }: ToolCallCard
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {isRunning ? (
-            <Loader2 className="text-brand h-4 w-4 animate-spin" aria-label="Running" />
+            <Loader2 className="text-brand h-4 w-4 animate-spin" aria-label={ui("Running")} />
           ) : (
             <>
               {isError ? (
-                <XCircle className="text-destructive pop-in h-4 w-4 shrink-0" aria-label="Failed" />
+                <XCircle className="text-destructive pop-in h-4 w-4 shrink-0" aria-label={ui("Failed")} />
               ) : (
-                <CheckCircle2 className="text-brand pop-in h-4 w-4 shrink-0" aria-label="Done" />
+                <CheckCircle2 className="text-brand pop-in h-4 w-4 shrink-0" aria-label={ui("Done")} />
               )}
               <Button
                 variant="ghost"

@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useWorkspaceText } from "@/lib/workspace-copy";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Button } from "@/components/ui/button";
@@ -86,6 +87,7 @@ interface PanelProps {
 
 /** Wide rooms dock the panel beside the chat; narrow ones open the same panel as a modal. */
 export function CliSessionView(props: PanelProps) {
+  const ui = useWorkspaceText();
   const dock = useSessionDock();
   const docked = dock.wide && !!dock.node;
   if (docked && dock.node) {
@@ -93,7 +95,7 @@ export function CliSessionView(props: PanelProps) {
       <aside
         className="bg-background flex min-h-0 w-[clamp(360px,35vw,450px)] shrink-0 flex-col border-l"
         style={{ maxWidth: dock.availableWidth }}
-        aria-label="CLI 세션 출력"
+        aria-label={ui("CLI 세션 출력")}
       >
         <SessionPanel {...props} mode="dock" />
       </aside>,
@@ -120,17 +122,12 @@ export function CliSessionView(props: PanelProps) {
   );
 }
 
-const clock = new Intl.DateTimeFormat("ko-KR", {
+const getClock = (locale: string) => new Intl.DateTimeFormat(locale, {
   hour: "2-digit",
   minute: "2-digit",
   second: "2-digit",
   hour12: false,
 });
-
-function stamp(at: string) {
-  const time = new Date(at);
-  return Number.isNaN(time.getTime()) ? "" : clock.format(time);
-}
 
 function SessionPanel({
   target,
@@ -143,6 +140,8 @@ function SessionPanel({
   memory,
   mode,
 }: PanelProps & { mode: "dock" | "dialog" }) {
+  const ui = useWorkspaceText();
+  const clock = useMemo(() => getClock(ui.locale), [ui.locale]);
   const scroller = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLElement>(null);
   const [follow, setFollow] = useState(memory.current.follow);
@@ -210,23 +209,23 @@ function SessionPanel({
 
   const notice = lost
     ? chatActive || active
-      ? "출력 연결이 끊겼습니다. 채팅에서는 계속 실행 중입니다."
-      : "출력 연결이 종료되었습니다."
+      ? ui("출력 연결이 끊겼습니다. 채팅에서는 계속 실행 중입니다.")
+      : ui("출력 연결이 종료되었습니다.")
     : state.observer === "revoked"
-      ? "이 방의 출력에 더 이상 접근할 수 없습니다."
+      ? ui("이 방의 출력에 더 이상 접근할 수 없습니다.")
       : state.phase === "save_failed"
-        ? "CLI에서 응답을 받았습니다. 채팅 답변을 저장하지 못했습니다."
+        ? ui("CLI에서 응답을 받았습니다. 채팅 답변을 저장하지 못했습니다.")
         : waiting
           ? state.phase === "connecting"
-            ? "실행기를 확인하고 있습니다."
-            : "첫 출력을 기다리는 중입니다."
+            ? ui("실행기를 확인하고 있습니다.")
+            : ui("첫 출력을 기다리는 중입니다.")
           : null;
   const footer = lost
-    ? "마지막으로 받은 출력"
+    ? ui("마지막으로 받은 출력")
     : active
-      ? "이 실행의 출력"
-      : "이 실행의 출력이 종료되었습니다.";
-  const status = lost ? "출력 연결이 끊겼습니다 · 마지막 확인한 출력" : PHASE_LABEL[state.phase];
+      ? ui("이 실행의 출력")
+      : ui("이 실행의 출력이 종료되었습니다.");
+  const status = lost ? ui("출력 연결이 끊겼습니다 · 마지막 확인한 출력") : ui(PHASE_LABEL[state.phase]);
 
   return (
     <section
@@ -239,11 +238,11 @@ function SessionPanel({
         <div className="flex items-start justify-between gap-2">
           {mode === "dialog" ? (
             <DialogPrimitive.Title className="text-heading wrap-anywhere">
-              {target.engine} 터미널 출력
+              {ui("{0} 터미널 출력", [target.engine])}
             </DialogPrimitive.Title>
           ) : (
             <h2 id={titleId} className="text-heading wrap-anywhere">
-              {target.engine} 터미널 출력
+              {ui("{0} 터미널 출력", [target.engine])}
             </h2>
           )}
           <Button
@@ -251,30 +250,28 @@ function SessionPanel({
             variant="ghost"
             size="compact"
             data-focus="close"
-            aria-label="터미널 출력 닫기"
+            aria-label={ui("터미널 출력 닫기")}
             onClick={onClose}
-          >
-            닫기
+          >{ui("닫기")}
           </Button>
         </div>
-        <p className="text-meta text-muted-foreground wrap-anywhere">{roomTitle} · 읽기 전용</p>
+        <p className="text-meta text-muted-foreground wrap-anywhere">{ui("{0} · 읽기 전용", [roomTitle])}</p>
         <p className="text-body font-medium wrap-anywhere">{status}</p>
         <p className="sr-only" role="status" aria-atomic="true">
           {status}
         </p>
       </header>
       <div className="text-meta text-muted-foreground grid gap-0.5 px-4 pt-3 pb-2">
-        <p>CLI에서 수신한 출력 중 표시 가능한 내용입니다.</p>
-        {state.recentOnly && <p>최근 출력부터 표시</p>}
-        {state.missed && <p>중간 출력 일부를 받지 못했습니다.</p>}
+        <p>{ui("CLI에서 수신한 출력 중 표시 가능한 내용입니다.")}</p>
+        {state.recentOnly && <p>{ui("최근 출력부터 표시")}</p>}
+        {state.missed && <p>{ui("중간 출력 일부를 받지 못했습니다.")}</p>}
       </div>
       {(notice || error) && (
         <div className="bg-muted text-body mx-4 mb-2 grid justify-items-start gap-2 rounded-md border px-3 py-2">
           {notice && <p>{notice}</p>}
-          {error && <p className="text-status-danger">{error}</p>}
+          {error && <p className="text-status-danger">{ui(error)}</p>}
           {canReconnect && (
-            <Button type="button" variant="outline" data-focus="reconnect" onClick={onReconnect}>
-              이 실행의 출력 다시 연결
+            <Button type="button" variant="outline" data-focus="reconnect" onClick={onReconnect}>{ui("이 실행의 출력 다시 연결")}
             </Button>
           )}
         </div>
@@ -285,14 +282,14 @@ function SessionPanel({
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- scrollable output
         tabIndex={0}
         role="region"
-        aria-label="출력 내용"
+        aria-label={ui("출력 내용")}
         data-focus="output"
         onScroll={onScroll}
         className="bg-card min-h-10 flex-1 [scrollbar-gutter:stable] overflow-auto border-y px-4 [overflow-anchor:none]"
       >
         <ol className="divide-y">
           {state.rows.map((row) => (
-            <OutputRow key={row.kind === "event" ? row.seq : `gap-${row.from}`} row={row} />
+            <OutputRow key={row.kind === "event" ? row.seq : `gap-${row.from}`} row={row} clock={clock} />
           ))}
         </ol>
       </div>
@@ -300,7 +297,7 @@ function SessionPanel({
         <div className="text-meta text-muted-foreground">
           <p>{footer}</p>
           {mode === "dialog" && active && state.phase !== "stopping" && (
-            <p>중지하려면 닫고 채팅에서 ‘실행 중지’를 누르세요.</p>
+            <p>{ui("중지하려면 닫고 채팅에서 ‘실행 중지’를 누르세요.")}</p>
           )}
         </div>
         {!follow && (
@@ -310,8 +307,7 @@ function SessionPanel({
             size="compact"
             data-focus="latest"
             onClick={toLatest}
-          >
-            최신 출력으로
+          >{ui("최신 출력으로")}
           </Button>
         )}
       </footer>
@@ -319,15 +315,29 @@ function SessionPanel({
   );
 }
 
-function OutputRow({ row }: { row: SessionRow }) {
+function OutputRow({ row, clock }: { row: SessionRow; clock: Intl.DateTimeFormat }) {
+  const ui = useWorkspaceText();
   if (row.kind === "gap") {
     return (
       <li className="text-meta text-muted-foreground py-2">
         {row.initial
-          ? "이전 출력 일부 생략"
-          : `받지 못한 출력 ${row.to - row.from + 1}개를 건너뛰었습니다.`}
+          ? ui("이전 출력 일부 생략")
+          : ui("받지 못한 출력 {0}개를 건너뛰었습니다.", [row.to - row.from + 1])}
       </li>
     );
+  }
+  const at = new Date(row.at);
+  let text = row.text;
+  if (row.source === "pooka") {
+    const failure = row.failure;
+    text = failure
+      ? ui("실행 실패 · {0} {1}", [
+          ui(failure.reason),
+          failure.possibly_sent
+            ? ui("입력이 CLI에 전달됐을 수 있습니다.")
+            : ui("CLI에 입력을 보내기 전에 중단했습니다."),
+        ])
+      : ui(text);
   }
   return (
     <li data-source={row.source} className="grid grid-cols-[7ch_minmax(0,1fr)] gap-2.5 py-2.5">
@@ -335,11 +345,11 @@ function OutputRow({ row }: { row: SessionRow }) {
         dateTime={row.at}
         className="text-meta text-muted-foreground font-mono leading-5 tabular-nums"
       >
-        {stamp(row.at)}
+        {Number.isNaN(at.getTime()) ? "" : clock.format(at)}
       </time>
       <span className="min-w-0">
         <span className="text-meta text-muted-foreground block">
-          {row.source === "cli" ? "CLI 출력" : "POOKA 상태"}
+          {row.source === "cli" ? ui("CLI 출력") : ui("POOKA 상태")}
         </span>
         <span
           className={cn(
@@ -347,7 +357,7 @@ function OutputRow({ row }: { row: SessionRow }) {
             row.source === "cli" && "font-mono",
           )}
         >
-          {row.text}
+          {text}
         </span>
       </span>
     </li>

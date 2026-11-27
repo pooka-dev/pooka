@@ -6,6 +6,7 @@
  * hour header and a now marker — without drag and drop: moving a time is G7 in
  * plans/schedule/contract.md and changes go through the rule form instead.
  */
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useId, useRef } from "react";
 
 import { Status, StatusIndicator, StatusLabel } from "@/components/kibo-ui/status";
@@ -46,6 +47,7 @@ export function DayTimeline({
   onSelectSlot,
   className,
 }: DayTimelineProps) {
+  const ui = useWorkspaceText();
   const headingId = useId();
   const scroller = useRef<HTMLDivElement>(null);
   const hours = Array.from({ length: endHour - startHour }, (_, index) => startHour + index);
@@ -81,8 +83,7 @@ export function DayTimeline({
             <div
               className="bg-muted sticky left-0 z-20 flex shrink-0 items-center border-r px-3"
               style={{ width: LABEL_WIDTH }}
-            >
-              예약
+            >{ui("예약")}
             </div>
             {hours.map((hour) => (
               <div
@@ -96,8 +97,7 @@ export function DayTimeline({
           </div>
 
           {rows.length === 0 ? (
-            <p className="text-muted-foreground px-3 py-4 text-sm leading-5">
-              이날 예정된 회차가 없습니다.
+            <p className="text-muted-foreground px-3 py-4 text-sm leading-5">{ui("이날 예정된 회차가 없습니다.")}
             </p>
           ) : (
             <ul className="relative">
@@ -177,8 +177,7 @@ export function DayTimeline({
               className="bg-foreground pointer-events-none absolute top-8 bottom-0 z-[5] w-0.5"
               style={{ left: LABEL_WIDTH + toX(nowMinutes) - 1 }}
             >
-              <span className="bg-foreground text-background absolute -top-px left-1 rounded-r-[4px] px-1 text-xs leading-4 tabular-nums">
-                지금 {clock(nowMinutes)}
+              <span className="bg-foreground text-background absolute -top-px left-1 rounded-r-[4px] px-1 text-xs leading-4 tabular-nums">{ui("지금")} {clock(nowMinutes)}
               </span>
             </div>
           ) : null}
