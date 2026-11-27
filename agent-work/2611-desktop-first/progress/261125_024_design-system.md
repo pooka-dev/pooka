@@ -7,8 +7,12 @@ status: progress
 started-at: 2026-11-25
 spec: [plans/design-system/README.md, docs/specs/desktop-runtime.md, docs/specs/protected-runtime.md]
 adr: 화면 토큰과 부품의 기준이라 장기 실행 제약을 바꾸지 않음. 기준은 설계안에서 관리
-review: 2026-11-27 실제 앱 적용 범위 독립 리뷰 3회. 초점 복귀, 읽기 유지, 제목 높이와 강제 색상 선택 표시 반영.
+review: 2026-11-27 실제 앱 적용 리뷰 3회. 작업자 배치 추가 검토 2회에서 창 축소 시 초점 복귀, 스크롤 정렬, 웹 탭 간 설정 저장을 확인했다.
 related-code:
+  - desktop/workspace-view.cjs
+  - frontend/src/components/settings/workspace-layout.tsx
+  - frontend/src/components/chat/conversation-layout.module.css
+  - frontend/src/stores/workspace-view-store.ts
   - frontend/src/app/dev/components/page.tsx
   - frontend/src/components/design-gallery/
   - frontend/src/app/globals.css
@@ -110,6 +114,17 @@ v2를 제품 코드로 옮겼다. 공용 클래스 병합에서는 `text-title`�
 - 제품 화면에 적용할 때 스테이징된 다른 작업은 유지하고 해당 줄만 바꿨다.
 
 ## 검증
+
+### 2026-11-27 작업자용 화면 배치
+
+채팅방 목록과 **Settings → Appearance**에서 목록 폭, 행 간격, 대화 읽기 폭을 각각 바꾸고 기본값으로 돌아갈 수 있다. 목록 폭과 대화 폭은 자료의 길이로, 행 간격은 동시에 훑을 방 개수로 결정한다. 선택한 값은 Electron 앱 프로필에 저장한다. [현행 사용법](../../../docs/specs/desktop-runtime.md#내-작업에-맞게-화면-조절하기) · [Orca 근거와 채택 이유](../../../plans/design-system/README.md#작업자용-채팅-화면) · [합성 방 5개로 확인한 Mac 화면](../../../plans/current-screens/screenshots/desktop-workspace-layout.png)
+
+- Chromium 제품 화면 회귀 6건 통과. 1320×860에서 방 폭 200·240·288px와 행 28·32·40px, 대화 열 736·960px와 전체 폭을 측정했다. 좁은 창과 두 테마, 키보드 조작, 720×520에서 목록 복귀, 세로 스크롤이 있는 메시지·입력창의 가로 정렬을 확인했다. 설정을 바꿔도 작성 중인 문장을 유지하고, 초기화 후 기본값을 다시 읽었다. [브라우저 검사](../../../frontend/e2e/design-system.spec.ts)
+- macOS Electron과 프로덕션 프런트엔드를 조합한 제품 스모크에서 키보드로 세 값을 선택하고, 트레이의 화면 메모리 해제 후 새 포트에서 복귀한 뒤 앱을 완전히 종료·재기동해 같은 값을 확인했다. 같은 프런트엔드로 빌드한 macOS arm64 DMG를 읽기 전용으로 마운트하고 새 임시 프로필로 두 번 기동한 검사도 통과했다. 이때 화면 설정, 트레이 복귀, 문서 승인·재열기, 놓친 예약과 미리보기 창 분리를 함께 확인했다. Developer ID 서명·공증과 Windows 실기기, VoiceOver·NVDA 검증은 각 플랫폼 출고 작업에 남아 있다. [재기동 검사](../../../desktop/smoke.cjs)
+- 로컬 설치 파일은 [POOKA 작업 화면 미리보기](../../../desktop/dist/pooka-0.1.0-workspace-layout-3bcbe781-arm64.dmg)다. 367,606,631바이트, SHA-256 `3bcbe781c58bbf219be39a1a0ec316dc77b93c7fc098f2e082cf04a250d1fa8e`, 웹 빌드 `pi0MEr4nTVViAGgE2v0A6`를 확인했다.
+- 프런트엔드 단위 검사 258개와 프로덕션 빌드 통과. 데스크톱 단위 검사 22개 통과, Windows 전용 CIM 프로세스 검사 1개는 macOS에서 생략했다. 키보드 설정 중 창이 좁아지는 경우, 세로 스크롤바가 본문 폭에 미치는 영향, 두 웹 탭에서 서로 다른 설정을 동시에 바꾸는 경우를 회귀 검사에 포함했다. [저장소 회귀](../../../frontend/src/stores/workspace-view-store.test.ts) · [네이티브 프로필 검사](../../../desktop/workspace-view.test.cjs)
+
+### 이전 검증
 
 - **설계 대조(2026-11-25).** assistant-ui 공식 문서, 현행 사양·컴포넌트, 기존 목업을 대조했다. 교차 리뷰의 판정, 변경 내용과 정적 대비 계산은 [개정 기록](../../../plans/design-system/review.md)에 있다.
 - **갤러리 첫 적용(2026-11-25).** `npm run type-check`, `npm run test:run`(16개 파일 70개) 통과, `npm run lint` 오류 0개·기존 경고 26개. 격리 빌드의 `npm run build` 통과, 프로덕션 서버의 `/dev/components`는 404. 브라우저에서 필수 입력 오류와 포커스, 처리 중·저장, 확인창 Escape, 채팅 중지 뒤 입력 초점, 전송 만료와 재확인 초점, 원문 검토와 새 버전 확정, 승인 충돌 시 v1 유지, 로그인 후 같은 예약 회차 재개를 확인했다. 주요 과업 시나리오에서 `/api/` 요청은 0건이었다. 라이트·다크, 720px 프리셋, 320 CSS px에서 영문 여섯 장면의 가로 넘침 0건, 320px 다크의 원문 모달 288px과 Escape 후 원문 버튼 복귀를 확인했다. 독립 리뷰에서 건너뛰기 링크가 다른 장면을 선택하던 문제, 모달 닫기 버튼에 덮이던 스타일, 처리 중 상태에 적용하던 성공 색을 고쳤다.

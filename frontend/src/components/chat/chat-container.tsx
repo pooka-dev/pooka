@@ -15,6 +15,8 @@ import { MissedSchedules, useMissedSchedules } from "@/components/workbench/miss
 import { SessionDockContext, useDetailWidth } from "@/components/workbench/session-dock";
 import { FilePreviewPanel } from "./file-preview-panel";
 import { SourcesPanel } from "./sources-panel";
+import styles from "./conversation-layout.module.css";
+import { useWorkspaceViewStore } from "@/stores/workspace-view-store";
 
 const RoomWorkbench = dynamic(() =>
   import("@/components/workbench/room-workbench").then((mod) => mod.RoomWorkbench),
@@ -38,6 +40,7 @@ export function ChatContainer({ sidebar }: { sidebar: ReactNode }) {
         ? "draft-" + (draft.current.generation - 1)
         : currentConversationId;
 
+  const readingWidth = useWorkspaceViewStore((state) => state.readingWidth);
   const missed = useMissedSchedules();
   const [startupFinished, setStartupFinished] = useState(false);
   const [dismissedRules, setDismissedRules] = useState<string[]>([]);
@@ -145,7 +148,8 @@ export function ChatContainer({ sidebar }: { sidebar: ReactNode }) {
                 <>
                   <section
                     aria-label="에이전트 대화"
-                    className="mx-auto flex min-h-0 max-w-5xl min-w-0 flex-1 flex-col"
+                    data-reading-width={readingWidth}
+                    className={`${styles.readingRegion} flex min-h-0 min-w-0 flex-1 flex-col`}
                   >
                     <header className="min-h-bar flex shrink-0 items-center justify-between gap-2 border-b px-4 py-1">
                       <div className="flex min-w-0 items-center gap-2">
@@ -153,7 +157,8 @@ export function ChatContainer({ sidebar }: { sidebar: ReactNode }) {
                           type="button"
                           variant="ghost"
                           size="icon-sm"
-                          className="shrink-0 md:hidden"
+                          className={`${styles.listOpener} shrink-0 pointer-coarse:size-11`}
+                          data-room-list-opener
                           aria-label="채팅방 목록 열기"
                           aria-haspopup="dialog"
                           onClick={openRoomList}

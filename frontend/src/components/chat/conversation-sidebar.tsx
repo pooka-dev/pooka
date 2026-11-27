@@ -38,6 +38,9 @@ import {
 } from "lucide-react";
 import type { Conversation } from "@/types";
 import { ShareDialog } from "./share-dialog";
+import { WorkspaceLayoutButton } from "@/components/settings/workspace-layout";
+import { initializeWorkspaceView, useWorkspaceViewStore } from "@/stores/workspace-view-store";
+import styles from "./conversation-layout.module.css";
 
 interface ConversationItemProps {
   conversation: Conversation;
@@ -91,7 +94,8 @@ function ConversationItem({
   return (
     <div
       className={cn(
-        "group min-h-control relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1 rounded-md pr-1",
+        styles.roomRow,
+        "group relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1 rounded-md pr-1",
         isActive ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted",
       )}
     >
@@ -119,7 +123,8 @@ function ConversationItem({
           aria-current={isActive ? "page" : undefined}
           title={`${displayTitle} · ${date}`}
           className={cn(
-            "text-body focus-visible:outline-ring min-h-control flex min-w-0 items-center gap-2 rounded-md py-1.5 pr-1 pl-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2",
+            styles.roomAction,
+            "text-body focus-visible:outline-ring flex min-w-0 items-center gap-2 rounded-md py-0.5 pr-1 pl-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2",
             isActive && "font-semibold",
           )}
           onClick={onSelect}
@@ -136,7 +141,7 @@ function ConversationItem({
             variant="ghost"
             size="icon-sm"
             aria-label={ko ? `${displayTitle} 채팅방 작업` : `Actions for ${displayTitle}`}
-            className="text-muted-foreground"
+            className={cn(styles.rowMenu, "text-muted-foreground")}
           >
             <MoreVertical aria-hidden="true" />
           </Button>
@@ -281,7 +286,7 @@ function ConversationList({
           ref={newChatButton}
           type="button"
           onClick={handleNewChat}
-          className="text-muted-foreground hover:text-foreground hover:bg-secondary h-control flex w-full items-center gap-2 rounded-md px-2 text-sm font-medium"
+          className="text-muted-foreground hover:text-foreground hover:bg-secondary h-control flex w-full items-center gap-2 rounded-md px-2 text-sm font-medium pointer-coarse:min-h-11"
         >
           <SquarePen className="h-4 w-4 shrink-0" />
           {t("newChat")}
@@ -380,6 +385,11 @@ interface ConversationSidebarProps {
 
 export function ConversationSidebar({ className }: ConversationSidebarProps) {
   const t = useTranslations("chat");
+  const roomWidth = useWorkspaceViewStore((state) => state.roomWidth);
+  const density = useWorkspaceViewStore((state) => state.density);
+  useEffect(() => {
+    initializeWorkspaceView();
+  }, []);
   const [isCollapsed, setIsCollapsed] = useState(false);
   const { isOpen, close } = useChatSidebarStore();
   const sidebarOpener = useRef<HTMLElement | null>(null);
@@ -422,14 +432,15 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
       {isCollapsed ? (
         <div
           className={cn(
-            "bg-background hidden w-12 flex-col items-center border-r py-4 md:flex",
+            styles.rail,
+            "bg-background w-12 shrink-0 flex-col items-center border-r py-4",
             className,
           )}
         >
           <Button
             variant="ghost"
             size="sm"
-            className="size-control mb-4 p-0"
+            className="size-control mb-4 p-0 pointer-coarse:size-11"
             onClick={() => setIsCollapsed(false)}
             aria-label="Expand conversations sidebar"
           >
@@ -438,7 +449,7 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
           <Button
             variant="ghost"
             size="sm"
-            className="size-control p-0"
+            className="size-control p-0 pointer-coarse:size-11"
             onClick={newChat}
             title="New Chat"
             aria-label="New chat"
@@ -448,14 +459,27 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
         </div>
       ) : (
         <aside
-          className={cn("bg-background hidden w-56 shrink-0 flex-col border-r md:flex", className)}
+          data-room-width={roomWidth}
+          data-density={density}
+          className={cn(
+            styles.roomList,
+            styles.sidebar,
+            "bg-background shrink-0 flex-col border-r",
+            className,
+          )}
         >
-          <div className="h-bar flex items-center justify-between border-b px-3">
-            <h2 className="text-sm font-semibold">{t("conversations")}</h2>
+          <div className="min-h-bar flex items-center gap-1 border-b px-2">
+            <h2
+              className="text-body min-w-0 flex-1 truncate font-semibold"
+              title={t("conversations")}
+            >
+              {t("conversations")}
+            </h2>
+            <WorkspaceLayoutButton />
             <Button
               variant="ghost"
               size="sm"
-              className="size-control p-0"
+              className="size-control p-0 pointer-coarse:size-11"
               onClick={() => setIsCollapsed(true)}
               aria-label="Collapse conversations sidebar"
             >
@@ -471,7 +495,12 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
           <DialogOverlay />
           <DialogPrimitive.Content
             aria-describedby={undefined}
-            className="bg-background fixed inset-y-0 left-0 z-50 flex w-56 max-w-full flex-col border-r"
+            data-room-width={roomWidth}
+            data-density={density}
+            className={cn(
+              styles.roomList,
+              "bg-background fixed inset-y-0 left-0 z-50 flex flex-col border-r",
+            )}
             onOpenAutoFocus={() => {
               sidebarOpener.current =
                 document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -497,15 +526,20 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
               }
             }}
           >
-            <div className="h-bar flex shrink-0 items-center justify-between gap-2 border-b px-3">
-              <DialogPrimitive.Title className="text-heading">
+            <div className="min-h-bar flex shrink-0 items-center gap-1 border-b px-2">
+              <DialogPrimitive.Title
+                className="text-body min-w-0 flex-1 truncate font-semibold"
+                title={t("conversations")}
+              >
                 {t("conversations")}
               </DialogPrimitive.Title>
+              <WorkspaceLayoutButton />
               <DialogPrimitive.Close asChild>
                 <Button
                   type="button"
                   size="icon-sm"
                   variant="ghost"
+                  className="shrink-0 pointer-coarse:size-11"
                   aria-label="Close conversations"
                 >
                   <X aria-hidden="true" />
@@ -537,7 +571,7 @@ function ViewTab({
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        "min-h-control-compact text-meta focus-visible:outline-ring flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2",
+        "min-h-control-compact text-meta focus-visible:outline-ring flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11",
         active
           ? "bg-card text-foreground shadow-raised"
           : "text-muted-foreground hover:text-foreground",

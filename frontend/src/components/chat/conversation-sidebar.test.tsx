@@ -35,7 +35,11 @@ beforeEach(() => {
 
 function renderSidebar(withDrawerOpener = false) {
   render(
-    <NextIntlClientProvider locale="en" timeZone="UTC" messages={{ chat: messages.chat }}>
+    <NextIntlClientProvider
+      locale="en"
+      timeZone="UTC"
+      messages={{ chat: messages.chat, appearance: messages.appearance }}
+    >
       {withDrawerOpener && (
         <button type="button" onClick={useChatSidebarStore.getState().open}>
           Open conversation list
@@ -128,3 +132,39 @@ it.each([false, true])(
     await waitFor(() => expect(menu).toHaveFocus());
   },
 );
+
+it("adjusts the room list inside the drawer and restores focus in two Escape steps", async () => {
+  renderSidebar(true);
+  const opener = screen.getByRole("button", { name: "Open conversation list" });
+  opener.focus();
+  fireEvent.click(opener);
+  const drawer = await screen.findByRole("dialog", { name: "Conversations" });
+  const adjust = within(drawer).getByRole("button", { name: "Workspace layout" });
+  adjust.focus();
+  fireEvent.click(adjust);
+
+  const panel = await screen.findByRole("dialog", { name: "Workspace layout" });
+  const compact = within(panel).getByRole("radio", { name: "Compact" });
+  const wide = within(panel).getByRole("radio", { name: "Wide" });
+  fireEvent.click(compact);
+  fireEvent.click(wide);
+  const focused = within(panel).getByRole("radio", { name: "Focused" });
+  fireEvent.click(focused);
+  expect(focused).toBeChecked();
+  expect(drawer).toHaveAttribute("data-density", "compact");
+  expect(drawer).toHaveAttribute("data-room-width", "wide");
+  fireEvent.click(within(panel).getByRole("button", { name: "Restore default layout" }));
+  expect(
+    within(within(panel).getByRole("group", { name: "Reading width" })).getByRole("radio", {
+      name: "Standard",
+    }),
+  ).toBeChecked();
+  expect(drawer).toHaveAttribute("data-density", "standard");
+  expect(drawer).toHaveAttribute("data-room-width", "standard");
+
+  fireEvent.keyDown(wide, { key: "Escape" });
+  await waitFor(() => expect(panel).not.toBeInTheDocument());
+  await waitFor(() => expect(adjust).toHaveFocus());
+  fireEvent.keyDown(adjust, { key: "Escape" });
+  await waitFor(() => expect(opener).toHaveFocus());
+});

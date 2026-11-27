@@ -34,6 +34,105 @@ async function expectNoHorizontalOverflow(target: Locator) {
     .toBeLessThanOrEqual(1);
 }
 
+test("workspace dimensions follow the worker across settings, reload and the narrow drawer", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1320, height: 860 });
+  await openChat(page, "light");
+  const title = "거래처 납기와 발주 수량을 확인하는 방";
+  for (const room of [title, "주간 현황표 검토", "월말 거래명세서", "구매팀 예약 확인"]) {
+    expect(
+      (await page.request.post("/api/conversations", { data: { title: room } })).ok(),
+    ).toBeTruthy();
+  }
+  await page.reload();
+  const draft = page.getByRole("textbox", { name: "CLI 입력" });
+  await draft.fill("확인할 납기를 작성 중입니다.");
+  const sidebar = page.locator("aside[data-room-width]");
+  const row = sidebar.getByRole("button", { name: title, exact: true });
+  const button = sidebar.getByRole("button", { name: "Workspace layout" });
+  const panel = page.getByRole("dialog", { name: "Workspace layout" });
+  const reading = page.locator('[data-reading-column="composer"]');
+  const messages = page.locator('[data-reading-column="messages"]');
+  const header = page.getByRole("region", { name: "에이전트 대화" }).locator("header").first();
+  const group = (label: string) => panel.getByRole("group", { name: label });
+  const choose = async (label: string, option: string) => {
+    const radio = group(label).getByRole("radio", { name: option, exact: true });
+    await radio.focus();
+    await page.keyboard.press("Space");
+    await expect(radio).toBeChecked();
+  };
+  await expect(sidebar).toHaveCSS("width", "240px");
+  await expect(row).toHaveCSS("height", "32px");
+  await expect(reading).toHaveCSS("width", "960px");
+  await button.focus();
+  await page.keyboard.press("Enter");
+  await choose("List width", "Wide");
+  await choose("Row spacing", "Compact");
+  await choose("Reading width", "Focused");
+  await expect(reading).toHaveCSS("width", "736px");
+  await expect(messages).toHaveCSS("width", "736px");
+  expect((await header.boundingBox())!.width).toBeGreaterThan(736);
+  await expect(sidebar).toHaveCSS("width", "288px");
+  await expect(row).toHaveCSS("height", "28px");
+  await expect(row).toHaveCSS("font-size", "14px");
+  await page.screenshot({ path: testInfo.outputPath("workspace-layout.png") });
+  await page.keyboard.press("Escape");
+  await expect(button).toBeFocused();
+  await expect(draft).toHaveValue("확인할 납기를 작성 중입니다.");
+
+  await page.reload();
+  await expect(sidebar).toHaveCSS("width", "288px");
+  await expect(row).toHaveCSS("height", "28px");
+  await expect(reading).toHaveCSS("width", "736px");
+  await button.click();
+  await choose("Reading width", "Full");
+  await choose("List width", "Narrow");
+  await choose("Row spacing", "Roomy");
+  await page.keyboard.press("Escape");
+  await expect(sidebar).toHaveCSS("width", "200px");
+  await expect(row).toHaveCSS("height", "40px");
+  expect((await reading.boundingBox())!.width).toBeGreaterThan(960);
+  // Reproduce a non-overlay scrollbar and a transcript taller than its viewport.
+  const scrollFixture = await page.addStyleTag({
+    content:
+      '*::-webkit-scrollbar { width: 17px } [data-reading-column="messages"]::after { content: ""; display: block; height: 150vh }',
+  });
+  const viewport = page.getByRole("region", { name: "채팅 메시지" });
+  await expect
+    .poll(() => viewport.evaluate((el) => el.scrollHeight - el.clientHeight))
+    .toBeGreaterThan(0);
+  const textBounds = (await messages.boundingBox())!;
+  const composerBounds = (await reading.boundingBox())!;
+  expect(Math.abs(textBounds.x - composerBounds.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(textBounds.width - composerBounds.width)).toBeLessThanOrEqual(1);
+  await scrollFixture.evaluate((el) => el.parentNode?.removeChild(el));
+  await button.click();
+  await page.setViewportSize({ width: 720, height: 520 });
+  await expect(panel).toBeHidden();
+  await expect(sidebar).toBeHidden();
+  const opener = page.getByRole("button", { name: "채팅방 목록 열기" });
+  await expect(opener).toBeFocused();
+  await opener.click();
+  const drawer = page.getByRole("dialog", { name: "Conversations" });
+  await expect(drawer).toHaveCSS("width", "200px");
+  await drawer.getByRole("button", { name: "Workspace layout" }).click();
+  await expect(group("Row spacing").getByRole("radio", { name: "Roomy" })).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(drawer.getByRole("button", { name: "Workspace layout" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(opener).toBeFocused();
+  await expectNoHorizontalOverflow(page.locator("html"));
+
+  await page.goto("/settings/appearance");
+  await page.getByRole("button", { name: "Restore default layout" }).click();
+  await page.goto("/chat");
+  await page.setViewportSize({ width: 1320, height: 860 });
+  await expect(sidebar).toHaveCSS("width", "240px");
+  await expect(row).toHaveCSS("height", "32px");
+  await expect(reading).toHaveCSS("width", "960px");
+});
+
 for (const theme of ["light", "dark"] as const) {
   test(`v2 chat and room workbench fit the minimum desktop viewport in ${theme}`, async ({
     page,

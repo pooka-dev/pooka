@@ -14,6 +14,7 @@ import {
 import { fromAgUiMessages, useAgUiRuntime } from "@assistant-ui/react-ag-ui";
 import type { ChatMessage } from "@/types";
 import { RoomTimeline } from "./room-timeline";
+import layout from "@/components/chat/conversation-layout.module.css";
 import { ChatControls } from "@/components/chat/chat-controls";
 import { MessageList } from "@/components/chat/message-list";
 import { Button } from "@/components/ui/button";
@@ -134,7 +135,7 @@ export function CliThread({
   const historyError = openedRoom && !history.data && history.error;
   if ((openedRoom && history.isPending) || historyError) {
     return (
-      <div className="p-4" role="status">
+      <div className={`${layout.readingColumn} min-h-0 overflow-y-auto py-4`} role="status">
         {children}
         {savedMessages.length > 0 && <MessageList messages={savedMessages} />}
         {historyError ? (
@@ -522,44 +523,46 @@ function InteractiveThread({
           aria-label="채팅 메시지"
           tabIndex={0}
           scrollToBottomOnRunStart={false}
-          className="focus-visible:outline-ring min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 focus-visible:outline-2 focus-visible:-outline-offset-2 sm:px-6"
+          className={`${layout.scrollGutter} focus-visible:outline-ring min-h-0 min-w-0 flex-1 overflow-y-auto py-4 focus-visible:outline-2 focus-visible:-outline-offset-2`}
         >
-          {children}
-          <RoomTimeline saved={savedMessages} historyTimes={historyTimes} />
-          {current && (
-            <section aria-labelledby="cli-response-title" className="max-w-prose space-y-2 px-1">
-              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                <h2
-                  id="cli-response-title"
-                  ref={title}
-                  tabIndex={-1}
-                  className="text-body font-medium"
-                >
-                  {runnerLabel(current.engine)}
-                </h2>
-                <p className="text-meta text-muted-foreground wrap-anywhere">
-                  {chatLabel(current)}
-                </p>
-              </div>
-              {canOpen && (
-                <Button
-                  ref={opener}
-                  type="button"
-                  variant="outline"
-                  size="compact"
-                  aria-controls="cli-session-panel"
-                  aria-expanded={viewing}
-                  onClick={() => {
-                    useFilePreviewStore.getState().close();
-                    useSourcesPanelStore.getState().close();
-                    setViewing(true);
-                  }}
-                >
-                  {runnerLabel(current.engine)} 세션 보기
-                </Button>
-              )}
-            </section>
-          )}
+          <div data-reading-column="messages" className={`${layout.readingColumn} space-y-4`}>
+            {children}
+            <RoomTimeline saved={savedMessages} historyTimes={historyTimes} />
+            {current && (
+              <section aria-labelledby="cli-response-title" className="max-w-prose space-y-2 px-1">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                  <h2
+                    id="cli-response-title"
+                    ref={title}
+                    tabIndex={-1}
+                    className="text-body font-medium"
+                  >
+                    {runnerLabel(current.engine)}
+                  </h2>
+                  <p className="text-meta text-muted-foreground wrap-anywhere">
+                    {chatLabel(current)}
+                  </p>
+                </div>
+                {canOpen && (
+                  <Button
+                    ref={opener}
+                    type="button"
+                    variant="outline"
+                    size="compact"
+                    aria-controls="cli-session-panel"
+                    aria-expanded={viewing}
+                    onClick={() => {
+                      useFilePreviewStore.getState().close();
+                      useSourcesPanelStore.getState().close();
+                      setViewing(true);
+                    }}
+                  >
+                    {runnerLabel(current.engine)} 세션 보기
+                  </Button>
+                )}
+              </section>
+            )}
+          </div>
         </ThreadPrimitive.Viewport>
         <p className="sr-only" role="status" aria-atomic="true">
           {current && !viewing ? `${runnerLabel(current.engine)} · ${chatLabel(current)}` : ""}
@@ -576,154 +579,156 @@ function InteractiveThread({
             memory={memory}
           />
         )}
-        <div className="mx-3 mb-3 min-w-0 space-y-2 sm:mx-6">
-          <ThreadPrimitive.ScrollToBottom
-            asChild
-            behavior="instant"
-            onClick={() => viewport.current?.focus({ preventScroll: true })}
-          >
-            <Button size="compact" variant="outline" className="mx-auto flex disabled:hidden">
-              최신 메시지로 이동
-            </Button>
-          </ThreadPrimitive.ScrollToBottom>
-          {pending && (
-            <div className="bg-muted rounded-card text-body space-y-2 border p-3" role="alert">
-              <p>다른 방으로 이동하면 이 실행의 연결이 종료됩니다.</p>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  ref={stayButton}
-                  type="button"
-                  variant="outline"
-                  size="decision"
-                  onClick={() => {
-                    stay();
-                    title.current?.focus();
-                  }}
-                >
-                  이 방에 머물기
-                </Button>
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="decision"
-                  onClick={() => {
-                    runtime.thread.cancelRun();
-                    take()?.();
-                  }}
-                >
-                  실행을 중단하고 이동
-                </Button>
-              </div>
-            </div>
-          )}
-          <Notice error={doctorError || error} />
-          {current?.phase === "failed" && !current.run && engine && (
-            <Button type="button" variant="outline" onClick={refresh}>
-              실행 환경 점검
-            </Button>
-          )}
-          {!ready && (
-            <div className="bg-card rounded-card text-body border p-3 wrap-anywhere" role="status">
-              {checking ? (
-                "설치된 CLI와 로그인 상태를 확인하고 있습니다…"
-              ) : (
-                <>
-                  <p>
-                    {doctorError
-                      ? "실행 환경을 확인하지 못했습니다."
-                      : engine
-                        ? `${runnerLabel(engine)}를 사용할 수 없습니다.`
-                        : "이 컴퓨터에 Claude Code 또는 Codex를 설치하고 해당 계정으로 로그인하세요."}
-                  </p>
-                  {engines
-                    .filter((r) => !r.available)
-                    .map((r) => (
-                      <p className="mt-1" key={r.id}>
-                        {r.label} · {r.detail}{" "}
-                        {safeLink(r.install_url) && (
-                          <a
-                            href={safeLink(r.install_url)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-link focus-visible:outline-ring underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
-                          >
-                            설치 안내
-                          </a>
-                        )}
-                      </p>
-                    ))}
+        <div className={`${layout.scrollGutter} max-h-full shrink-0 overflow-y-auto`}>
+          <div data-reading-column="composer" className={`${layout.readingColumn} mb-3 min-w-0 space-y-2`}>
+            <ThreadPrimitive.ScrollToBottom
+              asChild
+              behavior="instant"
+              onClick={() => viewport.current?.focus({ preventScroll: true })}
+            >
+              <Button size="compact" variant="outline" className="mx-auto flex disabled:hidden">
+                최신 메시지로 이동
+              </Button>
+            </ThreadPrimitive.ScrollToBottom>
+            {pending && (
+              <div className="bg-muted rounded-card text-body space-y-2 border p-3" role="alert">
+                <p>다른 방으로 이동하면 이 실행의 연결이 종료됩니다.</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    ref={stayButton}
+                    type="button"
+                    variant="outline"
+                    size="decision"
+                    onClick={() => {
+                      stay();
+                      title.current?.focus();
+                    }}
+                  >
+                    이 방에 머물기
+                  </Button>
                   <Button
                     type="button"
-                    size="sm"
-                    variant="outline"
-                    className="mt-2"
-                    onClick={refresh}
+                    variant="destructive"
+                    size="decision"
+                    onClick={() => {
+                      runtime.thread.cancelRun();
+                      take()?.();
+                    }}
                   >
-                    다시 점검
+                    실행을 중단하고 이동
                   </Button>
-                </>
-              )}
-            </div>
-          )}
-          {preferenceError && (
-            <p className="text-status-danger text-meta" role="status">
-              이 방의 실행기 설정을 저장하지 못했습니다.
-            </p>
-          )}
-          {schedule.card}
-          {current?.run && current.question && (busy || current.phase === "failed") && (
-            <CliQuestion
-              key={current.question.id}
-              question={current.question}
-              endpoint={`/api/workbench/runtime/rooms/${current.room}/cli-runs/${current.run}/answer`}
-              disabled={!live || current.phase === "stopping"}
-              onAnswer={() =>
-                setCurrent((value) =>
-                  value?.run === current.run && value.question?.id === current.question?.id
-                    ? { ...value, question: undefined }
-                    : value,
-                )
-              }
+                </div>
+              </div>
+            )}
+            <Notice error={doctorError || error} />
+            {current?.phase === "failed" && !current.run && engine && (
+              <Button type="button" variant="outline" onClick={refresh}>
+                실행 환경 점검
+              </Button>
+            )}
+            {!ready && (
+              <div className="bg-card rounded-card text-body border p-3 wrap-anywhere" role="status">
+                {checking ? (
+                  "설치된 CLI와 로그인 상태를 확인하고 있습니다…"
+                ) : (
+                  <>
+                    <p>
+                      {doctorError
+                        ? "실행 환경을 확인하지 못했습니다."
+                        : engine
+                          ? `${runnerLabel(engine)}를 사용할 수 없습니다.`
+                          : "이 컴퓨터에 Claude Code 또는 Codex를 설치하고 해당 계정으로 로그인하세요."}
+                    </p>
+                    {engines
+                      .filter((r) => !r.available)
+                      .map((r) => (
+                        <p className="mt-1" key={r.id}>
+                          {r.label} · {r.detail}{" "}
+                          {safeLink(r.install_url) && (
+                            <a
+                              href={safeLink(r.install_url)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-link focus-visible:outline-ring underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
+                            >
+                              설치 안내
+                            </a>
+                          )}
+                        </p>
+                      ))}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="mt-2"
+                      onClick={refresh}
+                    >
+                      다시 점검
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
+            {preferenceError && (
+              <p className="text-status-danger text-meta" role="status">
+                이 방의 실행기 설정을 저장하지 못했습니다.
+              </p>
+            )}
+            {schedule.card}
+            {current?.run && current.question && (busy || current.phase === "failed") && (
+              <CliQuestion
+                key={current.question.id}
+                question={current.question}
+                endpoint={`/api/workbench/runtime/rooms/${current.room}/cli-runs/${current.run}/answer`}
+                disabled={!live || current.phase === "stopping"}
+                onAnswer={() =>
+                  setCurrent((value) =>
+                    value?.run === current.run && value.question?.id === current.question?.id
+                      ? { ...value, question: undefined }
+                      : value,
+                  )
+                }
+              />
+            )}
+            {current?.run && current.followup && (
+              <CliFollowup
+                engineLabel={runnerLabel(current.engine)}
+                key={current.run}
+                endpoint={`/api/workbench/runtime/rooms/${current.room}/cli-runs/${current.run}/input`}
+                onSchedule={(text, clearConfirmedInput) =>
+                  schedule.intercept(text, async () => current.room, clearConfirmedInput)
+                }
+                disabled={
+                  !!current.question ||
+                  (current.phase !== "running" && current.phase !== "connecting")
+                }
+                finished={!live}
+                onMoveDraft={(text) => {
+                  const composer = runtime.thread.composer;
+                  const existing = composer.getState().text;
+                  composer.setText([existing, text].filter(Boolean).join("\n"));
+                }}
+              />
+            )}
+            <Composer
+              engines={available}
+              engine={engine}
+              effort={effort}
+              ready={ready}
+              checking={checking}
+              busy={busy}
+              recentTurns={recentTurns}
+              includeRecent={includeRecent}
+              onRecent={setIncludeRecent}
+              onEngine={(id) => choosePreference({ engine: id, effort })}
+              onEffort={(value) => choosePreference({ engine, effort: value })}
+              preparing={preparing}
+              plan={plan}
+              onClosePlan={() => setPlan(null)}
+              onConfirmFragment={confirmFragment}
+              onSubmit={prepareInput}
             />
-          )}
-          {current?.run && current.followup && (
-            <CliFollowup
-              engineLabel={runnerLabel(current.engine)}
-              key={current.run}
-              endpoint={`/api/workbench/runtime/rooms/${current.room}/cli-runs/${current.run}/input`}
-              onSchedule={(text, clearConfirmedInput) =>
-                schedule.intercept(text, async () => current.room, clearConfirmedInput)
-              }
-              disabled={
-                !!current.question ||
-                (current.phase !== "running" && current.phase !== "connecting")
-              }
-              finished={!live}
-              onMoveDraft={(text) => {
-                const composer = runtime.thread.composer;
-                const existing = composer.getState().text;
-                composer.setText([existing, text].filter(Boolean).join("\n"));
-              }}
-            />
-          )}
-          <Composer
-            engines={available}
-            engine={engine}
-            effort={effort}
-            ready={ready}
-            checking={checking}
-            busy={busy}
-            recentTurns={recentTurns}
-            includeRecent={includeRecent}
-            onRecent={setIncludeRecent}
-            onEngine={(id) => choosePreference({ engine: id, effort })}
-            onEffort={(value) => choosePreference({ engine, effort: value })}
-            preparing={preparing}
-            plan={plan}
-            onClosePlan={() => setPlan(null)}
-            onConfirmFragment={confirmFragment}
-            onSubmit={prepareInput}
-          />
+          </div>
         </div>
       </ThreadPrimitive.Root>
     </AssistantRuntimeProvider>

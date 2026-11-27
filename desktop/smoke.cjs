@@ -13,6 +13,7 @@ const { _electron } = require(
 );
 
 const { packagedExecutable } = require("./packaged-executable.cjs");
+const workspaceView = { density: "compact", roomWidth: "wide", readingWidth: "focused" };
 
 // Simulate an installed profile using only this test's disposable data. SQLite backup
 // also captures committed WAL pages if a sidecar is still finishing shutdown.
@@ -34,6 +35,10 @@ async function makePreviousProfile(fresh, previous) {
   fs.copyFileSync(
     path.join(fresh, "signing-key"),
     path.join(previous, "signing-key"),
+  );
+  fs.copyFileSync(
+    path.join(fresh, "workspace-view.json"),
+    path.join(previous, "workspace-view.json"),
   );
   const oldDB = path.join(target, "agent_kit.sqlite3");
   const source = new DatabaseSync(currentDB, { readOnly: true });
@@ -230,6 +235,11 @@ async function checkMemoryRelease(app, page, profileInfo, approved) {
     }),
     approved,
   );
+  assert.deepEqual(
+    await restored.evaluate(() => window.agentKitDesktop.getWorkspaceView()),
+    workspaceView,
+  );
+  await restored.locator('aside[data-room-width="wide"]').waitFor();
   assert.deepEqual(result, {
     file: true,
     api: profileInfo.port,
@@ -285,6 +295,23 @@ test(
         if (launch === 1) await expectMissedAndStart(page, roomId, reminderId);
         await page.getByRole("button", { name: "방 작업" }).first().waitFor();
         await checkChatControls(page);
+        const viewSettings = await page.evaluate(() => window.agentKitDesktop.getWorkspaceView());
+        if (launch === 0) {
+          assert.deepEqual(viewSettings, { density: "standard", roomWidth: "standard", readingWidth: "standard" });
+          const layoutButton = page.locator("aside[data-room-width]").getByRole("button", { name: "Workspace layout" });
+          await layoutButton.click();
+          const panel = page.getByRole("dialog", { name: "Workspace layout" });
+          for (const option of Object.values(workspaceView)) {
+            const radio = panel.locator('input[type="radio"][value="' + option + '"]');
+            await radio.focus();
+            await page.keyboard.press("Space");
+            assert.ok(await radio.isChecked());
+          }
+          await page.keyboard.press("Escape");
+          assert.deepEqual(await page.evaluate(() => window.agentKitDesktop.getWorkspaceView()), workspaceView);
+        } else {
+          assert.deepEqual(viewSettings, workspaceView);
+        }
         const profileInfo = await page.evaluate(async () => {
           const r = await fetch("/api/auth/me");
           const user = await r.json();
@@ -373,6 +400,7 @@ test(
         }, fileId);
         const preview = await opened;
         await preview.getByText("only local preview").first().waitFor();
+        assert.equal(await preview.evaluate(() => typeof window.agentKitDesktop), "undefined");
         const blocked = await preview.evaluate(async () => {
           try {
             await fetch("/api/auth/me");
