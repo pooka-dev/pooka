@@ -353,15 +353,19 @@ async function checkDemoChat(app, page, root, onDemoFailure) {
   );
 
   await page.getByRole("button", { name: /notice\.hwp/ }).click();
-  const attachment = page.getByRole("complementary", { name: "File preview" });
+  const attachmentName = { name: "notice.hwp", exact: true };
+  const attachment = page
+    .getByRole("complementary", attachmentName)
+    .or(page.getByRole("dialog", attachmentName));
   const original = await download(
     app,
     page,
-    attachment.getByTitle("Download", { exact: true }),
+    attachment.getByRole("link", { name: "다운로드", exact: true }),
     path.join(root, "notice.hwp"),
   );
   assert.deepEqual(original, fs.readFileSync(notice));
-  await attachment.getByRole("button", { name: "Close preview" }).click();
+  await attachment.getByRole("button", { name: "미리보기 닫기", exact: true }).click();
+  await attachment.waitFor({ state: "hidden" });
 }
 
 async function waitUntil(predicate, description) {
