@@ -323,7 +323,13 @@ make run-demo                  # local scripted WebSocket for developer integrat
 `AI_MODEL=demo` is a scripted `FunctionModel` (`app/agents/demo_model.py`) that
 builds a report, shows it, offers buttons, builds a deck when you press
 "Make slides" and draws an architecture diagram for "Show how this works". It
-runs only in `local` or `development`. For ordinary chat, sign in using Claude Code or Codex and choose an effort level in pooka. [Model configuration](../ENV_VARS.md#llm--ai)
+runs only in `local` or `development`. To exercise the scripted chat in your
+browser, keep `make run-demo` running and start the frontend in a second
+terminal with `POOKA_SMOKE_DEMO=1 npm --prefix frontend run dev`. Sign in to the
+local app and open `/chat?demo=1`.
+
+For ordinary chat, sign in using Claude Code or Codex and choose an effort
+level in pooka. [Model configuration](../ENV_VARS.md#llm--ai)
 
 The backend Docker image includes the pinned OfficeCLI binary with ICU, the
 pinned Archify package and kordoc from its npm lockfile. Archify and kordoc share

@@ -41,7 +41,7 @@ macOS Apple Silicon용 설치본에서 문서 기능을 실행한다. 앱은 기
 [에픽의 첫 릴리즈 작업 순서](../README.md#첫-macos-릴리즈-작업-순서)에 따라 로컬 검증 후보에서 시작한다. 배포 산출물에는 검증한 macOS arm64 DMG, SHA-256, 서드파티 고지와 릴리즈 노트를 둔다. 노트에는 데모, 합성 HWP/HWPX와 Excel 검토, 저장 위치, 모델·브라우저 준비 조건과 검증 범위를 제공한다. [문서 검토 예제](../../../docs/specs/document-review.md) · [알려진 제한](../../../docs/known-limitations.md)
 
 1. 깨끗한 체크아웃의 npm·uv 잠금 파일로 런타임을 준비하고 후보 DMG를 빌드한다. `hdiutil verify` 후 읽기 전용 마운트에서 앱 실행과 로컬 프로필 생성을 확인한다.
-2. 동일 설치본에서 데모 채팅의 DOCX 생성·미리보기·다운로드, HWP 근거와 Excel 승인, 트레이 해제·복귀, 이전 프로필 재시작을 검증한다. [기존 데모](../../../README.md#try-the-local-demo-no-api-key)를 재생해 문서 흐름과 안내를 확인한다.
+2. 동일 설치본에서 데모 모드의 DOCX 생성·미리보기·다운로드, HWP 근거와 Excel 승인, 트레이 해제·복귀, 이전 프로필 재시작을 검증한다. [개발 데모](../../../docs/integration.md#running-it)에서 문서 흐름과 안내를 확인한다.
 3. 저장소의 보호 실행·평가·예약 회귀를 실행하고 사용한 실제 런타임과 합성 대역의 경계를 기록한다. 회귀가 발생하면 해당 작업에서 고친 뒤 관련 검증을 다시 실행한다.
 4. 패키징한 툴·모델·폰트와 고지를 대조한다. 첫 공개 후보에서는 재배포 조건을 확인 중인 Archify 런타임을 제외한다. [002 번들 감사](../done/261127_002_release-bundle-audit.md) · [서드파티 고지](../../../THIRD_PARTY_NOTICES.md)
 5. Developer ID와 공증 연결이 준비된 환경에서 공개 후보를 다시 빌드한다. 서명된 앱과 최종 DMG의 공증 티켓을 확인하고 별도 macOS Apple Silicon 환경에서 새 설치와 이전 데이터의 재열기를 검증한다. 최종 DMG의 해시와 고지는 이 검증 이후 확정한다. [서명 환경과 공증 수동 작업](../../manual-task/261127_001_macos-release-signing.md) · [후보 고정 기준](../../2611-release-macos/pending/261127_027_signed-candidate.md)
@@ -142,7 +142,8 @@ macOS GitHub 패키징과 Windows의 별도 앱 스모크·NSIS 아티팩트 생
 
 **pooka 0.1.0 · macOS Apple Silicon**
 
-- 앱을 열면 로컬 채팅방에서 API 키 없이 Word 데모를 실행할 수 있습니다. 생성된 문서를 미리 보거나 기기에 내려받을 수 있습니다.
+- 일반 채팅은 기기에서 구독 계정에 로그인한 Claude Code 또는 Codex에 연결합니다. 빈 채팅의 **문서 작업 열기**에서 모델 연결 없이 한글 근거와 Excel 변경안을 검토할 수 있습니다.
+- 개발·설치 검증에서는 별도의 데모 모드를 켜서 API 키 없이 합성 Word 문서의 생성·미리보기·다운로드를 확인할 수 있습니다. [개발 데모 실행](../../../docs/integration.md#running-it)
 - HWP/HWPX 공지의 문단과 표에서 근거를 고르고 기존 Excel의 셀 변경을 검토할 수 있습니다. 승인하면 새 확정본이 생기고, 이전 버전은 방에서 다시 열거나 복원할 수 있습니다. [합성 자료로 따라 하기](../../../docs/specs/document-review.md)
 - 설치된 ego-lite를 연결하면 앱이 실행 중일 때 지정한 웹 페이지를 읽고 변경을 원래 채팅방에 남깁니다. 로그인이나 추가 인증이 필요하면 브라우저에서 직접 완료하고 앱에서 재개합니다. [예약 설정과 로컬 데이터 위치](../../../docs/specs/desktop-runtime.md)
 - 첫 릴리즈는 macOS Apple Silicon을 지원하고 OfficeCLI와 kordoc을 포함합니다. 다이어그램 도구는 Archify 번들의 배포 검토 이후 지원 범위를 확정합니다. [지원 조건과 검증 범위](../../../docs/known-limitations.md) · [서드파티 고지](../../../THIRD_PARTY_NOTICES.md)
