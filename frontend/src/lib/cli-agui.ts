@@ -5,6 +5,8 @@ export type CliQuestionData = {
   items: { prompt: string; choices: string[] }[];
 };
 
+class ReportedFailure extends Error {}
+
 /** Chat-side signals of one attempt: accepted (with the server-issued run), first text, saving. */
 export type CliStatus =
   | { type: "start"; run: string | null; engine: string | null; followup?: boolean }
@@ -13,7 +15,7 @@ export type CliStatus =
   | { type: "question_cancelled"; id: string }
   | { type: "saving" }
   | { type: "done" }
-  | { type: "error"; text: string };
+  | { type: "error"; text: string; deliveryUnknown: boolean };
 
 /** Translate one cancellable local CLI response into an AG-UI text run. */
 export function cliEventStream(
@@ -85,7 +87,7 @@ export function cliEventStream(
           finished = true;
           onStatus?.({ type: "done" });
         } else if (item.type === "error") {
-          throw new Error(item.text || "CLI 실행이 중단됐습니다.");
+          throw new ReportedFailure(item.text || "CLI 실행이 중단됐습니다.");
         }
       };
       const read = async () => {
@@ -110,7 +112,11 @@ export function cliEventStream(
         } catch (error) {
           if (!finished) {
             const message = error instanceof Error ? error.message : "CLI 연결 오류";
-            onStatus?.({ type: "error", text: message });
+            onStatus?.({
+              type: "error",
+              text: message,
+              deliveryUnknown: !(error instanceof ReportedFailure),
+            });
             emit({ type: EventType.RUN_ERROR, message });
             controller.close();
           }

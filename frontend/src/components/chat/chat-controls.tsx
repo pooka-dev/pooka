@@ -6,6 +6,7 @@ import { selectClass } from "@/components/workbench/shared";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { Effort } from "@/lib/cli-chat-preferences";
+import { UsageGuidance } from "@/components/workbench/usage-guidance";
 
 const EFFORT_LABEL: Record<Effort, string> = { low: "낮음", medium: "보통", high: "높음" };
 
@@ -84,6 +85,7 @@ export function ChatControls({
             ))}
           </select>
         </label>
+        <UsageGuidance />
       </PopoverContent>
     </Popover>
   );

@@ -95,6 +95,7 @@ interface CurrentRun {
   phase: ChatPhase;
   /** Local stop was requested but its result could not be read back. */
   unconfirmed?: boolean;
+  recovery?: { text: string; deliveryUnknown: boolean; detail?: string };
   followup?: boolean;
   question?: CliQuestionData;
 }
@@ -243,8 +244,13 @@ function InteractiveThread({
             throw new Error("텍스트 메시지를 입력하세요.");
           if (!pick || pick.text.trim() !== last.content.trim())
             throw new Error("실행기를 선택하고 메시지를 보내 주세요.");
-          const room =
-            activeRoom.current ?? (await create.current(last.content.trim(), init.signal));
+          let room: string;
+          try {
+            room = activeRoom.current ?? (await create.current(last.content.trim(), init.signal));
+          } catch (reason) {
+            if (!init.signal?.aborted) draft.current(pick.original || last.content);
+            throw reason;
+          }
           activeRoom.current = room;
           init.signal?.throwIfAborted();
           if (pick.savePreference) {
@@ -266,6 +272,11 @@ function InteractiveThread({
             track.current((run) =>
               run.room === room && runKey.current === attempt ? change(run) : run,
             );
+          const recover = (deliveryUnknown: boolean, detail?: string) => ({
+            text: pick.original || last.content,
+            deliveryUnknown,
+            detail,
+          });
           runKey.current = attempt;
           setCurrent({ room, run: null, engine: pick.engine, phase: "accepted" });
           init.signal?.addEventListener("abort", () => {
@@ -317,7 +328,11 @@ function InteractiveThread({
                 case "done":
                   return { ...run, phase: "saved" };
                 case "error":
-                  return { ...run, phase: run.phase === "saving" ? "save_failed" : "failed" };
+                  return {
+                    ...run,
+                    phase: run.phase === "saving" ? "save_failed" : "failed",
+                    recovery: recover(status.deliveryUnknown, status.text),
+                  };
               }
             });
           };
@@ -338,19 +353,23 @@ function InteractiveThread({
             });
           } catch (reason) {
             if (!init.signal?.aborted) {
-              update((run) => ({ ...run, phase: "failed" }));
+              update((run) => ({ ...run, phase: "failed", recovery: recover(true) }));
               if (pick.original && runKey.current === attempt) draft.current(pick.original);
             }
             throw reason;
           }
           if (!res.ok || !res.body) {
             const detail = await res.json().catch(() => null);
-            // Refused before the CLI started (install, login, version): keep the draft.
-            update((run) => ({ ...run, phase: "failed" }));
+            const message =
+              res.status === 429
+                ? "요청이 제한됐습니다. 실행기의 사용량과 계정 상태를 확인하세요."
+                : typeof detail?.detail === "string"
+                  ? detail.detail
+                  : "CLI 연결에 실패했습니다.";
+            const deliveryUnknown = res.ok || res.status === 502 || res.status === 504;
+            update((run) => ({ ...run, phase: "failed", recovery: recover(deliveryUnknown, message) }));
             if (runKey.current === attempt) draft.current(pick.original || last.content);
-            throw new Error(
-              typeof detail?.detail === "string" ? detail.detail : "CLI 연결에 실패했습니다.",
-            );
+            throw new Error(message);
           }
           return new Response(cliEventStream(res.body, run.threadId, run.runId, onStatus), {
             headers: { "Content-Type": "text/event-stream" },
@@ -443,7 +462,7 @@ function InteractiveThread({
       if (composer.getState().text !== source || !ready) return;
       const destination = { engine, effort, recentLimit: includeRecent ? recentTurns : 0 };
       if (length <= CLI_TEXT_LIMIT) {
-        send(source.trim(), destination);
+        send(source.trim(), destination, undefined, source);
         return;
       }
       const preview = await planCliInput(await ensureRoom(), source, destination);
@@ -491,7 +510,7 @@ function InteractiveThread({
     [current?.room, current?.run, current?.engine],
   );
   const feed = useSessionFeed(target, viewing && !!target);
-  const canOpen = !!target && !!current && current.phase !== "accepted" && live;
+  const canOpen = !!target && !!current && (live || !!current.recovery);
   useEffect(() => setViewing(false), [current?.run]);
   useEffect(() => {
     if (detailOpen) setViewing(false);
@@ -620,7 +639,24 @@ function InteractiveThread({
                 </div>
               </div>
             )}
-            <Notice error={doctorError || error} />
+            <Notice error={doctorError || (current?.recovery ? null : error)} />
+            {current?.recovery && (
+              <section role="alert" className="bg-card rounded-card text-body space-y-2 border p-3">
+                <p className="font-medium">
+                  {current.recovery.deliveryUnknown
+                    ? "전송 또는 완료 여부를 확인하지 못했습니다"
+                    : current.phase === "save_failed" ? "응답을 저장하지 못했습니다" : "실행을 완료하지 못했습니다"}
+                </p>
+                {current.recovery.detail && <p className="wrap-anywhere">{current.recovery.detail}</p>}
+                {current.recovery.deliveryUnknown && (
+                  <p>다시 보내기 전에 이 방에 저장된 응답과 마지막 실행 상태를 확인하세요.</p>
+                )}
+                <Button type="button" size="sm" variant="outline" onClick={() => {
+                  draft.current(current.recovery!.text);
+                  document.getElementById("cli-message-input")?.focus();
+                }}>초안으로 돌아가기</Button>
+              </section>
+            )}
             {current?.phase === "failed" && !current.run && engine && (
               <Button type="button" variant="outline" onClick={refresh}>
                 실행 환경 점검
@@ -806,6 +842,7 @@ function Composer({
         }}
       >
         <ComposerPrimitive.Input
+          id="cli-message-input"
           className="text-chat-content focus-visible:outline-ring min-h-control max-h-36 w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-1.5 focus-visible:outline-2 focus-visible:-outline-offset-2"
           aria-label="CLI 입력"
           aria-describedby="cli-composer-scope"

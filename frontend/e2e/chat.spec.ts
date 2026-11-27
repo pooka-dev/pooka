@@ -114,5 +114,24 @@ test("a rejected CLI request shows its error without retrying another provider",
   await expect(
     page.getByRole("alert").filter({ hasText: "CLI 계정 로그인이 필요합니다." }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "초안으로 돌아가기" }).click();
+  await expect(page.getByRole("textbox", { name: "CLI 입력" })).toBeFocused();
+  await expect(page.getByRole("textbox", { name: "CLI 입력" })).toHaveValue("합성 입력");
   expect(attempts).toEqual(["claude"]);
+});
+
+test("a disconnected response preserves a draft with an unconfirmed delivery notice", async ({ page }) => {
+  let posts = 0;
+  await page.route("**/cli-chat", (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { messages: [] } });
+    posts++;
+    return route.fulfill({ contentType: "application/x-ndjson", body: '{"type":"start"}\n' });
+  });
+  const input = page.getByRole("textbox", { name: "CLI 입력" });
+  await input.fill("잘린 연결의 합성 초안");
+  await input.press("Enter");
+  await expect(page.getByRole("alert").getByText("전송 또는 완료 여부를 확인하지 못했습니다")).toBeVisible();
+  await page.getByRole("button", { name: "초안으로 돌아가기" }).click();
+  await expect(input).toHaveValue("잘린 연결의 합성 초안");
+  expect(posts).toBe(1);
 });
