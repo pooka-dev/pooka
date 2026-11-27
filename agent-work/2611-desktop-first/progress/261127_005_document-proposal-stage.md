@@ -37,6 +37,8 @@ links: [261125_016_document-contracts, 261125_025_agent-stage-apis, 261127_001_s
 - [ ] 변형·미등록 토큰, 모델이 넣은 서버 관리 필드, 선택 밖·중복 대상, 다른 실행의 근거, 낡은 기준과 타입 충돌에서 쓰기·초안 등록 0건을 확인한다. 파생 값이나 대응 불명확한 직접 근거는 검토 상태로 보낸다. 승인 식별 열이 없는 경우는 기존 `ROW_KEY_UNBOUND` 진단과 제품 처리 규칙을 유지한다.
 - [ ] 수동 제안과 일부 정정의 기존 계약을 유지하고, 같은 파이프라인에서 제안 단계만 교체한다. 모델 연결 없이 독립 설치·평가가 가능해야 한다.
 
+- [ ] [Mac 출고 후보 027](../../2611-release-macos/pending/261127_027_signed-candidate.md)은 장부 하나의 검증된 XLSX 사본을 미리 완성한다. [012](261127_012_schedule-worker-assembly.md)가 전달한 회차·허용 자료·거래처·항목·업무 기준일·공지 개정과 직전 확정판의 ID·해시를 확인한다. 해당 판의 셀 타입과 값을 대조해 전부 같으면 신규 사본 0건, 일부만 다르면 달라진 셀만 반영하고 실제 사본을 다시 읽어 차이와 비대상 셀 보존을 검증한다. 유효 공지를 확인할 수 없으면 사용자에게 이번 공지 선택을 요청하고 검증된 사본을 만들지 않는다. [새 공지 자동 선택과 준비](../../../plans/zero-ui/simplification/artifact.md#새-공지-자동-선택과-준비) [028 후보 시험](../../2611-release-macos/pending/261127_028_document-acceptance.md)
+
 ## 체크리스트
 
 - [x] `uv run --directory backend pytest tests/test_corpus_document_runtime.py tests/test_document_grounding.py tests/test_eval_stage_app.py`

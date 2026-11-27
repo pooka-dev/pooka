@@ -49,6 +49,14 @@ links: [261126_011_stage-eval-contracts, 261125_025_agent-stage-apis, 261127_007
 - [x] [TDD CTR-01·03·04·06~08 및 API-03~05](../agent-pipeline-tdd.md)를 재사용해 `uv run --directory backend pytest tests/test_pipeline_contracts.py tests/test_eval_stage_app.py`를 실행한다.
 - [x] `uv run --directory backend python -m evals.report`에서 필수 불일치·건너뜀 이유와 원문·복원 값 비노출을 확인하고 [025](261125_025_agent-stage-apis.md)에 결과를 연결한다.
 
+## 남은 단계 검증
+
+| 검증 단위 | 확보한 근거 | 담당과 다음 판정 |
+| --- | --- | --- |
+| 독립 설치·호출(CTR-07) | [모듈 E2E](../phase-1-2-e2e-report.md)는 wheel 7개의 별도 import를, [007 조정기](261127_007_protected-workflow-integration.md)는 앱 없는 환경에서 다섯 단계의 호출 순서를 확인했다. | 각 단계 담당이 해당 패키지와 선언한 의존성만 설치한 환경에서 정상·거절·충돌 입력의 결과를 기록한다. [025 교체 기준](261125_025_agent-stage-apis.md#병합과-교체-기준) |
+| 한 단계 교체(CTR-06) | [002 Excel 읽기](261127_002_workbook-reader-stage.md#모듈-검증-체크포인트)는 제품 HTTP에서 주입한 세 읽기 포트와 기본 읽기 호출 0회를 확인했다. | 001은 각 단계의 고정 입력·결과 타입·사유·허용 효과를 모은다. [007](261127_007_protected-workflow-integration.md)은 같은 조립에서 한 단계씩 바꾼 제품 결과를 대조한다. |
+| 전용 평가 HTTP | [014 평가 콘솔](../done/261127_014_eval-console-backend.md)은 개발 콘솔과 CLI의 사례 집계를 대조했다. | [006 게시](261127_006_document-publication-stage.md)와 [008 가명 처리](261127_008_privacy-stage-integration.md)에서 단계별 요청을 재생하고 제품 승인·미리보기와 판정 및 부작용 횟수를 대조한다. |
+
 ## 모듈 검증 체크포인트
 
 2026-11-27 02:21 KST

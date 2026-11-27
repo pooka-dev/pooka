@@ -157,22 +157,25 @@ def render_main(report):
     if metadata:
         parts.append(f'<dl class="meta">{metadata}</dl>')
     parts.append("</header>")
-    sections = report["sections"]
+    sections = [
+        (escape(section.get("id", f"section-{i}")), section)
+        for i, section in enumerate(report["sections"], 1)
+    ]
     if len(sections) > 1:
         links = "".join(
-            f'<a href="#section-{i}">{inline(s["title"])}</a>'
-            for i, s in enumerate(sections, 1)
+            f'<a href="#{section_id}">{inline(section["title"])}</a>'
+            for section_id, section in sections
         )
         parts.append(f'<nav class="toc" aria-label="문서 목차">{links}</nav>')
-    for i, section in enumerate(sections, 1):
+    for section_id, section in sections:
         title = section["title"]
         parts.append(
-            f'<section aria-labelledby="section-{i}"><h2 id="section-{i}">{inline(title)}</h2>'
+            f'<section aria-labelledby="{section_id}"><h2 id="{section_id}">{inline(title)}</h2>'
         )
         blocks = section.get("blocks")
         if blocks is None:
-            blocks = [{k: v} for k, v in section.items() if k != "title"]
-        parts.extend(render_block(block, f"section-{i}") for block in blocks)
+            blocks = [{k: v} for k, v in section.items() if k not in {"id", "title"}]
+        parts.extend(render_block(block, section_id) for block in blocks)
         parts.append("</section>")
     parts.append("</main>")
     return "\n".join(parts)

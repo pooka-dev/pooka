@@ -10,6 +10,8 @@
 
 ## 데스크톱
 
+- [ ] **첫 Mac 후보의 결정 1A·2A·3B.** 여섯 형식의 보호·복원과 실제 HWP/HWPX의 Word 생성, 한 장부의 XLSX 사본 한 번 수락, 예약의 유효 공지 자동 준비와 불명확할 때의 사용자 선택을 같은 서명·공증 후보에서 검증한다. [채택 결정](../roadmap-decisions.md#mac-첫-공개-결정) · [후보 검증 027](../2611-release-macos/pending/261127_027_signed-candidate.md)
+
 2026-11-27 일반 공개 판단은 **보류**다. [PL-001 역산 계획](../../plans/001-macos-release/README.md)의 첫 작업은 [021 빈 프로필의 파일 보호](../2611-release-file-protection/pending/261127_021_first-file-protection.md)다. 후보 해시와 네 에픽의 최종 판정은 [030 공개 판정 기록](../2611-release-macos/pending/261127_030_release-decision.md)에 남긴다. 새 Mac의 파일 보호, 실제 계정의 발신, 놓친 예약·포털 복구, 서명된 설치본 업데이트의 통과 기준을 [출고 계획 HTML](../../plans/reports/release-plan.html)에 기록했다. 각 작업의 설치본 근거가 추가되면 공개 판단도 함께 갱신한다.
 
 [Phase 1·Phase 2와 OS 범위](../roadmap.md#단계별-범위)에 맞춰 아래 완료 조건을 확인한다. 설치본의 실행 순서와 결과 기록 위치는 [데스크톱 계획](../../plans/desktop-delivery/README.md)에 있다.
@@ -43,18 +45,16 @@
 
 ## 백엔드
 
-구현과 검증은 [백엔드 모듈별 실행 태스크](progress/261125_025_agent-stage-apis.md#백엔드-모듈별-실행-태스크)에서 추적한다. 먼저 [공용 포트·테스트 대역](progress/261127_001_stage-ports-and-fixtures.md)과 [Excel 읽기 교체](progress/261127_002_workbook-reader-stage.md)를 확인한다.
-
-2026-11-27에 [남은 백엔드 작업량](progress/261125_025_agent-stage-apis.md#남은-백엔드-작업량)과 [착수 체크포인트](progress/261125_025_agent-stage-apis.md#착수-체크포인트)를 정리했다. 공용 포트·테스트 대역과 Excel 읽기 교체부터 시작하고, 단계별 완료 여부와 계정·기기에서 확인할 조건은 각 작업 문서에서 추적한다.
+다음 작업은 [공용 계약 001의 단계별 교체 대조](progress/261127_001_stage-ports-and-fixtures.md#남은-단계-검증)와 [025의 착수 체크포인트](progress/261125_025_agent-stage-apis.md#착수-체크포인트)에서 시작한다. 각 단계의 구현 담당과 제품 연결 범위는 [모듈별 실행 태스크](progress/261125_025_agent-stage-apis.md#백엔드-모듈별-실행-태스크)에 있다.
 
 - [x] **공용 계약, 평가 앱, 합성 v1 코퍼스**
   [단계 평가·계약](done/261126_011_stage-eval-contracts.md)의 106개 사례 및 [재현 회귀 수정](done/261126_001_agent-corpus-green.md).
-- [x] **Excel 단계의 독립 설치와 쓰기 교체**
-  [단계별 API 평가](progress/261125_025_agent-stage-apis.md). 깨끗한 가상 환경의 wheel과 제품 HTTP 경로의 대체 쓰기 구현을 검증했다.
+- [x] **Excel 단계의 독립 설치 및 제품 HTTP의 읽기·쓰기 교체**
+  [Excel 읽기](progress/261127_002_workbook-reader-stage.md#모듈-검증-체크포인트)에서 주입한 대상·식별 열·헤더 읽기와 기본 읽기 호출 0회를 확인했다. [025 기록](progress/261125_025_agent-stage-apis.md#2026-11-26-작업-체크포인트)에 독립 wheel 설치와 대체 쓰기의 사본 보존 결과가 있다.
 - [x] **마스킹·로컬 CLI·예약의 모듈 분리와 로컬 결과 저장 분리**
   [모듈 상태](progress/261125_025_agent-stage-apis.md#2026-11-27-백엔드-모듈-분리). 네 독립 wheel과 제품 경로를 확인했다. 예약 인식은 미리보기로, 명시적 등록은 기존 API로 처리한다.
 - [ ] **남은 단계의 독립 설치와 한 단계씩 교체**
-  [단계별 API 평가](progress/261125_025_agent-stage-apis.md). 기본 파서 없이 동작하는 Excel 읽기 교체를 포함해 L1~L6, 일반 CLI 신호, 브라우저·비교·예약을 각 계약으로 확인한다.
+  [모듈 E2E](phase-1-2-e2e-report.md)는 wheel 7개의 별도 import를 확인했다. [001](progress/261127_001_stage-ports-and-fixtures.md#남은-단계-검증)에서 단계별 독립 실행을 추적하고, [006 게시](progress/261127_006_document-publication-stage.md)·[008 가명 처리](progress/261127_008_privacy-stage-integration.md)의 전용 평가 HTTP와 [007 제품 조립](progress/261127_007_protected-workflow-integration.md)의 단일 단계 교체 결과를 연결한다.
 - [ ] **보호 문서 전체 흐름의 제품 검증**
   [문서 계약](progress/261125_016_document-contracts.md)과 [단계별 API 평가](progress/261125_025_agent-stage-apis.md). 실제 적격 CLI 발신 원문 누출 0건, Excel 수식·병합 보존, 승인·경합·실패 시 확정본을 검사한다.
 - [ ] **보호 근거를 연결한 DOCX 생성**

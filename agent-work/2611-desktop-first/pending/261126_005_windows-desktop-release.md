@@ -41,6 +41,10 @@ links: [261125_004_macos-desktop-release, 261125_005_desktop-browser, 261125_010
 - [ ] 단일 설치 파일과 `THIRD_PARTY_NOTICES.md`를 GitHub Releases에 제공하는 절차를 확인한다.
 - [ ] 측정 결과에 CPU 모델·RAM·파일과 시트 규모, 콜드·웜, 동시 실행 수, 앱 전체와 계층별 시간·메모리를 남긴다.
 
+- [ ] [Windows 출고 계획](../../../plans/desktop-delivery/README.md#설치와-성능-기준)에 따라 8 GB 실기기에서 NSIS로 새 설치와 이전 지원 버전의 업데이트를 시도한다. 업데이트 중단·안내된 복구·재실행 뒤 원래 방의 대화·파일·확정본·예약 이력과 같은 방의 사본 복원을 확인한다. 설치 파일 버전·해시와 정상/실패 경로 결과를 남긴다.
+- [ ] 같은 Windows 설치본에서 CLI·버전별로 최초 발신 뒤 추가 입력과 질문 응답을 시험한다. 지원 조합은 원래 실행에 한 번만 도착하고, 미지원 조합은 편집 중인 초안이 남고 지원 안내가 보이며 추가 발신은 0건이어야 한다. 실행 ID·CLI 버전·화면을 [로컬 실행기 검증](../progress/261127_009_local-runtime-stage-integration.md)에 연결한다.
+- [ ] Windows 제거 시 프로필 보존·삭제 방침을 결정하고 제거 후 재설치해 대화·파일·예약이 그 방침대로 남거나 지워지는지 확인한다.
+
 ## 메모
 
 Windows NSIS 빌드 정의는 [004](../progress/261125_004_macos-desktop-release.md)에서 만들었다. 같은 macOS 측정에서 트레이 유휴 중앙값은 933~937 MiB, 화면 메모리 해제 후 561 MiB로 300 MB 목표를 넘었다. [측정 명령](../../../docs/testing.md#desktop-process-tree-memory)

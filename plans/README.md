@@ -2,6 +2,10 @@
 
 Apple Silicon Mac 공개를 준비하는 작업자는 **PL-001**에서 시작합니다. 공개를 허용할 사용자 결과, 가장 먼저 할 작업, 병렬로 준비할 서명·계정 작업을 에픽별로 찾을 수 있습니다. 각 태스크의 현재 상태와 검증 기록은 연결된 `agent-work/`에서 관리합니다. [PL-001 공개 역산 계획](001-macos-release/README.md) · [에픽 목록](../agent-work/README.md#에픽)
 
+11월 27일 공개 판단, 사용자 검증과 파일 수락안은 [1127 리포트](reports/daily-report-2026-11-27.html)에 모았습니다.
+
+각 계획의 구현·검토·인수 담당은 [agent-work의 계획별 작업표](../agent-work/README.md#개발계획별-담당-작업)에서 확인합니다.
+
 ## 설계 목록
 
 | 계획 번호 | 주제 | 상태 | 다음 결정·확인할 일 |
@@ -13,7 +17,7 @@ Apple Silicon Mac 공개를 준비하는 작업자는 **PL-001**에서 시작합
 | **PL-005** | [pooka 예약](schedule/README.md) | 검토 중 | 새 예약의 기본 시간대(기기 vs BE `UTC`)와 방 작업 탭 이름(`웹 모니터링` vs `웹 예약`). BE의 G1–G8 회신. Phase 1 POOKA 예약 등록·재시작 확인·결과/중단 기록과 하루 단위 동의·방문 화면([만들기](schedule/create.md) · [실행 기록](schedule/runs.md) · [데이터 계약](schedule/contract.md)) |
 | **PL-006** | [pooka 디자인 시스템](design-system/README.md) | 채택 | [Orca를 참고한 작업자용 채팅 화면](design-system/README.md#작업자용-채팅-화면)의 방 행 간격·목록 폭·대화 읽기 폭, 좁은 창 복귀를 [디자인 시스템 작업 024](../agent-work/2611-desktop-first/progress/261125_024_design-system.md)에서 확인 |
 | **PL-007** | [pooka Zero UI](zero-ui/README.md) | 검토 중 | [현재 화면](current-screens/README.md)과 같은 과업을 수행하며 기본 노출 선택지, 실제 필수 결정과 반복 입력이 얼마나 줄었는지 검증. [네 과업과 교차 리뷰](zero-ui/simplification/README.md) |
-| **PL-008** | [Zero UI 반복 입력 간소화](zero-ui/simplification/README.md) | 검토 중 | PL-007의 채팅·문서·웹·예약 네 과업에서 접을 정보, 유지할 승인, 줄일 반복 입력을 기존 설치본과 대조한다. |
+| **PL-008** | [Zero UI 반복 입력 간소화](zero-ui/simplification/README.md) | 문서 흐름 채택 · 기타 검토 중 | 단일 XLSX [사본 한 번 수락](zero-ui/simplification/artifact.md#파일을-미리-고치고-한-번에-수락하기)과 [유효 공지 자동 준비](zero-ui/simplification/artifact.md#새-공지-자동-선택과-준비)를 Mac 후보에 포함한다. 나머지 화면 시안은 비교 중이다. |
 | **PL-009** | [데스크톱 채팅·예약 가안](zero-ui/desktop/README.md) | 검토 중 | [상단 작업줄 배치](zero-ui/desktop/shell.md)와 이전 B안의 왼쪽 예약을 같은 과업으로 비교. [클릭형 가안](zero-ui/desktop/prototype.html)에서 실패 회차 찾기와 원문 패널 검토 |
 | **PL-010** | [CLI 세션 보기](zero-ui/desktop/cli-session.md) | 채택 | 첫 범위 구현. 로그인한 실제 Claude Code·Codex 왕복 확인. [검토 기록](zero-ui/desktop/cli-session-review.md) |
 | **PL-011** | [현재 화면 역기획](current-screens/README.md) | 검토 중 | 설치본의 예약 등록·결과 확인과 새 시안 비교. [경로별 배치 제안](current-screens/routes.md) |

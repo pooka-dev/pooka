@@ -8,7 +8,7 @@ related-code: ["desktop/package.json", "desktop/stage.cjs", ".github/workflows/d
 spec: ["docs/specs/desktop-runtime.md"]
 adr: "none — 기존 출고 조건 검증"
 review: "pending"
-acceptance: ["최소 macOS 버전, arm64 지원, 배포 채널, 공개할 형식·CLI 버전·업무 범위를 기록한다. 원래 제품 범위를 축소하면 해당 수용 기준과 공개 표기를 함께 갱신한다.", "깨끗한 체크아웃과 잠금 파일로 빌드해 커밋·앱 버전·빌드 ID·도구/모델 버전·최종 DMG SHA-256을 남긴다. OfficeCLI·kordoc·Archify와 kordoc 고지에서 참조한 파일을 실제 번들에서 확인한다."]
+acceptance: ["최소 macOS 버전, arm64 지원, 배포 채널과 CLI 버전을 기록한다. 첫 Mac 일반 공개의 업무표에 여섯 형식 보호·복원과 HWP와 HWPX 각각의 Word 생성, 단일 XLSX 사본 한 번 수락과 유효 공지 자동 준비를 포함한다.", "깨끗한 체크아웃과 잠금 파일로 빌드해 커밋·앱 버전·빌드 ID·도구/모델 버전·최종 DMG SHA-256을 남긴다. OfficeCLI·kordoc·Archify와 kordoc 고지에서 참조한 파일을 실제 번들에서 확인한다."]
 links: ["261125_004_macos-desktop-release", "261126_003_bundled-skill-packaging"]
 ---
 
@@ -24,7 +24,8 @@ links: ["261125_004_macos-desktop-release", "261126_003_bundled-skill-packaging"
 
 ## 완료 조건
 
-- [ ] 최소 macOS 버전, arm64 지원, 배포 채널, 공개할 형식·CLI 버전·업무 범위를 기록한다. 원래 제품 범위를 축소하면 해당 수용 기준과 공개 표기를 함께 갱신한다.
+- [ ] 최소 macOS 버전, arm64 지원, 배포 채널과 CLI 버전을 기록한다. 첫 Mac 일반 공개의 업무표에 TXT·Markdown·CSV·DOCX·XLSX·HWPX 보호·복원과 HWP와 HWPX 각각의 Word 생성, 단일 XLSX 사본 한 번 수락과 유효 공지 자동 준비를 포함한다. [022 형식별 인수](../../2611-release-file-protection/pending/261127_022_format-qualification.md)
+- [ ] [PL-008 단일 XLSX 사본 수락](../../../plans/zero-ui/simplification/artifact.md#파일을-미리-고치고-한-번에-수락하기)의 후보 해시와 검증 경로를 028에 전달한다. 반복 업무에서는 앱이 출처의 거래처·항목·효력 적용 시각·개정을 확인해 업무 기준 시각에 유효한 공지를 골라 직전 확정본에서 사본을 준비한다. 근거가 불명확하면 사용자 선택으로 넘어가며 기존 고정값 예약은 기존 지시를 유지한다. 자동 선택·사용자 선택·기존 고정값 예약의 후보 인수 경로를 030에 전달한다. [자동 선택 사양](../../../plans/zero-ui/simplification/artifact.md#새-공지-자동-선택과-준비)
 - [ ] 깨끗한 체크아웃과 잠금 파일로 빌드해 커밋·앱 버전·빌드 ID·도구/모델 버전·최종 DMG SHA-256을 남긴다. OfficeCLI·kordoc·Archify와 kordoc 고지에서 참조한 파일을 실제 번들에서 확인한다.
 - [ ] Developer ID 서명, 공증과 공증 티켓 확인 결과를 기록하고, 배포 방식과 동일하게 받은 파일을 새 Mac의 기본 보안 설정으로 연다. 설치 후 첫 입력까지 걸린 시간을 기록한다.
 - [ ] 이 후보의 전체 해시와 취득 위치를 021~026·028~030 담당에 공유한다. 재빌드하면 새 해시와 변경점을 기록하고 관련 검증을 다시 연결한다.

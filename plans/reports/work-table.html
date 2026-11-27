@@ -194,7 +194,7 @@
 <p class="summary">각 모듈에서 확인한 동작과 다음 완료 조건을 함께 본다. 에픽의 개별 작업에는 태스크에 기록된 상태, 착수일, 완료일을 표시했다.</p>
 <dl class="meta"><div><dt>로드맵 기준</dt><dd>2026-11-27 기준 · 앱 <code>feat/agent-corpus-green</code> · 기준 구현 커밋 <code>19b84a0</code></dd></div><div><dt>진행 기록</dt><dd><a href="../001-macos-release/README.md">PL-001 공개 역산 계획</a> · <a href="../../agent-work/2611-desktop-first/v1-checkpoints.md">v1 체크포인트</a> · <a href="../../agent-work/2611-desktop-first/phase-1-2-remaining.md">Phase 1·2 잔여 작업</a></dd></div><div><dt>작업 수</dt><dd>68건</dd></div><div><dt>상태별 집계</dt><dd>진행 중 35건 · 대기 14건 · 완료 16건 · 폐기 3건</dd></div></dl>
 </header>
-<nav class="toc" aria-label="문서 목차"><a href="#section-1">1 · 파일 보호</a><a href="#section-2">2 · AI 입출력</a><a href="#section-3">3 · 예약·포털 복구</a><a href="#section-4">4 · Mac 설치·문서·공개 판정</a><a href="#section-5">2611-desktop-first</a><a href="#section-6">수동 작업</a><a href="#section-7">모듈별 진행 상태</a></nav>
+<nav class="toc" aria-label="문서 목차"><a href="#section-1">1 · 파일 보호</a><a href="#section-2">2 · AI 입출력</a><a href="#section-3">3 · 예약·포털 복구</a><a href="#section-4">4 · Mac 설치·문서·공개 판정</a><a href="#section-5">2611-desktop-first</a><a href="#section-6">수동 작업</a><a href="#section-7">모듈별 진행 상태</a><a href="#plan-coverage">개발계획별 담당 작업</a></nav>
 <section aria-labelledby="section-1"><h2 id="section-1">1 · 파일 보호</h2>
 <p><a href="../../agent-work/2611-release-file-protection/README.md">에픽 목표와 작업 순서</a></p>
 <div class="table-wrap" role="region" aria-labelledby="section-1" tabindex="0">
@@ -364,6 +364,99 @@
 </tbody>
 </table>
 </div>
+
+</section>
+<section aria-labelledby="plan-coverage"><h2 id="plan-coverage">개발계획별 담당 작업</h2>
+<p>2026-11-27 기준, <a href="../../plans/README.md">계획 번호 원장</a>의 15개 주제와 해당 작업의 완료 조건을 대조했다. 각 행에서 실제 작업 파일을 열면 현재 상태와 체크포인트를 볼 수 있다. 계획의 채택 범위나 작업 위치가 바뀌면 같은 변경에서 이 표와 담당 작업의 완료 조건을 갱신한다.</p>
+<div class="table-wrap" role="region" aria-labelledby="plan-coverage" tabindex="0">
+<table>
+<thead>
+<tr>
+  <th scope="col">개발계획</th>
+  <th scope="col">구현·검토·인수 담당 작업</th>
+  <th scope="col">이번 범위와 남은 결정</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><a href="../../plans/001-macos-release/README.md">PL-001 Mac 공개</a></td>
+  <td><a href="../../agent-work/2611-release-file-protection/pending/261127_021_first-file-protection.md">첫 TXT</a> · <a href="../../agent-work/2611-release-macos/pending/261127_027_signed-candidate.md">후보 고정</a> · <a href="../../agent-work/2611-release-macos/pending/261127_030_release-decision.md">최종 판정</a></td>
+  <td>021–030 네 에픽의 결과를 같은 후보에서 확인한다. 공개 보류.</td>
+</tr>
+<tr>
+  <td><a href="../../plans/desktop-delivery/README.md">PL-002 데스크톱 출고</a></td>
+  <td><a href="../../agent-work/2611-desktop-first/progress/261125_004_macos-desktop-release.md">Mac</a> · <a href="../../agent-work/2611-desktop-first/pending/261126_005_windows-desktop-release.md">Windows</a> · <a href="../../agent-work/2611-desktop-first/progress/261127_015_image-prompt-masking.md">Phase 2 이미지</a> · <a href="../../agent-work/2611-desktop-first/done/261127_020_phase-mocks.md">페이즈 목업</a></td>
+  <td>Mac의 <a href="../../agent-work/2611-desktop-first/pending/261126_002_protected-docx-output.md">한글 근거 → Word 사본</a>은 <a href="../../agent-work/2611-release-macos/pending/261127_028_document-acceptance.md">문서 인수</a>에서 확인한다. Windows 8 GB와 한국어 이미지의 독립 품질은 후속 검증이다.</td>
+</tr>
+<tr>
+  <td><a href="../../plans/file-pseudonymization/README.md">PL-003 파일 가명 사본</a></td>
+  <td><a href="../../agent-work/2611-desktop-first/progress/261126_023_file-pseudonymization.md">파일 구현</a> · <a href="../../agent-work/2611-release-file-protection/pending/261127_021_first-file-protection.md">첫 설치</a> · <a href="../../agent-work/2611-release-file-protection/pending/261127_022_format-qualification.md">형식별 인수</a></td>
+  <td>Phase 1 여섯 형식의 보호·복원, 독립 표본 품질과 원값 잔여를 판정한다.</td>
+</tr>
+<tr>
+  <td><a href="../../plans/agent-chat/README.md">PL-004 CLI 채팅</a></td>
+  <td><a href="../../agent-work/2611-desktop-first/progress/261126_022_agent-chat-basics.md">채팅 구현</a> · <a href="../../agent-work/2611-desktop-first/progress/261127_009_local-runtime-stage-integration.md">로컬 실행기</a> · <a href="../../agent-work/2611-release-agent-io/pending/261127_024_cli-release-roundtrip.md">실계정 인수</a></td>
+  <td>최초·지원 후속·긴 입력과 취소 후 저장을 시험한다. 자동 모드의 내장 도구 범위(Q12)는 결정 대기다.</td>
+</tr>
+<tr>
+  <td><a href="../../plans/schedule/README.md">PL-005 POOKA 예약</a></td>
+  <td><a href="../../agent-work/2611-desktop-first/progress/261127_013_schedule-task-registration.md">인식·등록</a> · <a href="../../agent-work/2611-desktop-first/progress/261127_012_schedule-worker-assembly.md">회차 실행</a> · <a href="../../agent-work/2611-desktop-first/progress/261126_020_daily-summary-consent.md">당일 동의·방문 근거</a> · <a href="../../agent-work/2611-release-schedule-recovery/pending/261127_026_portal-resume.md">포털 재개</a></td>
+  <td>채택한 반복 업무와 놓친 회차를 POOKA에서 처리한다. 하루 보기 등 G1–G8의 제품/API 제안은 결정별로 추적한다.</td>
+</tr>
+<tr>
+  <td><a href="../../plans/design-system/README.md">PL-006 디자인 시스템</a></td>
+  <td><a href="../../agent-work/2611-desktop-first/progress/261125_024_design-system.md">작업방·Orca 반영</a> · <a href="../../agent-work/2611-release-macos/pending/261127_029_update-recovery.md">Mac 사용성 인수</a></td>
+  <td>행 간격·목록 폭·읽기 폭의 개발용 설치본 근거와 실제 IME·보조기기 인수를 구분한다.</td>
+</tr>
+<tr>
+  <td><a href="../../plans/zero-ui/README.md">PL-007 Zero UI</a></td>
+  <td><a href="../../agent-work/2611-desktop-first/progress/261125_023_zero-ui-workspace.md">화면 비교</a> · <a href="../../agent-work/2611-desktop-first/progress/261127_018_user-journey-verification.md">사용자 검증</a></td>
+  <td>현행 화면에서 네 과업의 결정·이동·재입력을 측정한다. 시안은 비교 중이다.</td>
+</tr>
+<tr>
+  <td><a href="../../plans/zero-ui/simplification/README.md">PL-008 반복 입력과 파일 수락</a></td>
+  <td><a href="../../agent-work/2611-desktop-first/progress/261127_005_document-proposal-stage.md">사본 준비</a> · <a href="../../agent-work/2611-desktop-first/progress/261127_006_document-publication-stage.md">수락·재시도</a> · <a href="../../agent-work/2611-desktop-first/progress/261125_013_agent-pipeline-frontend.md">문서 화면</a> · <a href="../../agent-work/2611-release-macos/pending/261127_028_document-acceptance.md">설치본 인수</a></td>
+  <td>Mac 후보에 단일 XLSX 수락과 자동 공지 선택을 채택했다. 012·030에서 유효 공지, 불명확할 때의 사용자 선택, 고정값 예약을 확인한다. 여러 파일 일괄 수락은 후속 제안이다.</td>
+</tr>
+<tr>
+  <td><a href="../../plans/zero-ui/desktop/README.md">PL-009 채팅·예약 배치</a></td>
+  <td><a href="../../agent-work/2611-desktop-first/progress/261125_023_zero-ui-workspace.md">설치본·시안 비교</a> · <a href="../../agent-work/2611-desktop-first/progress/261127_019_desktop-checklist-cycle.md">체크리스트 검증</a></td>
+  <td>상단 작업줄과 왼쪽 예약 배치는 가안이다. 이미 확인한 예약 회차 결과와 별도로 비교한다.</td>
+</tr>
+<tr>
+  <td><a href="../../plans/zero-ui/desktop/cli-session.md">PL-010 CLI 세션 보기</a></td>
+  <td><a href="../../agent-work/2611-desktop-first/done/261126_010_cli-session-view.md">읽기 전용 패널</a> · <a href="../../agent-work/manual-task/261126_012_native-cli-round-trip.md">수동 실계정 시험</a> · <a href="../../agent-work/2611-release-agent-io/pending/261127_024_cli-release-roundtrip.md">동일 후보 재검증</a></td>
+  <td>패널 첫 범위는 완료 기록이 있다. 다시 열 때 추가 실행 0건은 후보에서 확인한다.</td>
+</tr>
+<tr>
+  <td><a href="../../plans/current-screens/README.md">PL-011 현재 화면 역기획</a></td>
+  <td><a href="../../agent-work/2611-desktop-first/done/261125_020_current-screen-inventory.md">설치본 화면 기록</a> · <a href="../../agent-work/2611-desktop-first/progress/261125_023_zero-ui-workspace.md">새 시안과 비교</a></td>
+  <td>기준 화면 기록은 완료했다. 화면 재배치는 비교 결과에 따라 결정한다.</td>
+</tr>
+<tr>
+  <td><a href="../../plans/landing/README.md">PL-012 앱 저장소 웹 홈</a></td>
+  <td><a href="../../agent-work/2611-desktop-first/done/261125_026_product-landing.md">제품 랜딩</a></td>
+  <td>앱 저장소의 한·영 홈과 사례 탭은 완료 기록이 있다. 별도 랜딩 저장소의 작업은 해당 저장소에서 관리한다.</td>
+</tr>
+<tr>
+  <td><a href="../../plans/eval-console/README.md">PL-013 개발 평가 콘솔</a></td>
+  <td><a href="../../agent-work/2611-desktop-first/done/261127_014_eval-console-backend.md">평가 콘솔</a> · <a href="../../agent-work/2611-desktop-first/done/261126_011_stage-eval-contracts.md">평가 계약</a></td>
+  <td>개발 루프백과 평가 CLI 대조는 완료 기록이 있다.</td>
+</tr>
+<tr>
+  <td><a href="../../plans/module-benchmarks/README.md">PL-014 모듈 벤치마크</a></td>
+  <td><a href="../../agent-work/2611-desktop-first/done/261127_016_module-benchmarks.md">후보 조사·실측 도구</a> · <a href="../../agent-work/2611-desktop-first/progress/261127_015_image-prompt-masking.md">OCR 품질</a> · <a href="../../agent-work/2611-desktop-first/pending/261126_004_windows-light-pii-gateway.md">Windows 자원</a></td>
+  <td>측정 도구와 첫 실측은 완료했다. 라이브러리 교체와 미측정 후보는 별도 판단이다.</td>
+</tr>
+<tr>
+  <td><a href="../../plans/reports/index.html">PL-015 HTML 보고서</a></td>
+  <td><a href="../../agent-work/2611-desktop-first/done/261127_017_html-report-templates.md">공통 양식과 생성기</a></td>
+  <td>작업표·조사·실측·출고 양식 네 종류는 완료 기록이 있다. 자료를 갱신하면 HTML을 다시 생성한다.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>번호가 없는 백엔드 세부 작업은 <a href="../../agent-work/2611-desktop-first/progress/261125_025_agent-stage-apis.md#%EB%B0%B1%EC%97%94%EB%93%9C-%EB%AA%A8%EB%93%88%EB%B3%84-%EC%8B%A4%ED%96%89-%ED%83%9C%EC%8A%A4%ED%81%AC">025 모듈별 실행표</a>에 모았다. 공용 계약, Excel·한글 읽기, 엔티티, 마스킹, 로컬 실행기, 제안·게시, 웹 수집·비교, 예약 인식·실행, SQLite 저장의 담당 작업과 합성·제품 E2E를 찾을 수 있다. <a href="../../agent-work/roadmap-decisions.md">Phase 1·2 결정 원장</a>에는 채택한 항목과 제품 선택이 남은 항목을 기록한다.</p>
 
 </section>
 </main>

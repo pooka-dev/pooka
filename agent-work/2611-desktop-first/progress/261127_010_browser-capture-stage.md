@@ -40,6 +40,9 @@ links: [261127_001_stage-ports-and-fixtures, 261125_005_desktop-browser, 261125_
 - [ ] 같은 회차의 유효한 Space만 재개한다. 잘못된 Space·범위 이탈·시간 초과에서는 새 인증 세션 재사용이나 읽기 결과 게시가 일어나지 않는다.
 - [ ] 원본 이미지가 필요한 캔버스는 기기 내 OCR에만 전달한다. 인증 정보·원본 픽셀·보호 원문이 평가 결과나 외부 요약 입력에 들어가지 않는지 점검한다.
 
+- [ ] 재로그인 뒤 같은 URL·Space·예약 라벨을 유지한 채 시험 계정 B가 나타나는 경우를 합성 수집기로 재생한다. A의 계정을 확인할 수 있을 때까지 A방 기준 교체·결과 게시·외부 요약은 각 0건이고, 유효한 A로 복귀한 뒤 원래 회차의 변경만 1건이다. 식별 또는 사용자 확인 방식을 [포털 모니터링 작업](261125_010_chat-room-web-monitoring.md)에서 정하고 [026 실포털 인수](../../2611-release-schedule-recovery/pending/261127_026_portal-resume.md)에 연결한다.
+- [ ] 자동 준비 대상 회차에는 허용된 수집 범위의 공지 ID와 출처 참조, 확인 가능한 거래처·항목·적용일·개정 정보를 [012 로컬 워커](261127_012_schedule-worker-assembly.md)에 제공한다. 출처나 개정 근거가 없으면 그 상태를 그대로 전달한다. 같은 URL의 다른 계정, 범위 밖 공지, 확인되지 않은 개정은 자동 준비 근거로 넘기지 않는다. [새 공지 자동 선택과 준비](../../../plans/zero-ui/simplification/artifact.md#새-공지-자동-선택과-준비)
+
 ## 체크리스트
 
 - [x] `uv run --directory backend pytest tests/test_corpus_web_browser.py tests/test_corpus_monitoring_runtime.py tests/test_eval_stage_app.py`로 기존 캡처·재개·실패 계약을 대조한다.

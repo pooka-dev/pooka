@@ -55,6 +55,10 @@ def work_report(root: Path) -> dict:
         roadmap, headings=["모듈별 진행 상태"], link_base=root / REPORTS
     )
     work = root / "agent-work"
+    (coverage,) = sections_from_markdown(
+        work / "README.md", headings=["개발계획별 담당 작업"]
+    )
+    coverage["id"] = "plan-coverage"
     index = (work / "README.md").read_text(encoding="utf-8")
     # Use the epic order maintained in the shared entry point.
     epics = re.findall(
@@ -125,10 +129,7 @@ def work_report(root: Path) -> dict:
                 ),
             ],
         ],
-        "sections": [
-            *sections,
-            *modules,
-        ],
+        "sections": [*sections, *modules, coverage],
     }
 
 

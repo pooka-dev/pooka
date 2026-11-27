@@ -38,6 +38,10 @@ links: [261125_002_sqlite-desktop-storage, 261125_016_document-contracts, 261125
 - [ ] 동일 초안 재승인과 두 초안의 동시 승인, 오래된 기준·변조 해시, 다른 방 조회, 반려 뒤 승인을 각각 시험한다. 중복 갱신은 없고 기존 충돌·권한 응답을 유지한다.
 - [ ] 저장 한도, 파일 쓰기와 행 삽입 실패, 세이브포인트·외부 롤백·재시작에서 커밋된 포인터와 원본을 보존한다. 실패한 작업의 미등록 사본 이외의 파일은 건드리지 않는다.
 
+- [ ] [Mac 출고 후보의 단일 XLSX 수락](../../../plans/zero-ui/simplification/artifact.md)은 장부의 기준판과 같은 요청의 최신 검토판·사본 ID·해시를 수락 시점에 대조한다. 이번 공지로 만든 사본이라면 같은 거래처·항목에서 수락 시 확인 시각에 유효한 최신 개정과 회차의 읽기 권한을 다시 확인한다. 카드가 열린 뒤 효력이 있는 정정이 확인되면 이전 사본으로 확정한 결과는 0건이어야 한다. 다른 거래처 또는 미래 적용 공지는 유효한 카드의 수락을 막지 않는다. [새 공지 자동 선택과 준비](../../../plans/zero-ui/simplification/artifact.md#새-공지-자동-선택과-준비) 두 창에서 한쪽이 정정한 뒤 옛 사본 적용 0건, 새 사본 확정 1건이다. 확정 응답이 유실됐을 때 재조회·재시도는 당시 확정 파일을 반환하고 새 버전을 만들지 않는다. [후보 인수 028](../../2611-release-macos/pending/261127_028_document-acceptance.md)
+
+후속 제안으로 남긴 여러 파일 수락과 최초 업로드판 복원도 이 작업에서 추적한다. 여러 파일 수락을 채택하면 세 사본 중 마지막 저장 실패·버전 충돌 때 일부만 확정된 경우가 0건인지 확인한다. 최초 업로드판 복원은 지원을 결정한 뒤 첫 수락 직후의 동작을 검증한다. [후속 범위와 검증 사례](../../../plans/zero-ui/simplification/artifact.md#여러-파일을-한꺼번에-바꿔-달라고-했을-때)
+
 ## 체크리스트
 
 - [x] `uv run --directory backend pytest tests/test_document_workflow.py tests/test_corpus_document_runtime.py tests/test_sqlite_storage.py tests/test_eval_stage_app.py`
