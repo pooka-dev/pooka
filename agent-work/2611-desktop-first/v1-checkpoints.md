@@ -4,14 +4,20 @@
 
 세션을 재개할 때 아래 항목의 작업 문서에서 완료 조건과 최신 검증 결과를 읽는다. 검증까지 마친 항목은 체크하고 사용한 명령이나 근거를 연결한다. 실제 계정, 설치본 또는 다른 기기가 필요한 항목에는 확인할 환경과 남은 시나리오를 기록한다. 태스크 출고 상태는 [공용 출고 규칙](../README.md#진행과-출고)을 따른다.
 
+[2026-11-27 사용자 검증 보고서](../../plans/reports/phase-1-2-user-check-2026-11-27.html)에서 Mac 재실행, 예약 문장 세 가지, 문서 승인과 이미지 가림의 실제 화면 결과를 확인한다.
+
 ## 데스크톱
 
-[Phase 1·Phase 2와 OS 범위](../roadmap.md#단계별-범위)에 맞춰 아래 완료 조건을 확인한다.
+2026-11-27 일반 공개 판단은 **보류**다. 새 Mac의 파일 보호, 실제 계정의 발신, 놓친 예약·포털 복구, 서명된 설치본 업데이트의 통과 기준을 [출고 계획 HTML](../../plans/reports/release-plan.html)에 기록했다. 각 작업의 설치본 근거가 추가되면 공개 판단도 함께 갱신한다.
+
+[Phase 1·Phase 2와 OS 범위](../roadmap.md#단계별-범위)에 맞춰 아래 완료 조건을 확인한다. 설치본의 실행 순서와 결과 기록 위치는 [데스크톱 계획](../../plans/desktop-delivery/README.md)에 있다.
 
 - [x] **Electron·루프백 Next.js/FastAPI·SQLite 기반**
   [Electron 실행](done/261125_001_electron-local-runtime.md), [로컬 저장](done/261125_015_local-only-runtime.md).
 - [x] **macOS Apple Silicon에서 기존 DMG의 문서 흐름과 재실행**
   [DMG 검증 기록](progress/261125_004_macos-desktop-release.md). HWP 5개 근거 → Excel 승인, 트레이 복귀, 앱 재실행 후 파일 재열기.
+- [x] **작업자가 채팅방 폭·행 간격·대화 읽기 폭을 기기에 저장하고 복원**
+  [설정 사용법](../../docs/specs/desktop-runtime.md#내-작업에-맞게-화면-조절하기) · [작업 024 검증](progress/261125_024_design-system.md#검증).
 - [x] **일반 CLI 채팅의 목적지 보내기·최근 대화·방별 실행기 설정**
   [채팅 기본 경험](progress/261126_022_agent-chat-basics.md). 버튼·Enter 전송과 한 턴 제외, 방별 설정 저장 및 재진입을 검증했다.
 - [x] **POOKA 디자인 시스템의 제품 적용과 macOS 앱 확인**
@@ -76,3 +82,11 @@
 ## 2026-11-27 02:53 KST 모듈별 검증 기록
 
 [Phase 1·2 모듈 E2E 보고서](phase-1-2-e2e-report.md)에 백엔드 1,115개, Vitest 144개, 데스크톱 Chromium 14개, Mobile Chrome 대상 2개, 서명 전 macOS 번들 스모크의 최종 결과를 기록했다. 각 태스크의 모듈 검증 체크포인트에서 관찰한 시각과 열린 수용 기준을 확인한다.
+
+## 2026-11-27 · 데스크톱 반복 체크리스트
+
+S18 마감 체크리스트의 항목 입력, 다음 시각 미리보기, 원래 방의 게시와 회차별 선택을 연결했다. [구현 및 검증 기록](desktop-checklist-cycle-2026-11-27.md)
+
+## 2026-11-27 · 페이즈별 목업
+
+[작업 020](progress/261127_020_phase-mocks.md)에서 두 페이즈의 독립 시작점과 이미지 → 문서 인계를 추적한다. [테스트 실행 방법](../../docs/testing.md#phase-1phase-2-독립-목업)

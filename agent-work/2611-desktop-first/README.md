@@ -6,6 +6,8 @@
 
 [v1 데스크톱·백엔드 진행 체크포인트](v1-checkpoints.md)에서 확인된 구현, 검증 근거와 다음 작업을 확인한다.
 
+[데스크톱 실행·출고 계획](../../plans/desktop-delivery/README.md)에서 병렬 작업, 설치본의 대표 업무와 OS별 검증 순서를 확인한다.
+
 ## 제품 목표
 
 사용자가 기기에서 자료를 읽고, 선택한 모델이나 에이전트로 검토한 뒤 같은 채팅방에서 출처가 있는 Office 파일을 확정한다. 문서와 반복 웹 업무의 실행·저장은 사용자 기기에서 관리한다. [제품 목표와 대표 업무](../../docs/product-plan.md#제품-목표)
@@ -101,7 +103,7 @@ flowchart LR
 
 ## 작업
 
-[Phase 1·2 모듈 E2E 보고서](phase-1-2-e2e-report.md)에서 이번 작업의 경로별 검증과 출고 기준을 확인한다.
+[Phase 1·2 모듈 E2E 보고서](phase-1-2-e2e-report.md) · [Phase 1·2 잔여 작업](phase-1-2-remaining.md)에서 이번 작업의 경로별 검증과 출고 기준을 확인한다.
 
 | id | 제목 | 상태 |
 | --- | --- | --- |
@@ -158,6 +160,11 @@ flowchart LR
 | [261127_013_schedule-task-registration](progress/261127_013_schedule-task-registration.md) | 채팅 예약 제안과 명시적 등록 | progress |
 | [261127_014_eval-console-backend](done/261127_014_eval-console-backend.md) | 개발 평가 콘솔의 백엔드 지원 | done |
 | [261127_015_image-prompt-masking](progress/261127_015_image-prompt-masking.md) | 이미지의 영구 가림과 보호 프롬프트 치환자 | progress |
+| [261127_016_module-benchmarks](progress/261127_016_module-benchmarks.md) | 모듈별 오픈소스 후보와 로컬 벤치마크 | progress |
+| [261127_017_html-report-templates](progress/261127_017_html-report-templates.md) | 프로젝트 HTML 보고서와 네 가지 양식 | progress |
+| [261127_018_user-journey-verification](progress/261127_018_user-journey-verification.md) | Phase 1·2 사용자 흐름 실검증 | progress |
+| [261127_019_desktop-checklist-cycle](progress/261127_019_desktop-checklist-cycle.md) | 데스크톱 기획 대조와 마감 체크리스트 한 사이클 | progress |
+| [261127_020_phase-mocks](progress/261127_020_phase-mocks.md) | Phase 1·2 독립 목업과 인계 테스트 | progress |
 
 **016 문서 계약**의 합성 픽스처와 응답 검증을 다른 작업에서 함께 사용한다. 025(012 통합)와 013은 002·003·007·008의 필요한 부분을 합성 HWP·Excel 한 쌍의 추출→가명처리→CLI→사본 패치→승인으로 연결한다. 011의 폭넓은 평가와 005·010의 웹 수집·반복은 같은 계약을 재사용한다. 001과 004의 설치 검증은 015의 SQLite 개발 실행을 사용한다.
 

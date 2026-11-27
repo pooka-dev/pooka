@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>데스크톱·백엔드 작업표</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --canvas: #f3f2ee;
+      --paper: #fff;
+      --ink: #0b0b0b;
+      --muted: #555;
+      --line: #d9d7d4;
+      --tint: #f6f5f2;
+      --hover: #e9e8e4;
+      --control: #77716c;
+      --focus: #2548a4;
+      --link: #2548a4;
+      --face: Inter, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo",
+        "Malgun Gothic", "Noto Sans KR", "Segoe UI", sans-serif;
+      --mono: "IBM Plex Mono", ui-monospace, Consolas, "Apple SD Gothic Neo", "Malgun Gothic", monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0; min-width: 0; color: var(--ink); background: var(--canvas);
+      font: 400 1rem/1.6 var(--face); word-break: keep-all; overflow-wrap: anywhere;
+    }
+    a { color: var(--link); text-underline-offset: .2em; }
+    a:hover { text-decoration-thickness: 2px; }
+    :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    button {
+      min-height: 2.25rem; padding: .25rem .875rem; border: 1px solid var(--control);
+      border-radius: 6px; background: var(--paper); color: var(--ink); cursor: pointer;
+      font: 600 .875rem/1.4 var(--face); white-space: nowrap;
+    }
+    button:hover, button[aria-pressed="true"] { background: var(--hover); }
+    button:disabled { opacity: .5; cursor: default; }
+    .primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+    .primary:hover { background: var(--muted); border-color: var(--muted); }
+    .skip {
+      position: absolute; top: .25rem; left: .5rem; z-index: 2; padding: .5rem 1rem;
+      color: var(--paper); background: var(--ink); transform: translateY(-160%);
+    }
+    .skip:focus { transform: none; }
+    .masthead { border-bottom: 1px solid var(--line); background: var(--paper); }
+    .masthead-inner, .sheet { width: min(100% - 3rem, 75rem); margin-inline: auto; }
+    .masthead-inner {
+      display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: .5rem 1rem; padding-block: .625rem;
+    }
+    .identity, .actions, .row-tools { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+    .identity { column-gap: .75rem; }
+    .wordmark { font-weight: 800; font-size: 1.25rem; letter-spacing: -.05em; }
+    .kind { padding-left: .75rem; border-left: 1px solid var(--line); color: var(--muted); font-size: .875rem; }
+    .sheet {
+      margin-block: 1.5rem 3rem; padding: clamp(1.25rem, 4vw, 3.5rem);
+      background: var(--paper); border: 1px solid var(--line); border-radius: 8px;
+    }
+    .sheet main { min-width: 0; }
+    .report-head { margin-bottom: 1.5rem; }
+    .toc {
+      display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1.25rem;
+      margin: 0 0 2rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line);
+      font-size: .875rem;
+    }
+    .toc a { display: inline-flex; align-items: center; min-height: 1.75rem; max-width: 100%; }
+    h1, h2, h3 { line-height: 1.35; text-wrap: pretty; }
+    h1 { margin: 0; max-width: 38ch; font-size: clamp(1.75rem, 3.4vw, 2.75rem); letter-spacing: -.045em; }
+    .summary { max-width: 80ch; margin: .875rem 0 0; color: var(--muted); font-size: 1.0625rem; }
+    .meta {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+      gap: 1rem 1.5rem; margin: 1.5rem 0 0; padding: 1rem 0;
+      border-block: 1px solid var(--line);
+    }
+    .meta div { min-width: 0; }
+    .meta dt { color: var(--muted); font-size: .75rem; line-height: 1.5; }
+    .meta dd { margin: .25rem 0 0; font-size: .875rem; font-weight: 600; }
+    main section + section { margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid var(--line); }
+    h2 { font-size: 1.375rem; margin: 0 0 .875rem; letter-spacing: -.025em; }
+    h3 { font-size: 1.0625rem; margin: 1.5rem 0 .5rem; }
+    main p, main ul, main ol { margin-block: .625rem; }
+    main ul, main ol { padding-left: 1.5rem; }
+    main li + li { margin-top: .375rem; }
+    main section > p, main section > ul, main section > ol { max-width: 96ch; }
+    .table-wrap { max-width: 100%; overflow-x: auto; margin: .75rem 0; }
+    table { width: 100%; border-collapse: collapse; font-size: .875rem; line-height: 1.55; }
+    body:not([data-document-id="index"]) table:has(th:nth-child(3)) { min-width: 32rem; }
+    body:not([data-document-id="index"]) table:has(th:nth-child(4)) { min-width: 38rem; }
+    body:not([data-document-id="index"]) table:has(th:nth-child(6)) { min-width: 52rem; }
+    th, td {
+      padding: .625rem .75rem; vertical-align: top; text-align: start;
+      border-bottom: 1px solid var(--line); overflow-wrap: anywhere;
+    }
+    th { font-weight: 650; color: var(--ink); background: var(--tint); border-top: 1px solid var(--line); }
+    tbody tr:hover { background: var(--tint); }
+    td:first-child { font-weight: 550; }
+    code, pre { font-family: var(--mono); font-size: .875em; }
+    code { padding: .125em .25em; border-radius: 4px; background: var(--tint); }
+    pre {
+      margin-block: .75rem; padding: 1rem; border-left: 2px solid var(--control);
+      white-space: pre-wrap; overflow-wrap: anywhere; background: var(--tint); tab-size: 2;
+    }
+    pre code { padding: 0; border: 0; font-size: inherit; }
+    .edit-help { margin: 0 0 1.25rem; padding: .625rem .875rem; background: var(--tint); border-left: 2px solid var(--control); font-size: .875rem; }
+    [data-edited-text], [contenteditable] { white-space: pre-wrap; }
+    [contenteditable] { cursor: text; }
+    [contenteditable]:empty::before { content: '\00a0'; }
+    [contenteditable]:focus { outline: 2px solid var(--focus); outline-offset: -2px; background: var(--paper); }
+    [contenteditable]:hover { box-shadow: inset 0 0 0 1px var(--control); }
+    .notice { margin: 0 auto; padding: 0 0 .5rem; width: min(100% - 2rem, 75rem); color: var(--muted); font-size: .875rem; }
+    .row-tools { margin-block: .5rem 1rem; }
+    .row-tools button { min-height: 2rem; font-size: .8125rem; }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #181818; --paper: #232323; --ink: #f4f4f4; --muted: #c1bfbd;
+        --line: #484745; --tint: #2d2c2b; --hover: #383736; --control: #999592;
+        --focus: #9ab6fe; --link: #9ab6fe;
+      }
+    }
+    @media (max-width: 48rem) {
+      .masthead-inner { width: calc(100% - 2rem); }
+      .sheet { width: 100%; margin: 0; border: 0; border-radius: 0; }
+      .actions, .row-tools { gap: .5rem; }
+      .actions button, .row-tools button { min-height: 2.75rem; }
+      .summary { font-size: 1rem; }
+    }
+    @media (max-width: 32rem) {
+      .masthead-inner { align-items: start; flex-direction: column; }
+      .sheet { padding: 1.5rem 1rem 2.5rem; }
+      .meta { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    }
+    @media (forced-colors: active) {
+      :focus-visible, [contenteditable]:focus { outline-color: Highlight; }
+      button[aria-pressed="true"] { border: 2px solid Highlight; }
+    }
+    @page { size: A4; margin: 14mm 13mm 16mm; }
+    @media print {
+      :root {
+        color-scheme: light; --paper: #fff; --ink: #000; --muted: #444;
+        --line: #aaa; --tint: #eee; --link: #111;
+      }
+      body { font-size: 10pt; line-height: 1.45; background: #fff; }
+      .actions, .row-tools, .skip, .edit-help, .notice, .sr-only, noscript, main nav { display: none !important; }
+      .masthead { border-bottom: 1pt solid var(--ink); }
+      .masthead-inner { width: 100%; padding: 0 0 5pt; }
+      .sheet { width: auto; margin: 0; padding: 14pt 0 0; border: 0; }
+      h1 { max-width: none; font-size: 21pt; }
+      h2 { font-size: 14pt; } h3 { font-size: 11pt; }
+      h1, h2, h3, dt { break-after: avoid; }
+      p, li { widows: 2; orphans: 2; }
+      .report-head { margin-bottom: 13pt; }
+      .summary { font-size: 11pt; }
+      .meta { display: flex; flex-wrap: wrap; gap: 6pt 15pt; margin-top: 10pt; }
+      .meta > div { flex: 1 1 100pt; }
+      .meta dt, .meta dd { font-size: 9pt; }
+      main section + section { margin-top: 14pt; padding-top: 10pt; }
+      .table-wrap { overflow: visible; }
+      table, body:not([data-document-id="index"]) table:has(th:nth-child(n+3)) {
+        min-width: 0; width: 100%; table-layout: fixed; font-size: 8.5pt;
+      }
+      thead { display: table-header-group; }
+      tr { break-inside: avoid; }
+      th, td { padding: 4pt; }
+      pre { white-space: pre-wrap; }
+      [contenteditable] { outline: 0 !important; box-shadow: none !important; }
+    }
+  </style>
+</head>
+<body data-document-id="work-table">
+  <a class="skip" href="#report-paper">본문으로 이동</a>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <div class="identity"><span class="wordmark" lang="en">POOKA</span><span class="kind">작업표</span></div>
+      <div id="report-actions" class="actions" role="group" aria-label="문서 작업" hidden>
+        <button id="edit-report" type="button" aria-pressed="false">편집</button>
+        <button id="print-report" type="button">인쇄</button>
+        <button id="save-report" class="primary" type="button">HTML 저장</button>
+      </div>
+    </div>
+    <p id="report-status" class="sr-only" role="status"></p>
+  </header>
+  <div class="sheet" id="report-paper" tabindex="-1">
+    <p id="edit-help" class="edit-help" hidden>고칠 제목, 문장 또는 표 칸을 선택하세요. 변경한 내용은 ‘HTML 저장’을 눌러 파일로 보관할 수 있습니다.</p>
+    <noscript><p>브라우저의 파일 메뉴에서 이 문서를 저장하거나 인쇄할 수 있습니다.</p></noscript>
+    <main id="report"><header class="report-head">
+<h1>데스크톱·백엔드 작업표</h1>
+<p class="summary">각 모듈에서 확인한 동작과 다음 완료 조건을 함께 본다. 에픽의 개별 작업에는 태스크에 기록된 상태, 착수일, 완료일을 표시했다.</p>
+<dl class="meta"><div><dt>로드맵 기준</dt><dd>2026-11-27 기준 · 앱 <code>feat/agent-corpus-green</code> · 기준 구현 커밋 <code>19b84a0</code></dd></div><div><dt>작업 수</dt><dd>58건</dd></div><div><dt>상태별 집계</dt><dd>진행 중 38건 · 대기 4건 · 완료 13건 · 폐기 3건</dd></div></dl>
+</header>
+<nav class="toc" aria-label="문서 목차"><a href="#section-1">모듈별 진행 상태</a><a href="#section-2">에픽 작업표</a></nav>
+<section aria-labelledby="section-1"><h2 id="section-1">모듈별 진행 상태</h2>
+<p><a href="../../agent-work/2611-desktop-first/progress/261125_025_agent-stage-apis.md#%EB%B0%B1%EC%97%94%EB%93%9C-%EB%AA%A8%EB%93%88%EB%B3%84-%EC%8B%A4%ED%96%89-%ED%83%9C%EC%8A%A4%ED%81%AC">백엔드 모듈별 실행 태스크</a>에서 단계별 담당 문서, 병렬 착수 조건과 검증 경로를 찾는다.</p>
+<div class="table-wrap" role="region" aria-labelledby="section-1" tabindex="0">
+<table>
+<thead>
+<tr>
+  <th scope="col">모듈</th>
+  <th scope="col">책임</th>
+  <th scope="col">현재와 다음 완료 조건</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><strong>데스크톱 실행·설치</strong></td>
+  <td>Electron이 루프백 Next.js·FastAPI, 창·트레이·재실행과 설치 리소스를 관리한다.</td>
+  <td><strong>부분 검증.</strong> 이번 arm64 앱 번들에서 트레이 복귀, 파일 재열기, 이전 프로필 이전과 놓친 예약의 한 건 실행을 확인했다. 서명·공증, kordoc 고지, 깨끗한 기기에서 설치와 업데이트가 남았다. Windows 설치와 실측은 별도 작업이다. <a href="../../agent-work/2611-desktop-first/progress/261125_004_macos-desktop-release.md">macOS</a> · <a href="../../agent-work/2611-desktop-first/pending/261126_005_windows-desktop-release.md">Windows</a></td>
+</tr>
+<tr>
+  <td><strong>로컬 저장·접근 제어</strong></td>
+  <td>방과 계정의 접근, SQLite 메타데이터와 앱 데이터 폴더의 파일, 용량 한도와 복구를 맡는다.</td>
+  <td><strong>부분 검증.</strong> SQLite·파일과 용량 제한이 연결됐다. CLI 응답의 SQLite 저장과 웹 회차 게시 분리는 작업 트리에서 검증했다. 실제 디스크 부족, 수동·예약 쓰기 경합 및 복구 후 원본·확정본 조회와 내보내기를 확인한다. 템플릿의 관리·데모 경로는 별도 권한과 진입점을 유지한다. <a href="../../agent-work/2611-desktop-first/progress/261125_002_sqlite-desktop-storage.md">저장</a> · <a href="../../docs/adr/0007-keep-template-surfaces.md">템플릿 경로 결정</a></td>
+</tr>
+<tr>
+  <td><strong>채팅방·작업 공간</strong></td>
+  <td>채팅, 자료와 근거 패널, A2UI 결과 카드 및 검토 조작을 제공한다. 디자인 시스템과 키보드·보조기기 동작을 관리한다.</td>
+  <td><strong>부분 검증.</strong> 예약 확인, 식별 열 승인, 긴 붙여넣기의 가명 미리보기와 선택 구간 전송을 제품 브라우저에서 검증했다. CLI 요청 카드의 실계정과 입력기·보조기기 검증이 남았다. <a href="../../agent-work/2611-desktop-first/progress/261126_022_agent-chat-basics.md">채팅</a> · <a href="../../agent-work/2611-desktop-first/progress/261125_024_design-system.md">디자인 시스템</a> · <a href="../../agent-work/2611-desktop-first/progress/261125_023_zero-ui-workspace.md">Zero UI</a></td>
+</tr>
+<tr>
+  <td><strong>문서·근거·승인</strong></td>
+  <td>HWP/HWPX와 Excel을 읽고, 엔티티와 원문 근거를 연결해 변경안을 검증한다. 사본·초안·사용자 승인·버전 복원을 맡는다.</td>
+  <td><strong>부분 검증.</strong> 합성 HWPX에서 Excel 승인·복원까지 확인했다. 화면의 <code>entity_binding</code>, 주입한 Excel 읽기 3종의 기본 파서 호출 0회와 독립 wheel을 확인했다. 실제 적격 실행의 외부 발신부터 승인까지 남았다. 보호 근거를 연결한 DOCX 생성은 별도 작업이다. <a href="../../agent-work/2611-desktop-first/progress/261125_016_document-contracts.md">문서 계약</a> · <a href="../../agent-work/2611-desktop-first/progress/261125_013_agent-pipeline-frontend.md">리뷰 화면</a> · <a href="../../agent-work/2611-desktop-first/pending/261126_002_protected-docx-output.md">DOCX</a></td>
+</tr>
+<tr>
+  <td><strong>개인정보·외부 발신</strong></td>
+  <td>탐지·마스킹·실행별 금고·로컬 복원과 보호 발신 동의를 맡는다.</td>
+  <td><strong>부분 검증.</strong> 보호 경로에서 목적지·직렬화 본문에 동의를 묶는다. 독립 <code>pipeline.privacy</code>는 작업 트리에서 검증했다. 실제 발신 차단과 독립 표본의 누락·과탐, 종료·취소 후 금고 정리를 다시 확인한다. 텍스트·붙여넣기와 우선 문서 6종의 보호를 합성 자료로 검증했다. Phase 2는 단일 이미지의 영구 가림·가명 치환자를 확인했고 삽입 이미지·다중 페이지와 독립 탐지 표본이 남았다. <a href="../../agent-work/2611-desktop-first/progress/261127_015_image-prompt-masking.md">이미지</a> <a href="../../docs/adr/0004-outbound-privacy-boundary.md">발신 경계</a> · <a href="../../agent-work/2611-desktop-first/progress/261125_003_local-pii-and-model-routing.md">로컬 PII</a> · <a href="../../agent-work/2611-desktop-first/progress/261126_023_file-pseudonymization.md">파일 사본</a></td>
+</tr>
+<tr>
+  <td><strong>에이전트 실행기·스킬</strong></td>
+  <td>Claude Code·Codex와 모델 어댑터의 호환 계약, 준비 상태·실행 이벤트·취소 및 스킬 권한을 관리한다.</td>
+  <td><strong>부분 검증.</strong> 실제 Claude Code 바이너리의 같은 실행 질문·추가 입력을 격리된 합성 모델로 확인했다. 독립 <code>pipeline.runtime</code>의 실행·저장 경계를 확인했다. 실계정 왕복·Windows·Codex의 실행 중 입력 및 허용 스킬 연결이 남았다. <a href="../../agent-work/2611-desktop-first/progress/261125_022_agent-runtime-contract.md">실행기 계약</a> · <a href="../../agent-work/2611-desktop-first/progress/261126_021_cli-pii-roundtrip-e2e.md">실계정 기록</a> · <a href="../../agent-work/2611-desktop-first/progress/261126_003_bundled-skill-packaging.md">스킬</a></td>
+</tr>
+<tr>
+  <td><strong>웹 읽기·예약</strong></td>
+  <td>공개 검색, ego-lite 읽기·로그인 재개, 스냅샷 비교, 로컬 예약 등록과 회차 처리를 맡는다.</td>
+  <td><strong>부분 검증.</strong> 채팅 예약안·한 건 등록, 놓친 회차 복구와 원래 방 결과를 확인했다. 알림, <a href="../../agent-work/2611-desktop-first/desktop-checklist-cycle-2026-11-27.md">회차별 체크리스트</a>, 방 자료 발췌, XLSX 수정 초안을 로컬 워커에 연결했고 웹 변경분의 당일 동의·범위를 검증했다. 실제 포털의 같은 Space 복귀와 가린 방문 화면의 보관이 남았다. <a href="../../agent-work/2611-desktop-first/progress/261125_010_chat-room-web-monitoring.md">웹 모니터링</a> · <a href="../../plans/schedule/create.md">예약 설계</a> · <a href="../../agent-work/2611-desktop-first/progress/261126_020_daily-summary-consent.md">동의·증거</a></td>
+</tr>
+<tr>
+  <td><strong>공용 계약·평가</strong></td>
+  <td>제품 단계의 계약과 합성 픽스처, 독립 평가 앱·보고, 단계별 설치·교체 검증을 관리한다.</td>
+  <td><strong>부분 검증.</strong> 공용 계약과 별도 평가 앱, 106개 사례, 보고 CLI와 개발 콘솔을 확인했다. 독립 wheel과 보호 문서 조정기, 평가와 제품 앱의 분리를 검증했다. 단계별 전체 교체 표와 전용 평가 HTTP 일부가 남았다. <a href="../../agent-work/2611-desktop-first/done/261126_011_stage-eval-contracts.md">평가 기반</a> · <a href="../../agent-work/2611-desktop-first/progress/261125_025_agent-stage-apis.md">025 단계 작업</a> · <a href="../../plans/eval-console/README.md">콘솔 설계</a></td>
+</tr>
+<tr>
+  <td><strong>공개 소개·온보딩</strong></td>
+  <td>제품의 약속, 데모, 설치·제한 안내와 공개 랜딩을 관리한다.</td>
+  <td><strong>부분 검증.</strong> 앱 저장소의 제품 소개는 출고 기록이 있다. 별도 <code>pooka/landing</code>의 정적 홈은 로컬 커밋 <code>6a475fc</code>까지 확인했다. 공개 배포는 확인이 남았다. 영문 랜딩은 별도 저장소의 <code>agent-work/misc/pending/261127_001_pooka-english-landing.md</code>에 아직 범위를 채우지 않은 로컬 태스크 초안이 있다. 설치 링크와 데모는 실제로 검증한 설치본·지원 조건에 맞춘다. <a href="../../agent-work/2611-desktop-first/done/261125_026_product-landing.md">앱 랜딩 작업</a> · <a href="../../docs/product-plan.md#%EA%B8%B0%EB%8A%A5-%EA%B2%80%EC%A6%9D%EA%B3%BC-%EC%A0%9C%ED%92%88%ED%99%94">제품화 기준</a></td>
+</tr>
+</tbody>
+</table>
+</div>
+
+</section>
+<section aria-labelledby="section-2"><h2 id="section-2">에픽 작업표</h2>
+<p>각 작업명을 열면 완료 조건과 검증 근거를 확인할 수 있다. 완료일은 태스크의 <code>completed-at</code> 기록을 따른다. <a href="../../agent-work/2611-desktop-first/README.md">에픽</a> · <a href="../../agent-work/2611-desktop-first/v1-checkpoints.md">v1 체크포인트</a> · <a href="../../agent-work/2611-desktop-first/phase-1-2-remaining.md">Phase 1·2 잔여 작업</a></p>
+<div class="table-wrap" role="region" aria-labelledby="section-2" tabindex="0">
+<table><thead><tr><th scope="col">상태</th><th scope="col">작업 · 기록</th><th scope="col">착수일</th><th scope="col">완료일</th></tr></thead><tbody>
+<tr><td>완료</td><td><a href="../../agent-work/2611-desktop-first/done/261125_001_electron-local-runtime.md">Electron 로컬 실행 기반</a></td><td>2026-11-25</td><td>2026-11-26</td></tr>
+<tr><td>완료</td><td><a href="../../agent-work/2611-desktop-first/done/261125_009_local-archify-mcp.md">로컬 CLI용 Archify 도구 연결</a></td><td>2026-11-25</td><td>2026-11-26</td></tr>
+<tr><td>완료</td><td><a href="../../agent-work/2611-desktop-first/done/261125_014_assistant-ui-prototype.md">assistant-ui 채팅 및 예약 실행 목업</a></td><td>2026-11-25</td><td>2026-11-26</td></tr>
+<tr><td>완료</td><td><a href="../../agent-work/2611-desktop-first/done/261125_015_local-only-runtime.md">로컬 전용 실행과 SQLite 기반</a></td><td>2026-11-25</td><td>2026-11-26</td></tr>
+<tr><td>완료</td><td><a href="../../agent-work/2611-desktop-first/done/261125_017_pooka-project-name.md">프로젝트 이름을 pooka로 변경</a></td><td>2026-11-25</td><td>2026-11-26</td></tr>
+<tr><td>완료</td><td><a href="../../agent-work/2611-desktop-first/done/261125_018_subscription-cli-chat.md">구독형 CLI 중심의 일반 채팅</a></td><td>2026-11-25</td><td>2026-11-25</td></tr>
+<tr><td>완료</td><td><a href="../../agent-work/2611-desktop-first/done/261125_019_ui-ux-planning-workspace.md">UI/UX 설계 작업공간</a></td><td>2026-11-25</td><td>2026-11-25</td></tr>
+<tr><td>완료</td><td><a href="../../agent-work/2611-desktop-first/done/261125_020_current-screen-inventory.md">현재 화면 역기획</a></td><td>기록 없음</td><td>2026-11-26</td></tr>
+<tr><td>완료</td><td><a href="../../agent-work/2611-desktop-first/done/261125_026_product-landing.md">pooka 랜딩과 교체 가능한 서비스 소개</a></td><td>2026-11-25</td><td>2026-11-25</td></tr>
+<tr><td>완료</td><td><a href="../../agent-work/2611-desktop-first/done/261126_001_agent-corpus-green.md">v1 테스트셋의 재현된 오답 수정</a></td><td>2026-11-26</td><td>2026-11-26</td></tr>
+<tr><td>완료</td><td><a href="../../agent-work/2611-desktop-first/done/261126_010_cli-session-view.md">실행 중 CLI 세션 보기</a></td><td>2026-11-26</td><td>2026-11-26</td></tr>
+<tr><td>완료</td><td><a href="../../agent-work/2611-desktop-first/done/261126_011_stage-eval-contracts.md">단계 평가 앱과 공용 계약 패키지</a></td><td>2026-11-26</td><td>2026-11-26</td></tr>
+<tr><td>완료</td><td><a href="../../agent-work/2611-desktop-first/done/261127_014_eval-console-backend.md">개발 평가 콘솔의 백엔드 지원</a></td><td>2026-11-27</td><td>2026-11-27</td></tr>
+<tr><td>폐기</td><td><a href="../../agent-work/2611-desktop-first/drop/261125_006_hosted-mode.md">독립 호스팅 웹 배포와 공개 검색</a></td><td>—</td><td>—</td></tr>
+<tr><td>폐기</td><td><a href="../../agent-work/2611-desktop-first/drop/261125_012_agent-pipeline-backend.md">데스크톱 에이전트 파이프라인 백엔드</a></td><td>2026-11-25</td><td>—</td></tr>
+<tr><td>폐기</td><td><a href="../../agent-work/2611-desktop-first/drop/261125_021_schedule-prompt-result.md">예약시간 · 프롬프트 · 결과</a></td><td>—</td><td>—</td></tr>
+<tr><td>대기</td><td><a href="../../agent-work/2611-desktop-first/pending/261126_002_protected-docx-output.md">보호 근거에 결합한 DOCX 결과</a></td><td>—</td><td>—</td></tr>
+<tr><td>대기</td><td><a href="../../agent-work/2611-desktop-first/pending/261126_004_windows-light-pii-gateway.md">저사양 Windows 경량 PII 경로</a></td><td>—</td><td>—</td></tr>
+<tr><td>대기</td><td><a href="../../agent-work/2611-desktop-first/pending/261126_005_windows-desktop-release.md">Windows 설치본과 트레이 실측</a></td><td>—</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261125_002_sqlite-desktop-storage.md">데스크톱 SQLite와 파일 저장</a></td><td>2026-11-25</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261125_003_local-pii-and-model-routing.md">로컬 PII와 모델 전송 경계</a></td><td>2026-11-25</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261125_004_macos-desktop-release.md">macOS 설치본과 첫 사용 검증</a></td><td>2026-11-25</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261125_005_desktop-browser.md">로컬 브라우저 읽기와 사용자 로그인 후 재개</a></td><td>2026-11-25</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261125_007_cli-agent-runtime.md">작업 유형별 실행기 우선순위</a></td><td>2026-11-25</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261125_008_bundled-skills-and-office-workflow.md">기본 스킬과 Office 문서·버전 관리</a></td><td>2026-11-25</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261125_010_chat-room-web-monitoring.md">채팅방별 로컬 웹 모니터링</a></td><td>2026-11-25</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261125_011_agent-pipeline-eval.md">에이전트 파이프라인 평가 세트와 측정</a></td><td>2026-11-25</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261125_013_agent-pipeline-frontend.md">프런트엔드 에이전트 작업·문서 검토 흐름</a></td><td>2026-11-25</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261125_016_document-contracts.md">공통 문서 표현과 타입이 지정된 JSON 변경안</a></td><td>2026-11-25</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261125_022_agent-runtime-contract.md">교체 가능한 에이전트 런타임 계약</a></td><td>2026-11-26</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261125_023_zero-ui-workspace.md">현재 화면에서 업무별 선택과 반복 입력 줄이기</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261125_024_design-system.md">pooka 디자인 시스템 적용</a></td><td>2026-11-25</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261125_025_agent-stage-apis.md">에이전트 라이브러리 병렬 개발과 단계별 API 평가 계획</a></td><td>2026-11-26</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261126_003_bundled-skill-packaging.md">설치본의 기본 스킬 패키징과 도구 연결</a></td><td>2026-11-26</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261126_020_daily-summary-consent.md">예약 외부 요약의 하루 단위 동의와 방문 화면 기본 보관</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261126_021_cli-pii-roundtrip-e2e.md">실제 Claude Code·Codex의 개인정보 가명처리 왕복 E2E (NAT-07)</a></td><td>2026-11-26</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261126_022_agent-chat-basics.md">CLI 에이전트 채팅의 기본 경험</a></td><td>2026-11-26</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261126_023_file-pseudonymization.md">파일 가명 사본과 복원</a></td><td>2026-11-26</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_001_stage-ports-and-fixtures.md">공용 단계 포트와 합성 픽스처</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_002_workbook-reader-stage.md">L1 Excel 읽기 독립 교체</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_003_document-source-stage.md">L1 한글·문서 추출 단계</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_004_document-entity-stage.md">L2 문서 정규화와 엔티티 연결</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_005_document-proposal-stage.md">L5 응답·제안 검증과 Excel 초안 계약</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_006_document-publication-stage.md">L6 문서 게시·승인·복구 단계</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_007_protected-workflow-integration.md">보호 문서 단계 조립과 제품 HTTP 검증</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_008_privacy-stage-integration.md">L3 개인정보 보호 준비·금고 조립</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_009_local-runtime-stage-integration.md">L4 로컬 실행기·발신 조립</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_010_browser-capture-stage.md">브라우저 수집 단계 분리</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_011_web-snapshot-comparison.md">웹 스냅샷 비교 단계 분리</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_012_schedule-worker-assembly.md">로컬 예약 워커와 게시 경계 조립</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_013_schedule-task-registration.md">채팅 예약 제안과 명시적 등록</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_015_image-prompt-masking.md">이미지 영구 가림과 AI 프롬프트 치환자</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_016_module-benchmarks.md">모듈별 라이브러리 조사와 로컬 벤치마크</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_017_html-report-templates.md">프로젝트 HTML 보고서와 네 가지 양식</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_018_user-journey-verification.md">Phase 1·2 사용자 흐름 실검증</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_019_desktop-checklist-cycle.md">데스크톱 기획 대조와 마감 체크리스트 한 사이클</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_020_phase-mocks.md">주요 페이즈의 독립 목업과 인계 테스트</a></td><td>2026-11-27</td><td>—</td></tr>
+<tr><td>대기</td><td>수동 · <a href="../../agent-work/manual-task/261126_012_native-cli-round-trip.md">로그인한 Claude Code·Codex 실제 왕복 기록 (NAT-01·NAT-06)</a></td><td>—</td><td>—</td></tr>
+</tbody></table>
+</div>
+</section>
+</main>
+  </div>
+  <script>
+    (() => {
+      "use strict";
+      if (document.body.dataset.documentId === "index") return;
+      const main = document.querySelector("main");
+      const actions = document.getElementById("report-actions");
+      const edit = document.getElementById("edit-report");
+      const help = document.getElementById("edit-help");
+      const status = document.getElementById("report-status");
+      const fieldSelector = "h1, h2, h3, .summary, .meta dt, .meta dd, section p, section li, th, td, pre code";
+      let editing = false;
+      let dirty = false;
+
+      function setEditing(enabled) {
+        editing = enabled;
+        for (const field of main.querySelectorAll(fieldSelector)) {
+          if (enabled && !field.closest("nav") && !field.querySelector(fieldSelector)) {
+            field.setAttribute("contenteditable", "plaintext-only");
+          } else {
+            field.removeAttribute("contenteditable");
+          }
+        }
+        main.querySelectorAll("[data-row-tools]").forEach(tools => tools.remove());
+        if (enabled) main.querySelectorAll("table").forEach(addTableTools);
+        edit.setAttribute("aria-pressed", String(enabled));
+        edit.textContent = enabled ? "편집 마침" : "편집";
+        help.hidden = !enabled;
+        status.className = !enabled && dirty ? "notice" : "sr-only";
+        status.textContent = enabled ? help.textContent : (dirty ? "편집을 마쳤습니다. HTML 저장으로 변경 내용을 보관하세요." : "편집을 마쳤습니다.");
+      }
+
+      function addTableTools(table) {
+        const body = table.tBodies[0];
+        const width = table.tHead?.rows[0]?.cells.length;
+        if (!body || !width) return;
+        const controls = document.createElement("div");
+        controls.className = "row-tools";
+        controls.setAttribute("data-row-tools", "");
+        controls.setAttribute("role", "group");
+        const heading = table.closest("section").querySelector("h2");
+        controls.setAttribute("aria-labelledby", heading.id);
+
+        function button(label, action) {
+          const element = document.createElement("button");
+          element.type = "button";
+          element.textContent = label;
+          element.addEventListener("click", action);
+          controls.append(element);
+          return element;
+        }
+
+        button("행 추가", () => {
+          const row = body.insertRow();
+          for (let i = 0; i < width; i++) row.insertCell().setAttribute("contenteditable", "plaintext-only");
+          remove.disabled = false;
+          dirty = true;
+          row.cells[0].focus();
+          status.textContent = heading.textContent + " 표 끝에 행을 추가했습니다.";
+        });
+        let removed = null;
+        let removedIndex = 0;
+        const remove = button("마지막 행 삭제", () => {
+          removedIndex = body.rows.length - 1;
+          removed = body.rows[removedIndex];
+          if (!removed) return;
+          removed.remove();
+          dirty = true;
+          remove.disabled = body.rows.length === 0;
+          undo.hidden = false;
+          undo.focus();
+          status.textContent = heading.textContent + " 표의 마지막 행을 삭제했습니다.";
+        });
+        const undo = button("삭제 취소", () => {
+          if (!removed) return;
+          body.insertBefore(removed, body.rows[removedIndex] || null);
+          removed = null;
+          undo.hidden = true;
+          remove.disabled = false;
+          remove.focus();
+          status.textContent = "삭제한 행을 복원했습니다.";
+        });
+        remove.disabled = body.rows.length === 0;
+        undo.hidden = true;
+        (table.closest(".table-wrap") || table).after(controls);
+      }
+
+      function filenameForTitle(title, fallback) {
+        const cleaned = title.normalize("NFC")
+          .replace(/[<>:"/\\|?*\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, " ")
+          .replace(/\s+/g, " ").replace(/\.html?$/i, "").trim();
+        const short = Array.from(cleaned).slice(0, 60).join("").replace(/^[. ]+|[. ]+$/g, "");
+        if (!short) return fallback;
+        const reserved = /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|(?:com|lpt)[0-9¹²³]) *(?:\.|$)/i;
+        return reserved.test(short) ? "_" + short : short;
+      }
+
+      // Reopening a saved report starts in reading mode and rebuilds the editor.
+      function saveReport() {
+        const copy = document.documentElement.cloneNode(true);
+        copy.querySelectorAll("[data-row-tools]").forEach(tools => tools.remove());
+        copy.querySelectorAll("[contenteditable]").forEach(field => field.removeAttribute("contenteditable"));
+        copy.querySelector("#report-actions").hidden = true;
+        copy.querySelector("#edit-help").hidden = true;
+        const editCopy = copy.querySelector("#edit-report");
+        editCopy.textContent = "편집";
+        editCopy.setAttribute("aria-pressed", "false");
+        const statusCopy = copy.querySelector("#report-status");
+        statusCopy.textContent = "";
+        statusCopy.className = "sr-only";
+        const bodyCopy = copy.querySelector("body");
+        const documentId = bodyCopy.dataset.documentId;
+        const fromTemplate = documentId.endsWith("-template");
+        const kind = copy.querySelector(".kind");
+        const heading = copy.querySelector("main h1");
+        if (fromTemplate) {
+          kind.textContent = kind.textContent.replace(/\s+양식$/, "");
+          bodyCopy.dataset.documentId = documentId.slice(0, -"-template".length);
+          bodyCopy.setAttribute("data-named-report", "");
+        }
+        const title = heading.textContent.trim() || kind.textContent.trim() || "POOKA 보고서";
+        if (!heading.textContent.trim()) heading.textContent = title;
+        copy.querySelector("title").textContent = title;
+        const filename = bodyCopy.hasAttribute("data-named-report")
+          ? filenameForTitle(title, bodyCopy.dataset.documentId)
+          : documentId;
+        const blob = new Blob(["<!doctype html>\n", copy.outerHTML], { type: "text/html;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename + ".html";
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+        dirty = false;
+        status.className = "notice";
+        status.textContent = "HTML 파일 다운로드를 시작했습니다.";
+      }
+
+      main.addEventListener("input", event => {
+        if (!editing) return;
+        if (!dirty) {
+          status.className = "sr-only";
+          status.textContent = "";
+        }
+        dirty = true;
+        event.target.closest("[contenteditable]")?.setAttribute("data-edited-text", "");
+        const heading = event.target.closest("h1, h2, h3");
+        if (!heading) return;
+        if (heading.tagName === "H1") document.title = heading.textContent.trim() || "POOKA 보고서";
+        if (heading.id) {
+          for (const link of main.querySelectorAll("nav a[href^='#']")) {
+            if (link.hash === "#" + heading.id) link.textContent = heading.textContent;
+          }
+        }
+      });
+      // A URL or markup pasted into a field is text. Keep source links usable in reading mode.
+      main.addEventListener("drop", event => { if (editing) event.preventDefault(); });
+      main.addEventListener("click", event => {
+        if (editing && event.target.closest("[contenteditable] a")) event.preventDefault();
+      });
+      edit.addEventListener("click", () => setEditing(!editing));
+      document.getElementById("save-report").addEventListener("click", saveReport);
+      document.getElementById("print-report").addEventListener("click", () => window.print());
+      actions.hidden = false;
+    })();
+  </script>
+</body>
+</html>
