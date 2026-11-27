@@ -232,7 +232,7 @@ export function ChatContainer({
                     data-reading-width={readingWidth}
                     className={`${styles.readingRegion} flex min-h-0 min-w-0 flex-1 flex-col`}
                   >
-                    <header className="min-h-bar flex shrink-0 items-center justify-between gap-2 border-b px-4 py-1">
+                    <header className="workspace-toolbar flex shrink-0 items-center justify-between gap-2 px-4">
                       <div className="flex min-w-0 items-center gap-2">
                         <Button
                           type="button"

@@ -429,23 +429,25 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
         <div
           className={cn(
             styles.rail,
-            "bg-background w-12 shrink-0 flex-col items-center border-r py-4",
+            "bg-background border-workspace-divider w-12 shrink-0 flex-col items-center border-r",
             className,
           )}
         >
+          <div className="workspace-toolbar flex w-full shrink-0 items-center justify-center">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="size-control p-0 pointer-coarse:size-11"
+              onClick={() => setIsCollapsed(false)}
+              aria-label="Expand conversations sidebar"
+            >
+              <ChevronRight className="h-4 w-4" aria-hidden />
+            </Button>
+          </div>
           <Button
             variant="ghost"
             size="sm"
-            className="size-control mb-4 p-0 pointer-coarse:size-11"
-            onClick={() => setIsCollapsed(false)}
-            aria-label="Expand conversations sidebar"
-          >
-            <ChevronRight className="h-4 w-4" aria-hidden />
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="size-control p-0 pointer-coarse:size-11"
+            className="size-control mt-2 p-0 pointer-coarse:size-11"
             onClick={newChat}
             title="New Chat"
             aria-label="New chat"
@@ -460,11 +462,11 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
           className={cn(
             styles.roomList,
             styles.sidebar,
-            "bg-background shrink-0 flex-col border-r",
+            "bg-background border-workspace-divider shrink-0 flex-col border-r",
             className,
           )}
         >
-          <div className="min-h-bar flex items-center gap-1 border-b px-2">
+          <div className="workspace-toolbar flex shrink-0 items-center gap-1 px-2">
             <h2
               className="text-body min-w-0 flex-1 truncate font-semibold"
               title={t("conversations")}
@@ -494,7 +496,7 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
             data-density={density}
             className={cn(
               styles.roomList,
-              "bg-background fixed inset-y-0 left-0 z-50 flex flex-col border-r",
+              "bg-background border-workspace-divider fixed inset-y-0 left-0 z-50 flex flex-col border-r",
             )}
             onOpenAutoFocus={() => {
               sidebarOpener.current =
@@ -521,7 +523,7 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
               }
             }}
           >
-            <div className="min-h-bar flex shrink-0 items-center gap-1 border-b px-2">
+            <div className="workspace-toolbar flex shrink-0 items-center gap-1 px-2">
               <DialogPrimitive.Title
                 className="text-body min-w-0 flex-1 truncate font-semibold"
                 title={t("conversations")}

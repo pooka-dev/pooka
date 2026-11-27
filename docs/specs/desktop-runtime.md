@@ -33,6 +33,8 @@ make desktop
 
 상단 톱니바퀴 **Appearance settings**를 누르면 채팅 위에 화면 설정을 연다. 값을 바꾸고 Escape나 닫기 버튼으로 돌아오면 열린 방과 작성 중인 입력이 이어진다. 전체 설정의 첫 화면인 **Settings → Appearance**에도 같은 조작이 있다.
 
+앱 헤더, 대화 목록과 채팅 작업줄의 구분선은 선택한 팔레트를 따른다. 나란히 놓인 목록과 채팅의 구분선은 목록을 접거나 화면 크기를 조절한 뒤에도 같은 높이에 놓인다.
+
 | 설정 | 조절 범위 | 기본값 |
 | --- | --- | --- |
 | Color scheme · Dark theme · Theme accent color | 라이트·다크·시스템, POOKA Dark와 오픈소스 다크 팔레트 7개, 사용자 지정 강조색 | 시스템, POOKA Dark, 테마 강조색 |

@@ -194,7 +194,7 @@ export function Header() {
 
   return (
     <header className="bg-background z-40 w-full shrink-0">
-      <div className="min-h-bar flex flex-wrap items-center justify-between gap-x-2 border-b px-3">
+      <div className="workspace-toolbar flex flex-wrap items-center justify-between gap-x-2 px-3">
         <div className="flex min-w-0 items-center gap-1 sm:gap-2">
           <DialogTrigger asChild>
             <Button variant="ghost" size="icon" className="lg:hidden" aria-label={t("toggleMenu")}>

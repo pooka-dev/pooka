@@ -29,7 +29,7 @@ export function AppearanceSettingsButton() {
           aria-describedby={undefined}
           className="bg-background rounded-dialog shadow-dialog fixed top-1/2 left-1/2 z-[55] grid max-h-[calc(100dvh-1.5rem)] w-[calc(100%_-_1.5rem)] max-w-[46rem] -translate-x-1/2 -translate-y-1/2 grid-rows-[auto_minmax(0,1fr)] border"
         >
-          <header className="flex min-w-0 items-center justify-between gap-2 border-b px-4 py-2">
+          <header className="border-workspace-divider flex min-w-0 items-center justify-between gap-2 border-b px-4 py-2">
             <Dialog.Title className="text-title min-w-0 wrap-anywhere">{t("title")}</Dialog.Title>
             <Dialog.Close asChild>
               <Button

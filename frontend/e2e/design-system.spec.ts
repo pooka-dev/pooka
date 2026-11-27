@@ -438,3 +438,65 @@ test("dark palettes preview in light, follow System, and restore from the saved 
   await expect(saved).toHaveValue("default");
   await expectNoHorizontalOverflow(page.getByRole("main"));
 });
+
+test("workspace dividers share the active palette and line up across the chat columns", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1320, height: 860 });
+  await openChat(page, "dark");
+
+  const appBar = page.getByRole("banner").locator(".workspace-toolbar");
+  const roomBar = page.getByRole("region", { name: "에이전트 대화" }).locator("header");
+  const sidebar = page.locator("aside[data-room-width]");
+  const sidebarBar = sidebar.locator(".workspace-toolbar");
+  const divider = (locator: Locator) =>
+    locator.evaluate((element) => {
+      const line = getComputedStyle(element, "::after");
+      return {
+        color: line.borderBottomColor,
+        width: line.borderBottomWidth,
+        y: element.getBoundingClientRect().bottom,
+      };
+    });
+
+  async function expectAligned(listBar: Locator) {
+    const [app, room, list] = await Promise.all([appBar, roomBar, listBar].map(divider));
+    expect(app.width).toBe("1px");
+    expect(room.width).toBe("1px");
+    expect(list.width).toBe("1px");
+    expect([app.color, room.color, list.color]).toEqual([app.color, app.color, app.color]);
+    expect(room.y).toBeCloseTo(list.y, 1);
+  }
+
+  await expect(sidebarBar).toBeVisible();
+  const initialColor = (await divider(appBar)).color;
+  await expectAligned(sidebarBar);
+  const opener = page.getByRole("button", { name: "Appearance settings" });
+  await opener.click();
+  const panel = page.getByRole("dialog", { name: "Appearance settings" });
+  await panel.getByRole("combobox", { name: "Dark theme" }).selectOption("nord");
+  await setValue(panel.getByRole("slider", { name: "Interface size", exact: true }), "125");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("html")).toHaveCSS("font-size", "20px");
+  await expect.poll(async () => (await divider(appBar)).color).not.toBe(initialColor);
+
+  await expectAligned(sidebarBar);
+  expect(await sidebar.evaluate((element) => getComputedStyle(element).borderRightColor))
+    .toBe((await divider(appBar)).color);
+  await page.screenshot({ path: testInfo.outputPath("aligned-nord-toolbars.png") });
+
+  await page.getByRole("button", { name: "Collapse conversations sidebar" }).click();
+  const expand = page.getByRole("button", { name: "Expand conversations sidebar" });
+  await expect(expand).toBeVisible();
+  await expectAligned(expand.locator(".."));
+  await expand.click();
+
+  await page.setViewportSize({ width: 720, height: 520 });
+  await page.getByRole("button", { name: "채팅방 목록 열기" }).click();
+  const drawerBar = page.getByRole("dialog", { name: "Conversations" }).locator(".workspace-toolbar");
+  const appToolbar = page.locator("header > .workspace-toolbar");
+  expect((await divider(drawerBar)).color).toBe((await divider(appToolbar)).color);
+  await page.emulateMedia({ forcedColors: "active" });
+  expect((await divider(drawerBar)).width).toBe("1px");
+  expect((await divider(drawerBar)).color).toBe((await divider(appToolbar)).color);
+});

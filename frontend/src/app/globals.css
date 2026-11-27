@@ -7,6 +7,7 @@
   --destructive-red-foreground: oklch(98.5% 0 0);
   --destructive-red-dark: oklch(70% 0.16 25);
   --destructive-red-dark-foreground: oklch(20% 0.04 27);
+  --workspace-divider: color-mix(in oklab, var(--color-border) 72%, var(--color-background));
 }
 
 /* =========================================================================
@@ -117,6 +118,29 @@
   --color-action-foreground: var(--pooka-action-foreground, var(--color-primary-foreground));
   --color-action-hover: var(--pooka-action-hover, color-mix(in srgb, var(--color-primary) 90%, var(--color-background)));
   --color-action-border: var(--pooka-action-border, transparent);
+  --color-workspace-divider: var(--workspace-divider);
+}
+
+@utility workspace-toolbar {
+  position: relative;
+  isolation: isolate;
+  min-block-size: var(--spacing-bar);
+  padding-block: var(--spacing);
+
+  /* The divider does not add a pixel to the height of an adjacent toolbar. */
+  &::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset-inline: 0;
+    inset-block-end: 0;
+    border-block-end: 1px solid var(--workspace-divider);
+    pointer-events: none;
+  }
+
+  @media (pointer: coarse) {
+    min-block-size: calc(2.75rem + 2 * var(--spacing));
+  }
 }
 
 /* Dark theme — softer near-black */
