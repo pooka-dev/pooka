@@ -83,15 +83,57 @@ jobs:
         run: npm run test:coverage
         working-directory: frontend
 
-      - name: Install Playwright browsers
-        run: npx playwright install --with-deps
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.2.0
+
+      - name: Prepare the document runtime
+        run: |
+          uv sync --directory backend --locked --no-dev --python 3.12
+          make kordoc
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
         working-directory: frontend
 
-      - name: Run E2E tests
-        run: npm run test:e2e
-        working-directory: frontend
+      - name: Run product workbench E2E tests
+        shell: bash
         env:
           CI: true
+          ENVIRONMENT: local
+          AI_MODEL: demo
+          BACKEND_URL: http://127.0.0.1:8000
+          NEXT_PUBLIC_WS_URL: ws://127.0.0.1:8000
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3000
+          COOKIE_SECURE: 'false'
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: |
+          run_dir=$(mktemp -d "$RUNNER_TEMP/pooka-e2e.XXXXXXXX")
+          export SQLITE_DB_PATH="$run_dir/pooka.sqlite3"
+          export MEDIA_DIR="$run_dir/media"
+          export OFFICE_WORKSPACE_DIR="$MEDIA_DIR/workspaces"
+          export SECRET_KEY
+          SECRET_KEY=$(openssl rand -hex 32)
+
+          (cd backend && .venv/bin/pooka db upgrade)
+          npm --prefix frontend run build
+
+          (cd backend && exec .venv/bin/pooka server run --host 127.0.0.1 --port 8000) >"$run_dir/backend.log" 2>&1 &
+          backend_pid=$!
+          (cd frontend && exec node node_modules/next/dist/bin/next start --hostname 127.0.0.1 -p 3000) >"$run_dir/frontend.log" 2>&1 &
+          frontend_pid=$!
+          cleanup() {
+            status=$?
+            kill "$backend_pid" "$frontend_pid" 2>/dev/null || true
+            wait "$backend_pid" "$frontend_pid" 2>/dev/null || true
+            if [[ "$status" -ne 0 ]]; then
+              tail -n 100 "$run_dir/backend.log" "$run_dir/frontend.log"
+            fi
+          }
+          trap cleanup EXIT
+
+          curl -fsS --max-time 5 --retry 60 --retry-all-errors --retry-delay 1 --retry-max-time 60 "$BACKEND_URL/api/v1/health/ready" > /dev/null
+          curl -fsS --max-time 5 --retry 60 --retry-all-errors --retry-delay 1 --retry-max-time 60 "$PLAYWRIGHT_BASE_URL/chat" > /dev/null
+          npm --prefix frontend run test:e2e -- --project=chromium --no-deps e2e/workbench.spec.ts
 
   security:
     name: Security Scan
@@ -107,15 +149,13 @@ jobs:
       - name: Set up Python
         run: uv python install 3.12
 
-      - name: Install dependencies
-        run: uv sync --directory backend --dev
-
-      - name: Install pip-audit
-        run: uv pip install pip-audit
-
-      - name: Run pip-audit
-        run: uv run pip-audit --require-hashes=false --progress-spinner=off
-        working-directory: backend
+      - name: Audit locked desktop Python dependencies
+        run: |
+          requirements="$RUNNER_TEMP/pooka-runtime-requirements.txt"
+          uv export --directory backend --locked --no-dev --no-emit-project \
+            --extra image-ocr --extra korean-ner --output-file "$requirements"
+          uvx --python 3.12 pip-audit@2.10.1 --require-hashes --disable-pip \
+            --progress-spinner=off -r "$requirements"
 
   docker:
     runs-on: ubuntu-latest

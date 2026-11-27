@@ -48,4 +48,4 @@ links: [261127_004_prerelease-feedback, 261125_013_agent-pipeline-frontend]
 ## 검증
 
 - 프런트 타입 검사, 변경 파일 ESLint, 단위 68개 및 Chromium 작업대 4개 통과. 중앙·하단 진입과 키보드로 닫은 뒤 복귀, 명시적 방 생성 전 빈 방 목록을 검증했다.
-- RC 2 DMG를 마운트해 첫 화면에서 **문서 작업 열기**로 방을 만들고 심은 HWP 근거로 Excel 승인을 확인했다. [RC 2 배포 기록](../progress/261127_009_private-rc2.md)
+- RC 2 DMG를 마운트해 첫 화면에서 **문서 작업 열기**로 방을 만들고 심은 HWP 근거로 Excel 승인을 확인했다. [RC 2 배포 기록](261127_009_private-rc2.md)
