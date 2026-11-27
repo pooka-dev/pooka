@@ -22,10 +22,12 @@ import type { AttentionItem } from "./attention";
 const tabPanelClass = "mt-0 min-h-0 min-w-0 overflow-y-auto px-4 pt-1 pb-4";
 const tabClass = "min-w-0 grow basis-1/4 wrap-anywhere whitespace-normal";
 
-function RoomContent({ roomId, files, target }: { roomId: string; files: ChatMessageFile[]; target?: AttentionItem }) {
+function RoomContent({ roomId, files, target, approvedRunId }: {
+  roomId: string; files: ChatMessageFile[]; target?: AttentionItem; approvedRunId?: string;
+}) {
   const documentTab = useRef<HTMLButtonElement>(null);
   const [tab, setTab] = useState(target?.rule_id ? "monitors" : "documents");
-  const [selectedRunId, setSelectedRunId] = useState(target?.kind === "document" ? target.run_id : undefined);
+  const [selectedRunId, setSelectedRunId] = useState(target?.kind === "document" ? target.run_id : approvedRunId);
   const [snapshot, setSnapshot] = useState<{ id: string; filename: string }>();
   return (
     <Tabs
@@ -79,6 +81,7 @@ function RoomContent({ roomId, files, target }: { roomId: string; files: ChatMes
 
 export function RoomWorkbench({
   target,
+  approvedRunId,
   files,
   busy,
   open,
@@ -86,6 +89,7 @@ export function RoomWorkbench({
   onCloseAutoFocus,
 }: {
   target?: AttentionItem;
+  approvedRunId?: string;
   files: ChatMessageFile[];
   busy: boolean;
   open: boolean;
@@ -113,7 +117,8 @@ export function RoomWorkbench({
           </DialogDescription>
         </DialogHeader>
         {currentConversationId ? (
-          <RoomContent key={currentConversationId + (target?.run_id ?? "")} roomId={currentConversationId} files={files}
+          <RoomContent key={currentConversationId + (target?.run_id ?? approvedRunId ?? "")}
+            roomId={currentConversationId} files={files} approvedRunId={approvedRunId}
             target={target?.room_id === currentConversationId ? target : undefined} />
         ) : (
           <div className="min-w-0 space-y-4 overflow-auto p-4">

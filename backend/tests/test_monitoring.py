@@ -103,13 +103,15 @@ async def test_capture_checkpoints_approval_and_delta(database):
                 items = await pending_attention(db, room.user_id)
                 assert [(item.kind, item.run_id) for item in items] == [("login", run_id)]
                 assert await pending_attention(db, uuid4()) == []
-                with pytest.raises(AlreadyExistsError):
-                    await service.act(
-                        db,
-                        await service.get_rule(db, room.id, rule.id),
-                        "resume",
-                        expected_run=uuid4(),
-                    )
+                for action in ("resume", "cancel"):
+                    with pytest.raises(AlreadyExistsError):
+                        await service.act(
+                            db,
+                            await service.get_rule(db, room.id, rule.id),
+                            action,
+                            expected_run=uuid4(),
+                        )
+                assert (await db.get(MonitorRun, run_id)).status == "WAITING_AUTH"
             if step == "first":
                 assert await pending_attention(db, room.user_id) == []
     async with factory.begin() as db:
@@ -133,15 +135,23 @@ async def test_attention_hides_consent_after_a_grant(database, monkeypatch):
                 rule_id=rule.id,
                 occurrence=f"synthetic-{offset}",
                 status="EXTERNAL_CONSENT_REQUIRED",
-                source_url="https://fixture.invalid/",
+                source_url=current.url,
                 created_at=now - timedelta(minutes=offset),
             )
             db.add(previous)
         await db.flush()
         items = await pending_attention(db, room.user_id)
         assert [(item.kind, item.run_id) for item in items] == [("consent", previous.id)]
-        current.allow_external = True
-        consent.grant(current)
+        assert previous is not None
+        with pytest.raises(AlreadyExistsError):
+            await service.grant_blocked_run_consent(
+                db, current, uuid4(), "https://fixture.invalid/api", "managed", current.timezone
+            )
+        assert not current.allow_external
+        await service.grant_blocked_run_consent(
+            db, current, previous.id, "https://fixture.invalid/api", "managed", current.timezone
+        )
+        assert current.active_id is None and current.last_status == "EXTERNAL_CONSENT_REQUIRED"
         assert await pending_attention(db, room.user_id) == []
 
 

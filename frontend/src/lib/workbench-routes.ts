@@ -40,6 +40,7 @@ const allowed = {
     `${monitors}/(?:preview|search|schedule-detection|proposals)`,
     `${monitors}/proposals/${uuid}/confirm`,
     `${monitors}/${uuid}/(?:run|resume|confirm|skip|cancel)`,
+    `${monitors}/${uuid}/runs/${uuid}/consent`,
   ],
   PUT: [
     column,

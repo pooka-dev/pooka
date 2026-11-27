@@ -152,7 +152,7 @@ it("asks before leaving a room with a running attempt", async () => {
   const leave = vi.fn();
   act(() => useCliRunGuardStore.getState().guard(leave));
   expect(
-    await screen.findByText("다른 방으로 이동하면 이 실행의 연결이 종료됩니다."),
+    await screen.findByText("이 채팅을 나가면 실행 연결이 종료됩니다."),
   ).toBeVisible();
   expect(screen.getByRole("button", { name: "이 방에 머물기" })).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: "이 방에 머물기" }));

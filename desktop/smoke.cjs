@@ -164,24 +164,74 @@ async function approveWorkbook(app, page, root) {
   const approved = await approval.json();
   assert.equal(approved.status, "APPROVED");
   assert.equal(approved.is_current, true);
-  const card = page.getByRole("heading", { name: "현재 확정본" }).locator("..");
   const url = new URL(approval.url()).pathname.replace(/\/approve$/, "/approved-file");
   const destination = path.join(fs.realpathSync(root), "승인본-사본.xlsx");
-  await card.getByRole("button", { name: "확정본 보기" }).click();
-  await app.evaluate(({ dialog }, target) => {
+  await page.getByRole("button", { name: "근거와 기준값 확인" }).click();
+  await page.getByRole("checkbox", { name: /15000/ }).first().check();
+  await page.getByText("변경 값 직접 입력", { exact: true }).click();
+  await page.getByLabel("자료형").selectOption("number");
+  await page.getByLabel("새 값").fill("16000");
+  const [draftResponse] = await Promise.all([
+    page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/propose")),
+    page.getByRole("button", { name: "로컬 초안 생성" }).click(),
+  ]);
+  assert.equal(draftResponse.status(), 200);
+  const nextDraft = await draftResponse.json();
+  const nextApproval = new URL(draftResponse.url()).pathname.replace(/\/propose$/, "/approve");
+
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "채팅의 확정본 보기", exact: true }).click();
+  await app.evaluate(({ dialog }) => {
     const original = dialog.showSaveDialog;
-    dialog.showSaveDialog = async () => {
-      dialog.showSaveDialog = original;
-      return { canceled: false, filePath: target };
-    };
-  }, destination);
+    globalThis.smokeApprovedDialog = new Promise((opened) => {
+      dialog.showSaveDialog = async (_parent, options) => {
+        dialog.showSaveDialog = original;
+        opened(options);
+        return new Promise((complete) => { globalThis.smokeCompleteApprovedDialog = complete; });
+      };
+    });
+  });
   await page.getByRole("button", { name: "사본 저장", exact: true }).click();
+  const options = await app.evaluate(() => globalThis.smokeApprovedDialog);
+  assert.ok(options.title.includes(approved.id.slice(0, 8)));
+  assert.ok(options.defaultPath.endsWith("-" + approved.id.slice(0, 8) + ".xlsx"));
+
+  try {
+    const response = await app.evaluate(async ({ BrowserWindow }, { origin, approve, base }) => {
+      const primary = BrowserWindow.getAllWindows().find((view) => view.webContents.getURL().startsWith(origin));
+      const other = new BrowserWindow({ show: false, webPreferences: { session: primary.webContents.session, sandbox: true } });
+      try {
+        await other.loadURL(origin + "/chat");
+        return await other.webContents.executeJavaScript(
+          "(async () => { const response = await fetch(" + JSON.stringify(approve) +
+          ", { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: " +
+          JSON.stringify(JSON.stringify({ base_version_id: base, confirm_unverified: true })) +
+          " }); return { status: response.status, body: await response.json() }; })()"
+        );
+      } finally {
+        other.destroy();
+      }
+    }, { origin: new URL(approval.url()).origin, approve: nextApproval, base: nextDraft.base_version_id });
+    assert.equal(response.status, 200);
+    assert.equal(response.body.id, nextDraft.id);
+    assert.equal(response.body.is_current, true);
+  } finally {
+    await app.evaluate((_, target) => {
+      globalThis.smokeCompleteApprovedDialog({ canceled: false, filePath: target });
+    }, destination);
+  }
   await page.getByText("저장 위치 · " + destination).waitFor({ timeout: 15000 });
   const bytes = await page.evaluate(async (url) => {
     const response = await fetch(url);
     return [...new Uint8Array(await response.arrayBuffer())];
   }, url);
   assert.deepEqual(fs.readFileSync(destination), Buffer.from(bytes));
+  const newestBytes = await page.evaluate(async (target) => {
+    const response = await fetch(target);
+    if (!response.ok) throw Error("New approved copy unavailable: " + response.status);
+    return [...new Uint8Array(await response.arrayBuffer())];
+  }, nextApproval.replace(/\/approve$/, "/approved-file"));
+  assert.notDeepEqual(Buffer.from(newestBytes), Buffer.from(bytes));
   return url;
 }
 

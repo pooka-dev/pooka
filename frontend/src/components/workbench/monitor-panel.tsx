@@ -537,6 +537,36 @@ function RunHistory({
   );
 }
 
+function BlockedConsent({
+  rule, run, path, refresh,
+}: { rule: Rule; run: string; path: string; refresh: () => Promise<unknown> }) {
+  const engine = rule.summary_engine;
+  const destinations = useWorkbenchData<Record<string, string>>(
+    path.slice("/workbench/".length).replace(/\/[^/]+$/, "/external-destinations"),
+  );
+  const destination = engine && destinations.data?.[engine];
+  const action = useWorkbenchAction(refresh);
+  return (
+    <section className="bg-status-warning/10 rounded-card text-body space-y-2 p-3">
+      {action.isSuccess ? (
+        <p role="status">오늘의 전송 동의를 저장했습니다. 새 실행은 예약 목록에서 시작할 수 있습니다.</p>
+      ) : (
+        <>
+          <p>규칙 시간대의 오늘, 검사한 변경분을 {destination || "확인된 목적지"}로 보내도록 허용합니다.</p>
+          <p className={hintClass}>읽기 범위 · {rule.selector}{rule.response_scope ? ` · ${rule.response_scope.path} · ${rule.response_scope.field}` : ""}</p>
+          <Button type="button" size="decision" disabled={!destination || action.isPending}
+            onClick={() => action.mutate(() => apiClient.post(path + "/runs/" + run + "/consent", {
+              destination, engine, timezone: rule.timezone,
+            }))}>
+            오늘 외부 요약 허용
+          </Button>
+        </>
+      )}
+      <Notice error={destinations.error || action.error} />
+    </section>
+  );
+}
+
 function RuleCard({
   rule: r,
   path,
@@ -552,7 +582,7 @@ function RuleCard({
   onOpenDocument: OpenDocument;
   target?: AttentionItem;
 }) {
-  const [editing, setEditing] = useState(target?.kind === "consent");
+  const [editing, setEditing] = useState(false);
   const [history, setHistory] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const action = useWorkbenchAction(refresh);
@@ -565,7 +595,7 @@ function RuleCard({
   const busy = action.isPending;
   const waiting = r.last_status === "WAITING_AUTH";
   const selectedLogin = target?.kind === "login" ? target.run_id : undefined;
-  const stale = selectedLogin && (!waiting || (r.active_id != null && r.active_id !== selectedLogin));
+  const stale = selectedLogin && (!waiting || r.active_id !== selectedLogin);
   return (
     <section className={sectionClass} aria-busy={busy}>
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -590,6 +620,11 @@ function RuleCard({
           "예정 없음"
         )}
       </p>
+      {target && (
+        <p className={hintClass}>
+          선택한 시각 · <time dateTime={target.occurred_at}>{formatRunTime(target.occurred_at, r.timezone)}</time>
+        </p>
+      )}
       {safeLink(r.url) && (
         <a
           className="text-body text-link block wrap-anywhere underline underline-offset-2"
@@ -609,16 +644,22 @@ function RuleCard({
       {r.last_status && monitorStatusGuidance(r.last_status) && (
         <p className={hintClass}>{monitorStatusGuidance(r.last_status)}</p>
       )}
+      {target?.kind === "consent" && r.last_status === "EXTERNAL_CONSENT_REQUIRED" && !r.active_id && (
+        <BlockedConsent rule={r} run={target.run_id} path={path} refresh={refresh} />
+      )}
+      {target?.kind === "consent" && (r.last_status !== "EXTERNAL_CONSENT_REQUIRED" || r.active_id) && (
+        <p role="status" className={hintClass}>선택한 회차에서는 더 이상 전송 동의를 받을 수 없습니다.</p>
+      )}
       {stale && <p role="status" className={hintClass}>선택한 로그인 대기가 끝났습니다. 현재 예약 상태를 확인하세요.</p>}
-      {waiting && !stale && (
+      {waiting && !stale && (!target || selectedLogin) && (
         <div className="text-body bg-status-warning/10 rounded-card space-y-2 p-3">
           <p>ego-lite의 작업 창에서 로그인한 뒤 같은 작업을 재개하세요.</p>
-          <Button size="decision" disabled={busy} onClick={() => post("resume", selectedLogin ?? r.active_id)}>
+          <Button size="decision" disabled={busy || !r.active_id} onClick={() => post("resume", selectedLogin ?? r.active_id)}>
             로그인 완료 · 재개
           </Button>
         </div>
       )}
-      {r.missed_count > 0 && (
+      {!target && r.missed_count > 0 && (
         <div className="text-body bg-status-warning/10 rounded-card space-y-2 p-3">
           <p>놓친 예약 {r.missed_count}회를 한 번으로 묶었습니다.</p>
           <div className="flex flex-wrap items-center gap-2">
@@ -632,14 +673,18 @@ function RuleCard({
         </div>
       )}
       <div className="flex flex-wrap gap-2">
-        {waiting ||
-        r.last_status === "SUMMARIZING" ||
-        r.last_status === "RUNNING" ||
-        r.last_status === "QUEUED" ? (
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => post("cancel")}>
+        {(selectedLogin && !stale) || (!target && (
+          waiting || r.last_status === "SUMMARIZING" || r.last_status === "RUNNING" || r.last_status === "QUEUED"
+        )) ? (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy || !!stale || !r.active_id}
+            onClick={() => post("cancel", selectedLogin ?? r.active_id)}
+          >
             실행 취소
           </Button>
-        ) : (
+        ) : !target && (
           <Button
             variant="outline"
             size="sm"
@@ -649,22 +694,22 @@ function RuleCard({
             지금 확인
           </Button>
         )}
-        <Button
+        {!target && <Button
           variant="outline"
           size="sm"
           disabled={busy}
           onClick={() => action.mutate(() => apiClient.patch(path, { enabled: !r.enabled }))}
         >
           {r.enabled ? "예약 끄기" : "예약 켜기"}
-        </Button>
-        <Button
+        </Button>}
+        {!target && <Button
           variant="ghost"
           size="sm"
           aria-expanded={editing}
           onClick={() => setEditing(!editing)}
         >
           {r.task && r.task.kind !== "web" ? "관리" : "수정"}
-        </Button>
+        </Button>}
         <Button
           variant="ghost"
           size="sm"
@@ -674,7 +719,7 @@ function RuleCard({
           실행 기록
         </Button>
       </div>
-      {editing && (
+      {!target && editing && (
         <>
           {(!r.task || r.task.kind === "web") && (
             <MonitorForm
@@ -737,7 +782,7 @@ export function MonitorPanel({
   roomId,
   onUseSource,
   onOpenDocument,
-  target,
+  target: attentionTarget,
 }: {
   roomId: string;
   onUseSource: UseSource;
@@ -748,10 +793,16 @@ export function MonitorPanel({
   const query = useWorkbenchData<Rule[]>(path, 3000);
   const [adding, setAdding] = useState(false);
   const [creatingTask, setCreatingTask] = useState(false);
+  const [showList, setShowList] = useState(false);
+  const target = showList ? undefined : attentionTarget;
+  const visibleRules = target ? query.data?.filter((rule) => rule.id === target.rule_id) : query.data;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-heading font-semibold">이 방의 예약</h3>
+        <h3 className="text-heading font-semibold">{target ? "선택한 회차" : "이 방의 예약"}</h3>
+        {target ? (
+          <Button size="sm" variant="outline" onClick={() => setShowList(true)}>예약 목록으로</Button>
+        ) : (
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
@@ -776,6 +827,7 @@ export function MonitorPanel({
             {adding ? "입력 닫기" : "페이지 등록"}
           </Button>
         </div>
+        )}
       </div>
       {creatingTask && (
         <ScheduleDraft
@@ -801,7 +853,7 @@ export function MonitorPanel({
       )}
       <Notice error={query.error} />
       {query.isPending && <p className={hintClass}>예약 조회 중…</p>}
-      {query.data?.length === 0 && (
+      {!target && query.data?.length === 0 && (
         <p className={hintClass}>
           등록한 예약이 없습니다. 앱이 실행 중이고 기기가 깨어 있을 때 처리합니다.
         </p>
@@ -809,7 +861,7 @@ export function MonitorPanel({
       {target && query.data && !query.data.some((rule) => rule.id === target.rule_id) && (
         <p role="status" className={hintClass}>이 예약을 더 이상 열 수 없습니다.</p>
       )}
-      {query.data?.map((r) => (
+      {visibleRules?.map((r) => (
         <RuleCard
           key={r.id}
           rule={r}

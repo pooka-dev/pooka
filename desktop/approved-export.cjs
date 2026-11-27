@@ -15,15 +15,17 @@ async function saveCopy(response, destination, profile) {
   const target = path.join(directory, path.basename(destination));
   const temp = path.join(directory, ".pooka-copy-" + randomUUID());
   const file = await fs.open(temp, "wx", 0o600);
+  let cleanupWarning = false;
   try {
     await pipeline(Readable.fromWeb(response.body), file.createWriteStream());
     // Publish only the complete copy. link atomically fails if the filename exists.
     await fs.link(temp, target);
-    return target;
   } finally {
-    await file.close();
-    await fs.rm(temp, { force: true });
+    const reportCleanupFailure = () => { cleanupWarning = true; };
+    await file.close().catch(reportCleanupFailure);
+    await fs.rm(temp, { force: true }).catch(reportCleanupFailure);
   }
+  return { path: target, cleanupWarning };
 }
 
 function registerApprovedExport(view, { origin, token, profile, dialog }) {
@@ -38,8 +40,8 @@ function registerApprovedExport(view, { origin, token, profile, dialog }) {
     try {
       const stem = filename.replace(/\.xlsx$/i, "").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_");
       const target = await dialog.showSaveDialog(view, {
-        title: "확정본 사본 저장",
-        defaultPath: (stem || "확정본") + ".xlsx",
+        title: "확정본 사본 저장 · " + run.slice(0, 8),
+        defaultPath: (stem || "확정본") + "-" + run.slice(0, 8) + ".xlsx",
         filters: [{ name: "Excel", extensions: ["xlsx"] }],
       });
       if (target.canceled || !target.filePath) return { cancelled: true };
@@ -54,7 +56,7 @@ function registerApprovedExport(view, { origin, token, profile, dialog }) {
             response.headers.get("Content-Type") !== "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
           throw new Error("The approved document is unavailable");
         const saved = await saveCopy(response, target.filePath, profile);
-        return { cancelled: false, path: saved };
+        return { cancelled: false, ...saved };
       } finally {
         if (response.body && !response.body.locked) await response.body.cancel().catch(() => {});
       }

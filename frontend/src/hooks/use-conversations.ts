@@ -7,6 +7,7 @@ import { apiClient } from "@/lib/api-client";
 import { qk } from "@/lib/query-keys";
 import { getErrorMessage, setUrlParam } from "@/lib/utils";
 import { useConversationStore, useChatStore } from "@/stores";
+import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
 import type { Conversation, ConversationMessage, ConversationListResponse } from "@/types";
 
 interface CreateConversationResponse {
@@ -117,6 +118,40 @@ export function useConversations() {
   }, [loadMessages, queryClient]);
 
   const selectConversation = useCallback((id: string) => loadMessages(id, false), [loadMessages]);
+
+  const openConversationAfterLoad = useCallback(async (id: string) => {
+    const prior = useConversationStore.getState().currentConversationId;
+    const runningAtStart = useCliRunGuardStore.getState().busy;
+    activeMessageRequest?.abort();
+    const controller = new AbortController();
+    activeMessageRequest = controller;
+    try {
+      const response = await apiClient.get<MessagesResponse>(`/conversations/${id}/messages`, {
+        signal: controller.signal,
+      });
+      if (
+        activeMessageRequest !== controller ||
+        useConversationStore.getState().currentConversationId !== prior ||
+        (!runningAtStart && useCliRunGuardStore.getState().busy)
+      ) return false;
+      clearMessages();
+      setUrlParam("id", id);
+      useConversationStore.setState({
+        currentConversationId: id,
+        currentMessages: response.items,
+        isLoading: false,
+        error: null,
+      });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (activeMessageRequest === controller) {
+        activeMessageRequest = null;
+        setLoading(false);
+      }
+    }
+  }, [clearMessages, setLoading]);
 
   const loadingMoreRef = useRef(false);
 
@@ -254,6 +289,9 @@ export function useConversations() {
   );
 
   const startNewChat = useCallback(async () => {
+    activeMessageRequest?.abort();
+    activeMessageRequest = null;
+    setLoading(false);
     // A room with no model messages can still own documents, CLI sessions and schedules.
     clearMessages();
     setCurrentMessages([]);
@@ -262,7 +300,7 @@ export function useConversations() {
     // fresh /chat instead of the old conversation. The new id will be set
     // by the WS conversation_created event on first message.
     setUrlParam("id", null);
-  }, [clearMessages, setCurrentMessages, setCurrentConversationId]);
+  }, [clearMessages, setCurrentMessages, setCurrentConversationId, setLoading]);
 
   return {
     conversations,
@@ -275,6 +313,7 @@ export function useConversations() {
     hasMore: hasMoreRef.current,
     createConversation,
     selectConversation,
+    openConversationAfterLoad,
     archiveConversation,
     unarchiveConversation,
     deleteConversation,

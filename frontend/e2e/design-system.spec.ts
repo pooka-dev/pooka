@@ -216,6 +216,7 @@ test("room tabs reflow and resume the same waiting schedule once", async ({ page
   await page.setViewportSize({ width: 320, height: 600 });
   await openChat(page, "dark");
   const ruleId = randomUUID();
+  const selectedRun = randomUUID();
   const longTitle = "아주 긴 거래처 공지 제목과 다음 실행 기록을 함께 확인하는 업무 예약";
   let resumed: string[] = [];
   await page.route("**/api/workbench/conversations/*/monitors", (route) =>
@@ -231,12 +232,14 @@ test("room tabs reflow and resume the same waiting schedule once", async ({ page
           enabled: true,
           next_due: "2026-11-26T00:00:00Z",
           last_status: resumed.length ? "CHANGED" : "WAITING_AUTH",
+          active_id: resumed.length ? null : selectedRun,
           missed_count: 0,
         },
       ],
     }),
   );
-  await page.route(`**/monitors/${ruleId}/resume`, (route) => {
+  await page.route(`**/monitors/${ruleId}/resume?expected_run=*`, (route) => {
+    expect(new URL(route.request().url()).searchParams.get("expected_run")).toBe(selectedRun);
     resumed = [...resumed, route.request().method()];
     return route.fulfill({ json: { id: ruleId } });
   });

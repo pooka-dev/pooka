@@ -19,6 +19,8 @@ export type AttentionItem = {
   room_title: string | null;
   run_id: string;
   rule_id: string | null;
+  title: string;
+  occurred_at: string;
 };
 
 const labels = {
@@ -113,11 +115,17 @@ export function Attention({
               <li key={item.kind + item.run_id}>
                 <Button
                   variant="outline"
-                  className="w-full justify-start text-left"
+                  className="grid w-full justify-start gap-0.5 py-1.5 text-left"
                   disabled={selecting}
                   onClick={() => void choose(item)}
                 >
-                  {labels[item.kind]} · {item.room_title || "채팅방"}
+                  <span>{labels[item.kind]} · {item.title}</span>
+                  <span className="text-meta text-muted-foreground">
+                    {item.room_title || "채팅방"} ·{" "}
+                    <time dateTime={item.occurred_at}>
+                      {new Date(item.occurred_at).toLocaleString()}
+                    </time>
+                  </span>
                 </Button>
               </li>
             ))}

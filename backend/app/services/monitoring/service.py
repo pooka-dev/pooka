@@ -110,8 +110,10 @@ async def _lock(db: AsyncSession, rule: MonitorRule) -> None:
     await db.refresh(rule)
 
 
-async def cancel(db: AsyncSession, rule: MonitorRule) -> None:
+async def cancel(db: AsyncSession, rule: MonitorRule, *, expected_run: UUID | None = None) -> None:
     await _lock(db, rule)
+    if expected_run is not None and rule.active_id != expected_run:
+        raise AlreadyExistsError("선택한 회차가 바뀌었습니다. 예약 상태를 다시 확인하세요.")
     if rule.active_id:
         await db.execute(
             update(MonitorRun)
@@ -126,6 +128,40 @@ async def cancel(db: AsyncSession, rule: MonitorRule) -> None:
             .execution_options(synchronize_session=False)
         )
         await db.refresh(rule)
+
+
+async def grant_blocked_run_consent(
+    db: AsyncSession,
+    rule: MonitorRule,
+    run_id: UUID,
+    destination: str,
+    engine: str,
+    timezone: str,
+) -> MonitorRule:
+    """Grant today's outbound permission without editing a rule or operating a run."""
+    await _lock(db, rule)
+    latest = await db.scalar(
+        select(MonitorRun)
+        .where(MonitorRun.rule_id == rule.id)
+        .order_by(MonitorRun.created_at.desc(), MonitorRun.id.desc())
+        .limit(1)
+    )
+    if (
+        not rule.enabled
+        or rule.active_id is not None
+        or rule.last_status != "EXTERNAL_CONSENT_REQUIRED"
+        or latest is None
+        or latest.id != run_id
+        or latest.status != "EXTERNAL_CONSENT_REQUIRED"
+        or rule.summary_engine != engine
+        or rule.timezone != timezone
+        or scope.of_run(rule, latest) != scope.of_rule(rule)
+    ):
+        raise AlreadyExistsError("확인할 회차나 읽기 범위가 바뀌었습니다.")
+    consent.grant(rule, destination)
+    rule.allow_external = True
+    await db.flush()
+    return rule
 
 
 async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> MonitorRule:
@@ -244,7 +280,7 @@ async def act(
     expected_run: UUID | None = None,
 ) -> MonitorRule:
     if action == "cancel":
-        await cancel(db, rule)
+        await cancel(db, rule, expected_run=expected_run)
         return rule
     await _lock(db, rule)
     if action in {"run", "resume", "confirm"}:

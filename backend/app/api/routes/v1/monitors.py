@@ -2,9 +2,11 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Path, Response
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.api.deps import CurrentUser, DBSession, DBWriteSession
+from app.core.exceptions import BadRequestError
 from app.db.models.conversation import Message
 from app.db.models.monitor import MonitorRule, MonitorRun
 from app.schemas.monitor import (
@@ -192,6 +194,32 @@ async def history(room: UUID, rule_id: UUID, db: DBSession, user: CurrentUser) -
     )
 
 
+class BlockedRunConsent(BaseModel):
+    destination: str = Field(min_length=1, max_length=2048)
+    engine: str = Field(min_length=1, max_length=64)
+    timezone: str = Field(min_length=1, max_length=128)
+
+
+@room_router.post("/{rule_id}/runs/{run_id}/consent", response_model=MonitorView)
+async def grant_run_consent(
+    room: UUID,
+    rule_id: UUID,
+    run_id: UUID,
+    body: BlockedRunConsent,
+    db: DBWriteSession,
+    user: CurrentUser,
+) -> Any:
+    await service.check_room(db, room, user.id)
+    return await service.grant_blocked_run_consent(
+        db,
+        await service.get_rule(db, room, rule_id),
+        run_id,
+        body.destination,
+        body.engine,
+        body.timezone,
+    )
+
+
 @room_router.post("/{rule_id}/{action}", response_model=MonitorView)
 async def action(
     room: UUID,
@@ -202,6 +230,8 @@ async def action(
     expected_run: UUID | None = None,
 ) -> Any:
     await service.check_room(db, room, user.id)
+    if action in {"cancel", "resume"} and expected_run is None:
+        raise BadRequestError("실행할 조치와 연결된 회차를 선택하세요.")
     return await service.act(
         db, await service.get_rule(db, room, rule_id), action, expected_run=expected_run
     )

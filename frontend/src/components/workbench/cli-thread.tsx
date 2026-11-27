@@ -106,6 +106,7 @@ const BUSY: ReadonlySet<ChatPhase> = new Set([...LIVE, "saving"]);
 function chatLabel(run: CurrentRun) {
   if (run.phase === "accepted") return "요청을 보내는 중";
   if (run.unconfirmed) return "중지 요청 후 결과를 확인하지 못했습니다";
+  if (run.recovery?.deliveryUnknown) return "전송 또는 완료 확인 불가";
   if (run.phase === "running") return "실행 중";
   return PHASE_LABEL[run.phase];
 }
@@ -210,6 +211,7 @@ function InteractiveThread({
   const effort = preference?.effort ?? "medium";
   const ready = !checking && !doctorError && available.some((item) => item.id === engine);
   const [error, setError] = useState<Error | null>(null);
+  const [inputError, setInputError] = useState<Error | null>(null);
   const [preferenceError, setPreferenceError] = useState(false);
   const preferenceVersion = useRef(0);
   const persistPreference = useCallback((room: string, next: CliChatPreference) => {
@@ -330,7 +332,7 @@ function InteractiveThread({
                 case "error":
                   return {
                     ...run,
-                    phase: run.phase === "saving" ? "save_failed" : "failed",
+                    phase: run.phase === "saving" && !status.deliveryUnknown ? "save_failed" : "failed",
                     recovery: recover(status.deliveryUnknown, status.text),
                   };
               }
@@ -442,7 +444,7 @@ function InteractiveThread({
     if (explicitMessage !== undefined && explicitMessage !== source) return;
     preparingNow.current = true;
     setPreparing(true);
-    setError(null);
+    setInputError(null);
     try {
       const length = Array.from(source).length;
       if (length > FULL_DRAFT_LIMIT)
@@ -468,7 +470,7 @@ function InteractiveThread({
       const preview = await planCliInput(await ensureRoom(), source, destination);
       if (composer.getState().text === source) setPlan(preview);
     } catch (reason) {
-      setError(reason instanceof Error ? reason : new Error("입력을 확인하지 못했습니다."));
+      setInputError(reason instanceof Error ? reason : new Error("입력을 확인하지 못했습니다."));
     } finally {
       preparingNow.current = false;
       setPreparing(false);
@@ -611,7 +613,7 @@ function InteractiveThread({
             </ThreadPrimitive.ScrollToBottom>
             {pending && (
               <div className="bg-muted rounded-card text-body space-y-2 border p-3" role="alert">
-                <p>다른 방으로 이동하면 이 실행의 연결이 종료됩니다.</p>
+                <p>이 채팅을 나가면 실행 연결이 종료됩니다.</p>
                 <div className="flex flex-wrap gap-2">
                   <Button
                     ref={stayButton}
@@ -639,7 +641,7 @@ function InteractiveThread({
                 </div>
               </div>
             )}
-            <Notice error={doctorError || (current?.recovery ? null : error)} />
+            <Notice error={inputError || doctorError || (current?.recovery ? null : error)} />
             {current?.recovery && (
               <section role="alert" className="bg-card rounded-card text-body space-y-2 border p-3">
                 <p className="font-medium">

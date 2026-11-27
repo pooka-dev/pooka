@@ -5,7 +5,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Notice, roomPath, type DocumentRun } from "./shared";
 
-type SaveResult = { cancelled: true } | { cancelled: false; path: string } | { error: string };
+type SaveResult = { cancelled: true } | { cancelled: false; path: string; cleanupWarning?: boolean } | { error: string };
 type SaveDocument = (room: string, run: string, filename: string) => Promise<SaveResult>;
 
 export function ApprovedDocumentActions({
@@ -29,7 +29,7 @@ export function ApprovedDocumentActions({
       if (!nativeSave) return;
       const result = await nativeSave(room, version.id, version.workbook_filename);
       if ("error" in result) throw new Error(result.error);
-      return result.cancelled ? undefined : result.path;
+      return result.cancelled ? undefined : result;
     },
   });
   const url =
@@ -60,7 +60,8 @@ export function ApprovedDocumentActions({
       <Notice error={save.error} />
       {save.data && (
         <p className="text-meta wrap-anywhere" role="status">
-          저장 위치 · {save.data}
+          저장 위치 · {save.data.path}
+          {save.data.cleanupWarning && " · 임시 파일을 정리하지 못했습니다."}
         </p>
       )}
     </div>

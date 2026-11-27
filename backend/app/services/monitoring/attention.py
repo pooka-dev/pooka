@@ -18,6 +18,8 @@ class AttentionItem(BaseModel):
     room_id: UUID
     room_title: str | None
     run_id: UUID
+    title: str
+    occurred_at: datetime
     rule_id: UUID | None = None
 
 
@@ -33,13 +35,20 @@ async def pending_attention(db: AsyncSession, owner: UUID) -> list[AttentionItem
         .scalar_subquery()
     )
     base = (
-        select(Conversation.id, Conversation.title, MonitorRun.id, MonitorRule, MonitorRun.status)
+        select(
+            Conversation.id,
+            Conversation.title,
+            MonitorRun.id,
+            MonitorRule,
+            MonitorRun.status,
+            MonitorRun.created_at,
+        )
         .select_from(Conversation)
         .join(MonitorRule, MonitorRule.conversation_id == Conversation.id)
         .join(MonitorRun, MonitorRun.rule_id == MonitorRule.id)
         .where(Conversation.user_id == owner)
     )
-    schedules = await db.execute(
+    schedules = await db.stream(
         base.where(
             (
                 (MonitorRule.active_id == MonitorRun.id)
@@ -57,10 +66,36 @@ async def pending_attention(db: AsyncSession, owner: UUID) -> list[AttentionItem
             )
         )
         .order_by(MonitorRun.created_at.desc(), MonitorRun.id.desc())
-        .limit(100)
+        .execution_options(yield_per=100)
     )
+    pending = []
+    try:
+        async for room, title, run, rule, status, created_at in schedules:
+            if status != "WAITING_AUTH" and consent.current(rule, now):
+                continue
+            pending.append(
+                AttentionItem(
+                    kind="login" if status == "WAITING_AUTH" else "consent",
+                    room_id=room,
+                    room_title=title,
+                    run_id=run,
+                    rule_id=rule.id,
+                    title=rule.name,
+                    occurred_at=created_at,
+                )
+            )
+            if len(pending) == 100:
+                break
+    finally:
+        await schedules.close()
     documents = await db.execute(
-        select(Conversation.id, Conversation.title, DocumentRun.id)
+        select(
+            Conversation.id,
+            Conversation.title,
+            DocumentRun.id,
+            DocumentRun.workbook_filename,
+            DocumentRun.created_at,
+        )
         .join(Conversation, Conversation.id == DocumentRun.conversation_id)
         .join(
             WorkbookHead,
@@ -75,17 +110,14 @@ async def pending_attention(db: AsyncSession, owner: UUID) -> list[AttentionItem
         .order_by(DocumentRun.updated_at.desc(), DocumentRun.id.desc())
         .limit(100)
     )
-    return [
+    return pending + [
         AttentionItem(
-            kind="login" if status == "WAITING_AUTH" else "consent",
+            kind="document",
             room_id=room,
             room_title=title,
             run_id=run,
-            rule_id=rule.id,
+            title=filename,
+            occurred_at=created_at,
         )
-        for room, title, run, rule, status in schedules
-        if status == "WAITING_AUTH" or not consent.current(rule, now)
-    ] + [
-        AttentionItem(kind="document", room_id=room, room_title=title, run_id=run)
-        for room, title, run in documents
+        for room, title, run, filename, created_at in documents
     ]

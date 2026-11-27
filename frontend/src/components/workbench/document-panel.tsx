@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, FileSpreadsheet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/api-client";
@@ -231,6 +231,15 @@ export function DocumentPanel({
     !!requestedId && !requested,
   );
   const run = requested ?? selected.data ?? (requestedId ? undefined : runs[0]);
+  const detail = useRef<HTMLElement>(null);
+  const focusWhenLoaded = useRef(selectedRunId);
+  const renderedRunId = run?.id;
+  useEffect(() => {
+    if (renderedRunId && focusWhenLoaded.current === renderedRunId) {
+      detail.current?.focus();
+      focusWhenLoaded.current = undefined;
+    }
+  }, [renderedRunId]);
   const runOptions = run && !runs.some((entry) => entry.id === run.id) ? [run, ...runs] : runs;
   const current = (heads.data ?? []).filter((r) => r.is_current && r.draft_file_id);
   const refresh = () =>
@@ -254,8 +263,11 @@ export function DocumentPanel({
               <FileSpreadsheet className="size-4" aria-hidden />
               <span className="text-body mr-auto min-w-0 wrap-anywhere">{r.workbook_filename}</span>
               <Button size="sm" variant="outline" onClick={() => {
-                setId(r.id);
-                requestAnimationFrame(() => document.getElementById("selected-document-version")?.focus());
+                if (r.id === renderedRunId) detail.current?.focus();
+                else {
+                  focusWhenLoaded.current = r.id;
+                  setId(r.id);
+                }
               }}>확정본 보기</Button>
             </div>
           ))}
@@ -302,7 +314,7 @@ export function DocumentPanel({
         <p className={hintClass}>이 방에 저장된 문서 작업이 없습니다.</p>
       )}
       {run && (
-        <section id="selected-document-version" tabIndex={-1} className="grid gap-3">
+        <section ref={detail} id="selected-document-version" tabIndex={-1} className="grid gap-3">
           <label className={fieldClass}>
             작업 선택
             <select className={selectClass} value={run.id} onChange={(e) => setId(e.target.value)}>

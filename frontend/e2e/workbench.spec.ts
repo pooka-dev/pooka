@@ -141,6 +141,9 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   const restoredUrl = await currentCopyLink(await currentRun());
   expect(restoredUrl).not.toBe(secondFile);
   expect(await (await page.request.get(restoredUrl!)).body()).toEqual(await copy.body());
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "채팅의 확정본 보기" }).click();
+  await expect(dialog.getByRole("link", { name: "사본 저장", exact: true })).toHaveAttribute("href", restoredUrl);
   await page.reload();
   await page.getByRole("button", { name: "방 작업" }).click();
   await expect(page.getByRole("heading", { name: "현재 확정본" })).toBeVisible();
@@ -734,7 +737,7 @@ test("missed schedules open before chat and allow postponing or skipping", async
   const dialog = page.getByRole("dialog", { name: "놓친 예약", exact: true });
   await reopen.click();
   await dialog.getByRole("button", { name: "채팅방 열기", exact: true }).click();
-  await expect(page.getByText("다른 방으로 이동하면 이 실행의 연결이 종료됩니다.")).toBeVisible();
+  await expect(page.getByText("이 채팅을 나가면 실행 연결이 종료됩니다.")).toBeVisible();
   expect(page.url()).toBe(originalUrl);
   await page.getByRole("button", { name: "이 방에 머물기" }).click();
   completeStream();
@@ -749,4 +752,16 @@ test("missed schedules open before chat and allow postponing or skipping", async
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "예약을 만든 방" })).toBeFocused();
   expect(skipRequests).toBe(1);
+});
+
+test("an unavailable schedule check can be deferred without losing chat and local work", async ({ page }) => {
+  await page.route("**/api/workbench/schedules/missed", (route) =>
+    route.fulfill({ status: 503, json: { detail: "Synthetic schedule failure" } }));
+  await page.goto("/chat");
+  await page.getByRole("button", { name: "Reject optional" }).click();
+  await page.getByRole("button", { name: "채팅 먼저 열기" }).click();
+  await expect(page.getByRole("textbox", { name: "CLI 입력" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "예약 조회 다시 하기" })).toBeVisible();
+  await openWorkbench(page);
+  await expect(page.getByRole("button", { name: "작업용 채팅방 만들기" })).toBeVisible();
 });
