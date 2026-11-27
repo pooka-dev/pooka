@@ -1,0 +1,2 @@
+# Keep the license text supplied by the pinned Node.js release byte-for-byte.
+desktop/notices/node-*-LICENSE -text whitespace=-space-before-tab

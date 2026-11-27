@@ -153,16 +153,9 @@ for (const entry of ["THIRD_PARTY_NOTICES.md", "LICENSE"])
   copy(path.join(root, entry), path.join(stage, entry));
 for (const entry of ["sidecar.py", "web.cjs"])
   copy(path.join(here, entry), path.join(stage, entry));
-const nodePackages = path.join(here, "node_modules/node/node_modules");
-const nativeNode = fs
-  .readdirSync(nodePackages)
-  .find(
-    (p) =>
-      p.startsWith("node-") &&
-      fs.existsSync(path.join(nodePackages, p, "LICENSE")),
-  );
-if (!nativeNode) throw Error("Native Node package missing");
-const nodeLicense = path.join(nodePackages, nativeNode, "LICENSE");
+// The Windows Node binary package does not ship this notice.
+const nodeVersion = require("./package.json").devDependencies.node;
+const nodeLicense = path.join(here, "notices", `node-v${nodeVersion}-LICENSE`);
 copy(nodeLicense, path.join(stage, "NODE-LICENSE"));
 
 for (const family of ["inter", "bricolage-grotesque", "geist-mono"]) {

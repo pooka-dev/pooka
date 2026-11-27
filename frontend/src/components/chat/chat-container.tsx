@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useCallback, useMemo } from "react";
+import { useEffect, useRef, useCallback, useMemo, useState, type MouseEvent } from "react";
 import dynamic from "next/dynamic";
+import { FolderOpen } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useChat } from "@/hooks";
 import { ChatControls } from "./chat-controls";
@@ -14,6 +15,7 @@ import { A2uiHostProvider } from "@/components/a2ui";
 import { PendingMessages } from "./pending-messages";
 import { ToolApprovalDialog } from "./tool-approval-dialog";
 import { QuestionPrompt } from "@/components/ui";
+import { Button } from "@/components/ui/button";
 import type { PendingApproval, AskUserQuestion, AskUserAnswer, Decision } from "@/types";
 import { buildAssistantParts } from "@/lib/conversation-to-chat";
 import { useConversationStore, useChatStore } from "@/stores";
@@ -277,6 +279,21 @@ function ChatUI({
 }: ChatUIProps) {
   const tc = useTranslations("common");
   const roomId = useConversationStore(s => s.currentConversationId);
+  const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  const workbenchOpener = useRef<HTMLButtonElement>(null);
+  const footerWorkbenchButton = useRef<HTMLButtonElement>(null);
+
+  function openWorkbench(event: MouseEvent<HTMLButtonElement>) {
+    workbenchOpener.current = event.currentTarget;
+    setWorkbenchOpen(true);
+  }
+
+  function restoreWorkbenchFocus(event: Event) {
+    event.preventDefault();
+    const opener = workbenchOpener.current;
+    (opener?.isConnected ? opener : footerWorkbenchButton.current)?.focus();
+  }
+
   return (
     <div className="flex h-full w-full">
       <div className="mx-auto flex h-full max-w-5xl min-w-0 flex-1 flex-col">
@@ -287,8 +304,8 @@ function ChatUI({
           {isLoadingConversation ? (
             <ConversationSkeleton />
           ) : messages.length === 0 ? (
-            <div className="flex h-full items-center">
-              <ChatEmptyState onPick={(prompt) => sendMessage(prompt)} />
+            <div className="flex min-h-full items-center">
+              <ChatEmptyState onOpenWorkbench={openWorkbench} />
             </div>
           ) : (
             <MessageList messages={messages} onRegenerate={onRegenerate} />
@@ -347,7 +364,16 @@ function ChatUI({
                 </span>
               </div>
               <div className="flex items-center gap-1">
-                <RoomWorkbench busy={isProcessing} files={messages.filter(message => message.conversationId === roomId).flatMap(message => message.files ?? [])} />
+                <Button
+                  ref={footerWorkbenchButton}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-haspopup="dialog"
+                  onClick={openWorkbench}
+                >
+                  <FolderOpen aria-hidden="true" />방 작업
+                </Button>
                 <ChatControls
                   onModelChange={onModelChange}
                   onTemperatureChange={onTemperatureChange}
@@ -361,6 +387,15 @@ function ChatUI({
           </p>
         </div>
       </div>
+      <RoomWorkbench
+        busy={isProcessing}
+        files={messages
+          .filter((message) => message.conversationId === roomId)
+          .flatMap((message) => message.files ?? [])}
+        open={workbenchOpen}
+        onOpenChange={setWorkbenchOpen}
+        onCloseAutoFocus={restoreWorkbenchFocus}
+      />
       <FilePreviewPanel />
       <SourcesPanel />
     </div>

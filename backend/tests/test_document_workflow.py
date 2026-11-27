@@ -11,6 +11,7 @@ import lxml.etree as ET
 import pytest
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from starlette.types import Message, Receive, Scope, Send
 
 from app.api.deps import get_current_user, get_db_session
 from app.core.config import settings
@@ -150,6 +151,52 @@ async def workflow(tmp_path, run_alembic, sqlite_db_path, monkeypatch):
             )
     finally:
         await engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_approval_is_visible_when_the_response_starts(workflow) -> None:
+    client, path, request, _, _ = workflow
+    started = await client.post(path, json=request)
+    assert started.status_code == 201, started.text
+    run = started.json()
+    evidence = next(item for item in run["evidence"] if item["text"] == "15000")
+    approval_path = f"{path}/{run['id']}"
+    draft = await client.post(
+        approval_path + "/propose",
+        json={
+            "schema_version": 1,
+            "changes": [
+                {
+                    "op": "set_cell_value",
+                    "target_ref": run["targets"][0]["target_ref"],
+                    "value": 15000,
+                    "evidence_refs": [evidence["evidence_ref"]],
+                }
+            ],
+        },
+    )
+    assert draft.status_code == 200, draft.text
+    assert draft.json()["status"] == "DRAFT_READY"
+    visible_ids: list[str] = []
+
+    async def observe_approval(scope: Scope, receive: Receive, send: Send) -> None:
+        async def observe_response(message: Message) -> None:
+            if message["type"] == "http.response.start" and message["status"] == 200:
+                current = await client.get(path, params={"current_only": "true"})
+                assert current.status_code == 200, current.text
+                visible_ids.extend(item["id"] for item in current.json())
+            await send(message)
+
+        await app(scope, receive, observe_response)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=observe_approval), base_url=client.base_url
+    ) as observing_client:
+        approved = await observing_client.post(
+            approval_path + "/approve", json={"base_version_id": run["base_version_id"]}
+        )
+    assert approved.status_code == 200, approved.text
+    assert visible_ids == [run["id"]]
 
 
 @pytest.mark.anyio

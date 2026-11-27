@@ -69,7 +69,7 @@ async function makePreviousProfile(fresh, previous) {
 async function approveWorkbook(page) {
   const cookies = page.getByRole("button", { name: "Reject optional" });
   if (await cookies.isVisible()) await cookies.click();
-  await page.getByRole("button", { name: "방 작업" }).click();
+  await page.getByRole("button", { name: "문서 작업 열기", exact: true }).click();
   await page.getByRole("button", { name: "작업용 채팅방 만들기" }).click();
   await page
     .getByLabel("기준 통합문서 업로드")
@@ -88,7 +88,20 @@ async function approveWorkbook(page) {
   await page.getByLabel("자료형").selectOption("number");
   await page.getByLabel("새 값").fill("15000");
   await page.getByRole("button", { name: "로컬 초안 생성" }).click();
-  await page.getByRole("button", { name: "검토한 초안 확정" }).click();
+  const [approval] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        /^\/api\/workbench\/conversations\/[^/]+\/documents\/runs\/[^/]+\/approve$/.test(
+          new URL(response.url()).pathname,
+        ),
+    ),
+    page.getByRole("button", { name: "검토한 초안 확정" }).click(),
+  ]);
+  assert.equal(approval.status(), 200, "workbook approval should return HTTP 200");
+  const approved = await approval.json();
+  assert.equal(approved.status, "APPROVED");
+  assert.equal(approved.is_current, true);
   const card = page.getByRole("heading", { name: "현재 확정본" }).locator("..");
   const url = await card
     .getByRole("link", { name: "다운로드" })
@@ -346,6 +359,7 @@ test(
       });
       const ports = new Set();
       const children = new Set();
+      let failed = false;
       try {
         if (launch === 0) await captureTray(app);
         const running = await app.evaluate(({ app }) => ({
@@ -465,13 +479,23 @@ test(
           ports.add(await checkMemoryRelease(app, page, profileInfo, approved));
           for (const pid of macRuntimePids(app)) children.add(pid);
         }
+      } catch (error) {
+        failed = true;
+        throw error;
       } finally {
-        await app.close();
+        const close = await Promise.allSettled([app.close()]);
+        const shutdown = await Promise.allSettled([
+          ...Array.from(ports, waitForClosedPort),
+          ...Array.from(children, waitForExit),
+        ]);
+        const errors = [...close, ...shutdown].flatMap((result) =>
+          result.status === "rejected" ? [result.reason] : [],
+        );
+        if (errors.length) {
+          if (!failed) throw new AggregateError(errors, "Desktop smoke cleanup failed");
+          for (const error of errors) t.diagnostic(`Cleanup after smoke failure: ${error}`);
+        }
       }
-      await Promise.all([
-        ...Array.from(ports, waitForClosedPort),
-        ...Array.from(children, waitForExit),
-      ]);
     }
   },
 );

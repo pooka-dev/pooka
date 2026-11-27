@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 const fixtures = path.resolve(__dirname, "../../backend/tests/fixtures/documents");
 
@@ -15,14 +15,38 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/chat");
   const cookies = page.getByRole("button", { name: "Reject optional" });
   await cookies.click();
-  await page.getByRole("button", { name: "방 작업" }).click();
-  await page.getByRole("button", { name: "작업용 채팅방 만들기" }).click();
 });
+
+async function createRoomFromFooter(page: Page) {
+  await page.getByRole("button", { name: "방 작업", exact: true }).click();
+  await page.getByRole("button", { name: "작업용 채팅방 만들기" }).click();
+}
 
 test("a room records a cited HWPX change and downloads the approved Excel copy", async ({
   page,
 }) => {
   test.setTimeout(90_000);
+
+  const entry = page.getByRole("button", { name: "문서 작업 열기", exact: true });
+  const footer = page.getByRole("button", { name: "방 작업", exact: true });
+  const dialog = page.getByRole("dialog", { name: "방 작업", exact: true });
+  const createRoom = dialog.getByRole("button", { name: "작업용 채팅방 만들기" });
+  await expect(page.getByPlaceholder("Type a message...")).toBeVisible();
+  await entry.press("Enter");
+  await expect(createRoom).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(entry).toBeFocused();
+  await footer.click();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(footer).toBeFocused();
+  await entry.click();
+  await expect(createRoom).toBeVisible();
+  const rooms = await page.request.get("/api/conversations");
+  expect(rooms.ok()).toBeTruthy();
+  expect(await rooms.json()).toMatchObject({ items: [] });
+  await createRoom.click();
 
   await page.getByLabel("기준 통합문서 업로드").setInputFiles(path.join(fixtures, "master.xlsx"));
   await page.getByLabel("근거 자료 업로드").setInputFiles(path.join(fixtures, "notice.hwpx"));
@@ -90,6 +114,7 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
 test("one-turn CLI consent only forwards the selected text through the AG-UI bridge", async ({
   page,
 }) => {
+  await createRoomFromFooter(page);
   const requests: unknown[] = [];
   // Intercept before dispatch so the test never contacts a subscription or runs a local CLI.
   await page.route("**/api/workbench/runtime/doctor", (route) =>
@@ -148,6 +173,7 @@ test("one-turn CLI consent only forwards the selected text through the AG-UI bri
 test("a YAML schedule stays editable and a new chat leaves a document-only room", async ({
   page,
 }) => {
+  await createRoomFromFooter(page);
   await page.getByRole("tab", { name: "웹 모니터링" }).click();
   await page.getByRole("button", { name: "페이지 등록" }).click();
   await page.getByText("YAML 설정 가져오기", { exact: true }).click();
@@ -180,6 +206,7 @@ test("a YAML schedule stays editable and a new chat leaves a document-only room"
 test("a room saves an explicitly selected alias independently from sending a model request", async ({
   page,
 }) => {
+  await createRoomFromFooter(page);
   const transmitted: string[] = [];
   page.on("request", (req) => {
     if (req.method() === "POST" && req.url().endsWith("/execute")) transmitted.push(req.url());

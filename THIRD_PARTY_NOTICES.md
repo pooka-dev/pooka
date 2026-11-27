@@ -128,10 +128,11 @@ notices. [Upstream project](https://github.com/modelcontextprotocol/python-sdk)
 ## Desktop runtime and chat components
 
 The installer includes Electron, its Chromium notices, CPython, Node.js and the
-installed dependencies from the backend and frontend lockfiles. Electron and
-Node supply their notices with the native distributions. Python packages carry
-their installed license metadata. The desktop stage includes the OFL notices
-for the bundled Inter, Geist Mono and Bricolage Grotesque fonts.
+installed dependencies from the backend and frontend lockfiles. The desktop
+stage copies the pinned Node.js release notice into `NODE-LICENSE` on each
+platform. Python packages carry their installed license metadata. The desktop
+stage includes the OFL notices for the bundled Inter, Geist Mono and Bricolage
+Grotesque fonts. [Node.js 24.18.0 license](desktop/notices/node-v24.18.0-LICENSE)
 
 The room interface uses assistant-ui and AG-UI for CLI chat, and A2UI for
 document review. The privacy pipeline uses RapidFuzz, pyahocorasick and regex.

@@ -47,12 +47,22 @@ jobs:
           image="${images[0]}"
           hdiutil verify "$image"
           mount=$(mktemp -d)
-          trap 'hdiutil detach "$mount" && rmdir "$mount"' EXIT
+          mounted=false
+          detach() {
+            if "$mounted"; then
+              hdiutil detach "$mount" || { sleep 2; hdiutil detach "$mount"; } || return 1
+            fi
+            rmdir "$mount"
+          }
+          trap detach EXIT
           hdiutil attach "$image" -mountpoint "$mount" -nobrowse -readonly
+          mounted=true
           executable="$mount/pooka.app/Contents/MacOS/pooka"
           runtime="$mount/pooka.app/Contents/Resources/runtime"
           lipo "$executable" -verify_arch arm64
           cmp ../THIRD_PARTY_NOTICES.md "$runtime/THIRD_PARTY_NOTICES.md"
+          node_version=$(node -p 'require("./package.json").devDependencies.node')
+          cmp "notices/node-v$node_version-LICENSE" "$runtime/NODE-LICENSE"
           test ! -e "$runtime/backend/.bin/archify"
           "$runtime/python/bin/python3" -I -c 'from importlib.util import find_spec; assert not find_spec("pip") and not find_spec("ensurepip")'
           POOKA_SMOKE_EXECUTABLE="$executable" npm run test:smoke
@@ -63,6 +73,10 @@ jobs:
         run: |
           $installers = @(Get-ChildItem dist -Filter *.exe -File)
           if ($installers.Count -ne 1) { throw 'Expected one Windows installer' }
+          $nodeVersion = node -p 'require("./package.json").devDependencies.node'
+          $expectedNotice = (Get-FileHash "notices/node-v$nodeVersion-LICENSE").Hash
+          $bundledNotice = (Get-FileHash dist/win-unpacked/resources/runtime/NODE-LICENSE).Hash
+          if ($expectedNotice -ne $bundledNotice) { throw 'Bundled Node.js notice does not match' }
           npm run test:smoke
       - uses: actions/upload-artifact@v4
         with:

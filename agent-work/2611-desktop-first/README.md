@@ -123,6 +123,9 @@ flowchart LR
 | [261127_004_prerelease-feedback](done/261127_004_prerelease-feedback.md) | 프리릴리즈 피드백과 설치본 문서 실습 | done |
 | [261127_005_macos-signing-pipeline](progress/261127_005_macos-signing-pipeline.md) | macOS 안정판 서명·공증 실행 경로 | progress |
 | [261127_006_windows-package-regression](progress/261127_006_windows-package-regression.md) | Windows 패키징 워크플로 회귀 복구 | progress |
+| [261127_007_desktop-first-use](done/261127_007_desktop-first-use.md) | 빈 채팅의 문서 작업 진입 | done |
+| [261127_008_document-commit-visibility](done/261127_008_document-commit-visibility.md) | 승인 응답 직후 확정본 조회 일관성 | done |
+| [261127_009_private-rc2](progress/261127_009_private-rc2.md) | 첫 사용 피드백을 반영한 비공개 RC 2 | progress |
 
 **016 문서 계약**의 합성 픽스처와 응답 검증을 다른 작업에서 함께 사용한다. 012와 013은 002·003·007·008의 필요한 부분을 합성 HWP·Excel 한 쌍의 추출→가명처리→CLI→사본 패치→승인으로 연결한다. 011의 폭넓은 평가와 005·010의 웹 수집·반복은 같은 계약을 재사용한다. 001과 004의 설치 검증은 015의 SQLite 개발 실행을 사용한다.
 

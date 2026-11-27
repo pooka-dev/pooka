@@ -5,7 +5,7 @@ task: windows-package-regression
 epic: 2611-desktop-first
 status: progress
 started-at: 2026-11-27
-related-code: [desktop/runtime.test.cjs, .github/workflows/desktop-package.yml]
+related-code: [desktop/runtime.test.cjs, desktop/stage.cjs, desktop/notices/node-v24.18.0-LICENSE, .github/workflows/desktop-package.yml]
 spec: [docs/specs/desktop-runtime.md]
 adr: 기존 Windows 설치본 검증 범위 적용
 review: pending
@@ -25,12 +25,16 @@ RC 1과 같은 소스에서 실행한 Windows 패키징 CI가 단위 검사, NSI
 
 macOS는 읽기 전용 DMG 검증과 스모크를 통과했다. Windows는 패키지 런타임 위치 테스트가 POSIX 문자열로 Windows 경로를 비교하면서 패키징 전에 중단됐다.
 
+경로 테스트를 수정한 뒤 Windows의 테스트 13개가 통과했다. 패키징은 `node-win-x64@24.18.0`에 공식 `LICENSE` 파일이 없어서 중단됐다. 이 npm 패키지에는 `bin/node.exe`와 `package.json`이 들어 있다. [두 번째 CI 실행](https://github.com/doooss/pooka/actions/runs/45950849865)
+
 ## 결정
 
 | 선택지 | 선택과 이유 |
 | --- | --- |
 | Windows 패키징 체크를 유지하고 경로 검사를 고친 뒤 다시 실행 | **채택.** 실제 Windows CI에서 문제가 드러났고 NSIS와 스모크에 도달할 수 있다. |
 | macOS만 실행 | 이번 공개 설치 지원 범위에 해당하지만 기존 Windows 패키징 구성의 회귀를 검증하지 못한다. |
+
+Node 고지는 공식 버전 고지를 저장소에 고정해 두 플랫폼에서 같은 파일을 사용하는 방식을 선택했다. Windows 패키징에서만 고지를 내려받는 방식은 빌드에 추가 네트워크 의존성을 만든다. Windows 고지를 빼는 방식은 전체 번들의 고지와 플랫폼 간 일관성을 잃는다. [Node.js 공식 고지](https://raw.githubusercontent.com/nodejs/node/v24.18.0/LICENSE)
 
 ## 예외 케이스
 

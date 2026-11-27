@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { FolderOpen } from "lucide-react";
 import { useConversations } from "@/hooks";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,7 +10,6 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ChatMessageFile } from "@/types";
@@ -62,7 +60,19 @@ function RoomContent({ roomId, files }: { roomId: string; files: ChatMessageFile
   );
 }
 
-export function RoomWorkbench({ files, busy }: { files: ChatMessageFile[]; busy: boolean }) {
+export function RoomWorkbench({
+  files,
+  busy,
+  open,
+  onOpenChange,
+  onCloseAutoFocus,
+}: {
+  files: ChatMessageFile[];
+  busy: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus: (event: Event) => void;
+}) {
   const { currentConversationId, createConversation, selectConversation } = useConversations();
   const create = useMutation({
     mutationFn: async () => {
@@ -72,13 +82,11 @@ export function RoomWorkbench({ files, busy }: { files: ChatMessageFile[]; busy:
     },
   });
   return (
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button type="button" variant="outline" size="sm">
-          <FolderOpen aria-hidden />방 작업
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="right-0 left-auto h-dvh max-w-xl translate-x-0 grid-rows-[auto_minmax(0,1fr)] gap-1 overflow-hidden rounded-none p-0 sm:rounded-none">
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        onCloseAutoFocus={onCloseAutoFocus}
+        className="right-0 left-auto h-dvh max-w-xl translate-x-0 grid-rows-[auto_minmax(0,1fr)] gap-1 overflow-hidden rounded-none p-0 sm:rounded-none"
+      >
         <DialogHeader className="border-b px-4 py-5 text-left sm:px-6">
           <DialogTitle>방 작업</DialogTitle>
           <DialogDescription>

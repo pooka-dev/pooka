@@ -4,8 +4,10 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import CurrentUser, DBSession
+from app.api.deps import CurrentUser
+from app.db.session import get_db_session
 from app.schemas.documents import (
     ColumnRuleInput,
     ColumnRuleRead,
@@ -25,8 +27,13 @@ from app.services.protected_runtime import until_disconnect
 
 router = APIRouter(prefix="/conversations/{conversation_id}/documents", tags=["documents"])
 
+# The workbench refetches document state as soon as a mutation succeeds.
+DocumentSession = Annotated[AsyncSession, Depends(get_db_session, scope="function")]
 
-async def owned_service(conversation_id: UUID, db: DBSession, user: CurrentUser) -> DocumentService:
+
+async def owned_service(
+    conversation_id: UUID, db: DocumentSession, user: CurrentUser
+) -> DocumentService:
     service = DocumentService(db, conversation_id, user.id)
     await service.authorize()
     return service
