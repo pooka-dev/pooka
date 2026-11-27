@@ -14,6 +14,7 @@ const { _electron } = require(
   }),
 );
 const fixtures = path.resolve(__dirname, "../backend/tests/fixtures/documents");
+const demoPrompt = "Show the local demo report.";
 
 function packagedExecutable() {
   const override =
@@ -143,7 +144,117 @@ async function download(app, page, link, destination) {
   return fs.readFileSync(destination);
 }
 
-async function checkDemoChat(app, page, root) {
+function demoErrorKind(text) {
+  const code = text.match(
+    /\b(?:WinError|Errno) \d{1,6}\b|^\[exit code -?\d{1,12}\]/,
+  );
+  if (code) return code[0];
+  if (/officecli timed out/i.test(text)) return "OfficeCLI timeout";
+  if (/needs the document tools|document tools are unavailable/i.test(text))
+    return "document tools unavailable";
+  if (/not in the workspace/i.test(text))
+    return "document absent from workspace";
+  if (/^Refused:/i.test(text)) return "OfficeCLI argument rejected";
+  return null;
+}
+
+function watchDemoEvents(context) {
+  const events = [];
+  const report = (event) => {
+    if (events.length < 48) events.push(event);
+  };
+  const parse = ({ payload }) => {
+    if (payload.length > 65536) return null;
+    try {
+      return JSON.parse(payload.toString());
+    } catch {
+      return null;
+    }
+  };
+  const watchPage = (page) =>
+    page.on("websocket", (socket) => {
+      if (new URL(socket.url()).pathname !== "/api/v1/ws/agent") return;
+      report("socket created");
+      socket.on("socketerror", () => report("socket error"));
+      socket.on("close", () => report("socket closed"));
+      socket.on("framesent", (frame) => {
+        if (parse(frame)?.message === demoPrompt) report("demo prompt sent");
+      });
+      socket.on("framereceived", (frame) => {
+        const event = parse(frame);
+        switch (event?.type) {
+          case "user_prompt_processed":
+          case "final_result":
+          case "complete":
+            report(event.type);
+            break;
+          case "error":
+            report(
+              "error: " +
+                (demoErrorKind(String(event.data?.message ?? "")) ??
+                  "unclassified"),
+            );
+            break;
+          case "tool_call": {
+            const name = event.data?.tool_name;
+            const command = event.data?.args?.args?.[0];
+            if (
+              name === "office" &&
+              ["create", "batch", "view"].includes(command)
+            ) {
+              report("tool call: office " + command);
+            } else if (["office", "show_document", "show_ui"].includes(name)) {
+              report("tool call: " + name);
+            }
+            break;
+          }
+          case "tool_result": {
+            const output = String(event.data?.content ?? "");
+            report(
+              "tool result: " +
+                (demoErrorKind(output) ??
+                  (output.includes('"a2ui":') ? "A2UI" : "returned")),
+            );
+            break;
+          }
+        }
+      });
+    });
+  context.on("page", watchPage);
+  context.pages().forEach(watchPage);
+  return events;
+}
+
+async function logDemoFailure(t, page, profile, events) {
+  try {
+    const workspaces = path.join(profile, "media", "workspaces");
+    const hasReport =
+      fs.existsSync(workspaces) &&
+      fs
+        .readdirSync(workspaces, { withFileTypes: true })
+        .some(
+          (entry) =>
+            entry.isDirectory() &&
+            fs.existsSync(path.join(workspaces, entry.name, "report.docx")),
+        );
+    const messages = await page
+      .getByText(/❌ Error:|needs the document tools/)
+      .filter({ visible: true })
+      .allTextContents();
+    const visibleErrors = messages
+      .slice(0, 3)
+      .map((text) => demoErrorKind(text) ?? "unclassified");
+    // Print only known event names, classified failures and a file-presence flag.
+    t.diagnostic(
+      "Windows DOCX diagnostics: " +
+        JSON.stringify({ events, hasReport, visibleErrors }),
+    );
+  } catch {
+    t.diagnostic("Windows DOCX diagnostics were unavailable");
+  }
+}
+
+async function checkDemoChat(app, page, root, onDemoFailure) {
   await page
     .getByRole("dialog", { name: "방 작업" })
     .getByRole("button", { name: "Close", exact: true })
@@ -165,16 +276,19 @@ async function checkDemoChat(app, page, root) {
   );
   assert.equal((await upload.json()).file_type, "hwp");
   await page.getByText("notice.hwp", { exact: true }).waitFor();
-  await page
-    .getByPlaceholder("Type a message...")
-    .fill("Show the local demo report.");
-  await page.getByRole("button", { name: "Send message" }).click();
 
   // The demo model generates a scripted report. HWP extraction is checked separately in approveWorkbook.
   const card = page
     .getByTestId("office-document")
     .filter({ hasText: "report.docx" });
-  await card.waitFor({ timeout: 60000 });
+  try {
+    await page.getByPlaceholder("Type a message...").fill(demoPrompt);
+    await page.getByRole("button", { name: "Send message" }).click();
+    await card.waitFor({ timeout: 60000 });
+  } catch (error) {
+    await onDemoFailure?.();
+    throw error;
+  }
   await card.scrollIntoViewIfNeeded();
   await card
     .frameLocator('iframe[title="Preview of report.docx"]')
@@ -361,6 +475,10 @@ test(
       const children = new Set();
       let failed = false;
       try {
+        const demoEvents =
+          process.platform === "win32" && launch === 0
+            ? watchDemoEvents(app.context())
+            : null;
         if (launch === 0) await captureTray(app);
         const running = await app.evaluate(({ app }) => ({
           name: app.getName(),
@@ -434,7 +552,14 @@ test(
         }
         if (launch === 0) {
           approved = await approveWorkbook(page);
-          await checkDemoChat(app, page, root);
+          await checkDemoChat(
+            app,
+            page,
+            root,
+            demoEvents
+              ? () => logDemoFailure(t, page, profile, demoEvents)
+              : undefined,
+          );
         }
         const room = await page.evaluate(async () => {
           const list = await (await fetch("/api/conversations")).json();

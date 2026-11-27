@@ -27,6 +27,8 @@ macOS는 읽기 전용 DMG 검증과 스모크를 통과했다. Windows는 패�
 
 경로 테스트를 수정한 뒤 Windows의 테스트 13개가 통과했다. 패키징은 `node-win-x64@24.18.0`에 공식 `LICENSE` 파일이 없어서 중단됐다. 이 npm 패키지에는 `bin/node.exe`와 `package.json`이 들어 있다. [두 번째 CI 실행](https://github.com/doooss/pooka/actions/runs/45950849865)
 
+RC 2에서는 공식 Node 고지를 번들에 포함했고 Windows NSIS 파일 생성과 라이선스 대조가 통과했다. 이후 설치 앱의 스모크는 Excel 승인과 HWP 첨부를 마치고 Word 데모 카드가 표시되기 전에 중단됐다. 기존 로그에는 채팅 도구 실행 단계가 기록되지 않았다. 같은 태그의 macOS는 통과했다. [RC 2 CI 실행](https://github.com/doooss/pooka/actions/runs/45952527232)
+
 ## 결정
 
 | 선택지 | 선택과 이유 |
@@ -35,6 +37,8 @@ macOS는 읽기 전용 DMG 검증과 스모크를 통과했다. Windows는 패�
 | macOS만 실행 | 이번 공개 설치 지원 범위에 해당하지만 기존 Windows 패키징 구성의 회귀를 검증하지 못한다. |
 
 Node 고지는 공식 버전 고지를 저장소에 고정해 두 플랫폼에서 같은 파일을 사용하는 방식을 선택했다. Windows 패키징에서만 고지를 내려받는 방식은 빌드에 추가 네트워크 의존성을 만든다. Windows 고지를 빼는 방식은 전체 번들의 고지와 플랫폼 간 일관성을 잃는다. [Node.js 공식 고지](https://raw.githubusercontent.com/nodejs/node/v24.18.0/LICENSE)
+
+Word 데모 검증은 유지한다. 실패 뒤 확인할 수 있는 합성 채팅 상태를 스모크에 추가한다. Windows에서는 앱을 먼저 빌드하고 스모크를 통과한 같은 앱으로 NSIS를 생성한다. 기존처럼 압축을 먼저 만들면 앱 실패의 피드백이 늦어진다. 수동 실행에서는 검증할 플랫폼을 선택할 수 있도록 한다.
 
 ## 예외 케이스
 
