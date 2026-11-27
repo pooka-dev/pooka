@@ -21,13 +21,16 @@ from app.db.session import create_sqlite_engine
 from app.main import app
 from app.services.pii import file_pseudonyms as service
 from pipeline.file_pseudonyms import FileProtectionError, Vault, mask, restore, verify
+from pipeline.privacy import detect
 
 _PHONE = b"010-0000-9876"
 _OWNER_SOURCE = "고객 연락처 010-0000-9876\r\n".encode()
 _FIXTURES = Path(__file__).parent / "fixtures" / "documents"
 
 
-def _docx() -> bytes:
+def _docx(
+    body: str = "<w:p><w:r><w:t>전화 010-</w:t></w:r><w:r><w:t>0000-9876 확인</w:t></w:r></w:p>",
+) -> bytes:
     output = io.BytesIO()
     with ZipFile(output, "w") as archive:
         archive.writestr(
@@ -43,14 +46,68 @@ def _docx() -> bytes:
         archive.writestr(
             "word/document.xml",
             '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-            "<w:body><w:p><w:r><w:t>전화 010-</w:t></w:r><w:r><w:t>0000-9876 확인</w:t></w:r>"
-            "</w:p></w:body></w:document>",
+            f"<w:body>{body}</w:body></w:document>",
         )
     return output.getvalue()
 
 
 def _find(text: str) -> list[tuple[int, int]]:
     return [match.span() for match in re.finditer(r"010-0000-\d{4}", text)]
+
+
+def test_rules_include_veilkit_and_preserve_legacy_coverage() -> None:
+    source = "연락처 (02)-0000-9876, in!fo@example.test, 010\n0000\n9876"
+    matches = detect(source)
+    assert [(match.kind, match.value) for match in matches] == [
+        ("PHONE", "(02)-0000-9876"),
+        ("EMAIL", "in!fo@example.test"),
+        ("PHONE", "010\n0000\n9876"),
+    ]
+    assert all(source[match.start : match.end] == match.value for match in matches)
+
+
+@pytest.mark.parametrize(
+    ("opening", "email", "closing"),
+    [
+        ("**", "in!fo@example.test", "**"),
+        ("`", "in!fo@example.test", "`"),
+        ("|", "in!fo@example.test", "|"),
+        ("{", "in!fo@example.test", "}"),
+        ("**", "in*fo@example.test", "**"),
+        ("``", "in`fo@example.test", "``"),
+    ],
+)
+def test_veilkit_keeps_markdown_delimiters_outside_an_email_match(
+    opening: str, email: str, closing: str
+) -> None:
+    source = f"{opening}{email}{closing}"
+
+    def spans(text: str) -> list[tuple[int, int]]:
+        return [(m.start, m.end) for m in detect(text)]
+
+    vault = Vault()
+    copy, report = mask(source.encode(), ".md", detect=spans, vault=vault)
+    assert report.changed == 1
+    assert re.fullmatch(
+        re.escape(opening) + r"\[FILE_PII_[0-9a-f]{32}\]" + re.escape(closing), copy.decode()
+    )
+    assert restore(copy, ".md", vault=vault)[0].decode() == source
+
+
+@pytest.mark.parametrize("control", ["tab", "br"])
+def test_veilkit_rejects_a_replacement_that_crosses_a_word_text_boundary(control: str) -> None:
+    source = _docx(
+        "<w:p><w:r><w:t>(02)</w:t><w:noBreakHyphen/><w:t>0000</w:t>"
+        f"<w:{control}/><w:t>9876</w:t></w:r></w:p>"
+    )
+
+    def spans(text: str) -> list[tuple[int, int]]:
+        return [(m.start, m.end) for m in detect(text)]
+
+    vault = Vault()
+    with pytest.raises(FileProtectionError, match="검사할 수 없는"):
+        mask(source, ".docx", detect=spans, vault=vault)
+    assert not vault.entries
 
 
 @pytest.mark.parametrize(
@@ -194,6 +251,45 @@ async def test_pseudonym_http_needs_pinned_detector_for_export(
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "FILE_NER_REQUIRED"
     assert _PHONE not in response.content
+
+
+@pytest.mark.anyio
+async def test_veilkit_word_hyphens_are_masked_verified_and_restored(
+    protected_room, monkeypatch
+) -> None:
+    client, room, *_ = protected_room
+    path = f"/api/v1/conversations/{room.id}/file-pseudonyms"
+    monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
+    monkeypatch.setattr(service, "ner_spans", lambda _: [])
+    source = _docx(
+        "<w:p><w:r><w:t>(02)</w:t><w:noBreakHyphen/><w:t>0000</w:t>"
+        "<w:noBreakHyphen/><w:t>9876</w:t></w:r></w:p>"
+        "<w:p><w:r><w:softHyphen/><w:t>in!fo@exa</w:t><w:softHyphen/>"
+        "<w:t>mple.test</w:t><w:softHyphen/></w:r></w:p>"
+    )
+
+    def document_request(operation: str, data: bytes) -> dict[str, str]:
+        return {**_body(operation, data), "format": "docx"}
+
+    masked = await client.post(path, json=document_request("mask", source))
+    assert masked.status_code == 200, masked.text
+    assert masked.json()["changed"] == 2
+    copy = base64.b64decode(masked.json()["data"])
+    with ZipFile(io.BytesIO(copy)) as archive:
+        xml = archive.read("word/document.xml")
+    for fragment in (b"(02)", b">0000<", b">9876<", b"in!fo", b"mple.test", b"noBreakHyphen"):
+        assert fragment not in xml
+    assert xml.count(b"<w:softHyphen/>") == 2
+
+    checked = await client.post(path, json=document_request("verify", copy))
+    assert checked.status_code == 200, checked.text
+    restored = await client.post(path, json=document_request("restore", copy))
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["changed"] == 2
+    with ZipFile(io.BytesIO(base64.b64decode(restored.json()["data"]))) as archive:
+        xml = archive.read("word/document.xml")
+    assert b"(02)-0000-9876" in xml and b"in!fo@example.test" in xml
+    assert xml.count(b"<w:softHyphen/>") == 2
 
 
 @pytest.mark.parametrize("place", ["package part", "element", "attribute"])

@@ -14,6 +14,8 @@ import calendar
 import re
 from dataclasses import dataclass
 
+from pipeline.privacy._veilkit_detection import PiiMatch, detect_pii
+
 
 @dataclass(frozen=True)
 class Match:
@@ -77,8 +79,7 @@ def _near_keyword(text: str, start: int, keywords: re.Pattern[str]) -> bool:
     return bool(keywords.search(text[max(0, start - _KEYWORD_WINDOW) : start]))
 
 
-def detect(text: str) -> list[Match]:
-    """Non-overlapping matches, in priority order then position."""
+def _detect_legacy(text: str) -> list[Match]:
     found: list[Match] = []
     starts: list[int] = []  # sorted starts of `taken`, for O(log n) overlap checks
     taken: list[tuple[int, int]] = []
@@ -118,3 +119,37 @@ def detect(text: str) -> list[Match]:
     for m in _IPV4.finditer(text):
         add("IP", m)
     return sorted(found, key=lambda f: f.start)
+
+
+def _veilkit_start(text: str, match: PiiMatch) -> int:
+    if match.kind != "EMAIL":
+        return match.start
+    # Email local parts can include Markdown syntax. A matching delimiter after the
+    # address gives us a content boundary, including for Markdown table cells.
+    local_end = text.index("@", match.start, match.end)
+    closing = text[match.end : match.end + 1]
+    if closing and closing in "*`|}":
+        opening = "{" if closing == "}" else closing
+        local_part = text[match.start : local_end]
+        width = len(local_part) - len(local_part.lstrip(opening))
+        if 0 < width < len(local_part) and text.startswith(closing * width, match.end):
+            return match.start + width
+    return match.start
+
+
+def detect(text: str) -> list[Match]:
+    """Keep the existing detection coverage and include VeilKit's additional spans."""
+    candidates = [(m.start, 0, m.end, m.kind) for m in _detect_legacy(text)]
+    candidates.extend((_veilkit_start(text, m), 1, m.end, m.kind) for m in detect_pii(text))
+    merged: list[tuple[int, int, int, str]] = []
+    for start, priority, end, kind in sorted(candidates):
+        if merged and start < merged[-1][2]:
+            first, previous_priority, previous_end, previous_kind = merged[-1]
+            # Use the existing token kind whenever the legacy detector found an overlap.
+            priority, kind = min(
+                ((previous_priority, previous_kind), (priority, kind)), key=lambda pair: pair[0]
+            )
+            merged[-1] = (first, priority, max(end, previous_end), kind)
+        else:
+            merged.append((start, priority, end, kind))
+    return [Match(start, end, kind, text[start:end]) for start, _, end, kind in merged]
