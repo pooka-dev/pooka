@@ -3,12 +3,13 @@ id: 261127_006_windows-package-regression
 date: 2026-11-27
 task: windows-package-regression
 epic: 2611-desktop-first
-status: progress
+status: done
 started-at: 2026-11-27
+completed-at: 2026-11-27
 related-code: [desktop/runtime.test.cjs, desktop/stage.cjs, desktop/notices/node-v24.18.0-LICENSE, backend/app/agents/assistant.py, backend/tests/test_agents.py, .github/workflows/desktop-package.yml]
 spec: [docs/specs/desktop-runtime.md]
 adr: 기존 Windows 설치본 검증 범위 적용
-review: pending
+review: 2026-11-27 독립 검토에서 Node 고지와 Windows 읽기 전용 스킬 경계 확인
 acceptance:
   - Windows 릴리즈 워크플로에서 패키지 경로 테스트가 해당 운영체제 경로 형식으로 검증된다
   - NSIS 산출물과 실행 스모크 결과를 기록한다
@@ -52,8 +53,11 @@ CI 가상 기기의 패키징·기동 결과와 RAM 8 GB 실기기의 자동 시
 
 패키지 경로 테스트는 운영체제의 경로 구분자로 설치 위치를 구성한다. 설치 경로에 공백이 있는 경우에도 백엔드, 프런트엔드, Python, Node와 진입 스크립트 경로를 각각 확인한다.
 
+두 플랫폼에 고정 Node 고지를 복사한다. Windows에서는 번들 스킬을 읽기 전용으로 로드한다. Windows 워크플로는 시험할 앱을 먼저 만들고 스모크를 통과한 앱으로 NSIS를 생성한다.
+
 ## 검증
 
 - macOS `npm --prefix desktop test`에서 12개 통과. Windows 전용 CIM 테스트 1개는 건너뛰었다. `git diff --check` 통과.
 - Windows 분기로 스킬을 초기화하는 테스트와 기존 에이전트·Office 테스트 21개 통과. 실제 하네스에서 허용 스킬 목록과 명령·파일 도구 미등록을 검사했다. `uv lock --check` 및 Ruff·ty 통과. 기존에 해석한 패키지 버전은 그대로다.
-- Windows 실환경에서 수정 커밋의 앱 스모크와 NSIS 재생성을 확인한다.
+- Windows GitHub Actions에서 커밋 `49ee9bedd8a7f8497821b3a9e5fd1973decffc47`의 단위 13개와 Word 데모를 포함한 두 번의 앱 스모크가 통과했다. 같은 앱으로 NSIS를 생성했고 `pooka-Windows-X64` 아티팩트 업로드가 성공했다. [Windows 실행](https://github.com/doooss/pooka/actions/runs/45956374464)
+- 최신 로컬 브랜치의 백엔드 전체 회귀는 497개 통과·7개 건너뜀이다.

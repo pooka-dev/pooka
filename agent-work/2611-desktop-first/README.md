@@ -122,7 +122,7 @@ flowchart LR
 | [261127_003_private-prerelease](done/261127_003_private-prerelease.md) | macOS 테스트용 비공개 프리릴리즈 | done |
 | [261127_004_prerelease-feedback](done/261127_004_prerelease-feedback.md) | 프리릴리즈 피드백과 설치본 문서 실습 | done |
 | [261127_005_macos-signing-pipeline](progress/261127_005_macos-signing-pipeline.md) | macOS 안정판 서명·공증 실행 경로 | progress |
-| [261127_006_windows-package-regression](progress/261127_006_windows-package-regression.md) | Windows 패키징 워크플로 회귀 복구 | progress |
+| [261127_006_windows-package-regression](done/261127_006_windows-package-regression.md) | Windows 패키징 워크플로 회귀 복구 | done |
 | [261127_007_desktop-first-use](done/261127_007_desktop-first-use.md) | 빈 채팅의 문서 작업 진입 | done |
 | [261127_008_document-commit-visibility](done/261127_008_document-commit-visibility.md) | 승인 응답 직후 확정본 조회 일관성 | done |
 | [261127_009_private-rc2](done/261127_009_private-rc2.md) | 첫 사용 피드백을 반영한 비공개 RC 2 | done |

@@ -123,6 +123,16 @@ DMG를 읽기 전용으로 마운트한 뒤 그 안의 실행 파일로 `desktop
 
 독립 검토에서 DMG 외에 Windows 산출물도 존재를 직접 검사하도록 반영했다. Windows 실행 검증과 GitHub Actions 실행 결과는 남아 있다.
 
+## 비공개 테스트 배포 이후
+
+Apple Silicon용 [RC 1](../done/261127_003_private-prerelease.md)과 [RC 2](../done/261127_009_private-rc2.md)를 기존 비공개 저장소에 게시했다. RC 2에는 [출고 후 피드백](../done/261127_004_prerelease-feedback.md)에서 선택한 문서 작업 진입과 확정본 일관성 수정을 반영했다. 테스트 경로의 Gatekeeper 평가에서 서명 전 RC 1이 거부된 결과를 기록했다.
+
+macOS GitHub 패키징과 Windows의 별도 앱 스모크·NSIS 아티팩트 생성도 통과했다. Windows 실기기 메모리 검증은 저사양 장비에서 수행한다. [macOS CI](https://github.com/doooss/pooka/actions/runs/45952527232) · [Windows 검증](../done/261127_006_windows-package-regression.md)
+
+1. [서명 작업](../../manual-task/261127_001_macos-release-signing.md)의 Developer ID와 공증 프로필을 사용할 수 있게 되면 [안정판 서명 스크립트](261127_005_macos-signing-pipeline.md)를 실제 서명 호스트에서 검증한다. 별도 Mac에서 설치와 이전 데이터 재열기를 재현한다.
+2. 실행 가능한 테스터의 `다운로드 → 첫 실행 → 첫 승인 → 재열기` 결과를 릴리즈 안내의 이슈 양식으로 모은다. 시도 수, 단계와 첫 승인까지 걸린 시간으로 막힌 구간을 확인한다.
+3. [웹 예약 작업](261125_010_chat-room-web-monitoring.md)에서 실제 ego-lite로 로그인 만료, 같은 세션 재개와 변경 근거를 한 방의 Excel 승인까지 연결한다. 현재 릴리즈는 검증한 시나리오의 범위를 기록한다.
+
 ## 공개 릴리즈 노트 초안
 
 **pooka 0.1.0 · macOS Apple Silicon**
