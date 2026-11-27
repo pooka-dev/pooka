@@ -8,7 +8,7 @@ const { version: appVersion } = require("./package.json");
 const MANIFEST = "bundled-skills.json";
 const skill = (id) => `backend/skills/${id}/SKILL.md`;
 const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
-const pookaSource = "https://github.com/doooss/pooka";
+const pookaSource = "https://github.com/pooka-dev/pooka";
 
 // The packaged files used by backend/app/services/diagram/spec.py and the render commands.
 const diagramExamples = {

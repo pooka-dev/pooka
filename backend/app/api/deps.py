@@ -36,6 +36,13 @@ def get_user_service(db: DBSession) -> UserService:
 UserSvc = Annotated[UserService, Depends(get_user_service)]
 
 
+def get_user_write_service(db: DBWriteSession) -> UserService:
+    return get_user_service(db)
+
+
+UserWriteSvc = Annotated[UserService, Depends(get_user_write_service)]
+
+
 def get_conversation_service(db: DBSession) -> ConversationService:
     """Create ConversationService instance with database session."""
     return ConversationService(db)

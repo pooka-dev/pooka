@@ -1,5 +1,4 @@
 """Exception handler tests."""
-# ruff: noqa: I001 - Imports structured for Jinja2 template conditionals
 
 import pytest
 from httpx import AsyncClient
@@ -21,9 +20,8 @@ ServiceMock = AsyncMock
 
 from httpx import ASGITransport
 
-from app.api.deps import get_user_service
+from app.api.deps import get_db_session, get_user_service, get_user_write_service
 from app.core.exceptions import AlreadyExistsError, AuthenticationError
-from app.api.deps import get_db_session
 from app.main import app
 
 
@@ -65,6 +63,7 @@ async def error_client(
 ) -> AsyncClient:
     """Client with mocked services that raise errors."""
     app.dependency_overrides[get_user_service] = lambda: mock_user_service_with_errors
+    app.dependency_overrides[get_user_write_service] = lambda: mock_user_service_with_errors
     app.dependency_overrides[get_db_session] = lambda: mock_db_session
 
     async with AsyncClient(
