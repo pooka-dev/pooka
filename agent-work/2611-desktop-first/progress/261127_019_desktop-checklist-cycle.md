@@ -9,7 +9,7 @@ related-code: [backend/app/services/monitoring, backend/pipeline/schedule_intent
 spec: [docs/specs/desktop-runtime.md]
 adr: 0009
 checked-at: "2026-11-27 11:29 KST"
-review: "passed (2026-11-27, 3 rounds)"
+review: "changes requested (2026-11-27)"
 ---
 
 # 데스크톱 기획 대조와 마감 체크리스트 한 사이클
@@ -51,3 +51,7 @@ review: "passed (2026-11-27, 3 rounds)"
 2026-11-27 11:29 KST, macOS 26.5.2 arm64 개발 DMG를 두 번 기동했다. 놓친 세 회차의 승인 전 추가 실행 0건, 승인 후 추가 1건, 기존 회차 1/3, 새 회차 0/3, CLI 발신 0건을 확인했다. pytest 1,152개 통과·28개 건너뜀, Vitest 246개, Chromium 11개, 데스크톱 단위 18개 통과·Windows 전용 1개 건너뜀. [설치본 화면과 회귀 결과](../desktop-checklist-cycle-2026-11-27.md#실행-검증) · [실측 기록](../evidence/261127-checklist-cycle/result.json)
 
 독립 검토 3회를 마쳤다. 열린 방의 게시 순서와 중복 발신, 예약 버튼에서 일반 메시지가 전달되는 경로, 단발 알람과 여러 줄 입력, 미리보기 시각 경과를 수정했다. 마지막 검토자가 네 재현 사례를 다시 확인해 차단·주요 지적 0건으로 종결했다.
+
+## 11월 27일 변경 검토
+
+여러 줄 체크리스트의 항목·시각과 장기 사용한 방의 게시물 조회 범위를 다시 확인한다. [검토 기록](../review-2026-11-27.md)

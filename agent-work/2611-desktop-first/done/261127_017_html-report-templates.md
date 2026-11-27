@@ -7,7 +7,7 @@ status: done
 started-at: "2026-11-27"
 completed-at: "2026-11-27"
 spec: [plans/reports/README.md]
-adr: none
+adr: "none — 정적 보고서와 개발용 생성기만 변경해 제품 데이터 계약 변경 없음"
 review: "passed (2026-11-27, rounds 3)"
 ---
 

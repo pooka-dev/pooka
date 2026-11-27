@@ -6,6 +6,8 @@
 
 [2026-11-27 사용자 검증 보고서](../../plans/reports/phase-1-2-user-check-2026-11-27.html)에서 Mac 재실행, 예약 문장 세 가지, 문서 승인과 이미지 가림의 실제 화면 결과를 확인한다.
 
+[11월 27일 전체 변경 리뷰](review-2026-11-27.md)에서 단발 알림의 CLI 분기, 장기 사용한 방의 기록 누락, 출고 근거 재현성에 대한 담당 작업과 재검증 기준을 확인한다. [HTML 보고서](../../plans/reports/review-2026-11-27.html)
+
 ## 데스크톱
 
 2026-11-27 일반 공개 판단은 **보류**다. [PL-001 역산 계획](../../plans/001-macos-release/README.md)의 첫 작업은 [021 빈 프로필의 파일 보호](../2611-release-file-protection/pending/261127_021_first-file-protection.md)다. 후보 해시와 네 에픽의 최종 판정은 [030 공개 판정 기록](../2611-release-macos/pending/261127_030_release-decision.md)에 남긴다. 새 Mac의 파일 보호, 실제 계정의 발신, 놓친 예약·포털 복구, 서명된 설치본 업데이트의 통과 기준을 [출고 계획 HTML](../../plans/reports/release-plan.html)에 기록했다. 각 작업의 설치본 근거가 추가되면 공개 판단도 함께 갱신한다.

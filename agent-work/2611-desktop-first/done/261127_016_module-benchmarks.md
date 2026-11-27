@@ -13,7 +13,7 @@ related-code:
   - backend/evals/benchmark_runtime_web.py
   - backend/tests/test_benchmarks.py
 spec: [plans/module-benchmarks/README.md]
-adr: none
+adr: "none — 개발용 합성 측정 도구이며 제품 라이브러리 교체 결정 없음"
 review: "passed (2026-11-27)"
 acceptance:
   - 현재 앱 모듈과 대체 후보를 1차 출처에 연결하고 제품 범위와 평가 범위를 기록한다

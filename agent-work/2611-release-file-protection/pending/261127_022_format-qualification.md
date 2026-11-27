@@ -29,4 +29,4 @@ Phase 1 대상은 TXT·Markdown·CSV·DOCX·XLSX·HWPX다. [021 첫 사용](2611
 
 ## 실행과 증거
 
-[이전 여섯 견본](../../2611-desktop-first/evidence/261127-user-check/file-results.json)은 고장 재현에 사용한다. 결과표에 평가 일시(KST), 후보 식별값·OS·모델, 표본 버전, 형식별 수치, 기대값과 다른 파일의 사유 및 재시험 링크를 남긴다. 사본 처리와 접근 경계 수정은 [파일 처리](../../2611-desktop-first/progress/261126_023_file-pseudonymization.md)와 [보호 경계](../../2611-desktop-first/progress/261127_008_privacy-stage-integration.md)에서 진행하고, 통과 증거를 [최종 공개 판정](../../2611-release-macos/pending/261127_030_release-decision.md)에 연결한다.
+[여섯 형식의 이전 관찰](../../2611-desktop-first/evidence/261127-user-check/file-results.json)에는 응답과 건수만 있다. 재현 시험에 사용할 합성 입력 또는 결정적인 생성기, 입력 해시, 원본·복원본 비교값을 함께 보관한다. 이전 입력과 일치하는지 확인할 수 없으면 새 표본 ID로 기록한다. [변경 검토](../../2611-desktop-first/review-2026-11-27.md#출고-근거의-재현성) 결과표에 평가 일시(KST), 후보 식별값·OS·모델, 표본 버전, 형식별 수치, 기대값과 다른 파일의 사유 및 재시험 링크를 남긴다. 사본 처리와 접근 경계 수정은 [파일 처리](../../2611-desktop-first/progress/261126_023_file-pseudonymization.md)와 [보호 경계](../../2611-desktop-first/progress/261127_008_privacy-stage-integration.md)에서 진행하고, 통과 증거를 [최종 공개 판정](../../2611-release-macos/pending/261127_030_release-decision.md)에 연결한다.

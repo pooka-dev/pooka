@@ -45,14 +45,31 @@ REPORTS = (
 )
 
 
-USER_REPORTS = (
-    ("phase-mocks-2026-11-27", "Phase 1·2 목업 검증", "2026-11-27"),
+PROJECT_REPORTS = (
+    (
+        "phase-mocks-2026-11-27",
+        "Phase 1·2 목업 검증",
+        "2026-11-27",
+        "사용자 검증 보고서",
+    ),
     (
         "desktop-checklist-cycle-2026-11-27",
         "데스크톱 기획 점검과 반복 체크리스트",
         "2026-11-27",
+        "사용자 검증 보고서",
     ),
-    ("phase-1-2-user-check-2026-11-27", "Phase 1·2 사용자 검증", "2026-11-27"),
+    (
+        "phase-1-2-user-check-2026-11-27",
+        "Phase 1·2 사용자 검증",
+        "2026-11-27",
+        "사용자 검증 보고서",
+    ),
+    (
+        "review-2026-11-27",
+        "데스크톱·백엔드 변경 검토",
+        "2026-11-27",
+        "변경 검토 보고서",
+    ),
 )
 
 
@@ -76,10 +93,10 @@ def catalog():
                 ],
             },
             {
-                "title": "사용자 검증 기록",
+                "title": "사용자 검증과 변경 검토",
                 "body": [
                     f"[{name} · {date}]({slug}.html)"
-                    for slug, name, date in USER_REPORTS
+                    for slug, name, date, _ in PROJECT_REPORTS
                 ],
             },
         ],
@@ -88,12 +105,12 @@ def catalog():
 
 def documents(root):
     yield "index", "보고서 모음", catalog()
-    for slug, _, _ in USER_REPORTS:
+    for slug, _, _, kind in PROJECT_REPORTS:
         record = root / "agent-work/2611-desktop-first" / f"{slug}.md"
         title, summary, _ = record.read_text(encoding="utf-8").split("\n\n", 2)
         yield (
             slug,
-            "사용자 검증 보고서",
+            kind,
             {
                 "title": title.removeprefix("# "),
                 "summary": summary,

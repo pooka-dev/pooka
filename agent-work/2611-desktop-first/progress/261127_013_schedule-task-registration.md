@@ -14,7 +14,7 @@ related-code:
   - backend/alembic/versions
 spec: [docs/specs/desktop-runtime.md]
 adr: [docs/adr/0001-local-only-runtime.md, docs/adr/0006-schedule-run-boundary.md]
-review: pending
+review: "changes requested (2026-11-27)"
 acceptance:
   - 예약 요청을 일반 발신 전에 감지해 같은 방의 대상과 지시·시각으로 POOKA 예약안을 만든다
   - 사용자 확정 후 POOKA에서만 예약을 저장하고 로컬 워커에 연결한다
@@ -62,3 +62,7 @@ Phase 1에서 같은 방의 웹 확인·고정 알림·자료 검토/요약·기
 ## 2026-11-27 · 데스크톱 반복 체크리스트
 
 S18 문장과 단순 반복 알림을 가로채고 체크리스트 항목과 다음 실행 예상을 확인한 뒤 POOKA에 등록한다. 단발 알림은 입력을 보존하며 지원 범위를 안내한다. [구현 및 검증 기록](../desktop-checklist-cycle-2026-11-27.md)
+
+## 11월 27일 변경 검토
+
+단발 알림 누락·일반 조회 과차단·페이지 등록 시각을 재현해 수정과 회귀 검증을 추적한다. [검토 기록](../review-2026-11-27.md)
