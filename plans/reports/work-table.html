@@ -192,7 +192,7 @@
     <main id="report"><header class="report-head">
 <h1>데스크톱·백엔드 작업표</h1>
 <p class="summary">각 모듈에서 확인한 동작과 다음 완료 조건을 함께 본다. 에픽의 개별 작업에는 태스크에 기록된 상태, 착수일, 완료일을 표시했다.</p>
-<dl class="meta"><div><dt>로드맵 기준</dt><dd>2026-11-27 기준 · 앱 <code>feat/agent-corpus-green</code> · 기준 구현 커밋 <code>19b84a0</code></dd></div><div><dt>진행 기록</dt><dd><a href="../001-macos-release/README.md">PL-001 공개 역산 계획</a> · <a href="../../agent-work/2611-desktop-first/v1-checkpoints.md">v1 체크포인트</a> · <a href="../../agent-work/2611-desktop-first/phase-1-2-remaining.md">Phase 1·2 잔여 작업</a></dd></div><div><dt>작업 수</dt><dd>68건</dd></div><div><dt>상태별 집계</dt><dd>진행 중 38건 · 대기 14건 · 완료 13건 · 폐기 3건</dd></div></dl>
+<dl class="meta"><div><dt>로드맵 기준</dt><dd>2026-11-27 기준 · 앱 <code>feat/agent-corpus-green</code> · 기준 구현 커밋 <code>19b84a0</code></dd></div><div><dt>진행 기록</dt><dd><a href="../001-macos-release/README.md">PL-001 공개 역산 계획</a> · <a href="../../agent-work/2611-desktop-first/v1-checkpoints.md">v1 체크포인트</a> · <a href="../../agent-work/2611-desktop-first/phase-1-2-remaining.md">Phase 1·2 잔여 작업</a></dd></div><div><dt>작업 수</dt><dd>68건</dd></div><div><dt>상태별 집계</dt><dd>진행 중 35건 · 대기 14건 · 완료 16건 · 폐기 3건</dd></div></dl>
 </header>
 <nav class="toc" aria-label="문서 목차"><a href="#section-1">1 · 파일 보호</a><a href="#section-2">2 · AI 입출력</a><a href="#section-3">3 · 예약·포털 복구</a><a href="#section-4">4 · Mac 설치·문서·공개 판정</a><a href="#section-5">2611-desktop-first</a><a href="#section-6">수동 작업</a><a href="#section-7">모듈별 진행 상태</a></nav>
 <section aria-labelledby="section-1"><h2 id="section-1">1 · 파일 보호</h2>
@@ -250,6 +250,9 @@
 <tr><td>완료</td><td><a href="../../agent-work/2611-desktop-first/done/261126_010_cli-session-view.md">실행 중 CLI 세션 보기</a></td><td>2026-11-26</td><td>2026-11-26</td></tr>
 <tr><td>완료</td><td><a href="../../agent-work/2611-desktop-first/done/261126_011_stage-eval-contracts.md">단계 평가 앱과 공용 계약 패키지</a></td><td>2026-11-26</td><td>2026-11-26</td></tr>
 <tr><td>완료</td><td><a href="../../agent-work/2611-desktop-first/done/261127_014_eval-console-backend.md">개발 평가 콘솔의 백엔드 지원</a></td><td>2026-11-27</td><td>2026-11-27</td></tr>
+<tr><td>완료</td><td><a href="../../agent-work/2611-desktop-first/done/261127_016_module-benchmarks.md">모듈별 라이브러리 조사와 로컬 벤치마크</a></td><td>2026-11-27</td><td>2026-11-27</td></tr>
+<tr><td>완료</td><td><a href="../../agent-work/2611-desktop-first/done/261127_017_html-report-templates.md">프로젝트 HTML 보고서와 네 가지 양식</a></td><td>2026-11-27</td><td>2026-11-27</td></tr>
+<tr><td>완료</td><td><a href="../../agent-work/2611-desktop-first/done/261127_020_phase-mocks.md">주요 페이즈의 독립 목업과 인계 테스트</a></td><td>2026-11-27</td><td>2026-11-27</td></tr>
 <tr><td>폐기</td><td><a href="../../agent-work/2611-desktop-first/drop/261125_006_hosted-mode.md">독립 호스팅 웹 배포와 공개 검색</a></td><td>—</td><td>—</td></tr>
 <tr><td>폐기</td><td><a href="../../agent-work/2611-desktop-first/drop/261125_012_agent-pipeline-backend.md">데스크톱 에이전트 파이프라인 백엔드</a></td><td>2026-11-25</td><td>—</td></tr>
 <tr><td>폐기</td><td><a href="../../agent-work/2611-desktop-first/drop/261125_021_schedule-prompt-result.md">예약시간 · 프롬프트 · 결과</a></td><td>—</td><td>—</td></tr>
@@ -289,11 +292,8 @@
 <tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_012_schedule-worker-assembly.md">로컬 예약 워커와 게시 경계 조립</a></td><td>2026-11-27</td><td>—</td></tr>
 <tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_013_schedule-task-registration.md">채팅 예약 제안과 명시적 등록</a></td><td>2026-11-27</td><td>—</td></tr>
 <tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_015_image-prompt-masking.md">이미지 영구 가림과 AI 프롬프트 치환자</a></td><td>2026-11-27</td><td>—</td></tr>
-<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_016_module-benchmarks.md">모듈별 라이브러리 조사와 로컬 벤치마크</a></td><td>2026-11-27</td><td>—</td></tr>
-<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_017_html-report-templates.md">프로젝트 HTML 보고서와 네 가지 양식</a></td><td>2026-11-27</td><td>—</td></tr>
 <tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_018_user-journey-verification.md">Phase 1·2 사용자 흐름 실검증</a></td><td>2026-11-27</td><td>—</td></tr>
 <tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_019_desktop-checklist-cycle.md">데스크톱 기획 대조와 마감 체크리스트 한 사이클</a></td><td>2026-11-27</td><td>—</td></tr>
-<tr><td>진행 중</td><td><a href="../../agent-work/2611-desktop-first/progress/261127_020_phase-mocks.md">주요 페이즈의 독립 목업과 인계 테스트</a></td><td>2026-11-27</td><td>—</td></tr>
 </tbody></table>
 </div>
 </section>

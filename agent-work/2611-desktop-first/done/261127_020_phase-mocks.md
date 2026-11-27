@@ -3,8 +3,9 @@ id: "261127_020_phase-mocks"
 date: "2026-11-27"
 task: "phase-mocks"
 epic: "2611-desktop-first"
-status: progress
+status: done
 started-at: "2026-11-27"
+completed-at: "2026-11-27"
 related-code: [backend/tests/phase_mocks, frontend/phase-mocks, test-fixtures/phase-mocks, Makefile]
 spec: [docs/testing.md]
 adr: "none — 테스트 자료와 개발용 미리보기에 한정"
@@ -34,4 +35,4 @@ Phase 1은 예약·복구·보호된 문서와 발신을, Phase 2는 영구 가�
 
 ## 검증
 
-2026-11-27 11:50 KST. `make test-phase-mocks`에서 Phase 1은 백엔드 25개·화면 6개, Phase 2는 백엔드 8개·화면 3개를 통과했다. 전체 백엔드 1,185개 통과·28개 건너뜀, 프런트엔드 255개 통과. 타입·변경 파일 린트, 프런트엔드 단독 컨텍스트의 프로덕션 빌드, Vite 빌드와 브라우저에서 직접 조작한 두 페이즈를 확인했다. [검증 결과와 환경](../phase-mocks-2026-11-27.md#자동-검사)
+2026-11-27 11:50 KST 목업 검증 기록이다. `make test-phase-mocks`에서 Phase 1은 백엔드 25개·화면 6개, Phase 2는 백엔드 8개·화면 3개를 통과했다. 전체 백엔드 1,185개 통과·28개 건너뜀, 프런트엔드 255개 통과. 타입·변경 파일 린트, 프런트엔드 단독 컨텍스트의 프로덕션 빌드, Vite 빌드와 브라우저에서 직접 조작한 두 페이즈를 확인했다. [검증 결과와 환경](../phase-mocks-2026-11-27.md#자동-검사)
