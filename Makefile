@@ -113,6 +113,15 @@ lint:
 test:
 	uv run --directory backend pytest tests/ -v
 
+# These run the same scenarios as the default pytest/Vitest discovery, one phase at a time.
+.PHONY: test-phase-mocks test-phase1 test-phase2
+test-phase-mocks: test-phase1 test-phase2
+
+test-phase1 test-phase2: PHASE = $(patsubst test-%,%,$@)
+test-phase1 test-phase2:
+	cd backend && DEBUG=false uv run pytest -q tests/phase_mocks/test_$(PHASE)*.py
+	npm --prefix frontend run test:run -- phase-mocks/$(PHASE).test.tsx
+
 test-cov:
 	uv run --directory backend pytest tests/ -v --cov=app --cov=pipeline --cov-report=html --cov-report=term-missing
 
@@ -200,6 +209,9 @@ help:
 	@echo ""
 	@echo "🚀 Bootstrap (first-time setup):"
 	@echo "  make bootstrap      'make dev' + 'make seed' — full setup from a fresh clone"
+	@echo ""
+	@echo "  make test-phase-mocks   Run both offline phase suites (test-phase1 or test-phase2 individually)"
+	@echo "  npm --prefix frontend run mock:phases  Open the local desktop phase mockups"
 	@echo ""
 	@echo "Day-to-day dev:"
 	@echo "  make dev            Build + start dev stack + apply migrations (idempotent)"
