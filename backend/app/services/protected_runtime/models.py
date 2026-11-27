@@ -1,11 +1,12 @@
 """SQLite preferences and room-approved aliases. Token mappings exist only in RAM."""
 
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import JSON, ForeignKey, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base
+from app.db.base import Base, UTCDateTime
 
 
 class RuntimePriority(Base):
@@ -15,6 +16,15 @@ class RuntimePriority(Base):
     )
     task: Mapped[str] = mapped_column(String(16), primary_key=True)
     engines: Mapped[list[str]] = mapped_column(JSON)
+
+
+class RoomCliPreferences(Base):
+    __tablename__ = "room_cli_preferences"
+    conversation_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("conversations.id", ondelete="CASCADE"), primary_key=True
+    )
+    engine: Mapped[str] = mapped_column(String(16))
+    effort: Mapped[str] = mapped_column(String(16))
 
 
 class RoomAlias(Base):
@@ -28,7 +38,7 @@ class RoomAlias(Base):
 
 
 class CliTurn(Base):
-    """Local transcript, never selected as history by another runner."""
+    """A completed local CLI turn. Sharing recent turns requires an explicit request."""
 
     __tablename__ = "cli_turns"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -36,6 +46,7 @@ class CliTurn(Base):
         Uuid, ForeignKey("conversations.id", ondelete="CASCADE"), index=True
     )
     engine: Mapped[str] = mapped_column(String(16))
+    started_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     prompt: Mapped[str] = mapped_column(String)
     answer: Mapped[str] = mapped_column(String)
 

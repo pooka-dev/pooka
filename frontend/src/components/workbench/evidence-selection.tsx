@@ -1,4 +1,4 @@
-import type { DocumentRun } from "./shared";
+import { checkboxClass, type DocumentRun } from "./shared";
 
 export function EvidenceSelection({
   run,
@@ -12,14 +12,14 @@ export function EvidenceSelection({
   disabled: boolean;
 }) {
   return (
-    <fieldset className="min-w-0 space-y-2 rounded-lg border p-3" disabled={disabled}>
-      <legend className="px-1 text-sm font-medium">사용할 근거 선택</legend>
+    <fieldset className="rounded-card min-w-0 space-y-2 border p-3" disabled={disabled}>
+      <legend className="text-body px-1 font-medium">사용할 근거 선택</legend>
       <div className="max-h-52 space-y-2 overflow-y-auto">
         {run.evidence.map((e) => (
-          <label key={e.evidence_ref} className="flex items-start gap-2 text-sm">
+          <label key={e.evidence_ref} className="text-body flex items-start gap-2">
             <input
               type="checkbox"
-              className="mt-1"
+              className={checkboxClass}
               checked={refs.includes(e.evidence_ref)}
               onChange={(input) => {
                 onChange(
@@ -29,7 +29,7 @@ export function EvidenceSelection({
                 );
               }}
             />
-            <span className="min-w-0 break-words whitespace-pre-wrap">
+            <span className="min-w-0 wrap-anywhere whitespace-pre-wrap">
               <b>{e.location}</b>
               <br />
               {e.text}

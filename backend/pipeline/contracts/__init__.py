@@ -1,0 +1,76 @@
+"""Shared, versioned stage contracts (025). Pure Pydantic and standard library.
+
+:mod:`pipeline.contracts.documents` holds the 016 document DTOs and
+:mod:`pipeline.contracts.stages` the stage envelope and runner result. The committed JSON Schema
+snapshots live in :mod:`pipeline.contracts.schema`.
+"""
+
+from pipeline.contracts.documents import (
+    CellChange,
+    ChangeFields,
+    Contract,
+    Evidence,
+    Grounding,
+    GroundingIssue,
+    ModelChange,
+    ModelProposal,
+    Proposal,
+    Reference,
+    ReviewedChange,
+    RowKeyIssue,
+    Scalar,
+    SourceIR,
+    Target,
+    TypedToken,
+)
+from pipeline.contracts.stages import (
+    ERROR_STATUS,
+    OUTCOMES,
+    SCHEMA_VERSION,
+    ErrorBody,
+    ErrorCode,
+    ErrorResponse,
+    Observation,
+    Outcome,
+    ReportedOutcome,
+    RunCreated,
+    SchemaVersion,
+    Skipped,
+    StageContract,
+    StageRequest,
+    StageResult,
+)
+
+__all__ = [
+    "ERROR_STATUS",
+    "OUTCOMES",
+    "SCHEMA_VERSION",
+    "CellChange",
+    "ChangeFields",
+    "Contract",
+    "ErrorBody",
+    "ErrorCode",
+    "ErrorResponse",
+    "Evidence",
+    "Grounding",
+    "GroundingIssue",
+    "ModelChange",
+    "ModelProposal",
+    "Observation",
+    "Outcome",
+    "Proposal",
+    "Reference",
+    "ReportedOutcome",
+    "ReviewedChange",
+    "RowKeyIssue",
+    "RunCreated",
+    "Scalar",
+    "SchemaVersion",
+    "Skipped",
+    "SourceIR",
+    "StageContract",
+    "StageRequest",
+    "StageResult",
+    "Target",
+    "TypedToken",
+]

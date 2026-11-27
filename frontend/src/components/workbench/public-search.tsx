@@ -5,7 +5,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiClient } from "@/lib/api-client";
-import { Notice, hintClass } from "./shared";
+import { Notice, disclosureClass, hintClass } from "./shared";
 
 type Result = { title: string; url: string };
 type SearchResponse = Result[] | { browser_url: string };
@@ -47,8 +47,8 @@ export function PublicSearch({ path, select }: { path: string; select: (result: 
   const results = Array.isArray(data) ? data : [];
   const link = data && !Array.isArray(data) ? inspectedLink(data.browser_url) : undefined;
   return (
-    <details className="rounded-md border px-3 py-2">
-      <summary className="cursor-pointer text-sm">공개 웹에서 페이지 찾기</summary>
+    <details className="rounded-card min-w-0 border px-3 py-2">
+      <summary className={disclosureClass}>공개 웹에서 페이지 찾기</summary>
       <div className="mt-3 space-y-2">
         <Input
           aria-label="공개 자료 검색어"
@@ -65,7 +65,7 @@ export function PublicSearch({ path, select }: { path: string; select: (result: 
         </p>
         <Button
           type="button"
-          variant="outline"
+          size="decision"
           disabled={!query.trim() || action.isPending}
           onClick={() => {
             pending.current?.abort();
@@ -79,7 +79,12 @@ export function PublicSearch({ path, select }: { path: string; select: (result: 
         <Notice error={action.error} />
         {link && (
           <div className="space-y-1 text-sm" role="status">
-            <a className="underline" href={link} target="_blank" rel="noreferrer">
+            <a
+              className="text-link underline underline-offset-2"
+              href={link}
+              target="_blank"
+              rel="noreferrer"
+            >
               브라우저에서 검색 결과 열기
             </a>
             <p className={hintClass}>
@@ -101,16 +106,17 @@ export function PublicSearch({ path, select }: { path: string; select: (result: 
         <ul className="space-y-1">
           {results.map((row) => (
             <li key={row.url}>
-              <button
+              <Button
                 type="button"
-                className="text-left text-sm underline"
+                variant="ghost"
+                className="text-link block h-auto max-w-full px-0 text-left underline underline-offset-2"
                 onClick={() => select(row)}
               >
                 {row.title}
                 <span className="text-muted-foreground block text-xs">
                   {new URL(row.url).hostname}
                 </span>
-              </button>
+              </Button>
             </li>
           ))}
         </ul>

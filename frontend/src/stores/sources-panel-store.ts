@@ -7,7 +7,8 @@ interface SourcesPanelState {
   isOpen: boolean;
   sources: SourceItem[];
   highlightedIndex: number | null;
-  open: (sources: SourceItem[], highlightedIndex?: number | null) => void;
+  invoker: HTMLElement | null;
+  open: (sources: SourceItem[], highlightedIndex: number | null, invoker: HTMLElement) => void;
   close: () => void;
 }
 
@@ -15,6 +16,8 @@ export const useSourcesPanelStore = create<SourcesPanelState>((set) => ({
   isOpen: false,
   sources: [],
   highlightedIndex: null,
-  open: (sources, highlightedIndex = null) => set({ isOpen: true, sources, highlightedIndex }),
-  close: () => set({ isOpen: false, highlightedIndex: null }),
+  invoker: null,
+  open: (sources, highlightedIndex, invoker) =>
+    set({ isOpen: true, sources, highlightedIndex, invoker }),
+  close: () => set({ isOpen: false, highlightedIndex: null, invoker: null }),
 }));

@@ -1,0 +1,3 @@
+# Phase uploads and handoffs use the exact UTF-8 bytes on every platform.
+phase-mocks/samples/*.txt text eol=lf
+phase-mocks/api/files/*.txt text eol=lf

@@ -1,0 +1,198 @@
+"""Authenticated continuation of a live Claude run through the same RAM vault."""
+
+import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
+
+from app.core.exceptions import BadRequestError, NotFoundError
+from app.services.protected_runtime.input_plan import (
+    CLI_TEXT_LIMIT,
+    FULL_DRAFT_LIMIT,
+    CliInputPlanRead,
+    CliInputSelection,
+    draft_parts,
+    remember_input_plan,
+    take_input_plan,
+)
+from app.services.protected_runtime.ner import ner_spans
+from app.services.protected_runtime.preview import revoke_previews
+from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
+from pipeline.runtime import ClaudeContinuation, LocalCliError
+
+
+class FollowupInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    attempt: UUID
+    text: StrictStr = Field(min_length=1, max_length=CLI_TEXT_LIMIT)
+    selection: CliInputSelection | None = None
+
+
+class FollowupPlanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: StrictStr = Field(min_length=CLI_TEXT_LIMIT + 1, max_length=FULL_DRAFT_LIMIT)
+
+
+class FollowupReceipt(BaseModel):
+    queued: bool
+    preview: str
+
+
+class AnswerChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    choice: int = Field(ge=0, le=5)
+
+
+class AnswerText(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    text: str = Field(min_length=1, max_length=2_000)
+
+
+class AnswerInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question: StrictStr = Field(min_length=1, max_length=100)
+    answers: list[AnswerChoice | AnswerText] = Field(min_length=1, max_length=4)
+
+
+class LiveInput:
+    def __init__(self, vault: DocumentVault, scope: str) -> None:
+        self.vault = vault
+        self.scope = scope
+        self.generation = 0
+        self.channel = ClaudeContinuation()
+        self.lock = asyncio.Lock()
+        self.sent: dict[UUID, tuple[str, str]] = {}
+        self.history: list[str] = []
+
+    async def locate(self, text: str) -> list[tuple[int, int, str]]:
+        try:
+            text.encode()
+            return await asyncio.wait_for(asyncio.to_thread(ner_spans, text), timeout=1.5)
+        except (TimeoutError, UnicodeEncodeError) as exc:
+            raise ProtectionError(message="입력의 개인정보 검사를 완료하지 못했습니다.") from exc
+
+    async def mask(self, text: str) -> str:
+        spans = await self.locate(text)
+        # Only the event loop reads or mutates the live vault, including response restoration.
+        return self.vault.mask(text, entities=spans, include_known=True)
+
+    async def mask_label(self, label: str) -> str:
+        """Preserve exact run tokens in a provider choice and inspect the remaining text."""
+        from pipeline.privacy import TOKEN
+
+        cursor = 0
+        parts = []
+        for match in TOKEN.finditer(label):
+            parts.extend((await self.mask(label[cursor : match.start()]), match[0]))
+            cursor = match.end()
+        parts.append(await self.mask(label[cursor:]))
+        return "".join(parts)
+
+    def binding(self) -> bytes:
+        return self.generation.to_bytes(8, "big")
+
+    def advance(self) -> None:
+        self.generation += 1
+        revoke_previews(self.scope)
+
+    async def plan(self, body: FollowupPlanRequest) -> CliInputPlanRead:
+        async with self.lock:
+            if not self.channel.available:
+                raise BadRequestError(message="실행 연결 또는 추가 입력 한도를 확인하세요.")
+            entities = await self.locate(body.text)
+            if not self.channel.available:
+                raise BadRequestError(message="이 실행은 이미 끝났습니다.")
+            branch = self.vault.fork()
+            try:
+                parts = draft_parts(branch, body.text, [], entities=entities, include_known=True)
+                return remember_input_plan(
+                    self.scope, self.binding(), branch, body.text, parts, "claude"
+                )
+            except BaseException:
+                branch.close()
+                raise
+
+    async def append(self, body: FollowupInput) -> FollowupReceipt:
+        async with self.lock:
+            if replay := self.sent.get(body.attempt):
+                if replay[0] != body.text:
+                    raise BadRequestError(message="이미 전송을 요청한 입력입니다.")
+                return FollowupReceipt(queued=True, preview=replay[1])
+            if not self.channel.available or not body.text.strip():
+                raise BadRequestError(message="실행 연결 또는 추가 입력 한도를 확인하세요.")
+            if body.selection is None:
+                masked = await self.mask(body.text)
+            else:
+                branch, masked = take_input_plan(
+                    self.scope, self.binding(), body.selection, body.text
+                )
+                with branch:
+                    self.vault.merge_selected(branch, masked)
+            try:
+                await self.channel.append(masked)
+            except LocalCliError as exc:
+                raise BadRequestError(message=str(exc)) from exc
+            self.sent[body.attempt] = (body.text, masked)
+            self.history.append(body.text)
+            self.advance()
+            return FollowupReceipt(queued=True, preview=masked)
+
+    async def answer(self, body: AnswerInput) -> FollowupReceipt:
+        async with self.lock:
+            question = self.channel.question
+            if (
+                question is None
+                or question.identifier != body.question
+                or len(question.items) != len(body.answers)
+            ):
+                raise BadRequestError(message="현재 실행의 질문과 답변을 확인하세요.")
+            masked, originals = [], []
+            for item, reply in zip(question.items, body.answers, strict=True):
+                if isinstance(reply, AnswerChoice):
+                    if reply.choice >= len(item["options"]):
+                        raise BadRequestError(message="현재 질문의 선택지를 확인하세요.")
+                    label = item["options"][reply.choice]["label"]
+                    # Provider-owned label, never the restored text sent to the browser.
+                    originals.append(self.vault.restore(label))
+                    masked.append(await self.mask_label(label))
+                elif not reply.text.strip():
+                    raise BadRequestError(message="답변을 입력하세요.")
+                else:
+                    originals.append(reply.text)
+                    masked.append(await self.mask(reply.text))
+            try:
+                await self.channel.answer(question, masked)
+            except LocalCliError as exc:
+                raise BadRequestError(message=str(exc)) from exc
+            self.history.extend(originals)
+            self.advance()
+            return FollowupReceipt(queued=True, preview="\n".join(masked))
+
+
+_active: dict[tuple[UUID, UUID, UUID], LiveInput] = {}
+
+
+@contextmanager
+def register_input(
+    owner: UUID | None, room: UUID, run: UUID, vault: DocumentVault, enabled: bool
+) -> Iterator[LiveInput | None]:
+    if not enabled or owner is None:
+        yield None
+        return
+    key = owner, room, run
+    live = _active[key] = LiveInput(vault, f"{owner}:{room}:cli-live:{run}")
+    try:
+        yield live
+    finally:
+        live.channel.detach()
+        _active.pop(key, None)
+        revoke_previews(live.scope)
+
+
+def find_input(owner: UUID, room: UUID, run: UUID) -> LiveInput:
+    live = _active.get((owner, room, run))
+    if live is None:
+        raise NotFoundError(message="추가 입력을 받을 실행을 찾지 못했습니다.")
+    return live

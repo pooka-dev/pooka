@@ -14,6 +14,7 @@ from app.services.protected_runtime.connection import until_disconnect
 from app.services.protected_runtime.engines import (
     completion,
     connection,
+    encode_body,
     protected_projection,
 )
 from app.services.protected_runtime.ner import ner_spans
@@ -40,7 +41,6 @@ class _InferenceRequest(_Strict):
     model: str = Field(min_length=1, max_length=256)
     messages: list[_Message] = Field(min_length=1, max_length=64)
     stream: bool = False
-    temperature: float | None = Field(default=None, ge=0, le=2)
 
 
 class _Chat(_InferenceRequest):
@@ -188,13 +188,17 @@ def create_proxy(*, engine: str, key: str, allow_external: bool = False) -> Fast
                 data: dict[str, Any] = {
                     "model": model,
                     "messages": [
-                        {"role": "system", "content": "Preserve all [PII:...] tokens verbatim."},
+                        {
+                            "role": "system",
+                            "content": (
+                                "Copy every placeholder token verbatim: square brackets around a "
+                                "capital-letter code, a number, a number sign and lowercase hex."
+                            ),
+                        },
                         *messages,
                     ],
                     "stream": False,
                 }
-                if spec.temperature is not None:
-                    data["temperature"] = spec.temperature
                 completion_limit = spec.max_completion_tokens if isinstance(spec, _Chat) else None
                 if spec.max_tokens and completion_limit:
                     raise ValueError
@@ -202,7 +206,9 @@ def create_proxy(*, engine: str, key: str, allow_external: bool = False) -> Fast
                     data["max_completion_tokens"] = completion_limit
                 elif spec.max_tokens:
                     data["max_tokens"] = spec.max_tokens
-                answer, usage = await until_disconnect(request, completion(url, headers, data))
+                answer, usage = await until_disconnect(
+                    request, completion(url, headers, encode_body(data))
+                )
                 output = vault.restore(answer)
             return _response(spec.model, output, native, spec.stream, usage)
         except (ValidationError, ValueError, ProtectionError, KeyError, IndexError, TypeError):

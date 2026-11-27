@@ -58,18 +58,9 @@ class TestAssistantAgent:
 
     def test_init_with_custom_values(self):
         """Test AssistantAgent with custom configuration."""
-        agent = AssistantAgent(
-            model_name="gpt-4",
-            temperature=0.5,
-            system_prompt="Custom prompt",
-        )
-        assert agent.model_name == "gpt-4"
-        assert agent.temperature == 0.5
+        agent = AssistantAgent(system_prompt="Custom prompt")
         assert agent.system_prompt == "Custom prompt"
 
-    # ``_build_model`` is the single per-provider model factory in
-    # assistant.py, so patching it keeps these tests provider-agnostic
-    # (openai/anthropic/google/openrouter/all) and avoids needing real API keys.
     @patch("app.agents.assistant._build_model")
     def test_agent_property_creates_agent(self, mock_build_model):
         """Test agent property creates agent on first access."""
@@ -101,7 +92,7 @@ class TestAssistantAgent:
         construct_workspace = Mock(side_effect=backend)
         monkeypatch.setattr(assistant, "sys", SimpleNamespace(platform="win32"))
         monkeypatch.setattr(assistant, "WindowsWorkspaceBackend", construct_workspace)
-        monkeypatch.setattr(assistant, "_build_model", lambda _: model)
+        monkeypatch.setattr(assistant, "_build_model", lambda: model)
         monkeypatch.setattr(assistant, "shutil", SimpleNamespace(which=lambda _: None))
         monkeypatch.setattr(settings, "OFFICE_TOOLS_ENABLED", False)
         monkeypatch.setattr(settings, "ARCHIFY_ENABLED", False)

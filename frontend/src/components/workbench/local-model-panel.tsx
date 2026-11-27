@@ -51,7 +51,7 @@ export function LocalModelPanel({ refreshDoctor }: { refreshDoctor: () => Promis
   const busy = probe.isPending || save.isPending;
   return (
     <section className={sectionClass}>
-      <h3 className="font-semibold">로컬 추론 모델</h3>
+      <h3 className="text-heading font-semibold">로컬 추론 모델</h3>
       {current.data?.model && (
         <p className={hintClass}>
           현재 설정 · {current.data.model} ({current.data.base_url})

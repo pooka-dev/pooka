@@ -1,0 +1,323 @@
+{
+  "$defs": {
+    "Evidence": {
+      "additionalProperties": false,
+      "properties": {
+        "cell_role": {
+          "anyOf": [
+            {
+              "enum": [
+                "header",
+                "data"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cell Role"
+        },
+        "column_header": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Column Header"
+        },
+        "evidence_ref": {
+          "title": "Evidence Ref",
+          "type": "string"
+        },
+        "exact": {
+          "default": true,
+          "title": "Exact",
+          "type": "boolean"
+        },
+        "header_ambiguous": {
+          "default": false,
+          "title": "Header Ambiguous",
+          "type": "boolean"
+        },
+        "header_path": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Header Path",
+          "type": "array"
+        },
+        "location": {
+          "title": "Location",
+          "type": "string"
+        },
+        "record_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Record Ref"
+        },
+        "row_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Row Key"
+        },
+        "row_key_issue": {
+          "anyOf": [
+            {
+              "enum": [
+                "ROW_KEY_EMPTY",
+                "ROW_KEY_NOT_APPROVED",
+                "ROW_KEY_NO_COLUMN",
+                "ROW_KEY_STALE_BINDING",
+                "ROW_KEY_AMBIGUOUS_COLUMN",
+                "ROW_KEY_AMBIGUOUS_RECORD"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Row Key Issue"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "evidence_ref",
+        "text",
+        "location"
+      ],
+      "title": "Evidence",
+      "type": "object"
+    },
+    "Target": {
+      "additionalProperties": false,
+      "properties": {
+        "cell": {
+          "title": "Cell",
+          "type": "string"
+        },
+        "column_header": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Column Header"
+        },
+        "expected_value": {
+          "anyOf": [
+            {
+              "maxLength": 32767,
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Expected Value"
+        },
+        "field_hint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Field Hint"
+        },
+        "formatted_value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Formatted Value"
+        },
+        "has_formula": {
+          "default": false,
+          "title": "Has Formula",
+          "type": "boolean"
+        },
+        "row_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Row Key"
+        },
+        "row_key_issue": {
+          "anyOf": [
+            {
+              "enum": [
+                "ROW_KEY_EMPTY",
+                "ROW_KEY_NOT_APPROVED",
+                "ROW_KEY_NO_COLUMN",
+                "ROW_KEY_STALE_BINDING",
+                "ROW_KEY_AMBIGUOUS_COLUMN",
+                "ROW_KEY_AMBIGUOUS_RECORD"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Row Key Issue"
+        },
+        "sheet": {
+          "title": "Sheet",
+          "type": "string"
+        },
+        "target_ref": {
+          "title": "Target Ref",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target_ref",
+        "sheet",
+        "cell",
+        "expected_value",
+        "formatted_value"
+      ],
+      "title": "Target",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "diagnostics": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Diagnostics",
+      "type": "array"
+    },
+    "extraction_status": {
+      "enum": [
+        "complete",
+        "partial",
+        "failed"
+      ],
+      "title": "Extraction Status",
+      "type": "string"
+    },
+    "fingerprint": {
+      "title": "Fingerprint",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "source_id": {
+      "format": "uuid",
+      "title": "Source Id",
+      "type": "string"
+    },
+    "source_kind": {
+      "enum": [
+        "text",
+        "hwp",
+        "hwpx",
+        "xlsx",
+        "web"
+      ],
+      "title": "Source Kind",
+      "type": "string"
+    },
+    "source_url": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Source Url"
+    },
+    "source_version_id": {
+      "format": "uuid",
+      "title": "Source Version Id",
+      "type": "string"
+    },
+    "units": {
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Evidence"
+          },
+          {
+            "$ref": "#/$defs/Target"
+          }
+        ]
+      },
+      "title": "Units",
+      "type": "array"
+    }
+  },
+  "required": [
+    "source_id",
+    "source_version_id",
+    "source_kind",
+    "fingerprint",
+    "extraction_status",
+    "units",
+    "diagnostics"
+  ],
+  "title": "SourceIR",
+  "type": "object"
+}

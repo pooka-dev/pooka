@@ -1,0 +1,12 @@
+{
+  "name": "pooka-browser-shim",
+  "private": true,
+  "description": "Removable test-only stand-in for the ego-browser nodejs command. Not ego-lite.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "playwright-core": "1.65.1"
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "additionalProperties": false,
+  "description": "The stage response envelope.",
+  "properties": {
+    "outcome": {
+      "enum": [
+        "OK",
+        "REVIEW_REQUIRED",
+        "BLOCKED",
+        "FAILED",
+        "SKIPPED"
+      ],
+      "title": "Outcome",
+      "type": "string"
+    },
+    "reason_code": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Reason Code"
+    },
+    "result": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Result"
+    },
+    "run_id": {
+      "title": "Run Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "stage": {
+      "title": "Stage",
+      "type": "string"
+    }
+  },
+  "required": [
+    "run_id",
+    "stage",
+    "outcome",
+    "reason_code",
+    "result"
+  ],
+  "title": "StageResult",
+  "type": "object"
+}

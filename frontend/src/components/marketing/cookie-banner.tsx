@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { Cookie, X } from "lucide-react";
 
 import { ROUTES } from "@/lib/constants";
@@ -34,6 +35,7 @@ function writeConsent(consent: CookieConsent) {
 }
 
 export function CookieBanner() {
+  const pathname = usePathname();
   const [show, setShow] = useState(false);
   const [showPrefs, setShowPrefs] = useState(false);
   const [analytics, setAnalytics] = useState(true);
@@ -85,7 +87,8 @@ export function CookieBanner() {
     close();
   };
 
-  if (!show) return null;
+  // The public product home uses no optional cookies.
+  if (!show || pathname === "/" || pathname === "/en" || pathname === "/en/") return null;
 
   return (
     <div

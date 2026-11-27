@@ -5,13 +5,32 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import String, delete, func, select, tuple_
+from sqlalchemy import ColumnElement, String, delete, func, select, tuple_
 from sqlalchemy import update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, with_expression
 
+from app.db.models import CliTurn
 from app.db.models.conversation import Conversation, Message, ToolCall
 from app.db.models.user import User
+
+
+def _message_count(
+    *, include_cli: bool = True, viewer_id: UUID | None = None
+) -> ColumnElement[int]:
+    """Each completed private CLI turn contains one prompt and one answer."""
+    legacy = (
+        select(func.count(Message.id))
+        .where(Message.conversation_id == Conversation.id)
+        .correlate(Conversation)
+        .scalar_subquery()
+    )
+    if not include_cli:
+        return legacy
+    cli = select(func.count(CliTurn.id)).where(CliTurn.conversation_id == Conversation.id)
+    if viewer_id is not None:
+        cli = cli.where(Conversation.user_id == viewer_id)
+    return legacy + 2 * cli.correlate(Conversation).scalar_subquery()
 
 
 async def get_conversation_by_id(
@@ -19,16 +38,23 @@ async def get_conversation_by_id(
     conversation_id: UUID,
     *,
     include_messages: bool = False,
+    include_cli_count: bool = False,
+    viewer_id: UUID | None = None,
 ) -> Conversation | None:
     """Get conversation by ID, optionally with messages."""
     if include_messages:
         query = (
             select(Conversation)
             .options(
+                with_expression(
+                    Conversation.message_count,
+                    _message_count(include_cli=include_cli_count, viewer_id=viewer_id),
+                ),
                 selectinload(Conversation.messages).selectinload(Message.tool_calls),
                 selectinload(Conversation.messages).selectinload(Message.files),
             )
             .where(Conversation.id == conversation_id)
+            .execution_options(populate_existing=True)
         )
         result = await db.execute(query)
         return result.scalar_one_or_none()
@@ -44,7 +70,11 @@ async def get_conversations_by_user(
     include_archived: bool = False,
 ) -> list[Conversation]:
     """Get conversations for a user with pagination."""
-    query = select(Conversation)
+    query = (
+        select(Conversation)
+        .options(with_expression(Conversation.message_count, _message_count()))
+        .execution_options(populate_existing=True)
+    )
     if user_id:
         query = query.where(Conversation.user_id == user_id)
     if not include_archived:
@@ -70,12 +100,7 @@ async def get_all_conversations_with_count(
 
     Returns list of (conversation, message_count) tuples and total count.
     """
-    message_count_subq = (
-        select(func.count(Message.id))
-        .where(Message.conversation_id == Conversation.id)
-        .correlate(Conversation)
-        .scalar_subquery()
-    )
+    message_count_subq = _message_count()
 
     query = select(Conversation, message_count_subq.label("message_count"))
     count_query = select(func.count(Conversation.id))
@@ -133,12 +158,7 @@ async def get_demo_conversations_with_count(
     limit: int = 50,
 ) -> tuple[list[tuple[Conversation, int, str | None]], int]:
     """Get admin-curated demo conversations with message count + first user prompt preview."""
-    message_count_subq = (
-        select(func.count(Message.id))
-        .where(Message.conversation_id == Conversation.id)
-        .correlate(Conversation)
-        .scalar_subquery()
-    )
+    message_count_subq = _message_count(include_cli=False)
     preview_subq = (
         select(Message.content)
         .where(Message.conversation_id == Conversation.id, Message.role == "user")
@@ -184,12 +204,9 @@ async def admin_list_with_users(
 
     Returns list of (conversation, message_count, user_email) tuples and total count.
     """
-    msg_count_col = func.count(Message.id).label("message_count")
-    query = (
-        select(Conversation, msg_count_col, User.email.label("user_email"))
-        .outerjoin(Message, Message.conversation_id == Conversation.id)
-        .outerjoin(User, User.id == Conversation.user_id)
-        .group_by(Conversation.id, User.email)
+    msg_count_col = _message_count().label("message_count")
+    query = select(Conversation, msg_count_col, User.email.label("user_email")).outerjoin(
+        User, User.id == Conversation.user_id
     )
     count_query = select(func.count()).select_from(Conversation)
 

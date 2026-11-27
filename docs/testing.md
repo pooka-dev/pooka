@@ -1,5 +1,21 @@
 # Testing Guide
 
+## Phase 1·Phase 2 독립 목업
+
+저장소 루트에서 `make test-phase1` 또는 `make test-phase2`를 실행한다. `make test-phase-mocks`는 두 페이즈의 백엔드와 화면 테스트를 모두 실행한다. 백엔드 개발 의존성(`uv sync --directory backend --dev`)과 프런트엔드 의존성(`npm ci --prefix frontend`)을 한 번 설치하면 실제 API 서버, CLI 계정, OCR 모델 없이 실행할 수 있다.
+
+| 페이즈 | 직접 검사하는 경로 | 테스트에서 공급하는 앞뒤 단계 |
+| --- | --- | --- |
+| Phase 1 | 예약 의도 → 미리보기 → 확정, 회차 게시, 놓친 예약 승인·건너뛰기. 문서 근거 검증·XLSX 변경, 보호 요청 전송·복원과 웹 변경 범위. | 단계마다 작성한 제안·실행 중 회차를 개별 주입한다. 시계와 워커, CLI·HTTP 응답은 고정하고 예약 저장에는 임시 SQLite를 사용한다. |
+| Phase 2 | 이미지 정규화와 가림, 가린 이미지 재검사, 문서 근거용 텍스트 생성. 불확실한 판독·취소·재검사 실패 시 저장 여부. | PNG·JPEG·WebP와 OCR 글줄을 주입하고 파일 저장·DB 쓰기 요청을 기록한다. |
+| 페이즈 간 인계 | Phase 2의 결과 텍스트와 Phase 1의 근거 읽기·변경 검증. | 같은 [UTF-8 예제](../test-fixtures/phase-mocks/api/files/evidence.txt)를 쓴다. 금액 15000은 근거로 쓸 수 있고 `[IMAGE_VALUE_1]`을 그대로 셀 값으로 쓰면 거절한다. |
+
+데스크톱이 읽는 [예약 제안·확정·가림 응답](../test-fixtures/phase-mocks/wire.json)은 실제 API 응답 스키마로 읽을 수 있어야 한다. 이미지의 크기와 근거 텍스트의 가림 줄 수도 검사한다.
+
+**화면에서 재현하기.** `npm --prefix frontend run mock:phases`를 실행한 뒤 [Phase 1 예약·파일 보호](http://127.0.0.1:4175/?phase=1) 또는 [Phase 2 이미지 근거](http://127.0.0.1:4175/?phase=2)를 연다. 화면과 Vitest는 같은 제품 컴포넌트와 메모리 작업방을 사용한다. Phase 1 목업 워커는 예약을 확정하면 첫 회차를 곧바로 게시한다. 그 회차의 항목을 체크하거나 예제 TXT로 가명 사본을 만든다. Phase 2에서는 예제 PNG 또는 판독 보류 PNG를 내려받아 이미지 선택란에 넣고 **글 읽고 가리기**를 누른다. 새로 고치면 새 작업방이 열린다. 이전 작업방에서 발급한 TXT 사본을 검사하면 거절되고, 복원하면 가린 값이 남고 미해결 1건이 표시된다.
+
+백엔드 목업 테스트는 DNS 조회, 소켓 연결 및 외부 프로그램 실행을 감시한다. 시도가 있으면 제품이 오류를 처리했더라도 테스트가 실패한다. 브라우저 목업은 지원하는 합성 파일과 가짜 API를 사용한다. 기본 `make test` 및 `npm --prefix frontend run test:run`에서도 해당 페이즈가 자동 수집된다. 실제 로컬 API 연결·앱 재기동은 [설치본 회차 스모크](../desktop/checklist-smoke.cjs)로 검사한다. OCR 인식률과 실제 계정 로그인은 별도 검증 항목이다.
+
 ## Running Tests
 
 ```bash
@@ -54,10 +70,12 @@ async def db_session():
         yield session
         await session.rollback()
 
+
 # Test client
 @pytest.fixture
 def client():
     return TestClient(app)
+
 
 # Authenticated client
 @pytest.fixture
@@ -119,7 +137,7 @@ users and run `e2e/workbench.spec.ts` without the shared browser login setup.
 
 ## Test Database
 
-Tests don't hit a real database. The `client` fixture in `tests/conftest.py` overrides
+The backend pytest session uses a disposable SQLite path and media directory before collecting product modules. A test may still create its own temporary database or override a dependency. The `client` fixture in `tests/conftest.py` overrides
 `get_db_session` with a mocked async session (`AsyncMock`) via FastAPI's
 `app.dependency_overrides`, to isolate route and service logic:
 

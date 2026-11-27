@@ -10,6 +10,7 @@ from app.core.config import settings
 from app.schemas.base import AgentModelsResponse
 from app.services.agent import AgentConnectionManager
 from app.services.agent_session import AgentSession
+from app.services.protected_runtime.chat_models import CLI_MODELS
 
 logger = logging.getLogger(__name__)
 
@@ -20,11 +21,8 @@ manager = AgentConnectionManager()
 
 @router.get("/agent/models", response_model=AgentModelsResponse)
 async def list_models() -> dict[str, Any]:
-    """Return available LLM models and the current default."""
-    return {
-        "default": settings.AI_MODEL,
-        "models": settings.AI_AVAILABLE_MODELS,
-    }
+    """Legacy discovery endpoint for the two subscription chat runners."""
+    return {"default": CLI_MODELS["claude"], "models": list(CLI_MODELS.values())}
 
 
 @router.websocket("/ws/agent")
@@ -34,6 +32,10 @@ async def agent_websocket(
 ) -> None:
     if user is None:
         await websocket.close(code=4001, reason="Unauthorized")
+        return
+
+    if not settings.scripted_demo_enabled:
+        await websocket.close(code=1008, reason="Choose Claude Code or Codex in the chat.")
         return
 
     await manager.connect(websocket)

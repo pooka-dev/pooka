@@ -2,8 +2,10 @@
 
 import io
 import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zipfile import ZipFile
 
 import httpx
@@ -13,16 +15,21 @@ from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from starlette.types import Message, Receive, Scope, Send
 
-from app.api.deps import get_current_user, get_db_session
+from app.api.deps import CurrentUser, DBSession, get_current_user, get_db_session
+from app.api.routes.v1.documents import owned_service
 from app.core.config import settings
 from app.core.exceptions import BadRequestError
 from app.db.models import Conversation, User
 from app.db.session import create_sqlite_engine
 from app.main import app
-from app.services.documents.facade import XLSX
-from app.services.documents.ooxml import MAIN, inspect_target, patch
+from app.services.documents.facade import XLSX, DocumentService
+from app.services.documents.ooxml import MAIN, WorkbookAdapter, inspect_target, patch
 from app.services.documents.sources import source_ir
 from app.services.protected_runtime import engines
+from pipeline import workbook
+from pipeline.contracts import Scalar, Target
+from pipeline.contracts.workbook import WorkbookReader, WorkbookStage
+from pipeline.workbook import ooxml
 
 FIXTURES = Path(__file__).parent / "fixtures" / "documents"
 BOOK = (FIXTURES / "master.xlsx").read_bytes()
@@ -69,8 +76,6 @@ def test_changed_expected_value_type_is_rejected() -> None:
 
 
 def test_copy_verifier_blocks_neighboring_formula_corruption(monkeypatch):
-    from app.services.documents import ooxml
-
     real_set = ooxml._set_value
 
     def corrupt_neighbor(cell, value):
@@ -82,9 +87,22 @@ def test_copy_verifier_blocks_neighboring_formula_corruption(monkeypatch):
         patch(BOOK, inspect_target(BOOK, "Sheet1", "B4"), 15000)
 
 
-def test_long_numeric_identifiers_require_a_text_target():
-    with pytest.raises(BadRequestError, match="15 significant"):
-        patch(BOOK, inspect_target(BOOK, "Sheet1", "B4"), 1234567890123456)
+@pytest.mark.parametrize(
+    ("value", "accepted"),
+    [
+        (123456789012345, True),
+        (1000000000000000, True),
+        (1234567890123456, False),
+    ],
+)
+def test_excel_significant_digit_limit(value: int, accepted: bool) -> None:
+    target = inspect_target(BOOK, "Sheet1", "B4")
+    if accepted:
+        written = patch(BOOK, target, value)
+        assert inspect_target(written, "Sheet1", "B4").expected_value == value
+    else:
+        with pytest.raises(BadRequestError, match="15 significant"):
+            patch(BOOK, target, value)
 
 
 def test_source_coordinates_and_kordoc_fallback_are_explicit() -> None:
@@ -153,6 +171,36 @@ async def workflow(tmp_path, run_alembic, sqlite_db_path, monkeypatch):
         await engine.dispose()
 
 
+class FixtureWorkbook:
+    """Replay known workbook responses without calling the selected implementation."""
+
+    schema_version = 1
+
+    def __init__(self) -> None:
+        self.inspected: list[tuple[str, str]] = []
+        self.applied: list[Scalar] = []
+        original = workbook.inspect_targets(BOOK, [("Sheet1", "B4")])[0]
+        first_draft = workbook.patch_many(BOOK, [(original, 15000)])
+        revised = workbook.inspect_targets(first_draft, [("Sheet1", "B4")])[0]
+        self.targets = {BOOK: original.model_dump_json(), first_draft: revised.model_dump_json()}
+        self.copies = {
+            (BOOK, 12000, 15000): first_draft,
+            (first_draft, 15000, 16000): workbook.patch_many(first_draft, [(revised, 16000)]),
+        }
+
+    def inspect_targets(self, data: bytes, addresses: list[tuple[str, str]]) -> list[Target]:
+        assert addresses == [("Sheet1", "B4")]
+        self.inspected.extend(addresses)
+        target = Target.model_validate_json(self.targets[data])
+        return [target.model_copy(update={"target_ref": uuid4().hex})]
+
+    def patch_many(self, data: bytes, updates: list[tuple[Target, Scalar]]) -> bytes:
+        ((target, value),) = updates
+        assert (target.sheet, target.cell) == ("Sheet1", "B4")
+        self.applied.append(value)
+        return self.copies[data, target.expected_value, value]
+
+
 @pytest.mark.anyio
 async def test_approval_is_visible_when_the_response_starts(workflow) -> None:
     client, path, request, _, _ = workflow
@@ -201,6 +249,166 @@ async def test_approval_is_visible_when_the_response_starts(workflow) -> None:
 
 @pytest.mark.anyio
 async def test_protected_local_run_and_version_history(workflow, monkeypatch):
+    await _protected_local_run_and_version_history(workflow, monkeypatch)
+
+
+def _replace_workbook(
+    stage: WorkbookStage, monkeypatch: pytest.MonkeyPatch, *, reader: WorkbookReader | None = None
+) -> None:
+    adapter = WorkbookAdapter(stage, reader=reader)
+
+    async def with_workbook(
+        conversation_id: UUID, db: DBSession, user: CurrentUser
+    ) -> DocumentService:
+        service = DocumentService(db, conversation_id, user.id, workbook=adapter)
+        await service.authorize()
+        return service
+
+    monkeypatch.setitem(app.dependency_overrides, owned_service, with_workbook)
+
+
+@pytest.mark.anyio
+async def test_protected_local_run_and_version_history_with_replacement(workflow, monkeypatch):
+    stage = FixtureWorkbook()
+    _replace_workbook(stage, monkeypatch)
+    await _protected_local_run_and_version_history(workflow, monkeypatch)
+    assert set(stage.inspected) == {("Sheet1", "B4")}
+    assert stage.applied == [15000, 15000, 16000]
+
+
+@pytest.mark.anyio
+async def test_http_preview_uses_only_the_injected_reader_for_all_three_reads(
+    workflow,
+    monkeypatch,
+    sqlite_db_path,
+):
+    stage = FixtureWorkbook()
+    fixture = workbook.inspect_targets(BOOK, [("Sheet1", "B4")])
+    label_addresses = [("Sheet1", "A4")]
+    expected_labels = workbook.cell_labels(BOOK, label_addresses)
+    expected_headers = workbook.inspect_headers(BOOK, fixture)
+    reads = []
+
+    class Reader:
+        schema_version = 1
+
+        def inspect_targets(self, data: bytes, addresses: list[tuple[str, str]]) -> list[Target]:
+            assert data == BOOK and addresses == [("Sheet1", "B4")]
+            reads.append("targets")
+            return [target.model_copy(update={"target_ref": "untrusted"}) for target in fixture]
+
+        def cell_labels(
+            self, data: bytes, addresses: list[tuple[str, str]]
+        ) -> dict[tuple[str, str], str | None]:
+            assert data == BOOK and addresses == label_addresses
+            reads.append("labels")
+            return expected_labels
+
+        def inspect_headers(
+            self, data: bytes, selections: list[Target]
+        ) -> dict[tuple[str, str], dict[int, tuple[str, str]]]:
+            assert data == BOOK and selections[0].cell == "B4"
+            reads.append("headers")
+            return expected_headers
+
+    _replace_workbook(stage, monkeypatch, reader=Reader())
+    monkeypatch.setattr(settings, "DOCUMENT_LOCAL_MODEL", "synthetic")
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("The default workbook reading function must not run with an injected reader.")
+
+    for method in ("inspect_targets", "cell_labels", "inspect_headers"):
+        monkeypatch.setattr(workbook, method, unexpected)
+
+    client, path, request, _, _ = workflow
+    upload = await client.post(
+        "/api/v1/files/upload", files={"file": ("notice.txt", b"12000 and 12,000", "text/plain")}
+    )
+    assert upload.status_code == 201
+    started = await client.post(
+        path,
+        json={
+            **request,
+            "source_id": upload.json()["id"],
+            "entity_binding": {
+                "source_id_column": "거래처코드",
+                "rows": [
+                    {
+                        "sheet": "Sheet1",
+                        "cell": "A4",
+                        "label": expected_labels[label_addresses[0]],
+                        "entity_id": "V-001",
+                    }
+                ],
+            },
+        },
+    )
+    assert started.status_code == 201, started.text
+    run = started.json()
+    target = run["targets"][0]
+    assert target["row_key"] == "V-001" and target["target_ref"] != "untrusted"
+    route = f"{path}/{run['id']}"
+    rule = await client.put(f"{route}/column-rules/{target['target_ref']}", json={"kind": "AMT"})
+    assert rule.status_code == 200 and rule.json()[0]["state"] == "ACTIVE"
+    preview = await client.post(
+        f"{route}/preview",
+        json={
+            "engine": "local",
+            "evidence_refs": [unit["evidence_ref"] for unit in run["evidence"]],
+        },
+    )
+    assert preview.status_code == 200, preview.text
+    payload = json.dumps(preview.json()["payload"], ensure_ascii=False)
+    assert "12000" not in payload and "12,000" not in payload and "[M1#" in payload
+    assert reads == ["targets", "labels", "headers", "headers", "headers"]
+    with closing(sqlite3.connect(sqlite_db_path)) as connection:
+        (head,) = connection.execute("SELECT current_file_id FROM workbook_heads").fetchone()
+        assert head.replace("-", "") == request["workbook_id"].replace("-", "")
+
+
+@pytest.mark.anyio
+async def test_workbook_replacement_cannot_publish_corrupted_formula(workflow, monkeypatch):
+    fixture = Path(__file__).parents[1] / "evals/corpus/v1/documents/quote-wrong-formula.xlsx"
+
+    class CorruptsFormula:
+        schema_version = 1
+        inspect_targets = staticmethod(workbook.inspect_targets)
+
+        def patch_many(self, data: bytes, updates: list[tuple[Target, Scalar]]) -> bytes:
+            return fixture.read_bytes()
+
+    _replace_workbook(CorruptsFormula(), monkeypatch)
+    client, path, request, _, _ = workflow
+    run = (await client.post(path, json=request)).json()
+    run_path = f"{path}/{run['id']}"
+    proposal = await client.post(
+        run_path + "/propose",
+        json={
+            "schema_version": 1,
+            "changes": [
+                {
+                    "op": "set_cell_value",
+                    "target_ref": run["targets"][0]["target_ref"],
+                    "evidence_refs": [run["evidence"][0]["evidence_ref"]],
+                    "value": 17000,
+                }
+            ],
+        },
+    )
+    assert proposal.status_code == 200 and proposal.json()["status"] == "REVIEW_REQUIRED"
+    approval = await client.post(
+        run_path + "/approve",
+        json={"base_version_id": run["base_version_id"], "confirm_unverified": True},
+    )
+    assert approval.status_code == 400 and approval.json()["error"]["code"] == "INVALID_DOCUMENT"
+    unchanged = (await client.get(run_path)).json()
+    assert unchanged["status"] == "REVIEW_REQUIRED" and unchanged["draft_file_id"] is None
+    assert (await client.post(path, json=request)).json()["base_version_id"] == run[
+        "base_version_id"
+    ]
+
+
+async def _protected_local_run_and_version_history(workflow, monkeypatch):
     client, path, request, other, second = workflow
 
     async def start():
@@ -334,8 +542,10 @@ async def test_external_approval_sends_exactly_the_selected_one_use_preview(work
             {"alias": "010-0000-0000", "canonical": "가상 연락처", "kind": "TERM"}
         ],
     }
-    monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "synthetic")
+    monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "gpt-6.2-astra")
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "dummy-test-credential")
+    # External document sends need a verified NER profile; its classifier adds no spans here.
+    monkeypatch.setattr(engines, "active_profile", lambda: (Path("verified-ner"), "synthetic"))
     captured = []
 
     def transport(request: httpx.Request) -> httpx.Response:
@@ -452,9 +662,6 @@ async def test_remembered_columns_mask_raw_and_display_values_and_block_on_heade
     sqlite_db_path,
     monkeypatch,
 ):
-    import sqlite3
-    from contextlib import closing
-
     client, path, request, _, other = workflow
     upload = await client.post(
         "/api/v1/files/upload",
@@ -491,9 +698,7 @@ async def test_remembered_columns_mask_raw_and_display_values_and_block_on_heade
     blocked = await client.post(route + "/execute", json={**args, "preview_id": old["preview_id"]})
     assert blocked.json()["error"]["code"] == "PREVIEW_EXPIRED"
     current = (await client.post(route + "/preview", json=args)).json()["payload"]
-    assert (
-        "[PII:AMT_" in str(current) and "12000" not in str(current) and "12,000" not in str(current)
-    )
+    assert "[M1#" in str(current) and "12000" not in str(current) and "12,000" not in str(current)
     with closing(sqlite3.connect(sqlite_db_path)) as connection:
         stored = connection.execute("SELECT * FROM protected_columns").fetchall()
         assert len(stored) == 1 and len(stored[0]) == 8 and "12000" not in str(stored)
@@ -828,7 +1033,7 @@ async def test_native_hwp_to_approved_excel_over_loopback(workflow, monkeypatch)
         )
     assert len(observed) == 1
     wire = json.dumps(observed[0], ensure_ascii=False)
-    assert "[PII:ORG_" in wire and "[PII:TEL_" in wire
+    assert "[O1#" in wire and "[T1#" in wire
     for private in [
         "가상거래처",
         "010-0000-0000",

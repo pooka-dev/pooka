@@ -57,7 +57,7 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
   },
   {
     name: "settings",
-    description: "Open chat settings (model, temperature, thinking).",
+    description: "Open chat settings (CLI and reasoning effort).",
     action: { kind: "client", run: (ctx) => ctx.openSettings() },
     source: "builtin",
   },
@@ -143,4 +143,3 @@ export function searchCommands(commands: SlashCommand[], query: string): SlashCo
       c.description.toLowerCase().includes(q),
   );
 }
-

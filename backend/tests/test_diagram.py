@@ -54,7 +54,7 @@ def _no_provider_client(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         assistant_mod,
         "_build_model",
-        lambda name: FunctionModel(lambda m, i: ModelResponse(parts=[])),
+        lambda: FunctionModel(lambda m, i: ModelResponse(parts=[])),
     )
 
 
@@ -286,7 +286,7 @@ async def test_agent_draws_and_shows_a_diagram(tmp_path: Path) -> None:
     ]
     seen: dict[str, Any] = {}
     deps = Deps(workspace=tmp_path, a2ui=create_processor(CAPS))
-    result = await get_agent(model_name="openai/unused").agent.run(
+    result = await get_agent().agent.run(
         "Draw our checkout system", deps=deps, model=_respond_with(steps, seen)
     )
 
@@ -319,7 +319,7 @@ async def test_archify_switch_off_hides_tools_guidance_and_skill(
 ) -> None:
     monkeypatch.setattr(settings, "ARCHIFY_ENABLED", False)
     seen: dict[str, Any] = {}
-    agent = get_agent(model_name="openai/unused").agent
+    agent = get_agent().agent
     await agent.run(
         "hi",
         deps=Deps(workspace=tmp_path, a2ui=create_processor(CAPS)),
@@ -340,7 +340,7 @@ async def test_missing_renderer_hides_tools_and_says_so(
     monkeypatch.setattr(settings, "NODE_BIN", str(tmp_path / "no-node"))
     get_diagram_service.cache_clear()
     seen: dict[str, Any] = {}
-    await get_agent(model_name="openai/unused").agent.run(
+    await get_agent().agent.run(
         "hi", deps=Deps(workspace=tmp_path), model=_respond_with([TextPart("hi")], seen)
     )
     assert "diagram" not in seen["tools"]
@@ -354,7 +354,7 @@ async def test_demo_model_draws_its_architecture_from_ui_action(tmp_path: Path) 
     from app.agents.demo_model import build_demo_model
 
     deps = Deps(workspace=tmp_path, a2ui=create_processor(CAPS))
-    result = await get_agent(model_name="openai/unused").agent.run(
+    result = await get_agent().agent.run(
         format_ui_action({"name": "draw_architecture", "surfaceId": "next_steps", "context": {}}),
         deps=deps,
         model=build_demo_model(),

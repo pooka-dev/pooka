@@ -8,6 +8,7 @@ import {
   fieldClass,
   selectClass,
   Notice,
+  disclosureClass,
   useWorkbenchAction,
   type DocumentRun,
   type Scalar,
@@ -84,7 +85,7 @@ function CellForm({ run, path, refs, complete, targetRef }: EditorProps & { targ
           disabled={action.isPending}
         />
       )}
-      <div className="grid grid-cols-[6rem_1fr] gap-2">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-2">
         <label className={fieldClass}>
           자료형
           <select
@@ -149,7 +150,7 @@ export function ManualChange(props: EditorProps) {
   if (!targetRef) return null;
   return (
     <details>
-      <summary className="cursor-pointer text-sm font-medium">
+      <summary className={disclosureClass}>
         {correcting ? "변경 값 정정" : "변경 값 직접 입력"}
       </summary>
       <div className="mt-3 space-y-3">

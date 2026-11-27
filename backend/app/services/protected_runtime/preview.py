@@ -1,6 +1,12 @@
-"""One-use outbound envelopes. All secrets, originals and mappings stay in process RAM."""
+"""One-use outbound envelopes. All secrets, originals and mappings stay in process RAM.
 
-import copy
+A preview stores the request bytes serialized once by the caller. Consent covers exactly those
+bytes for one endpoint: :func:`consent_binding` is checked again with the endpoint resolved at
+send time, and the same bytes go on the wire.
+"""
+
+import hashlib
+import json
 import secrets
 import threading
 import time
@@ -19,13 +25,37 @@ _TTL = 90
 _LOCK = threading.Lock()
 
 
+def consent_binding(destination: str, body: bytes) -> bytes:
+    """Bind consent to these exact request bytes for this endpoint URL."""
+    return hashlib.sha256(destination.encode() + b"\0" + body).digest()
+
+
+def verify_consent(destination: str, body: bytes, consent: bytes) -> None:
+    """Reject a changed endpoint or changed bytes before any network call."""
+    if not secrets.compare_digest(consent_binding(destination, body), consent):
+        raise PreviewExpiredError()
+
+
+@dataclass(frozen=True)
+class Approved:
+    """A consumed preview: its run vault, the shown payload and the exact bytes it binds."""
+
+    vault: DocumentVault
+    payload: dict[str, Any]
+    body: bytes
+    consent: bytes
+    deadline: float | None = None
+
+    @property
+    def expired(self) -> bool:
+        return self.deadline is not None and time.monotonic() >= self.deadline
+
+
 @dataclass
 class _Held:
     identifier: str
     binding: bytes
-    vault: DocumentVault
-    payload: dict[str, Any]
-    deadline: float
+    approved: Approved
     timer: threading.Timer
 
 
@@ -37,7 +67,7 @@ def revoke_previews(scope_prefix: str) -> None:
         for scope in [scope for scope in _held if scope.startswith(scope_prefix)]:
             entry = _held.pop(scope)
             entry.timer.cancel()
-            entry.vault.close()
+            entry.approved.vault.close()
 
 
 def _expire(scope: str, identifier: str) -> None:
@@ -45,12 +75,21 @@ def _expire(scope: str, identifier: str) -> None:
         entry = _held.get(scope)
         if entry and entry.identifier == identifier:
             _held.pop(scope)
-            entry.vault.close()
+            entry.approved.vault.close()
 
 
 def remember(
-    scope: str, binding: bytes, vault: DocumentVault, payload: dict[str, Any]
+    scope: str, binding: bytes, vault: DocumentVault, body: bytes, destination: str
 ) -> dict[str, Any]:
+    """Hold one preview per scope. The response shows the bytes that a consent will send."""
+    try:
+        text = body.decode("utf-8")
+        payload = json.loads(text)
+        if not isinstance(payload, dict):
+            raise ValueError
+    except ValueError:
+        vault.close()
+        raise ProtectionError(message="발신 본문을 확인할 수 없습니다.") from None
     identifier = secrets.token_urlsafe(32)
     with _LOCK:
         if not scope or (scope not in _held and len(_held) >= 32):
@@ -61,21 +100,32 @@ def remember(
         old = _held.pop(scope, None)
         if old:
             old.timer.cancel()
-            old.vault.close()
+            old.approved.vault.close()
         timer = threading.Timer(_TTL, _expire, args=(scope, identifier))
         timer.daemon = True
-        _held[scope] = _Held(identifier, binding, vault, payload, time.monotonic() + _TTL, timer)
+        approved = Approved(
+            vault, payload, body, consent_binding(destination, body), time.monotonic() + _TTL
+        )
+        _held[scope] = _Held(identifier, binding, approved, timer)
         timer.start()
-    return {"preview_id": identifier, "expires_in_seconds": _TTL, "payload": copy.deepcopy(payload)}
+    return {
+        "preview_id": identifier,
+        "expires_in_seconds": _TTL,
+        "payload": json.loads(text),
+        "destination": destination,
+        "body": text,
+        "body_sha256": hashlib.sha256(body).hexdigest(),
+        "body_bytes": len(body),
+    }
 
 
-def consume(scope: str, identifier: str, binding: bytes) -> tuple[DocumentVault, dict[str, Any]]:
+def consume(scope: str, identifier: str, binding: bytes) -> Approved:
     with _LOCK:
         entry = _held.get(scope)
         if entry and secrets.compare_digest(entry.identifier.encode(), identifier.encode()):
             _held.pop(scope)
             entry.timer.cancel()
-            if entry.deadline > time.monotonic() and secrets.compare_digest(entry.binding, binding):
-                return entry.vault, entry.payload
-            entry.vault.close()
+            if not entry.approved.expired and secrets.compare_digest(entry.binding, binding):
+                return entry.approved
+            entry.approved.vault.close()
     raise PreviewExpiredError()

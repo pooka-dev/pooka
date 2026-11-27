@@ -1,0 +1,388 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "pooka 전체 구조도",
+    "locale": "ko",
+    "output": ".archify/architecture-pooka-system-20261125-214636/pooka-system.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "git@github.com:doooss/pooka.git",
+      "revision": "a4c78066556a5a0ba53a0d85405994b51016a4fb",
+      "link_mode": "local-only"
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "desktop",
+      "type": "frontend",
+      "label": "Desktop · Electron",
+      "sublabel": "창 · 트레이 · 로컬 서비스",
+      "explanation": "설치본이 FastAPI와 Next.js를 시작한다. 창 닫기는 화면을 숨긴다. 화면 메모리 해제는 창·미리보기와 Next.js를 종료하고 FastAPI의 예약 처리는 계속된다.",
+      "sources": [
+        {
+          "path": "docs/specs/desktop-runtime.md",
+          "line": 3,
+          "end_line": 14,
+          "label": "앱 및 트레이 수명주기"
+        },
+        {
+          "path": "desktop/main.cjs",
+          "line": 101,
+          "end_line": 111,
+          "label": "FastAPI 자식 프로세스"
+        },
+        {
+          "path": "desktop/main.cjs",
+          "line": 164,
+          "end_line": 195,
+          "label": "Next.js와 화면 복귀"
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "pooka-desktop.html",
+          "label": "Desktop 상세 구조",
+          "diagram_type": "architecture"
+        }
+      ],
+      "pos": [
+        40,
+        320
+      ],
+      "size": [
+        192,
+        72
+      ]
+    },
+    {
+      "id": "frontend",
+      "type": "frontend",
+      "label": "FE · Next.js",
+      "sublabel": "채팅 · 방 작업 · BFF",
+      "explanation": "일반 채팅 스트림을 AG-UI로 변환해 표시한다. 방 작업에서 웹 예약, 발신 미리보기, 문서 A2UI 검토·승인을 제공한다. BFF가 허용된 작업을 JWT와 앱 실행 인증으로 FastAPI에 보낸다.",
+      "sources": [
+        {
+          "path": "frontend/src/components/workbench/cli-thread.tsx",
+          "line": 103,
+          "end_line": 160,
+          "label": "일반 채팅과 스트림"
+        },
+        {
+          "path": "frontend/src/components/workbench/room-workbench.tsx",
+          "line": 23,
+          "end_line": 53,
+          "label": "채팅방 작업대"
+        },
+        {
+          "path": "frontend/src/app/api/workbench/[...path]/route.ts",
+          "line": 29,
+          "end_line": 80,
+          "label": "인증된 요청과 응답 중계"
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "pooka-frontend.html",
+          "label": "FE 상세 구조",
+          "diagram_type": "architecture"
+        }
+      ],
+      "pos": [
+        330,
+        320
+      ],
+      "size": [
+        156,
+        72
+      ]
+    },
+    {
+      "id": "backend",
+      "type": "backend",
+      "label": "BE · FastAPI",
+      "sublabel": "채팅 · 보호 문서 · 웹 예약",
+      "explanation": "방의 API·권한, 로컬 개인정보 검사, 실행, 결과 기록을 관리한다. 문서 근거·기준 버전·변경안을 검증하고 사용자가 승인한 초안만 확정본으로 바꾼다.",
+      "sources": [
+        {
+          "path": "backend/app/api/routes/v1/__init__.py",
+          "line": 21,
+          "end_line": 54,
+          "label": "API 등록"
+        },
+        {
+          "path": "backend/app/main.py",
+          "line": 26,
+          "end_line": 43,
+          "label": "예약 실행기 수명주기"
+        },
+        {
+          "path": "backend/app/services/documents/facade.py",
+          "line": 450,
+          "end_line": 528,
+          "label": "보호 실행과 문서 승인"
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "pooka-backend.html",
+          "label": "BE 현재 상세 구조",
+          "diagram_type": "architecture"
+        },
+        {
+          "href": "pooka-stage-plan.html",
+          "label": "BE 단계 API 계획 · 022·025",
+          "diagram_type": "architecture"
+        }
+      ],
+      "pos": [
+        625,
+        320
+      ],
+      "size": [
+        186,
+        72
+      ]
+    },
+    {
+      "id": "execution",
+      "type": "security",
+      "label": "로컬 실행 경계",
+      "sublabel": "가명화 · CLI · 기기 내 모델",
+      "explanation": "일반 채팅은 전송 동의 후 사용자 계정의 Claude Code 또는 Codex에 가명화한 텍스트를 보낸다. 보호 문서는 기기 내 모델이나 실행별 동의를 받은 연결을 사용한다. 외부 보호 문서 발신에는 실제 가명 본문 미리보기와 RAM 일회용 금고가 적용된다. 웹 변경 요약을 켠 경우에도 변경분에 발신 검사를 적용한다.",
+      "sources": [
+        {
+          "path": "docs/specs/protected-runtime.md",
+          "line": 3,
+          "end_line": 31,
+          "label": "두 실행 경로와 발신 조건"
+        },
+        {
+          "path": "backend/app/services/protected_runtime/cli.py",
+          "line": 366,
+          "end_line": 414,
+          "label": "일반 채팅의 발신·저장"
+        },
+        {
+          "path": "docs/specs/desktop-runtime.md",
+          "line": 24,
+          "end_line": 33,
+          "label": "문서·선택형 웹 변경 요약"
+        }
+      ],
+      "pos": [
+        612,
+        151
+      ],
+      "size": [
+        212,
+        65
+      ]
+    },
+    {
+      "id": "browser",
+      "type": "backend",
+      "label": "ego-lite",
+      "sublabel": "별도 브라우저 세션",
+      "explanation": "사용자가 지정한 URL과 요소를 읽는다. 로그인이 필요하면 같은 브라우저 공간에서 사용자 인증 후 수집을 재개한다. 캔버스를 선택하면 기기 내 OCR을 사용한다.",
+      "sources": [
+        {
+          "path": "backend/app/services/monitoring/browser.py",
+          "line": 22,
+          "end_line": 45,
+          "label": "브라우저 어댑터 호출"
+        },
+        {
+          "path": "docs/specs/desktop-runtime.md",
+          "line": 26,
+          "end_line": 33,
+          "label": "수집·비교·로그인 인계"
+        }
+      ],
+      "pos": [
+        925,
+        321
+      ],
+      "size": [
+        152,
+        70
+      ]
+    },
+    {
+      "id": "storage",
+      "type": "database",
+      "label": "SQLite · 로컬 파일",
+      "sublabel": "방 기록 · 원본 · 버전 · 스냅샷",
+      "explanation": "SQLite는 대화, 예약·실행과 기준 버전을 기록한다. 앱 데이터 폴더에는 원본과 사본·스냅샷을 저장한다. 저장 한도에 도달하면 새 쓰기가 차단된다.",
+      "sources": [
+        {
+          "path": "docs/specs/desktop-runtime.md",
+          "line": 35,
+          "end_line": 41,
+          "label": "로컬 저장과 용량 한도"
+        },
+        {
+          "path": "desktop/main.cjs",
+          "line": 53,
+          "end_line": 74,
+          "label": "프로필과 저장 경로"
+        },
+        {
+          "path": "docs/specs/document-review.md",
+          "line": 14,
+          "end_line": 22,
+          "label": "실행과 버전 기록"
+        }
+      ],
+      "pos": [
+        613,
+        485
+      ],
+      "size": [
+        210,
+        66
+      ]
+    },
+    {
+      "id": "provider",
+      "type": "external",
+      "label": "외부 추론 제공자",
+      "sublabel": "구독 서비스 · 사내·클라우드 API",
+      "explanation": "일반 채팅은 설치한 CLI와 사용자 계정을 사용한다. 외부 보호 문서는 적격 실행기와 승인한 목적지로 가명화한 본문을 보낸다.",
+      "sources": [
+        {
+          "path": "docs/specs/protected-runtime.md",
+          "line": 5,
+          "end_line": 23,
+          "label": "실행 방식별 추론 위치"
+        }
+      ],
+      "pos": [
+        607,
+        25
+      ],
+      "size": [
+        222,
+        65
+      ]
+    },
+    {
+      "id": "website",
+      "type": "external",
+      "label": "대상 웹사이트",
+      "sublabel": "사용자가 지정한 URL",
+      "explanation": "선택한 브라우저 세션으로 지정한 페이지와 범위를 읽는다. 공개 검색은 검색어를 확인하고 보호 대상을 검사하는 별도 요청이다.",
+      "sources": [
+        {
+          "path": "docs/specs/desktop-runtime.md",
+          "line": 29,
+          "end_line": 33,
+          "label": "웹 읽기와 공개 검색"
+        }
+      ],
+      "pos": [
+        926,
+        613
+      ],
+      "size": [
+        150,
+        65
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "사용자 기기 · 단일 사용자 설치본",
+      "wraps": [
+        "desktop",
+        "frontend",
+        "backend",
+        "execution",
+        "browser",
+        "storage"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "desktop-to-frontend",
+      "from": "desktop",
+      "to": "frontend",
+      "label": "시작·중지",
+      "variant": "emphasis"
+    },
+    {
+      "id": "desktop-to-backend",
+      "from": "desktop",
+      "to": "backend",
+      "label": "시작·종료"
+    },
+    {
+      "id": "frontend-to-backend",
+      "from": "frontend",
+      "to": "backend",
+      "label": "인증 HTTP / NDJSON",
+      "variant": "emphasis"
+    },
+    {
+      "id": "backend-to-execution",
+      "from": "backend",
+      "to": "execution",
+      "label": "채팅·문서·선택 요약"
+    },
+    {
+      "id": "backend-to-browser",
+      "from": "backend",
+      "to": "browser",
+      "label": "예약 범위 수집",
+      "variant": "dashed"
+    },
+    {
+      "id": "backend-to-storage",
+      "from": "backend",
+      "to": "storage",
+      "label": "로컬 읽기·쓰기"
+    },
+    {
+      "id": "execution-to-provider",
+      "from": "execution",
+      "to": "provider",
+      "label": "외부 경로 선택·동의",
+      "variant": "security"
+    },
+    {
+      "id": "browser-to-website",
+      "from": "browser",
+      "to": "website",
+      "label": "지정 범위 읽기"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "트레이와 예약",
+      "items": [
+        "창을 닫으면 트레이에서 예약이 계속된다. 화면 메모리를 해제해도 FastAPI는 유지된다. 앱 종료 시 로컬 서비스가 함께 종료된다."
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "방에서 끝나는 문서 작업",
+      "items": [
+        "첫 웹 수집 성공은 비교 기준이 된다. 변경 스냅샷은 같은 방에 저장되며, 다음 Excel 수정의 근거로 선택할 수 있다.",
+        "FastAPI가 근거와 셀 값을 검증해 XLSX 사본을 만든다. 사용자 승인 시 SQLite의 현재 버전이 갱신된다."
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "2026-11-25 작업본",
+      "items": [
+        "현재 실행 근거는 커밋 a4c7806에 고정했다. FE 상세에는 오늘 작업본의 랜딩·개발 갤러리를, BE 단계 API 계획에는 작업본 022·025의 설계를 표시했다."
+      ]
+    }
+  ]
+}

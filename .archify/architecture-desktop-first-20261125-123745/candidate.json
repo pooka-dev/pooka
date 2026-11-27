@@ -54,14 +54,14 @@
     {
       "id": "local_model",
       "type": "backend",
-      "label": "로컬 메인 LLM",
+      "label": "로컬 문서 모델",
       "sublabel": "선택형 기기 추론"
     },
     {
       "id": "cloud_model",
       "type": "cloud",
       "label": "클라우드 LLM",
-      "sublabel": "선택형 외부 추론"
+      "sublabel": "CLI 구독 · 외부 추론"
     },
     {
       "id": "hosted_app",

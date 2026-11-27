@@ -1,0 +1,137 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "pooka 프런트엔드 구조",
+    "output": ".archify/architecture-pooka-system-20261125-214636/pooka-frontend.html",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "parentHref": "pooka-system.html",
+    "repository": {
+      "url": "git@github.com:doooss/pooka.git",
+      "revision": "a4c78066556a5a0ba53a0d85405994b51016a4fb",
+      "link_mode": "local-only"
+    }
+  },
+  "layout": {"mode": "auto"},
+  "components": [
+    {
+      "id": "desktop-window",
+      "type": "external",
+      "label": "Electron 창",
+      "sublabel": "기기 세션 시작",
+      "href": "pooka-desktop.html",
+      "sources": [
+        {"path": "desktop/main.cjs", "line": 242, "end_line": 248}
+      ]
+    },
+    {
+      "id": "chat-page",
+      "type": "frontend",
+      "label": "채팅방 화면",
+      "sublabel": "/chat · 방 목록 · 파일 미리보기",
+      "explanation": "인증을 확인한 뒤 대화 목록과 현재 방을 열고, 일반 채팅과 방 작업을 같은 화면에 둔다. 이전 메시지와 구조화된 결과도 같은 방에서 읽을 수 있다.",
+      "sources": [
+        {"path": "frontend/src/app/[locale]/(dashboard)/layout.tsx", "line": 7, "end_line": 23},
+        {"path": "frontend/src/app/[locale]/(dashboard)/chat/page.tsx", "line": 5, "end_line": 15},
+        {"path": "frontend/src/components/chat/chat-container.tsx", "line": 62, "end_line": 83}
+      ]
+    },
+    {
+      "id": "cli-thread",
+      "type": "frontend",
+      "label": "일반 CLI 채팅",
+      "sublabel": "assistant-ui · AG-UI",
+      "explanation": "실행 환경 점검과 완료한 CLI 이력을 읽는다. 사용자가 실행기·노력 수준·최근 대화 범위를 선택하고 한 턴을 승인하면 입력을 보낸다. NDJSON 응답은 FE에서 AG-UI 이벤트로 바꿔 스트리밍하며 실행을 취소할 수 있다.",
+      "sources": [
+        {"path": "frontend/src/components/workbench/cli-thread.tsx", "line": 39, "end_line": 49},
+        {"path": "frontend/src/components/workbench/cli-thread.tsx", "line": 102, "end_line": 186},
+        {"path": "frontend/src/lib/cli-agui.ts", "line": 4, "end_line": 32}
+      ]
+    },
+    {
+      "id": "workbench",
+      "type": "frontend",
+      "label": "방 작업",
+      "sublabel": "문서 · 웹 모니터링 · 실행 환경",
+      "explanation": "방 안에서 기준 파일과 근거를 고르고, 웹 페이지·예약 시간대·로그인 재개를 조작하며, 런타임과 로컬 모델·우선순위·별칭·저장 한도를 확인한다. 모니터링에서 선택한 스냅샷을 문서 근거로 넘긴다.",
+      "sources": [
+        {"path": "frontend/src/components/workbench/room-workbench.tsx", "line": 23, "end_line": 53},
+        {"path": "frontend/src/components/workbench/shared.tsx", "line": 8, "end_line": 32},
+        {"path": "frontend/src/components/workbench/runtime-panel.tsx", "line": 173, "end_line": 224}
+      ]
+    },
+    {
+      "id": "review",
+      "type": "frontend",
+      "label": "문서 검토",
+      "sublabel": "발신 미리보기 · A2UI 셀 카드",
+      "explanation": "외부 실행은 서버가 가명처리한 발신 미리보기를 확인한다. 검증된 셀별 변경과 원문 참조를 보여주고, 확정·반려·복원은 인증된 앱 요청으로 서버에 보낸다. 서버 상태를 다시 조회해 새로고침 후 작업을 이어간다.",
+      "sources": [
+        {"path": "frontend/src/components/workbench/external-preview.tsx", "line": 17, "end_line": 49},
+        {"path": "frontend/src/components/workbench/review-surface.tsx", "line": 50, "end_line": 94},
+        {"path": "frontend/src/components/workbench/document-panel.tsx", "line": 101, "end_line": 169}
+      ]
+    },
+    {
+      "id": "next-api",
+      "type": "security",
+      "label": "Next.js API 프록시",
+      "sublabel": "쿠키 → Bearer · 경로 허용 목록",
+      "explanation": "방 작업 API의 메서드와 경로를 선별하고 요청 쿠키의 JWT를 Bearer로 전달한다. 데스크톱 실행용 세션 키는 Next.js 서버가 정해진 백엔드 origin에만 붙인다. 인증·대화·업로드·다운로드·미리보기에도 전용 Route Handler가 있다.",
+      "sources": [
+        {"path": "frontend/src/app/api/workbench/[...path]/route.ts", "line": 29, "end_line": 80},
+        {"path": "frontend/src/lib/workbench-routes.ts", "line": 8, "end_line": 55},
+        {"path": "frontend/src/lib/desktop-backend-fetch.ts", "line": 1, "end_line": 10}
+      ]
+    },
+    {
+      "id": "fastapi",
+      "type": "backend",
+      "label": "로컬 FastAPI",
+      "sublabel": "실행 · 승인 · 저장 상태",
+      "drilldowns": [{"href": "pooka-backend.html", "label": "백엔드 상세 구조", "diagram_type": "architecture"}],
+      "sources": [
+        {"path": "backend/app/api/routes/v1/__init__.py", "line": 46, "end_line": 54},
+        {"path": "docs/specs/document-review.md", "line": 14, "end_line": 22},
+        {"path": "docs/specs/protected-runtime.md", "line": 5, "end_line": 11}
+      ]
+    }
+  ],
+  "connections": [
+    {"id": "open-chat", "from": "desktop-window", "to": "chat-page", "label": "루프백 /chat", "variant": "emphasis"},
+    {"id": "chat-to-cli", "from": "chat-page", "to": "cli-thread", "label": "채팅 입력"},
+    {"id": "chat-to-workbench", "from": "chat-page", "to": "workbench", "label": "방 작업 열기"},
+    {"id": "review-doc", "from": "workbench", "to": "review", "label": "문서 탭"},
+    {"id": "cli-http", "from": "cli-thread", "to": "next-api", "label": "동의 후 POST", "variant": "emphasis"},
+    {"id": "cli-events", "from": "next-api", "to": "cli-thread", "label": "NDJSON 응답"},
+    {"id": "room-http", "from": "workbench", "to": "next-api", "label": "REST 조회·설정"},
+    {"id": "review-http", "from": "review", "to": "next-api", "label": "미리보기·승인"},
+    {"id": "backend-http", "from": "next-api", "to": "fastapi", "label": "인증된 루프백 HTTP", "variant": "security"}
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "채팅과 작업 상태",
+      "items": [
+        "일반 채팅은 현재 입력과 선택 시 완료된 최근 CLI 대화 최대 3턴을 검사하고 전송한다. 파일과 도구 결과는 방 안에서 조회한다.",
+        "AG-UI는 CLI 실행·텍스트 이벤트를 연결한다. A2UI는 검증된 변경과 근거를 카드로 보여준다. 문서·모니터링은 REST로 저장 상태를 다시 읽는다."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "2026-11-25 작업 트리의 화면 변경",
+      "items": [
+        "웹 홈 /는 작업 사례와 설치 안내를 제공하고, /prototype에서 합성 AG-UI 채팅·문서·예약을 시연한다. 근거는 plans/landing/README.md와 026 랜딩 과제에 있다.",
+        "/dev/components는 개발용 합성 갤러리다. 새 토큰 적용 범위는 갤러리이며 배포 빌드는 404를 반환한다. 근거는 plans/design-system/README.md와 024 디자인 시스템 과제에 있다."
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "후속 화면 계획",
+      "items": [
+        "Zero UI의 채팅·예약 중심 재배치는 비교안이다. 실제 제품 흐름은 /chat → 방 작업의 문서·웹 모니터링·실행 환경이다."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+import { apiClient } from "@/lib/api-client";
+
+export type Effort = "low" | "medium" | "high";
+
+export interface CliChatPreference {
+  engine: string;
+  effort: Effort;
+}
+
+const pendingSaves = new Map<string, Promise<unknown>>();
+
+export function saveCliChatPreference(room: string, preference: CliChatPreference) {
+  // Preserve the order of changes even when the room is closed and immediately reopened.
+  const previous = pendingSaves.get(room) ?? Promise.resolve();
+  const save = previous
+    .catch(() => undefined)
+    .then(() =>
+      apiClient.put<CliChatPreference>(
+        `/workbench/runtime/rooms/${room}/cli-preferences`,
+        preference,
+      ),
+    );
+  pendingSaves.set(room, save);
+  const clear = () => {
+    if (pendingSaves.get(room) === save) pendingSaves.delete(room);
+  };
+  void save.then(clear, clear);
+  return save;
+}
+
+export async function readCliChat<T>(room: string, signal: AbortSignal) {
+  await pendingSaves.get(room)?.catch(() => undefined);
+  signal.throwIfAborted();
+  return apiClient.get<T>(`/workbench/runtime/rooms/${room}/cli-chat`, { signal });
+}

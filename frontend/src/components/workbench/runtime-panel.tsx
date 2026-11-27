@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { apiClient } from "@/lib/api-client";
 import {
   Notice,
+  WorkbenchStatus,
   fieldClass,
   hintClass,
   safeLink,
@@ -47,7 +48,7 @@ function Routing({ doctor, refresh }: { doctor: Doctor; refresh: () => Promise<u
   };
   return (
     <section className={sectionClass}>
-      <h3 className="font-semibold">실행 우선순위</h3>
+      <h3 className="text-heading font-semibold">실행 우선순위</h3>
       <label className={fieldClass}>
         작업 유형
         <select
@@ -70,8 +71,8 @@ function Routing({ doctor, refresh }: { doctor: Doctor; refresh: () => Promise<u
         {ids.map((id, i) => {
           const label = doctor.runtimes.find((r) => r.id === id)?.label ?? id;
           return (
-            <li key={id} className="flex items-center gap-1 py-1 text-sm">
-              <span className="mr-auto">
+            <li key={id} className="text-body min-h-control flex flex-wrap items-center gap-1 py-1">
+              <span className="mr-auto min-w-0 wrap-anywhere">
                 {i + 1}. {label}
               </span>
               <Button
@@ -128,7 +129,7 @@ function StoragePanel() {
   });
   return (
     <section className={sectionClass}>
-      <h3 className="font-semibold">로컬 저장 공간</h3>
+      <h3 className="text-heading font-semibold">로컬 저장 공간</h3>
       <Notice error={storage.error ?? save.error} />
       {storage.data && (
         <>
@@ -175,8 +176,8 @@ export function RuntimePanel({ roomId }: { roomId: string }) {
   return (
     <div className="space-y-4">
       <section className={sectionClass}>
-        <div className="flex items-center justify-between">
-          <h3 className="font-semibold">실행 환경 점검</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-heading font-semibold">실행 환경 점검</h3>
           <Button
             size="sm"
             variant="outline"
@@ -193,18 +194,21 @@ export function RuntimePanel({ roomId }: { roomId: string }) {
           </p>
         )}
         {query.data?.runtimes.map((r) => (
-          <div key={r.id} className="space-y-1 border-t pt-2 text-sm">
-            <p className="font-medium">
+          <div key={r.id} className="text-body min-w-0 space-y-2 border-t pt-2">
+            <p className="font-medium wrap-anywhere">
               {r.label} {r.model && <span className="text-muted-foreground">{r.model}</span>}
             </p>
-            <p>
-              {r.installed ? "감지됨" : "미감지"} · {authNames[r.auth]} ·{" "}
-              {r.protected && r.available ? "보호 실행 가능" : "보호 실행 불가"}
-            </p>
+            <div className="flex flex-wrap items-center gap-1">
+              <WorkbenchStatus>{r.installed ? "감지됨" : "미감지"}</WorkbenchStatus>
+              <WorkbenchStatus>{authNames[r.auth]}</WorkbenchStatus>
+              <WorkbenchStatus tone={r.protected && r.available ? "success" : "neutral"}>
+                {r.protected && r.available ? "보호 실행 가능" : "보호 실행 불가"}
+              </WorkbenchStatus>
+            </div>
             <p className={hintClass}>{r.detail}</p>
             {!r.installed && safeLink(r.install_url) && (
               <a
-                className="underline underline-offset-2"
+                className="text-link underline underline-offset-2"
                 href={safeLink(r.install_url)}
                 target="_blank"
                 rel="noreferrer"

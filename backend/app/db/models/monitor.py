@@ -18,8 +18,11 @@ class MonitorRule(Base):
     name: Mapped[str]
     url: Mapped[str]
     selector: Mapped[str]
+    task: Mapped[dict | None] = mapped_column(JSON)
     summary_engine: Mapped[str] = mapped_column(default="diff", server_default="diff")
     allow_external: Mapped[bool] = mapped_column(default=False, server_default="0")
+    external_consent_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    external_consent_destination: Mapped[str | None]
     response_scope: Mapped[dict | None] = mapped_column(JSON)
     at_time: Mapped[str | None]
     weekday: Mapped[int | None]
@@ -33,6 +36,10 @@ class MonitorRule(Base):
     baseline_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("chat_files.id", ondelete="SET NULL")
     )
+    # Opaque label of the signed-in account, supplied by the agent or user. Never parsed.
+    account: Mapped[str | None]
+    # Read scope (room, account, url, selector) the baseline snapshot was captured under.
+    baseline_scope: Mapped[dict | None] = mapped_column(JSON)
 
 
 class MonitorRun(Base):
@@ -49,9 +56,35 @@ class MonitorRun(Base):
     space_id: Mapped[int | None]
     summary: Mapped[str] = mapped_column(default="")
     source_url: Mapped[str]
+    task: Mapped[dict | None] = mapped_column(JSON)
+    checklist: Mapped[list[dict]] = mapped_column(JSON, default=list, server_default="[]")
+    checkpoint: Mapped[str | None]
+    document_run_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("document_runs.id", ondelete="SET NULL")
+    )
+    # The read scope this run was queued for. A later rule edit cannot relabel what it reads.
+    account: Mapped[str | None]
+    selector: Mapped[str | None]
+    response_scope: Mapped[dict | None] = mapped_column(JSON)
     source_file_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("chat_files.id", ondelete="SET NULL")
     )
+
+
+class ScheduleProposal(Base):
+    __tablename__ = "schedule_proposals"
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    conversation_id: Mapped[UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    data: Mapped[dict] = mapped_column(JSON)
+    deadline: Mapped[datetime] = mapped_column(UTCDateTime())
+    cancelled: Mapped[bool] = mapped_column(default=False)
+    rule_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("monitor_rules.id", ondelete="SET NULL")
+    )
+    confirmed: Mapped[bool] = mapped_column(default=False)
 
 
 class SavedPage(Base):

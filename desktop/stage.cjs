@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const { writeBundledSkills } = require("./bundled-skills.cjs");
 const here = __dirname;
 const root = path.dirname(here);
 const stage = path.join(here, "stage");
@@ -137,6 +138,7 @@ if (fs.existsSync(scripts)) {
 for (const entry of [
   "app",
   "cli",
+  "pipeline",
   "skills",
   "alembic",
   "alembic.ini",
@@ -164,3 +166,18 @@ for (const family of ["inter", "bricolage-grotesque", "geist-mono"]) {
     path.join(stage, "notices", "fonts", family + ".txt"),
   );
 }
+
+writeBundledSkills(stage, { bundleArchify });
+
+// Exercise the bundled sidecar and document tools before building an installer.
+run(interpreter, ["-B", path.join(here, "verify_bundle.py"), stage], {
+  cwd: path.join(stage, "backend"),
+  env: {
+    ...process.env,
+    PYTHONNOUSERSITE: "1",
+    PYTHONPATH: "",
+    ENVIRONMENT: "local",
+    DEBUG: "false",
+    AI_MODEL: "cli",
+  },
+});

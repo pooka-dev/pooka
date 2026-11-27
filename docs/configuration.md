@@ -18,7 +18,7 @@ print(settings.DEBUG)
 ```bash
 cd backend
 
-# Copy the example file (may already exist if generated with --generate-env)
+# Copy the example file
 cp .env.example .env
 
 # Generate a secure secret key
@@ -33,8 +33,8 @@ openssl rand -hex 32
 | `PROJECT_NAME` | `pooka` | Display name for the project |
 | `API_V1_STR` | `/api/v1` | API version prefix |
 | `DEBUG` | `false` | Enable debug mode (verbose errors, auto-reload) |
-| `ENVIRONMENT` | `local` | One of: `development`, `local`, `staging`, `production` |
-| `TIMEZONE` | `UTC` | IANA timezone (e.g. `UTC`, `Europe/Warsaw`, `America/New_York`) |
+| `ENVIRONMENT` | `local` | Use `local` or `development`. Both enable `/docs` and `AI_MODEL=demo`. The desktop app sets `local` |
+| `TIMEZONE` | `UTC` | IANA timezone (e.g. `UTC`, `Asia/Seoul`, `America/New_York`) |
 | `MODELS_CACHE_DIR` | `./models_cache` | Directory for cached ML models |
 | `MEDIA_DIR` | `./media` | Directory for uploaded files |
 
@@ -47,23 +47,17 @@ The chat upload API uses a separate 10 MiB limit. See
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `SECRET_KEY` | (insecure default) | JWT signing key. **Must** be changed in production. Generate with: `openssl rand -hex 32` |
+| `SECRET_KEY` | (insecure default) | JWT signing key, at least 32 characters. Generate with: `openssl rand -hex 32`. The desktop app supplies its own key |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `30` | Access token lifetime |
 | `REFRESH_TOKEN_EXPIRE_MINUTES` | `10080` | Refresh token lifetime (7 days) |
 | `ALGORITHM` | `HS256` | JWT signing algorithm |
-
-Production validation: `SECRET_KEY` must be at least 32 characters and cannot
-use the default value in `ENVIRONMENT=production`.
 
 ### API Key
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `API_KEY` | `change-me-in-production` | Shared API key for programmatic access |
+| `API_KEY` | `change-me-in-production` | Shared key checked by the `ValidAPIKey` dependency. No current route uses it |
 | `API_KEY_HEADER` | `X-API-Key` | HTTP header name for API key |
-
-Production validation: `API_KEY` cannot use the default value in
-`ENVIRONMENT=production`.
 
 
 ## Database (SQLite)
@@ -78,43 +72,21 @@ file. Initialize it with `make db-upgrade`.
 
 ## AI Agent
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `OPENAI_API_KEY` | (empty) | OpenAI API key |
-| `AI_MODEL` | `anthropic/claude-opus-5-5` | Default provider and model for chat |
-| `ANTHROPIC_API_KEY` | (empty) | Anthropic API key, read from the server process environment |
-| `GOOGLE_API_KEY` | (empty) | Google AI API key |
-| `OPENROUTER_API_KEY` | (empty) | OpenRouter API key |
-| `AI_TEMPERATURE` | `0.7` | LLM temperature (0.0 = deterministic, 1.0 = creative) |
-| `AI_AVAILABLE_MODELS` | (auto-configured) | JSON list of models shown in the UI model selector |
-| `AI_FRAMEWORK` | `pydantic_ai` | AI framework (informational) |
-| `LLM_PROVIDER` | `all` | LLM provider (informational) |
-
-See [model configuration](../ENV_VARS.md#llm--ai) for provider credentials
-and the key-free demo.
-
-### Customizing Available Models
-
-Override `AI_AVAILABLE_MODELS` in `.env` to customize the model selector:
-
-```bash
-AI_AVAILABLE_MODELS=["gpt-5.5","gpt-5.4","claude-opus-4-7"]
-```
+Ordinary chat uses the local Claude Code or Codex executable and its signed-in account. Pick a CLI and low, medium (default), or high effort in the composer. Model IDs are part of the application release. `AI_MODEL` defaults to `cli`. The explicit `demo` option enables the scripted developer WebSocket in local or development mode. [Chat model policy](specs/protected-runtime.md) · [Environment variables](../ENV_VARS.md#llm--ai)
 
 ## CORS
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `CORS_ORIGINS` | `["http://localhost:3000","http://127.0.0.1:3000","http://localhost:8080"]` | Allowed origins (JSON array) |
+| `CORS_ORIGINS` | `["http://localhost:3000","http://127.0.0.1:3000","http://localhost:8080"]` | Allowed origins (JSON array). The WebSocket cookie check also uses this list |
 | `CORS_ALLOW_CREDENTIALS` | `true` | Allow credentials (cookies) |
 | `CORS_ALLOW_METHODS` | `["*"]` | Allowed HTTP methods |
 | `CORS_ALLOW_HEADERS` | `["*"]` | Allowed HTTP headers |
 
-Production validation: `CORS_ORIGINS` cannot contain `"*"` in
-`ENVIRONMENT=production`.
+Keep explicit loopback origins. Do not use `"*"` with credentials.
 
 ## Local run
 
 Use the [local operation guide](deploy.md) for current commands and data paths.
 Set app-specific signing and API keys, keep the frontend and backend on loopback,
-and configure credentials only for the model provider you choose.
+and sign in using your preferred CLI.

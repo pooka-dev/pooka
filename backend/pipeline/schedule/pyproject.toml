@@ -1,0 +1,20 @@
+[project]
+name = "pooka-pipeline-schedule"
+version = "0.1.0"
+description = "Recurrence and due-time planning for POOKA local jobs"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = ["tzdata>=2025.1; sys_platform == 'win32'"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.sdist]
+include = ["/*.py", "/pyproject.toml"]
+
+[tool.hatch.build.targets.wheel]
+bypass-selection = true
+
+[tool.hatch.build.targets.wheel.force-include]
+"__init__.py" = "pipeline/schedule/__init__.py"

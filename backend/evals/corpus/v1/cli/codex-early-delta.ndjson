@@ -1,0 +1,4 @@
+{"method":"item/agentMessage/delta","params":{"threadId":"thread-local-a","turnId":"turn-local-a","itemId":"answer-turn-local-a","delta":"표 2행의 금액은 "}}
+{"id":31,"result":{"turn":{"id":"turn-local-a"}}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread-local-a","turnId":"turn-local-a","itemId":"answer-turn-local-a","delta":"15000원입니다."}}
+{"method":"turn/completed","params":{"threadId":"thread-local-a","turn":{"id":"turn-local-a","status":"completed"}}}

@@ -1,7 +1,9 @@
-from app.services.protected_runtime.cli import CliRequest, check_cli, cli_history, stream_cli
+from app.services.protected_runtime.cli import CliRequest, cli_history, recent_cli_turns, stream_cli
 from app.services.protected_runtime.connection import LocalModelConfig, until_disconnect
-from app.services.protected_runtime.doctor import DoctorReport, discover
+from app.services.protected_runtime.doctor import DoctorReport, check_cli, discover
 from app.services.protected_runtime.engines import (
+    DEFAULT_TARGET_TEXT,
+    DOCUMENT_INSTRUCTION,
     preview_protected_document,
     run_protected_document,
 )
@@ -11,17 +13,22 @@ from app.services.protected_runtime.preferences import (
     forget_alias,
     probe_models,
     read_aliases,
+    read_cli_preferences,
     read_local_model,
     read_priorities,
     room_dictionary,
     save_alias,
+    save_cli_preferences,
     save_local_model,
     update_priority,
 )
 from app.services.protected_runtime.preview import PreviewExpiredError
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError, alias_candidates
+from app.services.protected_runtime.session_view import forget_room, run_feed
 
 __all__ = [
+    "DEFAULT_TARGET_TEXT",
+    "DOCUMENT_INSTRUCTION",
     "AliasChoice",
     "CliRequest",
     "DoctorReport",
@@ -35,14 +42,19 @@ __all__ = [
     "cli_history",
     "discover",
     "forget_alias",
+    "forget_room",
     "preview_protected_document",
     "probe_models",
     "read_aliases",
+    "read_cli_preferences",
     "read_local_model",
     "read_priorities",
+    "recent_cli_turns",
     "room_dictionary",
+    "run_feed",
     "run_protected_document",
     "save_alias",
+    "save_cli_preferences",
     "save_local_model",
     "stream_cli",
     "until_disconnect",

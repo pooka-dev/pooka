@@ -66,7 +66,7 @@ def _no_provider_client(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         assistant_mod,
         "_build_model",
-        lambda name: FunctionModel(lambda m, i: ModelResponse(parts=[])),
+        lambda: FunctionModel(lambda m, i: ModelResponse(parts=[])),
     )
 
 
@@ -113,7 +113,7 @@ async def test_scripted_run_builds_document_and_streams_a2ui(tmp_path: Path) -> 
     session = AgentSession(ws, user=None)  # type: ignore[arg-type]
     session.deps = deps
     seen: dict[str, Any] = {}
-    assistant = get_agent(model_name="openai/unused")
+    assistant = get_agent()
     tool_calls: list[dict[str, Any]] = []
 
     async with assistant.agent.iter(
@@ -167,7 +167,7 @@ async def test_scripted_run_builds_document_and_streams_a2ui(tmp_path: Path) -> 
 @pytest.mark.anyio
 async def test_tools_hidden_without_workspace_or_renderer() -> None:
     seen: dict[str, Any] = {}
-    assistant = get_agent(model_name="openai/unused")
+    assistant = get_agent()
 
     def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         seen["tools"] = sorted(t.name for t in info.function_tools)
@@ -211,7 +211,7 @@ async def test_demo_model_builds_report_then_deck_from_ui_action(tmp_path: Path)
     from app.agents.demo_model import build_demo_model
 
     deps = Deps(workspace=tmp_path, a2ui=create_processor(CAPS))
-    assistant = get_agent(model_name="openai/unused")
+    assistant = get_agent()
     model = build_demo_model()
 
     first = await assistant.agent.run("anything", deps=deps, model=model)
@@ -337,9 +337,7 @@ async def test_office_tools_switch_off_hides_tools_and_guidance(
         return ModelResponse(parts=[TextPart("hi")])
 
     deps = Deps(workspace=tmp_path, a2ui=create_processor(CAPS))
-    await get_agent(model_name="openai/unused").agent.run(
-        "hi", deps=deps, model=FunctionModel(respond)
-    )
+    await get_agent().agent.run("hi", deps=deps, model=FunctionModel(respond))
     assert not {"office", "office_files", "show_document"} & set(seen["tools"])
     assert "show_ui" in seen["tools"]
     assert "# Office documents" not in seen["instructions"]

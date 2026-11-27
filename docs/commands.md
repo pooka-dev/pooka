@@ -11,8 +11,19 @@ Run these from the project root directory.
 
 | Command | Description |
 |---------|-------------|
-| `make bootstrap` | Start the optional backend container and create the development admin |
 | `make install` | Install backend dependencies with uv + pre-commit hooks |
+| `make bootstrap` | `make dev` + `make seed`: start the optional backend container and create the development admin |
+| `make quickstart` | Alias for `make dev` (does not create the admin) |
+| `make help` | Print a categorized list of targets |
+
+### Desktop app
+
+| Command | Description |
+|---------|-------------|
+| `make desktop` | Build the Next.js frontend with npm, then start the Electron app |
+| `make desktop-package` | Build the frontend and package the Electron app with electron-builder |
+
+See [desktop behavior](specs/desktop-runtime.md) for launch, tray and data paths.
 
 ### Development
 
@@ -42,7 +53,7 @@ For `pooka cmd archify-mcp` and the optional MCP dependency, see
 
 | Command | Description |
 |---------|-------------|
-| `make db-init` | Create or upgrade the local SQLite file |
+| `make db-init` | Alias for `make db-upgrade`: create or upgrade the local SQLite file |
 | `make db-migrate` | Create new migration (prompts for message) |
 | `make db-upgrade` | Apply pending migrations |
 | `make db-downgrade` | Rollback last migration |
@@ -57,19 +68,45 @@ For `pooka cmd archify-mcp` and the optional MCP dependency, see
 | `make user-create` | Create new user (interactive) |
 | `make user-list` | List all users |
 
-### Docker (Development)
+### Local containers (optional)
+
+The `dev*` targets are the primary names. The `docker-*` targets are aliases
+or single-service helpers on the same Compose stack
+(`docker-compose.yml` + `docker-compose.frontend.yml`).
 
 | Command | Description |
 |---------|-------------|
-| `make docker-up` | Start all backend services |
-| `make docker-down` | Stop all services |
-| `make docker-logs` | Follow backend logs |
-| `make docker-build` | Build backend images |
-| `make docker-shell` | Open shell in app container |
-| `make docker-frontend` | Build and start the local frontend in the same stack |
-| `make docker-frontend-down` | Stop frontend |
+| `make dev` | Build and start the backend container and wait until it is healthy. Migrations run at startup |
+| `make seed` | Create the development admin (`admin@example.com` / `admin123`) if it does not exist |
+| `make dev-frontend` | Build and start the frontend container |
+| `make dev-logs` | Follow logs for the stack |
+| `make dev-rebuild` | Rebuild the backend image without cache and recreate the container |
+| `make dev-down` | Stop the stack and keep the data volume |
+| `make docker-clean` | Stop the stack and **delete** the database and media volume |
+
+| Alias / helper | Same as / Description |
+|----------------|-----------------------|
+| `make docker-up` | `make dev` |
+| `make docker-down` | `make dev-down` |
+| `make docker-logs` | `make dev-logs` |
+| `make docker-frontend` | `make dev-frontend` |
+| `make docker-build` | Build the backend image |
+| `make docker-shell` | Open a shell in the backend container |
+| `make docker-frontend-down` | Stop the frontend container |
 | `make docker-frontend-logs` | Follow frontend logs |
-| `make docker-frontend-build` | Build frontend image |
+| `make docker-frontend-build` | Build the frontend image |
+
+### Template upgrade
+
+These run `uvx fastapi-fullstack@latest upgrade` against the upstream template.
+Pass extra flags with `ARGS=...`.
+
+| Command | Description |
+|---------|-------------|
+| `make upgrade-dry-run` | Preview template updates without changes |
+| `make upgrade` | Pull template changes with a 3-way merge |
+| `make upgrade-new-features` | Upgrade and opt into newly added template features |
+| `make upgrade-finalize` | Update the manifest after resolving conflicts |
 
 ## Project CLI
 
@@ -143,11 +180,13 @@ Commands are auto-discovered from `app/commands/`. Create a new file:
 ```python
 # app/commands/my_command.py
 import click
-from app.commands import command, success, error
+
+from app.commands import command, success
+
 
 @command("my-command", help="Description of what this does")
 @click.option("--name", "-n", required=True, help="Name parameter")
-def my_command(name: str):
+def my_command(name: str) -> None:
     """Your command logic here."""
     success(f"Done: {name}")
 ```
@@ -158,4 +197,5 @@ Run it:
 uv run pooka cmd my-command --name test
 ```
 
-For more details, see `docs/adding_features.md`.
+`app/commands/example.py` is a working example. `success()` and `error()` in
+`app/commands/__init__.py` print colored status lines.

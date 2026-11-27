@@ -33,7 +33,7 @@ export function Sheet({ open, onOpenChange, children }: SheetProps) {
   return (
     <div className="fixed inset-0 z-50">
       <div
-        className="fixed inset-0 bg-black/50 backdrop-blur-sm"
+        className="bg-scrim fixed inset-0"
         onClick={() => onOpenChange(false)}
         aria-hidden="true"
       />
@@ -46,7 +46,7 @@ export function SheetContent({ children, className, side = "left" }: SheetConten
   return (
     <div
       className={cn(
-        "bg-background fixed inset-y-0 z-50 flex w-72 flex-col shadow-lg",
+        "bg-background fixed inset-y-0 z-50 flex w-72 flex-col",
         "animate-in duration-300",
         side === "left" ? "slide-in-from-left left-0" : "slide-in-from-right right-0",
         className,

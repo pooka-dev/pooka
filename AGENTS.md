@@ -7,7 +7,8 @@ and other coding agents. Keep shared guidance here and in the files it links.
 
 1. Read the [product goal](docs/product-plan.md#제품-목표) and
    [agent-work/README.md](agent-work/README.md), then check `git status --short`.
-2. Read the epic and task that match the user's request. Use the
+2. Read the relevant module and milestone in the [project roadmap](agent-work/roadmap.md),
+   then the epic and task that match the user's request. Use the
    [project plan](docs/product-plan.md) to resolve product scope and priorities.
    Reuse an existing task or create one for a new implementation scope. Preserve
    other work in the checkout.
@@ -21,6 +22,14 @@ Use [current specs](docs/specs/README.md) for implemented behavior and the
 [desktop epic](agent-work/2611-desktop-first/README.md) for implementation tasks.
 Apply only the work authorized in the current request.
 
+## UI/UX design
+
+For a UI/UX design or review request, use the [pooka-ux-plan skill](.claude/skills/pooka-ux-plan/SKILL.md). Start from the [numbered plan index](plans/README.md), update an existing topic at its registered path, or register the next permanent plan number and create `plans/<NNN>-<slug>/README.md`. Keep requested wireframes and interaction decisions with that topic. A design-only request ends with the plan and its open questions.
+
+When implementing a planned interaction, read the linked design and its acceptance scenarios from the `agent-work/` task. Record verified behavior in the current specs after implementation.
+
+For UI changes, use the [pooka design system](plans/design-system/README.md) to choose tokens and components and record the applicable checks. Use the current specs to verify runtime behavior.
+
 ## Current runtime
 
 pooka started from Vstorm's full-stack AI agent template. The
@@ -29,7 +38,7 @@ backend uses Pydantic v2, PydanticAI, SQLAlchemy/SQLite and JWT authentication. 
 tool results in chat. OfficeCLI handles Office documents, kordoc reads HWP/HWPX
 attachments, and Archify renders diagrams. [Runtime integration](docs/integration.md)
 
-The product ships as a local desktop app. SQLite and the app data directory
+Ordinary chat uses the installed Claude Code or Codex account and a release-selected model. Use the effort levels, permission modes and request types each CLI reports, with the CLI's automatic permission mode as the default, and fail closed on values or clients the CLI does not report. Pseudonymize everything sent to a CLI, including follow-up input and answers to agent requests. See [ADR 0002](docs/adr/0002-subscription-cli-chat.md). The product ships as a local desktop app. SQLite and the app data directory
 are the storage boundary. Electron manages the loopback services and the tray.
 Read [desktop behavior](docs/specs/desktop-runtime.md), [document review](docs/specs/document-review.md) and [protected execution](docs/specs/protected-runtime.md) before changing those routes.
 

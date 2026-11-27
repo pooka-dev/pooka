@@ -1,0 +1,4 @@
+{"id":1,"result":{"userAgent":"pooka-corpus"}}
+{"id":2,"result":{"account":{"type":"chatgpt"}}}
+{"id":10,"result":{"data":[{"model":"gpt-6.2-astra","hidden":false,"supportedReasoningEfforts":[{"reasoningEffort":"medium"}]}],"nextCursor":null}}
+{"id":30,"result":{"thread":{"id":"thread-local-a"},"model":"gpt-6.2-astra","modelProvider":"openai"}}

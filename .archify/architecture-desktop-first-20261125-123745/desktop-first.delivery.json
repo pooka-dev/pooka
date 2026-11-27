@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
-  "receiptId": "1345e5a1-e91d-4a83-b3df-aa4ffe94bab8",
+  "receiptId": "0ff1a83b-e621-4f2a-8f43-ca42c68d7b33",
   "status": "current",
   "command": "deliver",
   "type": "architecture",
   "input": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-first-20261125-123745/candidate.json",
   "output": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-first-20261125-123745/desktop-first.html",
   "specification": {
-    "sha256": "b35ebc83533757648886a3a97bc84ed309cbef37f9ae8e6cccc5529c6c6cc444",
-    "bytes": 6762
+    "sha256": "b1cac2e33f7a7a2b8d0b46a2fe4426cac4dbc546b51850d08a19e3c9d5bd50e7",
+    "bytes": 6769
   },
   "artifact": {
-    "sha256": "7207a7b2a4c69512b6d62a766df32695b142b69ff4eff75077f1d5e55dfae23f",
-    "bytes": 954035
+    "sha256": "0490e0b18fb59c4492cc21051ba51644ea02befc1f1740887df721228f98491a",
+    "bytes": 954049
   }
 }

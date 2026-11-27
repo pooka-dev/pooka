@@ -1,7 +1,27 @@
 import { EventType, PROTOCOL_VERSION, type AGUIEvent } from "@ag-ui/client";
 
+export type CliQuestionData = {
+  id: string;
+  items: { prompt: string; choices: string[] }[];
+};
+
+/** Chat-side signals of one attempt: accepted (with the server-issued run), first text, saving. */
+export type CliStatus =
+  | { type: "start"; run: string | null; engine: string | null; followup?: boolean }
+  | { type: "text" }
+  | { type: "question"; question: CliQuestionData }
+  | { type: "question_cancelled"; id: string }
+  | { type: "saving" }
+  | { type: "done" }
+  | { type: "error"; text: string };
+
 /** Translate one cancellable local CLI response into an AG-UI text run. */
-export function cliEventStream(body: ReadableStream<Uint8Array>, threadId: string, runId: string) {
+export function cliEventStream(
+  body: ReadableStream<Uint8Array>,
+  threadId: string,
+  runId: string,
+  onStatus?: (status: CliStatus) => void,
+) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
@@ -17,17 +37,53 @@ export function cliEventStream(body: ReadableStream<Uint8Array>, threadId: strin
       const consume = (line: string) => {
         if (!line.trim() || finished) return;
         const item = JSON.parse(line);
-        if (item.type === "start") return;
+        if (item.type === "start") {
+          onStatus?.({
+            type: "start",
+            run: typeof item.run === "string" ? item.run : null,
+            engine: typeof item.engine === "string" ? item.engine : null,
+            ...(item.followup === "queued" ? { followup: true } : {}),
+          });
+          return;
+        }
+        if (item.type === "question") {
+          const question = item.question;
+          if (
+            typeof question?.id !== "string" ||
+            !Array.isArray(question.items) ||
+            !question.items.length ||
+            !question.items.every(
+              (row: { prompt?: unknown; choices?: unknown }) =>
+                typeof row.prompt === "string" &&
+                Array.isArray(row.choices) &&
+                row.choices.every((choice: unknown) => typeof choice === "string"),
+            )
+          ) {
+            throw new Error("실행기의 질문을 확인하지 못했습니다.");
+          }
+          onStatus?.({ type: "question", question });
+          return;
+        }
+        if (item.type === "question_cancelled" && typeof item.id === "string") {
+          onStatus?.({ type: "question_cancelled", id: item.id });
+          return;
+        }
+        if (item.type === "saving") {
+          onStatus?.({ type: "saving" });
+          return;
+        }
         if (item.type === "text" && typeof item.text === "string" && item.text.length) {
           if (!started) {
             emit({ type: EventType.TEXT_MESSAGE_START, messageId, role: "assistant" });
             started = true;
+            onStatus?.({ type: "text" });
           }
           emit({ type: EventType.TEXT_MESSAGE_CONTENT, messageId, delta: item.text });
         } else if (item.type === "done") {
           if (started) emit({ type: EventType.TEXT_MESSAGE_END, messageId });
           emit({ type: EventType.RUN_FINISHED, threadId, runId });
           finished = true;
+          onStatus?.({ type: "done" });
         } else if (item.type === "error") {
           throw new Error(item.text || "CLI 실행이 중단됐습니다.");
         }
@@ -53,10 +109,9 @@ export function cliEventStream(body: ReadableStream<Uint8Array>, threadId: strin
           controller.close();
         } catch (error) {
           if (!finished) {
-            emit({
-              type: EventType.RUN_ERROR,
-              message: error instanceof Error ? error.message : "CLI 연결 오류",
-            });
+            const message = error instanceof Error ? error.message : "CLI 연결 오류";
+            onStatus?.({ type: "error", text: message });
+            emit({ type: EventType.RUN_ERROR, message });
             controller.close();
           }
         } finally {
