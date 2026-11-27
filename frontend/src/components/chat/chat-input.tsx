@@ -211,10 +211,9 @@ export function ChatInput({
 
   const handleFileSelect = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
-      const files = e.target.files;
-      if (!files || files.length === 0) return;
-      e.target.value = "";
-      await uploadFiles(Array.from(files));
+      const files = Array.from(e.currentTarget.files ?? []);
+      e.currentTarget.value = "";
+      await uploadFiles(files);
     },
     [uploadFiles],
   );

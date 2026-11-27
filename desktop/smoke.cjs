@@ -1,15 +1,19 @@
-// Exercise the shipped app with a disposable local profile and a synthetic attachment.
+// Exercise the shipped app with disposable local profiles and synthetic documents.
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
+const { createConnection } = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const { DatabaseSync, backup } = require("node:sqlite");
 const test = require("node:test");
+const { setTimeout: delay } = require("node:timers/promises");
 const { _electron } = require(
   require.resolve("playwright", {
     paths: [path.resolve(__dirname, "../frontend")],
   }),
 );
+const fixtures = path.resolve(__dirname, "../backend/tests/fixtures/documents");
 
 function packagedExecutable() {
   const override =
@@ -63,10 +67,6 @@ async function makePreviousProfile(fresh, previous) {
 }
 
 async function approveWorkbook(page) {
-  const fixtures = path.resolve(
-    __dirname,
-    "../backend/tests/fixtures/documents",
-  );
   const cookies = page.getByRole("button", { name: "Reject optional" });
   if (await cookies.isVisible()) await cookies.click();
   await page.getByRole("button", { name: "방 작업" }).click();
@@ -95,6 +95,157 @@ async function approveWorkbook(page) {
     .getAttribute("href");
   assert.ok(url);
   return url;
+}
+
+// Route the real Electron download to the temporary test directory instead of the user's Downloads folder.
+async function download(app, page, link, destination) {
+  await app.evaluate(
+    ({ BrowserWindow }, { origin, destination }) => {
+      const { session } = BrowserWindow.getAllWindows().find((window) =>
+        window.webContents.getURL().startsWith(origin + "/"),
+      ).webContents;
+      globalThis.smokeDownload = new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          session.removeListener("will-download", receive);
+          resolve("timed out");
+        }, 15000);
+        function receive(_event, item) {
+          item.setSavePath(destination);
+          item.once("done", (_event, state) => {
+            clearTimeout(timer);
+            resolve(state);
+          });
+        }
+        session.once("will-download", receive);
+      });
+    },
+    { origin: new URL(page.url()).origin, destination },
+  );
+  await link.click();
+  assert.equal(
+    await app.evaluate(() => globalThis.smokeDownload),
+    "completed",
+    `download should save ${path.basename(destination)}`,
+  );
+  return fs.readFileSync(destination);
+}
+
+async function checkDemoChat(app, page, root) {
+  await page
+    .getByRole("dialog", { name: "방 작업" })
+    .getByRole("button", { name: "Close", exact: true })
+    .click();
+  await page.getByRole("button", { name: /^new chat$/i }).click();
+  const notice = path.join(fixtures, "notice.hwp");
+  const [upload] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/files/upload" &&
+        response.request().method() === "POST",
+    ),
+    page.locator('input[type="file"][accept*=".hwp"]').setInputFiles(notice),
+  ]);
+  assert.equal(
+    upload.status(),
+    201,
+    "chat attachment should upload the HWP original",
+  );
+  assert.equal((await upload.json()).file_type, "hwp");
+  await page.getByText("notice.hwp", { exact: true }).waitFor();
+  await page
+    .getByPlaceholder("Type a message...")
+    .fill("Show the local demo report.");
+  await page.getByRole("button", { name: "Send message" }).click();
+
+  // The demo model generates a scripted report. HWP extraction is checked separately in approveWorkbook.
+  const card = page
+    .getByTestId("office-document")
+    .filter({ hasText: "report.docx" });
+  await card.waitFor({ timeout: 60000 });
+  await card.scrollIntoViewIfNeeded();
+  await card
+    .frameLocator('iframe[title="Preview of report.docx"]')
+    .getByText("Highlights", { exact: true })
+    .waitFor({ timeout: 30000 });
+  const report = await download(
+    app,
+    page,
+    card.getByRole("link", { name: "Download" }),
+    path.join(root, "report.docx"),
+  );
+  assert.equal(report.subarray(0, 2).toString(), "PK");
+  assert.ok(
+    report.includes("word/document.xml"),
+    "download should contain an OOXML Word document",
+  );
+
+  await page.getByRole("button", { name: /notice\.hwp/ }).click();
+  const attachment = page.getByRole("complementary", { name: "File preview" });
+  const original = await download(
+    app,
+    page,
+    attachment.getByTitle("Download", { exact: true }),
+    path.join(root, "notice.hwp"),
+  );
+  assert.deepEqual(original, fs.readFileSync(notice));
+  await attachment.getByRole("button", { name: "Close preview" }).click();
+}
+
+async function waitUntil(predicate, description) {
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    if (await predicate()) return;
+    await delay(100);
+  }
+  assert.fail(description);
+}
+
+function waitForClosedPort(port) {
+  return waitUntil(
+    () => new Promise((resolve, reject) => {
+      const socket = createConnection({ host: "127.0.0.1", port });
+      socket.once("connect", () => {
+        socket.destroy();
+        resolve(false);
+      });
+      socket.once("error", (error) => {
+        if (error.code === "ECONNREFUSED") resolve(true);
+        else reject(error);
+      });
+      socket.setTimeout(500, () => {
+        socket.destroy();
+        resolve(false);
+      });
+    }),
+    `loopback port ${port} should close`,
+  );
+}
+
+function macRuntimePids(app) {
+  if (process.platform !== "darwin") return [];
+  const entries = execFileSync("ps", ["-ww", "-axo", "pid=,ppid=,args="], {
+    encoding: "utf8",
+  });
+  const parent = app.process().pid;
+  const pids = [];
+  for (const line of entries.split("\n")) {
+    const entry = /^\s*(\d+)\s+(\d+)\s+.*\/(?:sidecar\.py|web\.cjs)$/.exec(line);
+    if (entry && Number(entry[2]) === parent) pids.push(Number(entry[1]));
+  }
+  assert.equal(pids.length, 2, "expected the FastAPI and Next.js child processes");
+  return pids;
+}
+
+function waitForExit(pid) {
+  return waitUntil(() => {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (error) {
+      if (error.code === "ESRCH") return true;
+      throw error;
+    }
+  }, `runtime child ${pid} should exit`);
 }
 
 // Playwright has no native tray driver. Select the real Electron MenuItems from the main process.
@@ -132,17 +283,7 @@ async function checkMemoryRelease(app, page, profileInfo, approved) {
   const closed = page.waitForEvent("close", { timeout: 15000 });
   await selectTray(app, "unload-workspace", 1);
   await closed;
-  let stopped = false;
-  for (let attempt = 0; attempt < 50; attempt++) {
-    try {
-      await fetch(profileInfo.origin + "/api/auth/me");
-    } catch {
-      stopped = true;
-      break;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  assert.ok(stopped, "old frontend port should close");
+  await waitForClosedPort(Number(new URL(profileInfo.origin).port));
   assert.equal(
     (
       await fetch(
@@ -169,11 +310,12 @@ async function checkMemoryRelease(app, page, profileInfo, approved) {
     api: profileInfo.port,
     name: "내 작업 공간",
   });
+  return Number(new URL(restored.url()).port);
 }
 
 test(
-  "installed chat, session boundary, attachment preview and restart",
-  { timeout: 180000 },
+  "installed demo chat, document review, session boundary and restart",
+  { timeout: 240000 },
   async (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "pooka-smoke-"));
     t.after(() =>
@@ -202,6 +344,8 @@ test(
         env,
         timeout: 60000,
       });
+      const ports = new Set();
+      const children = new Set();
       try {
         if (launch === 0) await captureTray(app);
         const running = await app.evaluate(({ app }) => ({
@@ -224,6 +368,9 @@ test(
             origin: location.origin,
           };
         });
+        ports.add(profileInfo.port);
+        ports.add(Number(new URL(profileInfo.origin).port));
+        for (const pid of macRuntimePids(app)) children.add(pid);
         assert.equal(profileInfo.name, "내 작업 공간");
         assert.ok(profileInfo.id);
         if (launch === 0) {
@@ -271,7 +418,10 @@ test(
             return (await r.json()).id;
           });
         }
-        if (launch === 0) approved = await approveWorkbook(page);
+        if (launch === 0) {
+          approved = await approveWorkbook(page);
+          await checkDemoChat(app, page, root);
+        }
         const room = await page.evaluate(async () => {
           const list = await (await fetch("/api/conversations")).json();
           const saved = list.items.find((item) => item.title === "문서 작업");
@@ -311,11 +461,17 @@ test(
         });
         assert.ok(blocked);
         await preview.close();
-        if (launch === 0)
-          await checkMemoryRelease(app, page, profileInfo, approved);
+        if (launch === 0) {
+          ports.add(await checkMemoryRelease(app, page, profileInfo, approved));
+          for (const pid of macRuntimePids(app)) children.add(pid);
+        }
       } finally {
         await app.close();
       }
+      await Promise.all([
+        ...Array.from(ports, waitForClosedPort),
+        ...Array.from(children, waitForExit),
+      ]);
     }
   },
 );

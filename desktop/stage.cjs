@@ -20,6 +20,8 @@ const copy = (from, to) =>
 const backend = path.join(root, "backend");
 const web = path.join(root, "frontend");
 const pythonVersion = "3.12.12";
+const bundleArchify = process.env.POOKA_DESKTOP_BUNDLE_ARCHIFY !== "0";
+const officeBinary = win ? "officecli.exe" : "officecli";
 const nodeBin = path.join(
   here,
   "node_modules",
@@ -37,8 +39,8 @@ for (const file of [
 }
 for (const tool of [
   "kordoc/extract.mjs",
-  "archify/bin/archify.mjs",
-  win ? "officecli.exe" : "officecli",
+  officeBinary,
+  ...(bundleArchify ? ["archify/bin/archify.mjs"] : []),
 ]) {
   if (!fs.existsSync(path.join(backend, ".bin", tool)))
     throw Error("Install the pinned document runtimes first: " + tool);
@@ -98,13 +100,17 @@ run(
   ],
   { stdio: ["ignore", "ignore", "inherit"] },
 );
-const target = execFileSync(
-  interpreter,
-  ["-c", "import sysconfig;print(sysconfig.get_path('purelib'))"],
-  { encoding: "utf8" },
-).trim();
-if (!target.startsWith(stage + path.sep))
-  throw Error("Python dependencies must be isolated in stage");
+const { purelib: target, stdlib, scripts } = JSON.parse(
+  execFileSync(
+    interpreter,
+    ["-I", "-c", "import json, sysconfig; print(json.dumps(sysconfig.get_paths()))"],
+    { encoding: "utf8" },
+  ),
+);
+for (const directory of [target, stdlib, scripts]) {
+  if (!directory.startsWith(path.join(stage, "python") + path.sep))
+    throw Error("Python runtime paths must be isolated in stage");
+}
 run("uv", [
   "pip",
   "install",
@@ -116,15 +122,27 @@ run("uv", [
   "-r",
   requirements,
 ]);
+// uv installs the locked runtime dependencies. The shipped interpreter needs no pip bootstrap.
+fs.rmSync(path.join(stdlib, "ensurepip"), { recursive: true, force: true });
+for (const entry of fs.readdirSync(target)) {
+  if (entry === "pip" || /^pip-.*\.dist-info$/.test(entry))
+    fs.rmSync(path.join(target, entry), { recursive: true, force: true });
+}
+if (fs.existsSync(scripts)) {
+  for (const entry of fs.readdirSync(scripts)) {
+    if (/^pip(?:3(?:\.\d+)?)?(?:\.exe|-script\.py)?$/.test(entry))
+      fs.rmSync(path.join(scripts, entry));
+  }
+}
 for (const entry of [
   "app",
   "cli",
   "skills",
   "alembic",
   "alembic.ini",
-  ".bin/archify",
+  ...(bundleArchify ? [".bin/archify"] : []),
   ".bin/kordoc",
-  win ? ".bin/officecli.exe" : ".bin/officecli",
+  ".bin/" + officeBinary,
 ])
   copy(path.join(backend, entry), path.join(stage, "backend", entry));
 copy(path.join(web, ".next/standalone"), path.join(stage, "web"));

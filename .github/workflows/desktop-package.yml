@@ -19,7 +19,6 @@ jobs:
         shell: bash
         run: |
           backend/scripts/install-officecli.sh
-          backend/scripts/install-archify.sh
           mkdir -p backend/.bin/kordoc
           cp backend/kordoc/{extract.mjs,package.json,package-lock.json} backend/.bin/kordoc/
           npm ci --prefix backend/.bin/kordoc --omit=optional --ignore-scripts
@@ -33,13 +32,44 @@ jobs:
         working-directory: desktop
       - run: npm run package
         working-directory: desktop
-      - run: npm run test:smoke
+        env:
+          POOKA_DESKTOP_BUNDLE_ARCHIFY: '0'
+      - name: Verify and smoke-test the macOS disk image
+        if: runner.os == 'macOS'
+        shell: bash
         working-directory: desktop
+        run: |
+          images=(dist/*.dmg)
+          if [[ ${#images[@]} -ne 1 || ! -f "${images[0]}" ]]; then
+            echo 'Expected one macOS disk image' >&2
+            exit 1
+          fi
+          image="${images[0]}"
+          hdiutil verify "$image"
+          mount=$(mktemp -d)
+          trap 'hdiutil detach "$mount" && rmdir "$mount"' EXIT
+          hdiutil attach "$image" -mountpoint "$mount" -nobrowse -readonly
+          executable="$mount/pooka.app/Contents/MacOS/pooka"
+          runtime="$mount/pooka.app/Contents/Resources/runtime"
+          lipo "$executable" -verify_arch arm64
+          cmp ../THIRD_PARTY_NOTICES.md "$runtime/THIRD_PARTY_NOTICES.md"
+          test ! -e "$runtime/backend/.bin/archify"
+          "$runtime/python/bin/python3" -I -c 'from importlib.util import find_spec; assert not find_spec("pip") and not find_spec("ensurepip")'
+          POOKA_SMOKE_EXECUTABLE="$executable" npm run test:smoke
+          (cd dist && shasum -a 256 "${image#dist/}" > SHA256SUMS)
+      - name: Smoke-test the Windows app
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: |
+          $installers = @(Get-ChildItem dist -Filter *.exe -File)
+          if ($installers.Count -ne 1) { throw 'Expected one Windows installer' }
+          npm run test:smoke
       - uses: actions/upload-artifact@v4
         with:
           name: pooka-${{ runner.os }}-${{ runner.arch }}
           path: |
             desktop/dist/*.dmg
             desktop/dist/*.exe
+            desktop/dist/SHA256SUMS
             THIRD_PARTY_NOTICES.md
           if-no-files-found: error

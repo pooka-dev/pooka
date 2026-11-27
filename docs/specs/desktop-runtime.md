@@ -11,7 +11,11 @@ make install officecli archify kordoc
 make desktop
 ```
 
-`make desktop-package`는 프런트엔드를 빌드하고 배포 가능한 CPython, Node, OfficeCLI, kordoc, Archify, 라이선스 고지를 앱에 스테이징한다. macOS에서는 DMG, Windows에서는 NSIS 설치 파일이 `desktop/dist/`에 생성된다. 기본 번들은 CPU용 OCR·NER 라이브러리를 포함한다. NER 가중치는 사용자가 선택해 별도로 설치한다. 작은 빌드는 `POOKA_DESKTOP_EXTRAS='' make desktop-package`로 만들 수 있다. 설치본 테스트는 `npm --prefix desktop run test:smoke`로 임시 프로필에서 두 번 기동해 채팅·접근 제어·로컬 파일 재열기를 검사한다. 소스 모드와 모델 설정은 [실행 환경](protected-runtime.md)을 따른다.
+깨끗한 체크아웃에서 로컬 설치본을 만들려면 먼저 `make officecli archify kordoc`를 실행한다. `make desktop-package`는 프런트엔드를 빌드하고 CPython, Node, 준비한 문서 런타임, 라이선스 고지를 앱에 스테이징한다. macOS에서는 DMG, Windows에서는 NSIS 설치 파일이 `desktop/dist/`에 생성된다. 기본 번들은 CPU용 OCR·NER 라이브러리를 포함한다. NER 가중치는 사용자가 선택해 별도로 설치한다. 작은 빌드는 `POOKA_DESKTOP_EXTRAS='' make desktop-package`로 만들 수 있다.
+
+배포 후보 워크플로와 같은 구성을 만들려면 `make officecli kordoc`를 실행한 뒤 `POOKA_DESKTOP_BUNDLE_ARCHIFY=0 make desktop-package`를 실행한다. 이 구성에서는 Archify 런타임이 빠져 다이어그램 도구가 비활성화된다. [번들 구성과 서드파티 고지](../../agent-work/2611-desktop-first/done/261127_002_release-bundle-audit.md)
+
+`npm --prefix desktop run test:smoke`는 임시 프로필에서 패키지 앱을 두 번 기동해 채팅·접근 제어·로컬 파일 재열기를 검사한다. macOS DMG를 읽기 전용으로 마운트한 뒤에는 `POOKA_SMOKE_EXECUTABLE`에 이미지 안의 `pooka.app/Contents/MacOS/pooka` 절대 경로를 지정해 같은 검사를 실행한다. CI는 arm64 실행 파일과 번들 고지를 확인하고 통과한 DMG의 SHA-256을 함께 저장한다. [로컬 실행과 모델 설정](protected-runtime.md)
 
 [Archify로 보는 문서 검토와 웹 예약](../../.archify/architecture-agent-pipeline-20261125-142704/agent-pipeline.html)
 

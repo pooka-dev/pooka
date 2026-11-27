@@ -118,8 +118,27 @@ flowchart LR
 | [261125_015_local-only-runtime](progress/261125_015_local-only-runtime.md) | 로컬 전용 실행과 SQLite 기반 | progress |
 | [261125_016_document-contracts](progress/261125_016_document-contracts.md) | 공용 Unified IR과 Excel JSON Patch 계약 | progress |
 | [261125_017_pooka-project-name](progress/261125_017_pooka-project-name.md) | pooka 프로젝트 명칭과 기존 설치 호환 | progress |
+| [261127_002_release-bundle-audit](done/261127_002_release-bundle-audit.md) | 첫 릴리즈 번들 의존성과 재배포 구성 | done |
+| [261127_003_private-prerelease](progress/261127_003_private-prerelease.md) | macOS 테스트용 비공개 프리릴리즈 | progress |
 
 **016 문서 계약**의 합성 픽스처와 응답 검증을 다른 작업에서 함께 사용한다. 012와 013은 002·003·007·008의 필요한 부분을 합성 HWP·Excel 한 쌍의 추출→가명처리→CLI→사본 패치→승인으로 연결한다. 011의 폭넓은 평가와 005·010의 웹 수집·반복은 같은 계약을 재사용한다. 001과 004의 설치 검증은 015의 SQLite 개발 실행을 사용한다.
+
+## 첫 macOS 릴리즈 작업 순서
+
+첫 후보는 macOS Apple Silicon용 `0.1.0`이다. 설치 직후에는 키 없이 데모와 로컬 문서 검토를 재현한다. 사용자 모델·계정과 브라우저가 필요한 기능은 [현재 지원 및 검증 범위](../../docs/known-limitations.md)를 릴리즈 노트에 연결한다. 위의 에픽 완료 기준은 기능별 검증에 계속 적용한다.
+
+| 순서 | 담당 작업 | 통과 증거 |
+| --- | --- | --- |
+| 1 | [004 설치 후보](progress/261125_004_macos-desktop-release.md) · [001 로컬 런타임](progress/261125_001_electron-local-runtime.md) · [015 SQLite 기반](progress/261125_015_local-only-runtime.md) | 잠금 파일로 설치하고 arm64 DMG를 빌드한다. 마운트한 앱의 첫 실행, 데모 채팅, 종료와 재시작을 재현한다. |
+| 2 | [008 문서 작업](progress/261125_008_bundled-skills-and-office-workflow.md) · [016 문서 계약](progress/261125_016_document-contracts.md) · [013 검토 화면](progress/261125_013_agent-pipeline-frontend.md) · [002 로컬 저장](progress/261125_002_sqlite-desktop-storage.md) | 설치본에서 HWP와 Excel을 열어 근거가 붙은 변경을 승인하고 결과를 다시 연다. 데모 DOCX를 미리 보고 내려받는다. 기준표 구조, 이전 버전과 저장 실패 동작은 계약·회귀 검사에서 확인한다. |
+| 3 | [003 보호 실행](progress/261125_003_local-pii-and-model-routing.md) · [007 CLI](progress/261125_007_cli-agent-runtime.md) · [011 평가](progress/261125_011_agent-pipeline-eval.md) · [012 실행 계약](progress/261125_012_agent-pipeline-backend.md) | 합성 자료의 실제 송신 본문, 필수 검사 실패 시 발신 차단, 승인된 사본의 셀 값과 수식 보존을 확인한다. 재현한 CLI·계정·검체 범위를 기록한다. |
+| 4 | [005 로컬 브라우저](progress/261125_005_desktop-browser.md) · [010 예약](progress/261125_010_chat-room-web-monitoring.md) | 합성 포털의 로그인 대기, 같은 세션 재개, 변경 없음과 변경분, 원래 방의 초안 도달을 확인한다. 실제 ego-lite와 테스트 대역으로 확인한 항목을 구분해 표시한다. |
+| 5 | [002 릴리즈 번들 감사](done/261127_002_release-bundle-audit.md) · [009 Archify](progress/261125_009_local-archify-mcp.md) | 배포 후보의 잠금 파일, 실제 번들 구성과 고지를 대조하고, 수정한 구성으로 설치본 검증을 다시 실행한다. |
+| 6 | [004 공개 배포 검증](progress/261125_004_macos-desktop-release.md) | 서명·공증·Gatekeeper, 기존 데이터가 있는 다른 Mac의 재설치, 최종 DMG 해시와 릴리즈 노트를 확인한다. 공개 업로드는 검증한 산출물로 별도 진행한다. |
+
+Windows 8 GB 메모리·트레이 실측, 독립 한국어 정확도 평가와 실제 외부 포털·계정의 지원 확대는 해당 작업에 남긴다. 기존 합성 결과와 macOS 측정치를 첫 릴리즈의 측정 범위와 함께 공개한다.
+
+서명 환경을 준비하는 동안 검증한 macOS 설치 후보를 [비공개 테스트 프리릴리즈](progress/261127_003_private-prerelease.md)에서 배포한다.
 
 ## 통합 검증 기록
 
