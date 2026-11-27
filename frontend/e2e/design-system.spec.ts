@@ -358,3 +358,31 @@ test("the narrow room drawer opens after collapsing the desktop room list", asyn
   await expect(navigation).toBeHidden();
   await expect(page.getByRole("link", { name: "pooka", exact: true })).toBeFocused();
 });
+
+test("local storage settings save range and memory limits through the actual API", async ({ page }) => {
+  await openChat(page, "light");
+  const before = await (await page.request.get("/api/workbench/storage")).json();
+  try {
+    await page.goto("/settings/runtime");
+    await page.getByRole("spinbutton", { name: "임시 출력 메모리 한도 (MiB)" }).fill("16");
+    await page.getByRole("spinbutton", { name: "SQLite 연결당 캐시 목표 (KiB)" }).fill("3072");
+    const threshold = page.getByRole("slider", { name: "저장 경고 및 임시 출력 정리 기준" });
+    await threshold.focus();
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowRight");
+    await expect(threshold).toHaveValue("51");
+    await page.getByRole("button", { name: "한도 저장" }).click();
+    await expect(page.getByRole("button", { name: "한도 저장" })).toBeDisabled();
+    await expect.poll(async () => (await (await page.request.get("/api/workbench/storage")).json()).memory_limit_bytes)
+      .toBe(16 * 1024 * 1024);
+    await page.reload();
+    await expect(page.getByRole("spinbutton", { name: "SQLite 연결당 캐시 목표 (KiB)" })).toHaveAttribute("placeholder", "3072");
+    await expect(threshold).toHaveValue("51");
+  } finally {
+    await page.request.put("/api/workbench/storage", { data: {
+      memory_limit_bytes: before.memory_limit_bytes,
+      warning_percent: before.warning_percent,
+      sqlite_cache_kib: before.sqlite_cache_kib,
+    } });
+  }
+});

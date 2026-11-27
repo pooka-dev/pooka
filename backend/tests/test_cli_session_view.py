@@ -48,6 +48,33 @@ def _feed_lines(chunks: list[str], **kwargs) -> list[str]:
     return lines + display.finish()
 
 
+@pytest.mark.anyio
+async def test_memory_pressure_discards_closed_output_before_touching_active_runs(monkeypatch):
+    monkeypatch.setattr(session_view, "_MAX_FEEDS", 2)
+    monkeypatch.setattr(session_view, "_evicted_feeds", 0)
+    monkeypatch.setattr(session_view, "_trimmed_events", 0)
+    config = {"memory_limit_bytes": 4000, "warning_percent": 80}
+    monkeypatch.setattr(session_view, "policy", lambda: config)
+    owner = uuid4()
+    finished = open_feed(uuid4(), owner, "claude")
+    finished.output("finished-" * 110 + "\n")
+    finished.close("saved", "saved")
+    active = open_feed(uuid4(), owner, "codex")
+    active.output("running-" * 160 + "\n")
+    new = open_feed(uuid4(), owner, "claude")
+    assert not active.closed and not new.closed
+    with pytest.raises(NotFoundError):
+        run_feed(finished.room, finished.id, owner)
+    third_active = open_feed(uuid4(), owner, "codex")
+    new.output("new-" * 500 + "\n")
+    third_active.output("third-" * 300 + "\n")
+    stats = session_view.configure_memory(config)
+    assert stats["memory_used_bytes"] <= config["memory_limit_bytes"]
+    assert stats["memory_evicted_feeds"] == 1 and stats["memory_trimmed_events"] > 0
+    for feed in (active, new, third_active):
+        assert run_feed(feed.room, feed.id, owner) is feed and not feed.closed
+
+
 def test_display_filter_removes_terminal_controls_and_spoofing_characters():
     lines = _feed_lines(["\x1b[31m빨간\x1b[0m 글자\r\n", "\x07벨‮뒤집기\x1b]0;title\x07\n"])
     assert lines == ["빨간 글자", "벨뒤집기"]

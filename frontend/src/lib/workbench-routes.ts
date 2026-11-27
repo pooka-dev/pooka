@@ -26,6 +26,7 @@ const allowed = {
     `${monitors}/${uuid}/history`,
   ],
   POST: [
+    "storage/repair",
     "runtime/local-model/probe",
     "pages",
     `runtime/rooms/${uuid}/alias-candidates`,

@@ -1,12 +1,12 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { ArrowUp, ArrowDown } from "lucide-react";
+import { StoragePanel } from "./storage-panel";
 import { LocalModelPanel } from "./local-model-panel";
 import { AliasPanel } from "./alias-panel";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { apiClient } from "@/lib/api-client";
 import { ROUTES } from "@/lib/constants";
 import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
@@ -111,66 +111,6 @@ function Routing({ doctor, refresh }: { doctor: Doctor; refresh: () => Promise<u
         순서 저장
       </Button>
       <Notice error={save.error} />
-    </section>
-  );
-}
-
-interface Storage {
-  limit_bytes: number;
-  used_bytes: number;
-  files_bytes: number;
-  database_bytes: number;
-  free_bytes: number;
-}
-const mib = 1024 * 1024;
-function StoragePanel() {
-  const formId = useId();
-  const storage = useWorkbenchData<Storage>("storage");
-  const [limit, setLimit] = useState("");
-  const save = useWorkbenchAction(async () => {
-    await storage.refetch();
-    setLimit("");
-  });
-  return (
-    <section className={sectionClass}>
-      <h3 className="text-heading font-semibold">로컬 저장 공간</h3>
-      <Notice error={storage.error ?? save.error} />
-      {storage.data && (
-        <>
-          <p className={hintClass}>
-            파일 {(storage.data.files_bytes / mib).toFixed(1)} MiB · 데이터베이스{" "}
-            {(storage.data.database_bytes / mib).toFixed(1)} MiB · 디스크 여유{" "}
-            {(storage.data.free_bytes / mib).toFixed(0)} MiB
-          </p>
-          <form
-            className="flex flex-wrap items-end gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              save.mutate(() =>
-                apiClient.put("/workbench/storage", { limit_bytes: Number(limit) * mib }),
-              );
-            }}
-          >
-            <label htmlFor={formId + "-0"} className={fieldClass}>
-              사용 한도 (MiB)
-              <Input
-                id={formId + "-0"}
-                required
-                type="number"
-                min="1"
-                step="1"
-                max={Math.floor(Number.MAX_SAFE_INTEGER / mib)}
-                placeholder={String(Math.ceil(storage.data.limit_bytes / mib))}
-                value={limit}
-                onChange={(e) => setLimit(e.target.value)}
-              />
-            </label>
-            <Button type="submit" size="sm" disabled={!limit || save.isPending}>
-              한도 저장
-            </Button>
-          </form>
-        </>
-      )}
     </section>
   );
 }

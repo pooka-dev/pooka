@@ -8,6 +8,7 @@ stops or saves a run. Nothing in this module is written to disk or logged.
 
 import asyncio
 import re
+import sys
 import time
 from collections import OrderedDict, deque
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
@@ -20,6 +21,7 @@ from uuid import UUID, uuid4
 
 from app.core.exceptions import NotFoundError
 from app.services.pii.rules import detect
+from app.services.storage_budget import StorageSettingsUnreadable, policy
 
 Phase = Literal[
     "connecting", "running", "saving", "saved", "save_failed", "failed", "stopping", "stopped"
@@ -228,6 +230,10 @@ class DisplayEvent:
             "phase": self.phase,
         }
 
+    @property
+    def retained_bytes(self) -> int:
+        return sys.getsizeof(self.text) + sys.getsizeof(self.at) + 160
+
 
 class CliRunFeed:
     """One attempt's display events. Publishing never awaits; closed feeds ignore late input."""
@@ -274,11 +280,20 @@ class CliRunFeed:
             self._seq, datetime.now(UTC).isoformat(timespec="seconds"), source, text, self.phase
         )
         self._events.append(event)
-        self._size += len(text)
+        self._size += event.retained_bytes
         while len(self._events) > _MAX_EVENTS or self._size > _MAX_TEXT:
-            self._size -= len(self._events.popleft().text)
+            self._discard_first()
+        if self.id in _FEEDS:
+            _compact()
         self._wake.set()
         self._wake = asyncio.Event()
+
+    def _discard_first(self) -> None:
+        self._size -= self._events.popleft().retained_bytes
+
+    def _discard_output(self) -> None:
+        self._events.clear()
+        self._size = 0
 
     def _status(self, phase: Phase, text: str) -> None:
         if self.closed:
@@ -326,6 +341,7 @@ class CliRunFeed:
         self._status(phase, text)
         self.closed_at = time.monotonic()
         self._filter = DisplayFilter()  # drop the sent-text fingerprints with the run
+        _compact()
         with suppress(RuntimeError):  # no running loop: the next lookup prunes instead
             asyncio.get_running_loop().call_later(_RETAIN_SECONDS + 1, _prune)
 
@@ -333,8 +349,7 @@ class CliRunFeed:
         """Room deleted or access lost: drop the buffer and end every viewer without output."""
         self.revoked = True
         self.closed_at = self.closed_at or time.monotonic()
-        self._events.clear()
-        self._size = 0
+        self._discard_output()
         self._wake.set()
 
     def fail(self, reason: str) -> None:
@@ -413,13 +428,61 @@ class CliRunFeed:
 
 
 _FEEDS: OrderedDict[UUID, CliRunFeed] = OrderedDict()
+_memory_limit = 8 * 1024**2
+_warning_percent = 80
+_evicted_feeds = 0
+_trimmed_events = 0
+
+
+def _discard_closed(key: UUID) -> None:
+    global _evicted_feeds
+    _FEEDS.pop(key)._discard_output()
+    _evicted_feeds += 1
 
 
 def _prune() -> None:
     now = time.monotonic()
     for key, feed in list(_FEEDS.items()):
         if feed.closed_at is not None and now - feed.closed_at > _RETAIN_SECONDS:
-            del _FEEDS[key]
+            _discard_closed(key)
+
+
+def _compact() -> None:
+    global _trimmed_events
+    used = sum(feed._size for feed in _FEEDS.values())
+    target = _memory_limit * _warning_percent // 100
+    if used >= target or len(_FEEDS) > _MAX_FEEDS:
+        completed = sorted(
+            (feed for feed in _FEEDS.values() if feed.closed),
+            key=lambda feed: feed.closed_at or 0,
+        )
+        for feed in completed:
+            if used < target and len(_FEEDS) <= _MAX_FEEDS:
+                break
+            used -= feed._size
+            _discard_closed(feed.id)
+    while used > _memory_limit:
+        oldest = min(
+            (feed for feed in _FEEDS.values() if feed._events),
+            key=lambda feed: feed._events[0].at,
+        )
+        before = oldest._size
+        oldest._discard_first()
+        used -= before - oldest._size
+        _trimmed_events += 1
+
+
+def configure_memory(config: dict[str, int]) -> dict[str, int]:
+    global _memory_limit, _warning_percent
+    _memory_limit = config["memory_limit_bytes"]
+    _warning_percent = config["warning_percent"]
+    _prune()
+    _compact()
+    return {
+        "memory_used_bytes": sum(feed._size for feed in _FEEDS.values()),
+        "memory_evicted_feeds": _evicted_feeds,
+        "memory_trimmed_events": _trimmed_events,
+    }
 
 
 def open_feed(
@@ -429,12 +492,11 @@ def open_feed(
     sent: Iterable[str] = (),
     terms: Iterable[str] = (),
 ) -> CliRunFeed:
-    _prune()
-    while len(_FEEDS) >= _MAX_FEEDS:
-        oldest = next((key for key, feed in _FEEDS.items() if feed.closed), next(iter(_FEEDS)))
-        _FEEDS.pop(oldest).close("failed", "출력 보관 한도로 이 실행의 표시를 종료했습니다.")
+    with suppress(StorageSettingsUnreadable):
+        configure_memory(policy())
     feed = CliRunFeed(room, owner, engine, sent, terms)
     _FEEDS[feed.id] = feed
+    _compact()
     return feed
 
 

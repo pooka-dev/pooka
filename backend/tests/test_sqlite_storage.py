@@ -170,10 +170,12 @@ async def test_sqlite_growth_quota_blocks_large_writes_and_preserves_read_status
     monkeypatch.setattr(settings, "SQLITE_DB_PATH", sqlite_db_path)
     monkeypatch.setattr(settings, "MEDIA_DIR", tmp_path / "files")
     storage_budget.set_limit(storage_budget.usage()["used_bytes"] + 512 * 1024)
+    storage_budget.set_policy({"sqlite_cache_kib": 1024, "warning_percent": 82})
     engine = create_sqlite_engine(migrated_url)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     try:
         async with sessions.begin() as db:
+            assert await db.scalar(text("PRAGMA cache_size")) == -1024
             owner = User(email="quota@example.test")
             db.add(owner)
             await db.flush()
@@ -185,6 +187,8 @@ async def test_sqlite_growth_quota_blocks_large_writes_and_preserves_read_status
                     db, conversation_id=room.id, role="user", content="x" * 2_000_000
                 )
         storage_budget.set_limit(1)
+        assert storage_budget.policy()["warning_percent"] == 82
+        storage_budget.set_policy({"sqlite_cache_kib": 3072})
         with pytest.raises(StorageFull):
             async with sessions.begin() as db:
                 await conversation_repo.create_message(
@@ -197,6 +201,7 @@ async def test_sqlite_growth_quota_blocks_large_writes_and_preserves_read_status
 
             mp.setattr(storage_budget, "usage", forbid_scan)
             async with sessions() as db:
+                assert await db.scalar(text("PRAGMA cache_size")) == -3072
                 assert await db.scalar(select(User.email)) == owner.email
                 assert await db.scalar(select(func.count()).select_from(Message)) == 0
         async with sessions.begin() as db:
@@ -374,3 +379,19 @@ async def test_cli_preferences_are_durable_and_room_owned(
         await db.delete(await db.merge(room))
     async with session_factory() as db:
         assert await db.get(RoomCliPreferences, room.id) is None
+
+
+def test_storage_policy_repair_preserves_valid_limits_and_existing_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "MEDIA_DIR", tmp_path)
+    profile = tmp_path / ".storage-limit.json"
+    original = tmp_path / "fixture.txt"
+    original.write_text("합성 원본")
+    profile.write_text('{"limit_bytes": 2097152, "memory_limit_bytes": false}')
+    with pytest.raises(storage_budget.StorageSettingsUnreadable):
+        storage_budget.set_policy({"warning_percent": 88})
+    assert profile.read_text() == '{"limit_bytes": 2097152, "memory_limit_bytes": false}'
+    repaired = storage_budget.repair_policy()
+    assert repaired["limit_bytes"] == 2097152
+    assert repaired["memory_limit_bytes"] == 8 * 1024**2
+    assert original.read_text() == "합성 원본"
+    assert storage_budget.usage()["remaining_bytes"] > 0
