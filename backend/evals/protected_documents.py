@@ -2,12 +2,29 @@
 
 import argparse
 import json
-import re
 import time
 from pathlib import Path
 
 from app.services.protected_runtime import DocumentVault, alias_candidates
 from app.services.protected_runtime.ner import active_profile, ner_spans
+from app.services.protected_runtime.privacy import TOKEN
+
+
+def _gold_spans(text: str, entries: list[list[int]]) -> list[range]:
+    """Read half-open offsets in the original string's Unicode code points."""
+    if not isinstance(entries, list):
+        raise ValueError("Expected a list of gold spans.")
+    spans = []
+    for entry in entries:
+        if (
+            not isinstance(entry, list)
+            or len(entry) != 2
+            or any(type(index) is not int for index in entry)
+            or not 0 <= entry[0] < entry[1] <= len(text)
+        ):
+            raise ValueError("Invalid gold span. Expected [start, end] in the original text.")
+        spans.append(range(*entry))
+    return spans
 
 
 def measure(*, with_ner: bool = False) -> dict[str, int | float]:
@@ -31,30 +48,28 @@ def measure(*, with_ner: bool = False) -> dict[str, int | float]:
         raise ValueError("Configure the trained NER manifest first")
     start = time.perf_counter()
     for row in cases["mask"]:
+        text = row["text"]
+        sensitive = _gold_spans(text, row["sensitive"])
+        public = _gold_spans(text, row.get("public", []))
         with DocumentVault(row.get("dictionary")) as vault:
             masked = vault.mask(
-                row["text"],
+                text,
                 header=row.get("header"),
-                entities=ner_spans(row["text"]) if with_ner else (),
+                entities=ner_spans(text) if with_ner else (),
             )
             covered, original_index, cursor = set(), 0, 0
-            for match in re.finditer(r"\[PII:[A-Z]+_[a-f0-9]+_[0-9]+\]", masked):
+            for match in TOKEN.finditer(masked):
                 original_index += match.start() - cursor
                 size = len(vault.restore(match[0]))
                 covered.update(range(original_index, original_index + size))
                 original_index += size
                 cursor = match.end()
-            for sensitive in row["sensitive"]:
-                counters["pii_spans"] += 1
-                begin = row["text"].index(sensitive)
-                counters["missed_spans"] += int(
-                    any(index not in covered for index in range(begin, begin + len(sensitive)))
-                )
-            for public in row.get("public", []):
-                counters["public_values"] += 1
-                counters["masked_public"] += int(public not in masked)
+            counters["pii_spans"] += len(sensitive)
+            counters["missed_spans"] += sum(not covered.issuperset(span) for span in sensitive)
+            counters["public_values"] += len(public)
+            counters["masked_public"] += sum(not covered.isdisjoint(span) for span in public)
             counters["roundtrips"] += 1
-            counters["roundtrip_failures"] += int(vault.restore(masked) != row["text"])
+            counters["roundtrip_failures"] += int(vault.restore(masked) != text)
     for row in cases["alias"]:
         a, b = row["alias"], row["canonical"]
         approved = row["approved"]

@@ -8,7 +8,7 @@ import {
   type ReactCatalogComponent,
 } from "@a2ui/react";
 import { Catalog, MessageProcessor } from "@a2ui/web_core";
-import { VerifiedCellRow } from "./verified-cell-row";
+import { ROW_KEY_UNBOUND_MESSAGE, VerifiedCellRow } from "./verified-cell-row";
 import type { DocumentRun } from "./shared";
 
 const reviewId = "https://agent-kit.local/catalogs/document-review/v1/catalog.json";
@@ -77,9 +77,24 @@ export function ReviewSurface({ run }: { run: DocumentRun }) {
     }
   }, [run]);
 
+  // Without an approved identifier column rows are not compared: one notice for the whole run.
+  // A run saved before the diagnostic existed still has `unbound` changes.
+  const isUnbound =
+    run.diagnostics.includes("ROW_KEY_UNBOUND") ||
+    run.changes.some((change) => change.grounding === "unbound");
+  const unbound = isUnbound && (
+    <p
+      role="status"
+      className="text-body text-status-warning font-medium"
+      data-testid="row-key-unbound"
+    >
+      {ROW_KEY_UNBOUND_MESSAGE}
+    </p>
+  );
   if (!surfaces?.length)
     return (
       <>
+        {unbound}
         {run.targets.map((t) => (
           <VerifiedCellRow key={t.target_ref} run={run} targetRef={t.target_ref} />
         ))}
@@ -87,6 +102,7 @@ export function ReviewSurface({ run }: { run: DocumentRun }) {
     );
   return (
     <RunContext.Provider value={run}>
+      {unbound}
       <div className="a2ui-host space-y-2" data-testid="document-review-surface">
         {surfaces.map((s) => (
           <A2uiSurface key={s.id} surface={s} />

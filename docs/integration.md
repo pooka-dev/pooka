@@ -11,6 +11,8 @@ The main open-source integrations are listed below.
 | [Archify](https://github.com/tt-a1i/archify) v3.3.0 | Apache-2.0 for the software; see [asset notices](../THIRD_PARTY_NOTICES.md#archify--apache-license-20) | The agent draws checked diagrams (10 types) as an interactive viewer + SVG | Pinned package run by Node.js (`backend/scripts/install-archify.sh`, Docker stage) + an adapted skill in `backend/skills/archify/` |
 | [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) 2.3.0 | MIT | Local CLI clients can call the Archify diagram tools over stdio | Optional `archify-mcp` extra. See [Local CLI agents](#local-cli-agents). |
 
+Ordinary desktop chat runs Claude Code or Codex over a local child process. The following diagrams describe the developer WebSocket and document tools. [Desktop chat, models and effort](specs/protected-runtime.md)
+
 ## The big picture
 
 ```mermaid
@@ -42,7 +44,7 @@ flowchart LR
         WSApi --> OfficeSvc
     end
 
-    LLM[("LLM provider<br/>Anthropic · OpenAI · Google · OpenRouter")]
+    LLM[("Scripted local demo")]
     DB[("Local SQLite<br/>conversations · messages · tool_calls")]
     FS[("Workspace folders<br/>media/workspaces/{conversation_id}")]
     Bin["officecli binary<br/>(subprocess, no shell)"]
@@ -278,7 +280,7 @@ that CLI from the app's chat and streaming its output are part of the
 
 The built-in web agent replaces detected personal data with tokens such as
 `[PII_PHONE_1]` before model requests when `PII_MODE` is enabled. `PII_MODE=local`
-adds a local model for detection. Chat inference still follows `AI_MODEL`.
+adds a local model for detection. Ordinary chat uses the signed-in CLI selected in the composer.
 The current pipeline is implemented in `backend/app/services/pii/` and
 `app/agents/pii_capability.py`.
 
@@ -315,15 +317,13 @@ make officecli                 # pinned officecli → backend/.bin/ (sha256 veri
 make archify                   # pinned Archify → backend/.bin/archify (sha256 verified, Node 18+)
 make kordoc                    # HWP/HWPX extraction → backend/.bin/kordoc (Node 20+, npm)
 make install                   # backend deps
-make run-demo                  # key-free scripted demo of the whole flow (AI_MODEL=demo)
-cd frontend && bun install && bun dev
+make run-demo                  # local scripted WebSocket for developer integration tests
 ```
 
 `AI_MODEL=demo` is a scripted `FunctionModel` (`app/agents/demo_model.py`) that
 builds a report, shows it, offers buttons, builds a deck when you press
 "Make slides" and draws an architecture diagram for "Show how this works". It
-runs only in `local` or `development`. For actual work, select a provider model
-and configure its credentials. [Model configuration](../ENV_VARS.md#llm--ai)
+runs only in `local` or `development`. For ordinary chat, sign in using Claude Code or Codex and choose an effort level in pooka. [Model configuration](../ENV_VARS.md#llm--ai)
 
 The backend Docker image includes the pinned OfficeCLI binary with ICU, the
 pinned Archify package and kordoc from its npm lockfile. Archify and kordoc share

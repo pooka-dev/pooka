@@ -45,7 +45,11 @@ it("keeps a run-only alias out of SQLite and requires a new preview when its sco
   const post = vi.spyOn(apiClient, "post").mockResolvedValue({
     preview_id: "private",
     expires_in_seconds: 90,
-    payload: { messages: [{ role: "user", content: "[PII:ORG_01] 납품 완료" }] },
+    payload: { messages: [{ role: "user", content: "[O1#a7] 납품 완료" }] },
+    destination: "https://inference.example.test/v1/chat/completions",
+    body: '{"messages":[{"role":"user","content":"[O1#a7] 납품 완료"}]}',
+    body_sha256: "0".repeat(64),
+    body_bytes: 64,
   });
   const save = vi.spyOn(apiClient, "put").mockResolvedValue(undefined);
   render(
@@ -102,6 +106,10 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
     preview_id: "first",
     expires_in_seconds: 90,
     payload: { messages: [] },
+    destination: "https://inference.example.test/v1/chat/completions",
+    body: '{"messages":[]}',
+    body_sha256: "0".repeat(64),
+    body_bytes: 15,
   });
   const put = vi.spyOn(apiClient, "put").mockImplementation(async <T,>() => {
     rule = { ...target, kind: "PER", state: "ACTIVE" };

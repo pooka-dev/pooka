@@ -1,0 +1,410 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "pooka BE 단계 API와 실행 계약 · 022·025 계획",
+    "locale": "ko",
+    "output": ".archify/architecture-pooka-system-20261125-214636/pooka-stage-plan.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "git@github.com:doooss/pooka.git",
+      "revision": "a4c78066556a5a0ba53a0d85405994b51016a4fb",
+      "link_mode": "local-only"
+    },
+    "parentHref": "pooka-system.html"
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "product",
+      "type": "backend",
+      "label": "제품 조립 지점",
+      "sublabel": "기존 FastAPI 제품 API",
+      "explanation": "제품 라우터와 조립 지점은 현재 문서·CLI·웹·예약 경로에 검증된 라이브러리를 연결한다. 보호 문서를 첫 통합으로 삼는다. 소스 링크는 출발점인 현재 제품 경로다.",
+      "sources": [
+        {
+          "path": "backend/app/api/routes/v1/documents.py",
+          "line": 38,
+          "end_line": 92,
+          "label": "기존 문서 API 묶음"
+        },
+        {
+          "path": "backend/app/services/monitoring/service.py",
+          "line": 332,
+          "end_line": 388,
+          "label": "기존 웹·예약 실행 루프"
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "pooka-backend.html",
+          "label": "현재 BE 상세 구조",
+          "diagram_type": "architecture"
+        }
+      ],
+      "pos": [
+        40,
+        45
+      ],
+      "size": [
+        163,
+        65
+      ]
+    },
+    {
+      "id": "case",
+      "type": "backend",
+      "label": "공용 계약 · 합성 예제",
+      "sublabel": "버전 · 타입 · 허용 효과",
+      "explanation": "SourceIR·ModelProposal·Proposal을 출발점으로 단계별 타입과 오류, 허용 효과를 정의한다. 합성 정답과 고정 출력을 사용하면 직전 단계의 실제 구현 없이 시작할 수 있다.",
+      "sources": [
+        {
+          "path": "backend/app/schemas/documents.py",
+          "line": 40,
+          "end_line": 61,
+          "label": "현재 SourceIR 계약"
+        },
+        {
+          "path": "backend/app/schemas/documents.py",
+          "line": 63,
+          "end_line": 95,
+          "label": "현재 모델·로컬 제안 타입"
+        }
+      ],
+      "pos": [
+        934,
+        45
+      ],
+      "size": [
+        190,
+        65
+      ]
+    },
+    {
+      "id": "eval",
+      "type": "backend",
+      "label": "단계 HTTP 평가 앱",
+      "sublabel": "독립 FastAPI · CI",
+      "explanation": "합성 케이스로 시작해 단계별 참조와 사유 코드를 비교한다. 임시 SQLite·파일, 가상 전송기·재생 응답으로 동일한 라이브러리를 호출한다. 제품 API에는 평가 경로를 등록하지 않는다. 소스는 기존 회귀 검증 범위다.",
+      "sources": [
+        {
+          "path": "docs/specs/document-review.md",
+          "line": 32,
+          "end_line": 36,
+          "label": "기존 문서 회귀와 E2E"
+        }
+      ],
+      "pos": [
+        623,
+        45
+      ],
+      "size": [
+        201,
+        65
+      ]
+    },
+    {
+      "id": "orchestration",
+      "type": "backend",
+      "label": "실행 조정",
+      "sublabel": "workflow/ · 조립과 교체",
+      "explanation": "실행 조정이 각 단계를 주입 받아 순서·대기·취소·재개를 관리한다. 평가 앱에서 각 단계 단독 호출과 전체 /workflow/replay를 모두 지원하는 계획이다. BE가 실행·시도 ID와 결과 게시를 관리한다.",
+      "sources": [
+        {
+          "path": "agent-work/2611-desktop-first/agent-pipeline.md",
+          "line": 50,
+          "end_line": 55,
+          "label": "기존 FE·BE 상태 계약 설계"
+        },
+        {
+          "path": "backend/app/services/documents/facade.py",
+          "line": 450,
+          "end_line": 505,
+          "label": "현재 문서 조정 출발점"
+        }
+      ],
+      "pos": [
+        316,
+        45
+      ],
+      "size": [
+        174,
+        65
+      ]
+    },
+    {
+      "id": "extract",
+      "type": "backend",
+      "label": "L1 수집·추출",
+      "sublabel": "/extract",
+      "explanation": "sources/와 workbook/가 HWP/HWPX·Excel을 읽고 위치가 있는 IR, 자료·기준 버전, 추출 진단을 돌려준다. 웹 수집과 OCR도 동일한 근거 입력으로 연결하는 계획이다.",
+      "sources": [
+        {
+          "path": "agent-work/2611-desktop-first/agent-pipeline.md",
+          "line": 26,
+          "end_line": 35,
+          "label": "6계층 설계"
+        },
+        {
+          "path": "docs/specs/document-review.md",
+          "line": 14,
+          "end_line": 16,
+          "label": "현재 근거 계약"
+        }
+      ],
+      "pos": [
+        316,
+        220
+      ],
+      "size": [
+        174,
+        65
+      ]
+    },
+    {
+      "id": "resolve",
+      "type": "backend",
+      "label": "L2 정규화·연결",
+      "sublabel": "/resolve",
+      "explanation": "entities/가 확인된 식별자와 유효한 방별 승인 별칭으로 근거와 기준표 대상을 연결한다. 미확정 사례는 대상을 분리하거나 검토를 요청한다.",
+      "sources": [
+        {
+          "path": "agent-work/2611-desktop-first/agent-pipeline.md",
+          "line": 37,
+          "end_line": 41,
+          "label": "엔티티 연결과 원문 위치 설계"
+        }
+      ],
+      "pos": [
+        624,
+        220
+      ],
+      "size": [
+        194,
+        65
+      ]
+    },
+    {
+      "id": "prepare",
+      "type": "security",
+      "label": "L3 가명 본문 준비",
+      "sublabel": "/prepare",
+      "explanation": "privacy/가 규칙이나 선택한 CPU NER로 허용 범위만 처리하고 실제 발신 미리보기를 만든다. 검사 실패는 차단한다. 복원 금고는 실행별 RAM에 둔다.",
+      "sources": [
+        {
+          "path": "docs/specs/protected-runtime.md",
+          "line": 25,
+          "end_line": 33,
+          "label": "현재 가명화와 작업 금고"
+        },
+        {
+          "path": "agent-work/2611-desktop-first/agent-pipeline.md",
+          "line": 43,
+          "end_line": 46,
+          "label": "발신 검사 설계"
+        }
+      ],
+      "pos": [
+        934,
+        220
+      ],
+      "size": [
+        190,
+        65
+      ]
+    },
+    {
+      "id": "infer",
+      "type": "backend",
+      "label": "L4 실행기·전송",
+      "sublabel": "/consent · /replay",
+      "explanation": "runtime/의 외부 전송은 승인된 최종 본문 바이트와 목적지를 한 번 사용한다. 독립 평가에서는 가상 전송 또는 응답 재생을 사용한다. 022는 앱이 시작한 자식 프로세스의 stdout만 받아 해당 실행·시도의 이벤트로 정규화하는 계획이다.",
+      "sources": [
+        {
+          "path": "backend/app/services/protected_runtime/cli.py",
+          "line": 183,
+          "end_line": 218,
+          "label": "현재 Codex App Server"
+        },
+        {
+          "path": "backend/app/services/protected_runtime/cli.py",
+          "line": 243,
+          "end_line": 294,
+          "label": "현재 Claude Code 스트림"
+        },
+        {
+          "path": "docs/specs/protected-runtime.md",
+          "line": 13,
+          "end_line": 23,
+          "label": "보호 실행기 적격성과 목적지"
+        }
+      ],
+      "pos": [
+        934,
+        405
+      ],
+      "size": [
+        190,
+        65
+      ]
+    },
+    {
+      "id": "validate",
+      "type": "backend",
+      "label": "L5 검증·Excel 사본",
+      "sublabel": "/validate · /draft",
+      "explanation": "proposal/이 해당 실행의 RAM 금고로 토큰을 복원하고 근거·타입·대상·기준을 검증한다. workbook/이 사본을 생성하고 수식·서식·병합·수정 범위를 대조한다.",
+      "sources": [
+        {
+          "path": "docs/specs/document-review.md",
+          "line": 16,
+          "end_line": 22,
+          "label": "현재 승인·보존 불변조건"
+        },
+        {
+          "path": "agent-work/2611-desktop-first/agent-pipeline.md",
+          "line": 43,
+          "end_line": 48,
+          "label": "로컬 패치 설계"
+        }
+      ],
+      "pos": [
+        621,
+        405
+      ],
+      "size": [
+        200,
+        65
+      ]
+    },
+    {
+      "id": "publish",
+      "type": "backend",
+      "label": "L6 상태·승인",
+      "sublabel": "/publication/transition",
+      "explanation": "publication/이 상태 전이·중복·충돌을 판정한다. 초안을 먼저 기록하고, 제품의 명시적 승인으로만 현재 포인터를 조건부 갱신한다. SQLite·파일 어댑터로 실패·복구를 검증한다.",
+      "sources": [
+        {
+          "path": "backend/app/services/documents/facade.py",
+          "line": 502,
+          "end_line": 528,
+          "label": "현재 확정 처리"
+        },
+        {
+          "path": "docs/specs/document-review.md",
+          "line": 18,
+          "end_line": 22,
+          "label": "현재 승인과 기준 버전"
+        }
+      ],
+      "pos": [
+        312,
+        405
+      ],
+      "size": [
+        182,
+        65
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "case-to-eval",
+      "from": "case",
+      "to": "eval",
+      "label": "고정 입력·정답"
+    },
+    {
+      "id": "eval-to-orchestration",
+      "from": "eval",
+      "to": "orchestration",
+      "label": "/workflow/replay",
+      "variant": "dashed"
+    },
+    {
+      "id": "eval-to-extract",
+      "from": "eval",
+      "to": "extract",
+      "label": "단독 평가 예 /extract",
+      "variant": "dashed"
+    },
+    {
+      "id": "product-to-orchestration",
+      "from": "product",
+      "to": "orchestration",
+      "label": "검증된 구현 연결"
+    },
+    {
+      "id": "orchestration-to-extract",
+      "from": "orchestration",
+      "to": "extract",
+      "label": "단계 호출",
+      "variant": "emphasis"
+    },
+    {
+      "id": "extract-to-resolve",
+      "from": "extract",
+      "to": "resolve",
+      "label": "SourceIR · 기준표",
+      "variant": "emphasis"
+    },
+    {
+      "id": "resolve-to-prepare",
+      "from": "resolve",
+      "to": "prepare",
+      "label": "해결 참조·범위",
+      "variant": "emphasis"
+    },
+    {
+      "id": "prepare-to-infer",
+      "from": "prepare",
+      "to": "infer",
+      "label": "본문·목적지 동의",
+      "variant": "security"
+    },
+    {
+      "id": "infer-to-validate",
+      "from": "infer",
+      "to": "validate",
+      "label": "응답 참조",
+      "variant": "emphasis"
+    },
+    {
+      "id": "validate-to-publish",
+      "from": "validate",
+      "to": "publish",
+      "label": "검증된 초안",
+      "variant": "emphasis"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "violet",
+      "title": "2026-11-25 목표 구조 · 착수 전",
+      "items": [
+        "이번 작업본의 025 단계 API와 022 실행 계약이 근거다. 박스의 소스 링크는 계약 출발점인 a4c7806의 코드·사양이다.",
+        "단계 API는 별도 평가 앱의 /api/v1/eval/runs/{run_id} 아래에 둔다. 운영 문서의 /runs·/preview·/execute·/approve는 기존 경로를 유지한다."
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "병렬 개발과 교체",
+      "items": [
+        "공용 타입·픽스처 → 단계 단독 평가 → 조립에서 한 단계씩 교체 → 제품 E2E 순서로 검사한다.",
+        "보호 문서가 첫 제품 통합이다. 일반 CLI, 웹 수집·비교, 예약은 각자 합성 의존성으로 병렬 개발하고 단계 평가 후 연결한다.",
+        "일반 CLI는 /cli/prepare · /cli/replay, 웹은 /web/capture · /web/compare · /web/prepare · /web/validate, 예약은 /schedule/plan · /schedule/finish를 제안한다."
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "모델 완료와 업무 완료",
+      "items": [
+        "Claude Code는 stream-json, Codex는 stdio JSON-RPC로 실행 신호를 전달한다. 취소 후 늦은 신호는 버리고 연결이 끊기면 저장된 완료 상태를 조회한다.",
+        "외부 전송은 확인한 본문을 한 번만 보낸다. 모델 완료 뒤에도 문서 검토와 사용자 승인이 남는다.",
+        "L5는 같은 실행의 RAM 금고에서만 토큰을 복원한다. 대응표는 파일·이벤트·직렬화된 참조에 기록하지 않는다."
+      ]
+    }
+  ]
+}

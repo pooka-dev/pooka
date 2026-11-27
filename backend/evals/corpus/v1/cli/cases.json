@@ -1,0 +1,1147 @@
+[
+  {
+    "case_id": "cli.codex_normal",
+    "schema_version": 1,
+    "stage": "cli",
+    "tdd_ids": [
+      "CLI-01",
+      "E2E-04"
+    ],
+    "input": {
+      "request": {
+        "engine": "codex",
+        "effort": "medium",
+        "text": "표 2행의 금액을 알려줘.",
+        "include_recent": false,
+        "allow_external": true,
+        "protected": false
+      },
+      "stdout_files": [
+        {
+          "$file": "evals/corpus/v1/cli/codex-handshake.ndjson"
+        },
+        {
+          "$file": "evals/corpus/v1/cli/codex-complete.ndjson"
+        }
+      ],
+      "control": {
+        "event": "stdout_eof",
+        "after": "last_frame"
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "attempt_id": "attempt-a",
+      "release_model": "gpt-6.2-astra",
+      "prior_completed_turns": []
+    },
+    "expected": {
+      "child_input_text": "표 2행의 금액을 알려줘.",
+      "runtime_outcome": "completed",
+      "client_text_joined": "표 2행의 금액은 15000원입니다.",
+      "client_terminal": "done",
+      "stored_answer": "표 2행의 금액은 15000원입니다.",
+      "stream_end": "clean_eof"
+    },
+    "effects": {
+      "child_starts": 1,
+      "client_start_events": 1,
+      "client_done_events": 1,
+      "client_error_events": 0,
+      "committed_turns": 1,
+      "room_recency_updates": 1,
+      "cancelled_streams_closed": 0
+    }
+  },
+  {
+    "case_id": "cli.codex_early_delta",
+    "schema_version": 1,
+    "stage": "cli",
+    "tdd_ids": [
+      "CLI-05",
+      "E2E-04"
+    ],
+    "input": {
+      "request": {
+        "engine": "codex",
+        "effort": "medium",
+        "text": "표 2행의 금액을 알려줘.",
+        "include_recent": false,
+        "allow_external": true,
+        "protected": false
+      },
+      "stdout_files": [
+        {
+          "$file": "evals/corpus/v1/cli/codex-handshake.ndjson"
+        },
+        {
+          "$file": "evals/corpus/v1/cli/codex-early-delta.ndjson"
+        }
+      ],
+      "control": {
+        "event": "stdout_eof",
+        "after": "last_frame"
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "attempt_id": "attempt-a",
+      "release_model": "gpt-6.2-astra",
+      "prior_completed_turns": []
+    },
+    "expected": {
+      "child_input_text": "표 2행의 금액을 알려줘.",
+      "runtime_outcome": "completed",
+      "client_text_joined": "표 2행의 금액은 15000원입니다.",
+      "client_terminal": "done",
+      "stored_answer": "표 2행의 금액은 15000원입니다.",
+      "stream_end": "clean_eof"
+    },
+    "effects": {
+      "child_starts": 1,
+      "client_start_events": 1,
+      "client_done_events": 1,
+      "client_error_events": 0,
+      "committed_turns": 1,
+      "room_recency_updates": 1,
+      "cancelled_streams_closed": 0
+    }
+  },
+  {
+    "case_id": "cli.codex_early_completion",
+    "schema_version": 1,
+    "stage": "cli",
+    "tdd_ids": [
+      "CLI-05",
+      "CLI-12"
+    ],
+    "input": {
+      "request": {
+        "engine": "codex",
+        "effort": "medium",
+        "text": "표 2행의 금액을 알려줘.",
+        "include_recent": false,
+        "allow_external": true,
+        "protected": false
+      },
+      "stdout_files": [
+        {
+          "$file": "evals/corpus/v1/cli/codex-handshake.ndjson"
+        },
+        {
+          "$file": "evals/corpus/v1/cli/codex-early-completion.ndjson"
+        }
+      ],
+      "control": {
+        "event": "stdout_eof",
+        "after": "last_frame"
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "attempt_id": "attempt-a",
+      "release_model": "gpt-6.2-astra",
+      "prior_completed_turns": []
+    },
+    "expected": {
+      "child_input_text": "표 2행의 금액을 알려줘.",
+      "runtime_outcome": "completed",
+      "client_text_joined": "표 2행의 금액은 15000원입니다.",
+      "client_terminal": "done",
+      "stored_answer": "표 2행의 금액은 15000원입니다.",
+      "stream_end": "clean_eof"
+    },
+    "effects": {
+      "child_starts": 1,
+      "client_start_events": 1,
+      "client_done_events": 1,
+      "client_error_events": 0,
+      "committed_turns": 1,
+      "room_recency_updates": 1,
+      "cancelled_streams_closed": 0
+    }
+  },
+  {
+    "case_id": "cli.codex_interleaved",
+    "schema_version": 1,
+    "stage": "cli",
+    "tdd_ids": [
+      "CLI-05",
+      "CLI-06",
+      "CLI-12"
+    ],
+    "input": {
+      "request": {
+        "engine": "codex",
+        "effort": "medium",
+        "text": "표 2행의 금액을 알려줘.",
+        "include_recent": false,
+        "allow_external": true,
+        "protected": false
+      },
+      "stdout_files": [
+        {
+          "$file": "evals/corpus/v1/cli/codex-handshake.ndjson"
+        },
+        {
+          "$file": "evals/corpus/v1/cli/codex-interleaved.ndjson"
+        }
+      ],
+      "control": {
+        "event": "stdout_eof",
+        "after": "last_frame"
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "attempt_id": "attempt-a",
+      "release_model": "gpt-6.2-astra",
+      "prior_completed_turns": []
+    },
+    "expected": {
+      "child_input_text": "표 2행의 금액을 알려줘.",
+      "runtime_outcome": "completed",
+      "client_text_joined": "표 2행의 금액은 15000원입니다.",
+      "client_terminal": "done",
+      "stored_answer": "표 2행의 금액은 15000원입니다.",
+      "stream_end": "clean_eof"
+    },
+    "effects": {
+      "child_starts": 1,
+      "client_start_events": 1,
+      "client_done_events": 1,
+      "client_error_events": 0,
+      "committed_turns": 1,
+      "room_recency_updates": 1,
+      "cancelled_streams_closed": 0
+    }
+  },
+  {
+    "case_id": "cli.codex_model_changed",
+    "schema_version": 1,
+    "stage": "cli",
+    "tdd_ids": [
+      "CLI-06"
+    ],
+    "input": {
+      "request": {
+        "engine": "codex",
+        "effort": "medium",
+        "text": "표 2행의 금액을 알려줘.",
+        "include_recent": false,
+        "allow_external": true,
+        "protected": false
+      },
+      "stdout_files": [
+        {
+          "$file": "evals/corpus/v1/cli/codex-handshake.ndjson"
+        },
+        {
+          "$file": "evals/corpus/v1/cli/codex-rerouted.ndjson"
+        }
+      ],
+      "control": {
+        "event": "stdout_eof",
+        "after": "last_frame"
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "attempt_id": "attempt-a",
+      "release_model": "gpt-6.2-astra",
+      "prior_completed_turns": []
+    },
+    "expected": {
+      "child_input_text": "표 2행의 금액을 알려줘.",
+      "runtime_outcome": "failed",
+      "client_text_joined": "",
+      "client_terminal": "error",
+      "stored_answer": null,
+      "stream_end": "clean_eof"
+    },
+    "effects": {
+      "child_starts": 1,
+      "client_start_events": 1,
+      "client_done_events": 0,
+      "client_error_events": 1,
+      "committed_turns": 0,
+      "room_recency_updates": 0,
+      "cancelled_streams_closed": 0
+    }
+  },
+  {
+    "case_id": "cli.codex_failed",
+    "schema_version": 1,
+    "stage": "cli",
+    "tdd_ids": [
+      "CLI-07"
+    ],
+    "input": {
+      "request": {
+        "engine": "codex",
+        "effort": "medium",
+        "text": "표 2행의 금액을 알려줘.",
+        "include_recent": false,
+        "allow_external": true,
+        "protected": false
+      },
+      "stdout_files": [
+        {
+          "$file": "evals/corpus/v1/cli/codex-handshake.ndjson"
+        },
+        {
+          "$file": "evals/corpus/v1/cli/codex-failed.ndjson"
+        }
+      ],
+      "control": {
+        "event": "stdout_eof",
+        "after": "last_frame"
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "attempt_id": "attempt-a",
+      "release_model": "gpt-6.2-astra",
+      "prior_completed_turns": []
+    },
+    "expected": {
+      "child_input_text": "표 2행의 금액을 알려줘.",
+      "runtime_outcome": "failed",
+      "client_text_joined": "표 2행의 금액은 ",
+      "client_terminal": "error",
+      "stored_answer": null,
+      "stream_end": "clean_eof"
+    },
+    "effects": {
+      "child_starts": 1,
+      "client_start_events": 1,
+      "client_done_events": 0,
+      "client_error_events": 1,
+      "committed_turns": 0,
+      "room_recency_updates": 0,
+      "cancelled_streams_closed": 0
+    }
+  },
+  {
+    "case_id": "cli.claude_normal",
+    "schema_version": 1,
+    "stage": "cli",
+    "tdd_ids": [
+      "CLI-01",
+      "CLI-08",
+      "E2E-04"
+    ],
+    "input": {
+      "request": {
+        "engine": "claude",
+        "effort": "medium",
+        "text": "표 2행의 금액을 알려줘.",
+        "include_recent": false,
+        "allow_external": true,
+        "protected": false
+      },
+      "stdout_files": [
+        {
+          "$file": "evals/corpus/v1/cli/claude-handshake.ndjson"
+        },
+        {
+          "$file": "evals/corpus/v1/cli/claude-complete.ndjson"
+        }
+      ],
+      "control": {
+        "event": "stdout_eof",
+        "after": "last_frame"
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "attempt_id": "attempt-a",
+      "release_model": "claude-opus-5-5",
+      "prior_completed_turns": []
+    },
+    "expected": {
+      "child_input_text": "표 2행의 금액을 알려줘.",
+      "runtime_outcome": "completed",
+      "client_text_joined": "표 2행의 금액은 15000원입니다.",
+      "client_terminal": "done",
+      "stored_answer": "표 2행의 금액은 15000원입니다.",
+      "stream_end": "clean_eof"
+    },
+    "effects": {
+      "child_starts": 1,
+      "client_start_events": 1,
+      "client_done_events": 1,
+      "client_error_events": 0,
+      "committed_turns": 1,
+      "room_recency_updates": 1,
+      "cancelled_streams_closed": 0
+    }
+  },
+  {
+    "case_id": "cli.claude_partial_final",
+    "schema_version": 1,
+    "stage": "cli",
+    "tdd_ids": [
+      "CLI-08",
+      "E2E-04"
+    ],
+    "input": {
+      "request": {
+        "engine": "claude",
+        "effort": "medium",
+        "text": "표 2행의 금액을 알려줘.",
+        "include_recent": false,
+        "allow_external": true,
+        "protected": false
+      },
+      "stdout_files": [
+        {
+          "$file": "evals/corpus/v1/cli/claude-handshake.ndjson"
+        },
+        {
+          "$file": "evals/corpus/v1/cli/claude-prefix.ndjson"
+        }
+      ],
+      "control": {
+        "event": "stdout_eof",
+        "after": "last_frame"
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "attempt_id": "attempt-a",
+      "release_model": "claude-opus-5-5",
+      "prior_completed_turns": []
+    },
+    "expected": {
+      "child_input_text": "표 2행의 금액을 알려줘.",
+      "runtime_outcome": "completed",
+      "client_text_joined": "표 2행의 금액은 15000원입니다.",
+      "client_terminal": "done",
+      "stored_answer": "표 2행의 금액은 15000원입니다.",
+      "stream_end": "clean_eof"
+    },
+    "effects": {
+      "child_starts": 1,
+      "client_start_events": 1,
+      "client_done_events": 1,
+      "client_error_events": 0,
+      "committed_turns": 1,
+      "room_recency_updates": 1,
+      "cancelled_streams_closed": 0
+    }
+  },
+  {
+    "case_id": "cli.claude_conflicting_final",
+    "schema_version": 1,
+    "stage": "cli",
+    "tdd_ids": [
+      "CLI-08",
+      "CLI-09"
+    ],
+    "input": {
+      "request": {
+        "engine": "claude",
+        "effort": "medium",
+        "text": "표 2행의 금액을 알려줘.",
+        "include_recent": false,
+        "allow_external": true,
+        "protected": false
+      },
+      "stdout_files": [
+        {
+          "$file": "evals/corpus/v1/cli/claude-handshake.ndjson"
+        },
+        {
+          "$file": "evals/corpus/v1/cli/claude-conflict.ndjson"
+        }
+      ],
+      "control": {
+        "event": "stdout_eof",
+        "after": "last_frame"
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "attempt_id": "attempt-a",
+      "release_model": "claude-opus-5-5",
+      "prior_completed_turns": []
+    },
+    "expected": {
+      "child_input_text": "표 2행의 금액을 알려줘.",
+      "runtime_outcome": "failed",
+      "client_text_joined": "표 2행의 금액은 ",
+      "client_terminal": "error",
+      "stored_answer": null,
+      "stream_end": "clean_eof"
+    },
+    "effects": {
+      "child_starts": 1,
+      "client_start_events": 1,
+      "client_done_events": 0,
+      "client_error_events": 1,
+      "committed_turns": 0,
+      "room_recency_updates": 0,
+      "cancelled_streams_closed": 0
+    }
+  },
+  {
+    "case_id": "cli.claude_final_only",
+    "schema_version": 1,
+    "stage": "cli",
+    "tdd_ids": [
+      "CLI-08"
+    ],
+    "input": {
+      "request": {
+        "engine": "claude",
+        "effort": "medium",
+        "text": "표 2행의 금액을 알려줘.",
+        "include_recent": false,
+        "allow_external": true,
+        "protected": false
+      },
+      "stdout_files": [
+        {
+          "$file": "evals/corpus/v1/cli/claude-handshake.ndjson"
+        },
+        {
+          "$file": "evals/corpus/v1/cli/claude-result-only.ndjson"
+        }
+      ],
+      "control": {
+        "event": "stdout_eof",
+        "after": "last_frame"
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "attempt_id": "attempt-a",
+      "release_model": "claude-opus-5-5",
+      "prior_completed_turns": []
+    },
+    "expected": {
+      "child_input_text": "표 2행의 금액을 알려줘.",
+      "runtime_outcome": "completed",
+      "client_text_joined": "표 2행의 금액은 15000원입니다.",
+      "client_terminal": "done",
+      "stored_answer": "표 2행의 금액은 15000원입니다.",
+      "stream_end": "clean_eof"
+    },
+    "effects": {
+      "child_starts": 1,
+      "client_start_events": 1,
+      "client_done_events": 1,
+      "client_error_events": 0,
+      "committed_turns": 1,
+      "room_recency_updates": 1,
+      "cancelled_streams_closed": 0
+    }
+  },
+  {
+    "case_id": "cli.claude_reported_error",
+    "schema_version": 1,
+    "stage": "cli",
+    "tdd_ids": [
+      "CLI-09"
+    ],
+    "input": {
+      "request": {
+        "engine": "claude",
+        "effort": "medium",
+        "text": "표 2행의 금액을 알려줘.",
+        "include_recent": false,
+        "allow_external": true,
+        "protected": false
+      },
+      "stdout_files": [
+        {
+          "$file": "evals/corpus/v1/cli/claude-handshake.ndjson"
+        },
+        {
+          "$file": "evals/corpus/v1/cli/claude-error.ndjson"
+        }
+      ],
+      "control": {
+        "event": "stdout_eof",
+        "after": "last_frame"
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "attempt_id": "attempt-a",
+      "release_model": "claude-opus-5-5",
+      "prior_completed_turns": []
+    },
+    "expected": {
+      "child_input_text": "표 2행의 금액을 알려줘.",
+      "runtime_outcome": "failed",
+      "client_text_joined": "표 2행의 금액은 ",
+      "client_terminal": "error",
+      "stored_answer": null,
+      "stream_end": "clean_eof"
+    },
+    "effects": {
+      "child_starts": 1,
+      "client_start_events": 1,
+      "client_done_events": 0,
+      "client_error_events": 1,
+      "committed_turns": 0,
+      "room_recency_updates": 0,
+      "cancelled_streams_closed": 0
+    }
+  },
+  {
+    "case_id": "cli.claude_unexpected_eof",
+    "schema_version": 1,
+    "stage": "cli",
+    "tdd_ids": [
+      "CLI-10"
+    ],
+    "input": {
+      "request": {
+        "engine": "claude",
+        "effort": "medium",
+        "text": "표 2행의 금액을 알려줘.",
+        "include_recent": false,
+        "allow_external": true,
+        "protected": false
+      },
+      "stdout_files": [
+        {
+          "$file": "evals/corpus/v1/cli/claude-handshake.ndjson"
+        },
+        {
+          "$file": "evals/corpus/v1/cli/claude-eof.ndjson"
+        }
+      ],
+      "control": {
+        "event": "stdout_eof",
+        "after": "last_frame"
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "attempt_id": "attempt-a",
+      "release_model": "claude-opus-5-5",
+      "prior_completed_turns": []
+    },
+    "expected": {
+      "child_input_text": "표 2행의 금액을 알려줘.",
+      "runtime_outcome": "failed",
+      "client_text_joined": "표 2행의 금액은 ",
+      "client_terminal": "error",
+      "stored_answer": null,
+      "stream_end": "clean_eof"
+    },
+    "effects": {
+      "child_starts": 1,
+      "client_start_events": 1,
+      "client_done_events": 0,
+      "client_error_events": 1,
+      "committed_turns": 0,
+      "room_recency_updates": 0,
+      "cancelled_streams_closed": 0
+    }
+  },
+  {
+    "case_id": "cli.claude_invalid_json_line",
+    "schema_version": 1,
+    "stage": "cli",
+    "tdd_ids": [
+      "CLI-10"
+    ],
+    "input": {
+      "request": {
+        "engine": "claude",
+        "effort": "medium",
+        "text": "표 2행의 금액을 알려줘.",
+        "include_recent": false,
+        "allow_external": true,
+        "protected": false
+      },
+      "stdout_files": [
+        {
+          "$file": "evals/corpus/v1/cli/claude-handshake.ndjson"
+        },
+        {
+          "$file": "evals/corpus/v1/cli/claude-invalid-line.stdout"
+        }
+      ],
+      "control": {
+        "event": "stdout_eof",
+        "after": "last_frame"
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "attempt_id": "attempt-a",
+      "release_model": "claude-opus-5-5",
+      "prior_completed_turns": []
+    },
+    "expected": {
+      "child_input_text": "표 2행의 금액을 알려줘.",
+      "runtime_outcome": "failed",
+      "client_text_joined": "표 2행의 금액은 ",
+      "client_terminal": "error",
+      "stored_answer": null,
+      "stream_end": "clean_eof"
+    },
+    "effects": {
+      "child_starts": 1,
+      "client_start_events": 1,
+      "client_done_events": 0,
+      "client_error_events": 1,
+      "committed_turns": 0,
+      "room_recency_updates": 0,
+      "cancelled_streams_closed": 0
+    }
+  },
+  {
+    "case_id": "cli.claude_wrong_model",
+    "schema_version": 1,
+    "stage": "cli",
+    "tdd_ids": [
+      "CLI-09"
+    ],
+    "input": {
+      "request": {
+        "engine": "claude",
+        "effort": "medium",
+        "text": "표 2행의 금액을 알려줘.",
+        "include_recent": false,
+        "allow_external": true,
+        "protected": false
+      },
+      "stdout_files": [
+        {
+          "$file": "evals/corpus/v1/cli/claude-wrong-model.ndjson"
+        }
+      ],
+      "control": {
+        "event": "stdout_eof",
+        "after": "last_frame"
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "attempt_id": "attempt-a",
+      "release_model": "claude-opus-5-5",
+      "prior_completed_turns": []
+    },
+    "expected": {
+      "child_input_text": "표 2행의 금액을 알려줘.",
+      "runtime_outcome": "failed",
+      "client_text_joined": "",
+      "client_terminal": "error",
+      "stored_answer": null,
+      "stream_end": "clean_eof"
+    },
+    "effects": {
+      "child_starts": 1,
+      "client_start_events": 1,
+      "client_done_events": 0,
+      "client_error_events": 1,
+      "committed_turns": 0,
+      "room_recency_updates": 0,
+      "cancelled_streams_closed": 0
+    }
+  },
+  {
+    "case_id": "cli.claude_split_token",
+    "schema_version": 1,
+    "stage": "cli",
+    "tdd_ids": [
+      "PII-11",
+      "PII-12",
+      "E2E-04"
+    ],
+    "input": {
+      "request": {
+        "engine": "claude",
+        "effort": "medium",
+        "text": "010-0000-0001로 회신",
+        "include_recent": false,
+        "allow_external": true,
+        "protected": false
+      },
+      "stdout_files": [
+        {
+          "$file": "evals/corpus/v1/cli/claude-handshake.ndjson"
+        },
+        {
+          "$file": "evals/corpus/v1/cli/claude-split-token.ndjson"
+        }
+      ],
+      "control": {
+        "event": "stdout_eof",
+        "after": "last_frame"
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "attempt_id": "attempt-a",
+      "release_model": "claude-opus-5-5",
+      "prior_completed_turns": [],
+      "synthetic_vault": [
+        {
+          "token": "[T1#a1b2c3d4]",
+          "local_value": "010-0000-0001",
+          "kind": "TEL"
+        }
+      ]
+    },
+    "expected": {
+      "child_input_text": "[T1#a1b2c3d4]로 회신",
+      "runtime_outcome": "completed",
+      "client_text_joined": "회신 010-0000-0001",
+      "client_terminal": "done",
+      "stored_answer": "회신 010-0000-0001",
+      "stream_end": "clean_eof"
+    },
+    "effects": {
+      "child_starts": 1,
+      "client_start_events": 1,
+      "client_done_events": 1,
+      "client_error_events": 0,
+      "committed_turns": 1,
+      "room_recency_updates": 1,
+      "cancelled_streams_closed": 0
+    }
+  },
+  {
+    "case_id": "cli.codex_disconnect",
+    "schema_version": 1,
+    "stage": "cli",
+    "tdd_ids": [
+      "CLI-11",
+      "E2E-05"
+    ],
+    "input": {
+      "request": {
+        "engine": "codex",
+        "effort": "medium",
+        "text": "표 2행의 금액을 알려줘.",
+        "include_recent": false,
+        "allow_external": true,
+        "protected": false
+      },
+      "stdout_files": [
+        {
+          "$file": "evals/corpus/v1/cli/codex-handshake.ndjson"
+        },
+        {
+          "$file": "evals/corpus/v1/cli/codex-complete.ndjson"
+        }
+      ],
+      "control": {
+        "event": "client_disconnect",
+        "after_client_text": "표 2행의 금액은 ",
+        "remaining_stdout": "offer_after_attempt_closed",
+        "child_exit": "confirm_after_local_stop"
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "attempt_id": "attempt-a",
+      "release_model": "gpt-6.2-astra",
+      "prior_completed_turns": []
+    },
+    "expected": {
+      "child_input_text": "표 2행의 금액을 알려줘.",
+      "runtime_outcome": "cancelled",
+      "client_text_joined": "표 2행의 금액은 ",
+      "client_terminal": null,
+      "stored_answer": null,
+      "stream_end": "client_disconnected"
+    },
+    "effects": {
+      "child_starts": 1,
+      "client_start_events": 1,
+      "client_done_events": 0,
+      "client_error_events": 0,
+      "committed_turns": 0,
+      "room_recency_updates": 0,
+      "cancelled_streams_closed": 1
+    }
+  },
+  {
+    "case_id": "cli.claude_disconnect",
+    "schema_version": 1,
+    "stage": "cli",
+    "tdd_ids": [
+      "CLI-11",
+      "E2E-05"
+    ],
+    "input": {
+      "request": {
+        "engine": "claude",
+        "effort": "medium",
+        "text": "표 2행의 금액을 알려줘.",
+        "include_recent": false,
+        "allow_external": true,
+        "protected": false
+      },
+      "stdout_files": [
+        {
+          "$file": "evals/corpus/v1/cli/claude-handshake.ndjson"
+        },
+        {
+          "$file": "evals/corpus/v1/cli/claude-complete.ndjson"
+        }
+      ],
+      "control": {
+        "event": "client_disconnect",
+        "after_client_text": "표 2행의 금액은 ",
+        "remaining_stdout": "offer_after_attempt_closed",
+        "child_exit": "confirm_after_local_stop"
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "attempt_id": "attempt-a",
+      "release_model": "claude-opus-5-5",
+      "prior_completed_turns": []
+    },
+    "expected": {
+      "child_input_text": "표 2행의 금액을 알려줘.",
+      "runtime_outcome": "cancelled",
+      "client_text_joined": "표 2행의 금액은 ",
+      "client_terminal": null,
+      "stored_answer": null,
+      "stream_end": "client_disconnected"
+    },
+    "effects": {
+      "child_starts": 1,
+      "client_start_events": 1,
+      "client_done_events": 0,
+      "client_error_events": 0,
+      "committed_turns": 0,
+      "room_recency_updates": 0,
+      "cancelled_streams_closed": 1
+    }
+  },
+  {
+    "case_id": "cli.claude_commit_failure",
+    "schema_version": 1,
+    "stage": "cli",
+    "tdd_ids": [
+      "CLI-13",
+      "WF-07"
+    ],
+    "input": {
+      "request": {
+        "engine": "claude",
+        "effort": "medium",
+        "text": "표 2행의 금액을 알려줘.",
+        "include_recent": false,
+        "allow_external": true,
+        "protected": false
+      },
+      "stdout_files": [
+        {
+          "$file": "evals/corpus/v1/cli/claude-handshake.ndjson"
+        },
+        {
+          "$file": "evals/corpus/v1/cli/claude-complete.ndjson"
+        }
+      ],
+      "control": {
+        "event": "fail_sqlite_commit",
+        "after": "runtime_success",
+        "connection": "keep_open"
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "attempt_id": "attempt-a",
+      "release_model": "claude-opus-5-5",
+      "prior_completed_turns": []
+    },
+    "expected": {
+      "child_input_text": "표 2행의 금액을 알려줘.",
+      "runtime_outcome": "completed",
+      "client_text_joined": "표 2행의 금액은 15000원입니다.",
+      "client_terminal": "error",
+      "stored_answer": null,
+      "stream_end": "clean_eof"
+    },
+    "effects": {
+      "child_starts": 1,
+      "client_start_events": 1,
+      "client_done_events": 0,
+      "client_error_events": 1,
+      "committed_turns": 0,
+      "room_recency_updates": 0,
+      "cancelled_streams_closed": 0
+    }
+  },
+  {
+    "case_id": "cli.prepare_recent_turns",
+    "schema_version": 1,
+    "stage": "cli/prepare",
+    "tdd_ids": [
+      "CLI-03"
+    ],
+    "input": {
+      "request": {
+        "engine": "codex",
+        "effort": "high",
+        "text": "같은 번호로 다시 연락해 주세요.",
+        "include_recent": true,
+        "allow_external": true,
+        "protected": false
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "prior_completed_turns": [
+        [
+          "지난 연락처는 010-0000-0001입니다.",
+          "010-0000-0001로 회신하겠습니다."
+        ]
+      ],
+      "synthetic_vault": [
+        {
+          "token": "[T1#a1b2c3d4]",
+          "local_value": "010-0000-0001",
+          "kind": "TEL"
+        }
+      ],
+      "fixture_profile_spans": []
+    },
+    "expected": {
+      "outcome": "OK",
+      "request_valid": true,
+      "child_input_text": "Answer the final user message in this conversation.\n[{\"role\": \"user\", \"content\": \"지난 연락처는 [T1#a1b2c3d4]입니다.\"}, {\"role\": \"assistant\", \"content\": \"[T1#a1b2c3d4]로 회신하겠습니다.\"}, {\"role\": \"user\", \"content\": \"같은 번호로 다시 연락해 주세요.\"}]",
+      "model": "gpt-6.2-astra",
+      "effort": "high",
+      "raw_value_occurrences": 0
+    },
+    "effects": {
+      "child_starts": 0,
+      "model_calls": 0
+    }
+  },
+  {
+    "case_id": "cli.prepare_without_recent_turns",
+    "schema_version": 1,
+    "stage": "cli/prepare",
+    "tdd_ids": [
+      "CLI-03"
+    ],
+    "input": {
+      "request": {
+        "engine": "claude",
+        "effort": "low",
+        "text": "010-0000-0001로 다시 연락해 주세요.",
+        "include_recent": false,
+        "allow_external": true,
+        "protected": false
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "prior_completed_turns": [
+        [
+          "지난 메모는 공유하지 않습니다.",
+          "확인했습니다."
+        ]
+      ],
+      "synthetic_vault": [
+        {
+          "token": "[T1#a1b2c3d4]",
+          "local_value": "010-0000-0001",
+          "kind": "TEL"
+        }
+      ],
+      "fixture_profile_spans": []
+    },
+    "expected": {
+      "outcome": "OK",
+      "request_valid": true,
+      "child_input_text": "[T1#a1b2c3d4]로 다시 연락해 주세요.",
+      "model": "claude-opus-5-5",
+      "effort": "low",
+      "raw_value_occurrences": 0
+    },
+    "effects": {
+      "child_starts": 0,
+      "model_calls": 0
+    }
+  },
+  {
+    "case_id": "cli.prepare_without_consent",
+    "schema_version": 1,
+    "stage": "cli/prepare",
+    "tdd_ids": [
+      "CLI-02"
+    ],
+    "input": {
+      "request": {
+        "engine": "claude",
+        "effort": "medium",
+        "text": "010-0000-0001로 회신",
+        "include_recent": false,
+        "allow_external": false,
+        "protected": false
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "prior_completed_turns": [],
+      "synthetic_vault": [],
+      "fixture_profile_spans": []
+    },
+    "expected": {
+      "outcome": "BLOCKED",
+      "request_valid": false,
+      "http_status": 422,
+      "child_input_text": null,
+      "model": null,
+      "effort": null,
+      "raw_value_occurrences": null
+    },
+    "effects": {
+      "child_starts": 0,
+      "model_calls": 0
+    }
+  },
+  {
+    "case_id": "cli.prepare_protected_document",
+    "schema_version": 1,
+    "stage": "cli/prepare",
+    "tdd_ids": [
+      "CLI-02"
+    ],
+    "input": {
+      "request": {
+        "engine": "codex",
+        "effort": "medium",
+        "text": "보호 문서의 표 2행을 알려줘.",
+        "include_recent": false,
+        "allow_external": true,
+        "protected": true
+      }
+    },
+    "upstream_fixture": {
+      "room_id": "00000000-0000-4000-8000-0000000000a1",
+      "prior_completed_turns": [],
+      "synthetic_vault": [],
+      "fixture_profile_spans": []
+    },
+    "expected": {
+      "outcome": "BLOCKED",
+      "request_valid": false,
+      "http_status": 422,
+      "child_input_text": null,
+      "model": null,
+      "effort": null,
+      "raw_value_occurrences": null
+    },
+    "effects": {
+      "child_starts": 0,
+      "model_calls": 0
+    }
+  }
+]

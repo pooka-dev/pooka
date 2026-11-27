@@ -1,0 +1,2 @@
+CONTACT: guest@example.test
+TOTAL: 15000

@@ -1,0 +1,4 @@
+{
+  "notices": [{"amount": 12000, "label": "범위 밖 항목 A"}, {"amount": 15000, "label": "범위 밖 항목 B"}],
+  "total": 27000
+}

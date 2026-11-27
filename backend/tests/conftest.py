@@ -4,21 +4,27 @@ Uses anyio for async testing instead of pytest-asyncio.
 This allows using the same async primitives that Starlette uses internally.
 See: https://anyio.readthedocs.io/en/stable/testing.html
 """
-# ruff: noqa: I001 - Imports structured for Jinja2 template conditionals
 
 import os
 import subprocess
 import sys
 from collections.abc import AsyncGenerator, Callable
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.main import app
-from app.core.config import settings
-from app.api.deps import get_db_session
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Keep import-time settings and SQLite engine creation inside this test session."""
+    profile = TemporaryDirectory(prefix="pooka-pytest-")
+    config.add_cleanup(profile.cleanup)
+    env = pytest.MonkeyPatch()
+    config.add_cleanup(env.undo)
+    env.setenv("MEDIA_DIR", profile.name)
+    env.setenv("SQLITE_DB_PATH", str(Path(profile.name) / "pooka.sqlite3"))
 
 
 @pytest.fixture
@@ -76,6 +82,9 @@ async def client(
     Uses HTTPX AsyncClient with ASGITransport instead of Starlette's TestClient.
     This allows proper async testing without thread pool overhead.
     """
+    from app.api.deps import get_db_session
+    from app.main import app
+
     # Override dependencies for testing
     app.dependency_overrides[get_db_session] = lambda: mock_db_session
 
@@ -92,6 +101,8 @@ async def client(
 @pytest.fixture
 def api_key_headers() -> dict[str, str]:
     """Headers with valid API key."""
+    from app.core.config import settings
+
     return {settings.API_KEY_HEADER: settings.API_KEY}
 
 
@@ -103,6 +114,7 @@ def api_key_headers() -> dict[str, str]:
 @pytest.fixture(autouse=True)
 def _isolated_office_workspaces(tmp_path_factory, monkeypatch):
     """Keep document workspaces created during tests out of ./media."""
+    from app.core.config import settings
     from app.services.diagram import facade as diagram_facade
     from app.services.office import facade
 

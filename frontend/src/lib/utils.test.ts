@@ -26,6 +26,13 @@ describe("cn utility function", () => {
     expect(result).toContain("py-1");
   });
 
+  it("keeps POOKA typography and color as separate utilities", () => {
+    expect(cn("text-xs text-background", "text-meta")).toBe("text-background text-meta");
+    expect(cn("text-title text-muted-foreground", "text-heading text-foreground")).toBe(
+      "text-heading text-foreground",
+    );
+  });
+
   it("should handle empty input", () => {
     const result = cn();
     expect(result).toBe("");

@@ -153,7 +153,11 @@ class ConversationService:
         user_id: UUID | None = None,
     ) -> Conversation:
         conversation = await conversation_repo.get_conversation_by_id(
-            self.db, conversation_id, include_messages=include_messages
+            self.db,
+            conversation_id,
+            include_messages=include_messages,
+            include_cli_count=include_messages,
+            viewer_id=user_id,
         )
         if not conversation:
             raise NotFoundError(

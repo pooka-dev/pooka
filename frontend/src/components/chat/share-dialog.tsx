@@ -30,9 +30,15 @@ interface ShareDialogProps {
   conversationId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onRestoreFocus?: () => void;
 }
 
-export function ShareDialog({ conversationId, open, onOpenChange }: ShareDialogProps) {
+export function ShareDialog({
+  conversationId,
+  open,
+  onOpenChange,
+  onRestoreFocus,
+}: ShareDialogProps) {
   const t = useTranslations("chat");
   const { shares, isLoading, shareConversation, fetchShares, revokeShare } =
     useConversationShares();
@@ -107,7 +113,14 @@ export function ShareDialog({ conversationId, open, onOpenChange }: ShareDialogP
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent
+        className="w-[calc(100%-2rem)] sm:max-w-md"
+        onCloseAutoFocus={(event) => {
+          if (!onRestoreFocus) return;
+          event.preventDefault();
+          onRestoreFocus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t("shareConversation")}</DialogTitle>
           <DialogDescription>{t("shareDescription")}</DialogDescription>

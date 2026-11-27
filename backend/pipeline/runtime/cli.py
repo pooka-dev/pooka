@@ -1,0 +1,621 @@
+"""Launch installed text-only agent CLIs and validate their local stdio protocols."""
+
+import asyncio
+import json
+import os
+import signal
+from collections import deque
+from collections.abc import AsyncGenerator, Callable
+from contextlib import aclosing, asynccontextmanager, suppress
+from dataclasses import dataclass
+from typing import Any, Literal
+from uuid import uuid4
+
+CliEngine = Literal["codex", "claude"]
+CliStatus = Literal["sent", "ready"]
+
+
+class LocalCliError(RuntimeError):
+    """An installed CLI stopped or did not satisfy the request's protocol."""
+
+
+MAX_OUTPUT = 512 * 1024
+_RPC_FRAME_LIMIT = 128
+_TURN_ACK_BUFFER_COUNT = 256
+_TURN_ACK_BUFFER_BYTES = 1024 * 1024
+_TURN_NOTIFICATIONS = ("item/agentMessage/delta", "turn/completed", "model/rerouted")
+
+
+def cli_environment() -> dict[str, str]:
+    # Existing CLI account credentials are managed by the CLI. Do not inherit
+    # the application's provider keys, database settings or desktop session token.
+    # USER names the macOS Keychain account that holds a Claude Code subscription login.
+    allowed = (
+        "HOME",
+        "USER",
+        "USERPROFILE",
+        "PATH",
+        "SystemRoot",
+        "SYSTEMROOT",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "CODEX_HOME",
+        "CLAUDE_CONFIG_DIR",
+    )
+    return {key: os.environ[key] for key in allowed if key in os.environ}
+
+
+@asynccontextmanager
+async def open_cli_process(
+    binary: str, args: list[str], cwd: str, *, isolated_env: dict[str, str] | None = None
+) -> AsyncGenerator[asyncio.subprocess.Process]:
+    proc = await asyncio.create_subprocess_exec(
+        binary,
+        *args,
+        cwd=cwd,
+        env=cli_environment() if isolated_env is None else isolated_env,
+        limit=MAX_OUTPUT,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+        start_new_session=os.name == "posix",
+    )
+    try:
+        yield proc
+    finally:
+        if proc.returncode is None:
+            with suppress(ProcessLookupError):
+                if os.name == "posix" and os.getpgid(proc.pid) == proc.pid:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except PermissionError:
+                        if proc.returncode is None:
+                            proc.kill()
+                else:
+                    proc.kill()
+        # Consume residual pipes so a full pipe cannot hang wait() during disconnect.
+        with suppress(TimeoutError, BrokenPipeError, ConnectionResetError):
+            await asyncio.wait_for(proc.communicate(), timeout=2)
+
+
+async def _send(proc: asyncio.subprocess.Process, frame: dict[str, Any]) -> None:
+    assert proc.stdin is not None
+    proc.stdin.write(json.dumps(frame, ensure_ascii=False).encode() + b"\n")
+    await proc.stdin.drain()
+
+
+async def _read(proc: asyncio.subprocess.Process) -> tuple[dict[str, Any], int]:
+    assert proc.stdout is not None
+    try:
+        line = await proc.stdout.readline()
+        if not line or len(line) > MAX_OUTPUT:
+            raise LocalCliError()
+        obj = json.loads(line)
+    except ValueError as exc:
+        raise LocalCliError() from exc
+    return _mapping(obj), len(line)
+
+
+def _mapping(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise LocalCliError()
+    return value
+
+
+def _sequence(value: object) -> list[Any]:
+    if not isinstance(value, list):
+        raise LocalCliError()
+    return value
+
+
+def _notice_params(frame: dict[str, Any]) -> dict[str, Any] | None:
+    params = frame.get("params")
+    if isinstance(params, dict):
+        return params
+    if frame.get("method") in _TURN_NOTIFICATIONS:
+        raise LocalCliError("Codex 턴 알림의 형식이 올바르지 않습니다.")
+    return None
+
+
+async def _rpc(
+    proc: asyncio.subprocess.Process,
+    number: int,
+    method: str,
+    params: dict[str, Any],
+    *,
+    before_ack: deque[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    await _send(proc, {"id": number, "method": method, "params": params})
+    frame_limit = _RPC_FRAME_LIMIT
+    if before_ack is not None:
+        frame_limit += _TURN_ACK_BUFFER_COUNT
+    buffered_bytes = 0
+    for _ in range(frame_limit):
+        frame, frame_size = await _read(proc)
+        if "method" in frame and "id" in frame:
+            raise LocalCliError()
+        if frame.get("id") == number:
+            if not isinstance(frame.get("result"), dict):
+                raise LocalCliError()
+            return frame["result"]
+        if before_ack is not None and "method" in frame:
+            notice = _notice_params(frame)
+            if notice is None or notice.get("threadId") != params["threadId"]:
+                continue
+            buffered_bytes += frame_size
+            if len(before_ack) >= _TURN_ACK_BUFFER_COUNT or buffered_bytes > _TURN_ACK_BUFFER_BYTES:
+                raise LocalCliError("Codex 턴 시작 확인 전에 너무 많은 알림을 받았습니다.")
+            before_ack.append(frame)
+    raise LocalCliError()
+
+
+@asynccontextmanager
+async def codex_session(
+    binary: str, cwd: str, *, model: str
+) -> AsyncGenerator[tuple[asyncio.subprocess.Process, set[str]]]:
+    """Open the signed-in app server and check whether it reports the requested model."""
+    opts = [
+        "app-server",
+        "--listen",
+        "stdio://",
+        "-c",
+        'model_provider="openai"',
+        "-c",
+        'forced_login_method="chatgpt"',
+        "-c",
+        'web_search="disabled"',
+        "-c",
+        "mcp_servers={}",
+    ]
+    for name in (
+        "shell_tool",
+        "apps",
+        "hooks",
+        "plugins",
+        "computer_use",
+        "in_app_browser",
+        "multi_agent",
+        "multi_agent_v2",
+    ):
+        opts.extend(["--disable", name])
+    async with open_cli_process(binary, opts, cwd) as proc:
+        await _rpc(proc, 1, "initialize", {"clientInfo": {"name": "pooka", "version": "1"}})
+        await _send(proc, {"method": "initialized"})
+        account = await _rpc(proc, 2, "account/read", {"refreshToken": False})
+        account_info = account.get("account")
+        if account_info is None or _mapping(account_info).get("type") != "chatgpt":
+            raise LocalCliError("codex login으로 ChatGPT 계정에 로그인하세요.")
+        params: dict[str, Any] = {"modelProvider": "openai", "includeHidden": False, "limit": 100}
+        for page in range(16):
+            catalog = await _rpc(proc, 10 + page, "model/list", params)
+            for entry in _sequence(catalog.get("data")):
+                row = _mapping(entry)
+                if row.get("model") == model and not row.get("hidden", False):
+                    efforts: set[str] = set()
+                    for item in _sequence(row.get("supportedReasoningEfforts")):
+                        effort = _mapping(item).get("reasoningEffort")
+                        if not isinstance(effort, str):
+                            raise LocalCliError()
+                        efforts.add(effort)
+                    yield proc, efforts
+                    return
+            if not catalog.get("nextCursor"):
+                break
+            params["cursor"] = catalog["nextCursor"]
+        raise LocalCliError(f"Codex와 계정 모델 목록을 갱신해 {model} 접근을 확인하세요.")
+
+
+async def _codex(
+    binary: str,
+    cwd: str,
+    text: str,
+    effort: str,
+    model: str,
+    on_status: Callable[[CliStatus], None],
+) -> AsyncGenerator[str]:
+    async with codex_session(binary, cwd, model=model) as (proc, efforts):
+        if effort not in efforts:
+            raise LocalCliError("선택한 노력 수준을 이 Codex 모델에서 지원하지 않습니다.")
+        session = await _rpc(
+            proc,
+            30,
+            "thread/start",
+            {
+                "cwd": cwd,
+                "model": model,
+                "modelProvider": "openai",
+                "ephemeral": True,
+                "sandbox": "read-only",
+                "approvalPolicy": "on-request",
+                "developerInstructions": "Answer this text only. Do not use any tools, files or actions.",
+            },
+        )
+        if session.get("model") != model or session.get("modelProvider") != "openai":
+            raise LocalCliError("Codex가 선택한 모델을 확인할 수 없습니다.")
+        thread = _mapping(session.get("thread")).get("id")
+        if not isinstance(thread, str) or not thread:
+            raise LocalCliError()
+        early: deque[dict[str, Any]] = deque()
+        on_status("sent")
+        started = await _rpc(
+            proc,
+            31,
+            "turn/start",
+            {
+                "threadId": thread,
+                "model": model,
+                "effort": effort,
+                "input": [{"type": "text", "text": text}],
+                "sandboxPolicy": {"type": "readOnly", "networkAccess": False},
+            },
+            before_ack=early,
+        )
+        turn = _mapping(started.get("turn")).get("id")
+        if not isinstance(turn, str) or not turn:
+            raise LocalCliError()
+        on_status("ready")
+        emitted = 0
+        for _ in range(8192):
+            if early:
+                frame = early.popleft()
+            else:
+                frame, _ = await _read(proc)
+            if "method" in frame and "id" in frame:
+                raise LocalCliError("이 채팅은 도구와 권한 요청을 지원하지 않습니다.")
+            method = frame.get("method")
+            params = _notice_params(frame)
+            if params is None or params.get("threadId") != thread:
+                continue
+            if method == "model/rerouted" and params.get("turnId") == turn:
+                raise LocalCliError("Codex가 다른 모델로 전환해 실행을 중단했습니다.")
+            if method == "item/agentMessage/delta" and params.get("turnId") == turn:
+                delta = params.get("delta")
+                if not isinstance(delta, str):
+                    raise LocalCliError()
+                emitted += len(delta)
+                if emitted > MAX_OUTPUT:
+                    raise LocalCliError()
+                yield delta
+            if method == "turn/completed":
+                completed = _mapping(params.get("turn"))
+                completed_id = completed.get("id")
+                if not isinstance(completed_id, str) or not completed_id:
+                    raise LocalCliError()
+                if completed_id == turn:
+                    if completed.get("status") != "completed":
+                        raise LocalCliError()
+                    return
+        raise LocalCliError()
+
+
+@dataclass(frozen=True)
+class ClaudeQuestion:
+    identifier: str
+    provider_id: str
+    prompt: dict[str, Any]
+
+    @property
+    def items(self) -> list[dict[str, Any]]:
+        return self.prompt["questions"]
+
+    @classmethod
+    def parse(cls, frame: dict[str, Any]) -> "ClaudeQuestion":
+        request = _mapping(frame.get("request"))
+        identifier = frame.get("request_id")
+        if (
+            request.get("subtype") != "can_use_tool"
+            or request.get("tool_name") != "AskUserQuestion"
+            or request.get("requires_user_interaction") is not True
+            or not isinstance(identifier, str)
+            or not 1 <= len(identifier) <= 100
+        ):
+            raise LocalCliError("일반 채팅에서 허용하지 않는 도구 요청입니다.")
+        prompt = _mapping(request.get("input"))
+        items = _sequence(prompt.get("questions"))
+        if not 1 <= len(items) <= 4:
+            raise LocalCliError("지원하는 질문 개수를 확인하세요.")
+        asked = set()
+        for item in items:
+            row = _mapping(item)
+            question = row.get("question")
+            if (
+                not isinstance(question, str)
+                or not 1 <= len(question) <= 2_000
+                or question in asked
+            ):
+                raise LocalCliError("질문 본문을 확인할 수 없습니다.")
+            asked.add(question)
+            choices = _sequence(row.get("options"))
+            if not 1 <= len(choices) <= 6 or any(
+                not isinstance(choice, dict)
+                or not isinstance(choice.get("label"), str)
+                or not 1 <= len(choice["label"]) <= 256
+                for choice in choices
+            ):
+                raise LocalCliError("질문의 선택지를 확인할 수 없습니다.")
+        return cls(str(uuid4()), identifier, {"questions": items})
+
+
+@dataclass(frozen=True)
+class ClaudeQuestionCancelled:
+    identifier: str
+
+
+class ClaudeContinuation:
+    """Optional guarded writer for one Claude stdio session."""
+
+    def __init__(self) -> None:
+        self._proc: asyncio.subprocess.Process | None = None
+        self._pending = 1
+        self._sent = 0
+        self.question: ClaudeQuestion | None = None
+
+    @property
+    def available(self) -> bool:
+        return self._proc is not None and self._sent < 3 and self.question is None
+
+    def attach(self, proc: asyncio.subprocess.Process) -> None:
+        self._proc = proc
+
+    async def append(self, masked_text: str) -> None:
+        proc = self._proc
+        if proc is None or not self.available:
+            raise LocalCliError("실행이 끝났거나 추가 입력 한도를 넘었습니다.")
+        # Mark the next result before yielding to the stdout reader.
+        self._pending += 1
+        self._sent += 1
+        try:
+            await _send(proc, _user_input(masked_text))
+        except (OSError, RuntimeError) as exc:
+            self.detach()
+            raise LocalCliError("추가 입력의 전달을 확인하지 못했습니다.") from exc
+
+    async def answer(self, question: ClaudeQuestion, answers: list[str]) -> None:
+        proc = self._proc
+        if proc is None or self.question is not question:
+            raise LocalCliError("이미 종료된 질문입니다.")
+        updated = {
+            **question.prompt,
+            "answers": {
+                row["question"]: text for row, text in zip(question.items, answers, strict=True)
+            },
+        }
+        self.question = None
+        try:
+            await _send(
+                proc,
+                {
+                    "type": "control_response",
+                    "response": {
+                        "subtype": "success",
+                        "request_id": question.provider_id,
+                        "response": {"behavior": "allow", "updatedInput": updated},
+                    },
+                },
+            )
+        except (OSError, RuntimeError) as exc:
+            self.detach()
+            raise LocalCliError("질문 답변의 전달을 확인하지 못했습니다.") from exc
+
+    def finished_turn(self) -> bool:
+        self._pending -= 1
+        return self._pending == 0
+
+    def detach(self) -> None:
+        self._proc = None
+        self.question = None
+
+
+def _user_input(approved_text: str) -> dict[str, Any]:
+    return {
+        "type": "user",
+        "message": {"role": "user", "content": [{"type": "text", "text": approved_text}]},
+    }
+
+
+async def _claude(
+    binary: str,
+    cwd: str,
+    text: str,
+    effort: str,
+    model: str,
+    on_status: Callable[[CliStatus], None],
+    continuation: ClaudeContinuation | None,
+) -> AsyncGenerator[str | ClaudeQuestion | ClaudeQuestionCancelled]:
+    opts = [
+        "--print",
+        "--model",
+        model,
+        "--effort",
+        effort,
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--include-partial-messages",
+        "--tools",
+        "AskUserQuestion" if continuation is not None else "",
+        "--permission-mode",
+        "manual" if continuation is not None else "dontAsk",
+        "--strict-mcp-config",
+        "--mcp-config",
+        '{"mcpServers":{}}',
+        "--no-chrome",
+        "--disable-slash-commands",
+        "--setting-sources",
+        "",
+        "--no-session-persistence",
+    ]
+    if continuation is not None:
+        opts.extend(
+            [
+                "--input-format",
+                "stream-json",
+                "--permission-prompt-tool",
+                "stdio",
+                "--disallowedTools",
+                "DeferredToolPlaceholder,ToolSearch",
+            ]
+        )
+    launch = (
+        open_cli_process(binary, opts, cwd)
+        if continuation is None
+        else open_cli_process(
+            binary, opts, cwd, isolated_env={**cli_environment(), "ENABLE_TOOL_SEARCH": "false"}
+        )
+    )
+    async with launch as proc:
+        assert proc.stdin is not None
+        on_status("sent")
+        if continuation is not None:
+            await _send(proc, _user_input(text))
+            continuation.attach(proc)
+        else:
+            proc.stdin.write(text.encode())
+            await proc.stdin.drain()
+            proc.stdin.close()
+        try:
+            pieces: list[str] = []
+            emitted = 0
+            verified = False
+            ready = False
+            session = None
+
+            def verify(reported_model: object) -> None:
+                nonlocal ready
+                if reported_model != model:
+                    raise LocalCliError(
+                        "Claude Code 응답의 모델을 확인할 수 없어 실행을 중단했습니다."
+                    )
+                if not ready:
+                    on_status("ready")
+                    ready = True
+
+            for _ in range(8192):
+                frame, _ = await _read(proc)
+                kind = frame.get("type")
+                if continuation is not None and kind == "control_request":
+                    if not ready or continuation.question is not None:
+                        raise LocalCliError("실행과 도구 요청을 연결할 수 없습니다.")
+                    question = ClaudeQuestion.parse(frame)
+                    continuation.question = question
+                    if pieces:
+                        yield "\n\n"
+                    pieces.clear()
+                    emitted = 0
+                    verified = False
+                    yield question
+                    continue
+                if continuation is not None and kind == "control_cancel_request":
+                    pending = continuation.question
+                    if pending is not None and frame.get("request_id") == pending.provider_id:
+                        continuation.question = None
+                        yield ClaudeQuestionCancelled(pending.identifier)
+                    continue
+                if continuation is not None and kind in {
+                    "system",
+                    "assistant",
+                    "stream_event",
+                    "result",
+                }:
+                    bound = frame.get("session_id")
+                    if not isinstance(bound, str) or not bound or (session and session != bound):
+                        raise LocalCliError("Claude Code 실행 세션을 확인하지 못했습니다.")
+                    session = bound
+                if kind == "system" and frame.get("subtype") == "init":
+                    verify(frame.get("model"))
+                if frame.get("type") == "assistant":
+                    verify(_mapping(frame.get("message")).get("model"))
+                    verified = True
+                if frame.get("type") == "stream_event":
+                    event = _mapping(frame.get("event"))
+                    if event.get("type") == "message_start":
+                        verify(_mapping(event.get("message")).get("model"))
+                        verified = True
+                    if event.get("type") == "content_block_delta":
+                        delta = _mapping(event.get("delta"))
+                        if delta.get("type") != "text_delta":
+                            continue
+                        if not verified:
+                            raise LocalCliError("Claude 응답에서 모델 정보를 찾을 수 없습니다.")
+                        part = delta.get("text")
+                        if not isinstance(part, str):
+                            raise LocalCliError()
+                        emitted += len(part)
+                        if emitted > MAX_OUTPUT:
+                            raise LocalCliError()
+                        pieces.append(part)
+                        yield part
+                if frame.get("type") == "result":
+                    if frame.get("is_error") or frame.get("subtype") != "success" or not verified:
+                        raise LocalCliError()
+                    final = frame.get("result")
+                    if not isinstance(final, str) or not final.startswith("".join(pieces)):
+                        raise LocalCliError(
+                            "Claude Code의 최종 응답이 수신한 내용과 일치하지 않습니다."
+                        )
+                    finished = continuation is None or continuation.finished_turn()
+                    if finished and continuation is not None:
+                        continuation.detach()
+                    if suffix := final[emitted:]:
+                        yield suffix
+                    if finished:
+                        return
+                    pieces.clear()
+                    emitted = 0
+                    verified = False
+                    yield "\n\n"
+            raise LocalCliError()
+        finally:
+            if continuation is not None:
+                continuation.detach()
+
+
+def _ignore_status(_status: CliStatus) -> None:
+    pass
+
+
+async def stream_local_cli(
+    engine: CliEngine,
+    binary: str,
+    cwd: str,
+    *,
+    approved_text: str,
+    model: str,
+    effort: str,
+    on_status: Callable[[CliStatus], None] = _ignore_status,
+) -> AsyncGenerator[str]:
+    """Send caller-approved text and yield validated text deltas via the local process.
+
+    The caller owns prompt preparation, authorization, time limits and result storage.
+    Close the stream on an interrupted consumer to end the child process.
+    """
+    if engine == "codex":
+        output = _codex(binary, cwd, approved_text, effort, model, on_status)
+    elif engine == "claude":
+        output = _claude(binary, cwd, approved_text, effort, model, on_status, None)
+    else:
+        raise LocalCliError("지원하지 않는 로컬 CLI입니다.")
+    async with aclosing(output):
+        async for item in output:
+            if not isinstance(item, str):
+                raise LocalCliError("이 채팅은 도구와 권한 요청을 지원하지 않습니다.")
+            yield item
+
+
+def stream_claude_live(
+    binary: str,
+    cwd: str,
+    *,
+    approved_text: str,
+    model: str,
+    effort: str,
+    continuation: ClaudeContinuation,
+    on_status: Callable[[CliStatus], None] = _ignore_status,
+) -> AsyncGenerator[str | ClaudeQuestion | ClaudeQuestionCancelled]:
+    """Stream the verified Claude text and question protocol with a run-bound writer."""
+    return _claude(binary, cwd, approved_text, effort, model, on_status, continuation)

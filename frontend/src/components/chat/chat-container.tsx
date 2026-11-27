@@ -1,287 +1,75 @@
 "use client";
 
-import { useEffect, useRef, useCallback, useMemo, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import dynamic from "next/dynamic";
-import { FolderOpen } from "lucide-react";
-import { useTranslations } from "next-intl";
-import { useChat } from "@/hooks";
-import { ChatControls } from "./chat-controls";
-import { ChatEmptyState } from "./chat-empty-state";
-import { ChatInput } from "./chat-input";
+import { FolderOpen, PanelLeft } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useConversations } from "@/hooks";
+import { useSavedRoomMessages } from "./saved-room-messages";
+import {
+  useChatSidebarStore,
+  useChatStore,
+  useCliRunGuardStore,
+  useConversationStore,
+  useFilePreviewStore,
+} from "@/stores";
+import { useSourcesPanelStore } from "@/stores/sources-panel-store";
+import { A2uiHostProvider } from "@/components/a2ui";
+import { CliThread } from "@/components/workbench/cli-thread";
+import { MissedSchedules, useMissedSchedules } from "@/components/workbench/missed-schedules";
+import { SessionDockContext, useDetailWidth } from "@/components/workbench/session-dock";
 import { FilePreviewPanel } from "./file-preview-panel";
 import { SourcesPanel } from "./sources-panel";
-import { MessageList } from "./message-list";
-import { A2uiHostProvider } from "@/components/a2ui";
-import { PendingMessages } from "./pending-messages";
-import { ToolApprovalDialog } from "./tool-approval-dialog";
-import { QuestionPrompt } from "@/components/ui";
-import { Button } from "@/components/ui/button";
-import type { PendingApproval, AskUserQuestion, AskUserAnswer, Decision } from "@/types";
-import { buildAssistantParts } from "@/lib/conversation-to-chat";
-import { useConversationStore, useChatStore } from "@/stores";
-import { useConversations } from "@/hooks";
-import { useSlashCommands } from "@/hooks";
+import { ChatEmptyState } from "./chat-empty-state";
+import styles from "./conversation-layout.module.css";
+import { useWorkspaceViewStore } from "@/stores/workspace-view-store";
 
-const RoomWorkbench = dynamic(() => import("@/components/workbench/room-workbench").then((mod) => mod.RoomWorkbench));
+const RoomWorkbench = dynamic(() =>
+  import("@/components/workbench/room-workbench").then((mod) => mod.RoomWorkbench),
+);
+const ScriptedDemoThread = dynamic(() =>
+  import("./scripted-demo-thread").then((mod) => mod.ScriptedDemoThread),
+);
 
-const SCROLL_NEAR_BOTTOM_THRESHOLD_PX = 150;
-
-export function ChatContainer() {
+export function ChatContainer({
+  sidebar,
+  scriptedDemo = false,
+}: {
+  sidebar: ReactNode;
+  scriptedDemo?: boolean;
+}) {
   const {
     currentConversationId,
     currentMessages,
-    isLoading: isConversationLoading,
-  } = useConversationStore();
-  const { addMessage: addChatMessage } = useChatStore();
-  const { fetchConversations } = useConversations();
-  const prevConversationIdRef = useRef<string | null | undefined>(undefined);
+    isLoading,
+    conversations,
+    createConversation,
+    selectConversation,
+  } = useConversations();
+  // Keep the new thread mounted while its first turn acquires a permanent room ID.
+  const draft = useRef({ generation: 0, adoptedRoom: "" });
+  const key =
+    currentConversationId === null
+      ? "draft-" + draft.current.generation
+      : currentConversationId === draft.current.adoptedRoom
+        ? "draft-" + (draft.current.generation - 1)
+        : currentConversationId;
 
-  const handleConversationCreated = useCallback(() => {
-    fetchConversations();
-  }, [fetchConversations]);
-
-  const {
-    messages,
-    isConnected,
-    isProcessing,
-    sendMessage,
-    sendUiAction,
-    stopGeneration,
-    clearMessages,
-    queuedMessages,
-    cancelQueued,
-    clearQueued,
-    setModel,
-    setTemperature,
-    setThinkingEffort,
-    pendingApproval,
-    sendResumeDecisions,
-    pendingQuestions,
-    sendAskUserResponses,
-  } = useChat({
-    conversationId: currentConversationId,
-    onConversationCreated: handleConversationCreated,
-  });
-
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
-  // true = user deliberately scrolled up; suppress auto-scroll until they return to bottom
-  const userScrolledUpRef = useRef(false);
-
-  // Clear messages when conversation changes, but NOT when going from null to a new ID
-  // (that happens when a new chat is saved - we want to keep the messages)
-  useEffect(() => {
-    const prevId = prevConversationIdRef.current;
-    const currId = currentConversationId;
-
-    // Skip initial mount
-    if (prevId === undefined) {
-      prevConversationIdRef.current = currId;
-      return;
-    }
-
-    // Clear messages when:
-    // 1. Going from a conversation to null (new chat)
-    // 2. Switching between two different conversations
-    // Do NOT clear when going from null to a conversation (new chat being saved)
-    const shouldClear =
-      currId === null || // Going to new chat
-      (prevId !== null && prevId !== currId); // Switching between conversations
-
-    if (shouldClear) {
-      clearMessages();
-      // Drop any pending queue when switching threads — those messages were
-      // typed in the previous conversation's context, sending them into a
-      // different conversation would surprise the user.
-      clearQueued();
-    }
-
-    prevConversationIdRef.current = currId;
-  }, [currentConversationId, clearMessages, clearQueued]);
-
-  useEffect(() => {
-    if (currentMessages.length > 0) {
-      clearMessages();
-      currentMessages.forEach((msg) => {
-        const toolCalls = msg.tool_calls?.map((tc) => ({
-          id: tc.tool_call_id,
-          name: tc.tool_name,
-          args: tc.args,
-          result: tc.result,
-          status: (tc.status === "failed" ? "error" : tc.status) as
-            "pending" | "running" | "completed" | "error",
-        }));
-        // Reconstruct an ordered timeline for assistant turns via the shared builder
-        // (same one the demo replay uses), so thinking + reconstructed research +
-        // tool/text parts render consistently across the chat and the demo.
-        const parts =
-          msg.role === "assistant"
-            ? buildAssistantParts(toolCalls ?? [], msg.content, msg.id, msg.thinking)
-            : undefined;
-        addChatMessage({
-          id: msg.id,
-          role: msg.role,
-          content: msg.content,
-          thinking: msg.thinking ?? undefined,
-          timestamp: new Date(msg.created_at),
-          conversationId: msg.conversation_id,
-          toolCalls,
-          parts,
-          user_rating: msg.user_rating ?? undefined,
-          rating_count: msg.rating_count ?? undefined,
-          files: msg.files,
-          fileIds: msg.files?.map((f) => f.id),
-        });
-      });
-    }
-  }, [currentMessages, addChatMessage, clearMessages]);
-
-  // Track whether the user has manually scrolled up so we don't hijack their position
-  useEffect(() => {
-    const container = scrollContainerRef.current;
-    if (!container) return;
-    const handleScroll = () => {
-      const distFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
-      userScrolledUpRef.current = distFromBottom > SCROLL_NEAR_BOTTOM_THRESHOLD_PX;
-    };
-    container.addEventListener("scroll", handleScroll, { passive: true });
-    return () => container.removeEventListener("scroll", handleScroll);
-  }, []);
-
-  // Auto-scroll on every messages update unless user has scrolled up
-  useEffect(() => {
-    if (userScrolledUpRef.current) return;
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
-  const { commands: slashCommands } = useSlashCommands();
-
-  const handleRegenerate = useCallback(
-    (assistantMessageId: string) => {
-      const idx = messages.findIndex((m) => m.id === assistantMessageId);
-      if (idx < 0) return;
-      for (let i = idx - 1; i >= 0; i--) {
-        const m = messages[i];
-        if (m?.role === "user") {
-          sendMessage(m.content, m.fileIds, m.files);
-          return;
-        }
-      }
-    },
-    [messages, sendMessage],
-  );
-
-  // Slash command handlers — passed down to ChatInput so the / palette can
-  // run them locally without going through the agent.
-  const slashContext = {
-    clearChat: clearMessages,
-    regenerateLast: () => {
-      for (let i = messages.length - 1; i >= 0; i--) {
-        const m = messages[i];
-        if (m && m.role === "assistant") {
-          handleRegenerate(m.id);
-          return;
-        }
-      }
-    },
-    openSettings: () => {
-      document.querySelector<HTMLButtonElement>("[data-chat-settings-trigger]")?.click();
-    },
-  };
-
-  const a2uiHost = useMemo(
-    () => ({
-      conversationId: currentConversationId,
-      onAction: sendUiAction,
-      busy: isProcessing || !isConnected,
-    }),
-    [currentConversationId, sendUiAction, isProcessing, isConnected],
-  );
-
-  return (
-    <A2uiHostProvider value={a2uiHost}>
-      <ChatUI
-        messages={messages}
-        isConnected={isConnected}
-        isProcessing={isProcessing}
-        isLoadingConversation={
-          currentConversationId !== null && isConversationLoading && messages.length === 0
-        }
-        sendMessage={sendMessage}
-        onModelChange={setModel}
-        onTemperatureChange={setTemperature}
-        onThinkingEffortChange={setThinkingEffort}
-        onRegenerate={handleRegenerate}
-        slashContext={slashContext}
-        slashCommands={slashCommands}
-        queuedMessages={queuedMessages}
-        onCancelQueued={cancelQueued}
-        messagesEndRef={messagesEndRef}
-        scrollContainerRef={scrollContainerRef}
-        pendingApproval={pendingApproval}
-        onResumeDecisions={sendResumeDecisions}
-        pendingQuestions={pendingQuestions}
-        onAnswerQuestions={sendAskUserResponses}
-        onStop={stopGeneration}
-      />
-    </A2uiHostProvider>
-  );
-}
-
-interface ChatUIProps {
-  messages: import("@/types").ChatMessage[];
-  isConnected: boolean;
-  isProcessing: boolean;
-  /** True while a saved conversation is being loaded — show a skeleton, not empty state. */
-  isLoadingConversation?: boolean;
-  sendMessage: (
-    content: string,
-    fileIds?: string[],
-    files?: import("@/types").ChatMessageFile[],
-  ) => void;
-  onModelChange?: (model: string | null) => void;
-  onTemperatureChange?: (temperature: number | null) => void;
-  onThinkingEffortChange?: (effort: "low" | "medium" | "high" | null) => void;
-  onRegenerate?: (messageId: string) => void;
-  slashContext?: import("./slash-commands").SlashCommandContext;
-  slashCommands?: import("./slash-commands").SlashCommand[];
-  queuedMessages?: import("@/hooks/use-chat").QueuedMessage[];
-  onCancelQueued?: (id: string) => void;
-  messagesEndRef: React.RefObject<HTMLDivElement | null>;
-  scrollContainerRef: React.RefObject<HTMLDivElement | null>;
-  pendingApproval?: PendingApproval | null;
-  onResumeDecisions?: (decisions: Decision[]) => void;
-  pendingQuestions?: AskUserQuestion[] | null;
-  onAnswerQuestions?: (answers: AskUserAnswer[]) => void;
-  onStop?: () => void;
-}
-
-function ChatUI({
-  messages,
-  isConnected,
-  isProcessing,
-  isLoadingConversation,
-  sendMessage,
-  onModelChange,
-  onTemperatureChange,
-  onThinkingEffortChange,
-  onRegenerate,
-  slashContext,
-  slashCommands,
-  queuedMessages,
-  onCancelQueued,
-  messagesEndRef,
-  scrollContainerRef,
-  pendingApproval,
-  onResumeDecisions,
-  pendingQuestions,
-  onAnswerQuestions,
-  onStop,
-}: ChatUIProps) {
-  const tc = useTranslations("common");
-  const roomId = useConversationStore(s => s.currentConversationId);
+  const readingWidth = useWorkspaceViewStore((state) => state.readingWidth);
+  const missed = useMissedSchedules();
+  const [startupFinished, setStartupFinished] = useState(false);
+  const [dismissedRules, setDismissedRules] = useState<string[]>([]);
+  const checkingSchedules = !startupFinished && !missed.data;
+  const startupReview = !startupFinished && Boolean(missed.data?.length);
+  const showReviewDialog =
+    startupFinished &&
+    (missed.data?.some(({ rule_id }) => !dismissedRules.includes(rule_id)) ?? false);
+  const chatHeading = useRef<HTMLHeadingElement>(null);
+  const showedStartupReview = useRef(false);
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
   const workbenchOpener = useRef<HTMLButtonElement>(null);
-  const footerWorkbenchButton = useRef<HTMLButtonElement>(null);
+  const headerWorkbenchButton = useRef<HTMLButtonElement>(null);
 
   function openWorkbench(event: MouseEvent<HTMLButtonElement>) {
     workbenchOpener.current = event.currentTarget;
@@ -291,145 +79,193 @@ function ChatUI({
   function restoreWorkbenchFocus(event: Event) {
     event.preventDefault();
     const opener = workbenchOpener.current;
-    (opener?.isConnected ? opener : footerWorkbenchButton.current)?.focus();
+    (opener?.isConnected ? opener : headerWorkbenchButton.current)?.focus();
   }
 
-  return (
-    <div className="flex h-full w-full">
-      <div className="mx-auto flex h-full max-w-5xl min-w-0 flex-1 flex-col">
-        <div
-          ref={scrollContainerRef}
-          className="flex-1 scrollbar-thin overflow-y-auto px-2 py-4 sm:px-4 sm:py-6"
-        >
-          {isLoadingConversation ? (
-            <ConversationSkeleton />
-          ) : messages.length === 0 ? (
-            <div className="flex min-h-full items-center">
-              <ChatEmptyState onOpenWorkbench={openWorkbench} />
-            </div>
-          ) : (
-            <MessageList messages={messages} onRegenerate={onRegenerate} />
-          )}
-          <div ref={messagesEndRef} />
-        </div>{" "}
-        {pendingApproval && onResumeDecisions && (
-          <div className="px-2 pb-2 sm:px-4 sm:pb-2">
-            <ToolApprovalDialog
-              actionRequests={pendingApproval.actionRequests}
-              reviewConfigs={pendingApproval.reviewConfigs}
-              onDecisions={onResumeDecisions}
-              disabled={!isConnected}
-            />
-          </div>
-        )}
-        {pendingQuestions && pendingQuestions.length > 0 && onAnswerQuestions && (
-          <div className="px-2 pb-2 sm:px-4 sm:pb-2">
-            <QuestionPrompt
-              questions={pendingQuestions}
-              disabled={!isConnected}
-              onComplete={onAnswerQuestions}
-            />
-          </div>
-        )}
-        <div className="px-2 pb-2 sm:px-4 sm:pb-4">
-          {queuedMessages && queuedMessages.length > 0 && onCancelQueued && (
-            <PendingMessages messages={queuedMessages} onCancel={onCancelQueued} />
-          )}
-          <div className="bg-card border-border focus-within:border-foreground/30 rounded-2xl border transition-colors">
-            <div className="px-3 pt-3 sm:px-4 sm:pt-4">
-              <ChatInput
-                onSend={sendMessage}
-                disabled={
-                  !isConnected ||
-                  !!pendingApproval ||
-                  !!(pendingQuestions && pendingQuestions.length)
-                }
-                isProcessing={isProcessing}
-                onStop={onStop}
-                slashContext={slashContext}
-                commands={slashCommands}
-              />
-            </div>
-            <div className="border-foreground/8 flex items-center justify-between border-t px-3 py-2 sm:px-4">
-              <div className="flex items-center gap-2">
-                <span
-                  className={`inline-flex items-center gap-1.5 font-mono text-[10px] tracking-wider uppercase ${isConnected ? "text-muted-foreground" : "text-destructive"}`}
-                >
-                  <span
-                    className={`inline-block h-1.5 w-1.5 rounded-full ${
-                      isConnected ? "bg-emerald-500" : "bg-destructive"
-                    }`}
-                  />
-                  {isConnected ? tc("live") : tc("offline")}
-                </span>
-              </div>
-              <div className="flex items-center gap-1">
-                <Button
-                  ref={footerWorkbenchButton}
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  aria-haspopup="dialog"
-                  onClick={openWorkbench}
-                >
-                  <FolderOpen aria-hidden="true" />방 작업
-                </Button>
-                <ChatControls
-                  onModelChange={onModelChange}
-                  onTemperatureChange={onTemperatureChange}
-                  onThinkingEffortChange={onThinkingEffortChange}
-                />
-              </div>
-            </div>
-          </div>
-          <p className="text-foreground/40 mt-2 text-center font-mono text-[10px] tracking-wider uppercase">
-            AI can make mistakes. Verify important information.
-          </p>
-        </div>
-      </div>
-      <RoomWorkbench
-        busy={isProcessing}
-        files={messages
-          .filter((message) => message.conversationId === roomId)
-          .flatMap((message) => message.files ?? [])}
-        open={workbenchOpen}
-        onOpenChange={setWorkbenchOpen}
-        onCloseAutoFocus={restoreWorkbenchFocus}
-      />
-      <FilePreviewPanel />
-      <SourcesPanel />
-    </div>
-  );
-}
+  useEffect(() => {
+    if (!missed.data) return;
+    const rows = missed.data;
+    if (!rows.length) setStartupFinished(true);
+    setDismissedRules((current) => {
+      const remaining = current.filter((id) => rows.some(({ rule_id }) => rule_id === id));
+      return remaining.length === current.length ? current : remaining;
+    });
+  }, [missed.data]);
 
-function ConversationSkeleton() {
-  // Two faux message bubbles — left (assistant) and right (user) — at the rough
-  // proportions a real exchange has, so the layout doesn't pop when messages
-  // arrive. Just enough motion to signal "loading", no shimmer chrome.
+  useLayoutEffect(() => {
+    if (startupReview) {
+      showedStartupReview.current = true;
+    } else if (showedStartupReview.current && !checkingSchedules) {
+      showedStartupReview.current = false;
+      chatHeading.current?.focus();
+    }
+  }, [checkingSchedules, startupReview]);
+
+  function dismissMissedSchedules() {
+    setDismissedRules(missed.data?.map(({ rule_id }) => rule_id) ?? []);
+    setStartupFinished(true);
+  }
+
+  const openRoomList = useChatSidebarStore((state) => state.open);
+  const detailOpen = useFilePreviewStore((state) => !!state.file);
+  const sourcesOpen = useSourcesPanelStore((state) => state.isOpen);
+  useLayoutEffect(() => {
+    useFilePreviewStore.getState().close();
+    useSourcesPanelStore.getState().close();
+  }, [key]);
+
+  const createRoom = useCallback(
+    async (prompt: string, signal?: AbortSignal | null) => {
+      signal?.throwIfAborted();
+      if (useConversationStore.getState().currentConversationId) {
+        throw new Error("채팅방이 바뀌었습니다. 현재 방에서 다시 보내 주세요.");
+      }
+      const room = await createConversation(prompt.slice(0, 60));
+      if (!room) throw new Error("새 채팅방을 만들지 못했습니다.");
+      signal?.throwIfAborted();
+      if (useConversationStore.getState().currentConversationId) {
+        throw new Error("채팅방이 바뀌었습니다. 현재 방에서 다시 보내 주세요.");
+      }
+      draft.current = { generation: draft.current.generation + 1, adoptedRoom: room.id };
+      void selectConversation(room.id);
+      return room.id;
+    },
+    [createConversation, selectConversation],
+  );
+
+  const saved = useSavedRoomMessages(currentConversationId, currentMessages);
+  const demoMessages = useChatStore((state) => (scriptedDemo ? state.messages : null));
+  const workbenchMessages =
+    demoMessages?.filter((message) => message.conversationId === currentConversationId) ?? saved;
+  const documentEntry = !currentConversationId && (
+    <ChatEmptyState onOpenWorkbench={openWorkbench} />
+  );
+  const title = conversations.find((c) => c.id === currentConversationId)?.title;
+  // The CLI session view docks here when the chat and the panel both fit.
+  const row = useRef<HTMLDivElement>(null);
+  const { width, wide } = useDetailWidth(row);
+  const [dock, setDock] = useState<HTMLDivElement | null>(null);
+  const dockValue = useMemo(
+    () => ({ node: dock, wide, availableWidth: width }),
+    [dock, wide, width],
+  );
   return (
-    <div className="space-y-6 py-4 sm:py-6">
-      <div className="flex gap-2 sm:gap-4">
-        <div className="bg-foreground/10 h-8 w-8 shrink-0 animate-pulse rounded-full sm:h-9 sm:w-9" />
-        <div className="flex max-w-[85%] flex-1 flex-col gap-2">
-          <div className="bg-foreground/10 h-4 w-1/3 animate-pulse rounded-md" />
-          <div className="bg-foreground/8 h-4 w-4/5 animate-pulse rounded-md" />
-          <div className="bg-foreground/8 h-4 w-2/3 animate-pulse rounded-md" />
-        </div>
+    <>
+      {!startupReview && !checkingSchedules && sidebar}
+      <div className="min-w-0 flex-1">
+        <A2uiHostProvider value={{ conversationId: currentConversationId }}>
+          <SessionDockContext.Provider value={dockValue}>
+            <div ref={row} className="flex h-full min-h-0">
+              <MissedSchedules
+                missed={missed}
+                startup={startupReview}
+                open={showReviewDialog}
+                onDismiss={dismissMissedSchedules}
+                onOpenRoom={(roomId) =>
+                  useCliRunGuardStore.getState().guard(() => void selectConversation(roomId))
+                }
+                onRestoreFocus={() => chatHeading.current?.focus()}
+              />
+              {checkingSchedules && (
+                <div role="status" className="text-body space-y-3 p-4">
+                  <p>
+                    {missed.isError
+                      ? "놓친 예약을 확인하지 못했습니다."
+                      : "놓친 예약을 확인하고 있습니다…"}
+                  </p>
+                  {missed.isError && (
+                    <Button size="sm" variant="outline" onClick={() => void missed.refetch()}>
+                      다시 확인
+                    </Button>
+                  )}
+                </div>
+              )}
+              {!startupReview && !checkingSchedules && (
+                <>
+                  <section
+                    aria-label="에이전트 대화"
+                    data-reading-width={readingWidth}
+                    className={`${styles.readingRegion} flex min-h-0 min-w-0 flex-1 flex-col`}
+                  >
+                    <header className="min-h-bar flex shrink-0 items-center justify-between gap-2 border-b px-4 py-1">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          className={`${styles.listOpener} shrink-0 pointer-coarse:size-11`}
+                          data-room-list-opener
+                          aria-label="채팅방 목록 열기"
+                          aria-haspopup="dialog"
+                          onClick={openRoomList}
+                        >
+                          <PanelLeft aria-hidden="true" />
+                        </Button>
+                        <h1
+                          data-chat-room-heading
+                          ref={chatHeading}
+                          tabIndex={-1}
+                          className="text-title min-w-0 truncate"
+                          title={title}
+                        >
+                          {title || (currentConversationId ? "대화" : "새 대화")}
+                        </h1>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        {!!missed.data?.length && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setDismissedRules([])}
+                          >
+                            놓친 예약
+                          </Button>
+                        )}
+                        <Button
+                          ref={headerWorkbenchButton}
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="shrink-0"
+                          aria-haspopup="dialog"
+                          onClick={openWorkbench}
+                        >
+                          <FolderOpen aria-hidden="true" />방 작업
+                        </Button>
+                      </div>
+                    </header>
+                    {scriptedDemo ? (
+                      <ScriptedDemoThread>{documentEntry}</ScriptedDemoThread>
+                    ) : (
+                      <CliThread
+                        key={key}
+                        initialRoom={currentConversationId}
+                        createRoom={createRoom}
+                        roomTitle={title || (currentConversationId ? "대화" : "새 대화")}
+                        detailOpen={detailOpen || sourcesOpen}
+                        savedMessages={saved}
+                      >
+                        {documentEntry}
+                      </CliThread>
+                    )}
+                  </section>
+                  <RoomWorkbench
+                    busy={isLoading}
+                    files={workbenchMessages.flatMap((message) => message.files ?? [])}
+                    open={workbenchOpen}
+                    onOpenChange={setWorkbenchOpen}
+                    onCloseAutoFocus={restoreWorkbenchFocus}
+                  />
+                  <div ref={setDock} className="contents" />
+                  <FilePreviewPanel />
+                  <SourcesPanel />
+                </>
+              )}
+            </div>
+          </SessionDockContext.Provider>
+        </A2uiHostProvider>
       </div>
-      <div className="flex flex-row-reverse gap-2 sm:gap-4">
-        <div className="bg-foreground/10 h-8 w-8 shrink-0 animate-pulse rounded-full sm:h-9 sm:w-9" />
-        <div className="flex max-w-[85%] flex-1 flex-col items-end gap-2">
-          <div className="bg-foreground/10 h-4 w-1/4 animate-pulse rounded-md" />
-          <div className="bg-foreground/8 h-4 w-3/5 animate-pulse rounded-md" />
-        </div>
-      </div>
-      <div className="flex gap-2 sm:gap-4">
-        <div className="bg-foreground/10 h-8 w-8 shrink-0 animate-pulse rounded-full sm:h-9 sm:w-9" />
-        <div className="flex max-w-[85%] flex-1 flex-col gap-2">
-          <div className="bg-foreground/8 h-4 w-3/4 animate-pulse rounded-md" />
-          <div className="bg-foreground/8 h-4 w-1/2 animate-pulse rounded-md" />
-        </div>
-      </div>
-    </div>
+    </>
   );
 }

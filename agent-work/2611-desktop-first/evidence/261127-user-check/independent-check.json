@@ -1,0 +1,42 @@
+{
+  "original_regions": {
+    "amount": {
+      "expected": "15,000원",
+      "bbox": [
+        201,
+        32,
+        360,
+        70
+      ],
+      "original_dark_pixels": 1395,
+      "output_dark_pixels": null
+    },
+    "person": {
+      "expected": "김가람",
+      "bbox": [
+        154,
+        125,
+        262,
+        162
+      ],
+      "original_dark_pixels": 1046,
+      "output_dark_pixels": null
+    },
+    "phone": {
+      "expected": "010-0000-9876",
+      "bbox": [
+        154,
+        221,
+        452,
+        252
+      ],
+      "original_dark_pixels": 2383,
+      "output_dark_pixels": null
+    }
+  },
+  "original_saved_unchanged": true,
+  "redacted_image_count": 0,
+  "evidence_text_count": 0,
+  "document_image_count": 0,
+  "published_region_comparison": "no output"
+}

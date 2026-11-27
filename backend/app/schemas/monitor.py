@@ -7,10 +7,23 @@ from urllib.parse import urlsplit
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    field_validator,
+    model_validator,
+)
+
+from app.schemas.documents import CellAddress, Scalar
 
 Name = Annotated[str, Field(min_length=1, max_length=120)]
 Selector = Annotated[str, Field(min_length=1, max_length=200)]
+# Opaque label for the signed-in account, chosen by the agent or user. The product only compares
+# it for equality; it never parses page content or credentials to derive it.
+Account = Annotated[str, Field(min_length=1, max_length=120)]
 Minutes = Annotated[int, Field(ge=1, le=525600)]
 
 
@@ -44,12 +57,67 @@ Clock = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]
 DayOfWeek = Annotated[int, Field(ge=0, le=6)]
 
 
+def _timezone_name(value: str) -> str:
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ValueError("Unknown IANA timezone") from exc
+    return value
+
+
+Timezone = Annotated[str, Field(max_length=255), AfterValidator(_timezone_name)]
+
+
+class ScheduleIntentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    text: Annotated[str, Field(min_length=1, max_length=2048)]
+    timezone: Timezone = "UTC"
+
+
+class ScheduleIntentRead(BaseModel):
+    interval_minutes: Minutes
+    timezone: Timezone
+    at_time: Clock | None = None
+    weekday: DayOfWeek | None = None
+
+
+class ScheduledCellChange(CellAddress):
+    workbook_id: UUID
+    value: Scalar
+
+
+class ScheduledTask(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    kind: Literal["web", "reminder", "checklist", "review", "summary", "modify"]
+    instruction: Annotated[str, Field(min_length=1, max_length=2048)]
+    source_id: UUID | None = None
+    operation: Literal["leading_lines"] | None = None
+    change: ScheduledCellChange | None = None
+    items: list[Annotated[str, Field(min_length=1, max_length=160, pattern=r"^[^\r\n]+$")]] = Field(
+        default_factory=list, max_length=20
+    )
+
+    @model_validator(mode="after")
+    def check_targets(self) -> Self:
+        if (self.kind == "checklist") != bool(self.items):
+            raise ValueError("Provide checklist items only for a checklist")
+        if (self.kind in {"review", "summary", "modify"}) != (self.source_id is not None):
+            raise ValueError("Select one source from this room")
+        if (self.kind in {"review", "summary"}) != (self.operation == "leading_lines"):
+            raise ValueError("Confirm the supported leading-lines operation for room materials")
+        if (self.kind == "modify") != (self.change is not None):
+            raise ValueError("Select an XLSX target and the proposed cell value")
+        return self
+
+
 class MonitorInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: Name
     url: Annotated[str, Field(max_length=2048)]
     summary_engine: SummaryEngine = "diff"
-    allow_external: bool = False
+    allow_external: StrictBool = False
+    external_consent_destination: str | None = Field(default=None, max_length=2048)
+    task: ScheduledTask | None = None
 
     @model_validator(mode="after")
     def check_summary_consent(self) -> Self:
@@ -58,18 +126,22 @@ class MonitorInput(BaseModel):
         external = self.summary_engine in {"managed", "claude-managed", "company"}
         if external != self.allow_external:
             raise ValueError("Confirm the selected external summary engine separately")
+        if self.task is None or self.task.kind == "web":
+            self.web_url(self.url)
+        elif self.url or self.summary_engine != "diff" or self.response_scope or self.account:
+            raise ValueError("Room tasks use local processing and room files only")
         return self
 
     selector: Selector = "main"
+    account: Account | None = None
     at_time: Clock | None = None
     weekday: DayOfWeek | None = None
     response_scope: ResponseScope | None = None
     interval_minutes: Minutes = 1440
-    timezone: str = "UTC"
+    timezone: Timezone = "UTC"
 
-    @field_validator("url")
-    @classmethod
-    def web_url(cls, value: str) -> str:
+    @staticmethod
+    def web_url(value: str) -> str:
         url = urlsplit(value)
         if (
             url.scheme not in {"http", "https"}
@@ -83,14 +155,15 @@ class MonitorInput(BaseModel):
             raise ValueError("A web page URL without credentials or fragments is required")
         return value
 
-    @field_validator("timezone")
+
+class LegacyMonitorInput(MonitorInput):
+    """Compatibility entry point for web rules created before schedule proposals."""
+
+    @field_validator("task", mode="before", json_schema_input_type=type(None))
     @classmethod
-    def timezone_name(cls, value: str) -> str:
-        try:
-            ZoneInfo(value)
-        except (ZoneInfoNotFoundError, ValueError) as exc:
-            raise ValueError("Unknown IANA timezone") from exc
-        return value
+    def reject_task(cls, value: object) -> None:
+        if value is not None:
+            raise ValueError("Use a confirmed schedule proposal for task-based rules")
 
 
 class MonitorEdit(BaseModel):
@@ -98,8 +171,11 @@ class MonitorEdit(BaseModel):
     name: Name | None = None
     url: str | None = None
     selector: Selector | None = None
+    # Setting a different label is the confirmed account change: the next success is a new baseline.
+    account: Account | None = None
     summary_engine: SummaryEngine | None = None
-    allow_external: bool | None = None
+    allow_external: StrictBool | None = None
+    external_consent_destination: str | None = Field(default=None, max_length=2048)
     at_time: Clock | None = None
     weekday: DayOfWeek | None = None
     response_scope: ResponseScope | None = None
@@ -117,6 +193,52 @@ class MonitorView(MonitorInput):
     last_status: str
 
 
+class ScheduleProposalRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    deadline: datetime
+    next_due: datetime
+
+
+class ScheduleDetection(BaseModel):
+    status: Literal["ordinary", "needs_time", "unsupported_once", "proposal"]
+    recurrence: ScheduleIntentRead | None = None
+
+
+class ScheduleSource(BaseModel):
+    id: UUID
+    filename: str
+    format: Literal["text", "workbook"]
+
+
+class MissedSchedule(BaseModel):
+    room_id: UUID
+    rule_id: UUID
+    room_title: str | None
+    rule_name: str
+    missed_count: int
+
+
+class SchedulePost(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    conversation_id: UUID
+    role: Literal["assistant"]
+    content: str
+    created_at: datetime
+    model_name: Literal["local-schedule"]
+
+
+class ChecklistItem(BaseModel):
+    label: str
+    checked: bool
+
+
+class ChecklistUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    checked: StrictBool
+
+
 class RunView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
@@ -125,3 +247,6 @@ class RunView(BaseModel):
     summary: str
     source_url: str
     source_file_id: UUID | None
+    checkpoint: str | None
+    document_run_id: UUID | None
+    checklist: list[ChecklistItem]

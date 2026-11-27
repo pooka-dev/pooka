@@ -1,23 +1,18 @@
-"use client";
+import { getTranslations } from "next-intl/server";
 
 import { SectionCard } from "@/components/settings/settings-section";
+import { WorkspaceLayoutControls } from "@/components/settings/workspace-layout";
 import { ThemeToggle } from "@/components/theme";
 
-export default function AppearanceSettingsPage() {
+export default async function AppearanceSettingsPage() {
+  const t = await getTranslations("appearance");
   return (
-    <div className="space-y-6">
-      <SectionCard title="Theme" description="Light, dark, or follow your system preference.">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <p className="text-foreground text-sm font-medium">Color scheme</p>
-            <p className="text-muted-foreground mt-0.5 text-xs leading-relaxed">
-              Affects the entire dashboard. Marketing pages alternate sections regardless.
-            </p>
-          </div>
-          <div className="shrink-0">
-            <ThemeToggle variant="dropdown" />
-          </div>
-        </div>
+    <div className="grid gap-4">
+      <SectionCard title={t("scheme")} description={t("description")}>
+        <ThemeToggle variant="options" />
+      </SectionCard>
+      <SectionCard title={t("workspaceLayout.title")}>
+        <WorkspaceLayoutControls />
       </SectionCard>
     </div>
   );

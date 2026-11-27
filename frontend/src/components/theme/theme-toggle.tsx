@@ -1,87 +1,87 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Moon, Sun, Monitor } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { useThemeStore, Theme, getResolvedTheme } from "@/stores/theme-store";
+import { useEffect, useId, useState } from "react";
+import { Check, Monitor, Moon, Sun } from "lucide-react";
+import { useTranslations } from "next-intl";
+
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { useThemeStore } from "@/stores/theme-store";
+
+const themes = [
+  { value: "light", Icon: Sun },
+  { value: "dark", Icon: Moon },
+  { value: "system", Icon: Monitor },
+] as const;
 
 interface ThemeToggleProps {
-  variant?: "icon" | "dropdown";
+  variant?: "icon" | "options";
   className?: string;
 }
 
 export function ThemeToggle({ variant = "icon", className }: ThemeToggleProps) {
   const { theme, setTheme } = useThemeStore();
+  const t = useTranslations("appearance");
+  const group = useId();
   const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const current = mounted ? theme : "system";
 
-  // Prevent hydration mismatch by only rendering after mount
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  if (variant === "options")
+    return (
+      <fieldset
+        role="radiogroup"
+        aria-labelledby={group + "-label"}
+        className={cn(
+          "bg-muted min-h-control rounded-card inline-flex min-w-0 flex-wrap items-center gap-0.5 p-0.5",
+          className,
+        )}
+      >
+        <legend id={group + "-label"} className="sr-only">
+          {t("scheme")}
+        </legend>
+        {themes.map(({ value, Icon }) => (
+          <label key={value}>
+            <input
+              type="radio"
+              name={group}
+              value={value}
+              checked={current === value}
+              onChange={() => setTheme(value)}
+              className="peer sr-only"
+            />
+            <span
+              className={cn(
+                buttonVariants({ size: "compact", variant: "ghost" }),
+                "text-muted-foreground peer-checked:bg-card peer-checked:text-foreground peer-checked:shadow-raised peer-focus-visible:outline-ring peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2",
+              )}
+            >
+              <Icon aria-hidden="true" />
+              {t(value)}
+              <Check aria-hidden="true" className={current === value ? undefined : "invisible"} />
+            </span>
+          </label>
+        ))}
+      </fieldset>
+    );
 
-  const resolvedTheme = getResolvedTheme(theme);
-
-  const cycleTheme = () => {
-    const themes: Theme[] = ["light", "dark", "system"];
-    const currentIndex = themes.indexOf(theme ?? "system");
-    const nextIndex = (currentIndex + 1) % themes.length;
-    setTheme(themes[nextIndex] ?? "system");
+  const choice = themes.find(({ value }) => value === current) ?? themes[2];
+  const cycle = () => {
+    const next = (themes.indexOf(choice) + 1) % themes.length;
+    setTheme(themes[next]!.value);
   };
 
-  // Render placeholder during SSR to prevent hydration mismatch
-  if (!mounted) {
-    return (
-      <Button variant="ghost" size="icon" className={className} aria-label="Toggle theme">
-        <Sun className="h-5 w-5" />
-      </Button>
-    );
-  }
-
-  if (variant === "icon") {
-    return (
-      <Button
-        variant="ghost"
-        size="icon"
-        onClick={cycleTheme}
-        className={className}
-        aria-label={`Switch theme (current: ${theme})`}
-        title={`Theme: ${theme}`}
-      >
-        {resolvedTheme === "dark" ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
-        {theme === "system" && <span className="sr-only">(following system)</span>}
-      </Button>
-    );
-  }
-
   return (
-    <div className={`flex gap-1 ${className}`}>
-      <Button
-        variant={theme === "light" ? "default" : "ghost"}
-        size="icon"
-        onClick={() => setTheme("light")}
-        aria-label="Light mode"
-        title="Light mode"
-      >
-        <Sun className="h-4 w-4" />
-      </Button>
-      <Button
-        variant={theme === "dark" ? "default" : "ghost"}
-        size="icon"
-        onClick={() => setTheme("dark")}
-        aria-label="Dark mode"
-        title="Dark mode"
-      >
-        <Moon className="h-4 w-4" />
-      </Button>
-      <Button
-        variant={theme === "system" ? "default" : "ghost"}
-        size="icon"
-        onClick={() => setTheme("system")}
-        aria-label="System theme"
-        title="System theme"
-      >
-        <Monitor className="h-4 w-4" />
-      </Button>
-    </div>
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      onClick={cycle}
+      className={className}
+      aria-label={t("change", { theme: t(choice.value) })}
+      title={t("current", { theme: t(choice.value) })}
+    >
+      <choice.Icon aria-hidden="true" />
+    </Button>
   );
 }

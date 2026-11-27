@@ -111,39 +111,19 @@ class Settings(BaseSettings):
             )
         return v
 
+    # Optional managed document inference. Subscription chat uses the installed CLIs.
     OPENAI_API_KEY: str = ""
-    ANTHROPIC_API_KEY: str = ""
-    GOOGLE_API_KEY: str = ""
-    OPENROUTER_API_KEY: str = ""
-    # Multi-provider: model can come from any installed SDK. Prefix with the
-    # provider name (`openai/gpt-5.5`, `anthropic/claude-opus-4-7`,
-    # `google/gemini-2.5-flash`, `openrouter/anthropic/claude-opus-4-7`)
-    # so the dispatcher in agents/assistant.py routes to the right backend.
-    AI_MODEL: str = "anthropic/claude-opus-5-5"
-    AI_TEMPERATURE: float = 0.7
-    AI_THINKING_ENABLED: bool = False
-    AI_THINKING_EFFORT: str = "medium"  # "low", "medium", "high"
-    AI_AVAILABLE_MODELS: list[str] = [
-        "anthropic/claude-opus-5-5",
-        "anthropic/claude-fable-5-2",
-        "anthropic/claude-sonnet-5-5",
-        "anthropic/claude-haiku-5-5",
-        "openai/gpt-5.5",
-        "openai/gpt-5.5-pro",
-        "openai/gpt-5.4",
-        "openai/gpt-5-mini",
-        "openai/gpt-4.1",
-        "anthropic/claude-opus-4-7",
-        "anthropic/claude-sonnet-4-6",
-        "anthropic/claude-haiku-4-5-20251001",
-        "google/gemini-2.5-flash",
-        "google/gemini-2.5-pro",
-        # OpenRouter (proxies many providers)
-        "openrouter/anthropic/claude-opus-4-7",
-        "openrouter/deepseek/deepseek-r1",
-    ]
-    AI_FRAMEWORK: str = "pydantic_ai"
-    LLM_PROVIDER: str = "all"
+    AI_MODEL: Literal["cli", "demo"] = "cli"
+
+    @field_validator("AI_MODEL", mode="before")
+    @classmethod
+    def migrate_chat_mode(cls, value: object) -> str:
+        """Older .env files named API models here. Route those installs to the CLIs."""
+        return "demo" if value == "demo" else "cli"
+
+    @property
+    def scripted_demo_enabled(self) -> bool:
+        return self.AI_MODEL == "demo" and self.ENVIRONMENT in {"local", "development"}
 
     # === OfficeCLI (document tools) ===
     # Off: no document tools, no officecli processes, no Office guidance in the prompt.

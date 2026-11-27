@@ -10,6 +10,44 @@ describe("authenticated workbench forwarding", () => {
     expect(workbenchBackendPath("GET", ["runtime", "rooms", id, "cli-chat"])).toContain(
       "/cli-chat",
     );
+    expect(workbenchBackendPath("GET", ["runtime", "rooms", id, "cli-runs", id, "events"])).toBe(
+      `/api/v1/runtime/rooms/${id}/cli-runs/${id}/events`,
+    );
+  });
+  it("allows room CLI preference updates without opening another operation", () => {
+    const path = ["runtime", "rooms", id, "cli-preferences"];
+    expect(workbenchBackendPath("PUT", path)).toBe(`/api/v1/runtime/rooms/${id}/cli-preferences`);
+    expect(workbenchBackendPath("GET", path)).toBeUndefined();
+    expect(workbenchBackendPath("POST", path)).toBeUndefined();
+    expect(
+      workbenchBackendPath("PUT", ["runtime", "rooms", "room", "cli-preferences"]),
+    ).toBeUndefined();
+  });
+  it("exposes room schedule posts read-only", () => {
+    const path = ["conversations", id, "monitors", "posts"];
+    expect(workbenchBackendPath("GET", path)).toBe("/api/v1/" + path.join("/"));
+    expect(workbenchBackendPath("POST", path)).toBeUndefined();
+    expect(workbenchBackendPath("PATCH", path)).toBeUndefined();
+  });
+  it("allows only explicit state updates for valid checklist slots of a scoped run", () => {
+    const prefix = ["conversations", id, "monitors", id, "runs", id, "checklist"];
+    for (const index of ["0", "9", "10", "19"]) {
+      const parts = [...prefix, index];
+      expect(workbenchBackendPath("PATCH", parts)).toBe("/api/v1/" + parts.join("/"));
+      expect(workbenchBackendPath("POST", parts)).toBeUndefined();
+      expect(workbenchBackendPath("GET", parts)).toBeUndefined();
+    }
+    for (const index of ["", "01", "-1", "20", "1/0"]) {
+      expect(workbenchBackendPath("PATCH", [...prefix, index])).toBeUndefined();
+    }
+  });
+  it("keeps the session view read-only and scoped to one issued attempt", () => {
+    expect(
+      workbenchBackendPath("POST", ["runtime", "rooms", id, "cli-runs", id, "events"]),
+    ).toBeUndefined();
+    expect(workbenchBackendPath("GET", ["runtime", "rooms", id, "cli-runs", "events"])).toBe(
+      undefined,
+    );
   });
   it("rejects external targets, unexpected routes, and methods", () => {
     for (const path of [

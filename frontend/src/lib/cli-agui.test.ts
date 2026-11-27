@@ -34,3 +34,49 @@ it("renders the CLI delta once and finishes only on its done event", async () =>
 it("surfaces truncated output as an error", async () => {
   expect((await events([{ type: "text", text: "partial" }])).at(-1).type).toBe("RUN_ERROR");
 });
+it("reports the issued run, first text and saving to the chat status", async () => {
+  const data = new TextEncoder().encode(
+    [
+      { type: "start", text: "", run: "r-1", engine: "codex" },
+      { type: "text", text: "가" },
+      { type: "text", text: "나" },
+      { type: "saving", text: "" },
+      { type: "done", text: "" },
+    ]
+      .map((line) => JSON.stringify(line))
+      .join("\n"),
+  );
+  const input = new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(data);
+      c.close();
+    },
+  });
+  const seen: unknown[] = [];
+  await new Response(cliEventStream(input, "thread", "run", (s) => seen.push(s))).text();
+  expect(seen).toEqual([
+    { type: "start", run: "r-1", engine: "codex" },
+    { type: "text" },
+    { type: "saving" },
+    { type: "done" },
+  ]);
+});
+it("reports a stream that ends without done exactly once as an error", async () => {
+  for (const lines of [
+    [
+      { type: "start", run: "r", engine: "claude" },
+      { type: "text", text: "가" },
+    ],
+    [{ type: "saving" }, { type: "error", text: "저장 실패" }],
+  ]) {
+    const input = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode(lines.map((l) => JSON.stringify(l)).join("\n")));
+        c.close();
+      },
+    });
+    const seen: { type: string }[] = [];
+    await new Response(cliEventStream(input, "thread", "run", (s) => seen.push(s))).text();
+    expect(seen.filter((s) => s.type === "error")).toHaveLength(1);
+  }
+});

@@ -3,6 +3,8 @@ import base64
 import hashlib
 import json
 import os
+import tempfile
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
@@ -32,7 +34,23 @@ from app.services.protected_runtime import (
     save_alias,
     update_priority,
 )
-from app.services.protected_runtime.privacy import RestoredStream
+from app.services.protected_runtime.models import CliTurn, RuntimePriority
+from app.services.protected_runtime.privacy import TOKEN, RestoredStream
+
+
+@pytest.fixture(autouse=True)
+def _isolated_cli_workdirs(monkeypatch, tmp_path):
+    """CLI turns create a per-room working directory under the temporary directory."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+
+@pytest.fixture
+def verified_ner(monkeypatch, tmp_path):
+    """A verified NER profile is active, so external sends may carry masked sentences.
+
+    Only the profile selection is replaced; the classifier itself finds no extra spans here.
+    """
+    monkeypatch.setattr(engines, "active_profile", lambda: (tmp_path / "manifest.json", "fixture"))
 
 
 def test_legacy_tool_output_masks_field_names_and_turn_disposes_keys():
@@ -73,7 +91,7 @@ def test_union_mask_priority_crossing_terms_and_nfkc_offsets():
     with DocumentVault({"한빛 ０１０": "ORG", "빛 ０１０-２": "TERM"}) as vault:
         masked = vault.mask(raw)
         assert "한빛" not in masked and "６７８９" not in masked and "김 가 람" not in masked
-        assert masked.count("[PII:") == 2
+        assert len(TOKEN.findall(masked)) == 2
         assert vault.restore(masked) == raw
         assert vault.restore(vault.mask("검토자: 가람", header=" 담당자 ")) == "검토자: 가람"
 
@@ -87,7 +105,14 @@ def test_alias_review_only_and_vault_scope_collision_ttl_cleanup():
         token = vault.mask(a)
         assert token == vault.mask(b)
         assert vault.restore(token) == b
-        for literal in (token, "[PII:PER_01]", "［ＰＩＩ：既存］"):
+        for literal in (
+            token,
+            "[PII:PER_01]",
+            "［ＰＩＩ：既存］",
+            "[P1#a7] 회신",
+            "［Ｔ１＃ａ７ｆ３］",
+            "[ o12 # 0F ]",
+        ):
             with pytest.raises(ProtectionError):
                 vault.mask(literal)
         with DocumentVault() as other, pytest.raises(ProtectionError):
@@ -107,12 +132,12 @@ def test_stream_roundtrip_at_every_character_boundary():
             stream = RestoredStream(vault)
             assert stream.feed(masked[:i]) + stream.feed(masked[i:]) + stream.finish() == value
         with pytest.raises(ProtectionError):
-            vault.restore(masked.replace("TEL_", "tel_"))
+            vault.restore(masked.replace("[T", "[t"))
 
 
 @pytest.mark.anyio
-async def test_real_serialized_http_request_contains_only_masked_fields(monkeypatch):
-    monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "synthetic-model")
+async def test_real_serialized_http_request_contains_only_masked_fields(monkeypatch, verified_ner):
+    monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "gpt-6.2-astra")
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "unit-test-key")
     captured = []
 
@@ -158,9 +183,14 @@ async def test_real_serialized_http_request_contains_only_masked_fields(monkeypa
         {"engine": "claude"},
         {"engine": "gemini"},
         {"instruction": "[PII:stale]"},
+        {"instruction": "[P1#a7]의 변경안"},
     ):
         with pytest.raises(ProtectionError):
             await run_protected_document(**(args | overrides))
+    assert len(captured) == 1
+    monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "retired-model")
+    with pytest.raises(ProtectionError):
+        await run_protected_document(**args)
     assert len(captured) == 1
 
 
@@ -275,6 +305,20 @@ async def test_real_sqlite_room_alias_and_priorities_survive_restart_and_do_not_
             db.add_all([room, other])
             await db.flush()
             await save_alias(db, room.id, AliasChoice(alias="가람", canonical="가람기업"))
+            db.add(
+                RuntimePriority(
+                    user_id=a.id, task="chat", engines=["gemini", "local", "codex", "claude"]
+                )
+            )
+            for i in range(4):
+                db.add(
+                    CliTurn(conversation_id=room.id, engine="codex", prompt=str(i), answer=str(i))
+                )
+            db.add(
+                CliTurn(
+                    conversation_id=other.id, engine="claude", prompt="private", answer="private"
+                )
+            )
             await update_priority(
                 db, a.id, PriorityUpdate(task="document", order=["claude", "local"])
             )
@@ -283,15 +327,71 @@ async def test_real_sqlite_room_alias_and_priorities_survive_restart_and_do_not_
             assert await room_dictionary(db, other.id) == ({}, {})
             assert (await read_priorities(db, a.id))["document"] == ["claude", "local"]
             assert (await read_priorities(db, b.id))["document"][0] == "local"
+            assert (await read_priorities(db, b.id))["chat"] == ["claude", "codex"]
+            assert (await read_priorities(db, a.id))["chat"] == ["codex", "claude"]
+            assert await cli.recent_cli_turns(db, room.id) == [
+                (str(i), str(i)) for i in range(1, 4)
+            ]
+            assert await cli.recent_cli_turns(db, room.id, limit=1) == [("3", "3")]
+            db.add(
+                CliTurn(
+                    conversation_id=room.id, engine="claude", prompt="oversized", answer="a" * 12000
+                )
+            )
+            await db.flush()
+            assert await cli.recent_cli_turns(db, room.id) == []
+    finally:
+        await dbengine.dispose()
+
+
+@pytest.mark.anyio
+async def test_completed_cli_turn_updates_room_recency_and_cannot_revive_a_deleted_room(
+    tmp_path, monkeypatch
+):
+    from uuid import uuid4
+
+    dbengine = create_sqlite_engine(
+        URL.create("sqlite+aiosqlite", database=str(tmp_path / "rooms.sqlite3"))
+    )
+    sessions = async_sessionmaker(dbengine, expire_on_commit=False)
+
+    async def reply(binary, cwd, text, effort):
+        yield "완료"
+
+    monkeypatch.setattr(cli, "_claude", reply)
+    monkeypatch.setattr(cli, "get_db_context", sessions.begin)
+    req = cli.CliRequest(engine="claude", text="합성", allow_external=True, protected=False)
+    try:
+        async with dbengine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with sessions.begin() as db:
+            room = Conversation(title="임시 방")
+            db.add(room)
+            await db.flush()
+            assert room.updated_at is None
+
+        async def run(target):
+            return [
+                json.loads(line)["type"]
+                async for line in cli.stream_cli(target, req, "fake", {}, {}, [])
+            ]
+
+        assert (await run(room.id))[-1] == "done"
+        async with sessions.begin() as db:
+            saved = await db.get(Conversation, room.id)
+            assert saved.updated_at is not None and await cli.recent_cli_turns(db, room.id) == [
+                ("합성", "완료")
+            ]
+        assert (await run(uuid4()))[-1] == "error"
     finally:
         await dbengine.dispose()
 
 
 @pytest.mark.anyio
 async def test_doctor_distinguishes_missing_protocol_and_logged_out(monkeypatch):
-    monkeypatch.setattr(doctor.shutil, "which", lambda name: None)
+    monkeypatch.setattr(doctor, "resolve_cli", lambda name: None)
     assert not (await doctor._cli("codex")).installed
-    monkeypatch.setattr(doctor.shutil, "which", lambda name: "/test/bin/codex")
+    monkeypatch.setattr(doctor, "resolve_cli", lambda name: "/test/bin/codex")
     monkeypatch.setattr(doctor, "_probe", AsyncMock(return_value=(0, "old help")))
     assert (await doctor._cli("codex")).protocol == "unsupported"
     monkeypatch.setattr(
@@ -312,12 +412,24 @@ def send(event): print(json.dumps(event),flush=True)
 assert read()['method']=='initialize'
 send({'id':1,'result':{}})
 assert read()['method']=='initialized'
+assert 'model_provider="openai"' in sys.argv
+auth=read()
+assert auth['method']=='account/read'
+send({'id':auth['id'],'result':{'account':{'type':'chatgpt'}}})
+catalog=read()
+assert catalog['method']=='model/list' and not catalog['params']['includeHidden']
+send({'id':catalog['id'],'result':{'data':[{'model':'gpt-5','isDefault':True}],'nextCursor':'page2'}})
+catalog=read()
+assert catalog['params']['cursor']=='page2'
+send({'id':catalog['id'],'result':{'data':[{'model':'gpt-6.2-astra','supportedReasoningEfforts':[{'reasoningEffort':'high'}]}]}})
 start=read()
+assert start['params']['model']=='gpt-6.2-astra' and start['params']['modelProvider']=='openai'
 assert start['params']['ephemeral'] and start['params']['sandbox']=='read-only'
-send({'id':2,'result':{'thread':{'id':'t'}}})
+send({'id':start['id'],'result':{'thread':{'id':'t'},'model':'gpt-6.2-astra','modelProvider':'openai'}})
 turn=read()
+assert turn['params']['model']=='gpt-6.2-astra' and turn['params']['effort']=='high'
 assert turn['params']['input']==[{'type':'text','text':'synthetic'}]
-send({'id':3,'result':{'turn':{'id':'new'}}})
+send({'id':turn['id'],'result':{'turn':{'id':'new'}}})
 for ident in ('other','new'):
  send({'method':'item/agentMessage/delta','params':{'threadId':'t','turnId':ident,'delta':ident}})
 send({'method':'turn/completed','params':{'threadId':'t','turn':{'id':'new','status':'completed'}}})
@@ -325,7 +437,10 @@ send({'method':'turn/completed','params':{'threadId':'t','turn':{'id':'new','sta
     else:
         program = """import sys,json
 assert '--no-session-persistence' in sys.argv and sys.argv[sys.argv.index('--tools')+1]==''
+assert sys.argv[sys.argv.index('--model')+1]=='claude-opus-5-5'
+assert sys.argv[sys.argv.index('--effort')+1]=='high'
 assert sys.stdin.read()=='synthetic'
+print(json.dumps({'type':'stream_event','event':{'type':'message_start','message':{'model':'claude-opus-5-5'}}}))
 print(json.dumps({'type':'stream_event','event':{'type':'content_block_delta','delta':{'type':'text_delta','text':'new'}}}))
 print(json.dumps({'type':'result','subtype':'success','result':'new'}))
 """
@@ -334,11 +449,104 @@ print(json.dumps({'type':'result','subtype':'success','result':'new'}))
     binary.write_text("#!" + sys.executable + "\n" + program)
     binary.chmod(0o700)
     runner = cli._codex if engine == "codex" else cli._claude
-    assert [part async for part in runner(str(binary), str(tmp_path), "synthetic")] == ["new"]
+    assert [part async for part in runner(str(binary), str(tmp_path), "synthetic", "high")] == [
+        "new"
+    ]
     with pytest.raises(SchemaError):
         cli.CliRequest.model_validate(
             {"engine": engine, "text": "hello", "allow_external": True, "protected": True}
         )
+
+
+@pytest.mark.anyio
+async def test_cli_doctor_requires_subscriber_login_and_current_claude(monkeypatch):
+    monkeypatch.setattr(doctor, "resolve_cli", lambda command: "/tmp/" + command)
+    monkeypatch.setattr(doctor, "_probe", AsyncMock(return_value=(0, "2.1.71 (Claude Code)")))
+    stale = await doctor._cli("claude")
+    assert not stale.available and "2.1.280" in stale.detail
+    flags = (
+        "--effort --model --tools --strict-mcp-config --no-session-persistence --setting-sources"
+    )
+    for method, ready in [("api_key", False), ("claude.ai", True)]:
+        status = json.dumps({"loggedIn": True, "authMethod": method, "apiProvider": "firstParty"})
+        monkeypatch.setattr(
+            doctor, "_probe", AsyncMock(side_effect=[(0, "2.1.280"), (0, flags), (0, status)])
+        )
+        assert (await doctor._cli("claude")).available is ready
+    monkeypatch.setattr(
+        doctor,
+        "_probe",
+        AsyncMock(side_effect=[(0, "stdio://"), (0, "Logged in using an API key")]),
+    )
+    assert not (await doctor._cli("codex")).available
+
+
+def test_cli_environment_keeps_keychain_account_and_drops_app_secrets(monkeypatch):
+    monkeypatch.setenv("HOME", "/Users/fixture")
+    monkeypatch.setenv("USER", "fixture")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "app-provider-key")
+    monkeypatch.setenv("SQLITE_DB_PATH", "/tmp/app.db")
+    env = cli.cli_environment()
+    # Claude Code finds a macOS Keychain subscription login under the USER account.
+    assert env["USER"] == "fixture" and env["HOME"] == "/Users/fixture"
+    assert "ANTHROPIC_API_KEY" not in env and "SQLITE_DB_PATH" not in env
+
+
+def test_cli_request_offers_only_supported_models_and_efforts_and_masks_opt_in_context():
+    data = {"engine": "claude", "text": "010-1234-9876", "allow_external": True, "protected": False}
+    req = cli.CliRequest.model_validate(data)
+    assert req.effort == "medium" and not req.include_recent
+    for invalid in [
+        {"engine": "gemini"},
+        {"effort": "max"},
+        {"temperature": 1},
+        {"model": "gpt-4o"},
+    ]:
+        with pytest.raises(SchemaError):
+            cli.CliRequest.model_validate(data | invalid)
+    with DocumentVault() as vault:
+        body = cli._chat_prompt(vault, req.text, [("지난 번호 010-1234-9876", "010-1234-9876")])
+        assert "010-1234-9876" not in body
+        messages = json.loads(body.split("\n", 1)[1])
+        assert (
+            messages[1]["content"] == messages[2]["content"]
+            and messages[1]["content"] in messages[0]["content"]
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("model", ["older-model", None])
+async def test_claude_never_emits_text_for_another_or_unidentified_model(tmp_path, model):
+    import sys
+
+    binary = tmp_path / "claude"
+    events = []
+    if model is not None:
+        events.append(
+            {
+                "type": "stream_event",
+                "event": {"type": "message_start", "message": {"model": model}},
+            }
+        )
+    events.append(
+        {
+            "type": "stream_event",
+            "event": {
+                "type": "content_block_delta",
+                "delta": {"type": "text_delta", "text": "unexpected"},
+            },
+        }
+    )
+    binary.write_text(
+        "#!"
+        + sys.executable
+        + "\nimport sys\nsys.stdin.read()\nprint("
+        + repr("\n".join(json.dumps(event) for event in events))
+        + ")"
+    )
+    binary.chmod(0o700)
+    with pytest.raises(ExternalServiceError):
+        await anext(cli._claude(str(binary), str(tmp_path), "synthetic", "low"))
 
 
 @pytest.mark.anyio
@@ -373,8 +581,9 @@ def test_restore_typed_ref_checks_scope_and_strict_number_and_bool():
         with pytest.raises(ProtectionError):
             vault.restore_typed({"kind": "token", "token": "15", "as_type": "number"})
         token = vault.mask("23", header="단가")
-        with pytest.raises(ProtectionError):
-            vault.restore(token.split(":")[1][:-1])
+        for altered in (token[:-1], token[1:], token.lower(), token.replace("#", " # ")):
+            with pytest.raises(ProtectionError):
+                vault.restore(altered)
 
 
 def test_legacy_agent_turn_vault_never_writes_workspace(tmp_path, monkeypatch):
@@ -390,7 +599,9 @@ def test_legacy_agent_turn_vault_never_writes_workspace(tmp_path, monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_company_requires_configured_https_and_consent_and_cannot_redirect(monkeypatch):
+async def test_company_requires_configured_https_and_consent_and_cannot_redirect(
+    monkeypatch, verified_ner
+):
     monkeypatch.setattr(settings, "DOCUMENT_COMPANY_MODEL", "private-vllm")
     monkeypatch.setattr(settings, "DOCUMENT_COMPANY_API_KEY", "synthetic-company")
     monkeypatch.setattr(settings, "DOCUMENT_COMPANY_BASE_URL", "https://corp.example.test/v1")
@@ -435,8 +646,9 @@ async def test_terminal_proxy_rejects_media_tools_origins_and_restores_only_to_c
     captured = []
 
     async def infer(url, headers, body):
-        captured.append(body)
-        return body["messages"][-1]["content"], {"prompt_tokens": 15, "completion_tokens": 4}
+        data = json.loads(body)
+        captured.append(data)
+        return data["messages"][-1]["content"], {"prompt_tokens": 15, "completion_tokens": 4}
 
     monkeypatch.setattr(proxy, "completion", infer)
     app = proxy.create_proxy(engine="local", key=key)
@@ -457,6 +669,7 @@ async def test_terminal_proxy_rejects_media_tools_origins_and_restores_only_to_c
         ).status_code == 403
         for body in (
             base | {"tools": []},
+            base | {"temperature": 0.7},
             base
             | {
                 "messages": [
@@ -507,11 +720,11 @@ async def test_preview_one_use_payload_exact_and_scope_policy_bound(monkeypatch)
     monkeypatch.setattr(settings, "DOCUMENT_LOCAL_MODEL", "synthetic")
     observed = []
 
-    async def infer(url, headers, data):
-        observed.append(data)
-        return '{"changes":[]}'
+    async def infer(url, headers, body):
+        observed.append(body)
+        return '{"changes":[]}', {}
 
-    monkeypatch.setattr(engines, "complete_request", infer)
+    monkeypatch.setattr(engines, "completion", infer)
     args = {
         "engine": "local",
         "instruction": "근거",
@@ -532,7 +745,7 @@ async def test_preview_one_use_payload_exact_and_scope_policy_bound(monkeypatch)
     assert await run_protected_document(
         scope="room/run", preview_id=second["preview_id"], **args
     ) == {"changes": []}
-    assert observed == [second["payload"]]
+    assert observed == [second["body"].encode()] and json.loads(observed[0]) == second["payload"]
     with pytest.raises(PreviewExpiredError):
         await run_protected_document(scope="room/run", preview_id=second["preview_id"], **args)
     for replacement in ({"terms": {"김영희": "PER"}}, {"instruction": "다른 범위"}):
@@ -625,3 +838,688 @@ async def test_disconnect_cancels_inflight_vendor_and_usage_absence_explained(mo
     with pytest.raises(HTTPException) as err:
         proxy._response("model", "합성", True, False, {})
     assert err.value.status_code == 502
+
+
+def _model_answer(handle_log: list) -> object:
+    def handle(request: httpx.Request) -> httpx.Response:
+        handle_log.append(request)
+        answer = json.dumps({"schema_version": 1, "changes": []})
+        return httpx.Response(200, json={"choices": [{"message": {"content": answer}}]})
+
+    return handle
+
+
+def _serve(monkeypatch, handle) -> None:
+    actual = httpx.AsyncClient
+    monkeypatch.setattr(
+        engines.httpx,
+        "AsyncClient",
+        lambda **kw: actual(transport=httpx.MockTransport(handle), **kw),
+    )
+
+
+@pytest.mark.anyio
+async def test_preview_shows_the_wire_bytes_and_their_endpoint(monkeypatch, verified_ner):
+    from app.services.protected_runtime import PreviewExpiredError, preview_protected_document
+
+    monkeypatch.setattr(settings, "DOCUMENT_COMPANY_MODEL", "private-vllm")
+    monkeypatch.setattr(settings, "DOCUMENT_COMPANY_API_KEY", "")
+    monkeypatch.setattr(settings, "DOCUMENT_COMPANY_BASE_URL", "https://corp.example.test/v1")
+    seen: list[httpx.Request] = []
+    _serve(monkeypatch, _model_answer(seen))
+    args = {
+        "engine": "company",
+        "instruction": "홍길동의 변경안",
+        "evidence": {"e": "홍길동 010-2345-6789"},
+        "targets": {"t": "셀"},
+        "terms": {"홍길동": "PER"},
+        "proposal_schema": {"type": "object"},
+    }
+    shown = await preview_protected_document(scope="room/bytes", **args)
+    body = shown["body"].encode()
+    assert shown["destination"] == "https://corp.example.test/v1/chat/completions"
+    assert shown["body_bytes"] == len(body)
+    assert shown["body_sha256"] == hashlib.sha256(body).hexdigest()
+    assert json.loads(body) == shown["payload"]
+    assert "홍길동" not in shown["body"] and "010-2345" not in shown["body"] and not seen
+    await run_protected_document(
+        scope="room/bytes", preview_id=shown["preview_id"], allow_external=True, **args
+    )
+    (sent,) = seen
+    assert sent.content == body and str(sent.url) == shown["destination"]
+    assert sent.headers["content-type"] == "application/json"
+
+    moved = await preview_protected_document(scope="room/bytes", **args)
+    monkeypatch.setattr(settings, "DOCUMENT_COMPANY_BASE_URL", "https://other.example.test/v1")
+    with pytest.raises(PreviewExpiredError):
+        await run_protected_document(
+            scope="room/bytes", preview_id=moved["preview_id"], allow_external=True, **args
+        )
+    assert len(seen) == 1
+
+
+@pytest.mark.anyio
+async def test_consented_send_refuses_other_bytes_or_endpoint_before_any_request(monkeypatch):
+    from app.services.protected_runtime.preview import PreviewExpiredError, consent_binding
+
+    seen: list[httpx.Request] = []
+    _serve(monkeypatch, _model_answer(seen))
+    body = engines.encode_body({"model": "m", "messages": [{"role": "user", "content": "품목"}]})
+    consent = consent_binding(engines.endpoint("https://a.example.test/v1"), body)
+    equal_json = json.dumps(json.loads(body), ensure_ascii=False).encode()
+    assert json.loads(equal_json) == json.loads(body) and equal_json != body
+    for url, data in (
+        ("https://b.example.test/v1", body),
+        ("https://a.example.test/v1", equal_json),
+        ("https://a.example.test/v1", body + b"\n"),
+    ):
+        with pytest.raises(PreviewExpiredError):
+            await engines.send_approved(url, {}, data, consent)
+    assert not seen
+    await engines.send_approved("https://a.example.test/v1", {}, body, consent)
+    assert [request.content for request in seen] == [body]
+
+
+@pytest.mark.anyio
+async def test_isolated_claude_relays_the_previewed_bytes(monkeypatch):
+    from app.services.protected_runtime import preview_protected_document
+
+    monkeypatch.setattr(settings, "DOCUMENT_LOCAL_MODEL", "fixture")
+    monkeypatch.setattr(settings, "DOCUMENT_LOCAL_BASE_URL", "http://127.0.0.1:3333/v1")
+    seen: list[httpx.Request] = []
+    prompts = []
+    _serve(monkeypatch, _model_answer(seen))
+
+    async def isolated(*, prompt, infer):
+        prompts.append(prompt)
+        return await infer()
+
+    monkeypatch.setattr(engines, "run_isolated", isolated)
+    args = {
+        "engine": "claude-local",
+        "instruction": "검토",
+        "evidence": {"e1": "합성 담당자 홍길동 · 010-2345-6789"},
+        "targets": {"t1": "선택한 셀"},
+        "terms": {"홍길동": "PER"},
+        "proposal_schema": {"type": "object"},
+    }
+    shown = await preview_protected_document(scope="room/isolated", **args)
+    await run_protected_document(scope="room/isolated", preview_id=shown["preview_id"], **args)
+    assert [request.content for request in seen] == [shown["body"].encode()]
+    assert prompts == [shown["payload"]["messages"][1]["content"]]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("engine", ["managed", "company", "claude-managed"])
+async def test_rules_only_profile_sends_no_free_text_to_external_engines(
+    engine, monkeypatch, tmp_path
+):
+    from app.services.protected_runtime import preview_protected_document
+
+    monkeypatch.setattr(settings, "MEDIA_DIR", tmp_path)
+    monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST", None)
+    monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST_SHA256", "")
+    monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "gpt-6.2-astra")
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "unit-test-key")
+    monkeypatch.setattr(settings, "DOCUMENT_COMPANY_MODEL", "private-vllm")
+    monkeypatch.setattr(settings, "DOCUMENT_COMPANY_BASE_URL", "https://corp.example.test/v1")
+    seen: list[httpx.Request] = []
+    _serve(monkeypatch, _model_answer(seen))
+
+    async def isolated(*, prompt, infer):
+        return await infer()
+
+    monkeypatch.setattr(engines, "run_isolated", isolated)
+    base = {
+        "engine": engine,
+        "proposal_schema": {},
+        "targets": {"t": "4"},
+        "terms": {"가람기업": "ORG"},
+    }
+    for fields in (
+        {"instruction": "1", "evidence": {"e": "김가람 010-2345-6789"}},
+        {"instruction": "1", "evidence": {"e": "Kim Garam 010-2345-6789"}},
+        {"instruction": "정리", "evidence": {"e": "010-2345-6789"}},
+        {"instruction": "1", "evidence": {"e": "가람기업"}, "targets": {"t": "B4"}},
+    ):
+        args = base | fields
+        with pytest.raises(ProtectionError, match="NER 프로필"):
+            await preview_protected_document(scope="room/rules", **args)
+        with pytest.raises(ProtectionError, match="NER 프로필"):
+            await run_protected_document(allow_external=True, **args)
+    assert not seen
+    # Only this run's tokens, digits and punctuation remain, so the request may leave.
+    plain = base | {"instruction": "1", "evidence": {"e": "가람기업 010-2345-6789 · 15,000"}}
+    shown = await preview_protected_document(scope="room/rules", **plain)
+    assert "가람기업" not in shown["body"] and "2345" not in shown["body"]
+    result = await run_protected_document(
+        scope="room/rules", preview_id=shown["preview_id"], allow_external=True, **plain
+    )
+    assert result["changes"] == [] and len(seen) == 1
+
+
+@pytest.mark.anyio
+async def test_rules_only_check_skips_only_exact_app_authored_text(monkeypatch, tmp_path):
+    from app.services.protected_runtime import (
+        DEFAULT_TARGET_TEXT,
+        DOCUMENT_INSTRUCTION,
+        preview_protected_document,
+    )
+
+    monkeypatch.setattr(settings, "MEDIA_DIR", tmp_path)
+    monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST", None)
+    monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST_SHA256", "")
+    monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "gpt-6.2-astra")
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "unit-test-key")
+    seen: list[httpx.Request] = []
+    _serve(monkeypatch, _model_answer(seen))
+    app_text = {
+        "engine": "managed",
+        "proposal_schema": {},
+        "instruction": DOCUMENT_INSTRUCTION,
+        "targets": {"t": DEFAULT_TARGET_TEXT},
+        "evidence": {"e": "15,000"},
+    }
+    shown = await preview_protected_document(scope="room/app-text", **app_text)
+    await run_protected_document(
+        scope="room/app-text", preview_id=shown["preview_id"], allow_external=True, **app_text
+    )
+    assert len(seen) == 1 and DOCUMENT_INSTRUCTION in shown["body"]
+    for fields in (
+        {"instruction": DOCUMENT_INSTRUCTION + " 김가람"},
+        {"targets": {"t": DEFAULT_TARGET_TEXT + " 김가람"}},
+        {"targets": {"t": "견적액"}},
+        {"evidence": {"e": "김가람 15,000"}},
+    ):
+        with pytest.raises(ProtectionError, match="NER 프로필"):
+            await preview_protected_document(scope="room/app-text", **(app_text | fields))
+        with pytest.raises(ProtectionError, match="NER 프로필"):
+            await run_protected_document(allow_external=True, **(app_text | fields))
+    assert len(seen) == 1
+
+
+def test_token_length_follows_the_value_and_kind_codes_are_bijective(monkeypatch):
+    import typing
+
+    from app.schemas.documents import ColumnKind
+    from app.schemas.runtime import AliasChoice
+    from app.services.protected_runtime import ner_bundle, privacy
+
+    # Kinds minted by headers, column rules, room aliases, the pinned NER profile and the rules.
+    produced = {
+        *privacy.HEADERS.values(),
+        *typing.get_args(ColumnKind),
+        *typing.get_args(AliasChoice.model_fields["kind"].annotation),
+        *ner_bundle._TYPES.values(),
+        *("EMAIL", "RRN", "BIZNO", "CARD", "TEL", "ACCOUNT", "PASSPORT", "IP", "PER"),
+    }
+    codes = {kind: privacy.kind_code(kind) for kind in produced}
+    assert all(len(code) == 1 for code in codes.values())
+    assert len(set(privacy.KIND_CODES.values())) == len(privacy.KIND_CODES)
+    assert privacy.kind_code("LOC") == "XLOC" and privacy.kind_code("P") == "XP"
+    monkeypatch.setattr(privacy.secrets, "token_hex", lambda size: "a7f3c2e1b0d9")
+    long_name = "주식회사 가상물류센터 서울 중앙지점 물류운영팀"
+    with DocumentVault(
+        {"김가람": "PER", "이도윤": "PER", long_name: "ORG", "가상구": "LOC"}
+    ) as vault:
+        assert vault.mask("김가람") == "[P1#a7]"
+        assert vault.mask("010-0000-0001") == "[T1#a7f3c2e1]"
+        assert len("[T1#a7f3c2e1]") == len("010-0000-0001")
+        assert vault.mask(long_name) == "[O1#a7f3c2e1b0d9]"
+        assert vault.mask("이도윤") == "[P2#a7]" and vault.mask("김가람") == "[P1#a7]"
+        assert vault.mask("가상구") == "[XLOC1#a7]"
+        assert privacy.token_parts("[XLOC1#a7]") == ("LOC", 1, "a7")
+        assert privacy.token_parts("[T1#a7f3c2e1]") == ("TEL", 1, "a7f3c2e1")
+        assert privacy.token_parts("[X1#a7]") is None and privacy.token_parts("[PP1#a7]") is None
+        restored = vault.restore("[P1#a7] [P2#a7] [XLOC1#a7]")
+        assert restored == "김가람 이도윤 가상구"
+
+
+def test_a_token_of_another_run_is_rejected_even_with_the_same_kind_and_index(monkeypatch):
+    from app.services.protected_runtime import privacy
+
+    scopes = iter(["aa0000000000", "bb0000000000"])
+    monkeypatch.setattr(privacy.secrets, "token_hex", lambda size: next(scopes))
+    with DocumentVault() as first, DocumentVault() as second:
+        mine, foreign = first.mask("15000", header="단가"), second.mask("15000", header="단가")
+        assert (mine, foreign) == ("[M1#aa]", "[M1#bb]")
+        with pytest.raises(ProtectionError, match="등록되지 않은"):
+            first.restore(f"{foreign}원")
+        with pytest.raises(ProtectionError, match="등록되지 않은"):
+            first.restore_typed({"kind": "token", "token": foreign, "as_type": "number"})
+        assert first.restore_typed({"kind": "token", "token": mine, "as_type": "number"}) == 15000
+
+
+def test_stream_holds_short_and_long_token_prefixes_at_every_pair_of_splits():
+    value = "김가람 대리에게 010-1900-2200 전달 [참고] 끝"
+    with DocumentVault({"김가람": "PER"}) as vault:
+        masked = vault.mask(value)
+        assert len(TOKEN.findall(masked)) == 2 and "[참고]" in masked
+        for i in range(len(masked) + 1):
+            for j in range(i, len(masked) + 1):
+                stream = RestoredStream(vault)
+                parts = [stream.feed(masked[:i]), stream.feed(masked[i:j]), stream.feed(masked[j:])]
+                assert "".join(parts) + stream.finish() == value
+        cut = RestoredStream(vault)
+        cut.feed(masked[: masked.index("[T1#") + 6])
+        with pytest.raises(ProtectionError):
+            cut.finish()
+
+
+def test_stream_matches_one_restore_for_random_text_and_splits():
+    """Chunked restore equals a single restore of the whole answer: no drops, duplicates or stalls,
+    and an answer the single restore rejects never completes (fixed seed)."""
+    import random
+
+    rng = random.Random(20261126)
+    terms = {
+        "김가람": "PER",
+        "이도윤": "PER",
+        "주식회사 가상물류센터 서울 중앙지점 물류운영팀": "ORG",
+    }
+    fillers = ["[", "]", "[참고]", " ", "은", "[A", "[AB12", "#", "abc", "[Z9#", "\n", "[["]
+    fillers += ["A1#ff", "P1#82]", "#82]", "[P1", "[P1#", "Z", "［", "］"]
+    with DocumentVault(terms) as vault:
+        tokens = [vault.mask(term) for term in terms]
+        tokens += [vault.mask("010-1900-2200"), vault.mask("a@b.co")]
+        tokens += [vault.mask(f"이름{i:02d}", header="성명") for i in range(2, 12)]
+        rejected = 0
+        for _ in range(3000):
+            pieces = [
+                rng.choice(tokens) if rng.random() < 0.5 else rng.choice(fillers)
+                for _ in range(rng.randint(1, 6))
+            ]
+            text = "".join(pieces)
+            try:
+                whole = vault.restore(text)
+            except ProtectionError:
+                whole = None
+                rejected += 1
+            cuts = sorted(rng.sample(range(len(text) + 1), min(len(text) + 1, rng.randint(1, 5))))
+            stream = RestoredStream(vault)
+            try:
+                chunks = [stream.feed(text[a:b]) for a, b in zip([0, *cuts], [*cuts, len(text)])]
+                streamed = "".join(chunks) + stream.finish()
+            except ProtectionError:
+                streamed = None
+            assert streamed == whole, (text, cuts)
+        assert 0 < rejected < 3000
+
+
+def test_stream_rejects_a_token_altered_across_a_chunk_boundary_in_finish():
+    with DocumentVault({"김가람": "PER"}) as vault:
+        token = vault.mask("김가람")
+        for altered in (token.replace("#", " #"), token[1:], token[:2] + "​" + token[2:]):
+            cut = altered.index("#")
+            stream = RestoredStream(vault)
+            shown = stream.feed("답: " + altered[:cut]) + stream.feed(altered[cut:] + "입니다.")
+            assert "김가람" not in shown
+            with pytest.raises(ProtectionError, match="수정되거나 불완전한"):
+                stream.finish()
+
+
+@pytest.mark.anyio
+async def test_cli_turn_with_an_altered_token_ends_in_error_and_saves_nothing(
+    tmp_path, monkeypatch
+):
+    import re
+    from uuid import uuid4
+
+    dbengine = create_sqlite_engine(
+        URL.create("sqlite+aiosqlite", database=str(tmp_path / "altered.sqlite3"))
+    )
+    sessions = async_sessionmaker(dbengine, expire_on_commit=False)
+
+    async def reply(binary, cwd, text, effort):
+        altered = re.search(r"\[P1#[0-9a-f]+\]", text)[0].replace("#", " #")
+        cut = altered.index("#")
+        yield "담당자는 " + altered[:cut]
+        yield altered[cut:] + "입니다."
+
+    monkeypatch.setattr(cli, "_claude", reply)
+    monkeypatch.setattr(cli, "get_db_context", sessions.begin)
+    monkeypatch.setattr(cli, "ner_spans", lambda _: [])
+    request = cli.CliRequest(
+        engine="claude", text="담당자 김가람 확인", allow_external=True, protected=False
+    )
+    room = uuid4()
+    try:
+        async with dbengine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with sessions.begin() as db:
+            db.add(Conversation(id=room, title="합성 방"))
+        events = [
+            json.loads(line)
+            async for line in cli.stream_cli(room, request, "fake", {"김가람": "PER"}, {}, [])
+        ]
+        assert [event["type"] for event in events] == ["start", "text", "text", "error"]
+        assert "토큰" in events[-1]["text"]
+        async with sessions() as db:
+            assert await cli.recent_cli_turns(db, room) == []
+    finally:
+        await dbengine.dispose()
+
+
+@pytest.mark.anyio
+async def test_cli_turns_of_one_room_share_one_empty_workdir_removed_with_the_room(
+    tmp_path, monkeypatch
+):
+    from pathlib import Path
+    from uuid import uuid4
+
+    from app.services.documents.cleanup import _reclaim
+
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    dbengine = create_sqlite_engine(
+        URL.create("sqlite+aiosqlite", database=str(tmp_path / "workdir.sqlite3"))
+    )
+    sessions = async_sessionmaker(dbengine, expire_on_commit=False)
+    seen: list[str] = []
+
+    async def reply(binary, cwd, text, effort):
+        seen.append(cwd)
+        assert list(Path(cwd).iterdir()) == []
+        Path(cwd, "left-by-cli.txt").write_text("x")
+        yield "답변"
+
+    monkeypatch.setattr(cli, "_claude", reply)
+    monkeypatch.setattr(cli, "get_db_context", sessions.begin)
+    monkeypatch.setattr(cli, "ner_spans", lambda _: [])
+    request = cli.CliRequest(engine="claude", text="질문", allow_external=True, protected=False)
+    rooms = [uuid4(), uuid4()]
+    try:
+        async with dbengine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with sessions.begin() as db:
+            db.add_all([Conversation(id=room, title="합성 방") for room in rooms])
+        for room in [rooms[0], rooms[0], rooms[1]]:
+            events = [
+                json.loads(line) async for line in cli.stream_cli(room, request, "fake", {}, {}, [])
+            ]
+            assert events[-1]["type"] == "done"
+        # A CLI keys its local project by working directory: one directory per room.
+        assert seen[0] == seen[1] != seen[2]
+        assert all(Path(cwd).is_dir() and not any(Path(cwd).iterdir()) for cwd in seen)
+        # Outside any repository: the temporary directory, never the app or source folder.
+        assert Path(seen[0]).parent == tmp_path.resolve() / "pooka-cli-rooms"
+        # Claude Code leaves an empty project per working directory; a non-empty one stays.
+        projects = [cli._cli_project_dir(Path(cwd)) for cwd in (seen[0], seen[2])]
+        for project in projects:
+            (project / "memory").mkdir(parents=True)
+        (projects[1] / "memory" / "kept.md").write_text("x")
+
+        session = SimpleNamespace(
+            info={"deleted_document_rooms": {None: [(rooms[0], [])]}},
+            get_nested_transaction=lambda: None,
+            get_transaction=lambda: None,
+        )
+        monkeypatch.setattr(
+            "app.services.documents.cleanup.get_office_service",
+            lambda: SimpleNamespace(delete_workspace=lambda room: None),
+        )
+        _reclaim(session)
+        assert not Path(seen[0]).exists() and Path(seen[2]).is_dir()
+        assert not projects[0].exists()
+        cli.forget_room_workdir(rooms[1])
+        assert not Path(seen[2]).exists() and (projects[1] / "memory" / "kept.md").exists()
+    finally:
+        await dbengine.dispose()
+
+
+def test_room_workdir_is_emptied_only_when_no_run_of_the_room_is_active():
+    from pathlib import Path
+    from uuid import uuid4
+
+    room = uuid4()
+    with cli.room_workdir(room) as first:
+        Path(first, "left-by-first.txt").write_text("x")
+        with cli.room_workdir(room) as second:
+            # Another agent joins the same room without wiping the running one.
+            assert second == first and Path(first, "left-by-first.txt").exists()
+        assert Path(first, "left-by-first.txt").exists()
+    assert not any(Path(first).iterdir())
+
+
+def test_room_workdir_respects_a_run_held_by_another_local_process(tmp_path):
+    import subprocess
+    import sys
+    from pathlib import Path
+    from uuid import uuid4
+
+    room = uuid4()
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import fcntl, os, sys, time\n"
+            "fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)\n"
+            "fcntl.flock(fd, fcntl.LOCK_SH)\n"
+            "print('held', flush=True)\n"
+            "time.sleep(30)",
+            str(cli._lock_path(room)),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        path = cli._room_workdir_path(room)
+        path.mkdir(parents=True, exist_ok=True)
+        Path(path, "other-process.txt").write_text("x")
+        with cli.room_workdir(room) as cwd:
+            assert Path(cwd, "other-process.txt").exists()
+        assert Path(cwd, "other-process.txt").exists()
+    finally:
+        holder.kill()
+        holder.wait()
+    with cli.room_workdir(room) as cwd:
+        assert not any(Path(cwd).iterdir())
+
+
+@pytest.mark.anyio
+async def test_claude_and_codex_run_in_one_room_at_once_in_one_workdir(tmp_path, monkeypatch):
+    import asyncio
+    from pathlib import Path
+    from uuid import uuid4
+
+    dbengine = create_sqlite_engine(
+        URL.create("sqlite+aiosqlite", database=str(tmp_path / "agents.sqlite3"))
+    )
+    sessions = async_sessionmaker(dbengine, expire_on_commit=False)
+    both_running = asyncio.Barrier(2)
+    seen: dict[str, str] = {}
+
+    def runner(name):
+        async def reply(binary, cwd, text, effort):
+            seen[name] = cwd
+            Path(cwd, name + ".txt").write_text("x")
+            await both_running.wait()
+            # The other agent's file survives while both runs are active.
+            assert {p.name for p in Path(cwd).iterdir()} == {"claude.txt", "codex.txt"}
+            yield name + " 답변"
+
+        return reply
+
+    monkeypatch.setattr(cli, "_claude", runner("claude"))
+    monkeypatch.setattr(cli, "_codex", runner("codex"))
+    monkeypatch.setattr(cli, "get_db_context", sessions.begin)
+    monkeypatch.setattr(cli, "ner_spans", lambda _: [])
+    room = uuid4()
+
+    async def turn(engine):
+        request = cli.CliRequest(engine=engine, text="질문", allow_external=True, protected=False)
+        return [
+            json.loads(line) async for line in cli.stream_cli(room, request, "fake", {}, {}, [])
+        ]
+
+    try:
+        async with dbengine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with sessions.begin() as db:
+            db.add(Conversation(id=room, title="합성 방"))
+        results = await asyncio.wait_for(asyncio.gather(turn("claude"), turn("codex")), 10)
+        assert [events[-1]["type"] for events in results] == ["done", "done"]
+        assert seen["claude"] == seen["codex"]
+        assert not any(Path(seen["claude"]).iterdir())
+        async with sessions() as db:
+            history = await cli.cli_history(db, room)
+        assert sorted(m["content"] for m in history["messages"] if m["role"] == "assistant") == [
+            "claude 답변",
+            "codex 답변",
+        ]
+    finally:
+        await dbengine.dispose()
+
+
+def test_free_text_counts_letter_like_symbols_after_nfkc():
+    with DocumentVault() as vault:
+        # Circled, parenthesized, squared, fullwidth and mathematical letters, Hangul in circles,
+        # a letter number, Braille, private-use and unassigned code points.
+        letter_like = ["ⓚⓘⓜ", "⒦⒤⒨", "🄺🄸🄼", "ｋｉｍ", "𝐊𝐢𝐦", "㉮㉯", "Ⅻ", "⠅⠊⠍"]
+        for text in [*letter_like, "\ue000", "\U000e0fff"]:
+            assert vault.free_text(text), text
+        assert not vault.free_text("15,000 · 010-2345-6789 (1/2) ① 3 % ※")
+        token = vault.mask("김가람", header="성명")
+        assert not vault.free_text(f"{token} 15,000") and vault.free_text("[P9#ab] 15,000")
+
+
+def test_whole_restore_rejects_token_heads_tails_and_fullwidth_shapes():
+    with DocumentVault({"김가람": "PER"}) as vault:
+        token = vault.mask("김가람")
+        index_tail, salt_tail = token[2:], "#" + token.split("#")[1]
+        for shape in (
+            token[1:],
+            index_tail,
+            token[:-1],
+            token[:4],
+            "［" + token[1:-1] + "］",
+            token.replace("[", "［"),
+            token[:3] + "​" + token[3:],
+            token.lower(),
+        ):
+            with pytest.raises(ProtectionError, match="수정되거나 불완전한"):
+                vault.restore(f"담당 {shape}")
+        # Shapes that ordinary text also takes stay literal (spec: "복원 거절 범위").
+        for literal in (token[:3], token[:2], token.replace("#", ""), salt_tail, "[Issue #12]"):
+            assert vault.restore(f"담당 {literal}") == f"담당 {literal}"
+
+
+def test_prompts_describe_tokens_without_a_shape_that_restore_rejects(monkeypatch):
+    from app.services.monitoring import summary
+    from app.services.protected_runtime import proxy
+
+    texts = [engines._SYSTEM]
+    for module in (proxy, summary):
+        source = __import__("inspect").getsource(module)
+        texts += [line for line in source.splitlines() if "placeholder token" in line]
+    assert len(texts) == 3
+    with DocumentVault() as vault:
+        for text in texts:
+            assert vault.restore(text) == text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("preview", [True, False])
+async def test_unencodable_request_closes_the_vault_and_fails_as_an_executor_error(
+    preview, monkeypatch
+):
+    from app.services.protected_runtime import preview_protected_document, privacy
+
+    monkeypatch.setattr(settings, "DOCUMENT_LOCAL_MODEL", "fixture")
+    monkeypatch.setattr(settings, "DOCUMENT_LOCAL_BASE_URL", "http://127.0.0.1:9/v1")
+    made: list[DocumentVault] = []
+    real = privacy.DocumentVault.__init__
+
+    def track(self, *args, **kwargs):
+        real(self, *args, **kwargs)
+        made.append(self)
+
+    monkeypatch.setattr(privacy.DocumentVault, "__init__", track)
+    seen: list[httpx.Request] = []
+    _serve(monkeypatch, _model_answer(seen))
+    args = {
+        "engine": "local",
+        "targets": {"t": "셀"},
+        "evidence": {"e": "a\ud800b 김가람"},
+        "instruction": "정리",
+        "proposal_schema": {},
+        "terms": {"김가람": "PER"},
+    }
+    with pytest.raises(ExternalServiceError, match="요청 본문"):
+        if preview:
+            await preview_protected_document(scope="room/surrogate", **args)
+        else:
+            await run_protected_document(**args)
+    assert len(made) == 1 and made[0]._closed and not made[0]._values and not seen
+
+
+def _scoped_vault(monkeypatch, scope: str, terms: dict[str, str]) -> DocumentVault:
+    from types import SimpleNamespace
+
+    from app.services.protected_runtime import privacy
+
+    monkeypatch.setattr(privacy, "secrets", SimpleNamespace(token_hex=lambda size: scope))
+    return DocumentVault(terms)
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        "{inner}",
+        "({inner})",
+        "{{{inner}}}",
+        "<{inner}>",
+        "**{inner}**",
+        "`{inner}`",
+        "{code} # {salt}",
+        "{code}​#{salt}",
+        "ＰＬＡＣＥ",
+    ],
+)
+def test_restore_rejects_a_registered_token_left_without_its_brackets(shape, monkeypatch):
+    with _scoped_vault(monkeypatch, "d5a7f3c2e1b0", {"김가람": "PER"}) as vault:
+        token = vault.mask("김가람")
+        inner = token[1:-1]
+        code, salt = inner.split("#")
+        fullwidth = "".join(chr(ord(c) + 0xFEE0) for c in inner)
+        text = shape.replace("ＰＬＡＣＥ", fullwidth).format(inner=inner, code=code, salt=salt)
+        answer = f"담당자는 {text} 입니다."
+        with pytest.raises(ProtectionError, match="수정되거나 불완전한"):
+            vault.restore(answer)
+        stream = RestoredStream(vault)
+        middle = len("담당자는 ") + len(text) // 2
+        stream.feed(answer[:middle])
+        stream.feed(answer[middle:])
+        with pytest.raises(ProtectionError, match="수정되거나 불완전한"):
+            stream.finish()
+
+
+def test_bracketless_check_keeps_ordinary_text(monkeypatch):
+    # Salt `ab` is chosen so that a lowercase URL fragment shares it with the registered token.
+    with _scoped_vault(monkeypatch, "ab12cd34ef56", {"김가람": "PER"}) as vault:
+        token = vault.mask("김가람")
+        phone = vault.mask("010-1234-5678")
+        assert (token, phone) == ("[P1#ab]", "[T1#ab12cd34]")
+        answer = (
+            f"## 요약\n- 담당: {token}님 ({phone})\n- 금액: ₩15,000 (▲1,200), 이슈 #12, [이슈 #12]\n"
+            "```css\n.btn[data-x] { color: #ffaa00; }\n```\n"
+            "[링크](https://x.test/p1#ab) C# 1#2 A1#12 B4 #ab P2#ab T9#ab12 ㈜가상 １２３\n"
+        )
+        restored = vault.restore(answer)
+        assert "김가람님 (010-1234-5678)" in restored and "/p1#ab" in restored
+        assert "P2#ab T9#ab12" in restored
+        stream = RestoredStream(vault)
+        chunks = [stream.feed(answer[i : i + 3]) for i in range(0, len(answer), 3)]
+        assert "".join(chunks) + stream.finish() == restored
+
+
+def test_documents_use_the_same_vault_free_token_check():
+    from app.services.documents import facade
+    from app.services.protected_runtime import privacy
+
+    assert facade.token_shaped is privacy.token_shaped
+    for value in ("[P1#d5]", "[p1#d5]", "［P1#d5］", "[ P1 # d5 ]", "[PII:PER_x]", "[P1#", "1#d5]"):
+        assert privacy.token_shaped(f"값 {value}"), value
+    # Without a vault a bare inner part is indistinguishable from an ordinary code.
+    for value in ("15000", "#12", "[이슈 #12]", "C# 1#2", "A1#12", "P1#d5", "[P1", "[P1d5]"):
+        assert not privacy.token_shaped(f"값 {value}"), value

@@ -92,25 +92,12 @@ async def readiness_probe(
             "type": "sqlite",
         }
 
-    # LLM provider — config-only check (avoid spending money on a probe call).
-    llm_provider = (getattr(settings, "LLM_PROVIDER", None) or "").lower()
-    if llm_provider:
-        key_field = {
-            "openai": "OPENAI_API_KEY",
-            "anthropic": "ANTHROPIC_API_KEY",
-            "google": "GOOGLE_API_KEY",
-            "openrouter": "OPENROUTER_API_KEY",
-            # The key is optional here; without the endpoint nothing works.
-            "openai_compatible": "OPENAI_COMPATIBLE_BASE_URL",
-        }.get(llm_provider)
-        api_key = getattr(settings, key_field, None) if key_field else None
-        checks["llm"] = {
-            "status": "healthy" if api_key else "unhealthy",
-            "provider": llm_provider,
-            "detail": "API key configured" if api_key else "API key missing",
-        }
-    else:
-        checks["llm"] = {"status": "unknown", "detail": "not configured"}
+    # Signing in is optional for document review; Runtime Doctor checks each CLI.
+    checks["llm"] = {
+        "status": "unknown",
+        "provider": "subscription-cli",
+        "detail": "Check Claude Code and Codex sign-in in Runtime Doctor.",
+    }
 
     all_healthy = checks["database"]["status"] == "healthy"
 

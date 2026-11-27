@@ -1,0 +1,671 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "pooka 백엔드 구조",
+    "output": ".archify/architecture-pooka-system-20261125-214636/pooka-backend.html",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "parentHref": "pooka-system.html",
+    "repository": {
+      "url": "git@github.com:doooss/pooka.git",
+      "revision": "a4c78066556a5a0ba53a0d85405994b51016a4fb",
+      "link_mode": "local-only"
+    },
+    "views": [
+      {
+        "id": "chat-view",
+        "label": "일반 채팅",
+        "focus": [
+          "app",
+          "api",
+          "chat",
+          "account-cli",
+          "account-inference",
+          "local-data"
+        ],
+        "note": "가명화한 텍스트를 사용자 계정 CLI로 보내고 복원한 응답을 방에 저장합니다."
+      },
+      {
+        "id": "document-view",
+        "label": "보호 문서",
+        "focus": [
+          "app",
+          "api",
+          "inputs",
+          "documents",
+          "protect",
+          "local-model",
+          "external-model",
+          "local-data"
+        ],
+        "note": "선택한 근거로 만든 변경안을 로컬에서 검증하고 사용자가 승인한 버전을 확정합니다."
+      },
+      {
+        "id": "monitor-view",
+        "label": "웹 예약",
+        "focus": [
+          "app",
+          "api",
+          "monitor",
+          "browser",
+          "local-data",
+          "inputs"
+        ],
+        "note": "웹 변경을 감지한 스냅샷은 같은 방의 문서 근거로 재사용할 수 있습니다."
+      }
+    ]
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "app",
+      "type": "frontend",
+      "label": "Next.js 앱",
+      "sublabel": "채팅 · 방 작업 · 실행 설정",
+      "sources": [
+        {
+          "path": "docs/specs/desktop-runtime.md",
+          "line": 18,
+          "end_line": 27,
+          "label": "일반 채팅과 방 작업"
+        },
+        {
+          "path": "docs/specs/desktop-runtime.md",
+          "line": 35,
+          "end_line": 41,
+          "label": "저장과 통신"
+        }
+      ],
+      "pos": [
+        530,
+        35
+      ],
+      "size": [
+        170,
+        62
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "FastAPI v1",
+      "sublabel": "루프백 · JWT · 방 소유권",
+      "sources": [
+        {
+          "path": "backend/app/main.py",
+          "line": 114,
+          "end_line": 126,
+          "label": "CORS와 API 라우터"
+        },
+        {
+          "path": "backend/app/api/routes/v1/__init__.py",
+          "line": 19,
+          "end_line": 54,
+          "label": "기능별 라우트 등록"
+        },
+        {
+          "path": "backend/app/api/deps.py",
+          "line": 86,
+          "end_line": 110,
+          "label": "JWT 사용자"
+        }
+      ],
+      "emphasis": true,
+      "explanation": "라우트에서 사용자의 인증과 방 권한을 확인합니다. 대화, 첨부, 보호 문서, 페이지·웹 예약, Runtime Doctor와 저장 설정에 연결합니다. FastAPI가 시작할 때 방 예약 워커도 시작합니다.",
+      "pos": [
+        530,
+        150
+      ],
+      "size": [
+        170,
+        64
+      ]
+    },
+    {
+      "id": "chat",
+      "type": "backend",
+      "label": "일반 채팅 실행",
+      "sublabel": "동의 · 로컬 가명 · NDJSON",
+      "sources": [
+        {
+          "path": "backend/app/api/routes/v1/runtime.py",
+          "line": 112,
+          "end_line": 143,
+          "label": "계정 CLI 대화 API"
+        },
+        {
+          "path": "backend/app/services/protected_runtime/cli.py",
+          "line": 346,
+          "end_line": 439,
+          "label": "가명 입력과 응답 복원"
+        },
+        {
+          "path": "docs/specs/protected-runtime.md",
+          "line": 3,
+          "end_line": 9,
+          "label": "구독형 CLI 정책"
+        }
+      ],
+      "explanation": "이번 턴을 전송하기 전에 사용자가 동의합니다. 최근 대화를 포함하도록 선택하면 완료된 같은 방의 일반 CLI 대화 최대 세 턴도 검사합니다. 앱이 응답을 복원해 NDJSON으로 스트리밍하며 완료 턴을 저장합니다.",
+      "pos": [
+        270,
+        280
+      ],
+      "size": [
+        170,
+        65
+      ]
+    },
+    {
+      "id": "account-cli",
+      "type": "external",
+      "label": "계정 CLI",
+      "sublabel": "기기 내 Claude Code · Codex",
+      "sources": [
+        {
+          "path": "backend/app/services/protected_runtime/cli.py",
+          "line": 183,
+          "end_line": 210,
+          "label": "Codex App Server"
+        },
+        {
+          "path": "backend/app/services/protected_runtime/cli.py",
+          "line": 243,
+          "end_line": 269,
+          "label": "Claude Code 입력"
+        },
+        {
+          "path": "docs/specs/protected-runtime.md",
+          "line": 3,
+          "end_line": 9,
+          "label": "모델·노력·오류 정책"
+        }
+      ],
+      "explanation": "릴리스 지정 모델과 낮음·보통·높음 노력 수준을 사용합니다. 계정·CLI·모델 조합이 실행 불가능하면 오류를 반환합니다. 임시 작업 폴더에서 실행하고 입력에 첨부 원본이나 이전 도구 결과를 넣지 않습니다.",
+      "pos": [
+        45,
+        280
+      ],
+      "size": [
+        178,
+        65
+      ]
+    },
+    {
+      "id": "account-inference",
+      "type": "cloud",
+      "label": "구독 계정 추론",
+      "sublabel": "Claude Opus 5.5 · GPT-6.2 Astra",
+      "sources": [
+        {
+          "path": "docs/specs/protected-runtime.md",
+          "line": 3,
+          "end_line": 9,
+          "label": "계정 실행과 모델 정책"
+        },
+        {
+          "path": "docs/specs/protected-runtime.md",
+          "line": 13,
+          "end_line": 23,
+          "label": "일반 CLI의 공급자 연결"
+        }
+      ],
+      "pos": [
+        35,
+        425
+      ],
+      "size": [
+        195,
+        65
+      ]
+    },
+    {
+      "id": "inputs",
+      "type": "backend",
+      "label": "자료 추출",
+      "sublabel": "kordoc · OOXML · 로컬 OCR",
+      "sources": [
+        {
+          "path": "backend/app/services/documents/facade.py",
+          "line": 91,
+          "end_line": 135,
+          "label": "자료와 셀 SourceIR"
+        },
+        {
+          "path": "backend/app/services/documents/facade.py",
+          "line": 245,
+          "end_line": 278,
+          "label": "이미지 가림 근거"
+        },
+        {
+          "path": "backend/app/services/kordoc.py",
+          "line": 114,
+          "end_line": 124,
+          "label": "한글 추출·변환"
+        }
+      ],
+      "explanation": "첨부한 한글 문서의 문단·표, 선택한 Excel 시트·셀 및 웹 예약의 텍스트 스냅샷을 근거로 사용합니다. 출처 IR은 자료 버전과 해시를 묶습니다. 이미지 근거는 로컬 OCR 후 가림 텍스트로 선택합니다.",
+      "pos": [
+        788,
+        581
+      ],
+      "size": [
+        180,
+        65
+      ]
+    },
+    {
+      "id": "documents",
+      "type": "backend",
+      "label": "보호 문서 작업",
+      "sublabel": "실행권 · 초안 · 승인 · 복원",
+      "sources": [
+        {
+          "path": "backend/app/api/routes/v1/documents.py",
+          "line": 29,
+          "end_line": 95,
+          "label": "소유자만 접근하는 문서 API"
+        },
+        {
+          "path": "backend/app/services/documents/facade.py",
+          "line": 450,
+          "end_line": 527,
+          "label": "미리보기·실행권·승인"
+        },
+        {
+          "path": "backend/app/services/documents/ooxml.py",
+          "line": 340,
+          "end_line": 403,
+          "label": "XLSX 변경 범위와 구조 검증"
+        }
+      ],
+      "emphasis": true,
+      "drilldowns": [
+        {
+          "href": "pooka-stage-plan.html",
+          "label": "구현 예정인 단계별 API 계획",
+          "diagram_type": "architecture"
+        }
+      ],
+      "explanation": "FastAPI가 문서 실행과 승인 상태를 소유합니다. 변경안을 선택한 근거·대상·타입·기준 버전과 대조한 뒤 값만 사본에 적용합니다. 수식·서식·병합은 보존하고 사용자의 승인과 해시 확인을 거쳐 확정본 포인터를 갱신합니다. 사용자는 모델 없이 값을 직접 제안할 수도 있습니다.",
+      "pos": [
+        790,
+        280
+      ],
+      "size": [
+        176,
+        72
+      ]
+    },
+    {
+      "id": "protect",
+      "type": "security",
+      "label": "보호 실행과 RAM 금고",
+      "sublabel": "발신 미리보기 · 토큰 복원",
+      "sources": [
+        {
+          "path": "backend/app/services/protected_runtime/engines.py",
+          "line": 242,
+          "end_line": 314,
+          "label": "실제 발신 본문과 추론 경계"
+        },
+        {
+          "path": "backend/app/services/protected_runtime/preview.py",
+          "line": 51,
+          "end_line": 81,
+          "label": "만료되는 일회용 미리보기"
+        },
+        {
+          "path": "docs/specs/protected-runtime.md",
+          "line": 25,
+          "end_line": 31,
+          "label": "보호 검사와 로컬 금고"
+        }
+      ],
+      "explanation": "규칙·헤더·사전과 선택형 한국어 CPU NER로 선택한 발췌를 검사합니다. 외부 본문 미리보기는 실행·목적지·자료 범위에 묶이며 90초 동안 한 번만 사용할 수 있습니다. 응답의 토큰을 같은 작업 금고에서 복원합니다. 검사를 마치지 못하면 발신을 중단합니다.",
+      "pos": [
+        1060,
+        280
+      ],
+      "size": [
+        186,
+        65
+      ]
+    },
+    {
+      "id": "local-model",
+      "type": "backend",
+      "label": "기기 내 모델",
+      "sublabel": "루프백 OpenAI 호환 추론",
+      "sources": [
+        {
+          "path": "backend/app/services/protected_runtime/engines.py",
+          "line": 41,
+          "end_line": 49,
+          "label": "루프백 모델 계층"
+        },
+        {
+          "path": "docs/specs/protected-runtime.md",
+          "line": 11,
+          "end_line": 21,
+          "label": "지원 실행기와 연결"
+        }
+      ],
+      "pos": [
+        1005,
+        430
+      ],
+      "size": [
+        168,
+        64
+      ]
+    },
+    {
+      "id": "external-model",
+      "type": "cloud",
+      "label": "보호 문서 외부 모델",
+      "sublabel": "OpenAI API · 사내 HTTPS",
+      "sources": [
+        {
+          "path": "backend/app/services/protected_runtime/engines.py",
+          "line": 50,
+          "end_line": 78,
+          "label": "조건을 만족한 외부 목적지"
+        },
+        {
+          "path": "docs/specs/protected-runtime.md",
+          "line": 13,
+          "end_line": 23,
+          "label": "외부 실행과 격리 Claude"
+        }
+      ],
+      "explanation": "앱에서 구성한 모델에 승인받은 본문을 한 번 보냅니다. 지원되는 특정 macOS arm64 Claude 빌드는 격리 프로세스와 루프백 릴레이로 앱이 관리하는 로컬 또는 OpenAI 모델을 호출합니다. 릴레이가 모델 연결과 발신을 맡습니다.",
+      "pos": [
+        1055,
+        570
+      ],
+      "size": [
+        191,
+        66
+      ]
+    },
+    {
+      "id": "monitor",
+      "type": "backend",
+      "label": "웹 예약 워커",
+      "sublabel": "시간표 · 변경 비교 · 게시",
+      "sources": [
+        {
+          "path": "backend/app/main.py",
+          "line": 25,
+          "end_line": 39,
+          "label": "FastAPI 수명주기에 속한 예약"
+        },
+        {
+          "path": "backend/app/services/monitoring/service.py",
+          "line": 270,
+          "end_line": 329,
+          "label": "로그인 대기와 스냅샷 게시"
+        },
+        {
+          "path": "backend/app/services/monitoring/service.py",
+          "line": 332,
+          "end_line": 388,
+          "label": "예약·수집 반복 작업"
+        }
+      ],
+      "explanation": "예약 시각에 읽을 작업을 등록합니다. 첫 성공은 비교 기준이 되고, 동일한 내용이면 모델 호출 없이 건너뜁니다. 변경일 때만 선택 설정에 따라 가명 변경분을 요약합니다. 놓친 예약은 앱 재기동 후 선택을 기다립니다.",
+      "pos": [
+        530,
+        330
+      ],
+      "size": [
+        172,
+        64
+      ]
+    },
+    {
+      "id": "browser",
+      "type": "external",
+      "label": "ego-lite 브라우저",
+      "sublabel": "기기 내 세션 · 웹사이트 읽기",
+      "sources": [
+        {
+          "path": "backend/app/services/monitoring/browser.py",
+          "line": 15,
+          "end_line": 58,
+          "label": "범위가 지정된 브라우저 호출"
+        },
+        {
+          "path": "docs/specs/desktop-runtime.md",
+          "line": 26,
+          "end_line": 33,
+          "label": "로그인 대기와 재개"
+        }
+      ],
+      "explanation": "사용자가 고른 웹 URL의 요소, 동일 출처 JSON 필드 또는 Canvas를 읽습니다. 로그인이 필요하면 브라우저에서 사용자가 처리하고 같은 작업 공간에서 재개합니다.",
+      "pos": [
+        525,
+        430
+      ],
+      "size": [
+        184,
+        64
+      ]
+    },
+    {
+      "id": "local-data",
+      "type": "database",
+      "label": "기기 저장소",
+      "sublabel": "SQLite · 앱 데이터 파일",
+      "sources": [
+        {
+          "path": "backend/app/db/session.py",
+          "line": 20,
+          "end_line": 59,
+          "label": "SQLAlchemy와 SQLite 트랜잭션"
+        },
+        {
+          "path": "backend/app/services/file_upload.py",
+          "line": 164,
+          "end_line": 192,
+          "label": "원본과 파일 참조 저장"
+        },
+        {
+          "path": "docs/specs/desktop-runtime.md",
+          "line": 35,
+          "end_line": 41,
+          "label": "데이터 경로와 저장 한도"
+        }
+      ],
+      "explanation": "SQLite는 대화, 방, 설정, 예약과 실행, 파일 참조 및 승인 버전을 보관합니다. 앱 데이터 파일은 원본·초안·확정본·웹 스냅샷을 보관합니다. 새 파일과 SQLite 쓰기에는 저장 한도를 적용합니다.",
+      "pos": [
+        525,
+        580
+      ],
+      "size": [
+        184,
+        64
+      ]
+    },
+    {
+      "id": "workspace-tools",
+      "type": "backend",
+      "label": "작업공간 도구",
+      "sublabel": "OfficeCLI · Archify · 데모",
+      "sources": [
+        {
+          "path": "backend/app/api/routes/v1/workspace.py",
+          "line": 38,
+          "end_line": 70,
+          "label": "다운로드와 격리 미리보기"
+        },
+        {
+          "path": "backend/app/api/routes/v1/agent.py",
+          "line": 28,
+          "end_line": 45,
+          "label": "개발용 데모 WebSocket"
+        },
+        {
+          "path": "docs/integration.md",
+          "line": 255,
+          "end_line": 276,
+          "label": "별도 로컬 CLI 도구"
+        }
+      ],
+      "explanation": "OfficeCLI는 일반 Office 편집과 격리 미리보기를 담당합니다. Archify는 다이어그램을 생성하며 별도 로컬 stdio MCP로 연결할 수 있습니다. PydanticAI AgentSession과 도구의 A2UI 스트림은 개발용 스크립트 데모에 연결됩니다.",
+      "pos": [
+        810,
+        150
+      ],
+      "size": [
+        177,
+        64
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "loopback",
+      "from": "app",
+      "to": "api",
+      "label": "HTTP · 방 인증",
+      "variant": "emphasis"
+    },
+    {
+      "id": "select-chat",
+      "from": "api",
+      "to": "chat",
+      "label": "CLI 채팅",
+      "variant": "emphasis"
+    },
+    {
+      "id": "dispatch-cli",
+      "from": "chat",
+      "to": "account-cli",
+      "label": "동의한 가명 텍스트",
+      "variant": "security"
+    },
+    {
+      "id": "account-request",
+      "from": "account-cli",
+      "to": "account-inference",
+      "label": "계정 호출"
+    },
+    {
+      "id": "save-turn",
+      "from": "chat",
+      "to": "local-data",
+      "label": "완료 대화"
+    },
+    {
+      "id": "select-docs",
+      "from": "api",
+      "to": "documents",
+      "label": "방 문서",
+      "variant": "emphasis"
+    },
+    {
+      "id": "extract-input",
+      "from": "inputs",
+      "to": "documents",
+      "label": "근거·셀 참조"
+    },
+    {
+      "id": "confirm-run",
+      "from": "documents",
+      "to": "protect",
+      "label": "선택 근거·실행기",
+      "variant": "security"
+    },
+    {
+      "id": "on-device-inference",
+      "from": "protect",
+      "to": "local-model",
+      "label": "루프백"
+    },
+    {
+      "id": "approved-inference",
+      "from": "protect",
+      "to": "external-model",
+      "label": "승인한 가명 본문",
+      "variant": "security"
+    },
+    {
+      "id": "publish-version",
+      "from": "documents",
+      "to": "local-data",
+      "label": "초안·확정 버전",
+      "variant": "emphasis"
+    },
+    {
+      "id": "select-monitor",
+      "from": "api",
+      "to": "monitor",
+      "label": "페이지·예약",
+      "variant": "dashed"
+    },
+    {
+      "id": "read-page",
+      "from": "monitor",
+      "to": "browser",
+      "label": "선택 범위 수집",
+      "variant": "dashed"
+    },
+    {
+      "id": "save-snapshot",
+      "from": "monitor",
+      "to": "local-data",
+      "label": "스냅샷·실행 상태",
+      "variant": "dashed"
+    },
+    {
+      "id": "reuse-evidence",
+      "from": "local-data",
+      "to": "inputs",
+      "label": "원본·스냅샷"
+    },
+    {
+      "id": "use-tools",
+      "from": "api",
+      "to": "workspace-tools",
+      "label": "미리보기·데모"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "violet",
+      "title": "채팅 턴",
+      "items": [
+        "Runtime Doctor가 설치·프로토콜·로그인을 확인합니다. 승인한 입력을 가명처리하고 응답을 복원해 NDJSON으로 돌려줍니다.",
+        "CLI 오류는 같은 방에 표시합니다. 다른 실행기나 모델로 자동 재시도하지 않습니다."
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "문서 확정",
+      "items": [
+        "외부 전송 승인은 가명 본문과 목적지에 묶입니다. 문서 승인에서 셀별 전후 값과 원문 근거를 확인합니다.",
+        "검증한 Excel 사본만 초안이 됩니다. 명시적으로 승인할 때 SQLite의 현재 파일이 바뀝니다."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "예약과 로그인 인계",
+      "items": [
+        "앱이 켜져 있으면 FastAPI가 시간표를 처리합니다. 로그인이 필요하면 WAITING_AUTH에서 사용자가 같은 브라우저 공간으로 돌아갑니다.",
+        "성공한 스냅샷을 보존하고, 변화가 없는 회차는 요약을 건너뜁니다."
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "단계별 API 계획",
+      "items": [
+        "11월 25일 명세의 단계별 라이브러리와 HTTP 평가 구조는 보호 문서 작업에서 연결한 계획도에서 볼 수 있습니다."
+      ]
+    }
+  ]
+}

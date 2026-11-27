@@ -1,0 +1,657 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>POOKA 데스크톱 실행·출고 계획</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --canvas: #f3f2ee;
+      --paper: #fff;
+      --ink: #0b0b0b;
+      --muted: #555;
+      --line: #d9d7d4;
+      --tint: #f6f5f2;
+      --hover: #e9e8e4;
+      --control: #77716c;
+      --focus: #2548a4;
+      --link: #2548a4;
+      --face: Inter, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo",
+        "Malgun Gothic", "Noto Sans KR", "Segoe UI", sans-serif;
+      --mono: "IBM Plex Mono", ui-monospace, Consolas, "Apple SD Gothic Neo", "Malgun Gothic", monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0; min-width: 0; color: var(--ink); background: var(--canvas);
+      font: 400 1rem/1.6 var(--face); word-break: keep-all; overflow-wrap: anywhere;
+    }
+    a { color: var(--link); text-underline-offset: .2em; }
+    a:hover { text-decoration-thickness: 2px; }
+    :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    button {
+      min-height: 2.25rem; padding: .25rem .875rem; border: 1px solid var(--control);
+      border-radius: 6px; background: var(--paper); color: var(--ink); cursor: pointer;
+      font: 600 .875rem/1.4 var(--face); white-space: nowrap;
+    }
+    button:hover, button[aria-pressed="true"] { background: var(--hover); }
+    button:disabled { opacity: .5; cursor: default; }
+    .primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+    .primary:hover { background: var(--muted); border-color: var(--muted); }
+    .skip {
+      position: absolute; top: .25rem; left: .5rem; z-index: 2; padding: .5rem 1rem;
+      color: var(--paper); background: var(--ink); transform: translateY(-160%);
+    }
+    .skip:focus { transform: none; }
+    .masthead { border-bottom: 1px solid var(--line); background: var(--paper); }
+    .masthead-inner, .sheet { width: min(100% - 3rem, 75rem); margin-inline: auto; }
+    .masthead-inner {
+      display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: .5rem 1rem; padding-block: .625rem;
+    }
+    .identity, .actions, .row-tools { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+    .identity { column-gap: .75rem; }
+    .wordmark { font-weight: 800; font-size: 1.25rem; letter-spacing: -.05em; }
+    .kind { padding-left: .75rem; border-left: 1px solid var(--line); color: var(--muted); font-size: .875rem; }
+    .sheet {
+      margin-block: 1.5rem 3rem; padding: clamp(1.25rem, 4vw, 3.5rem);
+      background: var(--paper); border: 1px solid var(--line); border-radius: 8px;
+    }
+    .sheet main { min-width: 0; }
+    .report-head { margin-bottom: 1.5rem; }
+    .toc {
+      display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1.25rem;
+      margin: 0 0 2rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line);
+      font-size: .875rem;
+    }
+    .toc a { display: inline-flex; align-items: center; min-height: 1.75rem; max-width: 100%; }
+    h1, h2, h3 { line-height: 1.35; text-wrap: pretty; }
+    h1 { margin: 0; max-width: 38ch; font-size: clamp(1.75rem, 3.4vw, 2.75rem); letter-spacing: -.045em; }
+    .summary { max-width: 80ch; margin: .875rem 0 0; color: var(--muted); font-size: 1.0625rem; }
+    .meta {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+      gap: 1rem 1.5rem; margin: 1.5rem 0 0; padding: 1rem 0;
+      border-block: 1px solid var(--line);
+    }
+    .meta div { min-width: 0; }
+    .meta dt { color: var(--muted); font-size: .75rem; line-height: 1.5; }
+    .meta dd { margin: .25rem 0 0; font-size: .875rem; font-weight: 600; }
+    main section + section { margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid var(--line); }
+    h2 { font-size: 1.375rem; margin: 0 0 .875rem; letter-spacing: -.025em; }
+    h3 { font-size: 1.0625rem; margin: 1.5rem 0 .5rem; }
+    main p, main ul, main ol { margin-block: .625rem; }
+    main ul, main ol { padding-left: 1.5rem; }
+    main li + li { margin-top: .375rem; }
+    main section > p, main section > ul, main section > ol { max-width: 96ch; }
+    .table-wrap { max-width: 100%; overflow-x: auto; margin: .75rem 0; }
+    table { width: 100%; border-collapse: collapse; font-size: .875rem; line-height: 1.55; }
+    body:not([data-document-id="index"]) table:has(th:nth-child(3)) { min-width: 32rem; }
+    body:not([data-document-id="index"]) table:has(th:nth-child(4)) { min-width: 38rem; }
+    body:not([data-document-id="index"]) table:has(th:nth-child(6)) { min-width: 52rem; }
+    th, td {
+      padding: .625rem .75rem; vertical-align: top; text-align: start;
+      border-bottom: 1px solid var(--line); overflow-wrap: anywhere;
+    }
+    th { font-weight: 650; color: var(--ink); background: var(--tint); border-top: 1px solid var(--line); }
+    tbody tr:hover { background: var(--tint); }
+    td:first-child { font-weight: 550; }
+    code, pre { font-family: var(--mono); font-size: .875em; }
+    code { padding: .125em .25em; border-radius: 4px; background: var(--tint); }
+    pre {
+      margin-block: .75rem; padding: 1rem; border-left: 2px solid var(--control);
+      white-space: pre-wrap; overflow-wrap: anywhere; background: var(--tint); tab-size: 2;
+    }
+    pre code { padding: 0; border: 0; font-size: inherit; }
+    .edit-help { margin: 0 0 1.25rem; padding: .625rem .875rem; background: var(--tint); border-left: 2px solid var(--control); font-size: .875rem; }
+    [data-edited-text], [contenteditable] { white-space: pre-wrap; }
+    [contenteditable] { cursor: text; }
+    [contenteditable]:empty::before { content: '\00a0'; }
+    [contenteditable]:focus { outline: 2px solid var(--focus); outline-offset: -2px; background: var(--paper); }
+    [contenteditable]:hover { box-shadow: inset 0 0 0 1px var(--control); }
+    .notice { margin: 0 auto; padding: 0 0 .5rem; width: min(100% - 2rem, 75rem); color: var(--muted); font-size: .875rem; }
+    .row-tools { margin-block: .5rem 1rem; }
+    .row-tools button { min-height: 2rem; font-size: .8125rem; }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #181818; --paper: #232323; --ink: #f4f4f4; --muted: #c1bfbd;
+        --line: #484745; --tint: #2d2c2b; --hover: #383736; --control: #999592;
+        --focus: #9ab6fe; --link: #9ab6fe;
+      }
+    }
+    @media (max-width: 48rem) {
+      .masthead-inner { width: calc(100% - 2rem); }
+      .sheet { width: 100%; margin: 0; border: 0; border-radius: 0; }
+      .actions, .row-tools { gap: .5rem; }
+      .actions button, .row-tools button { min-height: 2.75rem; }
+      .summary { font-size: 1rem; }
+    }
+    @media (max-width: 32rem) {
+      .masthead-inner { align-items: start; flex-direction: column; }
+      .sheet { padding: 1.5rem 1rem 2.5rem; }
+      .meta { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    }
+    @media (forced-colors: active) {
+      :focus-visible, [contenteditable]:focus { outline-color: Highlight; }
+      button[aria-pressed="true"] { border: 2px solid Highlight; }
+    }
+    @page { size: A4; margin: 14mm 13mm 16mm; }
+    @media print {
+      :root {
+        color-scheme: light; --paper: #fff; --ink: #000; --muted: #444;
+        --line: #aaa; --tint: #eee; --link: #111;
+      }
+      body { font-size: 10pt; line-height: 1.45; background: #fff; }
+      .actions, .row-tools, .skip, .edit-help, .notice, .sr-only, noscript, main nav { display: none !important; }
+      .masthead { border-bottom: 1pt solid var(--ink); }
+      .masthead-inner { width: 100%; padding: 0 0 5pt; }
+      .sheet { width: auto; margin: 0; padding: 14pt 0 0; border: 0; }
+      h1 { max-width: none; font-size: 21pt; }
+      h2 { font-size: 14pt; } h3 { font-size: 11pt; }
+      h1, h2, h3, dt { break-after: avoid; }
+      p, li { widows: 2; orphans: 2; }
+      .report-head { margin-bottom: 13pt; }
+      .summary { font-size: 11pt; }
+      .meta { display: flex; flex-wrap: wrap; gap: 6pt 15pt; margin-top: 10pt; }
+      .meta > div { flex: 1 1 100pt; }
+      .meta dt, .meta dd { font-size: 9pt; }
+      main section + section { margin-top: 14pt; padding-top: 10pt; }
+      .table-wrap { overflow: visible; }
+      table, body:not([data-document-id="index"]) table:has(th:nth-child(n+3)) {
+        min-width: 0; width: 100%; table-layout: fixed; font-size: 8.5pt;
+      }
+      thead { display: table-header-group; }
+      tr { break-inside: avoid; }
+      th, td { padding: 4pt; }
+      pre { white-space: pre-wrap; }
+      [contenteditable] { outline: 0 !important; box-shadow: none !important; }
+    }
+  </style>
+</head>
+<body data-document-id="release-plan">
+  <a class="skip" href="#report-paper">본문으로 이동</a>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <div class="identity"><span class="wordmark" lang="en">POOKA</span><span class="kind">출고 계획</span></div>
+      <div id="report-actions" class="actions" role="group" aria-label="문서 작업" hidden>
+        <button id="edit-report" type="button" aria-pressed="false">편집</button>
+        <button id="print-report" type="button">인쇄</button>
+        <button id="save-report" class="primary" type="button">HTML 저장</button>
+      </div>
+    </div>
+    <p id="report-status" class="sr-only" role="status"></p>
+  </header>
+  <div class="sheet" id="report-paper" tabindex="-1">
+    <p id="edit-help" class="edit-help" hidden>고칠 제목, 문장 또는 표 칸을 선택하세요. 변경한 내용은 ‘HTML 저장’을 눌러 파일로 보관할 수 있습니다.</p>
+    <noscript><p>브라우저의 파일 메뉴에서 이 문서를 저장하거나 인쇄할 수 있습니다.</p></noscript>
+    <main id="report"><header class="report-head">
+<h1>POOKA 데스크톱 실행·출고 계획</h1>
+<p class="summary"><strong>첫 출고 대상은 macOS Apple Silicon이다.</strong> 같은 방에서 포털을 예약하고, 놓치거나 로그인이 풀린 회차를 이어서, 한글 근거가 붙은 Excel 변경을 승인하는 흐름을 설치본에서 검증한다. Windows 8 GB 실기기 검증과 Phase 2 한국어 OCR 평가는 macOS 작업과 병행해 준비한다.</p>
+<dl class="meta"><div><dt>계획 기준</dt><dd>2026-11-27 KST · <strong>일반 공개 보류</strong> · 기준 커밋 <code>19b84a0</code>과 이후 작업 트리의 검증 기록</dd></div><div><dt>출시 에픽</dt><dd><a href="../001-macos-release/README.md">PL-001 Mac 일반 공개 역산 계획</a></dd></div><div><dt>계획 원본</dt><dd><a href="../desktop-delivery/README.md">데스크톱 실행·출고 계획</a></dd></div></dl>
+</header>
+<nav class="toc" aria-label="문서 목차"><a href="#section-1">일반 공개에서 거꾸로 본 순서</a><a href="#section-2">에픽별 착수와 인계</a><a href="#section-3">11월 27일 공개 판단</a><a href="#section-4">출발점</a><a href="#section-5">Phase 1 실행 순서</a><a href="#section-6">설치본에서 끝까지 확인할 업무</a><a href="#section-7">설치와 성능 기준</a><a href="#section-8">Phase 2 데스크톱 계획</a><a href="#section-9">출고 전에 확정할 범위</a><a href="#section-10">진행 기록</a></nav>
+<section aria-labelledby="section-1"><h2 id="section-1">일반 공개에서 거꾸로 본 순서</h2>
+<div class="table-wrap" role="region" aria-labelledby="section-1" tabindex="0">
+<table>
+<thead>
+<tr>
+  <th scope="col">끝에서 거슬러 올라갈 때</th>
+  <th scope="col">이 단계에 필요한 결과</th>
+  <th scope="col">책임 작업</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>일반 공개를 결정한다</td>
+  <td>동일한 DMG에서 네 에픽의 출시 기준이 충족되고, 처음 설치한 사용자가 포털 예약 → 로그인 재개 → 한글 공지 확인 → Excel 변경 전후 비교 → 사본 한 번 수락 → 재기동 후 재열기 → 앱이 다음 회차에 유효한 정정을 골라 직전 확정본으로 새 변경 사본을 준비하는지 확인한다. 결정권자가 대상 버전과 공개 또는 보류 사유를 남긴다.</td>
+  <td><a href="../../agent-work/2611-release-macos/pending/261127_030_release-decision.md">030 최종 판정</a></td>
+</tr>
+<tr>
+  <td>배포물을 사용자 환경에서 검증한다</td>
+  <td>Developer ID 서명·공증을 마친 후보로 파일 형식·실계정·물리 절전·실제 포털·문서·업데이트 복구 결과를 모은다. 후보가 바뀌면 이전 해시의 기록을 보존하고 새 해시에서 출시 근거를 다시 확보한다.</td>
+  <td><a href="../../agent-work/2611-release-macos/pending/261127_027_signed-candidate.md">027 후보 고정</a> · <a href="../../agent-work/2611-release-macos/pending/261127_028_document-acceptance.md">028 문서</a> · <a href="../../agent-work/2611-release-macos/pending/261127_029_update-recovery.md">029 업데이트·복구</a></td>
+</tr>
+<tr>
+  <td>사용자에게 약속할 동작을 만든다</td>
+  <td>보호 사본에서 원값을 제거하고 같은 방에서 복원한다. 모델이 이름과 연락처를 올바른 열에 돌려준다. 놓친 예약은 승인 후 한 번만 실행되며 중단된 경우에는 같은 방에 이유가 남는다.</td>
+  <td><a href="../../agent-work/2611-release-file-protection/README.md">파일 보호 에픽</a> · <a href="../../agent-work/2611-release-agent-io/README.md">AI 입출력 에픽</a> · <a href="../../agent-work/2611-release-schedule-recovery/README.md">예약 복구 에픽</a></td>
+</tr>
+<tr>
+  <td>오늘 시작한다</td>
+  <td>빈 프로필에서 합성 TXT 한 장의 보호·복원을 먼저 연다. 병행해서 <a href="../../agent-work/2611-desktop-first/progress/261127_013_schedule-task-registration.md">013의 단발 알림 오분류</a>를 수정하고 024에서 최초·지원 후속 입력의 발신과 등록 건수를 확인한다. 동시에 독립 한국어 표본의 정답과 합격선을 고정하고, 서명 권한·시험 계정·허용된 포털·절전 시험용 Mac을 준비한다.</td>
+  <td><a href="../../agent-work/2611-release-file-protection/pending/261127_021_first-file-protection.md">021 첫 파일</a> · <a href="../../agent-work/2611-release-file-protection/pending/261127_022_format-qualification.md">022 형식별 평가</a> · <a href="../../agent-work/manual-task/261126_012_native-cli-round-trip.md">실계정 준비</a></td>
+</tr>
+</tbody>
+</table>
+</div>
+
+</section>
+<section aria-labelledby="section-2"><h2 id="section-2">에픽별 착수와 인계</h2>
+<div class="table-wrap" role="region" aria-labelledby="section-2" tabindex="0">
+<table>
+<thead>
+<tr>
+  <th scope="col">우선순위 · 에픽</th>
+  <th scope="col">지금 할 수 있는 일</th>
+  <th scope="col">다음 에픽에 넘길 근거</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><strong>1 · <a href="../../agent-work/2611-release-file-protection/README.md">파일 보호</a></strong></td>
+  <td><strong>021</strong>부터 진행한다. <strong>022</strong>의 독립 표본·정답·평가기준 준비는 병행한다.</td>
+  <td>TXT·Markdown·CSV·DOCX·XLSX·HWPX 각각 정상 파일을 보호·재검사·복원한 기록과 유형별 누락·과탐·정상 차단 결과. 허용 사본·발신의 대상 원값 잔여 0건과 차단·취소 시 발신 0건.</td>
+</tr>
+<tr>
+  <td><strong>2 · <a href="../../agent-work/2611-release-agent-io/README.md">AI 입출력</a></strong></td>
+  <td><a href="../../agent-work/2611-release-agent-io/pending/261127_023_cli-answer-semantics.md">023</a>에서 표 변환과 이름·연락처 혼동을 재현한다. 로그인한 시험 계정을 준비한다.</td>
+  <td>023과 027을 거쳐 <a href="../../agent-work/2611-release-agent-io/pending/261127_024_cli-release-roundtrip.md">024</a>에서 지원할 CLI·버전별 실계정 발신·복원·저장·중단 결과.</td>
+</tr>
+<tr>
+  <td><strong>3 · <a href="../../agent-work/2611-release-schedule-recovery/README.md">예약·포털 복구</a></strong></td>
+  <td>실기기에서 놓칠 회차, 로그인 만료를 재현할 시험 포털 및 같은 방의 결과를 준비한다.</td>
+  <td>027의 후보에서 <a href="../../agent-work/2611-release-schedule-recovery/pending/261127_025_sleep-recovery.md">025 실제 절전</a>과 <a href="../../agent-work/2611-release-schedule-recovery/pending/261127_026_portal-resume.md">026 포털 재개</a>를 각각 확인. 선택 전 실행 0건, 승인한 회차 1건, 중단 단계·사유를 재조회한다. 예약 날짜·동의 범위가 바뀌면 새 동의 전 외부 요약은 0건이다.</td>
+</tr>
+<tr>
+  <td><strong>4 · <a href="../../agent-work/2611-release-macos/README.md">Mac 설치·문서·최종 판정</a></strong></td>
+  <td><strong>027</strong>의 인증서·공증·클린 설치 환경을 첫날부터 준비한다. 시험할 수정 사항을 담은 후보의 커밋과 SHA-256을 고정한다.</td>
+  <td><strong>028</strong>의 실제 HWP/HWPX→Word·보호 문서 발신 동의·단일 XLSX 수락과 <strong>029</strong>의 빈 Mac 설치·업데이트·실패 복구를 같은 후보에서 확인한다. <strong>030</strong>이 021–029의 근거와 대표 업무를 종합한다.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>첫 일반 공개 범위에 여섯 형식의 보호·복원과 실제 HWP·HWPX 각각의 Word 생성·미리보기·다운로드를 포함한다. 022에서 독립 한국어 품질 합격선을 시험 전에 정한다. 028에서 검증한 XLSX 사본의 한 번 수락과, 030에서 예약 회차의 유효 공지 자동 선택 및 불명확할 때의 사용자 선택 경로를 같은 서명·공증 후보로 확인한다. <a href="../../agent-work/roadmap-decisions.md#mac-%EC%B2%AB-%EA%B3%B5%EA%B0%9C-%EA%B2%B0%EC%A0%95">채택한 1A·2A·3B</a></p>
+
+</section>
+<section aria-labelledby="section-3"><h2 id="section-3">11월 27일 공개 판단</h2>
+<p><strong>PL-002</strong>는 기능별 수용 기준과 그 근거를 담는다. 공개까지의 작업 순서와 에픽별 담당 태스크는 <a href="../001-macos-release/README.md">PL-001 Mac 일반 공개 역산 계획</a>에 있다.</p>
+<p><strong>합성 자료를 준비한 Mac에서는 지금 시연할 수 있다. 일반 사용자가 직접 설치해 업무 파일을 맡기는 공개는 보류한다.</strong> 개발용 DMG에서 반복 예약의 실제 만기와 재시작 후 실행, HWPX 공지에 근거한 Excel 한 셀의 승인·복원을 확인했다. 같은 날 기록된 Phase 1 목업 검사는 31개, Phase 2는 11개가 통과했다. 공개 판단에는 아래 사용자 결과를 적용한다. 이번 점검에서는 기존 실행 기록과 현재 소스를 대조했다. <a href="../reports/phase-1-2-user-check-2026-11-27.html">설치본 사용자 검증</a> · <a href="../reports/desktop-checklist-cycle-2026-11-27.html">체크리스트 설치본 검증</a> · <a href="../reports/phase-mocks-2026-11-27.html">페이즈별 목업</a></p>
+<div class="table-wrap" role="region" aria-labelledby="section-3" tabindex="0">
+<table>
+<thead>
+<tr>
+  <th scope="col">첫 Mac 공개 전 확인할 일</th>
+  <th scope="col">현재 사용자가 겪는 일</th>
+  <th scope="col">공개를 허용할 결과</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>1. 새 설치에서 파일 보호</td>
+  <td>기본 프로필에서는 TXT도 한국어 개인정보 탐지기 활성화 안내에서 멈춘다. 파일 화면에는 활성화 조작이 없다. 별도 준비한 실제 탐지기로 형식당 견본 하나를 검사했을 때 TXT·CSV는 복원까지 됐다. Markdown은 가리지 못한 값이 남아, DOCX·XLSX·HWPX는 안전하게 바꿀 수 없는 위치가 있어 사본 생성을 멈췄다.</td>
+  <td>새 Mac에서 사용자가 안내만 따라 탐지기를 준비하고 보호·복원을 마친다. 공개할 형식마다 대표 정상 파일을 같은 형식의 보호 사본으로 저장하고 같은 방에서 구조와 값을 복원해야 한다. 독립 한국어 표본과 합격선을 미리 정해 개인정보 유형별 누락·과탐·정상 문서 차단도 함께 판정한다. 허용한 사본과 외부 발신에서 가리기로 한 개인정보 원값이 남은 사례 0건, 차단·취소한 파일의 발신 0건을 확인한다. 원본·다른 방 자료도 실행기의 파일 접근 범위에서 제외한다. <a href="../../agent-work/2611-desktop-first/evidence/261127-user-check/file-results.json">형식별 실측</a></td>
+</tr>
+<tr>
+  <td>2. 내 계정으로 자료 보내기</td>
+  <td>11월 26일 실제 Claude·Codex 계정의 일반 채팅 각 6턴에서 CLI 입력에 시험 원값 4종이 남은 사례는 0건이었다. 11턴을 복원·저장했고 Claude의 표 변환 1턴은 치환자가 변형돼 저장을 차단했다. 두 모델 모두 전화번호를 사람 이름처럼 쓴 사례가 있다. <a href="../../agent-work/2611-desktop-first/progress/261126_021_cli-pii-roundtrip-e2e.md">실계정 결과</a></td>
+  <td>배포 후보와 실계정에서 최초 입력, 긴 붙여넣기, 지원하는 후속 입력·질문 답변과 중지를 재현한다. 승인한 구간만 한 번 보내고 한 번 저장한다. 이름·전화번호의 의미와 표 변환 결과를 확인하고, 세션 재열기에 추가 실행 0건, 완료 전 중지에 완료 턴 0건을 확인한다. 같은 실행의 후속 입력은 현재 Mac용 Claude Code 2.1.332에서 합성 모델로 확인했고 Codex에는 열려 있지 않다. <a href="../../agent-work/manual-task/261126_012_native-cli-round-trip.md">실계정 검증표</a></td>
+</tr>
+<tr>
+  <td>3. 자리를 비운 뒤 같은 업무 이어가기</td>
+  <td>앱을 끈 뒤 실제 1분 만기를 놓친 경우와 트레이 실행은 확인했다. 세 주를 놓친 실험은 임시 프로필의 예정 시각을 조정했다. 실제 Mac의 물리 절전과 실제 포털의 로그인 만료 후 재개 기록은 아직 없다.</td>
+  <td>물리 절전 중 놓친 회차는 복귀 후 선택 전 실행 0건, 한 번 승인하면 원래 방에 결과 1건이어야 한다. 보류·건너뛰기·실패는 재시작 후에도 상태나 중단 이유를 보여 준다. 첫 출고 계획의 포털에서는 같은 브라우저 공간에서 로그인 후 같은 회차를 이어가고, 무변경이면 외부 요약 0건, 변경이면 한 번 게시한다. <a href="../../agent-work/2611-desktop-first/desktop-checklist-cycle-2026-11-27.md">예약 실측</a> · <a href="../../agent-work/2611-desktop-first/phase-1-2-remaining.md">포털 잔여 작업</a></td>
+</tr>
+<tr>
+  <td>4. 배포 후보를 설치하고 결과 보존하기</td>
+  <td>개발용 arm64 DMG에서 사용자가 HWPX를 보고 Excel 시트·셀과 새 금액을 직접 입력했다. B4의 12,000 → 15,000 변경을 승인하고 승인본 다운로드와 이전 판 복원을 확인했다. 공개 서명·공증과 기존 프로필 업데이트는 검증 대기다.</td>
+  <td>커밋·해시·최소 macOS 버전을 고정한 동일 후보로 서명·공증, 새 Mac의 기본 보안 설정에서 설치·첫 입력, 한국어 입력기·키보드·VoiceOver로 승인과 복구를 확인한다. 업데이트 및 중단 후 대화·예약·문서·가명 복원 정보를 보존한다. 첫 입력 시간·트레이 유휴·문서 처리 피크를 측정하고, kordoc 고지에서 참조한 누락 파일의 동봉 방식을 확정한다. <a href="../../agent-work/2611-desktop-first/progress/261125_004_macos-desktop-release.md">Mac 출고 작업</a> · <a href="../../agent-work/2611-desktop-first/progress/261126_003_bundled-skill-packaging.md">번들 고지</a></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>첫 공개 범위.</strong> TXT·Markdown·CSV·DOCX·XLSX·HWPX 여섯 형식의 보호·복원을 Mac 일반 공개 조건으로 확정했다. 단일 XLSX의 검토 사본 한 번 수락과 예약 회차의 유효 공지 자동 준비도 같은 후보에서 검증한다. 앱은 공지가 불명확할 때 사용자에게 이번 공지를 묻는다. <a href="../../agent-work/roadmap-decisions.md#mac-%EC%B2%AB-%EA%B3%B5%EA%B0%9C-%EA%B2%B0%EC%A0%95">채택 결정</a> 놓친 예약은 앱 재실행 시 <strong>예약</strong> 화면에서 시작 여부를 고르고 결과는 원래 방에서 본다. 랜딩 저장소의 FAQ에는 채팅방에서 실행한다고 적혀 있어 공개 전 맞춰야 한다. 현재 Mac 출고 태스크에는 실제 HWP/HWPX의 본문·표로 Word를 생성해 미리보고 내려받기, CLI·ego-lite가 없어도 로컬 문서 작업하기, 설치된 Codex로 채팅하기도 포함된다. 일반 공개 전에 같은 설치본에서 이 기준을 통과해야 한다. 단발 알림과 모든 방의 하루 일정표는 제공 범위를 명시한다. <a href="../../agent-work/2611-desktop-first/desktop-checklist-cycle-2026-11-27.md">현재 기획과 앱 대조</a></p>
+<p><strong>다음 공개 대상.</strong> 한국어 이미지 보호를 내걸려면 별도 한국어 공지에서 금액을 잘못 읽고 이름을 놓쳐 차단한 사례부터 다시 확인한다. 독립 표본의 민감 글자 재현율 99% 이상, 가린 값의 픽셀·메타데이터 잔여 0건을 검증하고 CPU 한 장 2초 목표를 실측한다. Windows는 8 GB 실기기에서 NSIS 설치·업데이트, 절전·복구, 트레이 유휴 300 MB 이하와 문서·보호 처리 피크 700 MB 이하 목표를 별도 평가한다. <a href="../file-pseudonymization/README.md#phase-2-%EC%9D%B4%EB%AF%B8%EC%A7%80-%EA%B2%80%EC%A6%9D-f4">이미지 출고 기준</a> · <a href="../../agent-work/2611-desktop-first/pending/261126_005_windows-desktop-release.md">Windows 출고 작업</a></p>
+<p><strong>작업 순서.</strong> 첫 조치는 새 Mac에서 TXT 한 건을 보호하고 복원할 때까지의 막힘을 없애는 것이다. 그동안 서명 준비와 계정·포털 시험 환경을 마련한다. 이어서 공개할 형식의 독립 표본을 통과시킨 뒤, 같은 배포 후보와 시험 계정으로 포털 예약부터 한글 근거 확인, Excel 변경 전후 비교, 승인·재열기까지 한 번에 마친다. 설치·업데이트·복구 결과와 함께 판정을 갱신한다. <a href="../../agent-work/2611-desktop-first/v1-checkpoints.md">v1 체크포인트</a></p>
+
+</section>
+<section aria-labelledby="section-4"><h2 id="section-4">출발점</h2>
+<ul>
+<li><strong>제품 검증.</strong> 서명 전 arm64 번들의 임시 프로필에서 두 번 기동해 트레이 복귀, 파일과 승인본 재열기, 놓친 예약 확인 후 한 건 실행을 검증했다. 실제 포털 로그인 인계, 배포 후보에서의 구독 계정 왕복, 서명·공증 설치본과 Windows 실기기 결과는 각 출고 태스크에서 추가한다. <a href="../../agent-work/2611-desktop-first/phase-1-2-e2e-report.md">모듈 E2E 보고서</a></li>
+<li><strong>성능 검증.</strong> Apple M2 Pro에서 합성 워크로드 10종의 구현·후보 16개가 정답을 통과했다. 그 결과는 모듈 단위 시간 기준으로 쓴다. 앱 첫 입력까지의 시간, 트레이 유휴, 문서 처리 피크와 설치 용량은 같은 시나리오의 설치본에서 측정한다. <a href="../module-benchmarks/results/2026-11-27-macos-arm64.md">모듈 실측</a> · <a href="../../docs/testing.md#desktop-process-tree-memory">앱 프로세스 측정법</a></li>
+</ul>
+
+</section>
+<section aria-labelledby="section-5"><h2 id="section-5">Phase 1 실행 순서</h2>
+<ol>
+<li><strong>검증 준비.</strong> 동일한 합성 HWP/HWPX·XLSX 파일, 포털 테스트 방, 빈 앱 프로필과 이전 버전 프로필을 준비한다. 포털·CLI 테스트 계정과 macOS 서명·공증 환경, Windows 실기기 준비는 기능 개발과 병행한다. 케이스마다 OS·아키텍처·앱 빌드와 실행기 버전을 고정한다. 설치본 회귀에는 기존 notice.hwp·notice.hwpx·master.xlsx 합성 견본을 재사용한다. 실계정 로그인은 수동 태스크로 기록한다. <a href="../../backend/tests/fixtures/documents">합성 견본</a> · <a href="../../agent-work/manual-task/261126_012_native-cli-round-trip.md">실계정 준비</a></li>
+<li><strong>기능별 병렬 작업.</strong> 아래 작업을 기존 태스크에서 이어간다. 화면과 백엔드가 함께 바뀌는 경우 상태·결과 참조·오류를 먼저 맞추고, 같은 입력으로 API와 화면을 대조한다.</li>
+<li><strong>macOS 통합과 출고 검증.</strong> 서명 전 번들의 회귀를 재현한 뒤 서명·공증한 동일 배포 후보에서 클린 설치, 이전 버전 업데이트, 대표 업무와 장애 복구를 확인한다.</li>
+<li><strong>Windows 실측과 공개 범위 확정.</strong> 같은 지원 흐름을 NSIS 설치본에서 확인하고 자원 사용과 지원 제약을 기록한다. Windows의 패키지·경량 경로 준비는 2번과 병행하고 공개 순서는 macOS 다음으로 둔다.</li>
+</ol>
+<div class="table-wrap" role="region" aria-labelledby="section-5" tabindex="0">
+<table>
+<thead>
+<tr>
+  <th scope="col">병렬 작업</th>
+  <th scope="col">데스크톱에서 연결할 것</th>
+  <th scope="col">모듈 확인 기준</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>예약 등록·복구</td>
+  <td>채팅의 예약 제안과 방 작업의 예약을 같은 규칙으로 연결한다. 대화형 체크리스트와 지시가 있는 방 자료 검토·요약, XLSX 초안의 상태와 결과를 원래 방에 표시한다.</td>
+  <td>중복 확인에도 등록 한 건. 재시작·절전 복귀 시 확인 전 실행 0회, 확인한 묶음은 한 번 실행. 결과·마지막 단계·중단 사유를 재기동 후에도 연다. <a href="../../agent-work/2611-desktop-first/progress/261127_013_schedule-task-registration.md">등록</a> · <a href="../../agent-work/2611-desktop-first/progress/261127_012_schedule-worker-assembly.md">회차</a> · <a href="../../agent-work/2611-desktop-first/progress/261125_023_zero-ui-workspace.md">예약 화면</a></td>
+</tr>
+<tr>
+  <td>웹 수집·로그인</td>
+  <td>로그인 대기에서 사용자에게 같은 ego-lite Space를 열고, 로그인 뒤 기존 회차를 재개한다. 원래 방에서 변경 근거와 조회 가능한 방문 화면을 연다.</td>
+  <td>첫 기준·무변경·읽기 범위 불일치의 외부 요약 0회. 정상 변경은 한 건 게시. 출처·계정 변경 시 새 기준을 요구하고 이전 기준의 요약 발신은 0회다. 당일 동의는 웹 변경 요약의 목적지·범위에 적용한다. 인증 화면·범위 이탈·가림 실패를 제외하고, 허용한 가림 화면은 원래 회차의 로컬 근거에서만 연다. 7일 보관·만료·삭제를 확인한다. <a href="../../agent-work/2611-desktop-first/progress/261125_005_desktop-browser.md">브라우저</a> · <a href="../../agent-work/2611-desktop-first/progress/261125_010_chat-room-web-monitoring.md">웹 모니터링</a> · <a href="../../agent-work/2611-desktop-first/progress/261126_020_daily-summary-consent.md">동의와 증거</a></td>
+</tr>
+<tr>
+  <td>문서·파일 보호</td>
+  <td>근거와 보호 범위 확인, 가명 사본·복원, 변경 전후 검토·확정·이전 판 열기를 같은 방에서 연결한다. 파일 작업은 해당 방의 가명 작업 폴더에 둔다.</td>
+  <td>MD·TXT·CSV·DOCX·XLSX·HWPX에서 가림·재검사·복원을 확인한다. 독립 견본에서 형식·PII 유형별 누락과 과탐을 기록한다. 승인 전 확정본과 원본·수식·병합을 보존한다. 원본·타 방·링크 우회 접근과 만료·범위 변경·파일 손상에서 발신과 확정 효과를 대조한다. <a href="../../agent-work/2611-desktop-first/progress/261126_023_file-pseudonymization.md">파일 사본</a> · <a href="../../agent-work/2611-desktop-first/progress/261127_007_protected-workflow-integration.md">보호 문서 조립</a> · <a href="../../agent-work/2611-desktop-first/progress/261127_006_document-publication-stage.md">확정</a></td>
+</tr>
+<tr>
+  <td>CLI 입력·작업 공간</td>
+  <td>Claude Code 최초·중간 입력과 질문 카드, 자유 답변 미리보기, 긴 입력의 확인 구간 한 개 전송, 중단과 현재 방 저장을 연결한다. Codex의 실행 중 입력은 검증한 조합부터 연다.</td>
+  <td>초기·중간 발신의 원문 노출 0건과 취소·늦은 응답의 중복 저장 0건을 확인한다. CLI 미설치·로그인 필요 상태에 준비 안내와 로컬 문서 검토를 제공한다. 키보드·한국어 입력기·보조기기로 복구 화면과 답변 카드를 확인한다. <a href="../../agent-work/2611-desktop-first/progress/261126_022_agent-chat-basics.md">채팅 입력</a> · <a href="../../agent-work/2611-desktop-first/progress/261127_009_local-runtime-stage-integration.md">실행기</a> · <a href="../../agent-work/manual-task/261126_012_native-cli-round-trip.md">실계정 재현</a> · <a href="../design-system/README.md">디자인 시스템</a></td>
+</tr>
+<tr>
+  <td>앱 실행·저장·설치</td>
+  <td>Electron에서 창 닫기·트레이·화면 메모리 해제·재열기·명시적 종료를 묶어 검증한다. 잠금 파일 기반 빌드, SQLite 이관·용량 한도·재열기, 번들 도구와 고지를 함께 확인한다.</td>
+  <td>화면 메모리 해제 뒤 예약 워커와 같은 프로필이 유지된다. 명시적 종료 후 앱이 시작한 자식 프로세스와 루프백 서버가 정리된다. 디스크 부족·저장 경합에서도 기존 원본과 확정본을 열 수 있다. <a href="../../agent-work/2611-desktop-first/progress/261125_004_macos-desktop-release.md">macOS 설치</a> · <a href="../../agent-work/2611-desktop-first/progress/261125_002_sqlite-desktop-storage.md">저장</a> · <a href="../../agent-work/2611-desktop-first/progress/261126_003_bundled-skill-packaging.md">번들 스킬과 도구</a></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>백엔드 단계 교체 검증도 병행한다. 깨끗한 환경에 wheel을 설치해 제품 경로의 단계 하나씩을 바꿔 결과와 부작용을 대조한다. 문서 확정·개인정보의 전용 평가 HTTP는 해당 모듈 태스크에서 검증하고, 데스크톱 통합에서는 제품 경로를 재현한다. <a href="../../agent-work/2611-desktop-first/progress/261125_025_agent-stage-apis.md#%EB%B0%B1%EC%97%94%EB%93%9C-%EB%AA%A8%EB%93%88%EB%B3%84-%EC%8B%A4%ED%96%89-%ED%83%9C%EC%8A%A4%ED%81%AC">단계별 작업표</a></p>
+
+</section>
+<section aria-labelledby="section-6"><h2 id="section-6">설치본에서 끝까지 확인할 업무</h2>
+<ol>
+<li>빈 프로필로 앱을 열고 같은 방에 합성 HWP/HWPX와 기준 XLSX를 붙인다. 채팅의 주기 요청을 POOKA 예약으로 확정한다. 후속 테스트에서는 트레이로 숨긴 상태, 화면 메모리를 해제한 상태, 명시적으로 종료한 상태를 각각 재현한다.</li>
+<li>트레이에서 앱이 실행 중이고 기기가 깨어 있을 때는 예정된 회차가 한 번 처리되는지 확인한다. 종료·실제 절전 중 예정 시각을 넘기면 다시 열거나 복귀해 <strong>예약</strong>에서 시작 여부를 확인한다. 종료 후 놓친 회차의 첫 작업 화면은 예약이다. 보류·건너뛰기와 실행 확인을 나눠 검증하고, 선택한 회차만 한 번 처리되는지 원래 방에서 확인한다.</li>
+<li>포털이 로그인 대기에서 멈추면 같은 Space로 복귀한다. 첫 수집은 기준을 저장하고, 같은 범위에서 새 공지가 생겼을 때 원래 방에서 변경 근거를 연다. 중단되면 마지막 단계·사유와 재개 가능 여부를 확인한다.</li>
+<li>웹과 한글 근거를 기준으로 XLSX 변경을 검토한다. 보호된 미리보기와 실전송 본문을 합성 자료로 대조한다. 각 회차의 사용자 승인까지 기존 확정본을 유지하고, 승인 뒤 새 버전과 상세 변경 내역을 확인한다. 원래 방에서 요약과 상세 변경 내역 링크를 연다. 다음 회차에서 현재 확정본을 기준으로 사용하고 이전 판도 복원한다.</li>
+<li>별도 방에서 긴 붙여넣기, 같은 실행의 추가 입력·질문 응답, 중단과 로컬 저장을 확인한다. 앱 업데이트·재기동 뒤 권한 있는 방에서 원본·결과를 다시 연다. 키보드, 최소 창 크기, 한국어 입력기와 VoiceOver 또는 NVDA로 주요 결정을 재현한다.</li>
+</ol>
+<p>제품 기본 회귀는 E2E-01~08로 추적한다. 실제 네이티브 CLI의 보호 문서와 일반 채팅을 구분해 기록한다. 이전 증거의 보호 문서용 Claude Code 2.1.71과 같은 실행 입력을 확인한 2.1.332는 각각 격리한 합성 루프백 결과다. 출시 조합의 테스트 계정에서 시작·첫 응답·추가 입력·중단·저장을 다시 확인한다. <a href="../../agent-work/2611-desktop-first/agent-pipeline-tdd.md#%EC%A0%9C%ED%92%88-e2e%EC%99%80-%EC%84%A4%EC%B9%98%EB%B3%B8-%EA%B2%80%EC%A6%9D">제품 E2E 기준</a> · <a href="../../docs/specs/protected-runtime.md">보호 실행 사양</a> · <a href="../../agent-work/2611-desktop-first/phase-1-2-e2e-report.md">E2E 증거</a></p>
+
+</section>
+<section aria-labelledby="section-7"><h2 id="section-7">설치와 성능 기준</h2>
+<div class="table-wrap" role="region" aria-labelledby="section-7" tabindex="0">
+<table>
+<thead>
+<tr>
+  <th scope="col">대상</th>
+  <th scope="col">설치 검증</th>
+  <th scope="col">자원과 재현 증거</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><strong>macOS arm64</strong></td>
+  <td>잠금 파일로 DMG를 빌드한다. Developer ID 서명·공증한 설치본을 클린 환경에서 열고, 샘플 데이터가 있는 이전 설치에서 업데이트한다. 업데이트 중단·실패 때 직전 파일과 프로필이 보존되는지 확인한다. 실제 산출물에서 OfficeCLI·kordoc·Archify 실행과 서드파티 고지를 확인한다. kordoc의 NOTICE에 연결된 누락 라이선스 파일도 <a href="../../agent-work/2611-desktop-first/progress/261126_003_bundled-skill-packaging.md">번들 태스크</a>에서 확인한다.</td>
+  <td>첫 입력 준비, 트레이 유휴, 화면 메모리 해제, 재열기와 문서 승인까지 측정한다. 기존 M2 Pro 32 GiB에서 트레이 RSS 중앙값은 933.0~937.3 MiB, 화면 해제 후 561.4 MiB였다. 새 배포 후보에서 동일 시나리오를 재측정한다. <a href="../../agent-work/2611-desktop-first/progress/261125_004_macos-desktop-release.md">macOS 태스크</a> · <a href="../../docs/known-limitations.md">기존 실측</a></td>
+</tr>
+<tr>
+  <td><strong>Windows 8 GB·외장 GPU 없음</strong></td>
+  <td>NSIS 설치·업데이트 후 설치된 실행 파일에서 대표 업무를 재현한다. 자동 시작, 절전·트레이·워크벤치 복귀, 명시적 종료와 CIM 프로세스 트리를 확인한다. 경량 PII 경로로 로컬 검사 후 사용자가 승인한 앱 관리 또는 사내 실행 경로에서 보호 문서를 검증한다. 같은 실행에 입력을 추가하는 CLI 조합은 Windows에서 별도로 적격 검증하고, 미지원 상태에서도 초안을 유지하고 지원 안내를 표시하는지 확인한다. 단일 설치 파일과 THIRD_PARTY_NOTICES.md를 GitHub Releases에 올릴 수 있는 산출물로 검증한다.</td>
+  <td>전체 앱 트레이 유휴 <strong>300 MB 이하</strong>, 문서·PII 처리 피크 <strong>700 MB 이하</strong>를 목표로 측정한다. FastAPI+NER 동시 피크 350 MB 이하, 추출물 CPU 150 ms 미만, 추가 설치 약 50 MB는 하위 경로 목표다. 목표 미달 시 관측값과 운영 제약을 남겨 공개 범위를 정한다. <a href="../../agent-work/2611-desktop-first/pending/261126_005_windows-desktop-release.md">Windows 설치</a> · <a href="../../agent-work/2611-desktop-first/pending/261126_004_windows-light-pii-gateway.md">경량 PII</a></td>
+</tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li>고정된 네이티브 도구를 준비한 뒤 <code>make desktop-package</code>, <code>npm --prefix desktop test</code>, <code>npm --prefix desktop run test:smoke</code>를 실행한다. CI에서는 수동 패키지 워크플로를 실행한다. 현재 워크플로는 서명 전 패키지와 자동 스모크를 기준으로 쓴다. 공개 배포 후보의 OS별 서명 정책과 설치 검증은 별도로 추적한다. 실제 DMG·NSIS 검증에서는 <code>POOKA_SMOKE_EXECUTABLE</code>을 그 설치본의 실행 파일로 지정한다. 빈 프로필과 업데이트, 계정 왕복, 물리 절전 결과를 각각 기록한다. <a href="../../.github/workflows/desktop-package.yml">패키지 워크플로</a> · <a href="../../desktop/smoke.cjs">스모크 설정</a></li>
+<li>앱 전체 프로세스 트리를 같은 시각에 표본화한다. 첫 기동 15초·1초 간격, 트레이 유휴 60초·1초 간격, 업무 60초·0.5초 간격은 기존 재현 명령의 출발점이다. 업무 표본은 실행 시작 전부터 승인까지 수집한다. 앱이 시작한 외부 도구와 별도로 열린 브라우저·모델 서버의 사용량을 구분하고, macOS RSS와 Windows Working Set은 각각의 OS 내 기준으로 비교한다. <a href="../../docs/testing.md#desktop-process-tree-memory">메모리 재현 명령</a></li>
+<li>모듈 후보는 같은 정답과 측정 범위에서 p50·p95를 먼저 비교한다. 후보 채택 여부는 대표 업무의 지연, 가림 정확도, 형식 보존, 설치 용량과 재시작 동작으로 결정한다. 현재 Electron 구조에서 먼저 설치본 기준을 얻고, Tauri·Wails는 같은 사이드카와 업무로 별도 검증할 후보로 둔다. <a href="../module-benchmarks/README.md">모듈 비교 방법</a></li>
+</ul>
+
+</section>
+<section aria-labelledby="section-8"><h2 id="section-8">Phase 2 데스크톱 계획</h2>
+<div class="table-wrap" role="region" aria-labelledby="section-8" tabindex="0">
+<table>
+<thead>
+<tr>
+  <th scope="col">순서</th>
+  <th scope="col">작업</th>
+  <th scope="col">확인할 결과</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>1</td>
+  <td>한국어 인식 모델과 독립 견본을 고정한다. 현재 RapidOCR 번들의 기본 인식 설정 <code>ch</code>를 기준으로, 고정 한국어 RapidOCR와 Tesseract <code>kor</code>를 비교한다.</td>
+  <td>인쇄체·스크린샷·표·작은 글씨의 민감 글자 재현율과 유형별 누락·과탐을 남긴다. F4의 민감 글자 재현율 99% 목표와 값 단위 완전 가림을 각각 확인한다. <a href="../module-benchmarks/document-candidates.md#phase-2-ocr%EB%B9%84%EB%AC%B8%EC%9E%90-%EC%98%81%EC%97%AD">OCR 후보</a></td>
+</tr>
+<tr>
+  <td>2</td>
+  <td>단일 이미지에서 확인한 영구 가림을 지원할 삽입 이미지·스캔 묶음으로 확장한다. 원본 보기, 보호 사본 미리보기, 추가 가림, 결과 상태·취소를 POOKA 디자인 시스템에 맞춰 연결한다.</td>
+  <td>픽셀·문서 관계·썸네일·메타데이터의 원래 값 잔여 0건과 재검사를 확인한다. AI에는 확인된 가림값의 치환자를 보낸다. 불확실하거나 검사에 실패한 결과는 발신을 보류한다.</td>
+</tr>
+<tr>
+  <td>3</td>
+  <td>설치본에서 CPU로 화면 캡처 한 장과 100쪽 묶음을 측정한다. 쪽 단위 진행·취소, 재기동 후 임시 자료 정리와 오프라인 모델 가용성도 검증한다.</td>
+  <td>한 장 2초 목표와 100쪽 진행·취소, 피크 메모리, 패키지 증가량을 기록한다. 실패·취소·크래시에서 검사 전 파일과 부분 결과의 외부 발신 0건을 확인한다. OCR 모델·코덱·도구의 고지와 플랫폼별 배포 범위를 확인한다. <a href="../../agent-work/2611-desktop-first/progress/261127_015_image-prompt-masking.md">이미지 작업</a> · <a href="../file-pseudonymization/README.md#phase-2-%EC%9D%B4%EB%AF%B8%EC%A7%80-%EA%B2%80%EC%A6%9D-f4">F4 수용 기준</a></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Phase 2의 후보 평가와 합성 견본 제작은 Phase 1과 병행한다. 제품 발신은 해당 형식·OS 조합의 F4 검증과 Phase 1의 권한·로컬 보호·승인 경계를 함께 통과한 뒤 연다. <a href="../../agent-work/roadmap-decisions.md#phase-2--%EC%9D%B4%EB%AF%B8%EC%A7%80-%EB%B3%B4%ED%98%B8-%EA%B2%B0%EC%A0%95">Phase 2 결정</a></p>
+
+</section>
+<section aria-labelledby="section-9"><h2 id="section-9">출고 전에 확정할 범위</h2>
+<ul>
+<li><strong>OS와 배포.</strong> 최소 OS 버전·아키텍처·배포 채널, Windows 서명 시점, 같은 실행의 CLI 입력 지원 범위, 300/700 MB 목표 미달 시 첫 공개 범위를 정한다. 업데이트 실패 시 복구 절차와 제거 후 프로필 보존·삭제 동작을 정하고 OS별로 시험한다. 기존 Windows 태스크는 서명을 후속으로 두고 있다. <a href="../../agent-work/roadmap-decisions.md#macoswindows%EC%99%80-%EC%84%A4%EC%B9%98%EB%B3%B8">OS-01~05</a></li>
+<li><strong>첫 업무 범위.</strong> 가린 방문 화면을 첫 설치본의 필수 기능으로 둘지 정한다. 실제 HWP/HWPX에서 Word 생성·미리보기·다운로드와 단일 XLSX 수락, 새 공지 자동 준비는 Mac 출고 범위에 채택했다. 보호 근거를 인용하는 별도 보고서의 DOCX 생성은 별도 작업에서 추적한다. 독립 한국어 품질 표본의 구성과 합격선은 해당 작업에서 결정한다. <a href="../../agent-work/roadmap-decisions.md">결정 검토</a> · <a href="../../agent-work/2611-desktop-first/pending/261126_002_protected-docx-output.md">보호 DOCX 작업</a></li>
+<li><strong>이미지 공개 범위.</strong> 첫 지원 컨테이너, 손글씨·도장·얼굴·서명의 처리와, 독립 품질을 충족하지 못한 영역의 기본 행동을 정한다. <a href="../../agent-work/roadmap-decisions.md#phase-2--%EC%9D%B4%EB%AF%B8%EC%A7%80-%EB%B3%B4%ED%98%B8-%EA%B2%B0%EC%A0%95">Phase 2 결정</a></li>
+</ul>
+
+</section>
+<section aria-labelledby="section-10"><h2 id="section-10">진행 기록</h2>
+<p>2026-11-27 <a href="../reports/desktop-checklist-cycle-2026-11-27.html">데스크톱 기획 점검과 반복 체크리스트</a>에서 S18의 등록·게시·회차별 확인과 다음 구현이 필요한 화면을 추적한다.</p>
+<div class="table-wrap" role="region" aria-labelledby="section-10" tabindex="0">
+<table>
+<thead>
+<tr>
+  <th scope="col">체크포인트</th>
+  <th scope="col">초기 상태</th>
+  <th scope="col">결과를 기록할 곳</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>arm64 번들 기준선</td>
+  <td>서명 전 스모크 확인</td>
+  <td><a href="../../agent-work/2611-desktop-first/phase-1-2-e2e-report.md">모듈 E2E</a></td>
+</tr>
+<tr>
+  <td>Phase 1 기능과 macOS 배포 후보</td>
+  <td>일반 채팅 실계정 검증 기록 있음. 배포 후보의 계정·서명·공증·업데이트 검증 대기</td>
+  <td><a href="../../agent-work/2611-desktop-first/v1-checkpoints.md">v1 체크포인트</a> · <a href="../../agent-work/2611-desktop-first/progress/261125_004_macos-desktop-release.md">macOS</a></td>
+</tr>
+<tr>
+  <td>Windows 동일 업무와 자원 실측</td>
+  <td>계획, Windows 8 GB 실기기 검증 대기</td>
+  <td><a href="../../agent-work/2611-desktop-first/pending/261126_005_windows-desktop-release.md">Windows</a></td>
+</tr>
+<tr>
+  <td>Phase 2 한국어·삽입 이미지·다중 페이지</td>
+  <td>단일 합성 이미지 확인, 확장 검증 대기</td>
+  <td><a href="../file-pseudonymization/f4-image-research.md">이미지 연구 기록</a> · <a href="../../agent-work/2611-desktop-first/progress/261127_015_image-prompt-masking.md">이미지 작업</a></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>각 작업을 마칠 때 기존 태스크에 검증 날짜(KST), 빌드·OS·실행기/모델, 명령과 판정, 산출물 경로, 남은 조건을 기록한다. 마일스톤의 수용 기준이 바뀌면 <a href="../../agent-work/2611-desktop-first/v1-checkpoints.md">v1 체크포인트</a>와 <a href="../../agent-work/roadmap.md">로드맵</a>을 함께 갱신한다.</p>
+
+</section>
+</main>
+  </div>
+  <script>
+    (() => {
+      "use strict";
+      if (document.body.dataset.documentId === "index") return;
+      const main = document.querySelector("main");
+      const actions = document.getElementById("report-actions");
+      const edit = document.getElementById("edit-report");
+      const help = document.getElementById("edit-help");
+      const status = document.getElementById("report-status");
+      const fieldSelector = "h1, h2, h3, .summary, .meta dt, .meta dd, section p, section li, th, td, pre code";
+      let editing = false;
+      let dirty = false;
+
+      function setEditing(enabled) {
+        editing = enabled;
+        for (const field of main.querySelectorAll(fieldSelector)) {
+          if (enabled && !field.closest("nav") && !field.querySelector(fieldSelector)) {
+            field.setAttribute("contenteditable", "plaintext-only");
+          } else {
+            field.removeAttribute("contenteditable");
+          }
+        }
+        main.querySelectorAll("[data-row-tools]").forEach(tools => tools.remove());
+        if (enabled) main.querySelectorAll("table").forEach(addTableTools);
+        edit.setAttribute("aria-pressed", String(enabled));
+        edit.textContent = enabled ? "편집 마침" : "편집";
+        help.hidden = !enabled;
+        status.className = !enabled && dirty ? "notice" : "sr-only";
+        status.textContent = enabled ? help.textContent : (dirty ? "편집을 마쳤습니다. HTML 저장으로 변경 내용을 보관하세요." : "편집을 마쳤습니다.");
+      }
+
+      function addTableTools(table) {
+        const body = table.tBodies[0];
+        const width = table.tHead?.rows[0]?.cells.length;
+        if (!body || !width) return;
+        const controls = document.createElement("div");
+        controls.className = "row-tools";
+        controls.setAttribute("data-row-tools", "");
+        controls.setAttribute("role", "group");
+        const heading = table.closest("section").querySelector("h2");
+        controls.setAttribute("aria-labelledby", heading.id);
+
+        function button(label, action) {
+          const element = document.createElement("button");
+          element.type = "button";
+          element.textContent = label;
+          element.addEventListener("click", action);
+          controls.append(element);
+          return element;
+        }
+
+        button("행 추가", () => {
+          const row = body.insertRow();
+          for (let i = 0; i < width; i++) row.insertCell().setAttribute("contenteditable", "plaintext-only");
+          remove.disabled = false;
+          dirty = true;
+          row.cells[0].focus();
+          status.textContent = heading.textContent + " 표 끝에 행을 추가했습니다.";
+        });
+        let removed = null;
+        let removedIndex = 0;
+        const remove = button("마지막 행 삭제", () => {
+          removedIndex = body.rows.length - 1;
+          removed = body.rows[removedIndex];
+          if (!removed) return;
+          removed.remove();
+          dirty = true;
+          remove.disabled = body.rows.length === 0;
+          undo.hidden = false;
+          undo.focus();
+          status.textContent = heading.textContent + " 표의 마지막 행을 삭제했습니다.";
+        });
+        const undo = button("삭제 취소", () => {
+          if (!removed) return;
+          body.insertBefore(removed, body.rows[removedIndex] || null);
+          removed = null;
+          undo.hidden = true;
+          remove.disabled = false;
+          remove.focus();
+          status.textContent = "삭제한 행을 복원했습니다.";
+        });
+        remove.disabled = body.rows.length === 0;
+        undo.hidden = true;
+        (table.closest(".table-wrap") || table).after(controls);
+      }
+
+      function filenameForTitle(title, fallback) {
+        const cleaned = title.normalize("NFC")
+          .replace(/[<>:"/\\|?*\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, " ")
+          .replace(/\s+/g, " ").replace(/\.html?$/i, "").trim();
+        const short = Array.from(cleaned).slice(0, 60).join("").replace(/^[. ]+|[. ]+$/g, "");
+        if (!short) return fallback;
+        const reserved = /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|(?:com|lpt)[0-9¹²³]) *(?:\.|$)/i;
+        return reserved.test(short) ? "_" + short : short;
+      }
+
+      // Reopening a saved report starts in reading mode and rebuilds the editor.
+      function saveReport() {
+        const copy = document.documentElement.cloneNode(true);
+        copy.querySelectorAll("[data-row-tools]").forEach(tools => tools.remove());
+        copy.querySelectorAll("[contenteditable]").forEach(field => field.removeAttribute("contenteditable"));
+        copy.querySelector("#report-actions").hidden = true;
+        copy.querySelector("#edit-help").hidden = true;
+        const editCopy = copy.querySelector("#edit-report");
+        editCopy.textContent = "편집";
+        editCopy.setAttribute("aria-pressed", "false");
+        const statusCopy = copy.querySelector("#report-status");
+        statusCopy.textContent = "";
+        statusCopy.className = "sr-only";
+        const bodyCopy = copy.querySelector("body");
+        const documentId = bodyCopy.dataset.documentId;
+        const fromTemplate = documentId.endsWith("-template");
+        const kind = copy.querySelector(".kind");
+        const heading = copy.querySelector("main h1");
+        if (fromTemplate) {
+          kind.textContent = kind.textContent.replace(/\s+양식$/, "");
+          bodyCopy.dataset.documentId = documentId.slice(0, -"-template".length);
+          bodyCopy.setAttribute("data-named-report", "");
+        }
+        const title = heading.textContent.trim() || kind.textContent.trim() || "POOKA 보고서";
+        if (!heading.textContent.trim()) heading.textContent = title;
+        copy.querySelector("title").textContent = title;
+        const filename = bodyCopy.hasAttribute("data-named-report")
+          ? filenameForTitle(title, bodyCopy.dataset.documentId)
+          : documentId;
+        const blob = new Blob(["<!doctype html>\n", copy.outerHTML], { type: "text/html;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename + ".html";
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+        dirty = false;
+        status.className = "notice";
+        status.textContent = "HTML 파일 다운로드를 시작했습니다.";
+      }
+
+      main.addEventListener("input", event => {
+        if (!editing) return;
+        if (!dirty) {
+          status.className = "sr-only";
+          status.textContent = "";
+        }
+        dirty = true;
+        event.target.closest("[contenteditable]")?.setAttribute("data-edited-text", "");
+        const heading = event.target.closest("h1, h2, h3");
+        if (!heading) return;
+        if (heading.tagName === "H1") document.title = heading.textContent.trim() || "POOKA 보고서";
+        if (heading.id) {
+          for (const link of main.querySelectorAll("nav a[href^='#']")) {
+            if (link.hash === "#" + heading.id) link.textContent = heading.textContent;
+          }
+        }
+      });
+      // A URL or markup pasted into a field is text. Keep source links usable in reading mode.
+      main.addEventListener("drop", event => { if (editing) event.preventDefault(); });
+      main.addEventListener("click", event => {
+        if (editing && event.target.closest("[contenteditable] a")) event.preventDefault();
+      });
+      edit.addEventListener("click", () => setEditing(!editing));
+      document.getElementById("save-report").addEventListener("click", saveReport);
+      document.getElementById("print-report").addEventListener("click", () => window.print());
+      actions.hidden = false;
+    })();
+  </script>
+</body>
+</html>

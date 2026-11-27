@@ -4,6 +4,7 @@ const {
   session,
   Menu,
   Tray,
+  powerMonitor,
   dialog,
   shell,
 } = require("electron");
@@ -21,6 +22,7 @@ const {
   workspaceController,
 } = require("./runtime.cjs");
 
+const { registerWorkspaceView } = require("./workspace-view.cjs");
 const { isLocalDocument, openDocument } = require("./preview.cjs");
 
 const children = new Set();
@@ -52,18 +54,35 @@ async function start() {
     ? path.join(process.resourcesPath, "runtime")
     : path.join(__dirname, "..");
   const data = app.getPath("userData");
+  const powerState = path.join(data, "monitor-power");
+  fs.rmSync(powerState, { force: true });
+  function recordPower(value) {
+    const pending = powerState + ".new";
+    try {
+      fs.writeFileSync(pending, value, { mode: 0o600 });
+      fs.renameSync(pending, powerState);
+    } catch {
+      console.error("Could not record desktop power state.");
+    }
+  }
+  powerMonitor.on("suspend", () => recordPower("suspended"));
+  powerMonitor.on("resume", () => recordPower(String(Date.now())));
   const p = paths(root, app.isPackaged);
   const secret = randomBytes(32).toString("hex");
   const accountKey = signingKey(data);
   const bin = path.join(p.backend, ".bin");
+  const scriptedDemo =
+    process.env.POOKA_SMOKE_DEMO === "1" &&
+    !!app.commandLine.getSwitchValue("user-data-dir");
   const env = {
     ...process.env,
     AGENT_KIT_SESSION: secret,
     SECRET_KEY: accountKey,
     API_KEY: accountKey.slice(0, 42),
     DEBUG: "false",
+    POOKA_MONITOR_POWER_STATE: powerState,
     ENVIRONMENT: "local",
-    AI_MODEL: process.env.AI_MODEL || "demo",
+    AI_MODEL: scriptedDemo ? "demo" : "cli",
     PII_MODE: "rules",
     PII_STRICT: "true",
     MEDIA_DIR: path.join(data, "media"),
@@ -77,10 +96,11 @@ async function start() {
     ARCHIFY_DIR: path.join(bin, "archify"),
     PATH: [
       path.join(os.homedir(), ".local", "bin"),
-      "/opt/homebrew/bin",
-      "/usr/local/bin",
+      ...(process.platform === "win32"
+        ? [process.env.APPDATA && path.join(process.env.APPDATA, "npm")]
+        : ["/opt/homebrew/bin", "/usr/local/bin"]),
       process.env.PATH,
-    ].join(path.delimiter),
+    ].filter(Boolean).join(path.delimiter),
     PYTHONDONTWRITEBYTECODE: "1",
     PYTHONUTF8: "1",
     NEXT_TELEMETRY_DISABLED: "1",
@@ -109,6 +129,7 @@ async function start() {
     AGENT_KIT_SESSION: secret,
     BACKEND_URL: apiURL,
     NODE_ENV: "production",
+    POOKA_SMOKE_DEMO: scriptedDemo ? "1" : "0",
     NEXT_TELEMETRY_DISABLED: "1",
     COOKIE_SECURE: "false",
     PATH: env.PATH,
@@ -217,6 +238,7 @@ async function start() {
         },
       });
       window = view;
+      registerWorkspaceView(view.webContents, ui, data);
       view.webContents.on("will-navigate", (event, url) => {
         if (new URL(url).origin !== ui) event.preventDefault();
       });
