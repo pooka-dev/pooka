@@ -2,16 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 
-const options = {
-  density: ["standard", "compact", "comfortable"],
-  roomWidth: ["standard", "narrow", "wide"],
-  readingWidth: ["standard", "focused", "full"],
-  uiScale: ["100", "90", "110", "125", "150"],
-  chatFont: ["app", "systemSans", "systemSerif"],
-  chatSize: ["14", "12", "16", "18"],
-  theme: ["system", "light", "dark"],
-};
-const fields = Object.entries(options);
+const { fields, isValue, readValues } = require("./workspace-view-values.cjs");
 
 function readWorkspaceView(profile) {
   let stored;
@@ -19,19 +10,17 @@ function readWorkspaceView(profile) {
     stored = JSON.parse(
       fs.readFileSync(path.join(profile, "workspace-view.json"), "utf8"),
     );
+    if (!stored || typeof stored !== "object" || Array.isArray(stored)) {
+      throw new TypeError("Invalid workspace view settings");
+    }
   } catch (error) {
-    // Missing or stale JSON should not block the first render. Report a real
-    // storage failure to the workspace controls so the user can retry.
-    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) {
+    if (error.code !== "ENOENT") {
       throw new Error("Could not read workspace view");
     }
   }
-  const view = {};
-  for (const [key, values] of fields) {
-    if (values.includes(stored?.[key])) view[key] = stored[key];
-    // A missing theme lets the renderer migrate a same-origin legacy theme once.
-    else if (key !== "theme") view[key] = values[0];
-  }
+  const view = readValues(stored);
+  // A missing theme lets the renderer migrate a same-origin legacy theme once.
+  if (!isValue("theme", stored?.theme)) delete view.theme;
   return view;
 }
 
@@ -40,7 +29,7 @@ function writeWorkspaceView(profile, view) {
     !view ||
     typeof view !== "object" ||
     Object.keys(view).length !== fields.length ||
-    fields.some(([key, values]) => !Object.hasOwn(view, key) || !values.includes(view[key]))
+    fields.some((key) => !Object.hasOwn(view, key) || !isValue(key, view[key]))
   ) {
     throw new TypeError("Invalid workspace view");
   }
@@ -49,7 +38,7 @@ function writeWorkspaceView(profile, view) {
   // Writes from this app's single main process finish in IPC order. A reader
   // can only see the old or the new settings, including during renderer retirement.
   try {
-    const json = JSON.stringify(Object.fromEntries(fields.map(([key]) => [key, view[key]])));
+    const json = JSON.stringify(Object.fromEntries(fields.map((key) => [key, view[key]])), null, 2) + "\n";
     fs.writeFileSync(temp, json, { mode: 0o600, flag: "wx" });
     fs.renameSync(temp, target);
   } catch {

@@ -21,6 +21,8 @@
       "preload.cjs",
       "preview.cjs",
       "workspace-view.cjs",
+      "workspace-view-options.json",
+      "workspace-view-values.cjs",
       "approved-export.cjs",
       "package.json",
       "tray.png"

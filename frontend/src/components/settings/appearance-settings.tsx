@@ -5,17 +5,23 @@ import { ThemeToggle } from "@/components/theme";
 import { Button } from "@/components/ui/button";
 import {
   workspaceViewDefaults as defaults,
-  workspaceViewOptions as options,
+  workspaceViewRanges as ranges,
+  initializeWorkspaceView,
   useWorkspaceViewStore,
 } from "@/stores/workspace-view-store";
-import { AppearanceChoice } from "./appearance-choice";
+import { AppearanceFont } from "./appearance-font";
+import { AppearanceRange } from "./appearance-range";
 import { SectionCard } from "./settings-section";
 
-const interfaceDefaults = { theme: defaults.theme, uiScale: defaults.uiScale };
+const interfaceDefaults = {
+  theme: defaults.theme, accent: defaults.accent, uiScale: defaults.uiScale, uiFont: defaults.uiFont,
+};
 const chatDefaults = {
   chatFont: defaults.chatFont,
   chatSize: defaults.chatSize,
+  chatLineHeight: defaults.chatLineHeight,
   readingWidth: defaults.readingWidth,
+  readingFullWidth: defaults.readingFullWidth,
 };
 const listDefaults = { roomWidth: defaults.roomWidth, density: defaults.density };
 
@@ -42,13 +48,14 @@ export function AppearanceSettings() {
   return (
     <div className="grid min-w-0 gap-4">
       <p className="text-meta text-muted-foreground">{t("appliesLocally")}</p>
-      {view.error && (
+      {(view.loadError || view.error) && (
         <div className="text-body rounded-card border-status-danger/30 bg-status-danger/10 flex flex-wrap items-center justify-between gap-2 border p-3">
           <p role="status" className="text-status-danger">
-            {t("saveError")}
+            {t(view.loadError ? "loadError" : "saveError")}
           </p>
-          <Button type="button" variant="outline" size="compact" onClick={view.retrySave}>
-            {t("retrySave")}
+          <Button type="button" variant="outline" size="compact"
+            onClick={view.loadError ? initializeWorkspaceView : view.retrySave}>
+            {t(view.loadError ? "retryLoad" : "retrySave")}
           </Button>
         </div>
       )}
@@ -61,14 +68,16 @@ export function AppearanceSettings() {
             <p className="text-body mb-1.5 font-medium">{t("scheme")}</p>
             <ThemeToggle variant="options" />
           </div>
-          <AppearanceChoice
-            label={t("interface.scale")}
-            choices={options.uiScale}
-            current={view.uiScale}
-            text={(scale) => t("interface.scaleValue", { value: scale })}
-            onChange={(uiScale) => setView({ uiScale })}
-            disabled={!ready}
-          />
+          <label className="text-body flex flex-wrap items-center gap-3 font-medium">
+            {t("interface.accent")}
+            <input type="color" className="focus-visible:outline-ring size-9 rounded-sm focus-visible:outline-2"
+              value={view.accent === "default" ? "#737373" : view.accent}
+              disabled={!ready} onChange={(event) => setView({ accent: event.currentTarget.value })} />
+          </label>
+          <AppearanceRange label={t("interface.scale")} {...ranges.uiScale} value={view.uiScale}
+            unit="%" onChange={(uiScale) => setView({ uiScale })} disabled={!ready} />
+          <AppearanceFont label={t("interface.font")} value={view.uiFont}
+            onChange={(uiFont) => setView({ uiFont })} disabled={!ready} />
         </div>
       </SectionCard>
       <SectionCard
@@ -77,30 +86,20 @@ export function AppearanceSettings() {
         action={reset(chatDefaults, t("chat.reset"))}
       >
         <div className="grid gap-3">
-          <AppearanceChoice
-            label={t("chat.font")}
-            choices={options.chatFont}
-            current={view.chatFont}
-            text={(font) => t(`chat.${font}`)}
-            onChange={(chatFont) => setView({ chatFont })}
-            disabled={!ready}
-          />
-          <AppearanceChoice
-            label={t("chat.size")}
-            choices={options.chatSize}
-            current={view.chatSize}
-            text={(size) => t("chat.sizeValue", { value: size })}
-            onChange={(chatSize) => setView({ chatSize })}
-            disabled={!ready}
-          />
-          <AppearanceChoice
-            label={t("workspaceLayout.reading")}
-            choices={options.readingWidth}
-            current={view.readingWidth}
-            text={(width) => t(`workspaceLayout.${width}`)}
-            onChange={(readingWidth) => setView({ readingWidth })}
-            disabled={!ready}
-          />
+          <AppearanceFont label={t("chat.font")} value={view.chatFont}
+            onChange={(chatFont) => setView({ chatFont })} disabled={!ready} />
+          <AppearanceRange label={t("chat.size")} {...ranges.chatSize} value={view.chatSize}
+            unit=" px" onChange={(chatSize) => setView({ chatSize })} disabled={!ready} />
+          <AppearanceRange label={t("chat.lineHeight")} {...ranges.chatLineHeight} value={view.chatLineHeight}
+            unit="%" onChange={(chatLineHeight) => setView({ chatLineHeight })} disabled={!ready} />
+          <AppearanceRange label={t("workspaceLayout.reading")} {...ranges.readingWidth}
+            value={view.readingWidth}
+            unit=" px" onChange={(readingWidth) => setView({ readingWidth })} disabled={!ready || view.readingFullWidth} />
+          <label className="text-body flex items-center gap-2">
+            <input type="checkbox" checked={view.readingFullWidth} disabled={!ready}
+              onChange={(event) => setView({ readingFullWidth: event.target.checked })} />
+            {t("workspaceLayout.full")}
+          </label>
           <div className="bg-muted rounded-card min-w-0 space-y-1.5 p-3">
             <p className="text-meta text-muted-foreground">{t("chat.preview")}</p>
             <p className="text-chat-content wrap-anywhere">
@@ -119,22 +118,10 @@ export function AppearanceSettings() {
         action={reset(listDefaults, t("workspaceLayout.reset"))}
       >
         <div className="grid gap-3">
-          <AppearanceChoice
-            label={t("workspaceLayout.width")}
-            choices={options.roomWidth}
-            current={view.roomWidth}
-            text={(width) => t(`workspaceLayout.${width}`)}
-            onChange={(roomWidth) => setView({ roomWidth })}
-            disabled={!ready}
-          />
-          <AppearanceChoice
-            label={t("workspaceLayout.density")}
-            choices={options.density}
-            current={view.density}
-            text={(density) => t(`workspaceLayout.${density}`)}
-            onChange={(density) => setView({ density })}
-            disabled={!ready}
-          />
+          <AppearanceRange label={t("workspaceLayout.width")} {...ranges.roomWidth} value={view.roomWidth}
+            unit=" px" onChange={(roomWidth) => setView({ roomWidth })} disabled={!ready} />
+          <AppearanceRange label={t("workspaceLayout.density")} {...ranges.density} value={view.density}
+            unit=" px" onChange={(density) => setView({ density })} disabled={!ready} />
         </div>
       </SectionCard>
     </div>

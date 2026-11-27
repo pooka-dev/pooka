@@ -18,14 +18,17 @@ const fixtures = path.resolve(__dirname, "../backend/tests/fixtures/documents");
 const demoPrompt = "Show the local demo report.";
 
 const { packagedExecutable } = require("./packaged-executable.cjs");
+const { defaults } = require("./workspace-view-options.json");
 const workspaceView = {
-  density: "compact",
-  roomWidth: "wide",
-  readingWidth: "focused",
+  ...defaults,
+  density: 28,
+  roomWidth: 287,
+  readingWidth: 735,
   theme: "dark",
-  uiScale: "110",
+  uiScale: 110,
   chatFont: "systemSerif",
-  chatSize: "18",
+  chatSize: 18,
+  chatLineHeight: 160,
 };
 
 // Simulate an installed profile using only this test's disposable data. SQLite backup
@@ -528,7 +531,7 @@ async function checkMemoryRelease(app, page, profileInfo, approved) {
     await restored.evaluate(() => window.agentKitDesktop.getWorkspaceView()),
     workspaceView,
   );
-  await restored.locator('aside[data-room-width="wide"]').waitFor();
+  await restored.locator(`aside[data-room-width="${workspaceView.roomWidth}"]`).waitFor();
   await restored.locator("html.dark").waitFor();
   assert.deepEqual(result, {
     file: true,
@@ -595,18 +598,23 @@ test(
         await checkChatControls(page);
         const viewSettings = await page.evaluate(() => window.agentKitDesktop.getWorkspaceView());
         if (launch === 0) {
-          assert.deepEqual(viewSettings, {
-            density: "standard", roomWidth: "standard", readingWidth: "standard",
-            uiScale: "100", chatFont: "app", chatSize: "14",
-          });
+          const { theme: _theme, ...withoutTheme } = defaults;
+          assert.deepEqual(viewSettings, withoutTheme);
           const layoutButton = page.getByRole("button", { name: "Appearance settings" });
           await layoutButton.click();
           const panel = page.getByRole("dialog", { name: "Appearance settings" });
-          for (const option of Object.values(workspaceView)) {
-            const radio = panel.locator('input[type="radio"][value="' + option + '"]');
-            await radio.focus();
-            await page.keyboard.press("Space");
-            assert.ok(await radio.isChecked());
+          await panel.getByRole("radio", { name: "Dark" }).focus();
+          await page.keyboard.press("Space");
+          await panel.getByRole("combobox", { name: "Chat font" }).selectOption("systemSerif");
+          for (const [label, key] of [
+            ["Row spacing", "density"], ["List width", "roomWidth"], ["Reading width", "readingWidth"],
+            ["Interface size", "uiScale"], ["Chat text size", "chatSize"], ["Chat line spacing", "chatLineHeight"],
+          ]) {
+            await panel.getByRole("slider", { name: label }).evaluate((input, next) => {
+              Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, next);
+              input.dispatchEvent(new Event("input", { bubbles: true }));
+              input.dispatchEvent(new Event("change", { bubbles: true }));
+            }, String(workspaceView[key]));
           }
           await page.keyboard.press("Escape");
           assert.deepEqual(await page.evaluate(() => window.agentKitDesktop.getWorkspaceView()), workspaceView);

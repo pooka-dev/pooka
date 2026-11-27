@@ -93,8 +93,10 @@
     "title": "Appearance settings",
     "close": "Close appearance settings",
     "appliesLocally": "Changes apply immediately and are saved on this device.",
-    "saveError": "Couldn’t load or save your appearance settings.",
+    "saveError": "Couldn’t save your appearance settings.",
     "retrySave": "Save current settings",
+    "loadError": "Couldn’t read the settings JSON. Reload it to continue editing.",
+    "retryLoad": "Reload settings",
     "scheme": "Color scheme",
     "light": "Light",
     "dark": "Dark",
@@ -104,7 +106,8 @@
     "interface": {
       "title": "Interface",
       "scale": "Interface size",
-      "scaleValue": "{value}%",
+      "font": "Interface font",
+      "accent": "Theme accent color",
       "reset": "Restore interface defaults"
     },
     "chat": {
@@ -115,7 +118,10 @@
       "systemSans": "System sans serif",
       "systemSerif": "System serif",
       "size": "Chat text size",
-      "sizeValue": "{value} px",
+      "lineHeight": "Chat line spacing",
+      "customFont": "Custom font",
+      "localFont": "Installed font family",
+      "applyFont": "Apply font",
       "preview": "Text preview",
       "reset": "Restore chat defaults"
     },
@@ -125,13 +131,7 @@
       "width": "List width",
       "density": "Row spacing",
       "reading": "Reading width",
-      "focused": "Focused",
-      "full": "Full",
-      "narrow": "Narrow",
-      "standard": "Standard",
-      "wide": "Wide",
-      "compact": "Compact",
-      "comfortable": "Roomy",
+      "full": "Use full chat width",
       "reset": "Restore list defaults"
     }
   },

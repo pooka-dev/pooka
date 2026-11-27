@@ -338,12 +338,12 @@
     font-family: var(--font-display);
   }
   .font-body {
-    font-family: var(--font-body);
+    font-family: var(--pooka-body-font, var(--font-body));
   }
   .text-chat-content {
     font-family: var(--pooka-chat-font, var(--font-body));
     font-size: var(--pooka-chat-size, var(--text-body));
-    line-height: max(var(--text-body--line-height), 1.4em);
+    line-height: var(--pooka-chat-line-height, 1.45);
   }
   .font-accent {
     font-family: var(--font-accent);
