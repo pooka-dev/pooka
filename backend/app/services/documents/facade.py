@@ -282,6 +282,15 @@ class DocumentService:
         run = await repo.get(self.db, self.room, run_id)
         return self.read(run, await repo.head(self.db, self.room, run.workbook_id))
 
+    async def approved_file(self, run_id: UUID) -> tuple[str, bytes]:
+        run = await repo.get(self.db, self.room, run_id)
+        if run.status != "APPROVED" or not run.draft_file_id or not run.draft_sha256:
+            raise NotFoundError("승인된 문서 버전을 찾을 수 없습니다.")
+        file, content = await self.load(run.draft_file_id)
+        if digest(content) != run.draft_sha256:
+            raise repo.conflict()
+        return file.filename, content
+
     async def sources(self, run_id: UUID) -> list[SourceIR]:
         run = await repo.get(self.db, self.room, run_id)
         return [SourceIR.model_validate(ir) for ir in (run.evidence_ir, run.workbook_ir)]

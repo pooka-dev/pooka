@@ -53,6 +53,7 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
       }
     }
     const sessionEvents = request.method === "GET" && path.endsWith("/events");
+    const approvedFile = request.method === "GET" && path.endsWith("/approved-file");
     if (sessionEvents) {
       const after = request.nextUrl.searchParams.get("after");
       if (after !== null && /^[0-9]{1,10}$/.test(after)) target.searchParams.set("after", after);
@@ -82,10 +83,15 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
       status: response.status,
       headers: {
         "Cache-Control": "private, no-store",
-        "Content-Type":
-          (path.endsWith("/cli-chat") && request.method === "POST") || sessionEvents
+        "Content-Type": approvedFile
+          ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          : (path.endsWith("/cli-chat") && request.method === "POST") || sessionEvents
             ? "application/x-ndjson"
             : "application/json",
+        ...(approvedFile && {
+          "Content-Disposition": response.headers.get("Content-Disposition") ?? "attachment",
+          "X-Content-Type-Options": "nosniff",
+        }),
       },
     });
   } catch {

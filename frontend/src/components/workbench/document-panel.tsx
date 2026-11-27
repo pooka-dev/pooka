@@ -11,6 +11,7 @@ import { ManualChange } from "./manual-change";
 import { DraftEditor } from "./draft-editor";
 import { DocumentInputs } from "./document-inputs";
 import { FilePseudonymPanel } from "./file-pseudonym-panel";
+import { ApprovedDocumentActions } from "./approved-document-actions";
 import {
   Notice,
   WorkbenchStatus,
@@ -102,6 +103,7 @@ function RunCard({
           </a>
         </p>
         <p className={hintClass}>기준 버전 · {run.base_version_id}</p>
+        {run.status === "APPROVED" && <p className={hintClass}>확정 버전 · {run.id.slice(0, 8)}</p>}
       </div>
       {run.diagnostics.length > 0 && (
         <details className="text-body">
@@ -174,11 +176,11 @@ function RunCard({
         </div>
       )}
       <div className="flex flex-wrap gap-2">
-        {run.draft_file_id && (
-          <DownloadFile id={run.draft_file_id}>
-            {run.status === "APPROVED" ? "버전 다운로드" : "초안 다운로드"}
-          </DownloadFile>
-        )}
+        {run.status === "APPROVED" && run.draft_file_id ? (
+          <ApprovedDocumentActions room={roomId} version={run} />
+        ) : run.draft_file_id ? (
+          <DownloadFile id={run.draft_file_id}>초안 다운로드</DownloadFile>
+        ) : null}
         {(readyToApprove || ["READY", "EXECUTING", "FAILED"].includes(run.status)) && (
           <Button
             size="sm"
@@ -251,7 +253,10 @@ export function DocumentPanel({
             <div key={r.id} className="flex flex-wrap items-center gap-2">
               <FileSpreadsheet className="size-4" aria-hidden />
               <span className="text-body mr-auto min-w-0 wrap-anywhere">{r.workbook_filename}</span>
-              <DownloadFile id={r.draft_file_id!}>다운로드</DownloadFile>
+              <Button size="sm" variant="outline" onClick={() => {
+                setId(r.id);
+                requestAnimationFrame(() => document.getElementById("selected-document-version")?.focus());
+              }}>확정본 보기</Button>
             </div>
           ))}
         </section>
@@ -297,7 +302,7 @@ export function DocumentPanel({
         <p className={hintClass}>이 방에 저장된 문서 작업이 없습니다.</p>
       )}
       {run && (
-        <>
+        <section id="selected-document-version" tabIndex={-1} className="grid gap-3">
           <label className={fieldClass}>
             작업 선택
             <select className={selectClass} value={run.id} onChange={(e) => setId(e.target.value)}>
@@ -318,7 +323,7 @@ export function DocumentPanel({
             current={current.find((r) => r.workbook_id === run.workbook_id)}
             refresh={refresh}
           />
-        </>
+        </section>
       )}
     </div>
   );

@@ -18,6 +18,7 @@ const allowed = {
     "runtime/local-model",
     runs,
     `${runs}/${uuid}`,
+    `${runs}/${uuid}/approved-file`,
     columns,
     monitors,
     "schedules/missed",

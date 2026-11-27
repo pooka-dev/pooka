@@ -203,7 +203,7 @@ class FixtureWorkbook:
 
 @pytest.mark.anyio
 async def test_approval_is_visible_when_the_response_starts(workflow) -> None:
-    client, path, request, _, _ = workflow
+    client, path, request, _, second = workflow
     started = await client.post(path, json=request)
     assert started.status_code == 201, started.text
     run = started.json()
@@ -225,6 +225,7 @@ async def test_approval_is_visible_when_the_response_starts(workflow) -> None:
     )
     assert draft.status_code == 200, draft.text
     assert draft.json()["status"] == "DRAFT_READY"
+    assert (await client.get(approval_path + "/approved-file")).status_code == 404
     visible_ids: list[str] = []
 
     async def observe_approval(scope: Scope, receive: Receive, send: Send) -> None:
@@ -245,6 +246,12 @@ async def test_approval_is_visible_when_the_response_starts(workflow) -> None:
         )
     assert approved.status_code == 200, approved.text
     assert visible_ids == [run["id"]]
+    result = await client.get(approval_path + "/approved-file")
+    assert result.status_code == 200
+    assert result.headers["content-disposition"].startswith("attachment;")
+    assert result.content.startswith(b"PK")
+    wrong_room = f"/api/v1/conversations/{second.id}/documents/runs/{run['id']}/approved-file"
+    assert (await client.get(wrong_room)).status_code == 404
 
 
 @pytest.mark.anyio
@@ -522,6 +529,10 @@ async def _protected_local_run_and_version_history(workflow, monkeypatch):
     changed = (
         await client.post(c + "/approve", json={**consent, "confirm_unverified": True})
     ).json()
+    earlier_copy = await client.get(a + "/approved-file")
+    newer_copy = await client.get(c + "/approved-file")
+    assert earlier_copy.content == data.content
+    assert inspect_target(newer_copy.content, "Sheet1", "B4").expected_value == 16000
     restored = (
         await client.post(a + "/restore", json={"base_version_id": changed["draft_file_id"]})
     ).json()
@@ -532,6 +543,7 @@ async def _protected_local_run_and_version_history(workflow, monkeypatch):
     assert (await client.get(room2 + "/" + first["id"])).status_code == 404
     monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: other)
     assert (await client.get(a)).status_code == 404
+    assert (await client.get(a + "/approved-file")).status_code == 404
 
 
 @pytest.mark.anyio

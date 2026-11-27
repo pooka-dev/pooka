@@ -90,12 +90,25 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   await page.getByRole("button", { name: "검토한 초안 확정" }).click();
   const representative = page.getByRole("heading", { name: "현재 확정본" }).locator("..");
   await expect(representative).toContainText("master.xlsx");
-  const url = await representative.getByRole("link", { name: "다운로드" }).getAttribute("href");
+  const currentCopyLink = async (expected?: string) => {
+    const view = representative.getByRole("button", { name: "확정본 보기" });
+    const save = dialog.getByRole("link", { name: "사본 저장", exact: true });
+    if (expected) {
+      await expect.poll(async () => {
+        await view.click();
+        return await save.getAttribute("href");
+      }).toContain(expected);
+    } else await view.click();
+    return (await save.getAttribute("href"))!;
+  };
+  const url = await currentCopyLink();
   const copy = await page.request.get(url!);
   expect(copy.ok()).toBeTruthy();
   expect((await copy.body()).subarray(0, 2).toString()).toBe("PK");
   const runSelector = page.getByRole("combobox", { name: "작업 선택" });
   const originalRun = await runSelector.inputValue();
+  const heads = url.replace(/\/[^/]+\/approved-file$/, "?current_only=true");
+  const currentRun = async () => (await (await page.request.get(heads)).json())[0]?.id;
   await page.getByRole("button", { name: "근거와 기준값 확인" }).click();
   await page.getByText("기억할 보호 열", { exact: true }).click();
   await expect(page.getByRole("combobox", { name: "보호 유형" })).toHaveValue("AMT");
@@ -113,18 +126,20 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   await expect(page.getByText("사용자 직접 입력", { exact: true })).toBeVisible();
   const approve = page.getByRole("button", { name: "검토한 초안 확정" });
   await expect(approve).toBeDisabled();
-  await expect(representative.getByRole("link")).toHaveAttribute("href", url!);
+  expect(await currentRun()).toBe(originalRun);
   await page.getByRole("checkbox", { name: /자동 검증되지 않은/ }).check();
   await approve.click();
-  await expect(representative.getByRole("link")).not.toHaveAttribute("href", url!);
-  const secondFile = await representative.getByRole("link").getAttribute("href");
+  await expect.poll(currentRun).not.toBe(originalRun);
+  const secondRun = await currentRun();
+  const secondFile = await currentCopyLink(secondRun);
+  expect(secondFile).not.toBe(url);
   await runSelector.selectOption(originalRun);
   await expect(page.getByRole("button", { name: "이 버전 복원" })).toBeDisabled();
   await page.getByRole("checkbox", { name: /새 확정본으로 복원/ }).check();
   await page.getByRole("button", { name: "이 버전 복원" }).click();
-  await expect(representative.getByRole("link")).not.toHaveAttribute("href", secondFile!);
-  await expect(representative.getByRole("link")).toHaveCount(1);
-  const restoredUrl = await representative.getByRole("link").getAttribute("href");
+  await expect.poll(currentRun).not.toBe(secondRun);
+  const restoredUrl = await currentCopyLink(await currentRun());
+  expect(restoredUrl).not.toBe(secondFile);
   expect(await (await page.request.get(restoredUrl!)).body()).toEqual(await copy.body());
   await page.reload();
   await page.getByRole("button", { name: "방 작업" }).click();

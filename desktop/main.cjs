@@ -23,6 +23,7 @@ const {
 } = require("./runtime.cjs");
 
 const { registerWorkspaceView } = require("./workspace-view.cjs");
+const { registerApprovedExport } = require("./approved-export.cjs");
 const { isLocalDocument, openDocument } = require("./preview.cjs");
 
 const children = new Set();
@@ -239,6 +240,7 @@ async function start() {
       });
       window = view;
       registerWorkspaceView(view.webContents, ui, data);
+      registerApprovedExport(view, { origin: ui, token, profile: data, dialog });
       view.webContents.on("will-navigate", (event, url) => {
         if (new URL(url).origin !== ui) event.preventDefault();
       });

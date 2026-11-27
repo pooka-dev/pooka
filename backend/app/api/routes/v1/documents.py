@@ -1,9 +1,10 @@
 """Authenticated, owner-only document changes and local version history."""
 
 from typing import Annotated, Any
+from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser
@@ -60,6 +61,19 @@ async def history(
 @router.get("/runs/{run_id}", response_model=RunRead)
 async def read_run(run_id: UUID, service: Service) -> Any:
     return await service.get(run_id)
+
+
+@router.get("/runs/{run_id}/approved-file", response_model=None)
+async def approved_file(run_id: UUID, service: Service) -> Response:
+    filename, content = await service.approved_file(run_id)
+    return Response(
+        content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": "attachment; filename*=UTF-8''" + quote(filename, safe=""),
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @router.post("/runs/{run_id}/propose", response_model=RunRead)

@@ -125,7 +125,7 @@ async function expectMissedAndStart(page, roomId, ruleId) {
   await workbench.waitFor({ state: "hidden" });
 }
 
-async function approveWorkbook(page) {
+async function approveWorkbook(app, page, root) {
   const cookies = page.getByRole("button", { name: "Reject optional" });
   if (await cookies.isVisible()) await cookies.click();
   await page.getByRole("button", { name: "문서 작업 열기", exact: true }).click();
@@ -162,10 +162,23 @@ async function approveWorkbook(page) {
   assert.equal(approved.status, "APPROVED");
   assert.equal(approved.is_current, true);
   const card = page.getByRole("heading", { name: "현재 확정본" }).locator("..");
-  const url = await card
-    .getByRole("link", { name: "다운로드" })
-    .getAttribute("href");
-  assert.ok(url);
+  const url = new URL(approval.url()).pathname.replace(/\/approve$/, "/approved-file");
+  const destination = path.join(fs.realpathSync(root), "승인본-사본.xlsx");
+  await card.getByRole("button", { name: "확정본 보기" }).click();
+  await app.evaluate(({ dialog }, target) => {
+    const original = dialog.showSaveDialog;
+    dialog.showSaveDialog = async () => {
+      dialog.showSaveDialog = original;
+      return { canceled: false, filePath: target };
+    };
+  }, destination);
+  await page.getByRole("button", { name: "사본 저장", exact: true }).click();
+  await page.getByText("저장 위치 · " + destination).waitFor({ timeout: 15000 });
+  const bytes = await page.evaluate(async (url) => {
+    const response = await fetch(url);
+    return [...new Uint8Array(await response.arrayBuffer())];
+  }, url);
+  assert.deepEqual(fs.readFileSync(destination), Buffer.from(bytes));
   return url;
 }
 
@@ -662,7 +675,7 @@ test(
           });
         }
         if (launch === 0) {
-          approved = await approveWorkbook(page);
+          approved = await approveWorkbook(app, page, root);
           await checkDemoChat(
             app,
             page,
