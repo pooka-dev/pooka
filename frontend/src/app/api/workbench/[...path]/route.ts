@@ -42,6 +42,10 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
   try {
     const backend = process.env.BACKEND_URL || "http://127.0.0.1:8000";
     const target = new URL(path, backend);
+    if (request.method === "POST" && path.endsWith("/resume")) {
+      const expectedRun = request.nextUrl.searchParams.get("expected_run");
+      if (expectedRun !== null) target.searchParams.set("expected_run", expectedRun);
+    }
     if (request.method === "GET" && path.endsWith("/documents/runs")) {
       for (const key of ["limit", "skip", "current_only"]) {
         const value = request.nextUrl.searchParams.get(key);

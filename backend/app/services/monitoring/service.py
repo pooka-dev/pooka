@@ -241,6 +241,7 @@ async def act(
     action: Action,
     *,
     clock: Callable[[], datetime] | None = None,
+    expected_run: UUID | None = None,
 ) -> MonitorRule:
     if action == "cancel":
         await cancel(db, rule)
@@ -255,6 +256,10 @@ async def act(
                 "절전 중 놓친 예약을 확인 중입니다. 잠시 후 목록을 확인하세요."
             )
     if action == "resume":
+        if expected_run is not None and rule.active_id != expected_run:
+            raise AlreadyExistsError(
+                "선택한 로그인 대기가 끝났습니다. 예약 상태를 다시 확인하세요."
+            )
         run = await db.get(MonitorRun, rule.active_id) if rule.active_id else None
         if not run or run.status != "WAITING_AUTH" or run.space_id is None:
             raise AlreadyExistsError("로그인 확인을 기다리는 실행이 없습니다.")

@@ -496,8 +496,15 @@ async def _protected_local_run_and_version_history(workflow, monkeypatch):
     assert (await client.post(b + "/propose", json=proposal(competing, 15000))).json()[
         "status"
     ] == "DRAFT_READY"
+    waiting = (await client.get("/api/v1/attention")).json()
+    assert {item["run_id"] for item in waiting if item["kind"] == "document"} == {
+        ready["id"],
+        competing["id"],
+        revised["id"],
+    }
     approved = await client.post(a + "/approve", json={"base_version_id": first["base_version_id"]})
     assert approved.json()["is_current"]
+    assert (await client.get("/api/v1/attention")).json() == []
     assert (
         await client.post(b + "/approve", json={"base_version_id": competing["base_version_id"]})
     ).status_code == 409

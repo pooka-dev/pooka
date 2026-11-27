@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.api.deps import get_current_user, get_db_session
 from app.core.config import settings
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import AlreadyExistsError, NotFoundError
 from app.db.base import Base
 from app.db.models.conversation import Conversation, Message
 from app.db.models.monitor import MonitorRun
@@ -20,7 +20,8 @@ from app.db.models.user import User
 from app.db.session import create_sqlite_engine
 from app.main import app
 from app.schemas.monitor import MonitorEdit, MonitorInput
-from app.services.monitoring import service
+from app.services.monitoring import consent, service
+from app.services.monitoring.attention import pending_attention
 from app.services.monitoring.browser import Capture
 from app.services.storage_budget import StorageFull, reserve_bytes, set_limit, usage
 
@@ -98,10 +99,50 @@ async def test_capture_checkpoints_approval_and_delta(database):
                 "storage": "STORAGE_FULL",
             }
             assert (await db.get(MonitorRun, run_id)).status == expected[step]
+            if step == "login":
+                items = await pending_attention(db, room.user_id)
+                assert [(item.kind, item.run_id) for item in items] == [("login", run_id)]
+                assert await pending_attention(db, uuid4()) == []
+                with pytest.raises(AlreadyExistsError):
+                    await service.act(
+                        db,
+                        await service.get_rule(db, room.id, rule.id),
+                        "resume",
+                        expected_run=uuid4(),
+                    )
+            if step == "first":
+                assert await pending_attention(db, room.user_id) == []
     async with factory.begin() as db:
         assert await db.scalar(select(func.count()).select_from(Message)) == 2
         with pytest.raises(NotFoundError):
             await service.check_room(db, room.id, uuid4())
+
+
+@pytest.mark.anyio
+async def test_attention_hides_consent_after_a_grant(database, monkeypatch):
+    factory, room, rule = database
+    monkeypatch.setattr(consent, "destination", lambda _: "https://fixture.invalid/api")
+    async with factory.begin() as db:
+        current = await service.get_rule(db, room.id, rule.id)
+        current.summary_engine = "managed"
+        current.last_status = "EXTERNAL_CONSENT_REQUIRED"
+        previous = None
+        now = datetime.now(UTC)
+        for offset in (1, 0):
+            previous = MonitorRun(
+                rule_id=rule.id,
+                occurrence=f"synthetic-{offset}",
+                status="EXTERNAL_CONSENT_REQUIRED",
+                source_url="https://fixture.invalid/",
+                created_at=now - timedelta(minutes=offset),
+            )
+            db.add(previous)
+        await db.flush()
+        items = await pending_attention(db, room.user_id)
+        assert [(item.kind, item.run_id) for item in items] == [("consent", previous.id)]
+        current.allow_external = True
+        consent.grant(current)
+        assert await pending_attention(db, room.user_id) == []
 
 
 @pytest.mark.anyio

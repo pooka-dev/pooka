@@ -24,6 +24,7 @@ import { SourcesPanel } from "./sources-panel";
 import { ChatEmptyState } from "./chat-empty-state";
 import styles from "./conversation-layout.module.css";
 import { useWorkspaceViewStore } from "@/stores/workspace-view-store";
+import { Attention, type AttentionItem } from "@/components/workbench/attention";
 
 const RoomWorkbench = dynamic(() =>
   import("@/components/workbench/room-workbench").then((mod) => mod.RoomWorkbench),
@@ -46,6 +47,7 @@ export function ChatContainer({
     conversations,
     createConversation,
     selectConversation,
+    startNewChat,
   } = useConversations();
   // Keep the new thread mounted while its first turn acquires a permanent room ID.
   const draft = useRef({ generation: 0, adoptedRoom: "" });
@@ -68,12 +70,36 @@ export function ChatContainer({
   const chatHeading = useRef<HTMLHeadingElement>(null);
   const showedStartupReview = useRef(false);
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  const [attentionTarget, setAttentionTarget] = useState<AttentionItem>();
   const workbenchOpener = useRef<HTMLButtonElement>(null);
   const headerWorkbenchButton = useRef<HTMLButtonElement>(null);
 
   function openWorkbench(event: MouseEvent<HTMLButtonElement>) {
     workbenchOpener.current = event.currentTarget;
+    setAttentionTarget(undefined);
     setWorkbenchOpen(true);
+  }
+
+  function openAttention(item: AttentionItem, stay: (message?: string) => void) {
+    const open = async () => {
+      if (item.room_id !== currentConversationId) await selectConversation(item.room_id);
+      const selection = useConversationStore.getState();
+      if (selection.currentConversationId !== item.room_id) return;
+      if (selection.error) {
+        if (currentConversationId && currentConversationId !== item.room_id) {
+          await selectConversation(currentConversationId);
+        } else {
+          startNewChat();
+        }
+        stay("이 채팅방을 더 이상 열 수 없습니다.");
+        return;
+      }
+      workbenchOpener.current = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+      setAttentionTarget(item);
+      setWorkbenchOpen(true);
+    };
+    if (item.room_id === currentConversationId) void open();
+    else useCliRunGuardStore.getState().guard(() => void open(), stay);
   }
 
   function restoreWorkbenchFocus(event: Event) {
@@ -212,6 +238,7 @@ export function ChatContainer({
                         </h1>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
+                        <Attention onChoose={openAttention} />
                         {!!missed.data?.length && (
                           <Button
                             type="button"
@@ -251,6 +278,7 @@ export function ChatContainer({
                     )}
                   </section>
                   <RoomWorkbench
+                    target={attentionTarget}
                     busy={isLoading}
                     files={workbenchMessages.flatMap((message) => message.files ?? [])}
                     open={workbenchOpen}

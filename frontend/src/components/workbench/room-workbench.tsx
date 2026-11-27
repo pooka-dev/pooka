@@ -17,14 +17,15 @@ import { DocumentPanel } from "./document-panel";
 import { MonitorPanel } from "./monitor-panel";
 import { RuntimePanel } from "./runtime-panel";
 import { Notice, hintClass } from "./shared";
+import type { AttentionItem } from "./attention";
 
 const tabPanelClass = "mt-0 min-h-0 min-w-0 overflow-y-auto px-4 pt-1 pb-4";
 const tabClass = "min-w-0 grow basis-1/4 wrap-anywhere whitespace-normal";
 
-function RoomContent({ roomId, files }: { roomId: string; files: ChatMessageFile[] }) {
+function RoomContent({ roomId, files, target }: { roomId: string; files: ChatMessageFile[]; target?: AttentionItem }) {
   const documentTab = useRef<HTMLButtonElement>(null);
-  const [tab, setTab] = useState("documents");
-  const [selectedRunId, setSelectedRunId] = useState<string>();
+  const [tab, setTab] = useState(target?.rule_id ? "monitors" : "documents");
+  const [selectedRunId, setSelectedRunId] = useState(target?.kind === "document" ? target.run_id : undefined);
   const [snapshot, setSnapshot] = useState<{ id: string; filename: string }>();
   return (
     <Tabs
@@ -55,6 +56,7 @@ function RoomContent({ roomId, files }: { roomId: string; files: ChatMessageFile
       <TabsContent value="monitors" className={tabPanelClass}>
         <MonitorPanel
           roomId={roomId}
+          target={target?.rule_id ? target : undefined}
           onOpenDocument={(runId) => {
             setSelectedRunId(runId);
             setTab("documents");
@@ -76,12 +78,14 @@ function RoomContent({ roomId, files }: { roomId: string; files: ChatMessageFile
 }
 
 export function RoomWorkbench({
+  target,
   files,
   busy,
   open,
   onOpenChange,
   onCloseAutoFocus,
 }: {
+  target?: AttentionItem;
   files: ChatMessageFile[];
   busy: boolean;
   open: boolean;
@@ -109,7 +113,8 @@ export function RoomWorkbench({
           </DialogDescription>
         </DialogHeader>
         {currentConversationId ? (
-          <RoomContent key={currentConversationId} roomId={currentConversationId} files={files} />
+          <RoomContent key={currentConversationId + (target?.run_id ?? "")} roomId={currentConversationId} files={files}
+            target={target?.room_id === currentConversationId ? target : undefined} />
         ) : (
           <div className="min-w-0 space-y-4 overflow-auto p-4">
             <p className={hintClass}>

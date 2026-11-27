@@ -3,7 +3,8 @@
 import { SavedPages } from "./saved-pages";
 import { PublicSearch } from "./public-search";
 import { ScheduleDraft } from "./schedule-proposal";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import type { AttentionItem } from "./attention";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -46,6 +47,7 @@ interface Rule extends RuleForm {
   enabled: boolean;
   next_due: string | null;
   last_status: string | null;
+  active_id?: string | null;
   missed_count: number;
 }
 interface History {
@@ -541,24 +543,33 @@ function RuleCard({
   refresh,
   onUseSource,
   onOpenDocument,
+  target,
 }: {
   rule: Rule;
   path: string;
   refresh: () => Promise<unknown>;
   onUseSource: UseSource;
   onOpenDocument: OpenDocument;
+  target?: AttentionItem;
 }) {
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(target?.kind === "consent");
   const [history, setHistory] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const action = useWorkbenchAction(refresh);
-  const post = (name: string) => action.mutate(() => apiClient.post(path + "/" + name));
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (target) heading.current?.focus();
+  }, [target]);
+  const post = (name: string, run?: string | null) =>
+    action.mutate(() => apiClient.post(path + "/" + name + (run ? "?expected_run=" + encodeURIComponent(run) : "")));
   const busy = action.isPending;
   const waiting = r.last_status === "WAITING_AUTH";
+  const selectedLogin = target?.kind === "login" ? target.run_id : undefined;
+  const stale = selectedLogin && (!waiting || (r.active_id != null && r.active_id !== selectedLogin));
   return (
     <section className={sectionClass} aria-busy={busy}>
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <h3 className="text-heading min-w-0 font-semibold wrap-anywhere">{r.name}</h3>
+        <h3 ref={heading} tabIndex={target ? -1 : undefined} className="text-heading min-w-0 font-semibold wrap-anywhere">{r.name}</h3>
         <WorkbenchStatus live>{r.enabled ? "예약 켜짐" : "예약 꺼짐"}</WorkbenchStatus>
       </div>
       <p className={hintClass}>
@@ -598,10 +609,11 @@ function RuleCard({
       {r.last_status && monitorStatusGuidance(r.last_status) && (
         <p className={hintClass}>{monitorStatusGuidance(r.last_status)}</p>
       )}
-      {waiting && (
+      {stale && <p role="status" className={hintClass}>선택한 로그인 대기가 끝났습니다. 현재 예약 상태를 확인하세요.</p>}
+      {waiting && !stale && (
         <div className="text-body bg-status-warning/10 rounded-card space-y-2 p-3">
           <p>ego-lite의 작업 창에서 로그인한 뒤 같은 작업을 재개하세요.</p>
-          <Button size="decision" disabled={busy} onClick={() => post("resume")}>
+          <Button size="decision" disabled={busy} onClick={() => post("resume", selectedLogin ?? r.active_id)}>
             로그인 완료 · 재개
           </Button>
         </div>
@@ -725,10 +737,12 @@ export function MonitorPanel({
   roomId,
   onUseSource,
   onOpenDocument,
+  target,
 }: {
   roomId: string;
   onUseSource: UseSource;
   onOpenDocument: OpenDocument;
+  target?: AttentionItem;
 }) {
   const path = roomPath(roomId) + "/monitors";
   const query = useWorkbenchData<Rule[]>(path, 3000);
@@ -792,6 +806,9 @@ export function MonitorPanel({
           등록한 예약이 없습니다. 앱이 실행 중이고 기기가 깨어 있을 때 처리합니다.
         </p>
       )}
+      {target && query.data && !query.data.some((rule) => rule.id === target.rule_id) && (
+        <p role="status" className={hintClass}>이 예약을 더 이상 열 수 없습니다.</p>
+      )}
       {query.data?.map((r) => (
         <RuleCard
           key={r.id}
@@ -800,6 +817,7 @@ export function MonitorPanel({
           refresh={query.refetch}
           onUseSource={onUseSource}
           onOpenDocument={onOpenDocument}
+          target={target?.rule_id === r.id ? target : undefined}
         />
       ))}
     </div>

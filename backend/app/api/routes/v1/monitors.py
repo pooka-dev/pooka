@@ -23,6 +23,7 @@ from app.schemas.monitor import (
     ScheduleSource,
 )
 from app.services.monitoring import consent, proposals, service
+from app.services.monitoring.attention import AttentionItem, pending_attention
 from app.services.monitoring.definition import YamlInput, detect_intent, preview, preview_intent
 from app.services.monitoring.search import PublicResult, SearchHandoff, SearchRequest, public_search
 from app.services.monitoring.tasks import set_checklist_item, sources
@@ -30,6 +31,11 @@ from app.services.protected_runtime import room_dictionary
 
 router = APIRouter(tags=["monitoring"])
 room_router = APIRouter(prefix="/conversations/{room}/monitors")
+
+
+@router.get("/attention", response_model=list[AttentionItem])
+async def attention(db: DBSession, user: CurrentUser) -> Any:
+    return await pending_attention(db, user.id)
 
 
 @router.get("/schedules/missed", response_model=list[MissedSchedule])
@@ -188,10 +194,17 @@ async def history(room: UUID, rule_id: UUID, db: DBSession, user: CurrentUser) -
 
 @room_router.post("/{rule_id}/{action}", response_model=MonitorView)
 async def action(
-    room: UUID, rule_id: UUID, action: service.Action, db: DBWriteSession, user: CurrentUser
+    room: UUID,
+    rule_id: UUID,
+    action: service.Action,
+    db: DBWriteSession,
+    user: CurrentUser,
+    expected_run: UUID | None = None,
 ) -> Any:
     await service.check_room(db, room, user.id)
-    return await service.act(db, await service.get_rule(db, room, rule_id), action)
+    return await service.act(
+        db, await service.get_rule(db, room, rule_id), action, expected_run=expected_run
+    )
 
 
 router.include_router(room_router)

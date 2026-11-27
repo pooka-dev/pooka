@@ -310,6 +310,7 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
           )}
           {extractive && <p className="text-body">{extraction} 결과는 이 방에 남습니다.</p>}
           {kind === "web" && <p className={hintClass}>{url}</p>}
+          {kind === "web" && <p className={hintClass}>포털 접근과 로그인은 실행 시 확인합니다. 기본 비교는 기기에서 처리합니다.</p>}
           {needsSource && (
             <p className={hintClass}>
               {choices.data?.find((file) => file.id === source)?.filename}

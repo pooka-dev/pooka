@@ -1,0 +1,91 @@
+from datetime import UTC, datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+
+from app.db.models.conversation import Conversation
+from app.db.models.document import DocumentRun, WorkbookHead
+from app.db.models.monitor import MonitorRule, MonitorRun
+from app.services.monitoring import consent
+
+
+class AttentionItem(BaseModel):
+    kind: Literal["login", "consent", "document"]
+    room_id: UUID
+    room_title: str | None
+    run_id: UUID
+    rule_id: UUID | None = None
+
+
+async def pending_attention(db: AsyncSession, owner: UUID) -> list[AttentionItem]:
+    now = datetime.now(UTC)
+    recent = aliased(MonitorRun)
+    latest_run = (
+        select(recent.id)
+        .where(recent.rule_id == MonitorRule.id)
+        .order_by(recent.created_at.desc(), recent.id.desc())
+        .limit(1)
+        .correlate(MonitorRule)
+        .scalar_subquery()
+    )
+    base = (
+        select(Conversation.id, Conversation.title, MonitorRun.id, MonitorRule, MonitorRun.status)
+        .select_from(Conversation)
+        .join(MonitorRule, MonitorRule.conversation_id == Conversation.id)
+        .join(MonitorRun, MonitorRun.rule_id == MonitorRule.id)
+        .where(Conversation.user_id == owner)
+    )
+    schedules = await db.execute(
+        base.where(
+            (
+                (MonitorRule.active_id == MonitorRun.id)
+                & (MonitorRun.status == "WAITING_AUTH")
+                & MonitorRun.space_id.is_not(None)
+                & (MonitorRun.lease_until > now)
+            )
+            | (
+                (MonitorRule.last_status == "EXTERNAL_CONSENT_REQUIRED")
+                & MonitorRule.enabled
+                & MonitorRule.summary_engine.in_(("managed", "claude-managed", "company"))
+                & MonitorRule.active_id.is_(None)
+                & (MonitorRun.id == latest_run)
+                & (MonitorRun.status == "EXTERNAL_CONSENT_REQUIRED")
+            )
+        )
+        .order_by(MonitorRun.created_at.desc(), MonitorRun.id.desc())
+        .limit(100)
+    )
+    documents = await db.execute(
+        select(Conversation.id, Conversation.title, DocumentRun.id)
+        .join(Conversation, Conversation.id == DocumentRun.conversation_id)
+        .join(
+            WorkbookHead,
+            (WorkbookHead.conversation_id == DocumentRun.conversation_id)
+            & (WorkbookHead.workbook_id == DocumentRun.workbook_id)
+            & (WorkbookHead.current_file_id == DocumentRun.base_version_id),
+        )
+        .where(
+            Conversation.user_id == owner,
+            DocumentRun.status.in_(("DRAFT_READY", "REVIEW_REQUIRED")),
+        )
+        .order_by(DocumentRun.updated_at.desc(), DocumentRun.id.desc())
+        .limit(100)
+    )
+    return [
+        AttentionItem(
+            kind="login" if status == "WAITING_AUTH" else "consent",
+            room_id=room,
+            room_title=title,
+            run_id=run,
+            rule_id=rule.id,
+        )
+        for room, title, run, rule, status in schedules
+        if status == "WAITING_AUTH" or not consent.current(rule, now)
+    ] + [
+        AttentionItem(kind="document", room_id=room, room_title=title, run_id=run)
+        for room, title, run in documents
+    ]

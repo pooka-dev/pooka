@@ -9,8 +9,9 @@ import { create } from "zustand";
 interface CliRunGuardState {
   busy: boolean;
   pending: (() => void) | null;
+  onStay: (() => void) | null;
   setBusy: (busy: boolean) => void;
-  guard: (action: () => void) => void;
+  guard: (action: () => void, onStay?: () => void) => void;
   stay: () => void;
   take: () => (() => void) | null;
 }
@@ -18,15 +19,24 @@ interface CliRunGuardState {
 export const useCliRunGuardStore = create<CliRunGuardState>((set, get) => ({
   busy: false,
   pending: null,
-  setBusy: (busy) => set(busy ? { busy } : { busy, pending: null }),
-  guard: (action) => {
-    if (get().busy) set({ pending: action });
+  onStay: null,
+  setBusy: (busy) => {
+    const { onStay } = get();
+    set(busy ? { busy } : { busy, pending: null, onStay: null });
+    if (!busy) onStay?.();
+  },
+  guard: (action, onStay) => {
+    if (get().busy) set({ pending: action, onStay: onStay ?? null });
     else action();
   },
-  stay: () => set({ pending: null }),
+  stay: () => {
+    const callback = get().onStay;
+    set({ pending: null, onStay: null });
+    callback?.();
+  },
   take: () => {
     const action = get().pending;
-    set({ pending: null });
+    set({ pending: null, onStay: null });
     return action;
   },
 }));

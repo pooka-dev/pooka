@@ -8,6 +8,7 @@ const monitors = `${room}/monitors`;
 // Only these operations may receive the session's bearer token from this proxy.
 const allowed = {
   GET: [
+    "attention",
     "pages",
     `runtime/rooms/${uuid}/cli-chat`,
     `runtime/rooms/${uuid}/cli-runs/${uuid}/events`,
