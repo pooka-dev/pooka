@@ -1,4 +1,5 @@
 "use client";
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { Globe, Link } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -44,11 +45,12 @@ export function WebSearchResults({
   /** Deep-dive view (computer panel): show relevance scores and the full snippet. */
   detailed?: boolean;
 }) {
+  const ui = useWorkspaceText();
   if (data.results.length === 0) {
     return (
       <div className="text-muted-foreground flex items-center gap-2 py-2 text-sm">
         <Globe className="h-4 w-4" />
-        No web results found
+        {ui("No web results found")}
       </div>
     );
   }
@@ -58,7 +60,7 @@ export function WebSearchResults({
       <div className="text-foreground/55 flex items-center gap-2 font-mono text-[10px] tracking-wider uppercase">
         <Globe className="h-3 w-3" />
         <span>
-          {data.results.length} web result{data.results.length !== 1 ? "s" : ""}
+          {data.results.length} {ui("web result")}{data.results.length !== 1 ? "s" : ""}
         </span>
         {detailed && data.query && (
           <span className="text-foreground/40 truncate normal-case">· “{data.query}”</span>

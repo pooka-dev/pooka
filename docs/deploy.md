@@ -1,8 +1,9 @@
 # Local operation
 
 pooka runs on the user's device. The current source checkout starts a
-Next.js UI and FastAPI on loopback. Desktop build, launch and tray instructions are in the [desktop guide](specs/desktop-runtime.md). Installer verification is tracked in
-the [desktop release task](../agent-work/2611-desktop-first/progress/261125_004_macos-desktop-release.md).
+Next.js UI and FastAPI on loopback. `make desktop` builds the frontend and
+starts the Electron app. Desktop build, launch and tray instructions are in the [desktop guide](specs/desktop-runtime.md). Installer verification is tracked in
+the [현재 사양](specs/README.md).
 
 ## Start from source
 
@@ -13,13 +14,13 @@ needed, then run:
 make install
 make db-upgrade
 make create-admin
-make run-demo
+make run
 ```
 
 Start the frontend in a second terminal with `cd frontend && bun install && bun dev`.
 Open the [local UI](http://127.0.0.1:3000) or check
 [backend readiness](http://127.0.0.1:8000/api/v1/health/ready).
-Use `make run` to start with the configured model. For a local production frontend
+For chat, sign in to Claude Code or Codex on the same computer. For a local production frontend
 build over HTTP, set `COOKIE_SECURE=false` when starting it on loopback.
 
 ## Data and updates
@@ -38,7 +39,14 @@ startup. Use `make seed` once to create the development admin, and
 `make dev-frontend` to start the UI in the same stack. Both published ports
 are bound to loopback. The backend stores SQLite and files in the
 `media_data` volume. `make dev-down` stops the stack and retains data.
+`make docker-clean` deletes that volume. The `docker-*` targets are aliases and
+single-service helpers for the same stack. See
+[commands](commands.md#local-containers-optional).
+
+The local Compose backend uses the `development-archify` build target for
+diagram testing. The default Docker build and CI use the `release` target,
+which excludes the Archify renderer and its artwork.
 
 The frontend container uses Node.js and the checked-in npm lockfile. The source-run frontend is available with Bun
 or npm. See the
-[desktop release verification](../agent-work/2611-desktop-first/progress/261125_004_macos-desktop-release.md).
+[현재 사양](specs/README.md).

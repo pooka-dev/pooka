@@ -1,0 +1,283 @@
+/* Scope the proposed tokens to this route, including dialogs portaled to body. */
+:root:has([data-gallery-theme="light"]) {
+  color-scheme: light;
+  --color-background: oklch(96% 0.005 90);
+  --color-foreground: oklch(15% 0 0);
+  --color-card: oklch(100% 0 0);
+  --color-card-foreground: var(--color-foreground);
+  --color-popover: var(--color-card);
+  --color-popover-foreground: var(--color-foreground);
+  --color-primary: var(--color-foreground);
+  --color-primary-foreground: oklch(98% 0 0);
+  --color-secondary: oklch(93% 0.005 90);
+  --color-secondary-foreground: oklch(20% 0 0);
+  --color-muted: var(--color-secondary);
+  --color-muted-foreground: oklch(45% 0 0);
+  --color-accent: var(--color-secondary);
+  --color-accent-foreground: var(--color-secondary-foreground);
+  --color-border: oklch(88% 0.005 90);
+  --color-input: #77716c;
+  --color-ring: #2548a4;
+  --gallery-link: #2548a4;
+  --gallery-danger: #9f2d30;
+  --gallery-warning: #7a4b11;
+  --gallery-success: #225e45;
+  --color-status-warning: var(--gallery-warning);
+  --color-status-danger: var(--gallery-danger);
+  --color-status-success: var(--gallery-success);
+  --color-destructive: var(--destructive-red);
+  --color-destructive-foreground: var(--destructive-red-foreground);
+  --gallery-segment-selected: var(--color-card);
+  --gallery-raised-shadow: 0 1px 2px rgb(11 11 11 / 0.08), 0 0 0 1px rgb(11 11 11 / 0.04);
+  --gallery-dialog-shadow: 0 16px 40px rgb(11 11 11 / 0.12), 0 2px 8px rgb(11 11 11 / 0.06);
+  --gallery-scrim: rgb(11 11 11 / 0.24);
+}
+
+:root:has([data-gallery-theme="dark"]) {
+  color-scheme: dark;
+  --color-background: oklch(8% 0.005 90);
+  --color-foreground: oklch(95% 0.005 90);
+  --color-card: oklch(23% 0.005 90);
+  --color-card-foreground: var(--color-foreground);
+  --color-popover: var(--color-card);
+  --color-popover-foreground: var(--color-foreground);
+  --color-primary: oklch(95% 0 0);
+  --color-primary-foreground: oklch(8% 0 0);
+  --color-secondary: oklch(27% 0.005 90);
+  --color-secondary-foreground: var(--color-foreground);
+  --color-muted: var(--color-secondary);
+  --color-muted-foreground: oklch(70% 0 0);
+  --color-accent: oklch(29% 0.005 90);
+  --color-accent-foreground: var(--color-foreground);
+  --color-border: oklch(36% 0.005 90);
+  --color-input: #8c8886;
+  --color-ring: #9ab6fe;
+  --gallery-link: #9ab6fe;
+  --gallery-danger: #ffb2b0;
+  --gallery-warning: #ffd091;
+  --gallery-success: #98d6b2;
+  --color-status-warning: var(--gallery-warning);
+  --color-status-danger: var(--gallery-danger);
+  --color-status-success: var(--gallery-success);
+  --color-destructive: var(--destructive-red-dark);
+  --color-destructive-foreground: var(--destructive-red-dark-foreground);
+  --gallery-segment-selected: oklch(33% 0.005 90);
+  --gallery-raised-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+  --gallery-dialog-shadow: 0 16px 40px rgb(0 0 0 / 0.5), 0 2px 8px rgb(0 0 0 / 0.3);
+  --gallery-scrim: rgb(0 0 0 / 0.56);
+}
+
+:root:has([data-design-gallery]) {
+  --gallery-tracking-tight: -0.02em;
+  --gallery-tracking-normal: 0em;
+  --gallery-control-standard: 2rem;
+  --gallery-control-confirmation: 2.25rem;
+}
+
+:root:has([data-design-gallery]) :focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
+
+:root:has([data-design-gallery]) :is([role="dialog"], [role="alertdialog"]) {
+  max-inline-size: min(32rem, calc(100% - 1.5rem));
+  max-block-size: calc(100dvh - 1.5rem);
+  overflow-y: auto;
+  border-radius: 12px;
+  box-shadow: var(--gallery-dialog-shadow);
+}
+
+/* The overlay is the element rendered just before the dialog content. */
+:root:has([data-design-gallery]) [data-state]:has(+ :is([role="dialog"], [role="alertdialog"])) {
+  background: var(--gallery-scrim);
+}
+
+/* Korean wraps between words; only an overlong file name or URL breaks inside a word. */
+:root:has([data-design-gallery]) body {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+/* Hover, press and selection are used constantly, so they change instantly. */
+:root:has([data-design-gallery])
+  :is(a, button, select, input, textarea, summary, [role="checkbox"], [role="switch"]) {
+  transition: none;
+}
+
+.ds-surface {
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-card);
+  padding: 0.75rem;
+}
+
+/* v2 business density: every size and line height lands on an even CSS px at a 16px root. */
+.ds-title,
+.ds-heading {
+  font-family: var(--font-display), system-ui, sans-serif;
+  font-weight: 600;
+  letter-spacing: var(--gallery-tracking-tight);
+  text-wrap-style: balance;
+}
+
+.ds-title {
+  font-size: 1.125rem;
+  line-height: 1.75rem;
+}
+
+.ds-heading {
+  font-size: 1rem;
+  line-height: 1.5rem;
+}
+
+.ds-body,
+.ds-control[aria-invalid="true"] + p {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  letter-spacing: var(--gallery-tracking-normal);
+  text-wrap-style: pretty;
+}
+
+/* Buttons and inputs take their type from the product components; labels and native selects here. */
+.ds-control-text,
+:where(:root:has([data-design-gallery])) :where(label, select) {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  letter-spacing: var(--gallery-tracking-normal);
+}
+
+.ds-code {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  letter-spacing: var(--gallery-tracking-normal);
+}
+
+.ds-meta {
+  color: var(--color-muted-foreground);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  letter-spacing: var(--gallery-tracking-normal);
+}
+
+.ds-link {
+  color: var(--gallery-link);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+/* Required input boundary: inputs, selects, checkboxes and the composer. */
+.ds-control {
+  border-color: var(--color-input);
+}
+
+/* Outline actions are named by their label, so they take the decorative border. */
+.ds-outline-action {
+  border-color: var(--color-border);
+}
+
+/* Equal filters and view switches: muted track with a raised selection. */
+.ds-segment {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+  gap: 2px;
+  padding: 2px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--color-muted);
+}
+
+.ds-segment-item {
+  block-size: auto;
+  min-block-size: 1.75rem;
+  padding-inline: 0.625rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-muted-foreground);
+}
+
+.ds-segment-item:not([aria-pressed="true"]):hover {
+  background: color-mix(in oklab, var(--color-foreground) 6%, transparent);
+  color: var(--color-foreground);
+}
+
+:root:has([data-design-gallery]) .ds-segment-item[aria-pressed="true"] {
+  background: var(--gallery-segment-selected);
+  color: var(--color-foreground);
+  font-weight: 500;
+  box-shadow: var(--gallery-raised-shadow);
+}
+
+/* Status chip: status text on a 10% tint of the same color, no outline. */
+.ds-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-block-size: 1.5rem;
+  padding-inline: 0.5rem;
+  border-radius: 4px;
+  background: color-mix(in oklab, currentColor 10%, transparent);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
+}
+
+.ds-control-box {
+  box-sizing: border-box;
+  block-size: auto;
+  min-block-size: var(--gallery-control-standard);
+  padding-block: 0.25rem;
+  white-space: normal;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.ds-square-control {
+  inline-size: var(--gallery-control-standard);
+  padding-inline: 0;
+}
+
+.ds-confirmation-control {
+  min-block-size: var(--gallery-control-confirmation);
+}
+
+/* 28px text control inside table rows, panel heads and the composer (12/16 text). */
+.ds-compact-control {
+  box-sizing: border-box;
+  block-size: auto;
+  min-block-size: 1.75rem;
+  padding-block: 0.125rem;
+  padding-inline: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  white-space: normal;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.ds-control[aria-invalid="true"],
+.ds-control[aria-invalid="true"] + p {
+  border-color: var(--gallery-danger);
+  color: var(--gallery-danger);
+}
+
+.ds-status-success {
+  color: var(--gallery-success);
+}
+
+.ds-status-warning {
+  color: var(--gallery-warning);
+}
+
+.ds-status-danger {
+  color: var(--gallery-danger);
+}
+
+@media (forced-colors: active) {
+  :root:has([data-design-gallery]) :focus-visible {
+    outline-color: Highlight;
+  }
+}

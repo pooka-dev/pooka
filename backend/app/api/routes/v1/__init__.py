@@ -14,7 +14,7 @@ from app.api.routes.v1 import workspace
 from app.api.routes.v1 import me_slash_commands
 from app.api.routes.v1 import admin_stats
 
-from app.api.routes.v1 import documents, monitors, pages, runtime, storage
+from app.api.routes.v1 import documents, file_pseudonyms, monitors, pages, runtime, storage
 
 v1_router = APIRouter()
 
@@ -44,6 +44,7 @@ v1_router.include_router(
 v1_router.include_router(admin_stats.router, prefix="/admin", tags=["admin:stats"])
 
 v1_router.include_router(documents.router)
+v1_router.include_router(file_pseudonyms.router)
 
 v1_router.include_router(monitors.router)
 

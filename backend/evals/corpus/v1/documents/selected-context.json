@@ -1,0 +1,100 @@
+{
+  "room": "room-a",
+  "run": "run-a",
+  "base_version": "V0",
+  "source": {
+    "$file": "evals/corpus/v1/documents/line-items.hwpx"
+  },
+  "workbook": {
+    "$file": "tests/fixtures/documents/master.xlsx"
+  },
+  "target": {
+    "target_ref": "quote-target",
+    "sheet": "Sheet1",
+    "cell": "B4",
+    "field": "견적액",
+    "entity_id": "V-001",
+    "expected_value": 12000
+  },
+  "evidence": {
+    "r2-quote": {
+      "section": 1,
+      "table": 1,
+      "row": 2,
+      "column": 2,
+      "header": "견적액",
+      "entity_id": "V-001",
+      "text": "17000",
+      "exact": true
+    },
+    "r2-quantity": {
+      "section": 1,
+      "table": 1,
+      "row": 2,
+      "column": 3,
+      "header": "수량",
+      "entity_id": "V-001",
+      "text": "3",
+      "exact": true
+    },
+    "r3-quote": {
+      "section": 1,
+      "table": 1,
+      "row": 3,
+      "column": 2,
+      "header": "견적액",
+      "entity_id": "V-002",
+      "text": "14700",
+      "exact": true
+    },
+    "r3-quantity": {
+      "section": 1,
+      "table": 1,
+      "row": 3,
+      "column": 3,
+      "header": "수량",
+      "entity_id": "V-002",
+      "text": "15000",
+      "exact": true
+    },
+    "r4-quote": {
+      "section": 1,
+      "table": 1,
+      "row": 4,
+      "column": 2,
+      "header": "견적액",
+      "entity_id": "V-003",
+      "text": "17000",
+      "exact": true
+    },
+    "r4-quantity": {
+      "section": 1,
+      "table": 1,
+      "row": 4,
+      "column": 3,
+      "header": "수량",
+      "entity_id": "V-003",
+      "text": "8",
+      "exact": true
+    }
+  },
+  "approved_evidence_refs": [
+    "r2-quote",
+    "r2-quantity",
+    "r3-quote",
+    "r3-quantity",
+    "r4-quote",
+    "r4-quantity"
+  ],
+  "owner": "owner-a",
+  "approved_entity_binding": {
+    "owner": "owner-a",
+    "room": "room-a",
+    "base_version": "V0",
+    "sheet": "Sheet1",
+    "cell": "A4",
+    "approved_label": "가상거래처",
+    "registry_id": "V-001",
+    "source_id_column": "거래처코드"
+  }
+}

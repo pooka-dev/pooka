@@ -1,69 +1,53 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Download, ExternalLink, X } from "lucide-react";
+import { useWorkspaceText } from "@/lib/workspace-copy";
+import { useEffect, useState } from "react";
+import { Download, ExternalLink } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
+import { useSessionDock } from "@/components/workbench/session-dock";
 import { useFilePreviewStore } from "@/stores";
 import { getFileUrl } from "@/lib/file-api";
-import { cn } from "@/lib/utils";
-import { FilePreviewCard, extOf, iconFor, previewKind } from "./file-preview-card";
+import { ChatDetailPanel } from "./chat-detail-panel";
+import { FilePreviewCard, extOf, previewKind } from "./file-preview-card";
 
 const DEFAULT_WIDTH = 480;
-const MIN_WIDTH = 320;
+const MIN_WIDTH = 360;
 const MAX_WIDTH = 1100;
 const STORAGE_KEY = "filePreviewPanelWidth";
 
-/**
- * Right-hand sidebar that previews the file currently selected in the chat.
- * Switches viewer based on MIME type / extension; the user can drag the left
- * edge to resize, and the chosen width persists across sessions.
- */
-export function FilePreviewPanel() {
-  const file = useFilePreviewStore((s) => s.file);
-  const close = useFilePreviewStore((s) => s.close);
+function clamp(n: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, n));
+}
 
-  const [width, setWidth] = useState<number>(DEFAULT_WIDTH);
-  const [isDragging, setIsDragging] = useState(false);
+export function FilePreviewPanel() {
+  const ui = useWorkspaceText();
+  const file = useFilePreviewStore((s) => s.file);
+  const invoker = useFilePreviewStore((s) => s.invoker);
+  const close = useFilePreviewStore((s) => s.close);
+  const dock = useSessionDock();
+  const [preferredWidth, setPreferredWidth] = useState(DEFAULT_WIDTH);
+  const maxWidth = Math.min(MAX_WIDTH, dock.availableWidth ?? MAX_WIDTH);
+  const width = clamp(preferredWidth, MIN_WIDTH, Math.max(MIN_WIDTH, maxWidth));
 
   useEffect(() => {
-    const stored = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null;
-    if (stored) {
-      const n = parseInt(stored, 10);
-      if (Number.isFinite(n)) setWidth(clamp(n, MIN_WIDTH, MAX_WIDTH));
+    try {
+      const stored = Number.parseInt(localStorage.getItem(STORAGE_KEY) ?? "", 10);
+      if (Number.isFinite(stored)) setPreferredWidth(clamp(stored, MIN_WIDTH, MAX_WIDTH));
+    } catch {
+      // The panel still works when local preferences are unavailable.
     }
   }, []);
 
-  const onMouseDown = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    setIsDragging(true);
-  }, []);
-
-  useEffect(() => {
-    if (!isDragging) return;
-    const onMove = (e: MouseEvent) => {
-      // Width = distance from cursor to right edge of viewport.
-      const next = clamp(window.innerWidth - e.clientX, MIN_WIDTH, MAX_WIDTH);
-      setWidth(next);
-    };
-    const onUp = () => {
-      setIsDragging(false);
-      try {
-        localStorage.setItem(STORAGE_KEY, String(width));
-      } catch {
-        /* private mode / quota — drop persistence silently */
-      }
-    };
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-    return () => {
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-  }, [isDragging, width]);
+  const storeWidth = (next: number) => {
+    const value = clamp(next, MIN_WIDTH, maxWidth);
+    setPreferredWidth(value);
+    try {
+      localStorage.setItem(STORAGE_KEY, String(value));
+    } catch {
+      // Keep the requested width for this session.
+    }
+  };
 
   if (!file) return null;
 
@@ -71,68 +55,51 @@ export function FilePreviewPanel() {
   const downloadUrl = `${inlineUrl}?disposition=attachment`;
   const ext = extOf(file.filename);
   const kind = previewKind(file.mime_type, ext);
-  const KindIcon = iconFor(kind);
+  const canResize = dock.wide && maxWidth > MIN_WIDTH;
+  const resize = canResize && (
+    <input
+      type="range"
+      aria-label={ui("미리보기 너비 조절")}
+      title={ui("미리보기 너비 조절")}
+      min={MIN_WIDTH}
+      max={maxWidth}
+      value={width}
+      onChange={(event) => storeWidth(event.currentTarget.valueAsNumber)}
+      className="accent-primary focus-visible:outline-ring h-control-compact w-16 cursor-col-resize focus-visible:outline-2 focus-visible:outline-offset-2"
+    />
+  );
 
   return (
-    <aside
-      className="border-foreground/10 bg-card relative flex h-full max-w-full shrink-0 flex-col border-l"
-      style={{ width: `${width}px` }}
-      aria-label="File preview"
+    <ChatDetailPanel
+      invoker={invoker}
+      title={file.filename}
+      subtitle={ext ?? file.mime_type ?? undefined}
+      width={width}
+      docked={dock.wide}
+      onClose={close}
+      closeLabel={ui("미리보기 닫기")}
+      resize={resize}
+      actions={
+        <>
+          <Button asChild variant="ghost" size="icon-sm">
+            <a
+              href={inlineUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={ui("새 창에서 열기")}
+            >
+              <ExternalLink aria-hidden="true" />
+            </a>
+          </Button>
+          <Button asChild variant="ghost" size="icon-sm">
+            <a href={downloadUrl} aria-label={ui("다운로드")}>
+              <Download aria-hidden="true" />
+            </a>
+          </Button>
+        </>
+      }
     >
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize file preview"
-        onMouseDown={onMouseDown}
-        className={cn(
-          "group absolute top-0 left-0 z-20 h-full w-1.5 -translate-x-1/2 cursor-col-resize",
-          isDragging && "bg-foreground/20",
-        )}
-      >
-        <div className="bg-foreground/0 group-hover:bg-foreground/15 absolute top-1/2 left-1/2 h-12 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full transition-colors" />
-      </div>
-
-      <header className="border-foreground/10 flex items-center gap-2 border-b px-3 py-2">
-        <span className="bg-foreground/8 text-foreground/65 flex h-7 w-7 shrink-0 items-center justify-center rounded-md">
-          <KindIcon className="h-3.5 w-3.5" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="text-foreground truncate text-sm font-medium" title={file.filename}>
-            {file.filename}
-          </p>
-          <p className="text-foreground/50 truncate font-mono text-[10px] tracking-wider uppercase">
-            {ext ?? file.mime_type ?? "file"}
-          </p>
-        </div>
-        <a
-          href={inlineUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-foreground/55 hover:bg-foreground/5 hover:text-foreground inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors"
-          title="Open in new tab"
-        >
-          <ExternalLink className="h-3.5 w-3.5" />
-        </a>
-        <a
-          href={downloadUrl}
-          className="text-foreground/55 hover:bg-foreground/5 hover:text-foreground inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors"
-          title="Download"
-        >
-          <Download className="h-3.5 w-3.5" />
-        </a>
-        <button
-          type="button"
-          onClick={close}
-          className="text-foreground/55 hover:bg-foreground/5 hover:text-foreground inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors"
-          aria-label="Close preview"
-          title="Close"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </header>
-
-      {/* Viewer — flex column so iframe/video can use h-full reliably */}
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <FilePreviewCard
           kind={kind}
           url={inlineUrl}
@@ -141,11 +108,6 @@ export function FilePreviewPanel() {
           ext={ext}
         />
       </div>
-    </aside>
+    </ChatDetailPanel>
   );
 }
-
-function clamp(n: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, n));
-}
-

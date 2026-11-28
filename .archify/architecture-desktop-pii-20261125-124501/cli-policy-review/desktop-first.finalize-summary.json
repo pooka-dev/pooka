@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-pii-20261125-124501/candidate.json",
+    "sha256": "a6e4948c8d6b0185b639da4d0c9dce0f38e1bc7b4247c15402143e3d61d39366",
+    "bytes": 8121
+  },
+  "artifact": {
+    "path": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-pii-20261125-124501/desktop-first.html",
+    "sha256": "211b5397955287c358bc0b2185d26b9b793b4a0bbb08058a79f75c02706c5fc8",
+    "bytes": 957930
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-pii-20261125-124501/cli-policy-review/desktop-first.finalize.json",
+    "summaryReceipt": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-pii-20261125-124501/cli-policy-review/desktop-first.finalize-summary.json",
+    "browserCheckReceipt": "/Users/doyoung/Desktop/dev/oss/full-stack-agent-kit/.archify/architecture-desktop-pii-20261125-124501/cli-policy-review/desktop-first.browser-check.json"
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.3.0",
+    "availableVersion": "3.3.0",
+    "releaseNotes": null,
+    "checkedAt": "2026-11-24T13:41:23.280Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 3033,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  }
+}

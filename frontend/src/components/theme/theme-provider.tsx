@@ -1,44 +1,59 @@
 "use client";
 
 import { useEffect } from "react";
-import { useThemeStore, getResolvedTheme } from "@/stores/theme-store";
+import { initializeWorkspaceView, useWorkspaceViewStore } from "@/stores/workspace-view-store";
+import { applyWorkspaceColors } from "./dark-themes";
+import { useColorScheme } from "./use-color-scheme";
+
+function fontStack(value: string, fallback: string) {
+  if (value === "app") return fallback;
+  if (value === "systemSans") return "system-ui, sans-serif";
+  if (value === "systemSerif") return 'ui-serif, Georgia, "AppleMyungjo", Batang, serif';
+  return JSON.stringify(value) + ", " + fallback;
+}
 
 interface ThemeProviderProps {
   children: React.ReactNode;
 }
 
 export function ThemeProvider({ children }: ThemeProviderProps) {
-  const { theme } = useThemeStore();
+  const theme = useWorkspaceViewStore((state) => state.theme);
+  const colorScheme = useColorScheme(theme);
+  const darkTheme = useWorkspaceViewStore((state) => state.darkTheme);
+  const accent = useWorkspaceViewStore((state) => state.accent);
+  const uiScale = useWorkspaceViewStore((state) => state.uiScale);
+  const uiFont = useWorkspaceViewStore((state) => state.uiFont);
+  const chatFont = useWorkspaceViewStore((state) => state.chatFont);
+  const chatSize = useWorkspaceViewStore((state) => state.chatSize);
+  const lineHeight = useWorkspaceViewStore((state) => state.chatLineHeight);
+  const roomWidth = useWorkspaceViewStore((state) => state.roomWidth);
+  const roomRow = useWorkspaceViewStore((state) => state.density);
+  const readingWidth = useWorkspaceViewStore((state) => state.readingWidth);
+  const readingFullWidth = useWorkspaceViewStore((state) => state.readingFullWidth);
+
+  useEffect(() => {
+    void initializeWorkspaceView();
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
-    const resolvedTheme = getResolvedTheme(theme);
-
     root.classList.remove("light", "dark");
-    root.classList.add(resolvedTheme);
+    root.classList.add(colorScheme);
+    root.style.colorScheme = colorScheme;
+    applyWorkspaceColors(root.style, colorScheme === "dark" ? darkTheme : "default", accent);
+  }, [colorScheme, darkTheme, accent]);
 
-    // Update color-scheme for native elements
-    root.style.colorScheme = resolvedTheme;
-  }, [theme]);
-
-  // Listen for system theme changes when using "system" theme
   useEffect(() => {
-    if (theme !== "system") return;
-
-    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-
-    const handleChange = () => {
-      const root = document.documentElement;
-      const resolvedTheme = mediaQuery.matches ? "dark" : "light";
-
-      root.classList.remove("light", "dark");
-      root.classList.add(resolvedTheme);
-      root.style.colorScheme = resolvedTheme;
-    };
-
-    mediaQuery.addEventListener("change", handleChange);
-    return () => mediaQuery.removeEventListener("change", handleChange);
-  }, [theme]);
+    const root = document.documentElement;
+    root.style.setProperty("--pooka-ui-scale", uiScale + "%");
+    root.style.setProperty("--pooka-body-font", fontStack(uiFont, "var(--font-body)"));
+    root.style.setProperty("--pooka-chat-font", fontStack(chatFont, "var(--pooka-body-font)"));
+    root.style.setProperty("--pooka-chat-size", chatSize / 16 + "rem");
+    root.style.setProperty("--pooka-chat-line-height", String(lineHeight / 100));
+    root.style.setProperty("--pooka-room-width", roomWidth / 16 + "rem");
+    root.style.setProperty("--pooka-room-row", roomRow / 16 + "rem");
+    root.style.setProperty("--pooka-reading-width", readingFullWidth ? "100%" : readingWidth / 16 + "rem");
+  }, [uiScale, uiFont, chatFont, chatSize, lineHeight, roomWidth, roomRow, readingWidth, readingFullWidth]);
 
   return <>{children}</>;
 }

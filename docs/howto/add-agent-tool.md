@@ -22,6 +22,7 @@ async def get_weather(city: str) -> str:
     """
     # Your implementation here (API call, etc.)
     import httpx
+
     async with httpx.AsyncClient() as client:
         resp = await client.get(f"https://wttr.in/{city}?format=3")
         return resp.text
@@ -42,12 +43,13 @@ In `app/agents/assistant.py`, add the tool to the agent:
 async def weather_tool(ctx: RunContext[Deps], city: str) -> str:
     """Get current weather for a city."""
     from app.agents.tools.weather import get_weather
+
     return await get_weather(city)
 ```
 
 ### 4. Test it
 
-Start the server and ask the agent: "What's the weather in Warsaw?"
+Start the server and ask the agent: "What's the weather in Seoul?"
 
 ## Tips
 

@@ -1,13 +1,20 @@
 """Tests for AI agent module (PydanticAI)."""
 
-from unittest.mock import patch
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import pytest
+from pydantic_ai.messages import ModelRequest
 from pydantic_ai.models.test import TestModel
+from pydantic_ai.workspaces import LocalWorkspaceBackend
 
+from app.agents import assistant
 from app.agents.assistant import AssistantAgent, Deps, get_agent
 from app.agents.prompts import DEFAULT_SYSTEM_PROMPT
 from app.agents.utils import get_current_datetime
+from app.core.config import settings
 
 
 class TestDeps:
@@ -51,18 +58,9 @@ class TestAssistantAgent:
 
     def test_init_with_custom_values(self):
         """Test AssistantAgent with custom configuration."""
-        agent = AssistantAgent(
-            model_name="gpt-4",
-            temperature=0.5,
-            system_prompt="Custom prompt",
-        )
-        assert agent.model_name == "gpt-4"
-        assert agent.temperature == 0.5
+        agent = AssistantAgent(system_prompt="Custom prompt")
         assert agent.system_prompt == "Custom prompt"
 
-    # ``_build_model`` is the single per-provider model factory in
-    # assistant.py, so patching it keeps these tests provider-agnostic
-    # (openai/anthropic/google/openrouter/all) and avoids needing real API keys.
     @patch("app.agents.assistant._build_model")
     def test_agent_property_creates_agent(self, mock_build_model):
         """Test agent property creates agent on first access."""
@@ -81,6 +79,42 @@ class TestAssistantAgent:
         agent2 = agent.agent
         assert agent1 is agent2
         mock_build_model.assert_called_once()
+
+    @pytest.mark.anyio
+    async def test_windows_agent_offers_bundled_instructions_without_file_or_shell_tools(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        model = TestModel(call_tools=[])
+        # Run the actual skill reader on either host while exercising Windows setup.
+        backend = (
+            assistant.WindowsWorkspaceBackend if sys.platform == "win32" else LocalWorkspaceBackend
+        )
+        construct_workspace = Mock(side_effect=backend)
+        monkeypatch.setattr(assistant, "sys", SimpleNamespace(platform="win32"))
+        monkeypatch.setattr(assistant, "WindowsWorkspaceBackend", construct_workspace)
+        monkeypatch.setattr(assistant, "_build_model", lambda: model)
+        monkeypatch.setattr(assistant, "shutil", SimpleNamespace(which=lambda _: None))
+        monkeypatch.setattr(settings, "OFFICE_TOOLS_ENABLED", False)
+        monkeypatch.setattr(settings, "ARCHIFY_ENABLED", False)
+        monkeypatch.setattr(settings, "KORDOC_ENABLED", True)
+
+        result = await AssistantAgent().agent.run("Inspect a synthetic document", deps=Deps())
+        construct_workspace.assert_called_once_with(Path(assistant.__file__).parents[2] / "skills")
+        request = result.all_messages()[0]
+        assert isinstance(request, ModelRequest)
+        assert request.instructions is not None
+        assert "- kordoc:" in request.instructions
+        assert all(
+            f"- {name}:" not in request.instructions
+            for name in ("archify", "officecli", "ego-browser")
+        )
+        parameters = model.last_model_request_parameters
+        assert parameters is not None
+        assert {tool.name for tool in parameters.function_tools} == {
+            "ask_user",
+            "current_datetime",
+            "load_capability",
+        }
 
 
 class TestGetAgent:

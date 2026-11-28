@@ -66,4 +66,4 @@ def get_prompt(persona: str = "default") -> str:
 - Keep prompts concise — shorter prompts = faster, cheaper responses
 - Test with real user queries, not just ideal cases
 - Include example outputs in the prompt for consistent formatting
-- Use the temperature setting (`AI_TEMPERATURE` in `.env`) to control creativity
+- Choose low, medium, or high effort in the chat composer when running a CLI account.

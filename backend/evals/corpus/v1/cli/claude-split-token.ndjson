@@ -1,0 +1,3 @@
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"회신 [T1#a1b"}}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"2c3d4]"}}}
+{"type":"result","subtype":"success","is_error":false,"result":"회신 [T1#a1b2c3d4]"}

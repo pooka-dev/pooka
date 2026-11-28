@@ -1,0 +1,71 @@
+.layout {
+  container: pooka-chat / inline-size;
+}
+
+.roomList {
+  --room-row: var(--pooka-room-row, 2rem);
+  width: min(var(--pooka-room-width, 15rem), 40cqi);
+  max-width: 100%;
+}
+
+.roomList[role="dialog"] {
+  width: min(var(--pooka-room-width, 15rem), 100%);
+}
+
+.roomRow,
+.roomAction {
+  min-height: var(--room-row);
+}
+
+.sidebar,
+.rail {
+  display: none;
+}
+
+/* Reserve a 30rem reading column beside the widest (18rem) room list. */
+@container pooka-chat (min-width: 48rem) {
+  .sidebar,
+  .rail {
+    display: flex;
+  }
+  .listOpener {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .roomAction,
+  .rowMenu {
+    min-height: 2.75rem;
+  }
+  .rowMenu {
+    min-width: 2.75rem;
+  }
+}
+
+.readingRegion {
+  --reading-measure: var(--pooka-reading-width, 60rem);
+}
+
+.readingColumn {
+  --reading-inset: 0.75rem;
+  width: min(var(--reading-measure, 60rem), calc(100% - 2 * var(--reading-inset)));
+  margin-inline: auto;
+}
+
+/* The selected column sets the line length of saved and streaming responses. */
+.readingColumn :global(.max-w-prose) {
+  max-width: 100%;
+}
+
+@container pooka-chat (min-width: 40rem) {
+  .readingColumn {
+    --reading-inset: 1.5rem;
+  }
+}
+
+/* A classic scrollbar reserves the same inline space in the viewport and composer.
+   Overlay scrollbars require no gutter. A scrollbar is drawn only on overflow. */
+.scrollGutter {
+  scrollbar-gutter: stable;
+}

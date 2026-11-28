@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useState } from "react";
 import { AlertCircle, Download, FileAudio, FileCode, FileImage, FileText, FileVideo, Loader2 } from "lucide-react";
 
@@ -200,6 +201,7 @@ function VideoViewer({ url, filename }: { url: string; filename: string }) {
 }
 
 function HtmlViewer({ url }: { url: string }) {
+  const ui = useWorkspaceText();
   // Sandboxed: no script execution, no same-origin access. The user can still
   // see the rendered HTML (incl. styles) but untrusted content can't escape.
   const [html, setHtml] = useState<string | null>(null);
@@ -227,13 +229,14 @@ function HtmlViewer({ url }: { url: string }) {
     <iframe
       sandbox=""
       srcDoc={html}
-      title="HTML preview"
+      title={ui("HTML preview")}
       className="block min-h-0 w-full flex-1 border-0 bg-white"
     />
   );
 }
 
 function CsvViewer({ url }: { url: string }) {
+  const ui = useWorkspaceText();
   const [rows, setRows] = useState<string[][] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -295,8 +298,7 @@ function CsvViewer({ url }: { url: string }) {
       </div>
       {truncated && (
         <p className="text-foreground/55 mt-2 text-center font-mono text-[10px] tracking-wider uppercase">
-          Showing {MAX_ROWS.toLocaleString()} of {body.length.toLocaleString()} rows · download to
-          see all
+          {ui("Showing {0} of {1} rows · download to see all", [MAX_ROWS.toLocaleString(ui.locale), body.length.toLocaleString(ui.locale)])}
         </p>
       )}
     </div>
@@ -428,6 +430,7 @@ function TextViewer({ url, mode, lang }: TextViewerProps) {
 }
 
 function BinaryFallback({ url, filename }: { url: string; filename: string }) {
+  const ui = useWorkspaceText();
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
       <div className="bg-foreground/8 text-foreground/65 flex h-14 w-14 items-center justify-center rounded-2xl">
@@ -435,33 +438,35 @@ function BinaryFallback({ url, filename }: { url: string; filename: string }) {
       </div>
       <div>
         <p className="text-foreground text-sm font-medium">{filename}</p>
-        <p className="text-foreground/55 mt-1 text-xs">No inline preview for this file type.</p>
+        <p className="text-foreground/55 mt-1 text-xs">{ui("No inline preview for this file type.")}</p>
       </div>
       <a
         href={url}
         className="border-foreground/15 hover:border-foreground/40 hover:bg-foreground/5 mt-2 inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 font-mono text-[11px] tracking-wider uppercase transition-colors"
       >
         <Download className="h-3.5 w-3.5" />
-        Download
+        {ui("Download")}
       </a>
     </div>
   );
 }
 
 function LoadingState() {
+  const ui = useWorkspaceText();
   return (
     <div className="text-foreground/55 flex min-h-0 flex-1 items-center justify-center gap-2 text-xs">
       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-      Loading…
+      {ui("Loading…")}
     </div>
   );
 }
 
 function ErrorState({ message }: { message: string }) {
+  const ui = useWorkspaceText();
   return (
     <div className="text-destructive/80 flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs">
       <AlertCircle className="h-5 w-5" />
-      <p>Couldn&apos;t load preview</p>
+      <p>{ui("Couldn't load preview")}</p>
       <p className="text-foreground/55 font-mono text-[10px] tracking-wider uppercase">{message}</p>
     </div>
   );

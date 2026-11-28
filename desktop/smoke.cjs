@@ -8,24 +8,30 @@ const path = require("node:path");
 const { DatabaseSync, backup } = require("node:sqlite");
 const test = require("node:test");
 const { setTimeout: delay } = require("node:timers/promises");
+const { verifyBundledSkills } = require("./bundled-skills.cjs");
 const { _electron } = require(
   require.resolve("playwright", {
     paths: [path.resolve(__dirname, "../frontend")],
   }),
 );
 const fixtures = path.resolve(__dirname, "../backend/tests/fixtures/documents");
+const demoPrompt = "Show the local demo report.";
 
-function packagedExecutable() {
-  const override =
-    process.env.POOKA_SMOKE_EXECUTABLE ??
-    process.env.AGENT_KIT_SMOKE_EXECUTABLE;
-  if (override) return path.resolve(override);
-  const out = path.join(__dirname, "dist");
-  if (process.platform === "win32")
-    return path.join(out, "win-unpacked", "pooka.exe");
-  const mac = process.arch === "arm64" ? "mac-arm64" : "mac";
-  return path.join(out, mac, "pooka.app", "Contents", "MacOS", "pooka");
-}
+const { packagedExecutable } = require("./packaged-executable.cjs");
+const { defaults } = require("./workspace-view-options.json");
+const workspaceView = {
+  ...defaults,
+  locale: "ko",
+  density: 28,
+  roomWidth: 287,
+  readingWidth: 735,
+  theme: "dark",
+  darkTheme: "nord",
+  uiScale: 110,
+  chatFont: "systemSerif",
+  chatSize: 18,
+  chatLineHeight: 160,
+};
 
 // Simulate an installed profile using only this test's disposable data. SQLite backup
 // also captures committed WAL pages if a sidecar is still finishing shutdown.
@@ -48,6 +54,10 @@ async function makePreviousProfile(fresh, previous) {
     path.join(fresh, "signing-key"),
     path.join(previous, "signing-key"),
   );
+  fs.copyFileSync(
+    path.join(fresh, "workspace-view.json"),
+    path.join(previous, "workspace-view.json"),
+  );
   const oldDB = path.join(target, "agent_kit.sqlite3");
   const source = new DatabaseSync(currentDB, { readOnly: true });
   try {
@@ -61,13 +71,67 @@ async function makePreviousProfile(fresh, previous) {
       .prepare("UPDATE users SET email = ? WHERE email = ?")
       .run("desktop@agentkit.example", "desktop@pooka.example");
     assert.equal(result.changes, 1);
+    const missed = old.prepare("UPDATE monitor_rules SET next_due = ? WHERE name = ?")
+      .run(new Date(Date.now() - 60_000).toISOString().slice(0, -1).replace("T", " ") + "000", "설치본 예약");
+    assert.equal(missed.changes, 1);
   } finally {
     old.close();
   }
 }
 
-async function approveWorkbook(page) {
-  const cookies = page.getByRole("button", { name: "Reject optional" });
+async function setReminder(page, roomId) {
+  return await page.evaluate(async (room) => {
+    const path = "/api/workbench/conversations/" + room + "/monitors/proposals";
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "설치본 예약",
+        url: "",
+        interval_minutes: 1440,
+        task: { kind: "reminder", instruction: "설치본 확인이 필요합니다." },
+      }),
+    });
+    if (!response.ok) throw Error("Schedule proposal refused: " + response.status);
+    const proposal = await response.json();
+    const confirm = await fetch(path + "/" + proposal.id + "/confirm", { method: "POST" });
+    if (!confirm.ok) throw Error("Schedule confirmation refused: " + confirm.status);
+    return (await confirm.json()).id;
+  }, roomId);
+}
+
+async function expectMissedAndStart(page, roomId, ruleId) {
+  const review = page.getByRole("region", { name: "예약", exact: true });
+  await review.getByRole("heading", { name: "설치본 예약" }).waitFor({ timeout: 30000 });
+  assert.equal(await page.getByRole("textbox", { name: "CLI 입력" }).count(), 0);
+  const path = "/api/workbench/conversations/" + roomId + "/monitors/" + ruleId + "/history";
+  const count = async () =>
+    page.evaluate(async (url) => {
+      const response = await fetch(url);
+      if (!response.ok) throw Error("Schedule results refused: " + response.status);
+      return (await response.json()).filter((run) => run.status === "REMINDER_POSTED").length;
+    }, path);
+  assert.equal(await count(), 0);
+  await review.getByRole("button", { name: "지금 한 번 실행" }).click();
+  await review.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "채팅방 열기", exact: true }).click();
+  await page.getByRole("heading", { name: "문서 작업", exact: true }).waitFor();
+  for (let attempt = 0; attempt < 40; ++attempt) {
+    if ((await count()) === 1) break;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  assert.equal(await count(), 1);
+  await page.getByRole("button", { name: "방 작업", exact: true }).click();
+  const workbench = page.getByRole("dialog", { name: "방 작업" });
+  await workbench.getByRole("tab", { name: "예약", exact: true }).click();
+  await workbench.getByRole("button", { name: "실행 기록", exact: true }).click();
+  await workbench.getByText("설치본 확인이 필요합니다.", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await workbench.waitFor({ state: "hidden" });
+}
+
+async function approveWorkbook(app, page, root) {
+  const cookies = page.getByRole("button", { name: "선택 쿠키 거부" });
   if (await cookies.isVisible()) await cookies.click();
   await page.getByRole("button", { name: "문서 작업 열기", exact: true }).click();
   await page.getByRole("button", { name: "작업용 채팅방 만들기" }).click();
@@ -102,11 +166,74 @@ async function approveWorkbook(page) {
   const approved = await approval.json();
   assert.equal(approved.status, "APPROVED");
   assert.equal(approved.is_current, true);
-  const card = page.getByRole("heading", { name: "현재 확정본" }).locator("..");
-  const url = await card
-    .getByRole("link", { name: "다운로드" })
-    .getAttribute("href");
-  assert.ok(url);
+  const url = new URL(approval.url()).pathname.replace(/\/approve$/, "/approved-file");
+  const destination = path.join(fs.realpathSync(root), "승인본-사본.xlsx");
+  await page.getByRole("button", { name: "근거와 기준값 확인" }).click();
+  await page.getByRole("checkbox", { name: /15000/ }).first().check();
+  await page.getByText("변경 값 직접 입력", { exact: true }).click();
+  await page.getByLabel("자료형").selectOption("number");
+  await page.getByLabel("새 값").fill("16000");
+  const [draftResponse] = await Promise.all([
+    page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/propose")),
+    page.getByRole("button", { name: "로컬 초안 생성" }).click(),
+  ]);
+  assert.equal(draftResponse.status(), 200);
+  const nextDraft = await draftResponse.json();
+  const nextApproval = new URL(draftResponse.url()).pathname.replace(/\/propose$/, "/approve");
+
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "채팅의 확정본 보기", exact: true }).click();
+  await app.evaluate(({ dialog }) => {
+    const original = dialog.showSaveDialog;
+    globalThis.smokeApprovedDialog = new Promise((opened) => {
+      dialog.showSaveDialog = async (_parent, options) => {
+        dialog.showSaveDialog = original;
+        opened(options);
+        return new Promise((complete) => { globalThis.smokeCompleteApprovedDialog = complete; });
+      };
+    });
+  });
+  await page.getByRole("button", { name: "사본 저장", exact: true }).click();
+  const options = await app.evaluate(() => globalThis.smokeApprovedDialog);
+  assert.ok(options.title.includes(approved.id.slice(0, 8)));
+  assert.ok(options.defaultPath.endsWith("-" + approved.id.slice(0, 8) + ".xlsx"));
+
+  try {
+    const response = await app.evaluate(async ({ BrowserWindow }, { origin, approve, base }) => {
+      const primary = BrowserWindow.getAllWindows().find((view) => view.webContents.getURL().startsWith(origin));
+      const other = new BrowserWindow({ show: false, webPreferences: { session: primary.webContents.session, sandbox: true } });
+      try {
+        await other.loadURL(origin + "/chat");
+        return await other.webContents.executeJavaScript(
+          "(async () => { const response = await fetch(" + JSON.stringify(approve) +
+          ", { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: " +
+          JSON.stringify(JSON.stringify({ base_version_id: base, confirm_unverified: true })) +
+          " }); return { status: response.status, body: await response.json() }; })()"
+        );
+      } finally {
+        other.destroy();
+      }
+    }, { origin: new URL(approval.url()).origin, approve: nextApproval, base: nextDraft.base_version_id });
+    assert.equal(response.status, 200);
+    assert.equal(response.body.id, nextDraft.id);
+    assert.equal(response.body.is_current, true);
+  } finally {
+    await app.evaluate((_, target) => {
+      globalThis.smokeCompleteApprovedDialog({ canceled: false, filePath: target });
+    }, destination);
+  }
+  await page.getByText("저장 위치 · " + destination).waitFor({ timeout: 15000 });
+  const bytes = await page.evaluate(async (url) => {
+    const response = await fetch(url);
+    return [...new Uint8Array(await response.arrayBuffer())];
+  }, url);
+  assert.deepEqual(fs.readFileSync(destination), Buffer.from(bytes));
+  const newestBytes = await page.evaluate(async (target) => {
+    const response = await fetch(target);
+    if (!response.ok) throw Error("New approved copy unavailable: " + response.status);
+    return [...new Uint8Array(await response.arrayBuffer())];
+  }, nextApproval.replace(/\/approve$/, "/approved-file"));
+  assert.notDeepEqual(Buffer.from(newestBytes), Buffer.from(bytes));
   return url;
 }
 
@@ -143,12 +270,118 @@ async function download(app, page, link, destination) {
   return fs.readFileSync(destination);
 }
 
-async function checkDemoChat(app, page, root) {
-  await page
-    .getByRole("dialog", { name: "방 작업" })
-    .getByRole("button", { name: "Close", exact: true })
-    .click();
-  await page.getByRole("button", { name: /^new chat$/i }).click();
+function demoErrorKind(text) {
+  const code = text.match(
+    /\b(?:WinError|Errno) \d{1,6}\b|^\[exit code -?\d{1,12}\]/,
+  );
+  if (code) return code[0];
+  if (/officecli timed out/i.test(text)) return "OfficeCLI timeout";
+  if (/needs the document tools|document tools are unavailable/i.test(text))
+    return "document tools unavailable";
+  if (/not in the workspace/i.test(text))
+    return "document absent from workspace";
+  if (/^Refused:/i.test(text)) return "OfficeCLI argument rejected";
+  return null;
+}
+
+function watchDemoEvents(context) {
+  const events = [];
+  const report = (event) => {
+    if (events.length < 48) events.push(event);
+  };
+  const parse = ({ payload }) => {
+    if (payload.length > 65536) return null;
+    try {
+      return JSON.parse(payload.toString());
+    } catch {
+      return null;
+    }
+  };
+  const watchPage = (page) =>
+    page.on("websocket", (socket) => {
+      if (new URL(socket.url()).pathname !== "/api/v1/ws/agent") return;
+      report("socket created");
+      socket.on("socketerror", () => report("socket error"));
+      socket.on("close", () => report("socket closed"));
+      socket.on("framesent", (frame) => {
+        if (parse(frame)?.message === demoPrompt) report("demo prompt sent");
+      });
+      socket.on("framereceived", (frame) => {
+        const event = parse(frame);
+        switch (event?.type) {
+          case "user_prompt_processed":
+          case "final_result":
+          case "complete":
+            report(event.type);
+            break;
+          case "error":
+            report(
+              "error: " +
+                (demoErrorKind(String(event.data?.message ?? "")) ??
+                  "unclassified"),
+            );
+            break;
+          case "tool_call": {
+            const name = event.data?.tool_name;
+            const command = event.data?.args?.args?.[0];
+            if (
+              name === "office" &&
+              ["create", "batch", "view"].includes(command)
+            ) {
+              report("tool call: office " + command);
+            } else if (["office", "show_document", "show_ui"].includes(name)) {
+              report("tool call: " + name);
+            }
+            break;
+          }
+          case "tool_result": {
+            const output = String(event.data?.content ?? "");
+            report(
+              "tool result: " +
+                (demoErrorKind(output) ??
+                  (output.includes('"a2ui":') ? "A2UI" : "returned")),
+            );
+            break;
+          }
+        }
+      });
+    });
+  context.on("page", watchPage);
+  context.pages().forEach(watchPage);
+  return events;
+}
+
+async function logDemoFailure(t, page, profile, events) {
+  try {
+    const workspaces = path.join(profile, "media", "workspaces");
+    const hasReport =
+      fs.existsSync(workspaces) &&
+      fs
+        .readdirSync(workspaces, { withFileTypes: true })
+        .some(
+          (entry) =>
+            entry.isDirectory() &&
+            fs.existsSync(path.join(workspaces, entry.name, "report.docx")),
+        );
+    const messages = await page
+      .getByText(/❌ Error:|needs the document tools/)
+      .filter({ visible: true })
+      .allTextContents();
+    const visibleErrors = messages
+      .slice(0, 3)
+      .map((text) => demoErrorKind(text) ?? "unclassified");
+    // Print only known event names, classified failures and a file-presence flag.
+    t.diagnostic(
+      "Windows DOCX diagnostics: " +
+        JSON.stringify({ events, hasReport, visibleErrors }),
+    );
+  } catch {
+    t.diagnostic("Windows DOCX diagnostics were unavailable");
+  }
+}
+
+async function checkDemoChat(app, page, root, onDemoFailure) {
+  await page.goto(new URL("/chat?demo=1", page.url()).href);
   const notice = path.join(fixtures, "notice.hwp");
   const [upload] = await Promise.all([
     page.waitForResponse(
@@ -165,25 +398,28 @@ async function checkDemoChat(app, page, root) {
   );
   assert.equal((await upload.json()).file_type, "hwp");
   await page.getByText("notice.hwp", { exact: true }).waitFor();
-  await page
-    .getByPlaceholder("Type a message...")
-    .fill("Show the local demo report.");
-  await page.getByRole("button", { name: "Send message" }).click();
 
   // The demo model generates a scripted report. HWP extraction is checked separately in approveWorkbook.
   const card = page
     .getByTestId("office-document")
     .filter({ hasText: "report.docx" });
-  await card.waitFor({ timeout: 60000 });
+  try {
+    await page.getByPlaceholder("메시지를 입력하세요…").fill(demoPrompt);
+    await page.getByRole("button", { name: "메시지 보내기" }).click();
+    await card.waitFor({ timeout: 60000 });
+  } catch (error) {
+    await onDemoFailure?.();
+    throw error;
+  }
   await card.scrollIntoViewIfNeeded();
   await card
-    .frameLocator('iframe[title="Preview of report.docx"]')
+    .frameLocator('iframe[title="report.docx 미리보기"]')
     .getByText("Highlights", { exact: true })
     .waitFor({ timeout: 30000 });
   const report = await download(
     app,
     page,
-    card.getByRole("link", { name: "Download" }),
+    card.getByRole("link", { name: "다운로드" }),
     path.join(root, "report.docx"),
   );
   assert.equal(report.subarray(0, 2).toString(), "PK");
@@ -193,15 +429,19 @@ async function checkDemoChat(app, page, root) {
   );
 
   await page.getByRole("button", { name: /notice\.hwp/ }).click();
-  const attachment = page.getByRole("complementary", { name: "File preview" });
+  const attachmentName = { name: "notice.hwp", exact: true };
+  const attachment = page
+    .getByRole("complementary", attachmentName)
+    .or(page.getByRole("dialog", attachmentName));
   const original = await download(
     app,
     page,
-    attachment.getByTitle("Download", { exact: true }),
+    attachment.getByLabel("다운로드", { exact: true }),
     path.join(root, "notice.hwp"),
   );
   assert.deepEqual(original, fs.readFileSync(notice));
-  await attachment.getByRole("button", { name: "Close preview" }).click();
+  await attachment.getByRole("button", { name: "미리보기 닫기", exact: true }).click();
+  await attachment.waitFor({ state: "hidden" });
 }
 
 async function waitUntil(predicate, description) {
@@ -261,6 +501,27 @@ function waitForExit(pid) {
   }, `runtime child ${pid} should exit`);
 }
 
+async function checkChatControls(page) {
+  const settings = page.getByRole("button", { name: /실행기 설정/ });
+  await settings.waitFor();
+  await page
+    .getByText("설치된 CLI와 로그인 상태를 확인하고 있습니다…")
+    .waitFor({ state: "hidden", timeout: 30000 });
+  if (await settings.isDisabled()) {
+    assert.ok(await page.getByRole("button", { name: "CLI에 보내기" }).isDisabled());
+    await page.getByRole("button", { name: "다시 점검" }).waitFor();
+    return;
+  }
+  await settings.click();
+  const effort = page.getByRole("combobox", { name: "노력 수준" });
+  assert.equal(await effort.inputValue(), "medium");
+  assert.deepEqual(
+    await effort.locator("option").evaluateAll((options) => options.map((o) => o.value)),
+    ["low", "medium", "high"],
+  );
+  await page.keyboard.press("Escape");
+}
+
 // Playwright has no native tray driver. Select the real Electron MenuItems from the main process.
 async function captureTray(app) {
   await app.evaluate(({ Tray }) => {
@@ -318,6 +579,15 @@ async function checkMemoryRelease(app, page, profileInfo, approved) {
     }),
     approved,
   );
+  assert.deepEqual(
+    await restored.evaluate(() => window.agentKitDesktop.getWorkspaceView()),
+    workspaceView,
+  );
+  await restored.locator(`aside[data-room-width="${workspaceView.roomWidth}"]`).waitFor();
+  await restored.locator("html.dark").waitFor();
+  await restored.waitForFunction(() =>
+    getComputedStyle(document.documentElement).getPropertyValue("--color-background").trim() === "#2e3440",
+  );
   assert.deepEqual(result, {
     file: true,
     api: profileInfo.port,
@@ -334,7 +604,7 @@ test(
     t.after(() =>
       fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }),
     );
-    const env = { ...process.env, DEBUG: "false", AI_MODEL: "demo" };
+    const env = { ...process.env, DEBUG: "false", POOKA_SMOKE_DEMO: "1" };
     delete env.ELECTRON_RUN_AS_NODE;
     const source =
       (process.env.POOKA_SMOKE_SOURCE ?? process.env.AGENT_KIT_SMOKE_SOURCE) ===
@@ -342,7 +612,7 @@ test(
     const executablePath = source ? require("electron") : packagedExecutable();
     const fresh = path.join(root, "pooka");
     const previous = path.join(root, "Agent Kit");
-    let fileId, approved, userId, roomId;
+    let fileId, approved, userId, roomId, reminderId;
     for (let launch = 0; launch < 2; launch++) {
       const profile = launch === 0 ? fresh : previous;
       if (launch === 1) await makePreviousProfile(fresh, previous);
@@ -361,16 +631,59 @@ test(
       const children = new Set();
       let failed = false;
       try {
+        const demoEvents =
+          process.platform === "win32" && launch === 0
+            ? watchDemoEvents(app.context())
+            : null;
         if (launch === 0) await captureTray(app);
         const running = await app.evaluate(({ app }) => ({
           name: app.getName(),
           data: app.getPath("userData"),
+          resources: process.resourcesPath,
         }));
         assert.equal(running.name, "pooka");
         assert.equal(fs.realpathSync(running.data), fs.realpathSync(profile));
+        if (launch === 0 && !source) {
+          verifyBundledSkills(path.join(running.resources, "runtime"));
+        }
         const page = await app.firstWindow({ timeout: 60000 });
         await page.waitForURL(/\/chat\/?$/, { timeout: 60000 });
+        if (launch === 1) await expectMissedAndStart(page, roomId, reminderId);
+        const viewSettings = await page.evaluate(() => window.agentKitDesktop.getWorkspaceView());
+        if (launch === 0) {
+          const { theme: _theme, ...withoutTheme } = defaults;
+          assert.deepEqual(viewSettings, withoutTheme);
+          const layoutButton = page.getByRole("button", { name: "Appearance settings" });
+          await layoutButton.click();
+          const panel = page.getByRole("dialog", { name: "Appearance settings" });
+          await panel.getByRole("radio", { name: "Dark" }).focus();
+          await page.keyboard.press("Space");
+          await panel.getByRole("combobox", { name: "Dark theme" }).selectOption("nord");
+          await panel.getByRole("combobox", { name: "Chat font" }).selectOption("systemSerif");
+          for (const [label, key] of [
+            ["Row spacing", "density"], ["List width", "roomWidth"], ["Reading width", "readingWidth"],
+            ["Interface size", "uiScale"], ["Chat text size", "chatSize"], ["Chat line spacing", "chatLineHeight"],
+          ]) {
+            await panel.getByRole("slider", { name: label }).evaluate((input, next) => {
+              Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, next);
+              input.dispatchEvent(new Event("input", { bubbles: true }));
+              input.dispatchEvent(new Event("change", { bubbles: true }));
+            }, String(workspaceView[key]));
+          }
+          await panel.getByRole("combobox", { name: "Language", exact: true }).selectOption("ko");
+          await page.waitForFunction(() => document.documentElement.lang === "ko");
+          await waitUntil(
+            () => app.evaluate(() => globalThis.smokeMenu?.getMenuItemById("open-chat")?.label === "채팅 열기"),
+            "the native tray should use Korean",
+          );
+          await page.keyboard.press("Escape");
+          assert.deepEqual(await page.evaluate(() => window.agentKitDesktop.getWorkspaceView()), workspaceView);
+        } else {
+          assert.deepEqual(viewSettings, workspaceView);
+        }
+        await page.locator('html[lang="ko"]').waitFor();
         await page.getByRole("button", { name: "방 작업" }).first().waitFor();
+        await checkChatControls(page);
         const profileInfo = await page.evaluate(async () => {
           const r = await fetch("/api/auth/me");
           const user = await r.json();
@@ -433,8 +746,15 @@ test(
           });
         }
         if (launch === 0) {
-          approved = await approveWorkbook(page);
-          await checkDemoChat(app, page, root);
+          approved = await approveWorkbook(app, page, root);
+          await checkDemoChat(
+            app,
+            page,
+            root,
+            demoEvents
+              ? () => logDemoFailure(t, page, profile, demoEvents)
+              : undefined,
+          );
         }
         const room = await page.evaluate(async () => {
           const list = await (await fetch("/api/conversations")).json();
@@ -465,6 +785,7 @@ test(
         }, fileId);
         const preview = await opened;
         await preview.getByText("only local preview").first().waitFor();
+        assert.equal(await preview.evaluate(() => typeof window.agentKitDesktop), "undefined");
         const blocked = await preview.evaluate(async () => {
           try {
             await fetch("/api/auth/me");
@@ -476,6 +797,8 @@ test(
         assert.ok(blocked);
         await preview.close();
         if (launch === 0) {
+          reminderId = await setReminder(page, roomId);
+          assert.ok(reminderId);
           ports.add(await checkMemoryRelease(app, page, profileInfo, approved));
           for (const pid of macRuntimePids(app)) children.add(pid);
         }

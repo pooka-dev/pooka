@@ -1,84 +1,89 @@
 "use client";
 
-import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { useRef } from "react";
+import { GuardedLink, useNavigationOnClose } from "./guarded-link";
+import * as Dialog from "@radix-ui/react-dialog";
+import { LayoutDashboard, MessageSquare, ShieldCheck, UserCircle, X } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { cn, isAppAdmin } from "@/lib/utils";
+
+import { Button } from "@/components/ui";
+import { DialogOverlay } from "@/components/ui/dialog";
+import { useActiveRoute } from "@/lib/active-route";
 import { APP_NAME, ROUTES } from "@/lib/constants";
-import {
-  LayoutDashboard,
-  MessageSquare,
-  UserCircle,
-  ShieldAlert,
-} from "lucide-react";
-import { useSidebarStore, useAuthStore } from "@/stores";
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetClose } from "@/components/ui";
+import { cn, isAppAdmin } from "@/lib/utils";
+import { useAuthStore, useSidebarStore } from "@/stores";
 
 const navigation = [
   { nameKey: "dashboard", href: ROUTES.DASHBOARD, icon: LayoutDashboard },
   { nameKey: "chat", href: ROUTES.CHAT, icon: MessageSquare },
   { nameKey: "profile", href: ROUTES.PROFILE, icon: UserCircle },
-];
+  { nameKey: "admin", href: ROUTES.ADMIN, icon: ShieldCheck, adminOnly: true },
+] as const;
 
-function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
-  const pathname = usePathname();
-  const { user } = useAuthStore();
+export function Sidebar({ children }: { children: React.ReactNode }) {
+  const { isOpen, open, close } = useSidebarStore();
+  const user = useAuthStore((state) => state.user);
+  const isActive = useActiveRoute();
   const t = useTranslations("nav");
+  const opener = useRef<HTMLElement | null>(null);
+  const navigationOnClose = useNavigationOnClose();
 
   return (
-    <nav className="flex-1 space-y-1 p-4">
-      {navigation.map((item) => {
-        const isActive = pathname === item.href;
-        return (
-          <Link
-            key={item.nameKey}
-            href={item.href}
-            onClick={onNavigate}
-            className={cn(
-              "flex items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium transition-colors",
-              "min-h-[44px]",
-              isActive
-                ? "bg-secondary text-secondary-foreground"
-                : "text-muted-foreground hover:bg-secondary/50 hover:text-secondary-foreground",
-            )}
-          >
-            <item.icon className="h-5 w-5" />
-            {t(item.nameKey)}
-          </Link>
-        );
-      })}
-      {isAppAdmin(user) && (
-        <Link
-          href={ROUTES.ADMIN}
-          onClick={onNavigate}
-          className={cn(
-            "flex items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium transition-colors",
-            "min-h-[44px]",
-            pathname.startsWith("/admin")
-              ? "bg-secondary text-secondary-foreground"
-              : "text-muted-foreground hover:bg-secondary/50 hover:text-secondary-foreground",
-          )}
+    <Dialog.Root open={isOpen} onOpenChange={(next) => (next ? open() : close())}>
+      {children}
+      <Dialog.Portal>
+        <DialogOverlay />
+        <Dialog.Content
+          aria-describedby={undefined}
+          className="bg-background fixed inset-y-0 left-0 z-50 flex w-56 max-w-full flex-col border-r"
+          onOpenAutoFocus={() => {
+            const active = document.activeElement;
+            opener.current = active instanceof HTMLElement ? active : null;
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (navigationOnClose.complete()) return;
+            const trigger = opener.current;
+            const target =
+              trigger?.isConnected && (trigger.checkVisibility?.() ?? true)
+                ? trigger
+                : document.querySelector<HTMLElement>("[data-app-brand-link]");
+            target?.focus({ preventScroll: true });
+          }}
         >
-          <ShieldAlert className="h-5 w-5" />
-          Admin
-        </Link>
-      )}
-    </nav>
-  );
-}
-
-export function Sidebar() {
-  const { isOpen, close } = useSidebarStore();
-
-  return (
-    <Sheet open={isOpen} onOpenChange={close}>
-      <SheetContent side="left" className="w-72 p-0">
-        <SheetHeader className="h-14 px-4">
-          <SheetTitle>{APP_NAME}</SheetTitle>
-          <SheetClose onClick={close} />
-        </SheetHeader>
-        <NavLinks onNavigate={close} />
-      </SheetContent>
-    </Sheet>
+          <div className="min-h-bar flex shrink-0 items-center justify-between gap-2 border-b px-3">
+            <Dialog.Title className="text-heading">{APP_NAME}</Dialog.Title>
+            <Dialog.Close asChild>
+              <Button variant="ghost" size="icon-sm" aria-label={t("closeMenu")}>
+                <X aria-hidden="true" />
+              </Button>
+            </Dialog.Close>
+          </div>
+          <nav aria-label={t("primary")} className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3">
+            {navigation.map(({ nameKey, href, icon: Icon, ...item }) => {
+              if ("adminOnly" in item && !isAppAdmin(user)) return null;
+              const active = isActive(href);
+              return (
+                <Button
+                  key={href}
+                  variant="ghost"
+                  className={cn(
+                    "w-full justify-start text-left",
+                    active && "bg-accent text-accent-foreground font-semibold",
+                  )}
+                  asChild
+                >
+                  <GuardedLink href={href} onClick={close} deferWhileRunning={navigationOnClose.defer}
+                    aria-current={active ? "page" : undefined}>
+                    <Icon aria-hidden="true" />
+                    {t(nameKey)}
+                  </GuardedLink>
+                </Button>
+              );
+            })}
+          </nav>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

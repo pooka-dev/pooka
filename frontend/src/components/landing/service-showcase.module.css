@@ -1,0 +1,184 @@
+.section {
+  scroll-margin-top: 5rem;
+  background: var(--landing-paper, var(--color-background));
+  color: var(--landing-ink, var(--color-foreground));
+}
+
+.container {
+  width: min(1184px, calc(100% - 2 * clamp(20px, 5vw, 72px)));
+  margin-inline: auto;
+  padding-block: clamp(4rem, 7vw, 6rem);
+}
+
+.heading {
+  margin: 0 0 clamp(1.65rem, 4vw, 3rem);
+  font-size: clamp(2rem, 4vw, 3.4rem);
+  font-weight: 570;
+  line-height: 1.12;
+  letter-spacing: -0.045em;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(205px, 0.72fr) minmax(0, 1.2fr);
+  align-items: start;
+  gap: clamp(2rem, 7vw, 7rem);
+}
+
+.list {
+  display: flex;
+  height: auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  border-top: 1px solid var(--landing-rule, var(--color-border));
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.list .trigger {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.8rem;
+  width: 100%;
+  min-height: 4.2rem;
+  border: 0;
+  border-bottom: 1px solid var(--landing-rule, var(--color-border));
+  border-radius: 0;
+  background: transparent;
+  padding: 0.95rem 0.45rem;
+  color: var(--landing-muted, var(--color-muted-foreground));
+  font-size: clamp(1rem, 1.5vw, 1.22rem);
+  font-weight: 540;
+  line-height: 1.4;
+  text-align: start;
+  white-space: normal;
+  box-shadow: none;
+}
+
+.list .trigger[data-state="active"],
+.list .trigger:hover {
+  color: var(--landing-green, var(--color-foreground));
+}
+
+.chevron {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+  opacity: 0;
+}
+
+.trigger[data-state="active"] .chevron,
+.trigger:hover .chevron,
+.trigger:focus-visible .chevron {
+  opacity: 1;
+}
+
+.panel {
+  min-width: 0;
+  margin: 0;
+  border-radius: 4px;
+}
+
+.description {
+  max-width: 58ch;
+  margin: 0 0 1.35rem;
+  font-size: clamp(1.02rem, 1.5vw, 1.24rem);
+  line-height: 1.65;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.sample {
+  max-width: 40rem;
+  margin: 0;
+  padding: clamp(1.1rem, 3vw, 1.8rem);
+  border: 1px solid var(--landing-rule, var(--color-border));
+  border-radius: 12px;
+  background: var(--landing-tint, var(--color-muted));
+  overflow-wrap: anywhere;
+}
+
+.fileHeader {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-bottom: 0.85rem;
+  font-size: 1rem;
+  font-weight: 620;
+}
+
+.rows {
+  margin: 0;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(6rem, 0.58fr) minmax(0, 1.42fr);
+  align-items: baseline;
+  gap: 1rem;
+  border-top: 1px solid var(--landing-rule, var(--color-border));
+  padding: 0.64rem 0;
+  font-size: 0.93rem;
+  line-height: 1.5;
+}
+
+.row dt,
+.row del {
+  color: var(--landing-muted, var(--color-muted-foreground));
+}
+
+.row dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.row strong {
+  min-width: 0;
+  font-weight: 550;
+}
+
+.arrow {
+  flex-shrink: 0;
+  color: var(--landing-muted, var(--color-muted-foreground));
+}
+
+.status {
+  margin-top: 0.55rem;
+  color: var(--landing-green, var(--color-foreground));
+  font-size: 0.82rem;
+  font-weight: 620;
+}
+
+.list .trigger:focus-visible,
+.panel:focus-visible {
+  outline: 2px solid var(--landing-green, var(--color-ring));
+  outline-offset: 3px;
+  box-shadow: none;
+}
+
+@media (max-width: 700px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.5rem;
+  }
+
+  .list .trigger {
+    min-height: 3rem;
+    padding-block: 0.65rem;
+  }
+}
+
+@media (max-width: 360px) {
+  .row {
+    grid-template-columns: 1fr;
+    gap: 0.15rem;
+  }
+}

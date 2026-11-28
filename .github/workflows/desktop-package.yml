@@ -1,5 +1,12 @@
 name: Local desktop installers
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Installer platform to verify
+        type: choice
+        default: all
+        options: [all, macos, windows]
 permissions:
   contents: read
 jobs:
@@ -7,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-latest]
+        os: ${{ fromJSON(inputs.platform == 'windows' && '["windows-latest"]' || inputs.platform == 'macos' && '["macos-15"]' || '["macos-15","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -31,6 +38,7 @@ jobs:
       - run: npm test
         working-directory: desktop
       - run: npm run package
+        if: runner.os == 'macOS'
         working-directory: desktop
         env:
           POOKA_DESKTOP_BUNDLE_ARCHIFY: '0'
@@ -67,17 +75,33 @@ jobs:
           "$runtime/python/bin/python3" -I -c 'from importlib.util import find_spec; assert not find_spec("pip") and not find_spec("ensurepip")'
           POOKA_SMOKE_EXECUTABLE="$executable" npm run test:smoke
           (cd dist && shasum -a 256 "${image#dist/}" > SHA256SUMS)
+      - name: Build the unpacked Windows app
+        if: runner.os == 'Windows'
+        run: npm run package -- --dir
+        working-directory: desktop
+        env:
+          POOKA_DESKTOP_BUNDLE_ARCHIFY: '0'
       - name: Smoke-test the Windows app
         if: runner.os == 'Windows'
         working-directory: desktop
         run: |
-          $installers = @(Get-ChildItem dist -Filter *.exe -File)
-          if ($installers.Count -ne 1) { throw 'Expected one Windows installer' }
+          $runtime = 'dist/win-unpacked/resources/runtime'
           $nodeVersion = node -p 'require("./package.json").devDependencies.node'
           $expectedNotice = (Get-FileHash "notices/node-v$nodeVersion-LICENSE").Hash
-          $bundledNotice = (Get-FileHash dist/win-unpacked/resources/runtime/NODE-LICENSE).Hash
+          $bundledNotice = (Get-FileHash "$runtime/NODE-LICENSE").Hash
           if ($expectedNotice -ne $bundledNotice) { throw 'Bundled Node.js notice does not match' }
+          if (Test-Path "$runtime/backend/.bin/archify") { throw 'Archify must be absent from the release' }
+          & "$runtime/backend/.bin/officecli.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:smoke
+      - name: Create the Windows installer from the tested app
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: |
+          npx --no-install electron-builder --publish never --win nsis --prepackaged dist/win-unpacked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installers = @(Get-ChildItem dist -Filter *.exe -File)
+          if ($installers.Count -ne 1) { throw 'Expected one Windows installer' }
       - uses: actions/upload-artifact@v4
         with:
           name: pooka-${{ runner.os }}-${{ runner.arch }}

@@ -4,6 +4,7 @@ const {
   session,
   Menu,
   Tray,
+  powerMonitor,
   dialog,
   shell,
 } = require("electron");
@@ -21,15 +22,26 @@ const {
   workspaceController,
 } = require("./runtime.cjs");
 
+const { readWorkspaceView, registerWorkspaceView } = require("./workspace-view.cjs");
+const { registerApprovedExport } = require("./approved-export.cjs");
 const { isLocalDocument, openDocument } = require("./preview.cjs");
+const nativeMessages = require("./native-messages.json");
+const { defaults: workspaceDefaults } = require("./workspace-view-options.json");
 
 const children = new Set();
 let window,
   tray,
   foreground,
   quitting = false;
+let locale = workspaceDefaults.locale;
+const copy = () => nativeMessages[locale];
+function errorMessage(error) {
+  if (error.code === "SERVICE_TIMEOUT") return copy().serviceTimeout;
+  if (error.code === "SERVICE_EARLY_EXIT") return copy().serviceEarlyExit;
+  return error.message;
+}
 function showError(error) {
-  if (!quitting) dialog.showErrorBox("pooka 화면", error.message);
+  if (!quitting) dialog.showErrorBox(copy().windowError, errorMessage(error));
 }
 function show() {
   return foreground?.show().catch(showError);
@@ -52,18 +64,36 @@ async function start() {
     ? path.join(process.resourcesPath, "runtime")
     : path.join(__dirname, "..");
   const data = app.getPath("userData");
+  try { locale = readWorkspaceView(data).locale; } catch { /* Appearance controls can retry an unreadable profile. */ }
+  const powerState = path.join(data, "monitor-power");
+  fs.rmSync(powerState, { force: true });
+  function recordPower(value) {
+    const pending = powerState + ".new";
+    try {
+      fs.writeFileSync(pending, value, { mode: 0o600 });
+      fs.renameSync(pending, powerState);
+    } catch {
+      console.error("Could not record desktop power state.");
+    }
+  }
+  powerMonitor.on("suspend", () => recordPower("suspended"));
+  powerMonitor.on("resume", () => recordPower(String(Date.now())));
   const p = paths(root, app.isPackaged);
   const secret = randomBytes(32).toString("hex");
   const accountKey = signingKey(data);
   const bin = path.join(p.backend, ".bin");
+  const scriptedDemo =
+    process.env.POOKA_SMOKE_DEMO === "1" &&
+    !!app.commandLine.getSwitchValue("user-data-dir");
   const env = {
     ...process.env,
     AGENT_KIT_SESSION: secret,
     SECRET_KEY: accountKey,
     API_KEY: accountKey.slice(0, 42),
     DEBUG: "false",
+    POOKA_MONITOR_POWER_STATE: powerState,
     ENVIRONMENT: "local",
-    AI_MODEL: process.env.AI_MODEL || "demo",
+    AI_MODEL: scriptedDemo ? "demo" : "cli",
     PII_MODE: "rules",
     PII_STRICT: "true",
     MEDIA_DIR: path.join(data, "media"),
@@ -77,10 +107,11 @@ async function start() {
     ARCHIFY_DIR: path.join(bin, "archify"),
     PATH: [
       path.join(os.homedir(), ".local", "bin"),
-      "/opt/homebrew/bin",
-      "/usr/local/bin",
+      ...(process.platform === "win32"
+        ? [process.env.APPDATA && path.join(process.env.APPDATA, "npm")]
+        : ["/opt/homebrew/bin", "/usr/local/bin"]),
       process.env.PATH,
-    ].join(path.delimiter),
+    ].filter(Boolean).join(path.delimiter),
     PYTHONDONTWRITEBYTECODE: "1",
     PYTHONUTF8: "1",
     NEXT_TELEMETRY_DISABLED: "1",
@@ -92,7 +123,7 @@ async function start() {
       quitting = true;
       dialog.showErrorBox(
         "pooka",
-        "로컬 서비스 연결이 종료되었습니다. 앱을 다시 열어 주세요.",
+        copy().serviceExit,
       );
       app.quit();
     }
@@ -109,6 +140,7 @@ async function start() {
     AGENT_KIT_SESSION: secret,
     BACKEND_URL: apiURL,
     NODE_ENV: "production",
+    POOKA_SMOKE_DEMO: scriptedDemo ? "1" : "0",
     NEXT_TELEMETRY_DISABLED: "1",
     COOKIE_SECURE: "false",
     PATH: env.PATH,
@@ -185,21 +217,15 @@ async function start() {
     confirm: async () => {
       const { response } = await dialog.showMessageBox({
         type: "question",
-        message: "화면 메모리를 해제할까요?",
-        detail:
-          "채팅 화면과 미리보기를 닫습니다. 작성 중인 입력과 저장 전 화면 상태는 사라지고, 진행 중인 화면 요청은 끊길 수 있습니다. 저장한 문서와 예약은 유지됩니다.",
-        buttons: ["취소", "메모리 해제"],
+        message: copy().unloadQuestion,
+        detail: copy().unloadDetail,
+        buttons: [copy().cancel, copy().unload],
         defaultId: 0,
         cancelId: 0,
       });
       return response === 1;
     },
-    reportExit: () =>
-      showError(
-        new Error(
-          "채팅 화면 서비스가 종료되었습니다. 트레이의 ‘채팅 열기’로 다시 열 수 있습니다.",
-        ),
-      ),
+    reportExit: () => showError(new Error(copy().workspaceExit)),
     mount: async ({ origin: ui, token }) => {
       const view = new BrowserWindow({
         title: "pooka",
@@ -217,18 +243,25 @@ async function start() {
         },
       });
       window = view;
+      registerWorkspaceView(view.webContents, ui, data, (settings) => {
+        if (settings.locale !== locale) {
+          locale = settings.locale;
+          updateTrayMenu();
+        }
+      });
+      registerApprovedExport(view, { origin: ui, token, profile: data, dialog, copy });
       view.webContents.on("will-navigate", (event, url) => {
         if (new URL(url).origin !== ui) event.preventDefault();
       });
       view.webContents.setWindowOpenHandler(({ url }) => {
         if (isLocalDocument(url, ui)) {
-          void openDocument(require("electron"), view, work, token, url);
+          void openDocument(require("electron"), view, work, token, url, copy().preview);
         } else if (/^https?:\/\//i.test(url) && new URL(url).origin !== ui) {
           dialog
             .showMessageBox(view, {
-              message: "기본 브라우저에서 열까요?",
+              message: copy().browserQuestion,
               detail: url,
-              buttons: ["취소", "열기"],
+              buttons: [copy().cancel, copy().open],
               cancelId: 0,
             })
             .then(({ response }) => {
@@ -244,30 +277,34 @@ async function start() {
           view.hide();
         }
       });
+      await work.cookies.set({ url: ui, name: "pooka_locale", value: locale, path: "/" });
       await view.loadURL(ui + "/chat");
     },
   });
   tray = new Tray(path.join(__dirname, "tray.png"));
   tray.setToolTip("pooka");
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { id: "open-chat", label: "채팅 열기", click: show },
-      {
-        id: "unload-workspace",
-        label: "화면 메모리 해제…",
-        click: () => foreground.unload().catch(showError),
-      },
-      {
-        label: "로그인할 때 시작",
-        type: "checkbox",
-        checked: app.getLoginItemSettings().openAtLogin,
-        enabled: app.isPackaged,
-        click: (item) =>
-          app.setLoginItemSettings({ openAtLogin: item.checked }),
-      },
-      { label: "종료", click: () => app.quit() },
-    ]),
-  );
+  function updateTrayMenu() {
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { id: "open-chat", label: copy().trayOpen, click: show },
+        {
+          id: "unload-workspace",
+          label: copy().trayUnload,
+          click: () => foreground.unload().catch(showError),
+        },
+        {
+          label: copy().trayLogin,
+          type: "checkbox",
+          checked: app.getLoginItemSettings().openAtLogin,
+          enabled: app.isPackaged,
+          click: (item) =>
+            app.setLoginItemSettings({ openAtLogin: item.checked }),
+        },
+        { label: copy().trayQuit, click: () => app.quit() },
+      ]),
+    );
+  }
+  updateTrayMenu();
   tray.on("click", show);
   await show();
 }
@@ -296,7 +333,7 @@ else {
     .catch((err) => {
       quitting = true;
       stopChildren();
-      dialog.showErrorBox("pooka 시작 실패", err.message);
+      dialog.showErrorBox(copy().startupError, errorMessage(err));
       app.quit();
     });
 }

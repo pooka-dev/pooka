@@ -1,8 +1,10 @@
 # How to: Add a New API Endpoint
 
 This example adds a "Notification" endpoint following the repository + service
-pattern. Routes **never** contain direct database calls — all data access goes
-through a service, which delegates to a repository.
+pattern. Routes **never** contain direct database calls. All data access goes
+through a service, which calls repository functions. See
+[Code Patterns](../patterns.md) and the
+[architecture rules](../../.claude/rules/architecture.md).
 
 ## Step-by-Step
 
@@ -10,25 +12,25 @@ through a service, which delegates to a repository.
 
 ```python
 # app/schemas/notification.py
-from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import Field
+
+from app.schemas.base import BaseSchema, TimestampSchema
 
 
-class NotificationCreate(BaseModel):
+class NotificationCreate(BaseSchema):
     title: str = Field(max_length=255)
     body: str
-    channel: str = "email"
+    channel: str = Field(default="email", max_length=50)
 
 
-class NotificationResponse(BaseModel):
+class NotificationRead(BaseSchema, TimestampSchema):
     id: UUID
     title: str
     body: str
     channel: str
     is_read: bool
-    created_at: datetime
 ```
 
 ### 2. Create the database model (`app/db/models/`)
@@ -37,30 +39,31 @@ class NotificationResponse(BaseModel):
 # app/db/models/notification.py
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, String, Uuid, func
+from sqlalchemy import Boolean, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base
+from app.db.base import Base, TimestampMixin
 
 
-class Notification(Base):
+class Notification(Base, TimestampMixin):
     __tablename__ = "notifications"
 
-    id: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True), primary_key=True, default=uuid4
-    )
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     title: Mapped[str] = mapped_column(String(255))
-    body: Mapped[str] = mapped_column(String)
+    body: Mapped[str] = mapped_column(Text)
     channel: Mapped[str] = mapped_column(String(50), default="email")
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[DateTime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
-    )
+
+    def __repr__(self) -> str:
+        return f"<Notification(id={self.id}, title={self.title})>"
 ```
 
 Don't forget to import it in `app/db/models/__init__.py`.
 
 ### 3. Create the repository (`app/repositories/`)
+
+Repositories are modules of async functions, not classes. They flush and
+refresh. The session dependency commits.
 
 ```python
 # app/repositories/notification.py
@@ -72,25 +75,28 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models.notification import Notification
 
 
-class NotificationRepository:
-    async def create(self, db: AsyncSession, **kwargs) -> Notification:
-        notification = Notification(**kwargs)
-        db.add(notification)
-        await db.flush()
-        await db.refresh(notification)
-        return notification
+async def create(
+    db: AsyncSession, *, title: str, body: str, channel: str
+) -> Notification:
+    notification = Notification(title=title, body=body, channel=channel)
+    db.add(notification)
+    await db.flush()
+    await db.refresh(notification)
+    return notification
 
-    async def get_by_id(self, db: AsyncSession, notification_id: UUID) -> Notification | None:
-        return await db.get(Notification, notification_id)
 
-    async def list_unread(self, db: AsyncSession, limit: int = 50) -> list[Notification]:
-        result = await db.execute(
-            select(Notification)
-            .where(Notification.is_read.is_(False))
-            .order_by(Notification.created_at.desc())
-            .limit(limit)
-        )
-        return list(result.scalars().all())
+async def get_by_id(db: AsyncSession, notification_id: UUID) -> Notification | None:
+    return await db.get(Notification, notification_id)
+
+
+async def list_unread(db: AsyncSession, *, limit: int = 50) -> list[Notification]:
+    result = await db.execute(
+        select(Notification)
+        .where(Notification.is_read.is_(False))
+        .order_by(Notification.created_at.desc())
+        .limit(limit)
+    )
+    return list(result.scalars().all())
 ```
 
 ### 4. Create the service (`app/services/`)
@@ -102,29 +108,31 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError
-from app.repositories.notification import NotificationRepository
+from app.db.models.notification import Notification
+from app.repositories import notification as notification_repo
 from app.schemas.notification import NotificationCreate
 
 
 class NotificationService:
     def __init__(self, db: AsyncSession):
         self.db = db
-        self.repo = NotificationRepository()
 
-    async def create(self, data: NotificationCreate) -> "Notification":
-        return await self.repo.create(self.db, **data.model_dump())
+    async def create(self, data: NotificationCreate) -> Notification:
+        return await notification_repo.create(
+            self.db, title=data.title, body=data.body, channel=data.channel
+        )
 
-    async def get_or_raise(self, notification_id: UUID) -> "Notification":
-        notification = await self.repo.get_by_id(self.db, notification_id)
+    async def get_by_id(self, notification_id: UUID) -> Notification:
+        notification = await notification_repo.get_by_id(self.db, notification_id)
         if not notification:
             raise NotFoundError(
                 message="Notification not found",
-                details={"id": str(notification_id)},
+                details={"notification_id": str(notification_id)},
             )
         return notification
 
-    async def list_unread(self) -> list["Notification"]:
-        return await self.repo.list_unread(self.db)
+    async def list_unread(self) -> list[Notification]:
+        return await notification_repo.list_unread(self.db)
 ```
 
 ### 5. Register dependency (`app/api/deps.py`)
@@ -145,29 +153,30 @@ NotificationSvc = Annotated[NotificationService, Depends(get_notification_servic
 
 ```python
 # app/api/routes/v1/notifications.py
+from typing import Any
+
 from fastapi import APIRouter, status
 
-from app.api.deps import NotificationSvc
-from app.schemas.notification import NotificationCreate, NotificationResponse
-from app.api.deps import CurrentUser
+from app.api.deps import CurrentUser, NotificationSvc
+from app.schemas.notification import NotificationCreate, NotificationRead
 
 router = APIRouter()
 
 
-@router.post("/", response_model=NotificationResponse, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=NotificationRead, status_code=status.HTTP_201_CREATED)
 async def create_notification(
     data: NotificationCreate,
     service: NotificationSvc,
     current_user: CurrentUser,
-):
+) -> Any:
     return await service.create(data)
 
 
-@router.get("/", response_model=list[NotificationResponse])
+@router.get("", response_model=list[NotificationRead])
 async def list_unread(
     service: NotificationSvc,
     current_user: CurrentUser,
-):
+) -> Any:
     return await service.list_unread()
 ```
 

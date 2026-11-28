@@ -1,15 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useWorkspaceText } from "@/lib/workspace-copy";
+import { useId, useState } from "react";
 import { AliasPanel, type WorkAlias } from "./alias-panel";
 import { ColumnRules, useColumnRules } from "./column-rules";
 import { ExternalPreview } from "./external-preview";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { EvidenceSelection } from "./evidence-selection";
 import { ManualChange } from "./manual-change";
 import { apiClient } from "@/lib/api-client";
 import {
   Notice,
+  disclosureClass,
   roomPath,
   fieldClass,
   hintClass,
@@ -31,6 +34,8 @@ export function DraftEditor({
   path: string;
   refresh: () => Promise<unknown>;
 }) {
+  const ui = useWorkspaceText();
+  const termsId = useId();
   const [refs, setRefs] = useState<string[]>([]);
   const [engine, setEngine] = useState("");
   const [workAliases, setWorkAliases] = useState<WorkAlias[]>([]);
@@ -102,8 +107,7 @@ export function DraftEditor({
     <div className="space-y-4">
       <EvidenceSelection run={run} refs={refs} onChange={setRefs} disabled={action.isPending} />
       <div className="space-y-2">
-        <label className={fieldClass}>
-          변경안을 제안할 실행기
+        <label className={fieldClass}>{ui("변경안을 제안할 실행기")}
           <select
             className={selectClass}
             value={engine}
@@ -113,56 +117,58 @@ export function DraftEditor({
             }}
           >
             <option value="">
-              {preferred ? "저장된 우선순위 사용" : "사용 가능한 실행기를 선택하세요"}
+              {preferred ? ui("저장된 우선순위 사용") : ui("사용 가능한 실행기를 선택하세요")}
             </option>
             {eligible.map((r) => (
               <option key={r.id} value={r.id}>
-                {r.label} · {r.location === "local" ? "로컬" : "외부"}
+                {r.label} · {r.location === "local" ? ui("로컬") : ui("외부")}
               </option>
             ))}
           </select>
         </label>
         {runtime && (
-          <p className={hintClass}>
+          <p className="text-body wrap-anywhere">
             {runtime.label}
             {runtime.model && " · " + runtime.model} ·{" "}
-            {runtime.location === "local" ? "이 기기에서 추론" : "외부 제공자에서 추론"}
+            {runtime.location === "local" ? ui("이 기기에서 추론") : ui("외부 제공자에서 추론")}
           </p>
         )}
         {!doctor.isPending && !eligible.length && (
-          <p className={hintClass}>
-            실행 환경에서 모델 연결 상태를 확인하거나 아래에 변경 값을 직접 입력하세요.
+          <p className={hintClass}>{ui("실행 환경에서 모델 연결 상태를 확인하거나 아래에 변경 값을 직접 입력하세요.")}
           </p>
         )}
         <Notice error={doctor.error} />
         <ColumnRules run={run} controls={columns} />
         <details>
-          <summary className="cursor-pointer text-sm">이번 작업에 추가할 마스킹 표현</summary>
-          <label className={fieldClass}>
-            한 줄에 한 개 (최대 64개)
-            <textarea
-              className={selectClass}
+          <summary className={disclosureClass}>{ui("이번 작업에 추가할 마스킹 표현")}</summary>
+          <label className={fieldClass} htmlFor={termsId}>{ui("한 줄에 한 개 (최대 64개)")}
+            <Textarea
+              id={termsId}
+              aria-invalid={terms.length > 64}
+              aria-describedby={terms.length > 64 ? termsId + "-error" : undefined}
               value={termsText}
               maxLength={16384}
               onChange={(e) => setTermsText(e.target.value)}
             />
           </label>
-          {terms.length > 64 && <p role="alert">64개 이하로 줄여주세요.</p>}
+          {terms.length > 64 && (
+            <p id={termsId + "-error"} role="alert" className="text-body text-status-danger mt-1">{ui("64개 이하로 줄여주세요.")}
+            </p>
+          )}
         </details>
         <details>
-          <summary className="cursor-pointer text-sm">이번 작업의 별칭 확인</summary>
-          <p className={hintClass}>
-            같은 대상인지 확인한 표기만 적용하세요. 결정을 보류하면 별도 표기로 처리합니다.
+          <summary className={disclosureClass}>{ui("이번 작업의 별칭 확인")}</summary>
+          <p className={hintClass}>{ui("같은 대상인지 확인한 표기만 적용하세요. 결정을 보류하면 별도 표기로 처리합니다.")}
           </p>
           {!!workAliases.length && (
             <ul className="divide-y">
               {workAliases.map((entry) => (
                 <li
                   key={entry.alias}
-                  className="flex items-center justify-between gap-2 py-1 text-sm"
+                  className="text-body flex flex-wrap items-center justify-between gap-2 py-1"
                 >
-                  <span>
-                    {entry.alias} → {entry.canonical} · 이번 작업
+                  <span className="min-w-0 wrap-anywhere">
+                    {entry.alias} → {entry.canonical}{ui("· 이번 작업")}
                   </span>
                   <Button
                     type="button"
@@ -171,8 +177,7 @@ export function DraftEditor({
                     onClick={() =>
                       setWorkAliases(workAliases.filter((a) => a.alias !== entry.alias))
                     }
-                  >
-                    보류
+                  >{ui("보류")}
                   </Button>
                 </li>
               ))}
@@ -205,7 +210,7 @@ export function DraftEditor({
           />
         ) : (
           <Button size="sm" disabled={blocked} onClick={() => execute()}>
-            {action.isPending ? "처리 중…" : "실행기로 변경안 생성"}
+            {action.isPending ? ui("처리 중…") : ui("실행기로 변경안 생성")}
           </Button>
         )}
       </div>

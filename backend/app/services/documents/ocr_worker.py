@@ -32,13 +32,13 @@ def main() -> None:
     with Image.open(io.BytesIO(sys.stdin.buffer.read(17 * 1024**2))) as image:
         bgr = np.asarray(image.convert("RGB"))[:, :, ::-1].copy()
     result = engine(bgr)
-    if (
-        not isinstance(result, RapidOCROutput)
-        or result.boxes is None
-        or not result.txts
-        or result.scores is None
-        or len(result.txts) > 256
-    ):
+    if not isinstance(result, RapidOCROutput):
+        raise ValueError("Unknown OCR output")
+    if result.boxes is None and result.txts is None and result.scores is None:
+        # An empty rescan can be valid for an image containing only redacted rows.
+        sys.stdout.buffer.write(b"[]")
+        return
+    if result.boxes is None or not result.txts or result.scores is None or len(result.txts) > 256:
         raise ValueError("No usable OCR output")
     rows = [
         {"points": box.tolist(), "text": text, "score": float(score)}

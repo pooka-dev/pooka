@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
@@ -96,6 +97,7 @@ function SortButton({
 }
 
 function DemoToggle({ conv, onToggle }: { conv: Conversation; onToggle: (id: string, isDemo: boolean) => void }) {
+  const ui = useWorkspaceText();
   const [busy, setBusy] = useState(false);
   const toggle = async () => {
     setBusy(true);
@@ -139,7 +141,7 @@ function DemoToggle({ conv, onToggle }: { conv: Conversation; onToggle: (id: str
         <Link
           href={`/demo/${conv.id}`}
           target="_blank"
-          title="Watch demo"
+          title={ui("Watch demo")}
           className="text-brand/70 hover:text-brand transition-colors"
         >
           <ExternalLink className="h-3 w-3" />
@@ -150,6 +152,7 @@ function DemoToggle({ conv, onToggle }: { conv: Conversation; onToggle: (id: str
 }
 
 export default function AdminConversationsPage() {
+  const ui = useWorkspaceText();
   const t = useTranslations("admin");
   const { conversations: rawConversations, conversationsTotal, users, isLoading, fetchConversations, fetchUsers } =
     useAdminConversations();
@@ -276,9 +279,9 @@ export default function AdminConversationsPage() {
         header: t("status"),
         cell: (conv) =>
           conv.is_archived ? (
-            <Badge variant="secondary">Archived</Badge>
+            <Badge variant="secondary">{ui("Archived")}</Badge>
           ) : (
-            <Badge variant="default">Active</Badge>
+            <Badge variant="default">{ui("Active")}</Badge>
           ),
       },
       {
@@ -303,7 +306,7 @@ export default function AdminConversationsPage() {
         ),
       },
     ],
-    [sort.by, sort.dir, t, handleDemoToggle],
+    [sort.by, sort.dir, t, handleDemoToggle, ui],
   );
 
   return (
@@ -324,9 +327,9 @@ export default function AdminConversationsPage() {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="active">Active</SelectItem>
-            <SelectItem value="archived">Archived</SelectItem>
-            <SelectItem value="all">All</SelectItem>
+            <SelectItem value="active">{ui("Active")}</SelectItem>
+            <SelectItem value="archived">{ui("Archived")}</SelectItem>
+            <SelectItem value="all">{ui("All")}</SelectItem>
           </SelectContent>
         </Select>
 
@@ -335,10 +338,10 @@ export default function AdminConversationsPage() {
           onValueChange={(v) => setSelectedUserId(v === "all" ? null : v)}
         >
           <SelectTrigger className="w-[260px]">
-            <SelectValue placeholder="All owners" />
+            <SelectValue placeholder={ui("All owners")} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All owners</SelectItem>
+            <SelectItem value="all">{ui("All owners")}</SelectItem>
             {userOptions.map((u) => (
               <SelectItem key={u.id} value={u.id}>
                 <span className="flex items-center gap-2">
@@ -364,7 +367,7 @@ export default function AdminConversationsPage() {
         </Select>
       </div>
 
-      <div className="text-muted-foreground text-xs">{conversationsTotal} total</div>
+      <div className="text-muted-foreground text-xs">{conversationsTotal} {ui("total")}</div>
 
       <DataTable<Conversation>
         columns={columns}
@@ -405,13 +408,14 @@ function PaginationBar({
   onPrev: () => void;
   onNext: () => void;
 }) {
+  const ui = useWorkspaceText();
   if (total === 0) return null;
   const start = page * pageSize + 1;
   const end = Math.min(total, (page + 1) * pageSize);
   return (
     <div className="flex items-center justify-between">
       <span className="text-muted-foreground text-sm">
-        {start}–{end} of {total}
+        {start}–{end} {ui("of")} {total}
       </span>
       <div className="flex items-center gap-1">
         <Button
@@ -419,7 +423,7 @@ function PaginationBar({
           size="sm"
           onClick={onPrev}
           disabled={page === 0 || isLoading}
-          aria-label="Previous page"
+          aria-label={ui("Previous page")}
         >
           <ChevronLeft className="h-4 w-4" />
         </Button>
@@ -431,7 +435,7 @@ function PaginationBar({
           size="sm"
           onClick={onNext}
           disabled={page >= totalPages - 1 || isLoading}
-          aria-label="Next page"
+          aria-label={ui("Next page")}
         >
           <ChevronRight className="h-4 w-4" />
         </Button>

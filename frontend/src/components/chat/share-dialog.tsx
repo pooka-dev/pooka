@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useState } from "react";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { Copy, Link2, Loader2, Trash2, UserPlus } from "lucide-react";
@@ -30,9 +31,16 @@ interface ShareDialogProps {
   conversationId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onRestoreFocus?: () => void;
 }
 
-export function ShareDialog({ conversationId, open, onOpenChange }: ShareDialogProps) {
+export function ShareDialog({
+  conversationId,
+  open,
+  onOpenChange,
+  onRestoreFocus,
+}: ShareDialogProps) {
+  const ui = useWorkspaceText();
   const t = useTranslations("chat");
   const { shares, isLoading, shareConversation, fetchShares, revokeShare } =
     useConversationShares();
@@ -107,7 +115,14 @@ export function ShareDialog({ conversationId, open, onOpenChange }: ShareDialogP
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent
+        className="w-[calc(100%-2rem)] sm:max-w-md"
+        onCloseAutoFocus={(event) => {
+          if (!onRestoreFocus) return;
+          event.preventDefault();
+          onRestoreFocus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t("shareConversation")}</DialogTitle>
           <DialogDescription>{t("shareDescription")}</DialogDescription>
@@ -126,15 +141,15 @@ export function ShareDialog({ conversationId, open, onOpenChange }: ShareDialogP
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="view">View</SelectItem>
-                <SelectItem value="edit">Edit</SelectItem>
+                <SelectItem value="view">{ui("View")}</SelectItem>
+                <SelectItem value="edit">{ui("Edit")}</SelectItem>
               </SelectContent>
             </Select>
             <Button
               onClick={handleShare}
               disabled={isLoading || isSharing}
               size="icon"
-              aria-label="Share conversation"
+              aria-label={ui("Share conversation")}
             >
               {isSharing ? (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
@@ -163,7 +178,7 @@ export function ShareDialog({ conversationId, open, onOpenChange }: ShareDialogP
                 variant="secondary"
                 size="icon"
                 onClick={handleCopyLink}
-                aria-label="Copy share link"
+                aria-label={ui("Copy share link")}
               >
                 <Copy className="h-4 w-4" aria-hidden />
               </Button>
@@ -188,7 +203,7 @@ export function ShareDialog({ conversationId, open, onOpenChange }: ShareDialogP
                       {share.shared_with_email || share.shared_with || "Link"}
                     </span>
                     <Badge variant="secondary">{share.permission}</Badge>
-                    {share.share_token && <Badge variant="outline">Link</Badge>}
+                    {share.share_token && <Badge variant="outline">{ui("Link")}</Badge>}
                   </div>
                   <Button
                     variant="ghost"

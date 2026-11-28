@@ -1,4 +1,5 @@
 "use client";
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import type { ToolCall } from "@/types";
 import { CopyButton } from "../copy-button";
 
@@ -29,15 +30,16 @@ function isEmptyArgs(args: unknown): boolean {
 
 /** Raw view: arguments + the exact tool output, monospace, unparsed. */
 export function RawToolView({ toolCall, resultText }: { toolCall: ToolCall; resultText: string }) {
+  const ui = useWorkspaceText();
   return (
     <div className="space-y-3">
       {isEmptyArgs(toolCall.args) ? (
-        <p className="text-muted-foreground text-xs italic">No arguments</p>
+        <p className="text-muted-foreground text-xs italic">{ui("No arguments")}</p>
       ) : (
         <div className="group relative">
           <div className="mb-1 flex items-center justify-between">
             <p className="text-foreground/55 font-mono text-[10px] tracking-wider uppercase">
-              Arguments
+              {ui("Arguments")}
             </p>
             <CopyButton
               text={formatArgs(toolCall.args)}
@@ -53,7 +55,7 @@ export function RawToolView({ toolCall, resultText }: { toolCall: ToolCall; resu
         <div className="group relative">
           <div className="mb-1 flex items-center justify-between">
             <p className="text-foreground/55 font-mono text-[10px] tracking-wider uppercase">
-              Result
+              {ui("Result")}
             </p>
             <CopyButton text={resultText} className="opacity-0 group-hover:opacity-100" />
           </div>
@@ -76,6 +78,7 @@ export function GenericToolResult({
   toolCall: ToolCall;
   resultText: string;
 }) {
+  const ui = useWorkspaceText();
   let prettyJson: string | null = null;
   try {
     const parsed = JSON.parse(resultText);
@@ -100,7 +103,7 @@ export function GenericToolResult({
         <div className="group relative">
           <div className="mb-1 flex items-center justify-between">
             <p className="text-foreground/55 font-mono text-[10px] tracking-wider uppercase">
-              Arguments
+              {ui("Arguments")}
             </p>
             <CopyButton
               text={formatArgs(toolCall.args)}

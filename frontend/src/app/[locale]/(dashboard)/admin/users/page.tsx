@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowDown,
@@ -44,6 +45,7 @@ function getInitials(nameOrEmail: string): string {
 }
 
 export default function AdminUsersPage() {
+  const ui = useWorkspaceText();
   const { users, total, isLoading, fetchUsers, updateUser, deleteUser, impersonateUser } =
     useAdminUsers();
   const [search, setSearch] = useState("");
@@ -107,7 +109,7 @@ export default function AdminUsersPage() {
         key: "email",
         header: (
           <SortHeader active={sort.by === "email"} dir={sort.dir} onClick={() => toggleSort("email")}>
-            User
+            {ui("User")}
           </SortHeader>
         ),
         cell: (u) => (
@@ -137,7 +139,7 @@ export default function AdminUsersPage() {
             {u.is_app_admin && (
               <Badge variant="outline" className="gap-0.5 font-normal">
                 <Shield className="h-2.5 w-2.5" />
-                App
+                {ui("App")}
               </Badge>
             )}
           </div>
@@ -153,14 +155,14 @@ export default function AdminUsersPage() {
               variant="outline"
               className="border-border bg-foreground/5 text-foreground font-normal"
             >
-              Active
+              {ui("Active")}
             </Badge>
           ) : (
             <Badge
               variant="outline"
               className="border-border text-muted-foreground font-normal"
             >
-              Suspended
+              {ui("Suspended")}
             </Badge>
           ),
       },
@@ -173,7 +175,7 @@ export default function AdminUsersPage() {
             dir={sort.dir}
             onClick={() => toggleSort("created_at")}
           >
-            Joined
+            {ui("Joined")}
           </SortHeader>
         ),
         cell: (u) => (
@@ -196,12 +198,12 @@ export default function AdminUsersPage() {
               handleOpenUser(u);
             }}
           >
-            Inspect
+            {ui("Inspect")}
           </Button>
         ),
       },
     ],
-    [sort.by, sort.dir, handleOpenUser],
+    [sort.by, sort.dir, handleOpenUser, ui],
   );
 
   const start = total === 0 ? 0 : page * pageSize + 1;
@@ -213,7 +215,7 @@ export default function AdminUsersPage() {
         <div className="relative min-w-[240px] flex-1">
           <Search className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
           <Input
-            placeholder="Search by email or name…"
+            placeholder={ui("Search by email or name…")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="pl-10"
@@ -234,7 +236,7 @@ export default function AdminUsersPage() {
         </Select>
 
         <span className="text-muted-foreground ml-auto text-xs">
-          {total.toLocaleString()} total
+          {total.toLocaleString()} {ui("total")}
         </span>
       </div>
 
@@ -250,7 +252,7 @@ export default function AdminUsersPage() {
       {total > 0 && (
         <div className="border-border bg-card flex items-center justify-between rounded-xl border px-4 py-3">
           <span className="text-muted-foreground text-sm">
-            {start}–{end} of {total.toLocaleString()}
+            {start}–{end} {ui("of")} {total.toLocaleString()}
           </span>
           <div className="flex items-center gap-1">
             <Button
@@ -258,7 +260,7 @@ export default function AdminUsersPage() {
               size="sm"
               onClick={() => setPage((p) => Math.max(0, p - 1))}
               disabled={page === 0 || isLoading}
-              aria-label="Previous page"
+              aria-label={ui("Previous page")}
             >
               <ChevronLeft className="h-4 w-4" />
             </Button>
@@ -270,7 +272,7 @@ export default function AdminUsersPage() {
               size="sm"
               onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
               disabled={page >= totalPages - 1 || isLoading}
-              aria-label="Next page"
+              aria-label={ui("Next page")}
             >
               <ChevronRight className="h-4 w-4" />
             </Button>

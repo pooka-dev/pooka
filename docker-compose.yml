@@ -3,6 +3,7 @@ services:
   app:
     build:
       context: ./backend
+      target: development-archify
     image: pooka_backend:dev
     container_name: pooka_backend
     ports:

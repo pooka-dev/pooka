@@ -1,52 +1,72 @@
-"""Local source, model-proposal and review contracts. Raw values preserve JSON types."""
+"""Document run requests and reads. Raw values preserve JSON types.
+
+The 016 source, proposal and review DTOs (``SourceIR``, ``Evidence``, ``Target``,
+``ModelProposal``, ``Proposal``, ``ReviewedChange`` …) are defined in
+:mod:`pipeline.contracts.documents` and re-exported here unchanged.
+"""
 
 from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr
+from pydantic import Field, StrictBool
 
 from app.schemas.runtime import AliasChoice
+from pipeline.contracts.documents import (
+    CellChange,
+    ChangeFields,
+    Contract,
+    Evidence,
+    Grounding,
+    GroundingIssue,
+    ModelChange,
+    ModelProposal,
+    Proposal,
+    Reference,
+    ReviewedChange,
+    RowKeyIssue,
+    Scalar,
+    SourceIR,
+    Target,
+    TypedToken,
+)
+from pipeline.publication import RunSignal as RunSignal
+from pipeline.publication import RunState as RunState
 
-Scalar = Annotated[StrictStr, Field(max_length=32767)] | StrictInt | StrictFloat | StrictBool | None
-Reference = Annotated[str, Field(min_length=1, max_length=80)]
-RunState = Literal[
-    "READY", "EXECUTING", "FAILED", "REVIEW_REQUIRED", "DRAFT_READY", "APPROVED", "REJECTED"
+__all__ = [
+    "BoundRow",
+    "CellAddress",
+    "CellChange",
+    "ChangeFields",
+    "ColumnKind",
+    "ColumnRuleInput",
+    "ColumnRuleRead",
+    "Contract",
+    "EntityBinding",
+    "Evidence",
+    "Grounding",
+    "GroundingIssue",
+    "ModelChange",
+    "ModelProposal",
+    "Proposal",
+    "RedactionInput",
+    "RedactionResult",
+    "Reference",
+    "ReviewedChange",
+    "RowKeyIssue",
+    "RunApprove",
+    "RunCreate",
+    "RunExecute",
+    "RunPreviewRead",
+    "RunRead",
+    "RunRestore",
+    "RunSignal",
+    "RunState",
+    "Scalar",
+    "SourceIR",
+    "Target",
+    "TypedToken",
 ]
-
-
-class Contract(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-
-
-class Evidence(Contract):
-    evidence_ref: str
-    text: str
-    location: str
-    exact: bool = True
-    column_header: str | None = None
-
-
-class Target(Contract):
-    target_ref: str
-    sheet: str
-    cell: str
-    expected_value: Scalar
-    field_hint: str | None = None
-    formatted_value: str | None
-    has_formula: bool = False
-
-
-class SourceIR(Contract):
-    schema_version: Literal[1] = 1
-    source_id: UUID
-    source_version_id: UUID
-    source_kind: Literal["text", "hwp", "hwpx", "xlsx", "web"]
-    source_url: str | None = None
-    fingerprint: str
-    extraction_status: Literal["complete", "partial", "failed"]
-    units: list[Evidence | Target]
-    diagnostics: list[str]
 
 
 class CellAddress(Contract):
@@ -54,57 +74,37 @@ class CellAddress(Contract):
     cell: str = Field(pattern=r"^[A-Z]{1,3}[1-9][0-9]{0,6}$")
 
 
+class BoundRow(CellAddress):
+    """A workbook row label the user linked to an identifier, e.g. Sheet1!A4 가상거래처 → V-001."""
+
+    label: str = Field(min_length=1, max_length=255)
+    entity_id: str = Field(min_length=1, max_length=128)
+
+
+class EntityBinding(Contract):
+    """The user-approved identifier column of the source table and the target rows' identifiers."""
+
+    source_id_column: str = Field(min_length=1, max_length=64)
+    rows: list[BoundRow] = Field(default_factory=list, max_length=32)
+
+
 class RunCreate(CellAddress):
     workbook_id: UUID
     source_id: UUID
     additional_targets: list[CellAddress] = Field(default_factory=list, max_length=31)
-
-
-class ChangeFields(Contract):
-    op: Literal["set_cell_value"]
-    target_ref: Reference
-    evidence_refs: list[Reference] = Field(min_length=1, max_length=16)
-    basis: Literal["direct", "derived"] = "direct"
-
-
-class CellChange(ChangeFields):
-    value: Scalar
-
-
-class ReviewedChange(CellChange):
-    origin: Literal["user", "model"] | None = None
-
-
-class TypedToken(Contract):
-    kind: Literal["token"]
-    token: str
-    as_type: Literal["string", "number", "boolean"]
-
-
-class ModelChange(ChangeFields):
-    value: Scalar | TypedToken
-
-
-class ModelProposal(Contract):
-    schema_version: Literal[1]
-    changes: list[ModelChange] = Field(min_length=1, max_length=128)
-
-
-class Proposal(Contract):
-    schema_version: Literal[1]
-    changes: list[CellChange] = Field(min_length=1, max_length=128)
+    entity_binding: EntityBinding | None = None
 
 
 class RunApprove(Contract):
     base_version_id: UUID
-    confirm_unverified: bool = False
+    confirm_unverified: StrictBool = False
 
 
 class RunExecute(Contract):
     engine: Literal[
-        "local", "managed", "codex", "claude", "gemini", "claude-local", "claude-managed", "company"
+        "local", "managed", "codex", "claude", "claude-local", "claude-managed", "company"
     ]
-    allow_external: bool = False
+    allow_external: StrictBool = False
     preview_id: str | None = Field(default=None, min_length=1, max_length=128)
     additional_terms: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(
         default_factory=list, max_length=64
@@ -117,6 +117,11 @@ class RunPreviewRead(Contract):
     preview_id: str
     expires_in_seconds: int
     payload: dict[str, Any]
+    # The exact request bytes (UTF-8 JSON) and endpoint that a consent to this preview sends.
+    destination: str
+    body: str
+    body_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    body_bytes: int = Field(ge=1)
 
 
 ColumnKind = Literal["ORG", "PER", "ADDR", "TEL", "EMAIL", "ACCOUNT", "AMT", "TERM"]

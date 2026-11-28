@@ -28,29 +28,39 @@ async function smallBody(request: NextRequest) {
 
 async function forward(request: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   const path = workbenchBackendPath(request.method, (await params).path);
-  if (!path) return NextResponse.json({ detail: "Unknown operation" }, { status: 404 });
+  if (!path) return NextResponse.json({ detail: "Unknown operation", code: "WORKBENCH_UNKNOWN_OPERATION" }, { status: 404 });
   const token = request.cookies.get("access_token")?.value;
-  if (!token) return NextResponse.json({ detail: "로그인이 필요합니다." }, { status: 401 });
+  if (!token) return NextResponse.json({ detail: "로그인이 필요합니다.", code: "WORKBENCH_AUTH_REQUIRED" }, { status: 401 });
   const origin = request.headers.get("origin");
   if (
     request.method !== "GET" &&
     origin &&
     origin !== `${request.nextUrl.protocol}//${request.headers.get("host")}`
   ) {
-    return NextResponse.json({ detail: "허용되지 않은 요청입니다." }, { status: 403 });
+    return NextResponse.json({ detail: "허용되지 않은 요청입니다.", code: "WORKBENCH_FORBIDDEN" }, { status: 403 });
   }
   try {
     const backend = process.env.BACKEND_URL || "http://127.0.0.1:8000";
     const target = new URL(path, backend);
+    if (request.method === "POST" && /\/(resume|cancel)$/.test(path)) {
+      const expectedRun = request.nextUrl.searchParams.get("expected_run");
+      if (expectedRun !== null) target.searchParams.set("expected_run", expectedRun);
+    }
     if (request.method === "GET" && path.endsWith("/documents/runs")) {
       for (const key of ["limit", "skip", "current_only"]) {
         const value = request.nextUrl.searchParams.get(key);
         if (value !== null) target.searchParams.set(key, value);
       }
     }
+    const sessionEvents = request.method === "GET" && path.endsWith("/events");
+    const approvedFile = request.method === "GET" && path.endsWith("/approved-file");
+    if (sessionEvents) {
+      const after = request.nextUrl.searchParams.get("after");
+      if (after !== null && /^[0-9]{1,10}$/.test(after)) target.searchParams.set("after", after);
+    }
     const body = request.method === "GET" ? undefined : await smallBody(request);
     if (body === null)
-      return NextResponse.json({ detail: "요청 크기가 5 MiB를 초과했습니다." }, { status: 413 });
+      return NextResponse.json({ detail: "요청 크기가 5 MiB를 초과했습니다.", code: "WORKBENCH_REQUEST_TOO_LARGE" }, { status: 413 });
     const response = await desktopBackendFetch(target, {
       method: request.method,
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -64,8 +74,9 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
       const detail = [error?.detail, error?.error?.message, error?.message].find(
         (v) => typeof v === "string",
       );
+      const code = [error?.error?.code, error?.code].find((value) => typeof value === "string");
       return NextResponse.json(
-        { detail: detail ?? `요청을 완료하지 못했습니다 (${response.status}).` },
+        { detail: detail ?? `요청을 완료하지 못했습니다 (${response.status}).`, code },
         { status: response.status },
       );
     }
@@ -73,14 +84,19 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
       status: response.status,
       headers: {
         "Cache-Control": "private, no-store",
-        "Content-Type":
-          path.endsWith("/cli-chat") && request.method === "POST"
+        "Content-Type": approvedFile
+          ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          : (path.endsWith("/cli-chat") && request.method === "POST") || sessionEvents
             ? "application/x-ndjson"
             : "application/json",
+        ...(approvedFile && {
+          "Content-Disposition": response.headers.get("Content-Disposition") ?? "attachment",
+          "X-Content-Type-Options": "nosniff",
+        }),
       },
     });
   } catch {
-    return NextResponse.json({ detail: "로컬 서버에 연결할 수 없습니다." }, { status: 502 });
+    return NextResponse.json({ detail: "로컬 서버에 연결할 수 없습니다.", code: "WORKBENCH_UNAVAILABLE" }, { status: 502 });
   }
 }
 

@@ -4,25 +4,33 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+  // Design system v2: heights come from the control tokens and grow with text (min-height);
+  // hover and press change instantly; focus is a 2px ring outline offset by 2px. Labels stay on
+  // one line while there is room and wrap (between words first) only when the row runs out.
+  "inline-flex items-center justify-center gap-2 rounded-md text-center text-sm leading-5 font-medium wrap-anywhere focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground shadow hover:bg-primary/90",
-        destructive: "bg-destructive text-destructive-foreground shadow-sm hover:bg-destructive/90",
-        outline:
-          "border border-input bg-background shadow-sm hover:bg-accent hover:text-accent-foreground",
-        secondary: "bg-secondary text-secondary-foreground shadow-sm hover:bg-secondary/80",
+        default: "border border-action-border bg-action text-action-foreground hover:bg-action-hover",
+        destructive: "bg-destructive text-destructive-foreground hover:bg-destructive/90",
+        // Outline actions are named by their label, so they take the decorative border.
+        outline: "border border-border bg-card hover:bg-accent hover:text-accent-foreground",
+        secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
         ghost: "hover:bg-accent hover:text-accent-foreground",
-        link: "text-primary underline-offset-4 hover:underline",
+        link: "text-link underline underline-offset-4 hover:no-underline",
       },
       size: {
-        default: "h-9 px-4 py-2",
-        sm: "h-8 rounded-md px-3 text-xs",
-        lg: "h-10 rounded-md px-8",
-        icon: "h-9 w-9",
-        "icon-sm": "h-7 w-7 rounded-md [&_svg]:size-3.5",
-        "icon-lg": "h-10 w-10",
+        /** 28px: opens or assists inside rows, panel heads and the composer. */
+        compact: "min-h-control-compact px-2 py-0.5 text-xs leading-4",
+        /** 32px: standard control. `sm` is kept for existing call sites. */
+        default: "min-h-control px-3 py-1",
+        sm: "min-h-control px-3 py-1",
+        /** 36px: send, approve, resume, delete and the one primary action on a screen. */
+        decision: "min-h-control-decision px-4 py-1.5",
+        lg: "min-h-control-decision px-4 py-1.5",
+        icon: "size-control",
+        "icon-sm": "size-control-compact [&_svg]:size-3.5",
+        "icon-lg": "size-control-decision",
       },
     },
     defaultVariants: {

@@ -1,4 +1,5 @@
 "use client";
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +9,7 @@ import {
   fieldClass,
   selectClass,
   Notice,
+  disclosureClass,
   useWorkbenchAction,
   type DocumentRun,
   type Scalar,
@@ -33,6 +35,7 @@ interface EditorProps {
   complete: (result: DocumentRun) => void;
 }
 function CellForm({ run, path, refs, complete, targetRef }: EditorProps & { targetRef: string }) {
+  const ui = useWorkspaceText();
   const formId = useId();
   const prior = run.changes.find((c) => c.target_ref === targetRef);
   const [kind, setKind] = useState<Kind>(
@@ -84,9 +87,8 @@ function CellForm({ run, path, refs, complete, targetRef }: EditorProps & { targ
           disabled={action.isPending}
         />
       )}
-      <div className="grid grid-cols-[6rem_1fr] gap-2">
-        <label className={fieldClass}>
-          자료형
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-2">
+        <label className={fieldClass}>{ui("자료형")}
           <select
             className={selectClass}
             value={kind}
@@ -96,24 +98,22 @@ function CellForm({ run, path, refs, complete, targetRef }: EditorProps & { targ
               setRaw(k === "boolean" ? "true" : "");
             }}
           >
-            <option value="string">문자</option>
-            <option value="number">숫자</option>
-            <option value="boolean">참·거짓</option>
-            <option value="null">빈 셀</option>
+            <option value="string">{ui("문자")}</option>
+            <option value="number">{ui("숫자")}</option>
+            <option value="boolean">{ui("참·거짓")}</option>
+            <option value="null">{ui("빈 셀")}</option>
           </select>
         </label>
         {kind === "boolean" ? (
-          <label className={fieldClass}>
-            새 값
+          <label className={fieldClass}>{ui("새 값")}
             <select className={selectClass} value={raw} onChange={(e) => setRaw(e.target.value)}>
-              <option value="true">참</option>
-              <option value="false">거짓</option>
+              <option value="true">{ui("참")}</option>
+              <option value="false">{ui("거짓")}</option>
             </select>
           </label>
         ) : (
           kind !== "null" && (
-            <label htmlFor={formId + "-0"} className={fieldClass}>
-              새 값
+            <label htmlFor={formId + "-0"} className={fieldClass}>{ui("새 값")}
               <Input
                 id={formId + "-0"}
                 type={kind === "number" ? "number" : "text"}
@@ -133,7 +133,7 @@ function CellForm({ run, path, refs, complete, targetRef }: EditorProps & { targ
         size="sm"
         disabled={!selected.length || selected.length > 16 || action.isPending}
       >
-        {prior ? "정정한 새 초안 저장" : "로컬 초안 생성"}
+        {prior ? ui("정정한 새 초안 저장") : ui("로컬 초안 생성")}
       </Button>
       <Notice error={action.error} />
     </form>
@@ -141,6 +141,7 @@ function CellForm({ run, path, refs, complete, targetRef }: EditorProps & { targ
 }
 
 export function ManualChange(props: EditorProps) {
+  const ui = useWorkspaceText();
   const correcting = props.refs === undefined;
   const targets = props.run.targets.filter(
     (t) => !correcting || props.run.changes.some((c) => c.target_ref === t.target_ref),
@@ -149,13 +150,12 @@ export function ManualChange(props: EditorProps) {
   if (!targetRef) return null;
   return (
     <details>
-      <summary className="cursor-pointer text-sm font-medium">
-        {correcting ? "변경 값 정정" : "변경 값 직접 입력"}
+      <summary className={disclosureClass}>
+        {correcting ? ui("변경 값 정정") : ui("변경 값 직접 입력")}
       </summary>
       <div className="mt-3 space-y-3">
         {targets.length > 1 && (
-          <label className={fieldClass}>
-            수정할 셀
+          <label className={fieldClass}>{ui("수정할 셀")}
             <select
               className={selectClass}
               value={targetRef}

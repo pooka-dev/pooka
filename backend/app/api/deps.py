@@ -16,6 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db_session
 
 DBSession = Annotated[AsyncSession, Depends(get_db_session)]
+# Use for writes whose successful response acknowledges a durable commit.
+DBWriteSession = Annotated[AsyncSession, Depends(get_db_session, scope="function")]
 from uuid import UUID
 
 from app.db.session import get_db_context
@@ -32,6 +34,13 @@ def get_user_service(db: DBSession) -> UserService:
 
 
 UserSvc = Annotated[UserService, Depends(get_user_service)]
+
+
+def get_user_write_service(db: DBWriteSession) -> UserService:
+    return get_user_service(db)
+
+
+UserWriteSvc = Annotated[UserService, Depends(get_user_write_service)]
 
 
 def get_conversation_service(db: DBSession) -> ConversationService:

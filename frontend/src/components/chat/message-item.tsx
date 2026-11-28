@@ -1,16 +1,19 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
+import type { MouseEventHandler } from "react";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 import type { ChatMessage, ChatMessageFile } from "@/types";
 import { ToolCallCard } from "./tool-call-card";
 import { A2uiSurfaces } from "@/components/a2ui";
 import { uiFromToolCall } from "@/lib/a2ui-protocol";
-import { MarkdownContent } from "./markdown-content";
+import { MarkdownContent, type MarkdownContentProps } from "./markdown-content";
 import { CopyButton } from "./copy-button";
 import { RatingButtons } from "./rating-buttons";
 import { useChatStore, useFilePreviewStore } from "@/stores";
 import { useSourcesPanelStore } from "@/stores/sources-panel-store";
-import { Bot, FileText, Globe, Paperclip, RefreshCw, User } from "lucide-react";
+import { Bot, CalendarClock, FileText, Globe, Paperclip, RefreshCw, User } from "lucide-react";
 import Image from "next/image";
 import { useAuthStore } from "@/stores";
 import { getFileUrl } from "@/lib/file-api";
@@ -26,14 +29,15 @@ function ThinkingBlock({
   open: boolean;
   isStreaming: boolean;
 }) {
+  const ui = useWorkspaceText();
   return (
     <details
-      className="border-foreground/10 bg-muted/40 group rounded-2xl rounded-tl-sm border px-3 py-2 sm:px-4"
+      className="border-foreground/10 bg-muted/40 group rounded-lg border px-3 py-2"
       open={open}
     >
       <summary className="text-foreground/55 hover:text-foreground/80 flex cursor-pointer items-center gap-2 font-mono text-[10px] tracking-wider uppercase select-none">
         <span className="bg-foreground/30 inline-block h-1.5 w-1.5 rounded-full" />
-        Thinking
+        {ui("Thinking")}
         {isStreaming && (
           <span className="bg-foreground/40 inline-block h-1 w-1 animate-pulse rounded-full" />
         )}
@@ -54,19 +58,19 @@ function TextBubble({
   text: string;
   showCursor: boolean;
   isUser: boolean;
-  onCiteClick?: (index: number) => void;
+  onCiteClick?: MarkdownContentProps["onCiteClick"];
 }) {
   return (
     <div
       className={cn(
-        "relative rounded-2xl px-3 py-2 sm:px-4 sm:py-2.5",
-        isUser ? "bg-foreground text-background rounded-tr-sm" : "bg-muted rounded-tl-sm",
+        "text-chat-content relative min-w-0",
+        isUser ? "bg-muted rounded-card px-3 py-2" : "max-w-prose",
       )}
     >
       {isUser ? (
-        <p className="text-sm break-words whitespace-pre-wrap">{text}</p>
+        <p className="wrap-anywhere whitespace-pre-wrap">{text}</p>
       ) : (
-        <div className="prose-sm max-w-none text-sm">
+        <div className="max-w-none min-w-0">
           <MarkdownContent content={text} onCiteClick={onCiteClick} />
           {showCursor && (
             <span className="ml-1 inline-block h-4 w-1.5 animate-pulse rounded-full bg-current" />
@@ -77,16 +81,42 @@ function TextBubble({
   );
 }
 
-function SourcesButton({ sources, onClick }: { sources: SourceItem[]; onClick: () => void }) {
+function ScheduledPost({ text }: { text: string }) {
+  const ui = useWorkspaceText();
+  const separator = text.indexOf("\n\n");
+  if (separator < 0) return <p className="text-chat-content wrap-anywhere whitespace-pre-wrap">{text}</p>;
+  const title = text.slice(0, separator);
+  const body = text.slice(separator + 2);
+  const lines = body.split("\n");
+  return (
+    <div className="text-chat-content max-w-prose space-y-1 wrap-anywhere">
+      <p className="font-medium whitespace-pre-wrap">{title}</p>
+      {lines.every((line) => line.startsWith("• ")) ? (
+        <ul aria-label={ui("예약 게시 항목")} className="list-disc space-y-1 pl-5">
+          {lines.map((line, index) => (
+            <li key={index}>{line.slice(2)}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="whitespace-pre-wrap">{body}</p>
+      )}
+    </div>
+  );
+}
+
+function SourcesButton({
+  sources,
+  onClick,
+}: {
+  sources: SourceItem[];
+  onClick: MouseEventHandler<HTMLButtonElement>;
+}) {
+  const ui = useWorkspaceText();
   const ragCount = sources.filter((s) => s.type === "rag").length;
   const webCount = sources.filter((s) => s.type === "web").length;
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="border-foreground/15 bg-background hover:border-foreground/30 hover:bg-foreground/5 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition-colors"
-    >
+    <Button type="button" onClick={onClick} variant="outline" size="compact">
       <span className="flex -space-x-1">
         {ragCount > 0 && (
           <span className="bg-muted border-background inline-flex h-4 w-4 items-center justify-center rounded-full border">
@@ -99,10 +129,8 @@ function SourcesButton({ sources, onClick }: { sources: SourceItem[]; onClick: (
           </span>
         )}
       </span>
-      <span className="text-foreground/60 text-[11px] font-medium">
-        {sources.length} source{sources.length !== 1 ? "s" : ""}
-      </span>
-    </button>
+      <span className="text-meta">{ui("출처 {0}개", [sources.length])}</span>
+    </Button>
   );
 }
 
@@ -113,26 +141,36 @@ interface MessageItemProps {
 }
 
 export function MessageItem({ message, groupPosition, onRegenerate }: MessageItemProps) {
+  const ui = useWorkspaceText();
   const isUser = message.role === "user";
+  const scheduled = message.origin === "local-schedule";
   const updateMessage = useChatStore((state) => state.updateMessage);
-  const openPreview = useFilePreviewStore((s) => s.open);
-  const openSources = useSourcesPanelStore((s) => s.open);
+  const openPreview = (file: ChatMessageFile, invoker: HTMLButtonElement) => {
+    useSourcesPanelStore.getState().close();
+    useFilePreviewStore.getState().open(file, invoker);
+  };
+  const openSources = (items: SourceItem[], index: number | null, invoker: HTMLButtonElement) => {
+    useFilePreviewStore.getState().close();
+    useSourcesPanelStore.getState().open(items, index, invoker);
+  };
   const { user: authUser, avatarVersion } = useAuthStore();
   const isGrouped = groupPosition && groupPosition !== "single";
 
   const sources = !isUser ? extractSources(message) : [];
   const hasSources = sources.length > 0 && !message.isStreaming;
-  const onCiteClick = hasSources ? (index: number) => openSources(sources, index) : undefined;
+  const onCiteClick: MarkdownContentProps["onCiteClick"] = hasSources
+    ? (index, invoker) => openSources(sources, index, invoker)
+    : undefined;
 
   return (
     <div
       className={cn(
-        "group relative flex gap-2 overflow-visible sm:gap-4",
+        "group relative flex min-w-0 gap-2 overflow-visible sm:gap-4",
         isGrouped ? "py-2 sm:py-3" : "py-3 sm:py-4",
         isUser && "flex-row-reverse",
       )}
     >
-      {" "}
+      <span className="sr-only">{isUser ? ui("나") : scheduled ? ui("POOKA 예약") : ui("에이전트")}</span>
       {isGrouped && !isUser && (
         <div
           className="bg-border absolute left-[15px] w-0.5 sm:left-[17px]"
@@ -163,13 +201,15 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
           />
         ) : isUser ? (
           <User className="h-4 w-4" />
+        ) : scheduled ? (
+          <CalendarClock aria-hidden className="h-4 w-4 sm:h-5 sm:w-5" />
         ) : (
           <Bot className="h-4 w-4 sm:h-5 sm:w-5" />
         )}
       </div>
       <div
         className={cn(
-          "max-w-[88%] flex-1 space-y-2 overflow-hidden sm:max-w-[85%]",
+          "max-w-[88%] min-w-0 flex-1 space-y-2 sm:max-w-[85%]",
           isUser && "flex flex-col items-end",
         )}
       >
@@ -181,14 +221,14 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                 : (message.fileIds ?? []).map((id) => ({ kind: "unknown" as const, id }));
             if (attachments.length === 0) return null;
             return (
-              <div className="flex flex-wrap gap-2">
+              <div className="flex max-w-full flex-wrap gap-2">
                 {attachments.map((att) =>
                   att.kind === "image" ? (
                     <button
                       type="button"
                       key={att.file.id}
-                      onClick={() => openPreview(att.file)}
-                      className="hover:ring-foreground/30 block overflow-hidden rounded-xl border ring-2 ring-transparent transition-all"
+                      onClick={(event) => openPreview(att.file, event.currentTarget)}
+                      className="focus-visible:outline-ring hover:border-input rounded-card block max-w-full overflow-hidden border focus-visible:outline-2 focus-visible:outline-offset-2"
                       title={`Open ${att.file.filename}`}
                     >
                       <Image
@@ -196,7 +236,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                         alt={att.file.filename}
                         width={320}
                         height={256}
-                        className="h-auto max-h-64 w-auto max-w-xs object-contain"
+                        className="h-auto max-h-64 w-auto max-w-full object-contain"
                         unoptimized
                       />
                     </button>
@@ -205,7 +245,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                       key={att.file.id}
                       filename={att.file.filename}
                       hint={att.file.mime_type}
-                      onClick={() => openPreview(att.file)}
+                      onClick={(event) => openPreview(att.file, event.currentTarget)}
                     />
                   ) : (
                     <FileChip key={att.id} filename="Attached file" href={getFileUrl(att.id)} />
@@ -216,6 +256,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
           })()}
 
         {(() => {
+          if (scheduled) return <ScheduledPost text={message.content} />;
           const rawParts = message.parts ?? [];
           const parts = rawParts;
           const useParts = !isUser && parts.length > 0;
@@ -232,7 +273,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
             <>
               {showPlaceholder && (
                 <div
-                  className="bg-muted flex items-center gap-2 rounded-2xl rounded-tl-sm px-4 py-2.5"
+                  className="bg-muted flex items-center gap-2 rounded-lg px-3 py-2"
                   role="status"
                   aria-live="polite"
                 >
@@ -241,7 +282,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                     <span className="bg-muted-foreground/40 h-1.5 w-1.5 animate-bounce rounded-full [animation-delay:150ms]" />
                     <span className="bg-muted-foreground/40 h-1.5 w-1.5 animate-bounce rounded-full [animation-delay:300ms]" />
                   </div>
-                  <span className="text-muted-foreground text-xs">Thinking...</span>
+                  <span className="text-muted-foreground text-xs">{ui("Thinking...")}</span>
                 </div>
               )}
 
@@ -332,7 +373,10 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
 
         {hasSources && !isUser && (
           <div className="mt-1">
-            <SourcesButton sources={sources} onClick={() => openSources(sources, null)} />
+            <SourcesButton
+              sources={sources}
+              onClick={(event) => openSources(sources, null, event.currentTarget)}
+            />
           </div>
         )}
 
@@ -340,7 +384,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
           <div className={cn("flex items-center gap-2", isUser && "flex-row-reverse")}>
             {message.timestamp && (
               <span className="text-muted-foreground text-[10px]">
-                {new Date(message.timestamp).toLocaleTimeString([], {
+                {new Date(message.timestamp).toLocaleTimeString(ui.locale, {
                   hour: "2-digit",
                   minute: "2-digit",
                 })}
@@ -353,18 +397,18 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                 isUser ? "bg-secondary hover:bg-secondary/80" : "bg-muted hover:bg-muted/80",
               )}
             />
-            {!isUser && onRegenerate && (
+            {!isUser && !scheduled && onRegenerate && (
               <button
                 type="button"
                 onClick={onRegenerate}
-                title="Regenerate response"
-                aria-label="Regenerate response"
+                title={ui("Regenerate response")}
+                aria-label={ui("Regenerate response")}
                 className="bg-muted hover:bg-muted/80 text-foreground/70 hover:text-foreground inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors sm:opacity-0 sm:group-hover:opacity-100"
               >
                 <RefreshCw className="h-3 w-3" />
               </button>
             )}
-            {!isUser && (
+            {!isUser && !scheduled && (
               <RatingButtons
                 messageId={message.id}
                 conversationId={message.conversationId ?? ""}
@@ -407,13 +451,13 @@ function FileChip({
   filename: string;
   hint?: string;
   /** When provided, clicking opens the file in the preview panel. */
-  onClick?: () => void;
+  onClick?: MouseEventHandler<HTMLButtonElement>;
   /** Fallback for legacy attachments without full metadata — opens in new tab. */
   href?: string;
 }) {
   const ext = filename.includes(".") ? filename.split(".").pop()!.toLowerCase() : null;
   const className =
-    "border-foreground/15 bg-card hover:border-foreground/40 inline-flex max-w-xs items-center gap-2 rounded-xl border px-3 py-2 transition-colors text-left";
+    "border-foreground/15 bg-card hover:border-foreground/40 inline-flex max-w-xs items-center gap-2 rounded-lg border px-3 py-2 text-left";
   const inner = (
     <>
       <span className="bg-foreground/8 text-foreground/65 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">

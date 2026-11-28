@@ -15,6 +15,12 @@ export class ApiError extends Error {
     super(message);
     this.name = "ApiError";
   }
+
+  get code(): string | undefined {
+    if (this.data && typeof this.data === "object" && "code" in this.data &&
+        typeof this.data.code === "string") return this.data.code;
+    return undefined;
+  }
 }
 
 interface RequestOptions extends Omit<RequestInit, "body"> {

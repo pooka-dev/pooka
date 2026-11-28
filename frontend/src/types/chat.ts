@@ -18,6 +18,7 @@ export interface ChatMessageFile {
 export interface ChatMessage {
   id: string;
   role: MessageRole;
+  origin?: "local-schedule";
   content: string;
   timestamp: Date;
   toolCalls?: ToolCall[];

@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { X } from "lucide-react";
@@ -33,7 +34,7 @@ export function Sheet({ open, onOpenChange, children }: SheetProps) {
   return (
     <div className="fixed inset-0 z-50">
       <div
-        className="fixed inset-0 bg-black/50 backdrop-blur-sm"
+        className="bg-scrim fixed inset-0"
         onClick={() => onOpenChange(false)}
         aria-hidden="true"
       />
@@ -46,7 +47,7 @@ export function SheetContent({ children, className, side = "left" }: SheetConten
   return (
     <div
       className={cn(
-        "bg-background fixed inset-y-0 z-50 flex w-72 flex-col shadow-lg",
+        "bg-background fixed inset-y-0 z-50 flex w-72 flex-col",
         "animate-in duration-300",
         side === "left" ? "slide-in-from-left left-0" : "slide-in-from-right right-0",
         className,
@@ -82,6 +83,7 @@ export function SheetTitle({
 }
 
 export function SheetClose({ onClick, className }: { onClick: () => void; className?: string }) {
+  const ui = useWorkspaceText();
   return (
     <button
       onClick={onClick}
@@ -93,7 +95,7 @@ export function SheetClose({ onClick, className }: { onClick: () => void; classN
       )}
     >
       <X className="h-5 w-5" />
-      <span className="sr-only">Close</span>
+      <span className="sr-only">{ui("Close")}</span>
     </button>
   );
 }

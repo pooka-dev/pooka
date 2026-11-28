@@ -1,0 +1,152 @@
+"""Byte-in, byte-out file pseudonyms. Trust in the supplied detector belongs to the caller."""
+
+import re
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from uuid import uuid4
+
+from pipeline.file_pseudonyms.formats import MAX_BYTES, Edits, FileProtectionError, rewrite
+
+TOKEN = re.compile(r"\[FILE_PII_[0-9a-f]{32}\]")
+RESERVED = re.compile(r"\[\s*file[ _-]*pii", re.IGNORECASE)
+Detector = Callable[[str], Sequence[tuple[int, int]]]
+_MAX_VALUES = 8192
+_MAX_TEXT = 400_000
+
+
+@dataclass(frozen=True)
+class Report:
+    changed: int
+    unresolved: int
+
+
+class Vault:
+    """A room-owned mapping. Ciphertext persistence and locking are app responsibilities."""
+
+    def __init__(self, entries: dict[str, str] | None = None) -> None:
+        self.entries = dict(entries or {})
+        if len(self.entries) > _MAX_VALUES or any(
+            not TOKEN.fullmatch(token) or not value or len(value) > _MAX_TEXT
+            for token, value in self.entries.items()
+        ):
+            raise FileProtectionError("잘못된 복원 정보입니다.")
+        self._by_value = {value: token for token, value in self.entries.items()}
+
+    def put(self, value: str) -> str:
+        token = self._by_value.get(value)
+        if token is None:
+            if len(self.entries) >= _MAX_VALUES:
+                raise FileProtectionError("방의 파일 복원 한도에 도달했습니다.")
+            token = f"[FILE_PII_{uuid4().hex}]"
+            self.entries[token] = value
+            self._by_value[value] = token
+        return token
+
+
+def _verified_spans(text: str, detect: Detector) -> Iterable[tuple[int, int]]:
+    cursor = 0
+    for start, end in detect(text):
+        if not cursor <= start < end <= len(text):
+            raise FileProtectionError("개인정보 검사의 위치를 확인하지 못했습니다.")
+        cursor = end
+        yield start, end
+
+
+def _check_size(data: bytes) -> None:
+    if not data or len(data) > MAX_BYTES:
+        raise FileProtectionError("파일이 비어 있거나 보호 크기 한도를 초과했습니다.")
+
+
+def validate(data: bytes, suffix: str) -> None:
+    """Validate the supported file representation before other local operations."""
+    _check_size(data)
+    rewrite(data, suffix, lambda text, mutable: [])
+
+
+def mask(data: bytes, suffix: str, *, detect: Detector, vault: Vault) -> tuple[bytes, Report]:
+    _check_size(data)
+    changed = 0
+    inspected = 0
+    working = Vault(vault.entries)
+
+    def transform(text: str, mutable: bool) -> Edits:
+        nonlocal changed, inspected
+        inspected += len(text)
+        if inspected > _MAX_TEXT:
+            raise FileProtectionError("검사할 텍스트가 파일당 한도를 초과했습니다.")
+        if RESERVED.search(text):
+            raise FileProtectionError("문서에 예약된 파일 가명 표기가 있습니다.")
+        edits = []
+        for start, end in _verified_spans(text, detect):
+            if not mutable:
+                raise FileProtectionError("안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.")
+            edits.append((start, end, working.put(text[start:end])))
+            changed += 1
+        return edits
+
+    result = rewrite(data, suffix, transform)
+    verify(result, suffix, detect=detect, vault=working)
+    vault.entries = working.entries
+    vault._by_value = working._by_value
+    return result, Report(changed, 0)
+
+
+def verify(data: bytes, suffix: str, *, detect: Detector, vault: Vault) -> None:
+    """Reparse the exact candidate output and reject residual values and foreign tokens."""
+    _check_size(data)
+
+    def inspect(text: str, mutable: bool) -> Edits:
+        cursor = 0
+        for match in TOKEN.finditer(text):
+            if not mutable or match[0] not in vault.entries:
+                raise FileProtectionError("검사할 수 없는 가명 표기가 있습니다.")
+            _inspect_plain(text[cursor : match.start()], detect)
+            cursor = match.end()
+        _inspect_plain(text[cursor:], detect)
+        return []
+
+    if rewrite(data, suffix, inspect) != data:
+        # A stripped comment, extra field, trailing payload or uninspected metadata must
+        # not turn an arbitrary uploaded document into an apparently verified original.
+        raise FileProtectionError("검사한 형식의 가명 사본이 아닙니다. 새 가명 사본을 만드세요.")
+
+
+def _inspect_plain(text: str, detect: Detector) -> None:
+    if RESERVED.search(text) or any(_verified_spans(text, detect)):
+        raise FileProtectionError("가명 사본에 가려지지 않은 값이 남아 있습니다.")
+
+
+def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
+    """Restore only exact tokens issued in the same room. Foreign and damaged tokens stay put."""
+    _check_size(data)
+    changed = 0
+    unresolved = 0
+
+    def transform(text: str, mutable: bool) -> Edits:
+        nonlocal changed, unresolved
+        unresolved += len(RESERVED.findall(TOKEN.sub("", text)))
+        edits = []
+        for match in TOKEN.finditer(text):
+            value = vault.entries.get(match[0]) if mutable else None
+            if value is None:
+                unresolved += 1
+            else:
+                changed += 1
+                edits.append((match.start(), match.end(), value))
+        return edits
+
+    result = rewrite(data, suffix, transform)
+    _check_size(result)
+    return result, Report(changed, unresolved)
+
+
+__all__ = [
+    "MAX_BYTES",
+    "FileProtectionError",
+    "Report",
+    "Vault",
+    "mask",
+    "restore",
+    "validate",
+    "verify",
+]

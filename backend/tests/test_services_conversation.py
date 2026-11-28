@@ -91,7 +91,7 @@ class TestConversationServiceGetConversation:
 
             assert result.id == conv_id
             mock_repo.get_conversation_by_id.assert_called_once_with(
-                service.db, conv_id, include_messages=False
+                service.db, conv_id, include_messages=False, include_cli_count=False, viewer_id=None
             )
 
     @pytest.mark.anyio
@@ -116,7 +116,7 @@ class TestConversationServiceGetConversation:
 
             assert result.id == conv_id
             mock_repo.get_conversation_by_id.assert_called_once_with(
-                service.db, conv_id, include_messages=True
+                service.db, conv_id, include_messages=True, include_cli_count=True, viewer_id=None
             )
 
     @pytest.mark.anyio

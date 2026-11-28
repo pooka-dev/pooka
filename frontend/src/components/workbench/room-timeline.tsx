@@ -1,0 +1,71 @@
+"use client";
+
+import { useWorkspaceText } from "@/lib/workspace-copy";
+import { useMemo } from "react";
+import { MessagePrimitive, ThreadPrimitive, useAuiState } from "@assistant-ui/react";
+import { MarkdownContent } from "@/components/chat/markdown-content";
+import { MessageList } from "@/components/chat/message-list";
+import type { ChatMessage } from "@/types";
+
+const markdownParts = { Text: ({ text }: { text: string }) => <MarkdownContent content={text} /> };
+
+function CliMessageRow() {
+  const ui = useWorkspaceText();
+  const role = useAuiState((state) => state.message.role);
+  return (
+    <MessagePrimitive.Root
+      className={
+        role === "user"
+          ? "bg-muted rounded-card ml-auto w-fit max-w-[86%] min-w-0 px-3 py-2"
+          : "max-w-prose min-w-0 px-1 py-2"
+      }
+    >
+      <span className="sr-only">{role === "user" ? ui("나") : ui("에이전트")}</span>
+      <div className="text-chat-content wrap-anywhere whitespace-pre-wrap">
+        <MessagePrimitive.Parts components={role === "assistant" ? markdownParts : undefined} />
+      </div>
+    </MessagePrimitive.Root>
+  );
+}
+
+const cliComponents = { Message: CliMessageRow };
+
+type Row = { key: string; time: number } & (
+  | { kind: "cli"; index: number }
+  | { kind: "saved"; message: ChatMessage }
+);
+
+/** Only CLI turns belong to the agent runtime. Merge the two sources at display time. */
+export function RoomTimeline({
+  saved,
+  historyTimes,
+}: {
+  saved: ChatMessage[];
+  historyTimes: ReadonlyMap<string, number | null>;
+}) {
+  const messages = useAuiState((state) => state.thread.messages);
+  const rows = useMemo(() => {
+    let turnStart = Number.NEGATIVE_INFINITY;
+    const ordered: Row[] = messages.map((message, index) => {
+      if (historyTimes.has(message.id)) {
+        // Legacy CLI turns have no clock. Keep their transcript order ahead of dated events.
+        turnStart = historyTimes.get(message.id) ?? Number.NEGATIVE_INFINITY;
+      } else if (message.role === "user" || index === 0) {
+        turnStart = message.createdAt.getTime();
+      }
+      return { kind: "cli", key: "cli-" + message.id, index, time: turnStart };
+    });
+    for (const message of saved) {
+      ordered.push({ kind: "saved", key: "room-" + message.id, time: message.timestamp.getTime(), message });
+    }
+    return ordered.sort((left, right) => left.time - right.time);
+  }, [messages, saved, historyTimes]);
+
+  return rows.map((row) =>
+    row.kind === "cli" ? (
+      <ThreadPrimitive.MessageByIndex key={row.key} index={row.index} components={cliComponents} />
+    ) : (
+      <MessageList key={row.key} messages={[row.message]} />
+    ),
+  );
+}

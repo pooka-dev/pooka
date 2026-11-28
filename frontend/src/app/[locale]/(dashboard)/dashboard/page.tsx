@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -34,6 +34,7 @@ function getGreeting(): string {
 }
 
 export default function DashboardPage() {
+  const ui = useWorkspaceText();
   const { user } = useAuth();
 
   // All independent → run in parallel, cached by React Query.
@@ -61,12 +62,12 @@ export default function DashboardPage() {
       <PageHeader
         eyebrow="Dashboard"
         title={firstName ? `${getGreeting()}, ${firstName}` : getGreeting()}
-        description="Here's what's happening with your workspace today."
+        description={ui("Here's what's happening with your workspace today.")}
         actions={
           <Button asChild>
             <Link href={ROUTES.CHAT}>
               <Plus className="h-4 w-4" />
-              New chat
+              {ui("New chat")}
             </Link>
           </Button>
         }
@@ -92,20 +93,20 @@ export default function DashboardPage() {
 
       <div className="flex items-center justify-between">
         <h2 className="text-muted-foreground font-mono text-xs tracking-wider uppercase">
-          Workspace metrics
+          {ui("Workspace metrics")}
         </h2>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
-          label="Conversations"
+          label={ui("Conversations")}
           value={conversations.isLoading ? "—" : (conversations.data ?? 0).toLocaleString()}
           icon={MessageSquare}
           footer="across all chats"
           loading={conversations.isLoading}
         />
         <StatCard
-          label="Knowledge base"
+          label={ui("Knowledge base")}
           value={rag.data ? rag.data.vectors.toLocaleString() : "—"}
           unit={rag.data ? `vector${rag.data.vectors === 1 ? "" : "s"}` : undefined}
           icon={Database}
@@ -130,19 +131,19 @@ export default function DashboardPage() {
       {isAppAdmin(user) && (
         <div>
           <h2 className="font-display text-foreground mb-3 text-base font-semibold">
-            Admin actions
+            {ui("Admin actions")}
           </h2>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <AdminTile
               icon={Star}
-              label="Response ratings"
-              description="View and manage ratings"
+              label={ui("Response ratings")}
+              description={ui("View and manage ratings")}
               href={ROUTES.ADMIN_RATINGS}
             />
             <AdminTile
               icon={List}
-              label="All conversations"
-              description="Inspect any user's chats"
+              label={ui("All conversations")}
+              description={ui("Inspect any user's chats")}
               href={ROUTES.ADMIN_CONVERSATIONS}
             />
           </div>

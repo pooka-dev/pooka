@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
@@ -14,6 +15,7 @@ import { ROUTES } from "@/lib/constants";
 import { EMAIL_RE } from "@/lib/utils";
 
 export function LoginForm() {
+  const ui = useWorkspaceText();
   const t = useTranslations("auth");
   const { login } = useAuth();
   const [email, setEmail] = useState("");
@@ -45,7 +47,7 @@ export function LoginForm() {
       <div className="space-y-2">
         <span className="eyebrow text-foreground/55">{t("welcomeBack")}</span>
         <h1 className="text-display-md text-foreground [&_em]:font-accent [&_em]:font-normal [&_em]:italic">
-          Sign in to <em>your workspace.</em>
+          {ui("Sign in to")} <em>{ui("your workspace.")}</em>
         </h1>
         <p className="text-foreground/65 text-sm">
           {t("noAccount")}{" "}

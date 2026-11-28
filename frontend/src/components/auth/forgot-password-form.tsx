@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
@@ -11,6 +12,7 @@ import { ROUTES } from "@/lib/constants";
 import { EMAIL_RE } from "@/lib/utils";
 
 export function ForgotPasswordForm() {
+  const ui = useWorkspaceText();
   const t = useTranslations("auth");
   const [email, setEmail] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -50,12 +52,12 @@ export function ForgotPasswordForm() {
           <Mail className="text-foreground h-6 w-6" />
         </div>
         <div className="space-y-2">
-          <span className="eyebrow text-foreground/55">Check your inbox</span>
+          <span className="eyebrow text-foreground/55">{ui("Check your inbox")}</span>
           <h1 className="text-display-md text-foreground [&_em]:font-accent [&_em]:font-normal [&_em]:italic">
-            Link sent. <em>On its way.</em>
+            {ui("Link sent.")} <em>{ui("On its way.")}</em>
           </h1>
           <p className="text-foreground/70 text-sm">
-            If an account exists for <span className="text-foreground font-medium">{email}</span>,
+            {ui("If an account exists for")} <span className="text-foreground font-medium">{email}</span>,
             you&apos;ll get a reset link in a moment. It expires in 1 hour.
           </p>
         </div>
@@ -64,7 +66,7 @@ export function ForgotPasswordForm() {
           className="text-foreground/65 hover:text-foreground inline-flex items-center gap-2 text-sm font-medium"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back to sign in
+          {ui("Back to sign in")}
         </Link>
       </div>
     );
@@ -73,12 +75,12 @@ export function ForgotPasswordForm() {
   return (
     <div className="space-y-8">
       <div className="space-y-2">
-        <span className="eyebrow text-foreground/55">Forgot password?</span>
+        <span className="eyebrow text-foreground/55">{ui("Forgot password?")}</span>
         <h1 className="text-display-md text-foreground [&_em]:font-accent [&_em]:font-normal [&_em]:italic">
-          Happens to the <em>best of us.</em>
+          {ui("Happens to the")} <em>{ui("best of us.")}</em>
         </h1>
         <p className="text-foreground/65 text-sm">
-          Drop your email below — we&apos;ll send you a one-time link to set a new password.
+          {ui("Drop your email below — we'll send you a one-time link to set a new password.")}
         </p>
       </div>
 
@@ -118,7 +120,7 @@ export function ForgotPasswordForm() {
             "Sending…"
           ) : (
             <>
-              Send reset link
+              {ui("Send reset link")}
               <ArrowRight className="ml-2 h-4 w-4" />
             </>
           )}
@@ -129,10 +131,9 @@ export function ForgotPasswordForm() {
           className="text-foreground/55 hover:text-foreground mt-2 inline-flex items-center gap-2 text-sm font-medium"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back to sign in
+          {ui("Back to sign in")}
         </Link>
       </form>
     </div>
   );
 }
-

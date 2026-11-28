@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useState } from "react";
 import { CalendarClock, FileSpreadsheet, Files, Globe2, MessageSquare, Plus, Search, Workflow } from "lucide-react";
 
@@ -21,6 +22,7 @@ export function RoomSidebar({
   onSelect: (id: string) => void;
   onCreate: () => void;
 }) {
+  const ui = useWorkspaceText();
   const [query, setQuery] = useState("");
   const matching = rooms.filter((room) => room.title.toLowerCase().includes(query.trim().toLowerCase()));
 
@@ -39,14 +41,14 @@ export function RoomSidebar({
           className="h-9 w-full justify-start gap-2.5 border-[#39414a] bg-[#232830] px-3 text-[13px] text-[#e8ecf2] hover:bg-[#2c333d] hover:text-white"
           onClick={onCreate}
         >
-          <Plus aria-hidden="true" className="text-[#8ee0b9]" /> 새 대화
+          <Plus aria-hidden="true" className="text-[#8ee0b9]" />{ui("새 대화")}
         </Button>
         <label className="flex h-9 items-center gap-2.5 rounded-md px-3 text-[#a4adbb] focus-within:bg-[#20252c]">
           <Search aria-hidden="true" className="size-4 shrink-0" />
           <input
             type="search"
-            aria-label="대화 검색"
-            placeholder="대화 검색"
+            aria-label={ui("대화 검색")}
+            placeholder={ui("대화 검색")}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             className="w-full min-w-0 bg-transparent text-[13px] text-[#e8ecf2] outline-none placeholder:text-[#9da7b5]"
@@ -54,8 +56,8 @@ export function RoomSidebar({
         </label>
       </div>
 
-      <nav aria-label="채팅방" className="mt-6 min-h-0 flex-1 overflow-y-auto px-3.5">
-        <h2 className="mb-2 px-2.5 text-[11px] font-semibold tracking-[0.04em] text-[#9ca7b5]">채팅방</h2>
+      <nav aria-label={ui("채팅방")} className="mt-6 min-h-0 flex-1 overflow-y-auto px-3.5">
+        <h2 className="mb-2 px-2.5 text-[11px] font-semibold tracking-[0.04em] text-[#9ca7b5]">{ui("채팅방")}</h2>
         <div className="space-y-1">
           {matching.map((room) => {
             const Icon = roomIcons[room.icon];
@@ -75,11 +77,11 @@ export function RoomSidebar({
               >
                 <Icon aria-hidden="true" className={cn("size-4 shrink-0", active ? "text-[#8ee0b9]" : "text-[#909cab]")} />
                 <span className="flex-1 truncate">{room.title}</span>
-                {room.schedule.enabled && <CalendarClock aria-label="예약 활성" className="size-3.5 shrink-0 text-[#9ed4ba]" />}
+                {room.schedule.enabled && <CalendarClock aria-label={ui("예약 활성")} className="size-3.5 shrink-0 text-[#9ed4ba]" />}
               </button>
             );
           })}
-          {matching.length === 0 && <p className="px-2.5 py-1.5 text-xs text-[#a4adbb]">일치하는 대화가 없습니다.</p>}
+          {matching.length === 0 && <p className="px-2.5 py-1.5 text-xs text-[#a4adbb]">{ui("일치하는 대화가 없습니다.")}</p>}
         </div>
       </nav>
 
@@ -88,8 +90,8 @@ export function RoomSidebar({
           {APP_NAME.charAt(0)}
         </span>
         <div className="min-w-0">
-          <p className="truncate text-[12px] font-medium text-[#e8ecf2]">내 작업공간</p>
-          <p className="text-[10px] text-[#a4adbb]">로컬 프로토타입</p>
+          <p className="truncate text-[12px] font-medium text-[#e8ecf2]">{ui("내 작업공간")}</p>
+          <p className="text-[10px] text-[#a4adbb]">{ui("로컬 프로토타입")}</p>
         </div>
       </footer>
     </div>

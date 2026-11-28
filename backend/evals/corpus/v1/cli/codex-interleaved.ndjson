@@ -1,0 +1,11 @@
+{"method":"item/agentMessage/delta","params":{"threadId":"thread-local-a","turnId":"turn-stale","itemId":"answer-turn-stale","delta":"다른 방 응답"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread-local-a","turnId":"turn-local-a","itemId":"answer-turn-local-a","delta":"표 2행의 금액은 "}}
+{"id":88,"result":{"turn":{"id":"turn-stale"}}}
+{"id":31,"result":{"turn":{"id":"turn-local-a"}}}
+{"method":"turn/completed","params":{"threadId":"thread-other","turn":{"id":"turn-local-a","status":"completed"}}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread-other","turnId":"turn-local-a","itemId":"answer-turn-local-a","delta":"다른 방 응답"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread-local-a","turnId":"turn-stale","itemId":"answer-turn-stale","delta":"다른 방 응답"}}
+{"method":"turn/completed","params":{"threadId":"thread-local-a","turn":{"id":"turn-stale","status":"completed"}}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread-local-a","turnId":"turn-local-a","itemId":"answer-turn-local-a","delta":"15000원입니다."}}
+{"method":"turn/completed","params":{"threadId":"thread-local-a","turn":{"id":"turn-local-a","status":"completed"}}}
+{"method":"turn/completed","params":{"threadId":"thread-local-a","turn":{"id":"turn-local-a","status":"completed"}}}

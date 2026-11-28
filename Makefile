@@ -1,4 +1,4 @@
-.PHONY: install format lint test run clean help officecli archify kordoc run-demo db-init dev seed bootstrap dev-down dev-logs dev-rebuild dev-frontend docker-clean upgrade upgrade-dry-run upgrade-new-features upgrade-finalize
+.PHONY: install format lint test run clean help officecli archify kordoc run-demo db-init dev seed bootstrap dev-down dev-logs dev-rebuild dev-frontend docker-clean
 
 # The containers are optional local development tools. SQLite migrations run
 # before the backend starts and the data volume survives container restarts.
@@ -85,36 +85,31 @@ install:
 	@echo ""
 	@echo "Note: backend/.env is pre-configured for development"
 
-# === Template upgrade ===
-# Pull latest template changes via 3-way merge. `make help` lists the targets.
-upgrade:
-	uvx fastapi-fullstack@latest upgrade $(ARGS)
-
-upgrade-dry-run:
-	uvx fastapi-fullstack@latest upgrade --dry-run $(ARGS)
-
-upgrade-new-features:
-	uvx fastapi-fullstack@latest upgrade --with-new-features $(ARGS)
-
-upgrade-finalize:
-	uvx fastapi-fullstack@latest upgrade finalize $(ARGS)
-
 # === Code Quality ===
 format:
-	uv run --directory backend ruff format app tests cli
-	uv run --directory backend ruff check app tests cli --fix
+	uv run --directory backend ruff format app tests cli pipeline evals
+	uv run --directory backend ruff check app tests cli pipeline evals --fix
 
 lint:
-	uv run --directory backend ruff check app tests cli
-	uv run --directory backend ruff format app tests cli --check
+	uv run --directory backend ruff check app tests cli pipeline evals
+	uv run --directory backend ruff format app tests cli pipeline evals --check
 	uv run --directory backend ty check
 
 # === Testing ===
 test:
 	uv run --directory backend pytest tests/ -v
 
+# These run the same scenarios as the default pytest/Vitest discovery, one phase at a time.
+.PHONY: test-phase-mocks test-phase1 test-phase2
+test-phase-mocks: test-phase1 test-phase2
+
+test-phase1 test-phase2: PHASE = $(patsubst test-%,%,$@)
+test-phase1 test-phase2:
+	cd backend && DEBUG=false uv run pytest -q tests/phase_mocks/test_$(PHASE)*.py
+	npm --prefix frontend run test:run -- phase-mocks/$(PHASE).test.tsx
+
 test-cov:
-	uv run --directory backend pytest tests/ -v --cov=app --cov-report=html --cov-report=term-missing
+	uv run --directory backend pytest tests/ -v --cov=app --cov=pipeline --cov-report=html --cov-report=term-missing
 
 
 # === Database ===
@@ -201,6 +196,9 @@ help:
 	@echo "🚀 Bootstrap (first-time setup):"
 	@echo "  make bootstrap      'make dev' + 'make seed' — full setup from a fresh clone"
 	@echo ""
+	@echo "  make test-phase-mocks   Run both offline phase suites (test-phase1 or test-phase2 individually)"
+	@echo "  npm --prefix frontend run mock:phases  Open the local desktop phase mockups"
+	@echo ""
 	@echo "Day-to-day dev:"
 	@echo "  make dev            Build + start dev stack + apply migrations (idempotent)"
 	@echo "  make seed           One-shot admin seed (admin@example.com / admin123)"
@@ -238,12 +236,6 @@ help:
 	@echo "  make docker-build         Build backend images"
 	@echo "  make docker-frontend      Start frontend (separate)"
 	@echo "  make docker-frontend-down Stop frontend"
-	@echo ""
-	@echo "Template upgrade:"
-	@echo "  make upgrade-dry-run       Preview template updates (no changes)"
-	@echo "  make upgrade               Pull latest template changes (3-way merge)"
-	@echo "  make upgrade-new-features  Upgrade + opt into newly added features"
-	@echo "  make upgrade-finalize      Bump manifest after resolving conflicts"
 	@echo ""
 	@echo "Other:"
 	@echo "  make routes        Show all API routes"

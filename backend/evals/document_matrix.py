@@ -17,6 +17,7 @@ from app.services.documents.ooxml import inspect_target, patch
 from app.services.documents.sources import HP, source_ir
 from app.services.kordoc import hwp_table_source
 from app.services.protected_runtime.privacy import DocumentVault
+from evals.corpus_io import workbook_difference
 
 FIXTURES = Path(__file__).resolve().parents[1] / "tests/fixtures/documents"
 NS = {"hp": HP}
@@ -84,6 +85,20 @@ def notice(template: bytes, header: str, value: str, index: int) -> bytes:
     return variant(template, "Contents/section0.xml", edit)
 
 
+def _without_target_value(data: bytes) -> bytes:
+    root = etree.fromstring(data)
+    ns = f"{{{SHEET}}}"
+    cell = root.find(f"{ns}sheetData/{ns}row/{ns}c[@r='B4']")
+    if cell is not None:
+        # Preserve the address, style and every child outside the allowed value representation.
+        kind = cell.attrib.pop("t", None)
+        child = cell.find(ns + ("is" if kind == "inlineStr" else "v"))
+        if child is not None:
+            cell.remove(child)
+    # Inclusive C14N keeps namespace bindings referenced by OOXML compatibility attributes.
+    return etree.tostring(root.getroottree(), method="c14n", with_comments=True)
+
+
 async def measure() -> dict:
     failures = []
     template = (FIXTURES / "notice.hwpx").read_bytes()
@@ -127,6 +142,15 @@ async def measure() -> dict:
         result = inspect_target(proposed, "Sheet1", "B4")
         if type(after) is not type(result.expected_value) or result.expected_value != after:
             failures.append(f"workbook-{index + 1}: value or type")
+        with (
+            ZipFile(io.BytesIO(file)) as original,
+            ZipFile(io.BytesIO(proposed)) as candidate,
+        ):
+            mismatch = workbook_difference(
+                original, candidate, canonicalize_sheet1=_without_target_value
+            )
+        if mismatch is not None:
+            failures.append(f"workbook-{index + 1}: {mismatch}")
         try:
             inspect_target(proposed, "Sheet1", "C4")
         except BadRequestError:

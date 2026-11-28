@@ -1,8 +1,8 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import dynamic from "next/dynamic";
-import { VerifiedCellRow } from "./verified-cell-row";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, FileSpreadsheet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/api-client";
@@ -11,8 +11,13 @@ import type { ChatMessageFile } from "@/types";
 import { ManualChange } from "./manual-change";
 import { DraftEditor } from "./draft-editor";
 import { DocumentInputs } from "./document-inputs";
+import { FilePseudonymPanel } from "./file-pseudonym-panel";
+import { ApprovedDocumentActions } from "./approved-document-actions";
 import {
   Notice,
+  WorkbenchStatus,
+  checkboxClass,
+  disclosureClass,
   fieldClass,
   hintClass,
   roomPath,
@@ -36,6 +41,16 @@ const labels = {
   APPROVED: "확정",
   REJECTED: "반려",
 };
+
+const documentTones = {
+  READY: "neutral",
+  EXECUTING: "neutral",
+  FAILED: "danger",
+  REVIEW_REQUIRED: "warning",
+  DRAFT_READY: "warning",
+  APPROVED: "success",
+  REJECTED: "neutral",
+} as const;
 
 function DownloadFile({ id, children }: { id: string; children: React.ReactNode }) {
   return (
@@ -63,48 +78,46 @@ function RunCard({
   roomId: string;
   refresh: () => Promise<unknown>;
 }) {
+  const ui = useWorkspaceText();
   const action = useWorkbenchAction(refresh);
   const [confirm, setConfirm] = useState(false);
   const readyToApprove = run.status === "REVIEW_REQUIRED" || run.status === "DRAFT_READY";
   const restore = run.status === "APPROVED" && !run.is_current && !!current?.draft_file_id;
   return (
     <section className={sectionClass}>
-      <div className="flex items-start justify-between gap-2">
-        <h3 className="min-w-0 font-semibold break-words">{run.workbook_filename}</h3>
-        <span className="shrink-0 rounded border px-2 py-0.5 text-xs" role="status">
-          {labels[run.status]}
-        </span>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <h3 className="text-heading min-w-0 font-semibold wrap-anywhere">
+          {run.workbook_filename}
+        </h3>
+        <WorkbenchStatus live tone={documentTones[run.status]}>
+          {ui(labels[run.status])}
+        </WorkbenchStatus>
       </div>
-      <div className="space-y-1 text-sm">
-        <p className="break-words">
-          근거 파일 ·{" "}
+      <div className="text-body space-y-1">
+        <p className="wrap-anywhere">{ui("근거 파일 ·")}{" "}
           <a
-            className="underline"
+            className="text-link underline underline-offset-2"
             href={getFileUrl(run.source_id) + "?disposition=attachment"}
             download
           >
             {run.source_filename}
           </a>
         </p>
-        <p className="text-muted-foreground break-all">기준 버전 · {run.base_version_id}</p>
+        <p className={hintClass}>{ui("기준 버전 ·")} {run.base_version_id}</p>
+        {run.status === "APPROVED" && <p className={hintClass}>{ui("확정 버전 ·")} {run.id.slice(0, 8)}</p>}
       </div>
       {run.diagnostics.length > 0 && (
-        <details className="text-sm">
-          <summary>검증 내역</summary>
-          <ul>
+        <details className="text-body">
+          <summary className={disclosureClass}>{ui("검증 내역")}</summary>
+          <ul className="mt-2 space-y-1 wrap-anywhere">
             {run.diagnostics.map((d) => (
               <li key={d}>{d}</li>
             ))}
           </ul>
         </details>
       )}
-      {run.a2ui?.length ? (
-        <ReviewSurface run={run} />
-      ) : (
-        run.targets.map((t) => (
-          <VerifiedCellRow key={t.target_ref} run={run} targetRef={t.target_ref} />
-        ))
-      )}
+      {/* Without A2UI frames the surface falls back to the trusted rows and keeps run notices. */}
+      <ReviewSurface run={run} />
       {run.status === "READY" && (
         <DraftEditor run={run} roomId={roomId} path={path} refresh={refresh} />
       )}
@@ -112,17 +125,17 @@ function RunCard({
         <div className="space-y-3">
           <ManualChange run={run} path={path} complete={selectNewRun} />
           {run.status === "REVIEW_REQUIRED" && (
-            <label className="flex gap-2 text-sm">
+            <label className="text-body flex items-start gap-2">
               <input
                 type="checkbox"
+                className={checkboxClass}
                 checked={confirm}
                 onChange={(e) => setConfirm(e.target.checked)}
-              />
-              자동 검증되지 않은 변경 값을 원문에서 확인했습니다.
+              />{ui("자동 검증되지 않은 변경 값을 원문에서 확인했습니다.")}
             </label>
           )}
           <Button
-            size="sm"
+            size="decision"
             disabled={action.isPending || (run.status === "REVIEW_REQUIRED" && !confirm)}
             onClick={() =>
               action.mutate(() =>
@@ -132,56 +145,52 @@ function RunCard({
                 }),
               )
             }
-          >
-            검토한 초안 확정
+          >{ui("검토한 초안 확정")}
           </Button>
         </div>
       )}
       {restore && (
         <div className="space-y-2">
-          <label className="flex gap-2 text-sm">
+          <label className="text-body flex items-start gap-2">
             <input
               type="checkbox"
+              className={checkboxClass}
               checked={confirm}
               onChange={(e) => setConfirm(e.target.checked)}
-            />
-            이 버전을 새 확정본으로 복원합니다.
+            />{ui("이 버전을 새 확정본으로 복원합니다.")}
           </label>
           <Button
             variant="outline"
-            size="sm"
+            size="decision"
             disabled={!confirm || action.isPending}
             onClick={() =>
               action.mutate(() =>
                 apiClient.post(path + "/restore", { base_version_id: current?.draft_file_id }),
               )
             }
-          >
-            이 버전 복원
+          >{ui("이 버전 복원")}
           </Button>
         </div>
       )}
       <div className="flex flex-wrap gap-2">
-        {run.draft_file_id && (
-          <DownloadFile id={run.draft_file_id}>
-            {run.status === "APPROVED" ? "버전 다운로드" : "초안 다운로드"}
-          </DownloadFile>
-        )}
+        {run.status === "APPROVED" && run.draft_file_id ? (
+          <ApprovedDocumentActions room={roomId} version={run} />
+        ) : run.draft_file_id ? (
+          <DownloadFile id={run.draft_file_id}>{ui("초안 다운로드")}</DownloadFile>
+        ) : null}
         {(readyToApprove || ["READY", "EXECUTING", "FAILED"].includes(run.status)) && (
           <Button
             size="sm"
             variant="ghost"
             disabled={action.isPending}
             onClick={() => action.mutate(() => apiClient.post(path + "/reject"))}
-          >
-            작업 반려
+          >{ui("작업 반려")}
           </Button>
         )}
       </div>
       <Notice error={action.error} />
       {action.error && (
-        <Button variant="outline" size="sm" onClick={refresh}>
-          최신 상태 확인
+        <Button variant="outline" size="sm" onClick={refresh}>{ui("최신 상태 확인")}
         </Button>
       )}
     </section>
@@ -192,11 +201,14 @@ export function DocumentPanel({
   roomId,
   files,
   snapshot,
+  selectedRunId,
 }: {
   roomId: string;
   files: ChatMessageFile[];
   snapshot?: { id: string; filename: string };
+  selectedRunId?: string;
 }) {
+  const ui = useWorkspaceText();
   const path = roomPath(roomId) + "/documents/runs";
   const [page, setPage] = useState(0);
   const pageSize = 20;
@@ -207,9 +219,31 @@ export function DocumentPanel({
   );
   const runs = query.data ?? [];
   const [id, setId] = useState("");
-  const run = runs.find((r) => r.id === id) ?? runs[0];
+  const requestedId = id || selectedRunId;
+  const requested = runs.find((r) => r.id === requestedId);
+  const selected = useWorkbenchData<DocumentRun>(
+    path + "/" + (requestedId ?? ""),
+    (data) => (data?.status === "EXECUTING" ? 3000 : false),
+    !!requestedId && !requested,
+  );
+  const run = requested ?? selected.data ?? (requestedId ? undefined : runs[0]);
+  const detail = useRef<HTMLElement>(null);
+  const focusWhenLoaded = useRef(selectedRunId);
+  const renderedRunId = run?.id;
+  useEffect(() => {
+    if (renderedRunId && focusWhenLoaded.current === renderedRunId) {
+      detail.current?.focus();
+      focusWhenLoaded.current = undefined;
+    }
+  }, [renderedRunId]);
+  const runOptions = run && !runs.some((entry) => entry.id === run.id) ? [run, ...runs] : runs;
   const current = (heads.data ?? []).filter((r) => r.is_current && r.draft_file_id);
-  const refresh = () => Promise.all([query.refetch(), heads.refetch()]);
+  const refresh = () =>
+    Promise.all([
+      query.refetch(),
+      heads.refetch(),
+      ...(requestedId && !requested ? [selected.refetch()] : []),
+    ]);
   const selectNewRun = (r: DocumentRun) => {
     setPage(0);
     setId(r.id);
@@ -219,16 +253,23 @@ export function DocumentPanel({
     <div className="space-y-4">
       {current.length > 0 && (
         <section className={sectionClass}>
-          <h3 className="font-semibold">현재 확정본</h3>
+          <h3 className="text-heading font-semibold">{ui("현재 확정본")}</h3>
           {current.map((r) => (
             <div key={r.id} className="flex flex-wrap items-center gap-2">
               <FileSpreadsheet className="size-4" aria-hidden />
-              <span className="mr-auto text-sm break-all">{r.workbook_filename}</span>
-              <DownloadFile id={r.draft_file_id!}>다운로드</DownloadFile>
+              <span className="text-body mr-auto min-w-0 wrap-anywhere">{r.workbook_filename}</span>
+              <Button size="sm" variant="outline" onClick={() => {
+                if (r.id === renderedRunId) detail.current?.focus();
+                else {
+                  focusWhenLoaded.current = r.id;
+                  setId(r.id);
+                }
+              }}>{ui("확정본 보기")}</Button>
             </div>
           ))}
         </section>
       )}
+      <FilePseudonymPanel key={roomId} roomId={roomId} />
       <DocumentInputs
         roomId={roomId}
         path={path}
@@ -237,17 +278,15 @@ export function DocumentPanel({
         snapshot={snapshot}
         created={selectNewRun}
       />
-      <div className="flex items-center justify-between">
-        <h3 className="font-semibold">작업 · 버전 기록</h3>
-        <Button variant="ghost" size="sm" disabled={query.isFetching} onClick={refresh}>
-          새로고침
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-heading font-semibold">{ui("작업 · 버전 기록")}</h3>
+        <Button variant="ghost" size="sm" disabled={query.isFetching} onClick={refresh}>{ui("새로고침")}
         </Button>
       </div>
-      <Notice error={query.error ?? heads.error} />
+      <Notice error={selected.error ?? query.error ?? heads.error} />
       {(page > 0 || runs.length === pageSize) && (
-        <nav className="flex items-center gap-2 text-sm" aria-label="문서 기록 페이지">
-          <Button size="sm" variant="outline" disabled={!page} onClick={() => setPage(page - 1)}>
-            최근 기록
+        <nav className="text-body flex flex-wrap items-center gap-2" aria-label={ui("문서 기록 페이지")}>
+          <Button size="sm" variant="outline" disabled={!page} onClick={() => setPage(page - 1)}>{ui("최근 기록")}
           </Button>
           <span>{page + 1}</span>
           <Button
@@ -255,28 +294,25 @@ export function DocumentPanel({
             variant="outline"
             disabled={runs.length < pageSize}
             onClick={() => setPage(page + 1)}
-          >
-            이전 기록
+          >{ui("이전 기록")}
           </Button>
         </nav>
       )}
-      {query.isPending && (
-        <p role="status" className={hintClass}>
-          기록을 불러오고 있습니다…
+      {(query.isPending || (!!requestedId && !requested && selected.isPending)) && (
+        <p role="status" className={hintClass}>{ui("기록을 불러오고 있습니다…")}
         </p>
       )}
       {query.data?.length === 0 && (
-        <p className={hintClass}>이 방에 저장된 문서 작업이 없습니다.</p>
+        <p className={hintClass}>{ui("이 방에 저장된 문서 작업이 없습니다.")}</p>
       )}
       {run && (
-        <>
-          <label className={fieldClass}>
-            작업 선택
+        <section ref={detail} id="selected-document-version" tabIndex={-1} className="grid gap-3">
+          <label className={fieldClass}>{ui("작업 선택")}
             <select className={selectClass} value={run.id} onChange={(e) => setId(e.target.value)}>
-              {runs.map((r) => (
+              {runOptions.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.workbook_filename} · {r.targets[0]?.cell} · {labels[r.status]} ·{" "}
-                  {new Date(r.created_at).toLocaleString()}
+                  {r.workbook_filename} · {r.targets[0]?.cell} · {ui(labels[r.status])} ·{" "}
+                  {new Date(r.created_at).toLocaleString(ui.locale)}
                 </option>
               ))}
             </select>
@@ -290,7 +326,7 @@ export function DocumentPanel({
             current={current.find((r) => r.workbook_id === run.workbook_id)}
             refresh={refresh}
           />
-        </>
+        </section>
       )}
     </div>
   );

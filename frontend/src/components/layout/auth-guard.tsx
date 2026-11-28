@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/stores";
@@ -9,6 +10,7 @@ import type { User } from "@/types";
 import { Spinner } from "@/components/ui";
 
 export function AuthGuard({ children }: { children: React.ReactNode }) {
+  const ui = useWorkspaceText();
   const router = useRouter();
   const { isAuthenticated, setUser } = useAuthStore();
   const [checking, setChecking] = useState(!isAuthenticated);
@@ -34,7 +36,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
     return (
       <div className="flex h-screen items-center justify-center" role="status" aria-live="polite">
         <Spinner className="text-muted-foreground h-6 w-6" />
-        <span className="sr-only">Checking authentication...</span>
+        <span className="sr-only">{ui("Checking authentication...")}</span>
       </div>
     );
   }

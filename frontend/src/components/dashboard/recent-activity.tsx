@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Coins, MessageSquare, Receipt, Sparkles } from "lucide-react";
@@ -36,6 +37,7 @@ interface CreditTx {
 }
 
 export function RecentActivity({ limit = 6 }: { limit?: number }) {
+  const ui = useWorkspaceText();
   const [items, setItems] = useState<ActivityItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -96,19 +98,19 @@ export function RecentActivity({ limit = 6 }: { limit?: number }) {
   return (
     <div className="border-border bg-card flex h-full flex-col rounded-xl border p-5 lg:p-6">
       <div className="mb-4 flex items-center justify-between">
-        <h2 className="font-display text-foreground text-base font-semibold">Recent activity</h2>
+        <h2 className="font-display text-foreground text-base font-semibold">{ui("Recent activity")}</h2>
         <Link
           href={ROUTES.CHAT}
           className="text-foreground/55 hover:text-foreground font-mono text-[11px] tracking-wider uppercase"
         >
-          View all →
+          {ui("View all →")}
         </Link>
       </div>
 
       {items === null && !error && <LoadingState variant="skeleton-list" rows={4} />}
       {error && (
         <ErrorState
-          title="Couldn't load activity"
+          title={ui("Couldn't load activity")}
           description={error}
           cta={{ label: "Retry", onClick: load }}
         />
@@ -116,8 +118,8 @@ export function RecentActivity({ limit = 6 }: { limit?: number }) {
       {items && items.length === 0 && !error && (
         <EmptyState
           icon={MessageSquare}
-          title="Nothing yet"
-          description="Start a chat or upload a document — recent events will appear here."
+          title={ui("Nothing yet")}
+          description={ui("Start a chat or upload a document — recent events will appear here.")}
           cta={{ label: "Start a chat", href: ROUTES.CHAT }}
           fill
         />
@@ -175,4 +177,3 @@ function ActivityRow({ item }: { item: ActivityItem }) {
 function humanizeTxType(t: string): string {
   return t.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 }
-

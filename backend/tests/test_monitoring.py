@@ -1,23 +1,42 @@
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from httpx import ASGITransport, AsyncClient
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from app.api.deps import get_current_user, get_db_session
 from app.core.config import settings
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import AlreadyExistsError, NotFoundError
 from app.db.base import Base
 from app.db.models.conversation import Conversation, Message
 from app.db.models.monitor import MonitorRun
 from app.db.models.user import User
 from app.db.session import create_sqlite_engine
-from app.schemas.monitor import MonitorInput
-from app.services.monitoring import service
+from app.main import app
+from app.schemas.monitor import MonitorEdit, MonitorInput
+from app.services.monitoring import consent, service
+from app.services.monitoring.attention import pending_attention
 from app.services.monitoring.browser import Capture
 from app.services.storage_budget import StorageFull, reserve_bytes, set_limit, usage
+
+
+@pytest.mark.parametrize("schema", [MonitorInput, MonitorEdit])
+def test_monitor_consent_rejects_a_string(schema: type[MonitorInput | MonitorEdit]) -> None:
+    body = {
+        "name": "구매 공지",
+        "url": "https://vendor.example/notices",
+        "summary_engine": "managed",
+        "allow_external": "yes",
+    }
+    with pytest.raises(ValidationError) as error:
+        schema.model_validate(body)
+    assert [item["loc"] for item in error.value.errors()] == [("allow_external",)]
 
 
 @pytest.fixture
@@ -80,6 +99,21 @@ async def test_capture_checkpoints_approval_and_delta(database):
                 "storage": "STORAGE_FULL",
             }
             assert (await db.get(MonitorRun, run_id)).status == expected[step]
+            if step == "login":
+                items = await pending_attention(db, room.user_id)
+                assert [(item.kind, item.run_id) for item in items] == [("login", run_id)]
+                assert await pending_attention(db, uuid4()) == []
+                for action in ("resume", "cancel"):
+                    with pytest.raises(AlreadyExistsError):
+                        await service.act(
+                            db,
+                            await service.get_rule(db, room.id, rule.id),
+                            action,
+                            expected_run=uuid4(),
+                        )
+                assert (await db.get(MonitorRun, run_id)).status == "WAITING_AUTH"
+            if step == "first":
+                assert await pending_attention(db, room.user_id) == []
     async with factory.begin() as db:
         assert await db.scalar(select(func.count()).select_from(Message)) == 2
         with pytest.raises(NotFoundError):
@@ -87,21 +121,83 @@ async def test_capture_checkpoints_approval_and_delta(database):
 
 
 @pytest.mark.anyio
-async def test_recovery_coalesces_and_requires_a_decision(database):
+async def test_attention_hides_consent_after_a_grant(database, monkeypatch):
     factory, room, rule = database
-    now = datetime.now(UTC)
+    monkeypatch.setattr(consent, "destination", lambda _: "https://fixture.invalid/api")
     async with factory.begin() as db:
         current = await service.get_rule(db, room.id, rule.id)
-        current.next_due = now - timedelta(days=2)
+        current.summary_engine = "managed"
+        current.last_status = "EXTERNAL_CONSENT_REQUIRED"
+        previous = None
+        now = datetime.now(UTC)
+        for offset in (1, 0):
+            previous = MonitorRun(
+                rule_id=rule.id,
+                occurrence=f"synthetic-{offset}",
+                status="EXTERNAL_CONSENT_REQUIRED",
+                source_url=current.url,
+                created_at=now - timedelta(minutes=offset),
+            )
+            db.add(previous)
         await db.flush()
+        items = await pending_attention(db, room.user_id)
+        assert [(item.kind, item.run_id) for item in items] == [("consent", previous.id)]
+        assert previous is not None
+        with pytest.raises(AlreadyExistsError):
+            await service.grant_blocked_run_consent(
+                db, current, uuid4(), "https://fixture.invalid/api", "managed", current.timezone
+            )
+        assert not current.allow_external
+        await service.grant_blocked_run_consent(
+            db, current, previous.id, "https://fixture.invalid/api", "managed", current.timezone
+        )
+        assert current.active_id is None and current.last_status == "EXTERNAL_CONSENT_REQUIRED"
+        assert await pending_attention(db, room.user_id) == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("decision", "interval_minutes", "minutes_asleep", "next_minute"),
+    [
+        pytest.param("confirm", 5, 12, 15, id="confirm"),
+        pytest.param("skip", 5, 12, 15, id="skip"),
+        pytest.param("confirm", None, 2880, 4320, id="two-days-asleep"),
+    ],
+)
+async def test_recovery_coalesces_and_requires_a_decision(
+    database, decision, interval_minutes, minutes_asleep, next_minute
+):
+    factory, room, rule = database
+    first_due = datetime(2026, 11, 25, tzinfo=UTC)
+    now = first_due + timedelta(minutes=minutes_asleep)
+    following = first_due + timedelta(minutes=next_minute)
+    async with factory.begin() as db:
+        current = await service.get_rule(db, room.id, rule.id)
+        if interval_minutes is not None:
+            current.interval_minutes = interval_minutes
+        current.next_due = first_due
+        await db.flush()
+        await service.advance_due(db, first_due - timedelta(microseconds=1))
+        await db.refresh(current)
+        assert current.missed_count == 0 and current.next_due == first_due
+        assert not current.active_id
         await service.advance_due(db, now, recovered_at=now)
         await db.refresh(current)
-        assert current.missed_count == 3
+        assert current.missed_count == 3 and current.next_due == following
         assert not current.active_id
         await service.advance_due(db, now)
-        await service.act(db, current, "confirm")
-        assert current.active_id and current.missed_count == 0
-        assert await db.scalar(select(func.count()).select_from(MonitorRun)) == 1
+        assert await service.claim_job(db, now) is None
+        assert await db.scalar(select(func.count()).select_from(MonitorRun)) == 0
+        await service.act(db, current, decision, clock=lambda: now)
+        assert current.missed_count == 0 and current.next_due == following
+        run = (await db.scalars(select(MonitorRun))).one()
+        if decision == "confirm":
+            job = await service.claim_job(db, now)
+            assert job and job[:2] == (run.id, current.url)
+            assert run.id == current.active_id
+        else:
+            assert run.status == "SKIPPED_MISSED" and current.active_id is None
+        assert await service.claim_job(db, now) is None
 
 
 def test_concurrent_reservations_and_existing_files(tmp_path: Path, monkeypatch):
@@ -149,6 +245,52 @@ Trigger: {task: notices, interval_minutes: 5, timezone: UTC}
 
 
 @pytest.mark.anyio
+async def test_schedule_intent_requires_owned_room_and_explicit_registration(database, monkeypatch):
+    factory, room, _rule = database
+
+    async def session():
+        async with factory.begin() as db:
+            yield db
+
+    monkeypatch.setitem(app.dependency_overrides, get_db_session, session)
+    monkeypatch.setitem(
+        app.dependency_overrides, get_current_user, lambda: SimpleNamespace(id=room.user_id)
+    )
+    path = f"{settings.API_V1_STR}/conversations/{room.id}/monitors"
+    body = {"text": "이걸 매주 월요일 오전 9시에 예약해줘", "timezone": "Asia/Seoul"}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(f"{path}/schedule-intent", json=body)
+        assert response.status_code == 200
+        recurrence = response.json()
+        assert recurrence == {
+            "interval_minutes": 1440,
+            "timezone": "Asia/Seoul",
+            "at_time": "09:00",
+            "weekday": 0,
+        }
+        unsupported = await client.post(f"{path}/schedule-intent", json={"text": "공지 알려줘"})
+        assert unsupported.status_code == 200 and unsupported.json() is None
+        for invalid_timezone in ("Mars", "a/" * 1050 + "UTC"):
+            bad_zone = await client.post(
+                f"{path}/schedule-intent", json={**body, "timezone": invalid_timezone}
+            )
+            assert bad_zone.status_code == 422
+        assert len((await client.get(path)).json()) == 1
+        created = await client.post(
+            path,
+            json={**recurrence, "name": "납품 공지", "url": "https://vendor.example/delivery"},
+        )
+        assert created.status_code == 201
+        assert all(created.json()[field] == value for field, value in recurrence.items())
+        assert len((await client.get(path)).json()) == 2
+
+        monkeypatch.setitem(
+            app.dependency_overrides, get_current_user, lambda: SimpleNamespace(id=uuid4())
+        )
+        assert (await client.post(f"{path}/schedule-intent", json=body)).status_code == 404
+
+
+@pytest.mark.anyio
 async def test_portal_handoff_delta_to_approved_workbook(database, monkeypatch):
     from app.schemas.documents import CellChange, Proposal, RunApprove, RunCreate
     from app.services.documents import DocumentService
@@ -190,7 +332,7 @@ async def test_portal_handoff_delta_to_approved_workbook(database, monkeypatch):
     assert same.status == "SKIPPED_NO_CHANGE" and not calls
     changed = await capture("run", Capture("COLLECTED", "공통 제목\n15000\n010-1234-5678"))
     assert changed.status == "CHANGED" and len(calls) == 1
-    assert "공통 제목" not in calls[0] and "010-1234-5678" not in calls[0] and "[PII:" in calls[0]
+    assert "공통 제목" not in calls[0] and "010-1234-5678" not in calls[0] and "[T1#" in calls[0]
     async with factory.begin() as db:
         original = (Path(__file__).parent / "fixtures/documents/master.xlsx").read_bytes()
         book = await FileUploadService(db).upload(

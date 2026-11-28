@@ -7,6 +7,7 @@ import { apiClient } from "@/lib/api-client";
 import { qk } from "@/lib/query-keys";
 import { getErrorMessage, setUrlParam } from "@/lib/utils";
 import { useConversationStore, useChatStore } from "@/stores";
+import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
 import type { Conversation, ConversationMessage, ConversationListResponse } from "@/types";
 
 interface CreateConversationResponse {
@@ -24,6 +25,7 @@ interface MessagesResponse {
 }
 
 const PAGE_SIZE = 30;
+let activeMessageRequest: AbortController | null = null;
 
 export function useConversations() {
   const queryClient = useQueryClient();
@@ -39,11 +41,6 @@ export function useConversations() {
   } = useConversationStore();
   const { clearMessages } = useChatStore();
   const hasMoreRef = useRef(true);
-  // Tracks the in-flight message fetch so a rapid conversation switch can abort
-  // the previous request — otherwise a slower earlier fetch could resolve last
-  // and overwrite the messages of the conversation the user actually selected.
-  const messagesAbortRef = useRef<AbortController | null>(null);
-
   // React Query owns the list: cached across navigations, deduped, no refetch
   // storms (this replaces the old manual fetch + session-singleton guard).
   // Both active and archived are fetched in one call so the sidebar tabs can
@@ -71,27 +68,90 @@ export function useConversations() {
     [queryClient],
   );
 
+  const loadMessages = useCallback(
+    async (id: string, fromUrl: boolean) => {
+      // The sidebar and room content use separate hook instances over one room store.
+      activeMessageRequest?.abort();
+      const controller = new AbortController();
+      activeMessageRequest = controller;
+      const ownsSelection = () =>
+        activeMessageRequest === controller &&
+        useConversationStore.getState().currentConversationId === id;
+
+      useConversationStore.setState({
+        currentConversationId: id,
+        currentMessages: [],
+        isLoading: true,
+        error: null,
+      });
+      clearMessages();
+      if (!fromUrl) setUrlParam("id", id);
+      try {
+        const response = await apiClient.get<MessagesResponse>(`/conversations/${id}/messages`, {
+          signal: controller.signal,
+        });
+        if (ownsSelection()) setCurrentMessages(response.items);
+      } catch (err) {
+        if (!ownsSelection()) return;
+        if (fromUrl) {
+          setCurrentConversationId(null);
+        } else {
+          setError(getErrorMessage(err, "Failed to fetch messages"));
+        }
+      } finally {
+        if (activeMessageRequest === controller) {
+          activeMessageRequest = null;
+          setLoading(false);
+        }
+      }
+    },
+    [clearMessages, setCurrentConversationId, setCurrentMessages, setError, setLoading],
+  );
+
   const fetchConversations = useCallback(async () => {
-    // The list query auto-fetches and dedupes; force a fresh pull here to keep
-    // the previous explicit-refresh semantics (e.g. after a new conversation is
-    // created over WS).
+    // Refresh the list explicitly, then load a deep-linked room if it still needs loading.
     await queryClient.invalidateQueries({ queryKey: qk.conversations.list() });
-    // URL ?id= param always takes priority: select that conversation and load
-    // its messages if it isn't already the current one.
     const urlId = new URLSearchParams(window.location.search).get("id");
     if (urlId && useConversationStore.getState().currentConversationId !== urlId) {
-      setCurrentConversationId(urlId);
+      await loadMessages(urlId, true);
+    }
+  }, [loadMessages, queryClient]);
+
+  const selectConversation = useCallback((id: string) => loadMessages(id, false), [loadMessages]);
+
+  const openConversationAfterLoad = useCallback(async (id: string) => {
+    const prior = useConversationStore.getState().currentConversationId;
+    const runningAtStart = useCliRunGuardStore.getState().busy;
+    activeMessageRequest?.abort();
+    const controller = new AbortController();
+    activeMessageRequest = controller;
+    try {
+      const response = await apiClient.get<MessagesResponse>(`/conversations/${id}/messages`, {
+        signal: controller.signal,
+      });
+      if (
+        activeMessageRequest !== controller ||
+        useConversationStore.getState().currentConversationId !== prior ||
+        (!runningAtStart && useCliRunGuardStore.getState().busy)
+      ) return false;
       clearMessages();
-      setCurrentMessages([]);
-      try {
-        const msgs = await apiClient.get<MessagesResponse>(`/conversations/${urlId}/messages`);
-        setCurrentMessages(msgs.items);
-      } catch {
-        // Not accessible (deleted, no permission) — clear the stale id
-        setCurrentConversationId(null);
+      setUrlParam("id", id);
+      useConversationStore.setState({
+        currentConversationId: id,
+        currentMessages: response.items,
+        isLoading: false,
+        error: null,
+      });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (activeMessageRequest === controller) {
+        activeMessageRequest = null;
+        setLoading(false);
       }
     }
-  }, [queryClient, setCurrentConversationId, setCurrentMessages, clearMessages]);
+  }, [clearMessages, setLoading]);
 
   const loadingMoreRef = useRef(false);
 
@@ -144,44 +204,6 @@ export function useConversations() {
       }
     },
     [writeCache, setLoading, setError],
-  );
-
-  const selectConversation = useCallback(
-    async (id: string) => {
-      // Abort any previous in-flight message fetch so an earlier, slower request
-      // can't resolve after this one and show the wrong messages.
-      messagesAbortRef.current?.abort();
-      const controller = new AbortController();
-      messagesAbortRef.current = controller;
-
-      setCurrentConversationId(id);
-      clearMessages();
-      setUrlParam("id", id);
-      setLoading(true);
-      setError(null);
-      try {
-        const response = await apiClient.get<MessagesResponse>(`/conversations/${id}/messages`, {
-          signal: controller.signal,
-        });
-        // Guard against a superseded request resolving after a newer select.
-        if (controller.signal.aborted) return;
-        setCurrentMessages(response.items);
-      } catch (err) {
-        // Ignore aborted/superseded requests — they're expected on rapid switch.
-        if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
-          return;
-        }
-        const message = getErrorMessage(err, "Failed to fetch messages");
-        setError(message);
-      } finally {
-        // Only the most recent request owns the loading flag.
-        if (messagesAbortRef.current === controller) {
-          setLoading(false);
-          messagesAbortRef.current = null;
-        }
-      }
-    },
-    [setCurrentConversationId, clearMessages, setCurrentMessages, setLoading, setError],
   );
 
   const archiveConversation = useCallback(
@@ -267,6 +289,9 @@ export function useConversations() {
   );
 
   const startNewChat = useCallback(async () => {
+    activeMessageRequest?.abort();
+    activeMessageRequest = null;
+    setLoading(false);
     // A room with no model messages can still own documents, CLI sessions and schedules.
     clearMessages();
     setCurrentMessages([]);
@@ -275,7 +300,7 @@ export function useConversations() {
     // fresh /chat instead of the old conversation. The new id will be set
     // by the WS conversation_created event on first message.
     setUrlParam("id", null);
-  }, [clearMessages, setCurrentMessages, setCurrentConversationId]);
+  }, [clearMessages, setCurrentMessages, setCurrentConversationId, setLoading]);
 
   return {
     conversations,
@@ -288,6 +313,7 @@ export function useConversations() {
     hasMore: hasMoreRef.current,
     createConversation,
     selectConversation,
+    openConversationAfterLoad,
     archiveConversation,
     unarchiveConversation,
     deleteConversation,

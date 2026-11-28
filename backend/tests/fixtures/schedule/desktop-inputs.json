@@ -1,0 +1,139 @@
+[
+  {
+    "text": "매주 금요일 4시에 이 방에 마감 체크리스트를 올려 줘.",
+    "status": "proposal",
+    "kind": "checklist"
+  },
+  {
+    "text": "매주 금요일 4시에 마감 체크리스트를 이 방에 올려 줘",
+    "status": "proposal",
+    "kind": "checklist"
+  },
+  {
+    "text": "매일 오전 9시에 알람 설정해줘",
+    "status": "proposal",
+    "kind": "reminder"
+  },
+  {
+    "text": "매일 오전 9시에 알림을 등록해줘",
+    "status": "proposal",
+    "kind": "reminder"
+  },
+  {
+    "text": "매일 오전 9시에 알람을 보내줘",
+    "status": "proposal",
+    "kind": "reminder"
+  },
+  {
+    "text": "매일 오전 9시에 계약서 검토 알림을 보내줘",
+    "status": "proposal",
+    "kind": "reminder"
+  },
+  {
+    "text": "매일 오전 9시에 회의 시작을 알려줘",
+    "status": "proposal",
+    "kind": "reminder"
+  },
+  {
+    "text": "매일 오전 9시에 알려줘",
+    "status": "proposal",
+    "kind": "reminder"
+  },
+  {
+    "text": "1분마다 고정 알림을 예약해",
+    "status": "proposal",
+    "kind": "reminder"
+  },
+  {
+    "text": "매주 금요일 오후 4시에 거래처 공지 변경을 알려줘",
+    "status": "proposal",
+    "kind": "web"
+  },
+  {
+    "text": "매일 오전 9시에 첨부 체크리스트를 요약해줘",
+    "status": "proposal",
+    "kind": "summary"
+  },
+  {
+    "text": "내일 아침 9시에 알려줘",
+    "status": "unsupported_once"
+  },
+  {
+    "text": "내일 아침 9시에 알림 예약해줘",
+    "status": "unsupported_once"
+  },
+  {
+    "text": "내일 오전 9시에 알림을 한 번만 보내줘",
+    "status": "unsupported_once"
+  },
+  {
+    "text": "내일 9시에 한 번만 알려줘",
+    "status": "unsupported_once"
+  },
+  {
+    "text": "내일 오전 9시에 딱 한 번 알림 예약해줘",
+    "status": "unsupported_once"
+  },
+  {
+    "text": "내일 9시에 회의 알림을 예약해줘",
+    "status": "unsupported_once"
+  },
+  {
+    "text": "내일 9시에 회의 시작을 알려줘",
+    "status": "unsupported_once"
+  },
+  {
+    "text": "내일 9시에 회의가 있는지 알려줘",
+    "status": "ordinary"
+  },
+  {
+    "text": "과거 요청: 내일 아침 9시에 알림 예약해줘",
+    "status": "ordinary"
+  },
+  {
+    "text": "“매일 오전 9시에 알람 설정해줘”라는 문장을 번역해줘",
+    "status": "ordinary"
+  },
+  {
+    "text": "내일 아침 9시에 알림 예약하지 마",
+    "status": "ordinary"
+  },
+  {
+    "text": "매일 오전 9시에 알람 설정하는 방법을 설명해줘",
+    "status": "ordinary"
+  },
+  {
+    "text": "오늘 뉴스 알려줘",
+    "status": "ordinary"
+  },
+  {
+    "text": "내일 오전 9시에 알람을 한 번만 울려줘",
+    "status": "unsupported_once"
+  },
+  {
+    "text": "내일 한 번만 오전 9시에 알려줘",
+    "status": "unsupported_once"
+  },
+  {
+    "text": "매일 오전 9시에 이 방에 마감 공지를 올려 줘",
+    "status": "proposal",
+    "kind": "reminder"
+  },
+  {
+    "text": "내일 아침 9시에 한 번만 알려줘.\n내용은 '마감 확인'이야.",
+    "status": "unsupported_once"
+  },
+  {
+    "text": "매일 오전 9시에 알람을 울려줘",
+    "status": "proposal",
+    "kind": "reminder"
+  },
+  {
+    "text": "> 내일 9시에 알람을 한 번만 울려줘\n문장을 번역해줘",
+    "status": "ordinary"
+  },
+  {
+    "text": "내일 9시에 알람을 취소해줘",
+    "status": "ordinary"
+  }
+]

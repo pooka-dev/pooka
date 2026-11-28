@@ -1,17 +1,22 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
-import { getErrorMessage } from "@/lib/utils";
+import { useWorkspaceText } from "@/lib/workspace-copy";
+import { badgeVariants } from "@/components/ui/badge";
+import { cn, getErrorMessage } from "@/lib/utils";
 import { useAuthStore } from "@/stores";
 
 export function useWorkbenchData<T>(
   path: string,
   poll: number | false | ((data: T | undefined) => number | false) = false,
+  enabled = true,
 ) {
   const userId = useAuthStore((state) => state.user?.id);
   return useQuery({
     queryKey: ["workbench", userId, path],
+    enabled,
     queryFn: ({ signal }) => apiClient.get<T>("/workbench/" + path, { signal }),
     staleTime: 0,
     gcTime: 0,
@@ -29,27 +34,82 @@ export function useWorkbenchAction(after: () => void | Promise<unknown>) {
   });
 }
 
+const messagesByCode: Record<string, string> = {
+  WORKBENCH_UNKNOWN_OPERATION: "Unknown operation",
+  WORKBENCH_AUTH_REQUIRED: "로그인이 필요합니다.",
+  WORKBENCH_FORBIDDEN: "허용되지 않은 요청입니다.",
+  WORKBENCH_REQUEST_TOO_LARGE: "요청 크기가 5 MiB를 초과했습니다.",
+  WORKBENCH_UNAVAILABLE: "로컬 서버에 연결할 수 없습니다.",
+  STORAGE_FULL: "로컬 저장 공간이 부족합니다. 한도를 늘리거나 필요 없는 항목을 삭제하세요.",
+  STORAGE_SETTINGS_UNREADABLE: "저장 설정 JSON을 읽지 못했습니다. 앱 데이터 폴더의 media/.storage-limit.json을 확인하세요.",
+  SQLITE_MEMORY_FULL: "SQLite 메모리가 부족합니다. 데이터베이스 캐시 한도를 낮추거나 다른 앱을 닫고 다시 시도하세요.",
+  SCHEDULE_REVIEW_REQUIRED: "예약을 다시 미리 보고 확정하세요.",
+};
+
 export function Notice({ error }: { error?: unknown }) {
+  const ui = useWorkspaceText();
+  const code = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined;
+  const key = code && Object.hasOwn(messagesByCode, code) ? messagesByCode[code] : undefined;
   return error ? (
     <p
       role="alert"
-      className="border-destructive/40 text-destructive rounded-md border p-3 text-sm"
+      className="text-body text-status-danger bg-status-danger/10 rounded-card min-w-0 p-3 wrap-anywhere"
     >
-      {getErrorMessage(error)}
+      {ui(key ?? getErrorMessage(error))}
     </p>
   ) : null;
 }
 
-export const selectClass =
-  "w-full min-w-0 rounded-md border border-input bg-background px-2 py-2 text-sm";
-export const fieldClass = "grid min-w-0 gap-1.5 text-sm font-medium";
-export const sectionClass = "space-y-3 rounded-xl border bg-card p-4";
-export const hintClass = "text-sm leading-relaxed text-muted-foreground";
+const focusClass =
+  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+export const selectClass = cn(
+  "min-h-control w-full min-w-0 rounded-md border border-input bg-card px-3 py-1 text-body disabled:opacity-50",
+  focusClass,
+);
+export const checkboxClass = cn("size-6 shrink-0 accent-primary", focusClass);
+export const disclosureClass = cn(
+  "text-body text-link min-h-control-compact w-fit max-w-full content-center cursor-pointer rounded-sm wrap-anywhere underline underline-offset-2",
+  focusClass,
+);
+export const fieldClass = "grid min-w-0 gap-1 text-body font-medium";
+export const sectionClass = "min-w-0 space-y-3 rounded-card border bg-card p-3";
+export const hintClass = "text-meta text-muted-foreground wrap-anywhere";
+
+const statusClasses = {
+  neutral: "bg-muted text-foreground",
+  warning: "bg-status-warning/10 text-status-warning",
+  danger: "bg-status-danger/10 text-status-danger",
+  success: "bg-status-success/10 text-status-success",
+};
+
+export function WorkbenchStatus({
+  children,
+  tone = "neutral",
+  live = false,
+}: {
+  children: ReactNode;
+  tone?: keyof typeof statusClasses;
+  live?: boolean;
+}) {
+  return (
+    <span
+      role={live ? "status" : undefined}
+      className={cn(
+        badgeVariants({ variant: "outline" }),
+        "text-meta min-h-6 max-w-full border-0 py-1 wrap-anywhere",
+        statusClasses[tone],
+      )}
+    >
+      {children}
+    </span>
+  );
+}
 
 export interface RuntimeInfo {
   id: string;
   label: string;
   installed: boolean;
+  live_input?: boolean;
   auth: "unknown" | "not_required" | "not_configured" | "configured";
   protected: boolean;
   available: boolean;
@@ -81,6 +141,22 @@ export function showValue(value: Scalar) {
   return String(value);
 }
 
+// Mirrors `Grounding` and `GroundingIssue` in backend/pipeline/contracts/documents.py.
+export type Grounding =
+  "verified" | "unverified_row" | "unverified_column" | "unbound" | "unsupported";
+export type GroundingIssue =
+  | "ROW_KEY_EMPTY"
+  | "ROW_KEY_NOT_APPROVED"
+  | "ROW_KEY_NO_COLUMN"
+  | "ROW_KEY_STALE_BINDING"
+  | "ROW_KEY_AMBIGUOUS_COLUMN"
+  | "ROW_KEY_AMBIGUOUS_RECORD"
+  | "ROW_KEY_MISMATCH"
+  | "COLUMN_HEADER_MISSING"
+  | "COLUMN_HEADER_MISMATCH"
+  | "COLUMN_HEADER_AMBIGUOUS"
+  | "COLUMN_LAYOUT_UNCLEAR";
+
 export interface DocumentRun {
   id: string;
   status:
@@ -99,6 +175,9 @@ export interface DocumentRun {
     target_ref: string;
     value: Scalar;
     evidence_refs: string[];
+    row_key?: string | null;
+    grounding?: Grounding | null;
+    grounding_issues?: GroundingIssue[];
   }[];
   draft_file_id: string | null;
   is_current: boolean;

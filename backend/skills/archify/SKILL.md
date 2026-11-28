@@ -6,7 +6,7 @@ description: Draw checked, interactive diagrams (architecture, workflow, sequenc
 # Diagrams with Archify
 
 Adapted for this server from [Archify](https://github.com/tt-a1i/archify) v3.3.0
-(Apache-2.0; see `ARCHIFY-LICENSE` and `ARCHIFY-NOTICE` beside this folder). The upstream
+(Apache-2.0; see `ARCHIFY-LICENSE` and `ARCHIFY-NOTICE` in the distribution). The upstream
 skill drives a CLI and a browser; here you use three tools instead:
 
 | Tool | Does |

@@ -1,0 +1,92 @@
+{
+  "$defs": {
+    "CellChange": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "default": "direct",
+          "enum": [
+            "direct",
+            "derived"
+          ],
+          "title": "Basis",
+          "type": "string"
+        },
+        "evidence_refs": {
+          "items": {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "title": "Evidence Refs",
+          "type": "array"
+        },
+        "op": {
+          "const": "set_cell_value",
+          "title": "Op",
+          "type": "string"
+        },
+        "target_ref": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Target Ref",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "maxLength": 32767,
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Value"
+        }
+      },
+      "required": [
+        "op",
+        "target_ref",
+        "evidence_refs",
+        "value"
+      ],
+      "title": "CellChange",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "changes": {
+      "items": {
+        "$ref": "#/$defs/CellChange"
+      },
+      "maxItems": 128,
+      "minItems": 1,
+      "title": "Changes",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "changes"
+  ],
+  "title": "Proposal",
+  "type": "object"
+}

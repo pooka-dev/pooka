@@ -1,0 +1,42 @@
+"use client";
+
+import { create } from "zustand";
+
+/**
+ * Leaving a room unmounts its chat thread, which stops a running CLI attempt. While a run is
+ * active, room changes wait here until the user chooses to stay or to stop and leave.
+ */
+interface CliRunGuardState {
+  busy: boolean;
+  pending: (() => void) | null;
+  onStay: (() => void) | null;
+  setBusy: (busy: boolean) => void;
+  guard: (action: () => void, onStay?: () => void) => void;
+  stay: () => void;
+  take: () => (() => void) | null;
+}
+
+export const useCliRunGuardStore = create<CliRunGuardState>((set, get) => ({
+  busy: false,
+  pending: null,
+  onStay: null,
+  setBusy: (busy) => {
+    const { onStay } = get();
+    set(busy ? { busy } : { busy, pending: null, onStay: null });
+    if (!busy) onStay?.();
+  },
+  guard: (action, onStay) => {
+    if (get().busy) set({ pending: action, onStay: onStay ?? null });
+    else action();
+  },
+  stay: () => {
+    const callback = get().onStay;
+    set({ pending: null, onStay: null });
+    callback?.();
+  },
+  take: () => {
+    const action = get().pending;
+    set({ pending: null, onStay: null });
+    return action;
+  },
+}));

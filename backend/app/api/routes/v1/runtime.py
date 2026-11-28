@@ -1,14 +1,19 @@
 import asyncio
+import json
+from collections.abc import AsyncGenerator
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.types import Receive, Scope, Send
 
-from app.api.deps import ConversationSvc, CurrentUser, DBSession
-from app.core.exceptions import NotFoundError
+from app.api.deps import ConversationSvc, CurrentUser, DBSession, DBWriteSession
+from app.core.exceptions import NotFoundError, ValidationError
+from app.db.models.conversation import Conversation
+from app.db.session import get_db_context
+from app.schemas.runtime import CliPreferencesRead, CliPreferencesUpdate, CliTranscriptRead
 from app.services.protected_runtime import (
     AliasChoice,
     CliRequest,
@@ -22,15 +27,33 @@ from app.services.protected_runtime import (
     forget_alias,
     probe_models,
     read_aliases,
+    read_cli_preferences,
     read_local_model,
     read_priorities,
+    recent_cli_turns,
     room_dictionary,
+    run_feed,
     save_alias,
+    save_cli_preferences,
     save_local_model,
     stream_cli,
     until_disconnect,
     update_priority,
 )
+from app.services.protected_runtime.input_plan import (
+    CliInputPlanRead,
+    CliInputPlanRequest,
+    make_input_plan,
+)
+from app.services.protected_runtime.live_input import (
+    AnswerInput,
+    AnswerText,
+    FollowupInput,
+    FollowupPlanRequest,
+    FollowupReceipt,
+    find_input,
+)
+from pipeline.schedule_intent import is_one_time_reminder, looks_like_schedule
 
 router = APIRouter(prefix="/runtime", tags=["runtime"])
 
@@ -108,12 +131,34 @@ async def suggest(
     return alias_candidates(body.text, body.masters, body.kind)
 
 
-@router.get("/rooms/{room}/cli-chat", response_model=dict[str, list[dict[str, str]]])
+@router.get("/rooms/{room}/cli-chat", response_model=CliTranscriptRead)
 async def cli_transcript(
     room: UUID, user: CurrentUser, db: DBSession, conversations: ConversationSvc
 ) -> Any:
     await _owner(room, user, conversations)
-    return await cli_history(db, room)
+    history = await cli_history(db, room)
+    return CliTranscriptRead(
+        messages=history["messages"], preferences=await read_cli_preferences(db, room)
+    )
+
+
+@router.put("/rooms/{room}/cli-preferences", response_model=CliPreferencesRead)
+async def edit_cli_preferences(
+    room: UUID,
+    choice: CliPreferencesUpdate,
+    user: CurrentUser,
+    db: DBWriteSession,
+    conversations: ConversationSvc,
+) -> Any:
+    await _owner(room, user, conversations)
+    return await save_cli_preferences(db, room, choice)
+
+
+def _check_schedule_request(text: str) -> None:
+    if is_one_time_reminder(text):
+        raise ValidationError(message="현재 POOKA에서는 반복 예약만 지원합니다.")
+    if looks_like_schedule(text):
+        raise ValidationError(message="예약 요청은 POOKA의 예약 제안에서 확인하세요.")
 
 
 class _CliStream(StreamingResponse):
@@ -128,15 +173,108 @@ class _CliStream(StreamingResponse):
                 await close()
 
 
+@router.post("/rooms/{room}/cli-input-plan", response_model=CliInputPlanRead)
+async def cli_input_plan(
+    room: UUID,
+    body: CliInputPlanRequest,
+    user: CurrentUser,
+    db: DBSession,
+    conversations: ConversationSvc,
+) -> Any:
+    await _owner(room, user, conversations)
+    _check_schedule_request(body.text)
+    terms, aliases = await room_dictionary(db, room)
+    history = (
+        await recent_cli_turns(db, room, limit=body.recent_limit) if body.include_recent else []
+    )
+    return await make_input_plan(user.id, room, body, terms, aliases, history)
+
+
 @router.post("/rooms/{room}/cli-chat", response_model=None)
 async def cli_chat(
     room: UUID, body: CliRequest, user: CurrentUser, db: DBSession, conversations: ConversationSvc
 ) -> StreamingResponse:
     await _owner(room, user, conversations)
+    _check_schedule_request(body.text)
     binary = await check_cli(body)
     terms, aliases = await room_dictionary(db, room)
+    history = (
+        await recent_cli_turns(db, room, limit=body.recent_limit)
+        if body.include_recent and body.selection is None
+        else []
+    )
     return _CliStream(
-        stream_cli(room, body, binary, terms, aliases),
+        stream_cli(room, body, binary, terms, aliases, history, owner=user.id),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/rooms/{room}/cli-runs/{run}/input", response_model=FollowupReceipt)
+async def cli_followup(
+    room: UUID,
+    run: UUID,
+    body: FollowupInput,
+    user: CurrentUser,
+    conversations: ConversationSvc,
+) -> Any:
+    await _owner(room, user, conversations)
+    _check_schedule_request(body.text)
+    return await find_input(user.id, room, run).append(body)
+
+
+@router.post("/rooms/{room}/cli-runs/{run}/input-plan", response_model=CliInputPlanRead)
+async def cli_followup_plan(
+    room: UUID,
+    run: UUID,
+    body: FollowupPlanRequest,
+    user: CurrentUser,
+    conversations: ConversationSvc,
+) -> Any:
+    await _owner(room, user, conversations)
+    _check_schedule_request(body.text)
+    return await find_input(user.id, room, run).plan(body)
+
+
+@router.post("/rooms/{room}/cli-runs/{run}/answer", response_model=FollowupReceipt)
+async def cli_answer(
+    room: UUID,
+    run: UUID,
+    body: AnswerInput,
+    user: CurrentUser,
+    conversations: ConversationSvc,
+) -> Any:
+    await _owner(room, user, conversations)
+    for value in body.answers:
+        if isinstance(value, AnswerText):
+            _check_schedule_request(value.text)
+    return await find_input(user.id, room, run).answer(body)
+
+
+@router.get("/rooms/{room}/cli-runs/{run}/events", response_model=None)
+async def cli_run_events(
+    room: UUID,
+    run: UUID,
+    user: CurrentUser,
+    conversations: ConversationSvc,
+    after: int = Query(0, ge=0, le=2**31, description="Last display sequence the viewer has"),
+) -> StreamingResponse:
+    """Read-only display events of one app-started CLI attempt. Never starts or stops a run."""
+    await _owner(room, user, conversations)
+    feed = run_feed(room, run, user.id)
+    owner = user.id
+
+    async def alive() -> bool:
+        async with get_db_context() as db:
+            row = await db.get(Conversation, room)
+            return row is not None and row.user_id == owner
+
+    async def lines() -> AsyncGenerator[bytes]:
+        async for item in feed.follow(after, alive):
+            yield (json.dumps(item, ensure_ascii=False) + "\n").encode()
+
+    return _CliStream(
+        lines(),
         media_type="application/x-ndjson",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )

@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -63,37 +64,36 @@ export function useColumnRules(path: string, resetConsent: () => void) {
 
 type Rules = ReturnType<typeof useColumnRules>;
 function RuleForm({ rule, controls }: { rule: Rule; controls: Rules }) {
+  const ui = useWorkspaceText();
   const [kind, setKind] = useState<Kind>(rule.kind ?? "TERM");
   const [row, setRow] = useState(rule.header_row ? String(rule.header_row) : "");
   return (
     <div className="space-y-2 border-t pt-2">
       <p className={hintClass}>
         {rule.header_label
-          ? `확인된 머리글 · ${rule.header_row}행 ${rule.header_label}`
-          : "확인된 머리글이 없습니다."}
+          ? ui("확인된 머리글 · {0}행 {1}", [rule.header_row, rule.header_label])
+          : ui("확인된 머리글이 없습니다.")}
         {rule.state === "CHANGED" &&
-          " 저장한 머리글과 달라졌습니다. 현재 열을 확인한 뒤 다시 지정하거나 해제하세요."}
-        {rule.state === "UNAVAILABLE" && " 읽을 수 있는 머리글이 있는지 확인하세요."}
+          (" " + ui("저장한 머리글과 달라졌습니다. 현재 열을 확인한 뒤 다시 지정하거나 해제하세요.") + "")}
+        {rule.state === "UNAVAILABLE" && (" " + ui("읽을 수 있는 머리글이 있는지 확인하세요.") + "")}
       </p>
       <div className="grid grid-cols-2 gap-2">
-        <label className={fieldClass}>
-          머리글 행
+        <label className={fieldClass}>{ui("머리글 행")}
           <select
             className={selectClass}
             value={row}
             disabled={controls.pending || rule.state === "UNAVAILABLE"}
             onChange={(e) => setRow(e.target.value)}
           >
-            <option value="">자동 확인</option>
+            <option value="">{ui("자동 확인")}</option>
             {[1, 2, 3].map((r) => (
               <option key={r} value={r}>
-                {r}행
+                {ui("{0}행", [r])}
               </option>
             ))}
           </select>
         </label>
-        <label className={fieldClass}>
-          보호 유형
+        <label className={fieldClass}>{ui("보호 유형")}
           <select
             className={selectClass}
             value={kind}
@@ -121,7 +121,7 @@ function RuleForm({ rule, controls }: { rule: Rule; controls: Rules }) {
             })
           }
         >
-          {rule.state === "CHANGED" ? "머리글 확인 후 다시 지정" : "이 방에서 보호 열 기억"}
+          {rule.state === "CHANGED" ? ui("머리글 확인 후 다시 지정") : ui("이 방에서 보호 열 기억")}
         </Button>
         {rule.kind && (
           <Button
@@ -130,8 +130,7 @@ function RuleForm({ rule, controls }: { rule: Rule; controls: Rules }) {
             variant="ghost"
             disabled={controls.pending}
             onClick={() => controls.update({ target: rule.target_ref })}
-          >
-            보호 열 해제
+          >{ui("보호 열 해제")}
           </Button>
         )}
       </div>
@@ -140,29 +139,27 @@ function RuleForm({ rule, controls }: { rule: Rule; controls: Rules }) {
 }
 
 export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rules }) {
+  const ui = useWorkspaceText();
   const [id, setId] = useState("");
   const rule = controls.rules.find((r) => r.target_ref === id) ?? controls.rules[0];
   const targetName = (r: Rule) => {
     const target = run.targets.find((t) => t.target_ref === r.target_ref);
-    return target ? `${target.sheet} · ${r.column}열 (${target.cell})` : r.column + "열";
+    return target ? ui("{0} · {1}열 ({2})", [target.sheet, r.column, target.cell]) : r.column + ui("열");
   };
   return (
     <div className="space-y-1">
       <details>
-        <summary className="cursor-pointer text-sm">기억할 보호 열</summary>
+        <summary className="cursor-pointer text-sm">{ui("기억할 보호 열")}</summary>
         <div className="mt-2 space-y-2">
-          <p className={hintClass}>
-            같은 채팅방에서 이 통합문서의 선택 열을 다시 사용할 때 적용합니다.
+          <p className={hintClass}>{ui("같은 채팅방에서 이 통합문서의 선택 열을 다시 사용할 때 적용합니다.")}
           </p>
           {controls.loading && (
-            <p role="status" className={hintClass}>
-              보호 열 조회 중…
+            <p role="status" className={hintClass}>{ui("보호 열 조회 중…")}
             </p>
           )}
           {rule && (
             <>
-              <label className={fieldClass}>
-                통합문서 열
+              <label className={fieldClass}>{ui("통합문서 열")}
                 <select
                   className={selectClass}
                   value={rule.target_ref}
@@ -172,7 +169,7 @@ export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rul
                   {controls.rules.map((r) => (
                     <option key={r.target_ref} value={r.target_ref}>
                       {targetName(r)}
-                      {r.kind ? " · " + kinds[r.kind] : ""}
+                      {r.kind ? " · " + ui(kinds[r.kind]) : ""}
                     </option>
                   ))}
                 </select>
@@ -183,14 +180,12 @@ export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rul
         </div>
       </details>
       {controls.conflict && (
-        <p role="alert" className={hintClass}>
-          기억한 보호 열의 머리글을 확인해야 실행할 수 있습니다.
+        <p role="alert" className={hintClass}>{ui("기억한 보호 열의 머리글을 확인해야 실행할 수 있습니다.")}
         </p>
       )}
       <Notice error={controls.error} />
       {controls.error && (
-        <Button type="button" size="sm" variant="ghost" onClick={() => controls.refresh()}>
-          보호 열 다시 조회
+        <Button type="button" size="sm" variant="ghost" onClick={() => controls.refresh()}>{ui("보호 열 다시 조회")}
         </Button>
       )}
     </div>

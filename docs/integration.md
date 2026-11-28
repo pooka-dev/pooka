@@ -4,12 +4,13 @@ The main open-source integrations are listed below.
 
 | Project | License | Role here | How it is consumed |
 |---|---|---|---|
-| [full-stack-ai-agent-template](https://github.com/vstorm-co/full-stack-ai-agent-template) 0.2.21 | MIT | The application: FastAPI + PydanticAI backend, Next.js chat frontend, auth, conversations, Docker | Generated once (see `.fastapi-fullstack.json`), then edited in place |
 | [A2UI](https://github.com/a2ui-project/a2ui) protocol v1.0 | Apache-2.0 | The agent answers with native UI (cards, forms, buttons) instead of only text | `a2ui-agent-sdk` (PyPI) on the backend, `@a2ui/react` + `@a2ui/web_core` (npm) on the frontend |
 | [OfficeCLI](https://github.com/iOfficeAI/OfficeCLI) v1.0.163 | Apache-2.0 | The agent creates, edits and renders .docx / .xlsx / .pptx | Pinned binary (`backend/scripts/install-officecli.sh`, Docker stage) + vendored skills in `backend/skills/` |
 | [kordoc](https://github.com/chrisryugj/kordoc) 4.25.14 | MIT | The agent reads Markdown extracted from HWP and HWPX attachments | Pinned npm package called by the file upload service. See [File Processing](file-processing.md#hancom-attachments). |
-| [Archify](https://github.com/tt-a1i/archify) v3.3.0 | Apache-2.0 for the software; see [asset notices](../THIRD_PARTY_NOTICES.md#archify--apache-license-20) | The agent draws checked diagrams (10 types) as an interactive viewer + SVG | Pinned package run by Node.js (`backend/scripts/install-archify.sh`, Docker stage) + an adapted skill in `backend/skills/archify/` |
+| [Archify](https://github.com/tt-a1i/archify) v3.3.0 | Apache-2.0 for the software; see [asset notices](../THIRD_PARTY_NOTICES.md#archify--apache-license-20) | The agent draws checked diagrams (10 types) as an interactive viewer + SVG | Pinned package run by Node.js (`make archify` or local Compose) + an adapted skill in `backend/skills/archify/`. Release builds exclude the renderer. |
 | [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) 2.3.0 | MIT | Local CLI clients can call the Archify diagram tools over stdio | Optional `archify-mcp` extra. See [Local CLI agents](#local-cli-agents). |
+
+Ordinary desktop chat runs Claude Code or Codex over a local child process. The following diagrams describe the developer WebSocket and document tools. [Desktop chat, models and effort](specs/protected-runtime.md)
 
 ## The big picture
 
@@ -42,7 +43,7 @@ flowchart LR
         WSApi --> OfficeSvc
     end
 
-    LLM[("LLM provider<br/>Anthropic · OpenAI · Google · OpenRouter")]
+    LLM[("Scripted local demo")]
     DB[("Local SQLite<br/>conversations · messages · tool_calls")]
     FS[("Workspace folders<br/>media/workspaces/{conversation_id}")]
     Bin["officecli binary<br/>(subprocess, no shell)"]
@@ -243,7 +244,7 @@ stories, explainers and PR diagrams are not exposed.
 | Links | `sources`, `repository`, `href`, `drilldowns`, `parentHref` removed (they point the viewer at other files); `feedback_links` forced off | `prepare_spec` |
 | Size | Spec ≤ 150k characters | `MAX_SPEC_CHARS` |
 | Viewer | Served by the preview endpoint under `PREVIEW_CSP` (`sandbox allow-scripts`, `connect-src 'none'`, `img-src data: blob:`) in `<iframe sandbox="allow-scripts">`. Archify's HTML is self-contained (inline scripts, styles, fonts); verified to render with zero CSP errors | `OfficeService.render_preview`, `office-catalog.tsx` |
-| Skills | `SkillsCapability(..., scripts=False)`: skill files are instructions only, never executed on the server | `assistant.py` |
+| Skills | Bundled skill files are instructions only. The Windows agent reads them through a read-only Windows workspace. The POSIX path uses `SkillsCapability(..., scripts=False)`. | `assistant.py` |
 
 **Cost.** Measured on an M2 Pro: one render ≈ 0.3–0.5 s and ≈ 105–125 MB peak
 for the Node process, gone when it exits; the package is 22 MB on disk. Archify
@@ -272,13 +273,13 @@ The stdio command starts with `ENVIRONMENT=local` or `development`,
 or synthetic inputs. For PII-protected work, use the app's built-in diagram
 tools. The external CLI controls its own model requests and account. Starting
 that CLI from the app's chat and streaming its output are part of the
-[desktop CLI plan](../agent-work/2611-desktop-first/progress/261125_007_cli-agent-runtime.md).
+[보호 실행 사양](specs/protected-runtime.md).
 
 ## Personal-data protection (optional)
 
 The built-in web agent replaces detected personal data with tokens such as
 `[PII_PHONE_1]` before model requests when `PII_MODE` is enabled. `PII_MODE=local`
-adds a local model for detection. Chat inference still follows `AI_MODEL`.
+adds a local model for detection. Ordinary chat uses the signed-in CLI selected in the composer.
 The current pipeline is implemented in `backend/app/services/pii/` and
 `app/agents/pii_capability.py`.
 
@@ -315,20 +316,24 @@ make officecli                 # pinned officecli → backend/.bin/ (sha256 veri
 make archify                   # pinned Archify → backend/.bin/archify (sha256 verified, Node 18+)
 make kordoc                    # HWP/HWPX extraction → backend/.bin/kordoc (Node 20+, npm)
 make install                   # backend deps
-make run-demo                  # key-free scripted demo of the whole flow (AI_MODEL=demo)
-cd frontend && bun install && bun dev
+make run-demo                  # local scripted WebSocket for developer integration tests
 ```
 
 `AI_MODEL=demo` is a scripted `FunctionModel` (`app/agents/demo_model.py`) that
 builds a report, shows it, offers buttons, builds a deck when you press
 "Make slides" and draws an architecture diagram for "Show how this works". It
-runs only in `local` or `development`. For actual work, select a provider model
-and configure its credentials. [Model configuration](../ENV_VARS.md#llm--ai)
+runs only in `local` or `development`. To exercise the scripted chat in your
+browser, keep `make run-demo` running and start the frontend in a second
+terminal with `POOKA_SMOKE_DEMO=1 npm --prefix frontend run dev`. Sign in to the
+local app and open `/chat?demo=1`.
 
-The backend Docker image includes the pinned OfficeCLI binary with ICU, the
-pinned Archify package and kordoc from its npm lockfile. Archify and kordoc share
-Node.js 22 from the kordoc build stage. The build checks OfficeCLI and kordoc
-versions, checks the syntax of the kordoc runner and renders an Archify sample.
+For ordinary chat, sign in using Claude Code or Codex and choose an effort
+level in pooka. [Model configuration](../ENV_VARS.md#llm--ai)
+
+The backend release image includes the pinned OfficeCLI binary with ICU and
+kordoc from its npm lockfile. The build checks both versions and the kordoc
+runner's syntax. Local Compose adds Archify in the development image and
+checks a sample render with the same Node.js 22 runtime.
 
 ## Tests
 
@@ -345,11 +350,6 @@ versions, checks the syntax of the kordoc runner and renders an Archify sample.
 
 ## Staying current with upstream
 
-* **Template** — `.fastapi-fullstack.json` records the generator version and
-  options; `make upgrade-dry-run` / `make upgrade` use the upstream
-  three-way-merge upgrader. Expect conflicts in `agents/assistant.py`,
-  `services/agent_session.py`, `agents/prompts.py`, `message-item.tsx`,
-  `use-chat.ts`, `chat-container.tsx` — the files this kit extends.
 * **A2UI** — bump `a2ui-agent-sdk` (backend) and `@a2ui/react` /
   `@a2ui/web_core` (frontend) together; run both test suites.
 * **OfficeCLI** — change `OFFICECLI_VERSION` in

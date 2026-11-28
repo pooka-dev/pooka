@@ -1,5 +1,6 @@
 import logging
 import shutil
+import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -8,10 +9,7 @@ from typing import Any
 from a2ui.core import A2uiError
 from a2ui.processor import A2uiRequestProcessor
 from pydantic_ai import Agent, RunContext, ToolReturn
-from pydantic_ai.capabilities import (
-    ReinjectSystemPrompt,
-    Thinking,
-)
+from pydantic_ai.capabilities import ReinjectSystemPrompt
 from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
@@ -21,15 +19,10 @@ from pydantic_ai.messages import (
     ToolReturnPart,
     UserPromptPart,
 )
-from pydantic_ai.models.anthropic import AnthropicModel
-from pydantic_ai.models.google import GoogleModel
-from pydantic_ai.models.openai import OpenAIResponsesModel
-from pydantic_ai.models.openrouter import OpenRouterModel
-from pydantic_ai.providers.google import GoogleProvider
-from pydantic_ai.providers.openai import OpenAIProvider
-from pydantic_ai.providers.openrouter import OpenRouterProvider
-from pydantic_ai.settings import ModelSettings
+from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.tools import ToolDefinition
+from pydantic_ai.workspaces import ReadOnlyWorkspace, WindowsWorkspaceBackend, Workspace
+from pydantic_ai_harness import Skills
 from pydantic_ai_skills import SkillsCapability
 
 from app.agents.a2ui import compile_ui, diagram_surface, document_surface
@@ -60,50 +53,13 @@ from app.services.pii import PiiGuard
 logger = logging.getLogger(__name__)
 
 
-def _build_model(
-    model_name: str,
-) -> "OpenAIResponsesModel | AnthropicModel | GoogleModel | OpenRouterModel":
-    """Dispatch to the right pydantic-ai Model for ``model_name``.
+def _build_model() -> FunctionModel:
+    """Only the explicitly enabled local walkthrough uses the in-process agent."""
+    if not settings.scripted_demo_enabled:
+        raise ValueError("Model chat uses the installed Claude Code or Codex CLI.")
+    from app.agents.demo_model import build_demo_model
 
-    Multi-provider deployments accept any model name from any installed SDK.
-    Routing is done by name prefix:
-      - openai/gpt-*, openai/o*, openai/text-* → OpenAI
-      - anthropic/claude-*                      → Anthropic
-      - google/gemini-*                         → Google
-      - openrouter/<provider>/<model>           → OpenRouter
-      - bare names (no slash) → fall back to OpenAI for backwards compat.
-    """
-    name = model_name or settings.AI_MODEL
-    lowered = name.lower()
-    if lowered == "demo":
-        # Scripted walkthrough of the document + UI tools; no API key needed.
-        if settings.ENVIRONMENT not in ("local", "development"):
-            raise ValueError(
-                "The scripted 'demo' model only runs with ENVIRONMENT=local or development."
-            )
-        from app.agents.demo_model import build_demo_model
-
-        return build_demo_model()  # type: ignore[return-value]
-    if "/" in lowered:
-        prefix, _, rest = lowered.partition("/")
-        if prefix == "openai":
-            return OpenAIResponsesModel(
-                rest, provider=OpenAIProvider(api_key=settings.OPENAI_API_KEY)
-            )
-        if prefix == "anthropic":
-            return AnthropicModel(rest)
-        if prefix == "google":
-            return GoogleModel(rest, provider=GoogleProvider(api_key=settings.GOOGLE_API_KEY))
-        if prefix == "openrouter":
-            return OpenRouterModel(
-                rest, provider=OpenRouterProvider(api_key=settings.OPENROUTER_API_KEY)
-            )
-    # Bare model name — best-effort sniff by family.
-    if lowered.startswith(("claude-", "claude/")):
-        return AnthropicModel(name.removeprefix("claude/"))
-    if lowered.startswith("gemini"):
-        return GoogleModel(name, provider=GoogleProvider(api_key=settings.GOOGLE_API_KEY))
-    return OpenAIResponsesModel(name, provider=OpenAIProvider(api_key=settings.OPENAI_API_KEY))
+    return build_demo_model()
 
 
 AskUserCallback = Callable[[list[dict[str, Any]]], Awaitable[list[dict[str, Any]]]]
@@ -171,60 +127,36 @@ async def _needs_a2ui(ctx: RunContext[Deps], tool_def: ToolDefinition) -> ToolDe
 
 
 class AssistantAgent:
-    def __init__(
-        self,
-        model_name: str | None = None,
-        temperature: float | None = None,
-        system_prompt: str | None = None,
-        thinking_effort: str | None = None,
-    ):
-        self.model_name = model_name or settings.AI_MODEL
-        # ``temperature`` stays ``None`` when caller didn't set it — don't fall
-        # back to settings.AI_TEMPERATURE here. Reasoning/o-series models
-        # (gpt-5.5, o1, …) reject the parameter entirely, so we only forward
-        # it to the model when explicitly requested.
-        self.temperature = temperature
-        self.thinking_effort = (
-            thinking_effort
-            if thinking_effort is not None
-            else (settings.AI_THINKING_EFFORT if settings.AI_THINKING_ENABLED else None)
-        )
+    def __init__(self, system_prompt: str | None = None):
         self.system_prompt = system_prompt or DEFAULT_SYSTEM_PROMPT
         self._agent: Agent[Deps, str] | None = None
 
     def _create_agent(self) -> Agent[Deps, str]:
-        model = _build_model(self.model_name)
-
+        model = _build_model()
         capabilities: list[Any] = [ReinjectSystemPrompt()]
-        if self.thinking_effort:
-            capabilities.append(Thinking(effort=self.thinking_effort))  # ty: ignore[invalid-argument-type]
-
-        # The unified ``Thinking()`` capability enables reasoning, but for the
-        # OpenAI Responses API it sets only the effort — not the *summary*
-        # field that controls whether the model streams reasoning summaries
-        # back to the client. Without ``openai_reasoning_summary`` set, the
-        # model reasons internally and we never see ThinkingPart events.
-        # ``openai_*``-prefixed fields on TypedDict settings are silently
-        # ignored by other providers, so this is safe to apply unconditionally.
-        model_settings: ModelSettings = ModelSettings()
-        if self.temperature is not None:
-            model_settings["temperature"] = self.temperature
-        if self.thinking_effort:
-            model_settings["openai_reasoning_summary"] = "auto"  # type: ignore[typeddict-unknown-key]  # ty: ignore[invalid-key]
-
         if settings.PII_MODE != "off":
             capabilities.append(PiiCapability())
 
         skills_dir = Path(__file__).parent.parent.parent / "skills"
         if skills_dir.exists():
-            # Instructions only: bundled skill scripts never run on the server.
-            capabilities.append(
-                SkillsCapability(skills_dir, exclude=_hidden_skills(skills_dir), scripts=False)
-            )
+            hidden = _hidden_skills(skills_dir)
+            if sys.platform == "win32":
+                # SkillsCapability uses a POSIX backend. Provide only a read-only source for bundled instructions.
+                workspace = ReadOnlyWorkspace(Workspace(WindowsWorkspaceBackend(skills_dir)))
+                capabilities.append(
+                    Skills(
+                        ".",
+                        workspace=workspace,
+                        exclude=hidden,
+                        unknown_names="skip",
+                        read_files=False,
+                    )
+                )
+            else:
+                capabilities.append(SkillsCapability(skills_dir, exclude=hidden, scripts=False))
 
         agent = Agent[Deps, str](
             model=model,
-            model_settings=model_settings,
             system_prompt=self.system_prompt,
             capabilities=capabilities,
         )
@@ -525,16 +457,8 @@ class AssistantAgent:
                 yield event
 
 
-def get_agent(
-    model_name: str | None = None,
-    thinking_effort: str | None = None,
-    temperature: float | None = None,
-) -> AssistantAgent:
-    return AssistantAgent(
-        model_name=model_name,
-        thinking_effort=thinking_effort,
-        temperature=temperature,
-    )
+def get_agent() -> AssistantAgent:
+    return AssistantAgent()
 
 
 async def run_agent(

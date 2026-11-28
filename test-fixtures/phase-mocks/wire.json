@@ -1,0 +1,64 @@
+{
+  "request": {
+    "name": "주간 마감",
+    "url": "",
+    "interval_minutes": 1440,
+    "timezone": "Asia/Seoul",
+    "at_time": "16:00",
+    "weekday": 4,
+    "task": {
+      "kind": "checklist",
+      "instruction": "주간 마감",
+      "items": [
+        "발주서 확인",
+        "마감표 저장"
+      ],
+      "source_id": null,
+      "operation": null,
+      "change": null
+    }
+  },
+  "proposal": {
+    "id": "10000000-0000-4000-8000-000000000002",
+    "deadline": "2026-11-27T01:15:00Z",
+    "next_due": "2026-11-27T07:00:00Z"
+  },
+  "confirmed": {
+    "name": "주간 마감",
+    "url": "",
+    "summary_engine": "diff",
+    "allow_external": false,
+    "external_consent_destination": null,
+    "task": {
+      "kind": "checklist",
+      "instruction": "주간 마감",
+      "items": [
+        "발주서 확인",
+        "마감표 저장"
+      ],
+      "source_id": null,
+      "operation": null,
+      "change": null
+    },
+    "selector": "main",
+    "account": null,
+    "at_time": "16:00",
+    "weekday": 4,
+    "response_scope": null,
+    "interval_minutes": 1440,
+    "timezone": "Asia/Seoul",
+    "id": "10000000-0000-4000-8000-000000000003",
+    "enabled": true,
+    "next_due": "2026-11-27T07:00:00Z",
+    "missed_count": 0,
+    "last_status": "READY"
+  },
+  "image": {
+    "source_file_id": "10000000-0000-4000-8000-000000000005",
+    "redacted_file_id": "10000000-0000-4000-8000-000000000006",
+    "total_lines": 2,
+    "redacted_lines": 1,
+    "width": 272,
+    "height": 65
+  }
+}
