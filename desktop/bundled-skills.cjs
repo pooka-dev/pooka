@@ -10,7 +10,6 @@ const skill = (id) => `backend/skills/${id}/SKILL.md`;
 const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const pookaSource = "https://github.com/pooka-dev/pooka";
 
-// The packaged files used by backend/app/services/diagram/spec.py and the render commands.
 const diagramExamples = {
   architecture: "web-app.architecture.json",
   workflow: "agent-tool-call.workflow.json",
@@ -134,7 +133,6 @@ function bundledSkills(root, { bundleArchify = true } = {}) {
       timeout: 5000,
     })
     .trim();
-  // This release supplies the vendored instructions under backend/skills.
   assert.equal(
     officeVersion,
     "1.0.163",

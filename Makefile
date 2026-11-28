@@ -250,3 +250,11 @@ desktop:
 desktop-package:
 	cd frontend && npm ci && npm run build
 	cd desktop && npm ci && npm run package
+
+.PHONY: desktop-webkit desktop-webkit-smoke
+desktop-webkit:
+	npm --prefix frontend run build
+	desktop/webkit/build.sh
+
+desktop-webkit-smoke:
+	node --test desktop/webkit/webkit-web.test.cjs desktop/webkit/smoke.test.cjs

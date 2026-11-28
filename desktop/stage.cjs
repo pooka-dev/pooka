@@ -1,11 +1,11 @@
-// Prepare only redistributable program files, with a native relocatable Python runtime.
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { writeBundledSkills } = require("./bundled-skills.cjs");
 const here = __dirname;
 const root = path.dirname(here);
-const stage = path.join(here, "stage");
+const webkit = process.env.POOKA_STAGE_WEBKIT === "1";
+const stage = webkit ? path.join(here, "webkit", "out", "stage") : path.join(here, "stage");
 const build = path.join(here, ".release-cache");
 const win = process.platform === "win32";
 const run = (command, args, options = {}) =>
@@ -23,13 +23,17 @@ const web = path.join(root, "frontend");
 const pythonVersion = "3.12.12";
 const bundleArchify = process.env.POOKA_DESKTOP_BUNDLE_ARCHIFY === "1";
 const officeBinary = win ? "officecli.exe" : "officecli";
-const nodeBin = path.join(
+const bundledNode = path.join(
   here,
   "node_modules",
   "node",
   "bin",
   win ? "node.exe" : "node",
 );
+const pinnedNode = require("./package.json").devDependencies.node;
+const nodeBin = webkit ? process.execPath : bundledNode;
+if (webkit && (process.platform !== "darwin" || process.arch !== "arm64" || process.versions.node !== pinnedNode))
+  throw Error("The WebKit bundle needs native Node " + pinnedNode + " on macOS Apple Silicon");
 if (!fs.existsSync(nodeBin)) throw Error("Run npm ci in desktop first");
 for (const file of [
   ".next/standalone/server.js",
@@ -52,7 +56,6 @@ for (const tool of [
   if (!fs.existsSync(path.join(backend, ".bin", tool)))
     throw Error("Install the pinned document runtimes first: " + tool);
 }
-// Stage and cache are dedicated generated directories defined above.
 fs.rmSync(stage, { recursive: true, force: true });
 fs.mkdirSync(stage, { recursive: true });
 fs.mkdirSync(build, { recursive: true });
@@ -79,7 +82,6 @@ const interpreter = path.join(
   win ? "python.exe" : "bin/python3",
 );
 const requirements = path.join(build, "runtime-requirements.txt");
-// Both extras run on demand. A smaller build can omit them without changing the file format.
 const extras = (
   process.env.POOKA_DESKTOP_EXTRAS ??
   process.env.AGENT_KIT_DESKTOP_EXTRAS ??
@@ -129,7 +131,6 @@ run("uv", [
   "-r",
   requirements,
 ]);
-// uv installs the locked runtime dependencies. The shipped interpreter needs no pip bootstrap.
 fs.rmSync(path.join(stdlib, "ensurepip"), { recursive: true, force: true });
 for (const entry of fs.readdirSync(target)) {
   if (entry === "pip" || /^pip-.*\.dist-info$/.test(entry))
@@ -159,7 +160,11 @@ copy(path.join(web, "public"), path.join(stage, "web/public"));
 copy(nodeBin, path.join(stage, win ? "node.exe" : "node"));
 for (const entry of ["THIRD_PARTY_NOTICES.md", "LICENSE"])
   copy(path.join(root, entry), path.join(stage, entry));
-for (const entry of ["sidecar.py", "web.cjs"])
+for (const entry of [
+  "sidecar.py", "web.cjs",
+  ...(webkit ? ["webkit-web.cjs", "workspace-view.cjs", "workspace-view-values.cjs",
+    "workspace-view-options.json", "workspace-dark-themes.json"] : []),
+])
   copy(path.join(here, entry), path.join(stage, entry));
 // The Windows Node binary package does not ship this notice.
 const nodeVersion = require("./package.json").devDependencies.node;
@@ -175,7 +180,6 @@ for (const family of ["inter", "bricolage-grotesque", "geist-mono"]) {
 
 writeBundledSkills(stage, { bundleArchify });
 
-// Exercise the bundled sidecar and document tools before building an installer.
 run(interpreter, ["-B", path.join(here, "verify_bundle.py"), stage], {
   cwd: path.join(stage, "backend"),
   env: {

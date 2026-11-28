@@ -318,7 +318,6 @@ fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
 app.setPath("userData", profile);
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  // A user may unload all windows while monitoring continues in FastAPI.
   app.on("window-all-closed", () => {});
   app.on("second-instance", show);
   app.on("activate", show);

@@ -35,8 +35,7 @@ function writeWorkspaceView(profile, view) {
   }
   const target = path.join(profile, "workspace-view.json");
   const temp = target + "." + randomUUID();
-  // Writes from this app's single main process finish in IPC order. A reader
-  // can only see the old or the new settings, including during renderer retirement.
+  // Rename atomically so readers see complete settings during retirement.
   try {
     const json = JSON.stringify(Object.fromEntries(fields.map((key) => [key, view[key]])), null, 2) + "\n";
     fs.writeFileSync(temp, json, { mode: 0o600, flag: "wx" });
@@ -75,4 +74,4 @@ function registerWorkspaceView(contents, origin, profile, onSave) {
   });
 }
 
-module.exports = { readWorkspaceView, registerWorkspaceView, requireWorkspace };
+module.exports = { readWorkspaceView, writeWorkspaceView, registerWorkspaceView, requireWorkspace };

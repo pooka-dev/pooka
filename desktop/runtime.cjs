@@ -4,8 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { randomBytes } = require("node:crypto");
 
-// Packaged and source launches have used both the product and npm package names.
-// Reopen an established profile in place so its signing key and media stay together.
+// Check historical profile names to reopen existing signing keys and media.
 function profilePath(appData, explicitPath) {
   if (explicitPath) return path.resolve(explicitPath);
   const current = path.join(appData, "pooka");

@@ -62,15 +62,13 @@ export const ROUTES = {
   SECURITY: "/security",
 } as const;
 
-// WebSocket URL (for chat - direct to backend, use wss:// in production)
-const desktopPort =
+const desktop =
   typeof window !== "undefined"
-    ? (window as Window & { agentKitDesktop?: { apiPort: number } }).agentKitDesktop?.apiPort
+    ? (window as Window & { agentKitDesktop?: { apiPort?: number; socketOrigin?: string } }).agentKitDesktop
     : undefined;
 
-export const WS_URL = desktopPort
-  ? `ws://127.0.0.1:${desktopPort}`
-  : process.env.NEXT_PUBLIC_WS_URL || "ws://127.0.0.1:8000";
+export const WS_URL = desktop?.socketOrigin ?? (desktop?.apiPort
+  ? `ws://127.0.0.1:${desktop.apiPort}`
+  : process.env.NEXT_PUBLIC_WS_URL || "ws://127.0.0.1:8000");
 
-// Backend API URL (public, for direct links like API docs)
 export const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
