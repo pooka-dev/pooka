@@ -198,6 +198,10 @@ The synthetic quote fixtures in `backend/tests/fixtures/documents/` were created
 
 ### Desktop document privacy
 
+POOKA vendors VeilKit's structured detector and its encrypted keyset codec. The
+keyset codec comes from revision `7e82d64b344460efac7c894a2d7fdf891f56e9f6` and
+uses the runtime's existing `cryptography` dependency. [VeilKit MIT notice](backend/pipeline/privacy/VEILKIT-LICENSE.txt)
+
 Aho-Corasick matching uses pyahocorasick (BSD-3-Clause and public-domain portions as declared by its wheel). The regex package declares Apache-2.0 AND CNRI-Python. RapidFuzz (MIT) scores aliases for human review. The optional CPU tier uses ONNX Runtime (MIT), Hugging Face Tokenizers (Apache-2.0) and NumPy (BSD-3-Clause). [pyahocorasick](https://github.com/WojciechMula/pyahocorasick) · [RapidFuzz](https://github.com/rapidfuzz/RapidFuzz) · [ONNX Runtime](https://github.com/microsoft/onnxruntime) · [Tokenizers](https://github.com/huggingface/tokenizers) · [NumPy](https://github.com/numpy/numpy)
 
 The optional download of `atonlee/koelectra-ko-pii-ner` is pinned to revision `1e75c01e707232401883cf364151bbe2e560c708`. The author identifies Apache-2.0 for the weights and CC BY 4.0 for the two training datasets BCCard/pii-masking-openpii-finance and townboy/korean-pii-dataset. The installer retains the author's original model card with the downloaded weights. The application remaps BIO entity labels to local document categories. [Model and training-data credits](https://huggingface.co/atonlee/koelectra-ko-pii-ner/blob/1e75c01e707232401883cf364151bbe2e560c708/README.md)

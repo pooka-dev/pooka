@@ -324,6 +324,8 @@ XLSX 비교는 실제 사본을 별도로 열어 확인한다. 시트 XML은 허
 | `PII-12` | 완료·예외·명시 취소·시간 만료·백엔드 재시작을 각각 재현한 뒤 보관 참조를 재사용한다. 별도로 일반 CLI의 인가된 방에서 합성 토큰이 든 정상 답을 받는다. | 참조가 무효이며 금고 대응표는 SQLite·임시 파일에 남지 않는다. 외부 발신·CLI 입력·진단 이벤트·평가 보고서에 보호 원문 0건. 정상 채팅의 소유자용 `text`와 저장된 답변에는 기대한 원문이 정확히 복원되고 다른 방에서는 조회되지 않는다. |
 | `PII-13` | 완성된 웹 요약의 조사 바로 앞에 토큰을 넣고, 동일 문자열을 원문 인용·코드·CLI 스트림·Excel에도 넣는다. | 웹 생성 문장의 조사만 복원한 이름에 맞고, 인용·코드·CLI·셀에는 동일한 조사 보정을 적용하지 않는다. |
 
+파일 사본용 영속 금고는 `uv run --directory backend pytest -q tests/test_file_pseudonyms.py`로 검증한다. 합성 자료로 이전 Fernet 대응표의 읽기와 갱신, 토큰의 동일성, 방·리비전 인증, 동시 쓰기의 `409`와 재시도, 방 삭제 후 대응표 제거를 확인한다. 잠금 검증은 별도 SQLite 연결이 쓰기 트랜잭션을 열고 있는 동안 실행한다. [파일 사본 검증](../backend/tests/test_file_pseudonyms.py)
+
 ### L3–L4 발신 미리보기와 앱 관리 전송
 
 `/prepare → /consent → /replay`의 `transport` 경로는 합성 목적지에 `httpx.MockTransport`를 주입한다. JSON 객체 비교에 더해 `Request.content`의 바이트와 목적지를 캡처한다. 보호 외부 추론의 동의는 미리보기의 본문 해시와 목적지에 묶인다. 일반 구독 CLI는 아래 표준 입출력 경계에서 평가한다. [준비·전송 코드](../backend/app/services/protected_runtime/engines.py) · [현행 미리보기](../backend/app/services/protected_runtime/preview.py) · [기존 제품 문서 회귀](../backend/tests/test_document_workflow.py)
