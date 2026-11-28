@@ -75,7 +75,7 @@ export function WorkbookEditor({ room, workbook, onSaved, onAsk, onClose, onDirt
       {query.isPending && <p role="status">{ui("장부를 불러오는 중…")}</p>}
       {data && <div inert={save.isPending}>
         <Grid workbook={data} onReady={(value) => { grid.current = value; setReady(!!value); }}
-          onDirty={() => { setDirty(true); onDirtyChange(true); }} />
+          onDirty={() => { setDirty(true); onDirtyChange(true); }} onError={setError} />
       </div>}
       <div className="flex flex-wrap items-center gap-2">
         <Button asChild variant="outline">

@@ -88,7 +88,7 @@ function RunCard({
   const ui = useWorkspaceText();
   const action = useWorkbenchAction(refresh);
   const [confirm, setConfirm] = useState(false);
-  const blockStaleEdit = editorDirty && !!run.edit_revision_id;
+  const blockStaleEdit = editorDirty;
   const readyToApprove = run.status === "REVIEW_REQUIRED" || run.status === "DRAFT_READY";
   const restore = run.status === "APPROVED" && !run.is_current && !!current?.draft_file_id;
   return (

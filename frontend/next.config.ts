@@ -92,9 +92,9 @@ const nextConfig: NextConfig = {
             key: "Content-Security-Policy",
             value:
               "sandbox allow-scripts; default-src 'none'; " +
-              "script-src 'unsafe-inline' https://d.officecli.ai; " +
-              "style-src 'unsafe-inline' https://d.officecli.ai https://fonts.googleapis.com; " +
-              "font-src data: https://d.officecli.ai https://fonts.gstatic.com; " +
+              "script-src 'unsafe-inline'; " +
+              "style-src 'unsafe-inline'; " +
+              "font-src data:; " +
               "img-src data: blob:; media-src data: blob:; connect-src 'none'; form-action 'none'; " +
               "base-uri 'none'; frame-ancestors 'self'",
           },

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { UniverSheetsCorePreset } from "@univerjs/preset-sheets-core";
+import { SetRangeValuesMutation, UniverSheetsCorePreset } from "@univerjs/preset-sheets-core";
 import en from "@univerjs/preset-sheets-core/locales/en-US";
 import ko from "@univerjs/preset-sheets-core/locales/ko-KR";
 import { createUniver, LocaleType, mergeLocales } from "@univerjs/presets";
@@ -32,16 +32,18 @@ export default function WorkbookGrid({
   workbook,
   onReady,
   onDirty,
+  onError,
 }: {
   workbook: EditorView;
   onReady: (handle: GridHandle | undefined) => void;
   onDirty: () => void;
+  onError: (error: Error) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const language = useWorkspaceLanguage();
   const ui = useWorkspaceText();
-  const callbacks = useRef({ onReady, onDirty, ui });
-  callbacks.current = { onReady, onDirty, ui };
+  const callbacks = useRef({ onReady, onDirty, onError, ui });
+  callbacks.current = { onReady, onDirty, onError, ui };
 
   useEffect(() => {
     if (!root.current) return;
@@ -75,6 +77,14 @@ export default function WorkbookGrid({
       sheets[id] = { id, name: sheet.name, rowCount, columnCount, cellData: grid };
     });
     const book = univerAPI.createWorkbook({ id: "workbook", name: workbook.filename, sheetOrder: order, sheets });
+    const guard = univerAPI.addEvent(univerAPI.Event.BeforeCommandExecute, (event) => {
+      if (event.id !== SetRangeValuesMutation.id || !event.params?.cellValue) return;
+      const grid = event.params.cellValue as Cells;
+      if (Object.values(grid).some((row) => Object.values(row).some((cell) => cell?.f))) {
+        event.cancel = true;
+        callbacks.current.onError(new Error(callbacks.current.ui("이 편집기에서는 기존 셀의 값만 저장할 수 있습니다.")));
+      }
+    });
     const subscription = univerAPI.addEvent(univerAPI.Event.SheetValueChanged, () => {
       callbacks.current.onDirty();
     });
@@ -114,6 +124,7 @@ export default function WorkbookGrid({
     });
     return () => {
       callbacks.current.onReady(undefined);
+      guard.dispose();
       subscription.dispose();
       univer.dispose();
     };
