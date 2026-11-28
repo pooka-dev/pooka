@@ -513,11 +513,24 @@ async function checkChatControls(page) {
     return;
   }
   await settings.click();
+  const engine = await page.getByRole("combobox", { name: "실행기", exact: true }).inputValue();
+  const catalog = await page.evaluate(async (id) => {
+    const response = await fetch("/api/workbench/runtime/doctor");
+    const doctor = await response.json();
+    return doctor.runtimes.find((row) => row.id === id);
+  }, engine);
+  const model = page.getByRole("combobox", { name: "모델", exact: true });
+  assert.equal(await model.inputValue(), catalog.model);
+  const selected = catalog.models.find((entry) => entry.id === catalog.model);
+  assert.ok(selected?.efforts.length);
   const effort = page.getByRole("combobox", { name: "노력 수준" });
-  assert.equal(await effort.inputValue(), "medium");
+  assert.equal(
+    await effort.inputValue(),
+    selected.default_effort ?? (selected.efforts.includes("medium") ? "medium" : selected.efforts[0]),
+  );
   assert.deepEqual(
     await effort.locator("option").evaluateAll((options) => options.map((o) => o.value)),
-    ["low", "medium", "high"],
+    selected.efforts,
   );
   await page.keyboard.press("Escape");
 }
