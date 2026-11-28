@@ -54,6 +54,7 @@ jobs:
           node .github/scripts/verify-desktop-release.mjs "$TAG" candidate "$PLATFORM" | tee "$PLATFORM.sha256"
       - name: Verify the macOS signature and stapled ticket
         if: matrix.platform == 'macos'
+        shell: bash
         env:
           APPLE_TEAM: ${{ vars.POOKA_MACOS_TEAM_ID }}
         run: |
@@ -62,6 +63,14 @@ jobs:
           codesign --verify --strict -R "anchor apple generic and certificate leaf[subject.OU] = \"$APPLE_TEAM\"" "$image"
           xcrun stapler validate "$image"
           hdiutil verify "$image"
+          mount=$(mktemp -d)
+          hdiutil attach "$image" -mountpoint "$mount" -nobrowse -readonly
+          trap 'hdiutil detach "$mount"; rmdir "$mount"' EXIT
+          app="$mount/pooka.app"
+          codesign --verify --deep --strict "$app"
+          lipo "$app/Contents/MacOS/pooka" -verify_arch arm64
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "${TAG#v}"
+          node .github/scripts/verify-desktop-release.mjs "$TAG" candidate macos "$app/Contents/Resources/runtime/desktop-release.json"
       - name: Verify the Windows signature
         if: matrix.platform == 'windows'
         env:
@@ -69,10 +78,20 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $version = $env:TAG.Substring(1)
-          $signature = Get-AuthenticodeSignature "candidate/pooka-$version-windows-x64.exe"
+          $installer = Get-Item "candidate/pooka-$version-windows-x64.exe"
+          $signature = Get-AuthenticodeSignature $installer.FullName
           if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate) { throw 'Invalid installer signature' }
           $actual = $signature.SignerCertificate.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256)
           if ($actual -ne $env:EXPECTED_SIGNER) { throw 'Installer publisher differs from the configured signer' }
+          $installed = Join-Path $env:RUNNER_TEMP 'pooka-verified-stable'
+          $process = Start-Process $installer.FullName -ArgumentList @('/S', "/D=$installed") -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer returned $($process.ExitCode)" }
+          $exe = Get-Item (Join-Path $installed 'pooka.exe')
+          $info = $exe.VersionInfo
+          if ("$($info.ProductMajorPart).$($info.ProductMinorPart).$($info.ProductBuildPart)" -ne $version) { throw 'Installed application version differs from the tag' }
+          $runtime = Join-Path $installed 'resources/runtime/desktop-release.json'
+          node .github/scripts/verify-desktop-release.mjs $env:TAG candidate windows $runtime
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.platform }}-verified-checksum
@@ -110,4 +129,6 @@ jobs:
           else
             gh release upload "$TAG" SHA256SUMS
           fi
+          gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Ei '\.(dmg|exe)$' | sort > installer-names.txt
+          printf '%s\n' "pooka-${TAG#v}-macos-arm64.dmg" "pooka-${TAG#v}-windows-x64.exe" | sort | diff - installer-names.txt
           gh release edit "$TAG" --draft=false --latest

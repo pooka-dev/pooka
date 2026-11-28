@@ -4,7 +4,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-const [tag, directory, platform] = process.argv.slice(2);
+const [tag, directory, platform, runtimeManifest] = process.argv.slice(2);
 if (!/^v\d+\.\d+\.\d+$/.test(tag ?? '') || !directory) {
   throw Error('Expected a stable tag and a directory of release assets');
 }
@@ -21,6 +21,18 @@ const targets = {
   windows: `pooka-${version}-windows-x64.exe`,
 };
 if (platform && !Object.hasOwn(targets, platform)) throw Error('Unknown installer platform');
+for (const file of files) {
+  if (/\.(dmg|exe)$/i.test(file) && !Object.values(targets).includes(file)) {
+    throw Error('Unexpected installer: ' + file);
+  }
+}
+const veilkit = JSON.parse(await readFile('desktop/veilkit-lock.json', 'utf8')).version;
+if (runtimeManifest) {
+  const bundle = JSON.parse(await readFile(runtimeManifest, 'utf8'));
+  if (bundle.app_version !== version || bundle.source_commit !== sha || bundle.veilkit_version !== veilkit) {
+    throw Error('Installed runtime does not match the tagged build');
+  }
+}
 
 for (const [name, installer] of Object.entries(targets)) {
   if (platform && platform !== name) continue;
@@ -38,5 +50,15 @@ for (const [name, installer] of Object.entries(targets)) {
   for await (const data of createReadStream(join(directory, installer))) digest.update(data);
   const checksum = digest.digest('hex');
   if (checksum !== accepted.sha256) throw Error('Installer checksum differs from tested file: ' + installer);
+  if (!platform) {
+    const inventory = JSON.parse(await readFile(join(directory, name + '-sbom.json'), 'utf8'));
+    const component = inventory.metadata?.component;
+    const packageName = name === 'macos' ? 'pooka-macos-arm64' : 'pooka-windows-x64';
+    if (inventory.bomFormat !== 'CycloneDX' || component?.name !== packageName || component?.version !== version ||
+        !Array.isArray(inventory.components) ||
+        !inventory.components.some((item) => item.name === 'veilkit' && item.version === veilkit)) {
+      throw Error('The SBOM does not match the tagged runtime: ' + name);
+    }
+  }
   console.log(`${checksum}  ${installer}`);
 }
