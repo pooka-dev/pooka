@@ -3,6 +3,7 @@
 import base64
 import hmac
 import json
+import os
 import secrets
 from uuid import UUID
 
@@ -10,8 +11,12 @@ from cryptography.fernet import InvalidToken
 
 from app.core.crypto import decrypt_value, is_encrypted
 from app.core.exceptions import BadRequestError
-from app.services.pii._veilkit_keyset_crypto import _KEY_SALT_BYTES, _KeysetCipher
 from pipeline.file_pseudonyms import TOKEN, Vault
+
+if os.environ.get("POOKA_BUNDLED_VEILKIT") == "1":
+    from veilkit._keyset_crypto import _KEY_SALT_BYTES, _KeysetCipher
+else:
+    from app.services.pii._veilkit_keyset_crypto import _KEY_SALT_BYTES, _KeysetCipher
 
 _PREFIX = "enc:veilkit-v1:"
 _DOMAIN = b"pooka/file-pseudonym-keysets/v1"

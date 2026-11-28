@@ -12,6 +12,18 @@ from threading import Thread
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path.cwd()))
+
+if Path(__file__).resolve().with_name("veilkit-bundle.json").is_file():
+    os.environ["POOKA_BUNDLED_VEILKIT"] = "1"
+
+bundled_ner = Path(__file__).resolve().with_name("korean-ner") / "manifest.json"
+if bundled_ner.is_file() and not (
+    os.environ.get("DOCUMENT_NER_MANIFEST")
+    or os.environ.get("DOCUMENT_NER_MANIFEST_SHA256")
+):
+    os.environ["POOKA_BUNDLED_NER_MANIFEST"] = str(bundled_ner)
+
+
 import uvicorn
 from alembic import command
 from alembic.config import Config

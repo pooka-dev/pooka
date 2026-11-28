@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 import threading
 from pathlib import Path
@@ -68,6 +69,8 @@ def active_profile() -> tuple[Path | None, str]:
         default = default_bundle(settings.MEDIA_DIR)
         if (default.parent / "korean-ner.enabled").is_file():
             return default / "manifest.json", MANIFEST_SHA256
+        if bundled := os.environ.get("POOKA_BUNDLED_NER_MANIFEST"):
+            return Path(bundled), MANIFEST_SHA256
     return path, digest
 
 

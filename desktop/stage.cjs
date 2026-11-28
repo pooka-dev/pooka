@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const stageVeilkit = require("./stage-veilkit.cjs");
 const { writeBundledSkills } = require("./bundled-skills.cjs");
 const here = __dirname;
 const root = path.dirname(here);
@@ -85,7 +86,7 @@ const requirements = path.join(build, "runtime-requirements.txt");
 const extras = (
   process.env.POOKA_DESKTOP_EXTRAS ??
   process.env.AGENT_KIT_DESKTOP_EXTRAS ??
-  "image-ocr,korean-ner"
+  "korean-ner"
 )
   .split(",")
   .map((value) => value.trim())
@@ -131,6 +132,7 @@ run("uv", [
   "-r",
   requirements,
 ]);
+stageVeilkit(stage, interpreter, target);
 fs.rmSync(path.join(stdlib, "ensurepip"), { recursive: true, force: true });
 for (const entry of fs.readdirSync(target)) {
   if (entry === "pip" || /^pip-.*\.dist-info$/.test(entry))
@@ -179,6 +181,18 @@ for (const family of ["inter", "bricolage-grotesque", "geist-mono"]) {
 }
 
 writeBundledSkills(stage, { bundleArchify });
+
+if (extras.includes("korean-ner")) {
+  run(interpreter, [
+    "-B", "-c",
+    "import sys; from pathlib import Path; from app.services.protected_runtime.ner_bundle import install_bundle; install_bundle(Path(sys.argv[1]))",
+    path.join(stage, "korean-ner"),
+  ], {
+    cwd: path.join(stage, "backend"),
+    env: { ...process.env, PYTHONNOUSERSITE: "1", PYTHONPATH: "" },
+  });
+}
+
 
 run(interpreter, ["-B", path.join(here, "verify_bundle.py"), stage], {
   cwd: path.join(stage, "backend"),

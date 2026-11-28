@@ -1,9 +1,12 @@
 """Check the staged document runtime using only disposable local workspaces."""
 
 import asyncio
+import hashlib
+import json
 import os
 import runpy
 import sys
+from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -16,6 +19,30 @@ async def verify_tools(
     from app.services.diagram.facade import get_diagram_service
     from app.services.diagram.spec import DIAGRAM_TYPES, load_example
     from app.services.kordoc import extract_hancom_text
+    from app.services.pii.file_keysets import _KeysetCipher
+    from app.services.protected_runtime.ner import ner_spans
+    from pipeline.privacy.rules import detect_pii
+
+    metadata = json.loads((bundle / "veilkit-bundle.json").read_text(encoding="utf8"))
+    if (
+        version("veilkit") != metadata["version"]
+        or detect_pii.__module__ != "veilkit._detection"
+    ):
+        raise RuntimeError(
+            "The staged POOKA detector must run the pinned VeilKit wheel"
+        )
+    from inspect import getfile
+
+    vendored = bundle / "backend/app/services/pii/_veilkit_keyset_crypto.py"
+    if _KeysetCipher.__module__ != "veilkit._keyset_crypto" or (
+        hashlib.sha256(vendored.read_bytes()).digest()
+        != hashlib.sha256(Path(getfile(_KeysetCipher)).read_bytes()).digest()
+    ):
+        raise RuntimeError(
+            "The staged VeilKit keyset must match the room vault wire format"
+        )
+    if (bundle / "korean-ner").is_dir():
+        ner_spans("합성 문서의 개인정보 보호를 확인합니다.")
 
     diagram = get_diagram_service()
     if bundle_archify:
