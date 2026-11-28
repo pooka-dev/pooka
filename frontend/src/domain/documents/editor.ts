@@ -1,9 +1,9 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { discardEditor, readEditor, saveEditor } from "@/api/document-editor";
 
-export function useEditor(room: string, workbook: string) {
+export function useEditor(room: string, workbook: string, reload: number) {
   return useQuery({
-    queryKey: ["document-editor", room, workbook],
+    queryKey: ["document-editor", room, workbook, reload],
     queryFn: ({ signal }) => readEditor(room, workbook, signal),
     gcTime: 0,
     retry: false,

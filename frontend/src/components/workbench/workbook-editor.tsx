@@ -15,9 +15,10 @@ const Grid = dynamic(() => import("./workbook-grid"), { ssr: false });
 
 export type EditorRequest = EditorSelection & { edit_id: string; book: { id: string; filename: string } };
 
-export function WorkbookEditor({ room, workbook, onSaved, onAsk, onClose, onDirtyChange, onDiscard }: {
+export function WorkbookEditor({ room, workbook, reload, onSaved, onAsk, onClose, onDirtyChange, onDiscard }: {
   room: string;
   workbook: string;
+  reload: number;
   onSaved: (run: DocumentRun) => void;
   onAsk: (request: EditorRequest) => void;
   onClose: () => void;
@@ -25,7 +26,7 @@ export function WorkbookEditor({ room, workbook, onSaved, onAsk, onClose, onDirt
   onDiscard: () => void;
 }) {
   const ui = useWorkspaceText();
-  const query = useEditor(room, workbook);
+  const query = useEditor(room, workbook, reload);
   const save = useSaveEditor(room, workbook);
   const discard = useDiscardEditor(room, workbook);
   const grid = useRef<GridHandle | undefined>(undefined);
