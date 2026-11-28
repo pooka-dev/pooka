@@ -18,8 +18,20 @@ Python source. The source paths below are relative to VeilKit's
 The [original MIT notice](backend/pipeline/privacy/VEILKIT-LICENSE.txt) ships
 with the desktop app and applicable Python distributions. POOKA manages file
 vaults in its own SQLite database and uses its `cryptography` dependency for
-keyset encryption. The shipped VeilKit portions need no VeilKit package,
+keyset encryption. The standalone source path needs no VeilKit package,
 extras, or experiment assets.
+
+The desktop installer also includes the MIT-licensed VeilKit wheel built from
+[the pinned commit](desktop/veilkit-lock.json). Its Python metadata and license
+ship with the installed wheel.
+
+## Univer Sheets — Apache License 2.0
+
+The local XLSX editor loads the open-source `@univerjs/preset-sheets-core` and
+`@univerjs/presets` 1.6.2. The desktop build includes the upstream license.
+POOKA reads and writes workbook files with its local OOXML path.
+
+[Univer source and license](https://github.com/dream-num/univer/tree/v1.6.2)
 
 ## Dark theme palettes — MIT
 

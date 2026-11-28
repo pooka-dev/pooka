@@ -11,7 +11,7 @@ make install officecli archify kordoc
 make desktop
 ```
 
-깨끗한 체크아웃에서 설치본을 만들려면 먼저 `make officecli kordoc`를 실행한다. `make desktop-package`는 프런트엔드를 빌드하고 CPython, Node, 준비한 문서 런타임, 라이선스 고지를 앱에 스테이징한다. macOS에서는 DMG, Windows에서는 NSIS 설치 파일이 `desktop/dist/`에 생성된다. 기본 번들은 CPU용 OCR·NER 라이브러리를 포함한다. NER 가중치는 사용자가 선택해 별도로 설치한다. 작은 빌드는 `POOKA_DESKTOP_EXTRAS='' make desktop-package`로 만들 수 있다.
+깨끗한 체크아웃에서 설치본을 만들려면 먼저 `make officecli kordoc`를 실행한다. `make desktop-package`는 프런트엔드를 빌드하고 CPython, Node, 준비한 문서 런타임, 라이선스 고지를 앱에 스테이징한다. macOS에서는 DMG, Windows에서는 NSIS 설치 파일이 `desktop/dist/`에 생성된다. 기본 번들은 고정한 VeilKit 코어와 CPU용 한국어 NER·가중치를 포함한다. 이미지 OCR은 별도 빌드 선택 사항이다. 작은 빌드는 `POOKA_DESKTOP_EXTRAS='' make desktop-package`로 만들 수 있다.
 
 Electron과 WebKit 기본 패키지는 Archify 런타임을 제외하며 다이어그램 도구가 비활성화된다. 로컬 검증용으로 포함하려면 `make archify` 후 패키징 명령에 `POOKA_DESKTOP_BUNDLE_ARCHIFY=1`을 지정한다. Next.js는 원본 URL에서 이미지를 제공하며 Sharp와 libvips는 배포 번들에서 제외된다. [배포 결정](../adr/0012-release-runtime-dependencies.md)
 
@@ -21,13 +21,15 @@ Electron과 WebKit 기본 패키지는 Archify 런타임을 제외하며 다이�
 
 [Archify로 보는 문서 검토와 웹 예약](../../.archify/architecture-agent-pipeline-20261125-142704/agent-pipeline.html)
 
+정식 릴리스는 동일 태그의 서명 DMG와 EXE를 각 OS에서 설치·업데이트·복구로 검증한 뒤 한 초안에서 함께 공개한다. [출시 작업과 검증 기록 형식](../desktop-release.md)
+
 ### POOKA WebKit 후보
 
 macOS 14 이상 Apple Silicon에서 `make desktop-webkit`으로 별도 POOKA WebKit 앱을 만든다. AppKit과 시스템 WebKit이 기존 Next.js 화면을 열며 FastAPI가 예약과 로컬 저장을 맡는다. 창을 닫으면 화면을 유지하고, **화면 메모리 해제…**를 확인하면 화면과 Next.js를 닫는다. **채팅 열기**로 같은 후보 프로필을 다시 연다. 후보 `workspace-view.json`에 화면 크기, 테마와 언어를 저장한다. 후보의 데이터 위치와 합성 스모크 실행은 [빌드와 검증](../../desktop/webkit/README.md)을 참조한다.
 
 ## 일반 채팅
 
-자신의 컴퓨터에서 Claude Code 또는 Codex에 먼저 로그인한다. 채팅의 실행기 설정에서 실행기와 노력 수준을 고른 다음, 실행기 이름이 표시된 보내기 버튼 또는 Enter로 보낸다. 방을 다시 열면 저장한 실행기·노력 수준을 불러오고, 완료한 최근 대화를 포함할지는 전송할 때마다 바꿀 수 있다. CLI가 설치되지 않았거나 계정·모델이 준비되지 않은 경우 실행 환경 점검에서 이유를 확인한다. 일반 채팅에는 모델 공급자 API 키를 입력할 필요가 없다. 원본 문서로 작업할 때는 같은 방의 **방 작업**에서 파일과 셀 범위를 지정한다. [지원 모델과 보호 경로](protected-runtime.md)
+자신의 컴퓨터에서 Claude Code 또는 Codex에 먼저 로그인한다. 채팅의 실행기 설정에서 실제 설치된 실행기가 보고한 모델과 노력 수준을 고른 다음, 실행기 이름이 표시된 보내기 버튼 또는 Enter로 보낸다. 방을 다시 열면 저장한 실행기·노력 수준을 불러오고, 완료한 최근 대화를 포함할지는 전송할 때마다 바꿀 수 있다. CLI가 설치되지 않았거나 계정·모델이 준비되지 않은 경우 실행 환경 점검에서 이유를 확인한다. 일반 채팅에는 모델 공급자 API 키를 입력할 필요가 없다. 원본 문서로 작업할 때는 같은 방의 **방 작업**에서 파일과 셀 범위를 지정한다. [지원 모델과 보호 경로](protected-runtime.md)
 
 ## 화면 구성과 키보드
 

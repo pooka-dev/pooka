@@ -33,7 +33,7 @@ async def verify_tools(
     from app.services.pii._veilkit_keyset_crypto import _KeysetCipher as PreviousCipher
 
     key = b"k" * 32
-    salt = b"s" * 16
+    salt = b"s" * 32
     values = ((1, "합성 연락처"),)
     incoming = PreviousCipher(key, salt)
     staged = _KeysetCipher(key, salt)

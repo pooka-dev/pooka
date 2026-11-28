@@ -180,6 +180,13 @@ for (const family of ["inter", "bricolage-grotesque", "geist-mono"]) {
   );
 }
 
+for (const pkg of ["presets", "preset-sheets-core"]) {
+  copy(
+    path.join(web, "node_modules", "@univerjs", pkg, "LICENSE"),
+    path.join(stage, "notices", "univer", pkg + ".txt"),
+  );
+}
+
 writeBundledSkills(stage, { bundleArchify });
 
 if (extras.includes("korean-ner")) {
