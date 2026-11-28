@@ -1,14 +1,16 @@
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 CliEngine = Literal["codex", "claude"]
-CliEffort = Literal["low", "medium", "high"]
+CliEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+CliModelId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")]
 
 
 class CliPreferencesRead(BaseModel):
     engine: CliEngine
     effort: CliEffort
+    model: CliModelId | None = None
 
 
 class CliPreferencesUpdate(CliPreferencesRead):

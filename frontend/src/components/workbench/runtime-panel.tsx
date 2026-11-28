@@ -140,7 +140,7 @@ export function RuntimePanel({ roomId }: { roomId?: string }) {
         {query.data?.runtimes.map((r) => (
           <div key={r.id} className="text-body min-w-0 space-y-2 border-t pt-2">
             <p className="font-medium wrap-anywhere">
-              {r.label} {r.model && <span className="text-muted-foreground">{r.model}</span>}
+              {r.label}{r.version ? ` · ${r.version}` : ""} {r.model && <span className="text-muted-foreground">{r.model}</span>}
             </p>
             <div className="flex flex-wrap items-center gap-1">
               <WorkbenchStatus>{r.installed ? ui("감지됨") : ui("미감지")}</WorkbenchStatus>

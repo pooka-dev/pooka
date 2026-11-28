@@ -23,6 +23,7 @@ export function cliDestination(pick: InputDestination) {
   return {
     engine: pick.engine,
     effort: pick.effort,
+    ...(pick.model ? { model: pick.model } : {}),
     include_recent: pick.recentLimit > 0,
     ...(pick.recentLimit ? { recent_limit: pick.recentLimit } : {}),
   };

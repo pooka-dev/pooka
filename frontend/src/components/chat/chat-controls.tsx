@@ -9,13 +9,16 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import type { Effort } from "@/lib/cli-chat-preferences";
 import { UsageGuidance } from "@/components/workbench/usage-guidance";
 
-const EFFORT_LABEL: Record<Effort, string> = { low: "낮음", medium: "보통", high: "높음" };
+const EFFORT_LABEL: Partial<Record<Effort, string>> = { low: "낮음", medium: "보통", high: "높음" };
+const LEGACY_EFFORTS: Effort[] = ["low", "medium", "high"];
 
 interface Props {
   engines: RuntimeInfo[];
   engine: string;
   engineLabel: string;
   effort: Effort;
+  model?: string;
+  onModelChange: (model: string) => void;
   onEngineChange: (engine: string) => void;
   onEffortChange: (effort: Effort) => void;
   disabled: boolean;
@@ -26,11 +29,17 @@ export function ChatControls({
   engine,
   engineLabel,
   effort,
+  model,
+  onModelChange,
   disabled,
   onEngineChange,
   onEffortChange,
 }: Props) {
   const ui = useWorkspaceText();
+  const catalog = engines.find((item) => item.id === engine)?.models ?? [];
+  const efforts = catalog.length
+    ? catalog.find((item) => item.id === model)?.efforts ?? []
+    : LEGACY_EFFORTS;
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -41,7 +50,7 @@ export function ChatControls({
           disabled={disabled || !engines.length}
         >
           <span className="sr-only">{ui("실행기 설정")}</span>
-          {engineLabel ? `${engineLabel} · ${ui(EFFORT_LABEL[effort])}` : ui("실행기 선택")}
+          {engineLabel ? `${engineLabel} · ${ui(EFFORT_LABEL[effort] ?? effort)}` : ui("실행기 선택")}
           <ChevronDown aria-hidden="true" />
         </Button>
       </PopoverTrigger>
@@ -66,22 +75,32 @@ export function ChatControls({
             {engines.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.label}
-                {item.model && " · " + item.model}
+                {item.version && " · " + item.version}
               </option>
             ))}
           </select>
         </label>
+        {catalog.length > 0 && (
+          <label className="text-body grid min-w-0 gap-1">{ui("모델")}
+            <select className={selectClass} value={model ?? ""} disabled={disabled}
+              onChange={(event) => onModelChange(event.target.value)}>
+              {!catalog.some((item) => item.id === model) && (
+                <option value={model ?? ""} disabled>{model ? ui("{0} · 사용 불가", [model]) : ui("모델")}</option>
+              )}
+              {catalog.map((item) => <option value={item.id} key={item.id}>{item.label}</option>)}
+            </select>
+          </label>
+        )}
         <label className="text-body grid min-w-0 gap-1">{ui("노력 수준")}
           <select
             className={selectClass}
             value={effort}
-            disabled={disabled || !engines.some((item) => item.id === engine)}
+            disabled={disabled || !engines.some((item) => item.id === engine) || !efforts.length}
             onChange={(e) => onEffortChange(e.target.value as Effort)}
           >
-            {Object.entries(EFFORT_LABEL).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
+            {!efforts.includes(effort) && <option value={effort} disabled>{ui("{0} · 사용 불가", [effort])}</option>}
+            {efforts.map((value) => (
+              <option key={value} value={value}>{ui(EFFORT_LABEL[value] ?? value)}</option>
             ))}
           </select>
         </label>

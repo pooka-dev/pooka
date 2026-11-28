@@ -3,7 +3,9 @@
 import asyncio
 import json
 import os
+import re
 import signal
+import tempfile
 from collections import deque
 from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing, asynccontextmanager, suppress
@@ -153,10 +155,7 @@ async def _rpc(
 
 
 @asynccontextmanager
-async def codex_session(
-    binary: str, cwd: str, *, model: str
-) -> AsyncGenerator[tuple[asyncio.subprocess.Process, set[str]]]:
-    """Open the signed-in app server and check whether it reports the requested model."""
+async def _codex_connection(binary: str, cwd: str):
     opts = [
         "app-server",
         "--listen",
@@ -188,24 +187,96 @@ async def codex_session(
         account_info = account.get("account")
         if account_info is None or _mapping(account_info).get("type") != "chatgpt":
             raise LocalCliError("codex login으로 ChatGPT 계정에 로그인하세요.")
-        params: dict[str, Any] = {"modelProvider": "openai", "includeHidden": False, "limit": 100}
-        for page in range(16):
-            catalog = await _rpc(proc, 10 + page, "model/list", params)
-            for entry in _sequence(catalog.get("data")):
-                row = _mapping(entry)
-                if row.get("model") == model and not row.get("hidden", False):
-                    efforts: set[str] = set()
-                    for item in _sequence(row.get("supportedReasoningEfforts")):
-                        effort = _mapping(item).get("reasoningEffort")
-                        if not isinstance(effort, str):
-                            raise LocalCliError()
-                        efforts.add(effort)
-                    yield proc, efforts
-                    return
-            if not catalog.get("nextCursor"):
-                break
-            params["cursor"] = catalog["nextCursor"]
-        raise LocalCliError(f"Codex와 계정 모델 목록을 갱신해 {model} 접근을 확인하세요.")
+        yield proc
+
+
+async def _codex_models(proc: asyncio.subprocess.Process):
+    params: dict[str, Any] = {"modelProvider": "openai", "includeHidden": False, "limit": 100}
+    cursors: set[str] = set()
+    for page in range(16):
+        catalog = await _rpc(proc, 10 + page, "model/list", params)
+        for entry in _sequence(catalog.get("data")):
+            row = _mapping(entry)
+            if not row.get("hidden", False):
+                yield row
+        cursor = catalog.get("nextCursor")
+        if not cursor:
+            return
+        if not isinstance(cursor, str) or cursor in cursors:
+            raise LocalCliError("Codex 모델 목록의 페이지를 확인하지 못했습니다.")
+        cursors.add(cursor)
+        params["cursor"] = cursor
+    raise LocalCliError("Codex 모델 목록이 조회 한도를 초과했습니다.")
+
+
+def codex_efforts(row: dict[str, Any]) -> list[str]:
+    return [
+        _mapping(item)["reasoningEffort"]
+        for item in _sequence(row.get("supportedReasoningEfforts"))
+        if isinstance(_mapping(item).get("reasoningEffort"), str)
+    ]
+
+
+@asynccontextmanager
+async def codex_session(
+    binary: str, cwd: str, *, model: str
+) -> AsyncGenerator[tuple[asyncio.subprocess.Process, set[str]]]:
+    async with _codex_connection(binary, cwd) as proc:
+        async for row in _codex_models(proc):
+            if row.get("model") == model:
+                yield proc, set(codex_efforts(row))
+                return
+    raise LocalCliError(f"Codex와 계정 모델 목록을 갱신해 {model} 접근을 확인하세요.")
+
+
+async def discover_cli_models(engine: CliEngine, binary: str) -> list[dict[str, Any]]:
+    with tempfile.TemporaryDirectory(prefix="pooka-cli-catalog-") as cwd:
+        if engine == "codex":
+            async with _codex_connection(binary, cwd) as proc:
+                return [row async for row in _codex_models(proc)]
+        opts = [
+            "--print",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--tools",
+            "",
+            "--permission-mode",
+            "dontAsk",
+            "--strict-mcp-config",
+            "--mcp-config",
+            '{"mcpServers":{}}',
+            "--no-chrome",
+            "--disable-slash-commands",
+            "--setting-sources",
+            "",
+            "--no-session-persistence",
+        ]
+        async with open_cli_process(binary, opts, cwd) as proc:
+            await _send(
+                proc,
+                {
+                    "type": "control_request",
+                    "request_id": "pooka-catalog",
+                    "request": {"subtype": "initialize"},
+                },
+            )
+            for _ in range(_RPC_FRAME_LIMIT):
+                frame, _ = await _read(proc)
+                if frame.get("type") == "control_response":
+                    response = _mapping(frame.get("response"))
+                    if (
+                        response.get("request_id") == "pooka-catalog"
+                        and response.get("subtype") == "success"
+                    ):
+                        return [
+                            _mapping(row)
+                            for row in _sequence(_mapping(response.get("response")).get("models"))
+                        ]
+                    break
+    raise LocalCliError("Claude Code 모델 목록을 읽을 수 없습니다.")
 
 
 async def _codex(
@@ -482,10 +553,17 @@ async def _claude(
             verified = False
             ready = False
             session = None
+            accepted_model = model if model != "default" else None
 
             def verify(reported_model: object) -> None:
-                nonlocal ready
-                if reported_model != model:
+                nonlocal ready, accepted_model
+                if (
+                    accepted_model is None
+                    and isinstance(reported_model, str)
+                    and re.fullmatch(r"claude-[a-zA-Z0-9._-]{1,120}", reported_model)
+                ):
+                    accepted_model = reported_model
+                if not accepted_model or reported_model != accepted_model:
                     raise LocalCliError(
                         "Claude Code 응답의 모델을 확인할 수 없어 실행을 중단했습니다."
                     )

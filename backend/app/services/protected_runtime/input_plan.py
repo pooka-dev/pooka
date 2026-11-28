@@ -11,7 +11,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.runtime import CliEffort, CliEngine
+from app.schemas.runtime import CliEffort, CliEngine, CliModelId
 from app.services.protected_runtime.engines import _prepare_projection
 from app.services.protected_runtime.ner import active_profile, ner_spans
 from app.services.protected_runtime.preview import PreviewExpiredError, consume, remember
@@ -25,6 +25,7 @@ HISTORY_PREAMBLE = "Answer the final user message in this conversation.\n"
 class CliDestination(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     engine: CliEngine
+    model: CliModelId | None = None
     effort: CliEffort = "medium"
     include_recent: bool = False
     recent_limit: int = Field(default=3, ge=1, le=3)

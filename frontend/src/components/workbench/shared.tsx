@@ -105,11 +105,22 @@ export function WorkbenchStatus({
   );
 }
 
+export interface RuntimeModel {
+  id: string;
+  label: string;
+  efforts: import("@/lib/cli-chat-preferences").Effort[];
+  default_effort: import("@/lib/cli-chat-preferences").Effort | null;
+  default: boolean;
+}
+
 export interface RuntimeInfo {
   id: string;
   label: string;
   installed: boolean;
   live_input?: boolean;
+  version?: string | null;
+  models?: RuntimeModel[];
+  legacy_model?: string | null;
   auth: "unknown" | "not_required" | "not_configured" | "configured";
   protected: boolean;
   available: boolean;

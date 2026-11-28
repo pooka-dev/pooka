@@ -25,6 +25,7 @@ class RoomCliPreferences(Base):
     )
     engine: Mapped[str] = mapped_column(String(16))
     effort: Mapped[str] = mapped_column(String(16))
+    model: Mapped[str | None] = mapped_column(String(128))
 
 
 class RoomAlias(Base):
