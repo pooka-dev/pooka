@@ -102,6 +102,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $installers = @(Get-ChildItem dist -Filter *.exe -File)
           if ($installers.Count -ne 1) { throw 'Expected one Windows installer' }
+      - name: Install and run the Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Get-ChildItem dist -Filter *.exe -File
+          $installed = Join-Path $env:RUNNER_TEMP 'pooka-installer-check'
+          $process = Start-Process $installer.FullName -ArgumentList @('/S', "/D=$installed") -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer returned $($process.ExitCode)" }
+          $executable = Join-Path $installed 'pooka.exe'
+          if (-not (Test-Path $executable -PathType Leaf)) { throw 'The installer did not install pooka.exe' }
+          $env:POOKA_SMOKE_EXECUTABLE = $executable
+          npm run test:smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sum = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sum  $($installer.Name)" | Set-Content dist/SHA256SUMS -Encoding utf8
       - uses: actions/upload-artifact@v4
         with:
           name: pooka-${{ runner.os }}-${{ runner.arch }}

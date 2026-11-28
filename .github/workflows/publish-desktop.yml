@@ -59,7 +59,7 @@ jobs:
         run: |
           [[ "$APPLE_TEAM" =~ ^[A-Z0-9]{10}$ ]]
           image="candidate/pooka-${TAG#v}-macos-arm64.dmg"
-          codesign --verify --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"$APPLE_TEAM\"" "$image"
+          codesign --verify --strict -R "anchor apple generic and certificate leaf[subject.OU] = \"$APPLE_TEAM\"" "$image"
           xcrun stapler validate "$image"
           hdiutil verify "$image"
       - name: Verify the Windows signature
