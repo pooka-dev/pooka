@@ -11,9 +11,9 @@ make install officecli archify kordoc
 make desktop
 ```
 
-깨끗한 체크아웃에서 로컬 설치본을 만들려면 먼저 `make officecli archify kordoc`를 실행한다. `make desktop-package`는 프런트엔드를 빌드하고 CPython, Node, 준비한 문서 런타임, 라이선스 고지를 앱에 스테이징한다. macOS에서는 DMG, Windows에서는 NSIS 설치 파일이 `desktop/dist/`에 생성된다. 기본 번들은 CPU용 OCR·NER 라이브러리를 포함한다. NER 가중치는 사용자가 선택해 별도로 설치한다. 작은 빌드는 `POOKA_DESKTOP_EXTRAS='' make desktop-package`로 만들 수 있다.
+깨끗한 체크아웃에서 설치본을 만들려면 먼저 `make officecli kordoc`를 실행한다. `make desktop-package`는 프런트엔드를 빌드하고 CPython, Node, 준비한 문서 런타임, 라이선스 고지를 앱에 스테이징한다. macOS에서는 DMG, Windows에서는 NSIS 설치 파일이 `desktop/dist/`에 생성된다. 기본 번들은 CPU용 OCR·NER 라이브러리를 포함한다. NER 가중치는 사용자가 선택해 별도로 설치한다. 작은 빌드는 `POOKA_DESKTOP_EXTRAS='' make desktop-package`로 만들 수 있다.
 
-배포 후보 워크플로와 같은 구성을 만들려면 `make officecli kordoc`를 실행한 뒤 `POOKA_DESKTOP_BUNDLE_ARCHIFY=0 make desktop-package`를 실행한다. 이 구성에서는 Archify 런타임이 빠져 다이어그램 도구가 비활성화된다. [현재 사양](README.md)
+기본 데스크톱 패키지는 Archify 런타임을 제외하며 다이어그램 도구가 비활성화된다. 로컬 검증용으로 포함하려면 `make archify` 후 패키징 명령에 `POOKA_DESKTOP_BUNDLE_ARCHIFY=1`을 지정한다. Next.js는 원본 URL에서 이미지를 제공하며 Sharp와 libvips는 배포 번들에서 제외된다. [배포 결정](../adr/0012-release-runtime-dependencies.md)
 
 설치 리소스의 `runtime/bundled-skills.json`에는 OfficeCLI, kordoc, ego-browser와 선택해 포함한 Archify의 지시 파일, 공급자·버전·라이선스와 런타임을 기록한다. ego-browser는 사용자가 설치하는 외부 런타임으로 표시한다. 스테이징은 지시·고지·런타임 파일과 고정 버전을 검사하며 포함된 도구로 HWP·HWPX 추출과 Archify 출력을 각각 실행한다. [번들 검사](../../desktop/bundled-skills.cjs)
 

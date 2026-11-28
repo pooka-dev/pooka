@@ -1,4 +1,4 @@
-"""Diagram types, spec sanitising and model-facing references for Archify."""
+"""Diagram types, spec sanitising and condensed Archify v3.3.0 authoring rules."""
 
 import json
 import re

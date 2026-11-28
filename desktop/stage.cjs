@@ -21,7 +21,7 @@ const copy = (from, to) =>
 const backend = path.join(root, "backend");
 const web = path.join(root, "frontend");
 const pythonVersion = "3.12.12";
-const bundleArchify = process.env.POOKA_DESKTOP_BUNDLE_ARCHIFY !== "0";
+const bundleArchify = process.env.POOKA_DESKTOP_BUNDLE_ARCHIFY === "1";
 const officeBinary = win ? "officecli.exe" : "officecli";
 const nodeBin = path.join(
   here,
@@ -38,6 +38,12 @@ for (const file of [
   if (!fs.existsSync(path.join(web, file)))
     throw Error("Run npm run build in frontend first");
 }
+const nativeImagePackages = fs.globSync(
+  ["**/node_modules/sharp", "**/node_modules/@img/sharp-*"],
+  { cwd: path.join(web, ".next/standalone") },
+);
+if (nativeImagePackages.length)
+  throw Error("Sharp is present in the standalone frontend. Rebuild it without Sharp.");
 for (const tool of [
   "kordoc/extract.mjs",
   officeBinary,

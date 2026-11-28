@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Local text masking, per-execution vault and restoration for POOKA"
 requires-python = ">=3.12"
 license = "MIT"
+license-files = ["VEILKIT-LICENSE.txt"]
 dependencies = ["pyahocorasick>=2.1", "rapidfuzz>=3.10"]
 
 [build-system]
@@ -21,4 +22,3 @@ bypass-selection = true
 "document.py" = "pipeline/privacy/document.py"
 "rules.py" = "pipeline/privacy/rules.py"
 "_veilkit_detection.py" = "pipeline/privacy/_veilkit_detection.py"
-"VEILKIT-LICENSE.txt" = "pipeline/privacy/VEILKIT-LICENSE.txt"

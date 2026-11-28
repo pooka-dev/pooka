@@ -44,3 +44,7 @@ VeilKit의 문서 어댑터는 각각 처리 영역을 선언한다. POOKA는 �
 VeilKit `7e82d64b344460efac7c894a2d7fdf891f56e9f6`의 키셋 암호화 모듈을 소스에 고정한다. 기존 SQLite 행의 암호문에 이를 적용하고, POOKA 전용 키와 인증 데이터에 포함된 방 ID·리비전으로 복원 범위를 확인한다. 기존 Fernet 대응표는 읽을 수 있으며 같은 방에서 새 토큰이 추가될 때 갱신한다. 기존 토큰만 쓰는 작업에서도 저장 한도에 가까운 대응표를 다시 쓰는 부담을 피한다. 파일 토큰과 데이터베이스 스키마는 기존 계약을 유지한다.
 
 VeilKit의 독립 SQLite 저장소는 전용 파일과 변경 불가능한 키셋을 사용한다. 현재 인터페이스에서 두 저장소를 사용하면 POOKA 리비전 실패나 방 삭제 때 같은 트랜잭션으로 대응표를 정리할 수 없다. 기존 방 행에 암호화 결과를 저장해 리비전 확인, 파일 용량 제한, 방 삭제를 앱 SQLite가 처리하도록 한다. [현재 사양](../specs/protected-runtime.md#파일-가명-사본과-복원) · [MIT 고지](../../backend/pipeline/privacy/VEILKIT-LICENSE.txt)
+
+데스크톱과 백엔드 wheel은 도입한 소스의 원본 MIT 고지를 함께 배포한다. 독립 privacy와 mask-everything wheel도 각각 자체 배포 파일에 고지를 담는다. 원본 파일과 스냅샷은 제3자 고지에서 확인한다. [VeilKit 출처](../../THIRD_PARTY_NOTICES.md#veilkit--mit)
+
+백엔드 소스 배포본은 제품 코드와 마이그레이션, 빌드 설정, 고지를 포함한다. 로컬 도구 설치본과 개발 평가 자료는 체크아웃에 둔다. [배포 파일 목록](../../backend/pyproject.toml)

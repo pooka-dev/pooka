@@ -5,13 +5,21 @@ licenses are reproduced or referenced below.
 
 ## VeilKit — MIT
 
-POOKA includes the structured detector from the VeilKit Python worktree
-and adapts its Word inline hyphen handling in the protected file pipeline.
-The source snapshots and their SHA-256 values are recorded in
-[현재 사양](docs/specs/README.md).
-The original MIT notice is in
-[VEILKIT-LICENSE.txt](backend/pipeline/privacy/VEILKIT-LICENSE.txt) and ships
-with the privacy pipeline.
+POOKA uses three portions of the [VeilKit](https://github.com/pooka-dev/veilkit-oss)
+Python source. The source paths below are relative to VeilKit's
+`packages/veilkit/src/veilkit/` directory.
+
+| Source snapshot | POOKA use | Upstream snapshot SHA-256 |
+| --- | --- | --- |
+| `_detection.py` from a pre-release worktree | [Structured PII detection](backend/pipeline/privacy/_veilkit_detection.py) | `ef72c7ae361800e6199e0e554283f31b07b46fa5d919c345ffe327ae9c096ea6` |
+| `docx.py` from a pre-release worktree | [Adapted Word inline hyphen handling](backend/pipeline/file_pseudonyms/formats.py) | `4ca77e38f35c12d45eeee6e4f068a20b8d17c79d829acf451cb9af41b257abf2` |
+| `_keyset_crypto.py` at `7e82d64b344460efac7c894a2d7fdf891f56e9f6` | [Authenticated room keyset encryption](backend/app/services/pii/_veilkit_keyset_crypto.py) | `48b261bb591395d95734f8141fe3653485435f29099c79a2736bdbff0c3c0db5` |
+
+The [original MIT notice](backend/pipeline/privacy/VEILKIT-LICENSE.txt) ships
+with the desktop app and applicable Python distributions. POOKA manages file
+vaults in its own SQLite database and uses its `cryptography` dependency for
+keyset encryption. The shipped VeilKit portions need no VeilKit package,
+extras, or experiment assets.
 
 ## Dark theme palettes — MIT
 
@@ -130,9 +138,9 @@ and at <https://www.apache.org/licenses/LICENSE-2.0>.
 
 <https://github.com/tt-a1i/archify>, release v3.3.0 (commit `af3aaf3c3676`).
 
-- The Archify package (`archify.zip`) is downloaded at install / image build
-  time (`backend/scripts/install-archify.sh`, sha256-pinned) and is not stored
-  in this repository. It runs under Node.js to render diagrams; its own
+- The Archify package (`archify.zip`) is downloaded for local development by
+  `backend/scripts/install-archify.sh` (sha256-pinned). Release builds exclude
+  the renderer and its artwork. The optional package runs under Node.js and its
   `LICENSE`, `LICENSE-MIT`, `NOTICE` and `THIRD_PARTY_NOTICES.md` (bundled
   fonts, brand marks) ship inside the package.
 - `backend/skills/archify/SKILL.md` is adapted from Archify's `SKILL.md` and
@@ -197,10 +205,6 @@ The wheel includes `LICENSE` and `MODEL_LICENSES.md`. Preserve both notices in d
 The synthetic quote fixtures in `backend/tests/fixtures/documents/` were created for this repository. OfficeCLI produced the workbook, kordoc generated the HWPX, and the fixture-generation tool `@rhwp/core` 0.9.0 exported the binary HWP 5 file. [rhwp](https://github.com/edwardkim/rhwp)
 
 ### Desktop document privacy
-
-POOKA vendors VeilKit's structured detector and its encrypted keyset codec. The
-keyset codec comes from revision `7e82d64b344460efac7c894a2d7fdf891f56e9f6` and
-uses the runtime's existing `cryptography` dependency. [VeilKit MIT notice](backend/pipeline/privacy/VEILKIT-LICENSE.txt)
 
 Aho-Corasick matching uses pyahocorasick (BSD-3-Clause and public-domain portions as declared by its wheel). The regex package declares Apache-2.0 AND CNRI-Python. RapidFuzz (MIT) scores aliases for human review. The optional CPU tier uses ONNX Runtime (MIT), Hugging Face Tokenizers (Apache-2.0) and NumPy (BSD-3-Clause). [pyahocorasick](https://github.com/WojciechMula/pyahocorasick) · [RapidFuzz](https://github.com/rapidfuzz/RapidFuzz) · [ONNX Runtime](https://github.com/microsoft/onnxruntime) · [Tokenizers](https://github.com/huggingface/tokenizers) · [NumPy](https://github.com/numpy/numpy)
 

@@ -56,6 +56,10 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  images: { unoptimized: true },
+  outputFileTracingExcludes: {
+    "**": ["**/node_modules/sharp/**", "**/node_modules/@img/sharp-*/**"],
+  },
 
   // Relative destinations keep the packaged loopback origin and port intact.
   async redirects() {

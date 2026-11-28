@@ -17,6 +17,9 @@ bun dev            # start the dev server on http://127.0.0.1:3000
 
 Or run it in Docker from the project root: `make dev-frontend`.
 
+Next.js serves images at their original URLs. Its standalone build excludes
+Sharp and libvips, which are optional dependencies of Next.js.
+
 ## Environment
 
 Copy `.env.example` to `.env.local` and adjust as needed:

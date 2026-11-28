@@ -8,7 +8,7 @@ The main open-source integrations are listed below.
 | [A2UI](https://github.com/a2ui-project/a2ui) protocol v1.0 | Apache-2.0 | The agent answers with native UI (cards, forms, buttons) instead of only text | `a2ui-agent-sdk` (PyPI) on the backend, `@a2ui/react` + `@a2ui/web_core` (npm) on the frontend |
 | [OfficeCLI](https://github.com/iOfficeAI/OfficeCLI) v1.0.163 | Apache-2.0 | The agent creates, edits and renders .docx / .xlsx / .pptx | Pinned binary (`backend/scripts/install-officecli.sh`, Docker stage) + vendored skills in `backend/skills/` |
 | [kordoc](https://github.com/chrisryugj/kordoc) 4.25.14 | MIT | The agent reads Markdown extracted from HWP and HWPX attachments | Pinned npm package called by the file upload service. See [File Processing](file-processing.md#hancom-attachments). |
-| [Archify](https://github.com/tt-a1i/archify) v3.3.0 | Apache-2.0 for the software; see [asset notices](../THIRD_PARTY_NOTICES.md#archify--apache-license-20) | The agent draws checked diagrams (10 types) as an interactive viewer + SVG | Pinned package run by Node.js (`backend/scripts/install-archify.sh`, Docker stage) + an adapted skill in `backend/skills/archify/` |
+| [Archify](https://github.com/tt-a1i/archify) v3.3.0 | Apache-2.0 for the software; see [asset notices](../THIRD_PARTY_NOTICES.md#archify--apache-license-20) | The agent draws checked diagrams (10 types) as an interactive viewer + SVG | Pinned package run by Node.js (`make archify` or local Compose) + an adapted skill in `backend/skills/archify/`. Release builds exclude the renderer. |
 | [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) 2.3.0 | MIT | Local CLI clients can call the Archify diagram tools over stdio | Optional `archify-mcp` extra. See [Local CLI agents](#local-cli-agents). |
 
 Ordinary desktop chat runs Claude Code or Codex over a local child process. The following diagrams describe the developer WebSocket and document tools. [Desktop chat, models and effort](specs/protected-runtime.md)
@@ -331,10 +331,10 @@ local app and open `/chat?demo=1`.
 For ordinary chat, sign in using Claude Code or Codex and choose an effort
 level in pooka. [Model configuration](../ENV_VARS.md#llm--ai)
 
-The backend Docker image includes the pinned OfficeCLI binary with ICU, the
-pinned Archify package and kordoc from its npm lockfile. Archify and kordoc share
-Node.js 22 from the kordoc build stage. The build checks OfficeCLI and kordoc
-versions, checks the syntax of the kordoc runner and renders an Archify sample.
+The backend release image includes the pinned OfficeCLI binary with ICU and
+kordoc from its npm lockfile. The build checks both versions and the kordoc
+runner's syntax. Local Compose adds Archify in the development image and
+checks a sample render with the same Node.js 22 runtime.
 
 ## Tests
 

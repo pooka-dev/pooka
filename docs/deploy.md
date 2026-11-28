@@ -43,6 +43,10 @@ are bound to loopback. The backend stores SQLite and files in the
 single-service helpers for the same stack. See
 [commands](commands.md#local-containers-optional).
 
+The local Compose backend uses the `development-archify` build target for
+diagram testing. The default Docker build and CI use the `release` target,
+which excludes the Archify renderer and its artwork.
+
 The frontend container uses Node.js and the checked-in npm lockfile. The source-run frontend is available with Bun
 or npm. See the
 [현재 사양](specs/README.md).

@@ -3,7 +3,13 @@ name = "pooka"
 version = "0.1.0"
 description = "The local API and document agent runtime for pooka"
 requires-python = ">=3.12"
-license = { text = "MIT" }
+license = "MIT AND Apache-2.0"
+license-files = [
+    "pipeline/LICENSE",
+    "pipeline/privacy/VEILKIT-LICENSE.txt",
+    "skills/ARCHIFY-LICENSE",
+    "skills/ARCHIFY-NOTICE",
+]
 authors = [
     { name = "Your Name", email = "your@email.com" },
 ]
@@ -80,14 +86,29 @@ agent_kit = "cli.commands:main"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.build.targets.sdist]
+include = [
+    "/alembic",
+    "/alembic.ini",
+    "/app",
+    "/cli",
+    "/pipeline",
+    "/pyproject.toml",
+    "/skills",
+    "/uv.lock",
+]
+
 [tool.hatch.build.targets.wheel]
 packages = ["app", "cli", "pipeline"]
-exclude = ["/pipeline/LICENSE", "/pipeline/pyproject.toml", "/pipeline/**/pyproject.toml"]
+exclude = [
+    "/pipeline/LICENSE",
+    "/pipeline/**/VEILKIT-LICENSE.txt",
+    "/pipeline/pyproject.toml",
+    "/pipeline/**/pyproject.toml",
+]
 
 [tool.hatch.build.targets.wheel.force-include]
 "skills/archify/SKILL.md" = "app/services/diagram/archify_skill.md"
-"skills/ARCHIFY-LICENSE" = "app/services/diagram/ARCHIFY-LICENSE"
-"skills/ARCHIFY-NOTICE" = "app/services/diagram/ARCHIFY-NOTICE"
 
 [tool.ruff]
 target-version = "py311"
