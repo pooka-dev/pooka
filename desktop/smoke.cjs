@@ -167,7 +167,7 @@ async function approveWorkbook(app, page, root) {
   assert.equal(approved.status, "APPROVED");
   assert.equal(approved.is_current, true);
   const url = new URL(approval.url()).pathname.replace(/\/approve$/, "/approved-file");
-  const destination = path.join(fs.realpathSync(root), "승인본-사본.xlsx");
+  const destination = path.join(await fs.promises.realpath(root), "승인본-사본.xlsx");
   await page.getByRole("button", { name: "근거와 기준값 확인" }).click();
   await page.getByRole("checkbox", { name: /15000/ }).first().check();
   await page.getByText("변경 값 직접 입력", { exact: true }).click();
@@ -222,7 +222,14 @@ async function approveWorkbook(app, page, root) {
       globalThis.smokeCompleteApprovedDialog({ canceled: false, filePath: target });
     }, destination);
   }
-  await page.getByText("저장 위치 · " + destination).waitFor({ timeout: 15000 });
+  const exported = page.getByRole("status").filter({ hasText: "저장 위치 ·" });
+  try {
+    await exported.waitFor({ timeout: 15000 });
+  } catch (error) {
+    throw new Error("Native export status: " + (await page.getByRole("alert").allTextContents()).join(" "), { cause: error });
+  }
+  const displayed = (await exported.innerText()).split("저장 위치 ·")[1].trim();
+  assert.equal(await fs.promises.realpath(displayed), await fs.promises.realpath(destination));
   const bytes = await page.evaluate(async (url) => {
     const response = await fetch(url);
     return [...new Uint8Array(await response.arrayBuffer())];
