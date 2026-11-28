@@ -21,7 +21,7 @@ async function openSavedRoom(page: Page) {
   const room = await response.json();
   await page.goto("/chat?id=" + room.id);
   await page.getByRole("button", { name: "선택 쿠키 거부" }).click();
-  await expect(page.getByRole("heading", { name: "문서 작업", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "문서 작업", exact: true })).toBeVisible({ timeout: 20_000 });
   return room.id as string;
 }
 
@@ -765,4 +765,43 @@ test("an unavailable schedule check can be deferred without losing chat and loca
   await expect(page.getByRole("button", { name: "예약 조회 다시 하기" })).toBeVisible();
   await openWorkbench(page);
   await expect(page.getByRole("button", { name: "작업용 채팅방 만들기" })).toBeVisible();
+});
+
+test("a user edits an existing Excel cell and approves it without a source file", async ({ page }) => {
+  test.setTimeout(90_000);
+  const room = await openSavedRoom(page);
+  await openWorkbench(page);
+  await page.getByLabel("기준 통합문서 업로드").setInputFiles(path.join(fixtures, "master.xlsx"));
+  await page.getByRole("button", { name: "장부 편집", exact: true }).click();
+
+  const grid = page.getByTestId("workbook-grid");
+  await expect(grid).toBeVisible();
+  const canvases = await grid.locator("canvas").all();
+  let sheet = null;
+  for (const canvas of canvases) {
+    const rect = await canvas.boundingBox();
+    if (rect && rect.width > 250 && rect.height > 270) sheet = rect;
+  }
+  expect(sheet).not.toBeNull();
+  await page.mouse.click(sheet!.x + 164, sheet!.y + 102);
+  await page.keyboard.type("15000");
+  await page.keyboard.press("Enter");
+
+  const edited = page.waitForResponse((response) =>
+    response.url().includes(`/conversations/${room}/documents/workbooks/`) &&
+    response.url().endsWith("/edits") && response.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "초안 저장 및 검토" }).click();
+  const response = await edited;
+  expect(response.status(), await response.text()).toBe(201);
+  const copy = await response.json();
+  expect(copy.changes).toMatchObject([{ origin: "user", evidence_refs: [], value: 15000 }]);
+  expect(copy.targets).toMatchObject([{ cell: "B4", expected_value: 12000 }]);
+  await expect(page.getByText("사용자 직접 수정", { exact: true })).toBeVisible();
+  const downloads = await page.getByRole("link", { name: "저장된 편집 사본 받기" }).all();
+  const draft = await page.request.get((await downloads[0]!.getAttribute("href"))!);
+  expect(draft.ok()).toBeTruthy();
+  expect(draft.headers()["content-type"]).toContain("spreadsheetml");
+  await page.getByRole("button", { name: "검토한 초안 확정" }).click();
+  await expect(page.getByText("현재 확정본", { exact: true })).toBeVisible();
 });

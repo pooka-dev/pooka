@@ -16,6 +16,7 @@ class WorkbookHead(Base):
     workbook_id: Mapped[UUID] = mapped_column(
         ForeignKey("chat_files.id", ondelete="CASCADE"), primary_key=True
     )
+    edit_draft_id: Mapped[UUID | None] = mapped_column()
     current_file_id: Mapped[UUID] = mapped_column(ForeignKey("chat_files.id"), nullable=False)
 
 
@@ -28,6 +29,7 @@ class DocumentRun(Base, TimestampMixin):
     workbook_id: Mapped[UUID] = mapped_column(ForeignKey("chat_files.id", ondelete="CASCADE"))
     source_id: Mapped[UUID] = mapped_column(ForeignKey("chat_files.id", ondelete="CASCADE"))
     base_version_id: Mapped[UUID] = mapped_column(ForeignKey("chat_files.id"))
+    edit_revision_id: Mapped[UUID | None] = mapped_column()
     base_sha256: Mapped[str] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(32))
     evidence_ir: Mapped[dict] = mapped_column(JSON)

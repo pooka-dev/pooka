@@ -11,6 +11,9 @@ import type { ChatMessageFile } from "@/types";
 import { ManualChange } from "./manual-change";
 import { DraftEditor } from "./draft-editor";
 import { DocumentInputs } from "./document-inputs";
+import { WorkbookEditor, type EditorRequest } from "./workbook-editor";
+import { HancomPreview } from "./hancom-preview";
+import { draftDownload } from "@/api/document-editor";
 import { FilePseudonymPanel } from "./file-pseudonym-panel";
 import { ApprovedDocumentActions } from "./approved-document-actions";
 import {
@@ -70,6 +73,8 @@ function RunCard({
   selectNewRun,
   roomId,
   refresh,
+  editorDirty,
+  onApproval,
 }: {
   run: DocumentRun;
   path: string;
@@ -77,10 +82,13 @@ function RunCard({
   selectNewRun: (r: DocumentRun) => void;
   roomId: string;
   refresh: () => Promise<unknown>;
+  editorDirty: boolean;
+  onApproval: (workbook: string) => void;
 }) {
   const ui = useWorkspaceText();
   const action = useWorkbenchAction(refresh);
   const [confirm, setConfirm] = useState(false);
+  const blockStaleEdit = editorDirty && !!run.edit_revision_id;
   const readyToApprove = run.status === "REVIEW_REQUIRED" || run.status === "DRAFT_READY";
   const restore = run.status === "APPROVED" && !run.is_current && !!current?.draft_file_id;
   return (
@@ -94,7 +102,7 @@ function RunCard({
         </WorkbenchStatus>
       </div>
       <div className="text-body space-y-1">
-        <p className="wrap-anywhere">{ui("근거 파일 ·")}{" "}
+        {run.evidence.length > 0 && <p className="wrap-anywhere">{ui("근거 파일 ·")}{" "}
           <a
             className="text-link underline underline-offset-2"
             href={getFileUrl(run.source_id) + "?disposition=attachment"}
@@ -102,7 +110,7 @@ function RunCard({
           >
             {run.source_filename}
           </a>
-        </p>
+        </p>}
         <p className={hintClass}>{ui("기준 버전 ·")} {run.base_version_id}</p>
         {run.status === "APPROVED" && <p className={hintClass}>{ui("확정 버전 ·")} {run.id.slice(0, 8)}</p>}
       </div>
@@ -118,12 +126,17 @@ function RunCard({
       )}
       {/* Without A2UI frames the surface falls back to the trusted rows and keeps run notices. */}
       <ReviewSurface run={run} />
-      {run.status === "READY" && (
+      {run.status === "READY" && blockStaleEdit && <p role="status">{ui("셀 수정이 끝나면 새 AI 요청을 준비하세요.")}</p>}
+      {run.status === "READY" && !blockStaleEdit && (
         <DraftEditor run={run} roomId={roomId} path={path} refresh={refresh} />
       )}
       {readyToApprove && (
         <div className="space-y-3">
-          <ManualChange run={run} path={path} complete={selectNewRun} />
+          {run.changes.every((change) => change.evidence_refs.length > 0) &&
+            <ManualChange run={run} path={path} complete={selectNewRun} />}
+          {run.draft_file_id && <Button asChild variant="outline">
+            <a href={draftDownload(roomId, run.id)} download>{ui("저장된 편집 사본 받기")}</a>
+          </Button>}
           {run.status === "REVIEW_REQUIRED" && (
             <label className="text-body flex items-start gap-2">
               <input
@@ -136,14 +149,15 @@ function RunCard({
           )}
           <Button
             size="decision"
-            disabled={action.isPending || (run.status === "REVIEW_REQUIRED" && !confirm)}
+            disabled={blockStaleEdit || action.isPending || (run.status === "REVIEW_REQUIRED" && !confirm)}
             onClick={() =>
-              action.mutate(() =>
-                apiClient.post(path + "/approve", {
+              action.mutate(async () => {
+                await apiClient.post(path + "/approve", {
                   base_version_id: run.base_version_id,
                   confirm_unverified: confirm,
-                }),
-              )
+                });
+                onApproval(run.workbook_id);
+              })
             }
           >{ui("검토한 초안 확정")}
           </Button>
@@ -202,15 +216,35 @@ export function DocumentPanel({
   files,
   snapshot,
   selectedRunId,
+  onEditorDirty,
 }: {
   roomId: string;
   files: ChatMessageFile[];
   snapshot?: { id: string; filename: string };
   selectedRunId?: string;
+  onEditorDirty: (dirty: boolean) => void;
 }) {
   const ui = useWorkspaceText();
   const path = roomPath(roomId) + "/documents/runs";
   const [page, setPage] = useState(0);
+  const [workbook, setWorkbook] = useState<string>();
+  const [editorDirty, setEditorDirty] = useState(false);
+  const [editorEpoch, setEditorEpoch] = useState(0);
+  const [hancom, setHancom] = useState<{ id: string; filename: string }>();
+  const [editorRequest, setEditorRequest] = useState<EditorRequest>();
+  const opener = useRef<HTMLElement | null>(null);
+  const aiForm = useRef<HTMLDivElement>(null);
+
+  function openBook(id: string) {
+    opener.current = document.activeElement as HTMLElement | null;
+    setWorkbook(id);
+  }
+  function closeBook() {
+    setWorkbook(undefined);
+    setEditorDirty(false);
+    onEditorDirty(false);
+    opener.current?.focus();
+  }
   const pageSize = 20;
   const heads = useWorkbenchData<DocumentRun[]>(path + "?current_only=true&limit=100");
   const query = useWorkbenchData<DocumentRun[]>(
@@ -258,6 +292,7 @@ export function DocumentPanel({
             <div key={r.id} className="flex flex-wrap items-center gap-2">
               <FileSpreadsheet className="size-4" aria-hidden />
               <span className="text-body mr-auto min-w-0 wrap-anywhere">{r.workbook_filename}</span>
+              <Button type="button" size="sm" variant="outline" disabled={!!workbook} onClick={() => openBook(r.workbook_id)}>{ui("장부 편집")}</Button>
               <Button size="sm" variant="outline" onClick={() => {
                 if (r.id === renderedRunId) detail.current?.focus();
                 else {
@@ -269,8 +304,37 @@ export function DocumentPanel({
           ))}
         </section>
       )}
+      {files.some((file) => /\.(xlsx|hwp|hwpx)$/i.test(file.filename)) && (
+        <section className={sectionClass}>
+          <h3 className="text-heading font-semibold">{ui("방에 올린 문서")}</h3>
+          <div className="flex flex-wrap gap-2">
+            {files.filter((file) => /\.(xlsx|hwp|hwpx)$/i.test(file.filename)).map((file) => (
+              <Button key={file.id} type="button" variant="outline" disabled={/\.xlsx$/i.test(file.filename) && !!workbook}
+                onClick={() => {
+                  if (/\.xlsx$/i.test(file.filename)) openBook(file.id);
+                  else setHancom(file);
+                }}>{file.filename}</Button>
+            ))}
+          </div>
+        </section>
+      )}
+      <div className={workbook && hancom ? "grid gap-4 xl:grid-cols-2" : "space-y-4"}>
+        {workbook && <WorkbookEditor key={workbook + ":" + editorEpoch} room={roomId} workbook={workbook} onSaved={selectNewRun}
+          onClose={closeBook}
+          onDirtyChange={(dirty) => {
+            setEditorDirty(dirty);
+            onEditorDirty(dirty);
+            if (dirty) setEditorRequest(undefined);
+          }}
+          onAsk={(request) => { setEditorRequest(request); requestAnimationFrame(() => aiForm.current?.focus()); }} />}
+        {hancom && <HancomPreview key={hancom.id} room={roomId} document={hancom.id} filename={hancom.filename} onClose={() => setHancom(undefined)} />}
+      </div>
       <FilePseudonymPanel key={roomId} roomId={roomId} />
-      <DocumentInputs
+      <div ref={aiForm} tabIndex={-1}>
+      <DocumentInputs key={editorRequest?.edit_id + ":" + editorRequest?.cell}
+        editorRequest={editorRequest}
+        openBook={workbook ? undefined : openBook}
+        openHancom={(file) => setHancom(file)}
         roomId={roomId}
         path={path}
         files={files}
@@ -278,6 +342,7 @@ export function DocumentPanel({
         snapshot={snapshot}
         created={selectNewRun}
       />
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-heading font-semibold">{ui("작업 · 버전 기록")}</h3>
         <Button variant="ghost" size="sm" disabled={query.isFetching} onClick={refresh}>{ui("새로고침")}
@@ -325,6 +390,13 @@ export function DocumentPanel({
             path={"/workbench/" + path + "/" + run.id}
             current={current.find((r) => r.workbook_id === run.workbook_id)}
             refresh={refresh}
+            editorDirty={editorDirty && run.workbook_id === workbook}
+            onApproval={(approved) => {
+              if (approved === workbook && !editorDirty) {
+                setEditorRequest(undefined);
+                setEditorEpoch((epoch) => epoch + 1);
+              }
+            }}
           />
         </section>
       )}

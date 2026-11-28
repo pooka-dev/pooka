@@ -8,6 +8,7 @@ import {
   entityBindingPayload,
   EntityBindingFields,
 } from "./entity-binding-fields";
+import type { EditorRequest } from "./workbook-editor";
 import { ImageRedactionPanel } from "./image-redaction-panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -93,6 +94,9 @@ export function DocumentInputs({
   runs,
   snapshot,
   created,
+  editorRequest,
+  openBook,
+  openHancom,
 }: {
   roomId: string;
   path: string;
@@ -100,12 +104,15 @@ export function DocumentInputs({
   runs: DocumentRun[];
   snapshot?: InputFile;
   created: (run: DocumentRun) => void;
+  editorRequest?: EditorRequest;
+  openBook?: (id: string) => void;
+  openHancom: (file: InputFile) => void;
 }) {
   const ui = useWorkspaceText();
   const formId = useId();
-  const [book, setBook] = useState<InputFile>();
+  const [book, setBook] = useState<InputFile | undefined>(editorRequest?.book);
   const [source, setSource] = useState<InputFile | undefined>(snapshot);
-  const [sheet, setSheet] = useState("");
+  const [sheet, setSheet] = useState(editorRequest?.sheet ?? "");
   const [additional, setAdditional] = useState("");
   const [binding, setBinding] = useState(emptyEntityBinding);
   function selectBook(file?: InputFile) {
@@ -116,7 +123,7 @@ export function DocumentInputs({
     setSource(file);
     if (file?.id !== source?.id) setBinding(emptyEntityBinding);
   }
-  const [cell, setCell] = useState("");
+  const [cell, setCell] = useState(editorRequest?.cell ?? "");
   const action = useWorkbenchAction(() => {});
   return (
     <form
@@ -142,6 +149,7 @@ export function DocumentInputs({
           const entityBinding = entityBindingPayload(binding, [target, ...extra]);
           const run = await apiClient.post<DocumentRun>("/workbench/" + path, {
             workbook_id: book.id,
+            ...(book.id === editorRequest?.book.id ? { edit_id: editorRequest.edit_id } : {}),
             ...(extra.length ? { additional_targets: extra } : {}),
             source_id: source.id,
             ...target,
@@ -176,6 +184,11 @@ export function DocumentInputs({
             ...(snapshot ? [snapshot] : []),
           ]}
         />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {book && openBook && <Button type="button" variant="outline" onClick={() => openBook(book.id)}>{ui("장부 편집")}</Button>}
+        {source && /\.hwp[x]?$/i.test(source.filename) &&
+          <Button type="button" variant="outline" onClick={() => openHancom(source)}>{ui("한글 페이지 보기")}</Button>}
       </div>
       <ImageRedactionPanel
         conversationId={roomId}

@@ -39,19 +39,84 @@ async def head(db: AsyncSession, room: UUID, book: UUID) -> UUID:
     return result.scalar_one()
 
 
-async def publish(db: AsyncSession, room: UUID, book: UUID, expected: UUID, version: UUID) -> None:
+async def publish(
+    db: AsyncSession,
+    room: UUID,
+    book: UUID,
+    expected: UUID,
+    version: UUID,
+    *,
+    edit_id: UUID | None = None,
+) -> None:
+    query = update(WorkbookHead).where(
+        WorkbookHead.conversation_id == room,
+        WorkbookHead.workbook_id == book,
+        WorkbookHead.current_file_id == expected,
+    )
+    if edit_id is not None:
+        query = query.where(WorkbookHead.edit_draft_id == edit_id)
     result = await db.execute(
-        update(WorkbookHead)
-        .where(
-            WorkbookHead.conversation_id == room,
-            WorkbookHead.workbook_id == book,
-            WorkbookHead.current_file_id == expected,
+        query.values(current_file_id=version, edit_draft_id=None).returning(
+            WorkbookHead.current_file_id
         )
-        .values(current_file_id=version)
-        .returning(WorkbookHead.current_file_id)
     )
     if result.scalar_one_or_none() is None:
         raise conflict()
+
+
+async def edit_revision(db: AsyncSession, room: UUID, workbook: UUID) -> UUID | None:
+    return await db.scalar(
+        select(WorkbookHead.edit_draft_id).where(
+            WorkbookHead.conversation_id == room, WorkbookHead.workbook_id == workbook
+        )
+    )
+
+
+async def set_edit_revision(
+    db: AsyncSession, room: UUID, workbook: UUID, base: UUID, expected: UUID | None, revision: UUID
+) -> None:
+    reference = await db.scalar(
+        update(WorkbookHead)
+        .where(
+            WorkbookHead.conversation_id == room,
+            WorkbookHead.workbook_id == workbook,
+            WorkbookHead.current_file_id == base,
+            WorkbookHead.edit_draft_id == expected,
+        )
+        .values(edit_draft_id=revision)
+        .returning(WorkbookHead.edit_draft_id)
+    )
+    if reference is None:
+        raise conflict()
+
+
+async def has_other_room_file(db: AsyncSession, room: UUID, file: UUID) -> bool:
+    references = (
+        select(DocumentRun.conversation_id)
+        .where(
+            or_(
+                DocumentRun.workbook_id == file,
+                DocumentRun.source_id == file,
+                DocumentRun.base_version_id == file,
+                DocumentRun.draft_file_id == file,
+            )
+        )
+        .union(
+            select(WorkbookHead.conversation_id).where(
+                or_(WorkbookHead.workbook_id == file, WorkbookHead.current_file_id == file)
+            ),
+            select(DocumentImage.conversation_id).where(
+                or_(
+                    DocumentImage.original_id == file,
+                    DocumentImage.text_id == file,
+                    DocumentImage.redacted_id == file,
+                )
+            ),
+        )
+        .subquery()
+    )
+    rooms = set(await db.scalars(select(references.c.conversation_id)))
+    return bool(rooms) and room not in rooms
 
 
 async def create(db: AsyncSession, **fields: Any) -> DocumentRun:
