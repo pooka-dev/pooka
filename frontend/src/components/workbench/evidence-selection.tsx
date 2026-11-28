@@ -1,3 +1,4 @@
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { checkboxClass, type DocumentRun } from "./shared";
 
 export function EvidenceSelection({
@@ -11,9 +12,10 @@ export function EvidenceSelection({
   onChange: (refs: string[]) => void;
   disabled: boolean;
 }) {
+  const ui = useWorkspaceText();
   return (
     <fieldset className="rounded-card min-w-0 space-y-2 border p-3" disabled={disabled}>
-      <legend className="text-body px-1 font-medium">사용할 근거 선택</legend>
+      <legend className="text-body px-1 font-medium">{ui("사용할 근거 선택")}</legend>
       <div className="max-h-52 space-y-2 overflow-y-auto">
         {run.evidence.map((e) => (
           <label key={e.evidence_ref} className="text-body flex items-start gap-2">

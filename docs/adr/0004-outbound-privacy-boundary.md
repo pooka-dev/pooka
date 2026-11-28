@@ -7,7 +7,7 @@
 
 ## 맥락
 
-보호 문서와 웹 변경 요약은 사용자가 고른 외부 모델(`managed`, `company`, `claude-managed`)로 나갈 수 있다. 처음 계획은 템플릿의 암호화 대응표를 기기에 저장하고 `[PII:PER_01]` 형식 토큰을 쓰는 것이었다. 003의 로컬 PII 구현과 v1 테스트셋 결정([261126_011 사용자 결정 1~8](../../agent-work/2611-desktop-first/done/261126_011_stage-eval-contracts.md#결정), 261126_001 묶음 1~7)에서 아래 경계가 확정됐다. 이 결정들은 원문이 기기 밖으로 나가는 조건을 바꾸므로 태스크가 아니라 ADR로 남긴다.
+보호 문서와 웹 변경 요약은 사용자가 고른 외부 모델(`managed`, `company`, `claude-managed`)로 나갈 수 있다. 처음 계획은 템플릿의 암호화 대응표를 기기에 저장하고 `[PII:PER_01]` 형식 토큰을 쓰는 것이었다. 003의 로컬 PII 구현과 v1 테스트셋 결정([검증 가이드](../testing.md), 261126_001 묶음 1~7)에서 아래 경계가 확정됐다. 이 결정들은 원문이 기기 밖으로 나가는 조건을 바꾸므로 태스크가 아니라 ADR로 남긴다.
 
 ## 결정
 
@@ -35,4 +35,4 @@
 - NER을 설치하지 않은 사용자는 외부 실행기로 글자가 있는 보호 문서를 보낼 수 없다.
 - 앱을 다시 열면 진행 중이던 보호 작업은 처음부터 다시 미리보기를 만든다.
 
-[보호 실행 사양](../specs/protected-runtime.md#마스킹과-전송-전-확인) · [웹 요약 차단](../specs/desktop-runtime.md#웹-읽기와-로그인) · [003 로컬 PII와 전송 경계](../../agent-work/2611-desktop-first/progress/261125_003_local-pii-and-model-routing.md) · [v1 테스트셋 결정](../../agent-work/2611-desktop-first/done/261126_001_agent-corpus-green.md)
+[보호 실행 사양](../specs/protected-runtime.md#마스킹과-전송-전-확인) · [웹 요약 차단](../specs/desktop-runtime.md#웹-읽기와-로그인) · [현재 사양](../specs/README.md)

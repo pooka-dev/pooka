@@ -1,0 +1,30 @@
+{
+  "defaults": {
+    "locale": "en",
+    "density": 32,
+    "roomWidth": 240,
+    "readingWidth": 960,
+    "readingFullWidth": false,
+    "theme": "system",
+    "darkTheme": "default",
+    "accent": "default",
+    "uiScale": 100,
+    "uiFont": "app",
+    "chatFont": "app",
+    "chatSize": 14,
+    "chatLineHeight": 145
+  },
+  "ranges": {
+    "density": { "min": 24, "max": 64, "step": 1 },
+    "roomWidth": { "min": 160, "max": 420, "step": 1 },
+    "readingWidth": { "min": 480, "max": 1440, "step": 1 },
+    "uiScale": { "min": 70, "max": 200, "step": 1 },
+    "chatSize": { "min": 10, "max": 32, "step": 1 },
+    "chatLineHeight": { "min": 110, "max": 220, "step": 5 }
+  },
+  "legacy": {
+    "density": { "compact": 28, "standard": 32, "comfortable": 40 },
+    "roomWidth": { "narrow": 200, "standard": 240, "wide": 288 },
+    "readingWidth": { "focused": 736, "standard": 960 }
+  }
+}

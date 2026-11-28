@@ -7,5 +7,7 @@ if (process.isMainFrame && /^[0-9]{1,5}$/.test(port || "")) {
     apiPort: Number(port),
     getWorkspaceView: () => ipcRenderer.invoke("pooka:get-workspace-view"),
     setWorkspaceView: (view) => ipcRenderer.invoke("pooka:set-workspace-view", view),
+    saveApprovedDocument: (room, run, filename) =>
+      ipcRenderer.invoke("pooka:save-approved-document", room, run, filename),
   });
 }

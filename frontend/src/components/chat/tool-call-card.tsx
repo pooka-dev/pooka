@@ -1,4 +1,5 @@
 "use client";
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useState, type MouseEvent } from "react";
 import { Card, CardContent, Button } from "@/components/ui";
 import type { ToolCall } from "@/types";
@@ -32,9 +33,7 @@ interface ToolCallCardProps {
 }
 
 export function ToolCallCard({ toolCall, defaultExpanded = false }: ToolCallCardProps) {
-  // Collapsed by default — the bar acts as the toggle. `showRaw` swaps the
-  // formatted view for args + raw output (the </> button). Charts are the
-  // exception: they're only useful when visible, so expand them by default.
+  const ui = useWorkspaceText();
   const [expanded, setExpanded] = useState(
     defaultExpanded ||
       toolCall.name === "ask_user" ||
@@ -42,8 +41,6 @@ export function ToolCallCard({ toolCall, defaultExpanded = false }: ToolCallCard
   );
   const [showRaw, setShowRaw] = useState(false);
 
-  // Short input hint shown in the collapsed bar — the query for search
-  // tools, the URL for fetch_url, etc. (any tool with a url/query arg).
   const urlArg = toolCall.args?.url;
   const queryArg = toolCall.args?.query;
   const inputHint =
@@ -69,7 +66,6 @@ export function ToolCallCard({ toolCall, defaultExpanded = false }: ToolCallCard
       : null;
   const isWebSearch = webResults !== null;
   const isAskUser = toolCall.name === "ask_user";
-  // In this template only skills are deferred, so every capability loaded is one.
   const isLoadSkill = toolCall.name === LOAD_SKILL_TOOL;
   const loadedSkillName =
     isLoadSkill && typeof toolCall.args?.id === "string" ? toolCall.args.id : null;
@@ -116,8 +112,6 @@ export function ToolCallCard({ toolCall, defaultExpanded = false }: ToolCallCard
     setExpanded(true);
   };
 
-  // While still running: narrate what the agent is doing instead of the finished label,
-  // and swap the chevron/raw toggle for a spinner — the header becomes a step caption.
   const isRunning = toolCall.status === "running" || toolCall.status === "pending";
   const isError = toolCall.status === "error";
   const liveCaption = toolCaption(toolCall.name);
@@ -173,13 +167,13 @@ export function ToolCallCard({ toolCall, defaultExpanded = false }: ToolCallCard
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {isRunning ? (
-            <Loader2 className="text-brand h-4 w-4 animate-spin" aria-label="Running" />
+            <Loader2 className="text-brand h-4 w-4 animate-spin" aria-label={ui("Running")} />
           ) : (
             <>
               {isError ? (
-                <XCircle className="text-destructive pop-in h-4 w-4 shrink-0" aria-label="Failed" />
+                <XCircle className="text-destructive pop-in h-4 w-4 shrink-0" aria-label={ui("Failed")} />
               ) : (
-                <CheckCircle2 className="text-brand pop-in h-4 w-4 shrink-0" aria-label="Done" />
+                <CheckCircle2 className="text-brand pop-in h-4 w-4 shrink-0" aria-label={ui("Done")} />
               )}
               <Button
                 variant="ghost"
@@ -204,7 +198,6 @@ export function ToolCallCard({ toolCall, defaultExpanded = false }: ToolCallCard
         </div>
       </div>
 
-      {/* Live progress shimmer — only while the step is in flight. */}
       {isRunning && (
         <div className="step-progress pointer-events-none absolute inset-x-0 bottom-0 h-0.5" />
       )}

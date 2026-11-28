@@ -6,8 +6,9 @@
  * controllable state instead of the Radix internal hook, 28px navigation and a per-day note slot
  * for occurrence counts from the schedule contract.
  */
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { addDays, format, isSameDay } from "date-fns";
-import { ko } from "date-fns/locale";
+import { enUS, ko } from "date-fns/locale";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { createContext, type HTMLAttributes, type ReactNode, useContext } from "react";
 
@@ -103,6 +104,7 @@ export const MiniCalendarNavigation = ({
   onClick,
   ...props
 }: MiniCalendarNavigationProps) => {
+  const ui = useWorkspaceText();
   const { onNavigate, days } = useMiniCalendar();
   const Icon = direction === "prev" ? ChevronLeft : ChevronRight;
   return (
@@ -110,7 +112,7 @@ export const MiniCalendarNavigation = ({
       type="button"
       variant="ghost"
       size="icon-sm"
-      aria-label={direction === "prev" ? `이전 ${days}일` : `다음 ${days}일`}
+      aria-label={direction === "prev" ? ui("이전 {0}일", [days]) : ui("다음 {0}일", [days])}
       onClick={(event) => {
         onNavigate(direction);
         onClick?.(event);
@@ -150,16 +152,18 @@ export const MiniCalendarDay = ({
   className,
   ...props
 }: MiniCalendarDayProps) => {
+  const ui = useWorkspaceText();
   const { selectedDate, onDateSelect, today: currentDay } = useMiniCalendar();
   const selected = Boolean(selectedDate && isSameDay(date, selectedDate));
   const today = isSameDay(date, currentDay);
-  const spoken = format(date, "M월 d일 EEEE", { locale: ko });
+  const locale = ui.locale === "ko" ? ko : enUS;
+  const spoken = format(date, "PPPP", { locale });
 
   return (
     <button
       type="button"
       aria-pressed={selected}
-      aria-label={[spoken, today ? "오늘" : null, noteLabel].filter(Boolean).join(", ")}
+      aria-label={[spoken, today ? ui("오늘") : null, noteLabel].filter(Boolean).join(", ")}
       onClick={() => onDateSelect(date)}
       className={cn(
         "text-foreground flex min-w-12 flex-col items-center gap-0 rounded-md px-2 py-1",
@@ -176,7 +180,7 @@ export const MiniCalendarDay = ({
           selected ? "text-primary-foreground/80" : "text-muted-foreground",
         )}
       >
-        {format(date, "EEE", { locale: ko })}
+        {format(date, "EEE", { locale })}
       </span>
       <span className="text-sm leading-5 font-semibold tabular-nums">{format(date, "d")}</span>
       {note ? (

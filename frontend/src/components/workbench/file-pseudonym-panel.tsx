@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useId, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -40,6 +41,7 @@ function download(result: Result) {
 }
 
 export function FilePseudonymPanel({ roomId }: { roomId: string }) {
+  const ui = useWorkspaceText();
   const inputId = useId();
   const [file, setFile] = useState<File>();
   const format = file?.name.split(".").at(-1)?.toLowerCase();
@@ -61,9 +63,8 @@ export function FilePseudonymPanel({ roomId }: { roomId: string }) {
   const result = action.data;
   return (
     <details className={sectionClass}>
-      <summary className={disclosureClass}>파일 가명 사본과 복원</summary>
-      <label className={fieldClass} htmlFor={inputId}>
-        원본 또는 돌아온 사본
+      <summary className={disclosureClass}>{ui("파일 가명 사본과 복원")}</summary>
+      <label className={fieldClass} htmlFor={inputId}>{ui("원본 또는 돌아온 사본")}
         <Input
           id={inputId}
           type="file"
@@ -75,14 +76,13 @@ export function FilePseudonymPanel({ roomId }: { roomId: string }) {
           }}
         />
       </label>
-      <p className={hintClass}>
-        지원하는 파일만 검사합니다. 가명 값은 이 방에서 복원할 수 있습니다.
+      <p className={hintClass}>{ui("지원하는 파일만 검사합니다. 가명 값은 이 방에서 복원할 수 있습니다.")}
       </p>
       <div className="flex flex-wrap gap-2">
         {[
-          ["mask", "가명 사본 만들기"],
-          ["verify", "가명 사본 검사"],
-          ["restore", "원래 값 복원"],
+          ["mask", ui("가명 사본 만들기")],
+          ["verify", ui("가명 사본 검사")],
+          ["restore", ui("원래 값 복원")],
         ].map(([operation, label]) => (
           <Button
             key={operation}
@@ -97,19 +97,19 @@ export function FilePseudonymPanel({ roomId }: { roomId: string }) {
         ))}
       </div>
       <Notice error={error ?? action.error} />
-      {action.isPending && <p role="status">기기에서 파일 확인 중…</p>}
+      {action.isPending && <p role="status">{ui("기기에서 파일 확인 중…")}</p>}
       {result && (
         <div role="status" className="space-y-2">
           <p>
             {result.operation === "mask"
-              ? `가명 처리 ${result.changed}건 · 잔여 검사 통과`
+              ? ui("가명 처리 {0}건 · 잔여 검사 통과", [result.changed])
               : result.operation === "verify"
-                ? "가명 사본 검사 통과"
-                : `복원 ${result.changed}건 · 확인이 필요한 표기 ${result.unresolved}건`}
+                ? ui("가명 사본 검사 통과")
+                : ui("복원 {0}건 · 확인이 필요한 표기 {1}건", [result.changed, result.unresolved])}
           </p>
           {result.data && (
             <Button type="button" size="decision" onClick={() => download(result)}>
-              {result.operation === "restore" ? "원래 값 파일 저장" : "가명 사본 저장"}
+              {result.operation === "restore" ? ui("원래 값 파일 저장") : ui("가명 사본 저장")}
             </Button>
           )}
         </div>

@@ -19,11 +19,8 @@ SCHEMA_VERSION: Literal[1] = 1
 
 Outcome = Literal["OK", "REVIEW_REQUIRED", "BLOCKED", "FAILED"]
 OUTCOMES: tuple[Outcome, ...] = get_args(Outcome)
-# Outcomes a stage response can carry: a runner outcome, or SKIPPED for a missing runtime.
 ReportedOutcome = Literal["OK", "REVIEW_REQUIRED", "BLOCKED", "FAILED", "SKIPPED"]
 
-# Fixed error codes of a stage API and their HTTP status. A stage whose contract is still open
-# answers 501 with its own reason code instead of `DEFERRED` when it has one.
 ErrorCode = Literal[
     "UNAUTHORIZED",
     "NOT_FOUND",
@@ -113,7 +110,6 @@ class Observation:
     output: dict[str, Any]
     effects: dict[str, Any]
     reason_code: str | None = None
-    # Files named in ``output`` as ``{"$artifact": name}``, written next to the comparison.
     artifacts: dict[str, bytes] = field(default_factory=dict)
 
     def __post_init__(self) -> None:

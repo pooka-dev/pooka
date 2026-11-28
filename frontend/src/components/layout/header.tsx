@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { GuardedLink, useNavigationOnClose } from "./guarded-link";
 import {
   Activity,
   ChevronDown,
@@ -19,7 +20,7 @@ import {
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 
-import { ThemeToggle } from "@/components/theme";
+import { AppearanceSettingsButton } from "@/components/settings/appearance-settings-button";
 import {
   Avatar,
   AvatarFallback,
@@ -38,6 +39,7 @@ import { useActiveRoute } from "@/lib/active-route";
 import { APP_NAME, ROUTES } from "@/lib/constants";
 import { isAppAdmin } from "@/lib/utils";
 import { useAuthStore } from "@/stores";
+import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
 
 type NavLeaf = { labelKey: string; href: string; icon: LucideIcon };
 type NavEntry =
@@ -74,10 +76,10 @@ function MainNavigation({ isAdmin }: { isAdmin: boolean }) {
           const active = isActive(entry.href);
           return (
             <Button key={entry.href} variant="ghost" className={navStyle(active)} asChild>
-              <Link href={entry.href} aria-current={active ? "page" : undefined}>
+              <GuardedLink href={entry.href} aria-current={active ? "page" : undefined}>
                 <entry.icon aria-hidden="true" />
                 {t(entry.labelKey)}
-              </Link>
+              </GuardedLink>
             </Button>
           );
         }
@@ -95,13 +97,13 @@ function MainNavigation({ isAdmin }: { isAdmin: boolean }) {
             <DropdownMenuContent align="start" className="w-56">
               {entry.items.map((item) => (
                 <DropdownMenuItem key={item.href} asChild>
-                  <Link
+                  <GuardedLink
                     href={item.href}
                     aria-current={isActive(item.href, true) ? "page" : undefined}
                   >
                     <item.icon aria-hidden="true" />
                     {t(item.labelKey)}
-                  </Link>
+                  </GuardedLink>
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -116,6 +118,7 @@ function AccountMenu() {
   const { user, isAuthenticated, logout } = useAuth();
   const avatarVersion = useAuthStore((state) => state.avatarVersion);
   const t = useTranslations("nav");
+  const navigationOnClose = useNavigationOnClose();
   if (!isAuthenticated) {
     return (
       <>
@@ -143,7 +146,9 @@ function AccountMenu() {
           </Avatar>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
+      <DropdownMenuContent align="end" className="w-56" onCloseAutoFocus={(event) => {
+        if (navigationOnClose.complete()) event.preventDefault();
+      }}>
         <DropdownMenuLabel className="flex flex-col">
           <span className="text-body font-semibold wrap-anywhere">
             {user?.full_name || user?.email?.split("@")[0]}
@@ -154,19 +159,26 @@ function AccountMenu() {
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
-          <Link href={ROUTES.PROFILE}>
+          <GuardedLink href={ROUTES.PROFILE} deferWhileRunning={navigationOnClose.defer}>
             <UserCircle aria-hidden="true" />
             {t("profile")}
-          </Link>
+          </GuardedLink>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
-          <Link href={ROUTES.SETTINGS}>
+          <GuardedLink href={ROUTES.SETTINGS} deferWhileRunning={navigationOnClose.defer}>
             <Settings aria-hidden="true" />
             {t("settings")}
-          </Link>
+          </GuardedLink>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={logout} className="text-status-danger focus:text-status-danger">
+        <DropdownMenuItem
+          onSelect={() => {
+            const guard = useCliRunGuardStore.getState();
+            if (guard.busy) navigationOnClose.defer(() => guard.guard(logout));
+            else void logout();
+          }}
+          className="text-status-danger focus:text-status-danger"
+        >
           <LogOut aria-hidden="true" />
           {t("logout")}
         </DropdownMenuItem>
@@ -178,10 +190,11 @@ function AccountMenu() {
 export function Header() {
   const user = useAuthStore((state) => state.user);
   const t = useTranslations("nav");
+  const isActive = useActiveRoute();
 
   return (
     <header className="bg-background z-40 w-full shrink-0">
-      <div className="min-h-bar flex flex-wrap items-center justify-between gap-x-2 border-b px-3">
+      <div className="workspace-toolbar flex flex-wrap items-center justify-between gap-x-2 px-3">
         <div className="flex min-w-0 items-center gap-1 sm:gap-2">
           <DialogTrigger asChild>
             <Button variant="ghost" size="icon" className="lg:hidden" aria-label={t("toggleMenu")}>
@@ -190,7 +203,7 @@ export function Header() {
           </DialogTrigger>
 
           <Button variant="ghost" asChild>
-            <Link href={ROUTES.DASHBOARD} aria-label={APP_NAME} data-app-brand-link>
+            <GuardedLink href={ROUTES.DASHBOARD} aria-label={APP_NAME} data-app-brand-link>
               <span
                 aria-hidden="true"
                 className="bg-foreground text-background inline-flex size-6 items-center justify-center rounded-md"
@@ -198,7 +211,7 @@ export function Header() {
                 <Sparkles />
               </span>
               <span className="hidden font-semibold sm:inline">{APP_NAME}</span>
-            </Link>
+            </GuardedLink>
           </Button>
 
           <MainNavigation isAdmin={isAppAdmin(user)} />
@@ -218,7 +231,7 @@ export function Header() {
           >
             <Search aria-hidden="true" />
           </Button>
-          <ThemeToggle className="text-muted-foreground" />
+          {!isActive(ROUTES.SETTINGS) && <AppearanceSettingsButton />}
           <AccountMenu />
         </div>
       </div>

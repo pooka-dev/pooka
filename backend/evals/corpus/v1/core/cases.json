@@ -142,7 +142,7 @@
     ],
     "input": {
       "file": {
-        "$file": "evals/corpus/v1/core/offer.docx"
+        "$file": "evals/corpus/v1/core/offer.docx.parts.json"
       },
       "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       "file_kind": "docx"

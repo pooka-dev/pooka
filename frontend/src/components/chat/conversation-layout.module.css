@@ -3,23 +3,13 @@
 }
 
 .roomList {
-  --room-width: 15rem;
-  --room-row: 2rem;
-  width: var(--room-width);
+  --room-row: var(--pooka-room-row, 2rem);
+  width: min(var(--pooka-room-width, 15rem), 40cqi);
   max-width: 100%;
 }
 
-.roomList[data-room-width="narrow"] {
-  --room-width: 12.5rem;
-}
-.roomList[data-room-width="wide"] {
-  --room-width: 18rem;
-}
-.roomList[data-density="compact"] {
-  --room-row: 1.75rem;
-}
-.roomList[data-density="comfortable"] {
-  --room-row: 2.5rem;
+.roomList[role="dialog"] {
+  width: min(var(--pooka-room-width, 15rem), 100%);
 }
 
 .roomRow,
@@ -54,14 +44,7 @@
 }
 
 .readingRegion {
-  --reading-measure: 60rem;
-}
-
-.readingRegion[data-reading-width="focused"] {
-  --reading-measure: 46rem;
-}
-.readingRegion[data-reading-width="full"] {
-  --reading-measure: 100%;
+  --reading-measure: var(--pooka-reading-width, 60rem);
 }
 
 .readingColumn {

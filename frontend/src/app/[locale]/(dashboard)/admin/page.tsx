@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -47,6 +48,7 @@ const EVENT_ICON: Record<RecentEvent["type"], LucideIcon> = {
 
 
 export default function AdminOverviewPage() {
+  const ui = useWorkspaceText();
   const statsQuery = useQuery({
     queryKey: ["admin", "stats"],
     queryFn: async (): Promise<AdminStats> => {
@@ -99,7 +101,7 @@ export default function AdminOverviewPage() {
           }}
         >
           <RefreshCw className={refreshing ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
-          Refresh
+          {ui("Refresh")}
         </Button>
       </div>
 
@@ -107,14 +109,14 @@ export default function AdminOverviewPage() {
         <LoadingState variant="stats" rows={4} />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <StatCard label="Total users" value={(stats?.total_users ?? 0).toLocaleString()} icon={Users} />
+          <StatCard label={ui("Total users")} value={(stats?.total_users ?? 0).toLocaleString()} icon={Users} />
           <StatCard
-            label="Active 24h"
+            label={ui("Active 24h")}
             value={(stats?.active_users_24h ?? 0).toLocaleString()}
             icon={Activity}
           />
           <StatCard
-            label="Conversations"
+            label={ui("Conversations")}
             value={(stats?.total_conversations ?? 0).toLocaleString()}
             icon={MessageSquare}
           />
@@ -131,34 +133,34 @@ export default function AdminOverviewPage() {
       )}
 
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <QuickLink href={ROUTES.ADMIN_USERS} icon={Users} title="Manage users" description="Search, suspend, impersonate" />
+        <QuickLink href={ROUTES.ADMIN_USERS} icon={Users} title={ui("Manage users")} description="Search, suspend, impersonate" />
         <QuickLink
           href={ROUTES.ADMIN_CONVERSATIONS}
           icon={MessageSquare}
-          title="Browse chats"
-          description="All conversations across users"
+          title={ui("Browse chats")}
+          description={ui("All conversations across users")}
         />
         <QuickLink
           href={ROUTES.ADMIN_STRIPE_EVENTS}
           icon={CreditCard}
-          title="Stripe events"
-          description="Replay webhooks, debug billing"
+          title={ui("Stripe events")}
+          description={ui("Replay webhooks, debug billing")}
         />
-        <QuickLink href={ROUTES.ADMIN_SYSTEM} icon={Activity} title="System health" description="Per-service status & uptime" />
-        <QuickLink href={ROUTES.ADMIN_RATINGS} icon={Star} title="Response ratings" description="Quality signals from users" />
+        <QuickLink href={ROUTES.ADMIN_SYSTEM} icon={Activity} title={ui("System health")} description="Per-service status & uptime" />
+        <QuickLink href={ROUTES.ADMIN_RATINGS} icon={Star} title={ui("Response ratings")} description="Quality signals from users" />
       </section>
 
       <section className="border-border bg-card rounded-xl border">
         <div className="border-border border-b px-5 py-4">
-          <h2 className="text-foreground text-sm font-semibold">Recent activity</h2>
-          <p className="text-muted-foreground text-xs">Workspace-wide events across all users.</p>
+          <h2 className="text-foreground text-sm font-semibold">{ui("Recent activity")}</h2>
+          <p className="text-muted-foreground text-xs">{ui("Workspace-wide events across all users.")}</p>
         </div>
         {events === undefined ? (
           <div className="p-5">
             <LoadingState variant="skeleton-list" rows={5} />
           </div>
         ) : events.length === 0 ? (
-          <div className="text-muted-foreground px-5 py-12 text-center text-sm">No recent events.</div>
+          <div className="text-muted-foreground px-5 py-12 text-center text-sm">{ui("No recent events.")}</div>
         ) : (
           <ul className="divide-border divide-y">
             {events.map((e) => {

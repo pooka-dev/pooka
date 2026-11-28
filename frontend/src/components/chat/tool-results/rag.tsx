@@ -1,4 +1,5 @@
 "use client";
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useState } from "react";
 import { ChevronDown, FileText, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -34,6 +35,7 @@ export function parseRAGResults(result: string): RAGResultItem[] {
 }
 
 export function RAGSearchResults({ result }: { result: string }) {
+  const ui = useWorkspaceText();
   const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
   const items = parseRAGResults(result);
 
@@ -42,7 +44,7 @@ export function RAGSearchResults({ result }: { result: string }) {
       return (
         <div className="text-muted-foreground flex items-center gap-2 py-2 text-sm">
           <Search className="h-4 w-4" />
-          No relevant documents found
+          {ui("No relevant documents found")}
         </div>
       );
     }
@@ -65,11 +67,11 @@ export function RAGSearchResults({ result }: { result: string }) {
       <div className="text-foreground/55 flex items-center gap-2 font-mono text-[10px] tracking-wider uppercase">
         <Search className="h-3 w-3" />
         <span>
-          {items.length} chunk{items.length !== 1 ? "s" : ""}
+          {items.length} {ui("chunk")}{items.length !== 1 ? "s" : ""}
         </span>
         <span>·</span>
         <span>
-          {sourceCount} source{sourceCount !== 1 ? "s" : ""}
+          {sourceCount} {ui("source")}{sourceCount !== 1 ? "s" : ""}
         </span>
       </div>
 
@@ -99,6 +101,7 @@ function RAGSourceGroup({
   expandedIdx: number | null;
   onToggle: (idx: number) => void;
 }) {
+  const ui = useWorkspaceText();
   const collection = chunks[0]?.collection;
   const bestScore = Math.max(...chunks.map((c) => parseFloat(c.score) || 0));
   return (
@@ -109,7 +112,7 @@ function RAGSourceGroup({
           {source}
         </span>
         <span className="text-foreground/45 ml-auto font-mono text-[10px] tracking-wider uppercase">
-          {chunks.length} chunk{chunks.length !== 1 ? "s" : ""}
+          {chunks.length} {ui("chunk")}{chunks.length !== 1 ? "s" : ""}
         </span>
         <ScoreDot score={bestScore} />
         {collection && (
@@ -149,7 +152,7 @@ function RAGSourceGroup({
                       {chunk.chunk && (
                         <>
                           {chunk.page && <span>·</span>}
-                          <span>chunk {chunk.chunk}</span>
+                          <span>{ui("chunk")} {chunk.chunk}</span>
                         </>
                       )}
                     </div>

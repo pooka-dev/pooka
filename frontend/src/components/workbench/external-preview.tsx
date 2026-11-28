@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -36,6 +37,7 @@ export function ExternalPreview({
   disabled: boolean;
   execute: (id: string) => void;
 }) {
+  const ui = useWorkspaceText();
   const previewButton = useRef<HTMLButtonElement>(null);
   const approval = useRef<HTMLDivElement>(null);
   const [consent, setConsent] = useState(false);
@@ -60,7 +62,7 @@ export function ExternalPreview({
   }, [preview.data]);
   const data = preview.data;
   return (
-    <section className="rounded-card min-w-0 space-y-3 border p-3" aria-label="외부 전송 확인">
+    <section className="rounded-card min-w-0 space-y-3 border p-3" aria-label={ui("외부 전송 확인")}>
       <Button
         ref={previewButton}
         size="sm"
@@ -72,28 +74,25 @@ export function ExternalPreview({
         }}
       >
         {preview.isPending
-          ? "기기에서 가명처리 중…"
+          ? ui("기기에서 가명처리 중…")
           : expired
-            ? "전송 내용 다시 확인"
-            : "전송 내용 미리보기"}
+            ? ui("전송 내용 다시 확인")
+            : ui("전송 내용 미리보기")}
       </Button>
       <Notice error={preview.error} />
       {expired && (
-        <p role="status" className="text-body text-status-warning">
-          미리보기가 만료됐습니다. 전송 내용을 다시 확인하세요.
+        <p role="status" className="text-body text-status-warning">{ui("미리보기가 만료됐습니다. 전송 내용을 다시 확인하세요.")}
         </p>
       )}
       {data && (
         <>
           {!expired && (
-            <p className={hintClass}>
-              이번에 {runtime.label}에 보낼 내용입니다. 원문이 남아 있으면 마스킹 표현을 추가한 뒤
-              다시 확인하세요.
+            <p className={hintClass}>{ui("이번에 {0}에 보낼 내용입니다. 원문이 남아 있으면 마스킹 표현을 추가한 뒤 다시 확인하세요.", [runtime.label])}
             </p>
           )}
           <div
             role="region"
-            aria-label="가명 처리된 내용"
+            aria-label={ui("가명 처리된 내용")}
             className="text-body bg-muted rounded-card focus-visible:outline-ring max-h-64 min-w-0 space-y-2 overflow-auto p-2 focus-visible:outline-2 focus-visible:outline-offset-2"
           >
             {(Array.isArray(data.payload.messages) ? data.payload.messages : []).map(
@@ -105,8 +104,7 @@ export function ExternalPreview({
             )}
           </div>
           <details>
-            <summary className={disclosureClass}>
-              전체 전송 본문 · {data.body_bytes.toLocaleString("ko-KR")}바이트
+            <summary className={disclosureClass}>{ui("전체 전송 본문 · {0}바이트", [data.body_bytes.toLocaleString(ui.locale)])}
             </summary>
             <p className={hintClass}>
               SHA-256 <span className="font-mono break-all">{data.body_sha256}</span>
@@ -114,14 +112,14 @@ export function ExternalPreview({
             <pre
               data-testid="outbound-body"
               role="region"
-              aria-label="전체 전송 본문"
+              aria-label={ui("전체 전송 본문")}
               className="text-meta bg-muted rounded-card focus-visible:outline-ring max-h-60 min-w-0 overflow-auto p-2 wrap-anywhere whitespace-pre-wrap focus-visible:outline-2 focus-visible:outline-offset-2"
             >
               {data.body}
             </pre>
           </details>
           <p className="text-body wrap-anywhere">
-            <span className="font-medium">받는 주소</span> {data.destination}
+            <span className="font-medium">{ui("받는 주소")}</span> {data.destination}
           </p>
           {!expired && (
             <div ref={approval} className="space-y-3">
@@ -132,8 +130,7 @@ export function ExternalPreview({
                   disabled={disabled}
                   checked={consent}
                   onChange={(e) => setConsent(e.target.checked)}
-                />
-                확인한 내용을 {runtime.label}에 전송하는 데 동의합니다.
+                />{ui("확인한 내용을 {0}에 전송하는 데 동의합니다.", [runtime.label])}
               </label>
               <Button
                 size="decision"
@@ -143,8 +140,7 @@ export function ExternalPreview({
                   preview.reset();
                   execute(data.preview_id);
                 }}
-              >
-                승인한 내용으로 실행
+              >{ui("승인한 내용으로 실행")}
               </Button>
             </div>
           )}

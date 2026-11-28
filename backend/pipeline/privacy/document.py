@@ -34,8 +34,7 @@ HEADERS = {
     "이메일": "EMAIL",
 }
 _KINDS = {"PHONE": "TEL", "PERSON": "PER", "ADDRESS": "ADDR"}
-# One letter per kind that headers, rules, column rules, aliases and the pinned NER profile emit.
-# Any other kind (a custom NER label) is coded "X" + kind, so the mapping stays bijective.
+# Prefix custom kinds with X to keep kind codes reversible.
 KIND_CODES = {
     "PER": "P",
     "ORG": "O",
@@ -62,16 +61,12 @@ KIND_CODES = {
 _KIND_OF_CODE = {code: kind for kind, code in KIND_CODES.items()}
 if len(_KIND_OF_CODE) != len(KIND_CODES) or "X" in _KIND_OF_CODE:
     raise RuntimeError("kind codes must be distinct single letters other than X")
-# `[` + kind code + index from 1 + `#` + a 2-12 character prefix of the vault's random scope + `]`.
 TOKEN = re.compile(r"\[[A-Z]{1,13}[1-9][0-9]{0,5}#[0-9a-f]{2,12}\]")
 _TOKEN_PARTS = re.compile(r"\[([A-Z]{1,13})([1-9][0-9]{0,5})#([0-9a-f]{2,12})\]")
 _TOKEN_PREFIX = re.compile(r"\[(?:[A-Z]{1,13}(?:[1-9][0-9]{0,5}(?:#[0-9a-f]{0,12})?)?)?")
-# A token head `[P1#` or a tail that keeps its index digit `1#d4]`, in the minted casing. Restore
-# tests NFKC text, so fullwidth and zero-width variants count. Shapes that ordinary text also
-# takes (`[P1`, `[P`, `[P1d4]`, `#d4]`) stay literal; with 2-hex salts they cannot be told apart.
+# Reject damaged tokens after NFKC folding; preserve fragments indistinguishable from prose.
 _TOKEN_FRAGMENT = re.compile(r"\[[A-Z]{1,13}[0-9]{1,6}#|[0-9]#[0-9a-f]{2,12}\]")
-# Categories that can spell a name: letters, letter numbers (Ⅻ), other symbols (Braille, circled
-# letters that NFKC leaves), private-use and unassigned code points.
+# Include Unicode categories that can encode names.
 _LETTER_LIKE = frozenset({"Nl", "So", "Co", "Cn"})
 _PARTICLE_PAIRS = (("은", "는"), ("이", "가"), ("을", "를"), ("과", "와"), ("으로", "로"))
 _PARTICLES = {word: pair for pair in _PARTICLE_PAIRS for word in pair}
@@ -89,7 +84,6 @@ _QUOTE_END = {
 _LITERAL_DELIMITERS = re.compile(
     r"`+|~{3,}|[" + re.escape("".join(_QUOTE_END) + "".join(_QUOTE_END.values())) + "]"
 )
-# Text that already looks like a token, in the current or the earlier `[PII:...]` shape.
 _RESERVED = re.compile(
     r"(?i)(?:\[\s*PII\b|\bPII\s*[:_]|\[\s*[A-Z]{1,13}\s*[0-9]{1,6}\s*#\s*[0-9a-f]{2,12}\s*\])"
 )
@@ -137,7 +131,6 @@ def token_shaped(text: str) -> bool:
 
 
 def _salt_length(display: str, code: str, index: int) -> int:
-    # Keep the token about as long as the value it replaces: 2 to 12 random hex characters.
     fixed = len(code) + len(str(index)) + 3
     return min(max(len(display) - fixed, 2), 12)
 
@@ -284,8 +277,7 @@ class DocumentVault:
         shadow, indices = _shadow(text)
         if _RESERVED.search(shadow):
             raise self._protection_error(message="입력에 예약된 개인정보 토큰 표기가 있습니다.")
-        # Track all overlapping matches. A shorter higher priority term must not expose
-        # the remainder of a longer identifier or address.
+        # Keep overlapping matches so a short term cannot expose the rest of a value.
         spans: list[tuple[int, int, int, str, str]] = []
 
         def add(start: int, end: int, priority: int, kind: str, display: str | None = None) -> None:
@@ -492,7 +484,6 @@ class DocumentVault:
                 else:
                     closing = _QUOTE_END.get(marker, marker if marker[0] in "`~" else "")
             lines.append(line if literal else _ADJACENT_PARTICLE.sub(adjust, line))
-        # The exact restoration path still verifies expired, unknown, and malformed tokens.
         return self.restore("".join(lines))
 
 
@@ -515,7 +506,6 @@ class RestoredStream:
         text = self.pending + chunk
         self.pending = ""
         index = text.rfind("[")
-        # The prefix grammar is bounded (at most 33 characters), so held text stays small.
         if index >= 0 and _TOKEN_PREFIX.fullmatch(text, index):
             text, self.pending = text[:index], text[index:]
         shown = self.vault.restore(text)

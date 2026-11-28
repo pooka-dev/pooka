@@ -90,6 +90,7 @@ jobs:
           $expectedNotice = (Get-FileHash "notices/node-v$nodeVersion-LICENSE").Hash
           $bundledNotice = (Get-FileHash "$runtime/NODE-LICENSE").Hash
           if ($expectedNotice -ne $bundledNotice) { throw 'Bundled Node.js notice does not match' }
+          if (Test-Path "$runtime/backend/.bin/archify") { throw 'Archify must be absent from the release' }
           & "$runtime/backend/.bin/officecli.exe" --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:smoke

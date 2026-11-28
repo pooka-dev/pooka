@@ -14,6 +14,9 @@ _MAX_EXPANDED = 16 * 1024 * 1024
 _MAX_ENTRIES = 128
 _TEXT = {".md", ".txt", ".csv"}
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
+_WORD_HYPHENS = {_W + "softHyphen": "", _W + "noBreakHyphen": "-"}
+_WORD_BREAKS = {_W + name for name in ("tab", "ptab", "br", "cr", "sym")}
 _X = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
 _PARTS = {
@@ -88,7 +91,7 @@ _TEXT_NAMES = {
     "Manager",
 }
 _GROUPS = {
-    _W + "p": {_W + "t", _W + "delText"},
+    _W + "p": {_W + "t", _W + "delText", *_WORD_HYPHENS, *_WORD_BREAKS},
     _X + "si": {_X + "t"},
     _X + "is": {_X + "t"},
     _HP + "p": {_HP + "t"},
@@ -214,15 +217,39 @@ def _reference(value: str, attribute: str, name: str, names: set[str]) -> None:
 
 
 def _replace_group(nodes: list[etree._Element], transform: Transform) -> None:
-    original = "".join(node.text or "" for node in nodes)
+    # VeilKit's Word adapter treats discretionary hyphens as zero-width, and
+    # nonbreaking hyphens as literal hyphens in the logical text.
+    runs = []
+    for node in nodes:
+        if node.tag in _WORD_HYPHENS or node.tag in _WORD_BREAKS:
+            if (
+                len(node)
+                or node.text
+                or (node.tail and node.tail.strip())
+                or (node.tag in _WORD_HYPHENS and node.attrib)
+            ):
+                raise _unsupported()
+            runs.append(_WORD_HYPHENS.get(node.tag, ""))
+        else:
+            runs.append(node.text or "")
+    original = "".join(runs)
     if not original or not (edits := transform(original, True)):
         return
     # A replacement belongs to the first run it intersects. Untouched text keeps its
     # original run allocation; continuation runs only lose the matched characters.
     index = 0
     offset = 0
-    for node in nodes:
-        text = node.text or ""
+    for node, text in zip(nodes, runs, strict=True):
+        if node.tag in _WORD_BREAKS:
+            # Keep scanning across these markers, but reject a replacement that
+            # would move text across a tab, line break or visible symbol.
+            if index < len(edits) and edits[index][0] < offset < edits[index][1]:
+                raise _unsupported()
+            continue
+        if node.tag == _W + "softHyphen":
+            if index < len(edits) and edits[index][0] < offset < edits[index][1]:
+                node.getparent().remove(node)
+            continue
         limit = offset + len(text)
         cursor = offset
         pieces = []
@@ -235,7 +262,21 @@ def _replace_group(nodes: list[etree._Element], transform: Transform) -> None:
                 break
             index += 1
         pieces.append(original[cursor:limit])
-        node.text = "".join(pieces) or None
+        replacement = "".join(pieces)
+        if replacement != text:
+            if node.tag == _W + "noBreakHyphen":
+                if not replacement:
+                    node.getparent().remove(node)
+                    offset = limit
+                    continue
+                node.tag = _W + "t"
+            node.text = replacement or None
+            if (
+                node.tag == _W + "t"
+                and replacement
+                and (replacement[0].isspace() or replacement[-1].isspace())
+            ):
+                node.set(_XML_SPACE, "preserve")
         offset = limit
 
 

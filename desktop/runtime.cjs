@@ -4,8 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { randomBytes } = require("node:crypto");
 
-// Packaged and source launches have used both the product and npm package names.
-// Reopen an established profile in place so its signing key and media stay together.
+// Check historical profile names to reopen existing signing keys and media.
 function profilePath(appData, explicitPath) {
   if (explicitPath) return path.resolve(explicitPath);
   const current = path.join(appData, "pooka");
@@ -58,7 +57,7 @@ function startChild(file, args, options, children, onExit) {
     let ready = false;
     const timer = setTimeout(() => {
       child.kill();
-      reject(new Error("로컬 서비스 준비 시간이 초과되었습니다."));
+      reject(Object.assign(new Error("Local service startup timed out"), { code: "SERVICE_TIMEOUT" }));
     }, 120000);
     child.once("error", (err) => {
       clearTimeout(timer);
@@ -69,7 +68,7 @@ function startChild(file, args, options, children, onExit) {
       clearTimeout(timer);
       children.delete(child);
       if (ready) onExit(child);
-      else reject(new Error("로컬 서비스가 준비되기 전에 종료됐습니다."));
+      else reject(Object.assign(new Error("Local service exited before startup"), { code: "SERVICE_EARLY_EXIT" }));
     });
     lines.on("line", (line) => {
       if (ready || !line.startsWith("AGENTKIT_READY ")) return;

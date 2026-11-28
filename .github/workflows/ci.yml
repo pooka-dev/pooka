@@ -62,6 +62,21 @@ jobs:
           npx playwright-core install --with-deps --only-shell chromium
         working-directory: backend/evals/browser_shim
 
+      - name: Check backend source distribution scope
+        run: |
+          uv build --directory backend --sdist --out-dir "$RUNNER_TEMP/pooka-sdist"
+          uv run --no-project --python 3.12 python - "$RUNNER_TEMP/pooka-sdist" <<'PY'
+          from pathlib import Path, PurePosixPath
+          import sys
+          import tarfile
+
+          incompatible = {".bin", "evals", "experiments", "node_modules"}
+          with tarfile.open(next(Path(sys.argv[1]).glob("pooka-*.tar.gz"))) as archive:
+              for entry in archive:
+                  if incompatible.intersection(PurePosixPath(entry.name).parts):
+                      raise SystemExit(f"Development file in pooka sdist: {entry.name}")
+          PY
+
       - name: Run backend tests and collect coverage
         run: uv run --directory backend pytest tests/ -v --cov=app --cov=pipeline --cov-report=xml --cov-fail-under=0
         env:
@@ -193,11 +208,15 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: ./backend
+          target: release
           push: false
           load: true
           tags: pooka:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Verify Archify is excluded from the release image
+        run: docker run --rm --entrypoint sh pooka:latest -ec 'test ! -e /opt/archify && test ! -e /app/.bin/archify'
 
       - name: Run Trivy vulnerability scanner
         uses: aquasecurity/trivy-action@v0.36.0

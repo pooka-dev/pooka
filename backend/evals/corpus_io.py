@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import io
 import json
 import re
 import sys
@@ -9,7 +10,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile, ZipFile, ZipInfo
 
 from evals.corpus_png import same_redacted_png
 
@@ -64,6 +65,17 @@ def asset_path(name: str) -> Path:
     if path.relative_to(BACKEND).as_posix() != name:
         raise ValueError("fixture reference must be a canonical backend-relative path")
     return path
+
+
+def asset_bytes(name: str) -> bytes:
+    source = asset_path(name)
+    if not source.name.endswith(".docx.parts.json"):
+        return source.read_bytes()
+    result = io.BytesIO()
+    with ZipFile(result, "w") as archive:
+        for member, xml in read_json(source).items():
+            archive.writestr(ZipInfo(member), xml)
+    return result.getvalue()
 
 
 def load_cases(suite: str | None = None) -> dict[str, dict[str, Any]]:

@@ -19,7 +19,7 @@ from app.services.documents.facade import DocumentService
 from app.services.documents.sources import source_ir
 from app.services.file_storage import classify_file
 from evals import corpus_io
-from evals.corpus_io import asset_path, compare, load_cases, read_json
+from evals.corpus_io import asset_bytes, asset_path, compare, load_cases, read_json
 
 CASES = load_cases()
 
@@ -35,8 +35,9 @@ def test_cli_suite_can_run_without_other_suites(monkeypatch):
 
 def test_tdd_candidates_have_cases_collected_tests_or_a_deferred_task(request):
     backend = Path(__file__).resolve().parents[1]
-    plan = backend.parent / "agent-work/2611-desktop-first/agent-pipeline-tdd.md"
-    document = plan.read_text()
+    root = backend.parent
+    guide = root / "docs/testing.md"
+    document = guide.read_text()
     planned = {}
     for line in document.splitlines():
         if not line.lstrip().startswith("|"):
@@ -64,14 +65,18 @@ def test_tdd_candidates_have_cases_collected_tests_or_a_deferred_task(request):
     ):
         assert candidate not in without_fixtures, candidate
         without_fixtures.add(candidate)
+        targets = [
+            guide if link.startswith("#") else (guide.parent / link.partition("#")[0]).resolve()
+            for link in re.findall(r"\[[^\]]+\]\(([^)]+)\)", scope)
+        ]
         if tests != "—":
             for entry in tests.split(" · "):
                 assert re.fullmatch(r"`tests/[\w/]+\.py::test_\w+(?:\[[\w-]+\])?`", entry), entry
                 nodeids.add(entry.strip("`"))
         else:
-            assert re.search(r"\[[^\]]+\]\((?:pending|progress)/[^)]+\.md\)", scope), candidate
-        for target in re.findall(r"\[[^\]]+\]\(([^)]+)\)", scope):
-            assert (plan.parent / target).is_file(), (candidate, target)
+            assert targets, f"missing public verification reference: {candidate}"
+        for target in targets:
+            assert target.is_relative_to(root) and target.is_file(), (candidate, target)
         assert re.sub(r"\[[^\]]+\]\([^)]+\)", "", scope).strip(), candidate
 
     assert priority - with_fixtures == without_fixtures
@@ -90,9 +95,9 @@ def test_tdd_candidates_have_cases_collected_tests_or_a_deferred_task(request):
 @pytest.mark.parametrize("key", [k for k, case in CASES.items() if case["stage"] == "source"])
 def test_source_reader_against_physical_input(key, tmp_path, monkeypatch):
     case = CASES[key]
-    source = asset_path(case["input"]["file"]["$file"])
-    content = source.read_bytes()
-    kind = classify_file(case["input"]["mime"], source.name)
+    source = case["input"]["file"]["$file"]
+    content = asset_bytes(source)
+    kind = classify_file(case["input"]["mime"], Path(source).name.removesuffix(".parts.json"))
     assert kind == case["input"]["file_kind"]
     model = AsyncMock(side_effect=AssertionError("source extraction called model"))
     draft = AsyncMock(side_effect=AssertionError("source extraction created draft"))

@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { cn } from "./utils";
+import { cn, displayHostname } from "./utils";
+
+it("formats a web source hostname and passes through unreadable addresses", () => {
+  expect(displayHostname("https://www.example.com:8443/archive")).toBe("example.com");
+  expect(displayHostname("source from an older run")).toBe("source from an older run");
+});
 
 describe("cn utility function", () => {
   it("should merge class names", () => {

@@ -7,12 +7,15 @@
  */
 import Zoom, { type UncontrolledProps } from "react-medium-image-zoom";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { cn } from "@/lib/utils";
 
 export type ImageZoomProps = UncontrolledProps & { className?: string };
 
 // Class names stay literal so Tailwind can find them in the source.
-export const ImageZoom = ({ className, ...props }: ImageZoomProps) => (
+export function ImageZoom({ className, ...props }: ImageZoomProps) {
+  const ui = useWorkspaceText();
+  return (
   <div
     className={cn(
       "relative",
@@ -24,8 +27,8 @@ export const ImageZoom = ({ className, ...props }: ImageZoomProps) => (
     )}
   >
     <Zoom
-      a11yNameButtonZoom="스크린샷 확대"
-      a11yNameButtonUnzoom="확대 닫기"
+      a11yNameButtonZoom={ui("스크린샷 확대")}
+      a11yNameButtonUnzoom={ui("확대 닫기")}
       zoomMargin={24}
       classDialog={cn(
         "[&::backdrop]:hidden",
@@ -39,4 +42,5 @@ export const ImageZoom = ({ className, ...props }: ImageZoomProps) => (
       {...props}
     />
   </div>
-);
+  );
+}

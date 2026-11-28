@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import * as React from "react";
 
 import { Button } from "./button";
@@ -50,6 +51,7 @@ export function ConfirmDialog({
   loading,
   onConfirm,
 }: ConfirmDialogProps) {
+  const ui = useWorkspaceText();
   const [typed, setTyped] = React.useState("");
 
   React.useEffect(() => {
@@ -69,7 +71,7 @@ export function ConfirmDialog({
         {confirmText && (
           <div className="space-y-1.5">
             <Label htmlFor="confirm-phrase" className="text-muted-foreground text-xs">
-              Type <span className="text-foreground font-mono">{confirmText}</span> to confirm
+              {ui("Type")} <span className="text-foreground font-mono">{confirmText}</span> {ui("to confirm")}
             </Label>
             <Input
               id="confirm-phrase"

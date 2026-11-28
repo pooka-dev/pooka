@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useState, useEffect, useCallback } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -39,6 +40,7 @@ type RatingFilter = "all" | "positive" | "negative";
 
 
 export default function AdminRatingsPage() {
+  const ui = useWorkspaceText();
   const [summary, setSummary] = useState<RatingSummary | null>(null);
   const [ratings, setRatings] = useState<MessageRatingListResponse | null>(null);
   const [filter, setFilter] = useState<RatingFilter>("all");
@@ -106,12 +108,12 @@ export default function AdminRatingsPage() {
         r.rating === 1 ? (
           <span className="bg-muted text-foreground inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider uppercase">
             <ThumbsUp className="h-3 w-3" />
-            Like
+            {ui("Like")}
           </span>
         ) : (
           <span className="bg-muted text-foreground inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider uppercase">
             <ThumbsDown className="h-3 w-3" />
-            Dislike
+            {ui("Dislike")}
           </span>
         ),
     },
@@ -154,7 +156,7 @@ export default function AdminRatingsPage() {
             className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 font-mono text-[11px] tracking-wider uppercase transition-colors"
           >
             <ExternalLink className="h-3 w-3" />
-            View
+            {ui("View")}
           </Link>
         ) : null,
     },
@@ -164,7 +166,7 @@ export default function AdminRatingsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-muted-foreground text-sm">
-          User feedback on AI responses — last 30 days.
+          {ui("User feedback on AI responses — last 30 days.")}
         </p>
         <div className="flex items-center gap-2">
           <Select value={exportFormat} onValueChange={(v) => setExportFormat(v as "json" | "csv")}>
@@ -178,31 +180,31 @@ export default function AdminRatingsPage() {
           </Select>
           <Button variant="outline" size="sm" onClick={handleExport}>
             <Download className="h-3.5 w-3.5" />
-            Export
+            {ui("Export")}
           </Button>
         </div>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
-          label="Total ratings"
+          label={ui("Total ratings")}
           value={loading ? "—" : (summary?.total_ratings ?? 0).toLocaleString()}
           loading={loading}
         />
         <StatCard
-          label="Likes"
+          label={ui("Likes")}
           value={loading ? "—" : (summary?.like_count ?? 0).toLocaleString()}
           icon={ThumbsUp}
           loading={loading}
         />
         <StatCard
-          label="Dislikes"
+          label={ui("Dislikes")}
           value={loading ? "—" : (summary?.dislike_count ?? 0).toLocaleString()}
           icon={ThumbsDown}
           loading={loading}
         />
         <StatCard
-          label="Approval rate"
+          label={ui("Approval rate")}
           value={loading ? "—" : approvalRate !== null ? `${approvalRate}%` : "—"}
           icon={TrendingUp}
           loading={loading}
@@ -211,8 +213,8 @@ export default function AdminRatingsPage() {
 
       {!loading && summary && summary.ratings_by_day.length > 0 && (
         <section className="border-border bg-card rounded-xl border p-6">
-          <h2 className="text-foreground text-sm font-semibold">Ratings per day</h2>
-          <p className="text-muted-foreground text-xs">Likes and dislikes over the last 30 days.</p>
+          <h2 className="text-foreground text-sm font-semibold">{ui("Ratings per day")}</h2>
+          <p className="text-muted-foreground text-xs">{ui("Likes and dislikes over the last 30 days.")}</p>
           <div className="mt-5 h-56">
             <RatingsChart data={summary.ratings_by_day} />
           </div>
@@ -220,13 +222,13 @@ export default function AdminRatingsPage() {
             <span className="flex items-center gap-1.5">
               <span className="bg-foreground/75 h-2.5 w-2.5 rounded-full" />
               <span className="text-muted-foreground font-mono text-[10px] tracking-wider uppercase">
-                Likes
+                {ui("Likes")}
               </span>
             </span>
             <span className="flex items-center gap-1.5">
               <span className="bg-foreground/30 h-2.5 w-2.5 rounded-full" />
               <span className="text-muted-foreground font-mono text-[10px] tracking-wider uppercase">
-                Dislikes
+                {ui("Dislikes")}
               </span>
             </span>
           </div>
@@ -246,9 +248,9 @@ export default function AdminRatingsPage() {
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All ratings</SelectItem>
-              <SelectItem value="positive">Likes only</SelectItem>
-              <SelectItem value="negative">Dislikes only</SelectItem>
+              <SelectItem value="all">{ui("All ratings")}</SelectItem>
+              <SelectItem value="positive">{ui("Likes only")}</SelectItem>
+              <SelectItem value="negative">{ui("Dislikes only")}</SelectItem>
             </SelectContent>
           </Select>
           <label className="flex cursor-pointer items-center gap-2 text-xs">
@@ -259,12 +261,12 @@ export default function AdminRatingsPage() {
                 setPage(0);
               }}
             />
-            <span className="text-muted-foreground">With comments only</span>
+            <span className="text-muted-foreground">{ui("With comments only")}</span>
           </label>
         </div>
         {ratings && !loading && (
           <span className="text-muted-foreground font-mono text-[11px] tracking-wider uppercase">
-            {ratings.total.toLocaleString()} result{ratings.total === 1 ? "" : "s"}
+            {ratings.total.toLocaleString()} {ui("result")}{ratings.total === 1 ? "" : "s"}
           </span>
         )}
       </div>
@@ -278,8 +280,8 @@ export default function AdminRatingsPage() {
         empty={
           <div className="py-8">
             <MessageSquare className="text-muted-foreground mx-auto mb-3 h-8 w-8" />
-            <p className="text-foreground text-sm">No ratings found.</p>
-            <p className="text-muted-foreground mt-1 text-xs">Try adjusting the filters above.</p>
+            <p className="text-foreground text-sm">{ui("No ratings found.")}</p>
+            <p className="text-muted-foreground mt-1 text-xs">{ui("Try adjusting the filters above.")}</p>
           </div>
         }
       />
@@ -287,7 +289,7 @@ export default function AdminRatingsPage() {
       {totalPages > 1 && (
         <div className="flex items-center justify-between">
           <span className="text-muted-foreground font-mono text-[11px] tracking-wider uppercase">
-            Page {page + 1} of {totalPages} · {ratings?.total.toLocaleString()} total
+            {ui("Page")} {page + 1} {ui("of")} {totalPages} · {ratings?.total.toLocaleString()} {ui("total")}
           </span>
           <div className="flex gap-2">
             <Button
@@ -296,7 +298,7 @@ export default function AdminRatingsPage() {
               disabled={page === 0}
               onClick={() => setPage((p) => Math.max(0, p - 1))}
             >
-              Previous
+              {ui("Previous")}
             </Button>
             <Button
               variant="outline"
@@ -304,7 +306,7 @@ export default function AdminRatingsPage() {
               disabled={page >= totalPages - 1}
               onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
             >
-              Next
+              {ui("Next")}
             </Button>
           </div>
         </div>
@@ -312,5 +314,3 @@ export default function AdminRatingsPage() {
     </div>
   );
 }
-
-

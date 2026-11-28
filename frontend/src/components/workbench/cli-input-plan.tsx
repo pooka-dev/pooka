@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { CliChatPreference } from "@/lib/cli-chat-preferences";
@@ -78,15 +79,15 @@ export function InputPlanReview({
   onConfirm: (index: number) => void;
   onClose: () => void;
 }) {
+  const ui = useWorkspaceText();
   const [index, setIndex] = useState(0);
   const fragment = plan.fragments[index];
   if (!fragment) return null;
   return (
     <fieldset className="bg-muted/40 min-w-0 space-y-2 rounded-md border px-3 py-2">
-      <legend className="text-body px-1 font-medium">보낼 범위 확인</legend>
+      <legend className="text-body px-1 font-medium">{ui("보낼 범위 확인")}</legend>
       <div className="flex flex-wrap items-center gap-2">
-        <p className="text-meta text-muted-foreground">
-          전체 {plan.length.toLocaleString("ko-KR")}자 · 한 범위씩 보냅니다
+        <p className="text-meta text-muted-foreground">{ui("전체 {0}자 · 한 범위씩 보냅니다", [plan.length.toLocaleString(ui.locale)])}
         </p>
         {plan.fragments.map(({ start, end }, part) => (
           <Button
@@ -97,23 +98,21 @@ export function InputPlanReview({
             aria-pressed={part === index}
             onClick={() => setIndex(part)}
           >
-            {(start + 1).toLocaleString("ko-KR")}~{end.toLocaleString("ko-KR")}자
+            {ui("{0}~{1}자", [(start + 1).toLocaleString(ui.locale), end.toLocaleString(ui.locale)])}
           </Button>
         ))}
       </div>
       <pre
         role="region"
-        aria-label="선택 범위의 가명 미리보기"
+        aria-label={ui("선택 범위의 가명 미리보기")}
         className="text-body max-h-28 overflow-auto font-sans wrap-anywhere whitespace-pre-wrap"
       >
         {fragment.preview}
       </pre>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="decision" onClick={() => onConfirm(index)}>
-          이 범위를 {label}로 보내기
+        <Button type="button" size="decision" onClick={() => onConfirm(index)}>{ui("이 범위를 {0}로 보내기", [label])}
         </Button>
-        <Button type="button" size="decision" variant="outline" onClick={onClose}>
-          초안으로 돌아가기
+        <Button type="button" size="decision" variant="outline" onClick={onClose}>{ui("초안으로 돌아가기")}
         </Button>
       </div>
     </fieldset>

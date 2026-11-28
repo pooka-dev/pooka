@@ -191,6 +191,7 @@ class MonitorView(MonitorInput):
     next_due: datetime
     missed_count: int
     last_status: str
+    active_id: UUID | None = None
 
 
 class ScheduleProposalRead(BaseModel):

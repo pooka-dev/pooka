@@ -1,4 +1,3 @@
-# Thin session wrapper — the route is lifecycle plumbing only; orchestration lives here.
 import asyncio
 import contextlib
 import json
@@ -43,15 +42,12 @@ from app.services.pii import PiiUnavailableError, StreamUnmasker, build_guard
 
 logger = logging.getLogger(__name__)
 
-# Upper bound for one user message (characters); larger frames are refused.
 MAX_MESSAGE_CHARS = 100_000
 
 
 class AgentSession:
     """One WebSocket session with the AI agent."""
 
-    # Control frames this session implements, beyond `stop`. Anything else with
-    # a `type` is ignored rather than treated as a prompt.
     _HANDLED_FRAME_TYPES: ClassVar[frozenset[str]] = frozenset(
         {"message", "ask_user_response", "a2ui_action"}
     )
@@ -67,13 +63,10 @@ class AgentSession:
         self.deps = Deps()
         self.deps.ask_user = self._ask_user
         self.current_conversation_id: str | None = None
-        # The conversation ``conversation_history`` belongs to.
         self._history_conversation_id: str | None = None
         self._turn_task: asyncio.Task[None] | None = None
         self._ask_user_future: asyncio.Future[list[dict[str, Any]]] | None = None
-        # A2UI processor cache: clients send the same capabilities every turn.
         self._a2ui_caps_key: str | None = None
-        # Per-part streaming restorers for the model request being streamed.
         self._unmaskers: dict[tuple[str, int], StreamUnmasker] = {}
 
     async def handle_frame(self, data: dict[str, Any]) -> None:
@@ -96,10 +89,7 @@ class AgentSession:
                 fut.set_result(answers if isinstance(answers, list) else [])
             return
 
-        # A frame carrying a `type` this session does not implement is a control
-        # frame, not a prompt — the shared frontend hook emits `resume`
-        # regardless of which framework is generated. Falling through would
-        # start a turn with an empty message and answer with "Empty message".
+        # Unknown control frames must not start an empty turn.
         if msg_type is not None and msg_type not in self._HANDLED_FRAME_TYPES:
             logger.debug("Ignoring unsupported control frame: %s", msg_type)
             return
@@ -144,9 +134,7 @@ class AgentSession:
         except WebSocketDisconnect:
             raise
         except Exception:
-            # Anything that fails before the agent streams (history load, file
-            # checks, a malformed conversation id) still ends the turn for the
-            # client, so it never waits forever on "processing".
+            # End the turn even if validation fails before streaming.
             logger.exception("Agent turn failed before completing")
             await send_event(
                 self.websocket, "error", {"message": "Something went wrong. Please try again."}
@@ -182,16 +170,13 @@ class AgentSession:
             return
         file_ids = data.get("file_ids", [])
         if "conversation_id" in data and data.get("conversation_id") is None:
-            # An explicit null is the client's "new chat": don't keep writing
-            # into the conversation this socket used before.
+            # An explicit null starts a new conversation on this socket.
             self.current_conversation_id = None
         if data.get("type") == "a2ui_action":
-            # A button/form on an A2UI surface fired: the action becomes the user turn.
             action = data.get("action")
             user_message = format_ui_action(action) if isinstance(action, dict) else ""
             file_ids = []
-        # File ids come from the client: keep only this user's own uploads before
-        # they are linked to the message or copied into the document workspace.
+        # Verify attachment ownership before linking or copying files.
         file_ids = await self._owned_file_ids(file_ids)
         self._update_a2ui(data.get("a2ui_capabilities"))
 
@@ -207,8 +192,6 @@ class AgentSession:
                 current_conversation_id=self.current_conversation_id,
             )
         except (NotFoundError, AuthorizationError) as e:
-            # A conversation this user may not write to: refuse the turn, so
-            # nothing - the prompt or the agent's reply - lands in it.
             await send_event(self.websocket, "error", {"message": e.message})
             return
         if newly_created and self.current_conversation_id:
@@ -218,8 +201,6 @@ class AgentSession:
                 {"conversation_id": self.current_conversation_id},
             )
         if self.current_conversation_id != self._history_conversation_id:
-            # Another conversation, or this one resumed on a new connection: the
-            # model gets its stored history, not the previous conversation's.
             self.conversation_history = (
                 await load_conversation_history(
                     self.current_conversation_id, current_prompt=user_message
@@ -229,7 +210,6 @@ class AgentSession:
             )
             self._history_conversation_id = self.current_conversation_id
 
-        # Never keep a previous conversation's workspace bound to this turn.
         self.deps.workspace = (
             get_office_service().workspace_for(self.current_conversation_id)
             if self.current_conversation_id
@@ -254,9 +234,7 @@ class AgentSession:
                     agent_run, user_message, collected_tool_calls, collected_thinking
                 )
 
-            # The model answered with tokens; history and storage keep real values.
             output = self._restore(agent_run.result.output) if agent_run.result is not None else ""
-            # Update in-memory history only after a complete agent run
             if agent_run.result is not None:
                 self.conversation_history.append({"role": "user", "content": user_message})
                 self.conversation_history.append({"role": "assistant", "content": output})
@@ -421,8 +399,6 @@ class AgentSession:
             for chat_file in attached_files:
                 try:
                     if chat_file.file_type in {"docx", "xlsx", "pptx"} and self.deps.workspace:
-                        # Office attachments land in the conversation workspace so the
-                        # agent can edit them with OfficeCLI, not just read their text.
                         file_data = await storage.load(chat_file.storage_path)
                         name = get_office_service().import_file(
                             self.deps.workspace, chat_file.filename, file_data
@@ -581,9 +557,7 @@ class AgentSession:
                 content = str(tool_event.part.content)
                 metadata = getattr(tool_event.part, "metadata", None)
                 if isinstance(metadata, dict) and metadata.get("a2ui"):
-                    # Validated A2UI messages ride along in the result (the model only
-                    # saw the short confirmation). The frontend renders them; persisting
-                    # them in the result lets reloaded conversations render them again.
+                    # Persist validated A2UI separately from the text the model saw.
                     content = json.dumps({"text": content, "a2ui": metadata["a2ui"]})
                 tc = pending.get(tool_event.tool_call_id)
                 if tc is not None:

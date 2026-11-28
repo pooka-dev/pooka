@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Bell, Palette, Shield, Slash, UserCircle } from "lucide-react";
+import { Bell, Cpu, Palette, Shield, Slash, UserCircle } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { Button } from "@/components/ui";
@@ -9,11 +9,12 @@ import { useActiveRoute } from "@/lib/active-route";
 import { ROUTES } from "@/lib/constants";
 
 const tabs = [
+  { label: "appearance", href: ROUTES.SETTINGS_APPEARANCE, Icon: Palette },
+  { label: "runtime", href: ROUTES.SETTINGS_RUNTIME, Icon: Cpu },
   { label: "profile", href: ROUTES.SETTINGS_PROFILE, Icon: UserCircle },
   { label: "account", href: ROUTES.SETTINGS_ACCOUNT, Icon: Shield },
   { label: "slashCommands", href: ROUTES.SETTINGS_SLASH_COMMANDS, Icon: Slash },
   { label: "notifications", href: ROUTES.SETTINGS_NOTIFICATIONS, Icon: Bell },
-  { label: "appearance", href: ROUTES.SETTINGS_APPEARANCE, Icon: Palette },
 ] as const;
 
 export function SettingsNav() {

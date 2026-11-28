@@ -1,9 +1,10 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import dynamic from "next/dynamic";
-import { FolderOpen, PanelLeft } from "lucide-react";
+import { FileSpreadsheet, FolderOpen, PanelLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useConversations } from "@/hooks";
 import { useSavedRoomMessages } from "./saved-room-messages";
@@ -24,6 +25,8 @@ import { SourcesPanel } from "./sources-panel";
 import { ChatEmptyState } from "./chat-empty-state";
 import styles from "./conversation-layout.module.css";
 import { useWorkspaceViewStore } from "@/stores/workspace-view-store";
+import { Attention, type AttentionItem } from "@/components/workbench/attention";
+import { roomPath, useWorkbenchData, type DocumentRun } from "@/components/workbench/shared";
 
 const RoomWorkbench = dynamic(() =>
   import("@/components/workbench/room-workbench").then((mod) => mod.RoomWorkbench),
@@ -39,6 +42,7 @@ export function ChatContainer({
   sidebar: ReactNode;
   scriptedDemo?: boolean;
 }) {
+  const ui = useWorkspaceText();
   const {
     currentConversationId,
     currentMessages,
@@ -46,6 +50,7 @@ export function ChatContainer({
     conversations,
     createConversation,
     selectConversation,
+    openConversationAfterLoad,
   } = useConversations();
   // Keep the new thread mounted while its first turn acquires a permanent room ID.
   const draft = useRef({ generation: 0, adoptedRoom: "" });
@@ -68,12 +73,36 @@ export function ChatContainer({
   const chatHeading = useRef<HTMLHeadingElement>(null);
   const showedStartupReview = useRef(false);
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  const [attentionTarget, setAttentionTarget] = useState<AttentionItem>();
+  const [approvedTarget, setApprovedTarget] = useState<string>();
   const workbenchOpener = useRef<HTMLButtonElement>(null);
   const headerWorkbenchButton = useRef<HTMLButtonElement>(null);
+  const approved = useWorkbenchData<DocumentRun[]>(
+    roomPath(currentConversationId ?? "") + "/documents/runs?current_only=true&limit=100",
+    false,
+    !!currentConversationId,
+  );
 
   function openWorkbench(event: MouseEvent<HTMLButtonElement>) {
     workbenchOpener.current = event.currentTarget;
+    setAttentionTarget(undefined);
+    setApprovedTarget(undefined);
     setWorkbenchOpen(true);
+  }
+
+  function openAttention(item: AttentionItem, stay: (message?: string) => void) {
+    const open = async () => {
+      if (item.room_id !== currentConversationId && !(await openConversationAfterLoad(item.room_id))) {
+        stay("이 채팅방을 더 이상 열 수 없습니다.");
+        return;
+      }
+      workbenchOpener.current = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+      setApprovedTarget(undefined);
+      setAttentionTarget(item);
+      setWorkbenchOpen(true);
+    };
+    if (item.room_id === currentConversationId) void open();
+    else useCliRunGuardStore.getState().guard(() => void open(), stay);
   }
 
   function restoreWorkbenchFocus(event: Event) {
@@ -137,8 +166,24 @@ export function ChatContainer({
   const demoMessages = useChatStore((state) => (scriptedDemo ? state.messages : null));
   const workbenchMessages =
     demoMessages?.filter((message) => message.conversationId === currentConversationId) ?? saved;
-  const documentEntry = !currentConversationId && (
+  const latestApproved = approved.data?.find((run) => run.is_current && run.status === "APPROVED");
+  const documentEntry = !currentConversationId ? (
     <ChatEmptyState onOpenWorkbench={openWorkbench} />
+  ) : latestApproved && (
+    <div className="bg-card rounded-card flex min-w-0 flex-wrap items-center gap-2 border p-3">
+      <FileSpreadsheet className="size-4 shrink-0" aria-hidden="true" />
+      <p className="text-body min-w-0 flex-1 wrap-anywhere">
+        {ui("{0} · 확정본 {1}", [latestApproved.workbook_filename, latestApproved.id.slice(0, 8)])}
+      </p>
+      <Button type="button" variant="outline" size="sm" aria-haspopup="dialog"
+        onClick={(event) => {
+          workbenchOpener.current = event.currentTarget;
+          setAttentionTarget(undefined);
+          setApprovedTarget(latestApproved.id);
+          setWorkbenchOpen(true);
+        }}>{ui("채팅의 확정본 보기")}
+      </Button>
+    </div>
   );
   const title = conversations.find((c) => c.id === currentConversationId)?.title;
   // The CLI session view docks here when the chat and the panel both fit.
@@ -170,24 +215,25 @@ export function ChatContainer({
                 <div role="status" className="text-body space-y-3 p-4">
                   <p>
                     {missed.isError
-                      ? "놓친 예약을 확인하지 못했습니다."
-                      : "놓친 예약을 확인하고 있습니다…"}
+                      ? ui("놓친 예약을 확인하지 못했습니다.")
+                      : ui("놓친 예약을 확인하고 있습니다…")}
                   </p>
                   {missed.isError && (
-                    <Button size="sm" variant="outline" onClick={() => void missed.refetch()}>
-                      다시 확인
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" variant="outline" onClick={() => void missed.refetch()}>{ui("다시 확인")}</Button>
+                      <Button size="sm" variant="outline" onClick={() => setStartupFinished(true)}>{ui("채팅 먼저 열기")}</Button>
+                    </div>
                   )}
                 </div>
               )}
               {!startupReview && !checkingSchedules && (
                 <>
                   <section
-                    aria-label="에이전트 대화"
+                    aria-label={ui("에이전트 대화")}
                     data-reading-width={readingWidth}
                     className={`${styles.readingRegion} flex min-h-0 min-w-0 flex-1 flex-col`}
                   >
-                    <header className="min-h-bar flex shrink-0 items-center justify-between gap-2 border-b px-4 py-1">
+                    <header className="workspace-toolbar flex shrink-0 items-center justify-between gap-2 px-4">
                       <div className="flex min-w-0 items-center gap-2">
                         <Button
                           type="button"
@@ -195,7 +241,7 @@ export function ChatContainer({
                           size="icon-sm"
                           className={`${styles.listOpener} shrink-0 pointer-coarse:size-11`}
                           data-room-list-opener
-                          aria-label="채팅방 목록 열기"
+                          aria-label={ui("채팅방 목록 열기")}
                           aria-haspopup="dialog"
                           onClick={openRoomList}
                         >
@@ -208,18 +254,22 @@ export function ChatContainer({
                           className="text-title min-w-0 truncate"
                           title={title}
                         >
-                          {title || (currentConversationId ? "대화" : "새 대화")}
+                          {title || (currentConversationId ? ui("대화") : ui("새 대화"))}
                         </h1>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
+                        <Attention onChoose={openAttention} />
+                        {missed.isError && (
+                          <Button type="button" size="sm" variant="ghost" onClick={() => void missed.refetch()}>{ui("예약 조회 다시 하기")}
+                          </Button>
+                        )}
                         {!!missed.data?.length && (
                           <Button
                             type="button"
                             size="sm"
                             variant="ghost"
                             onClick={() => setDismissedRules([])}
-                          >
-                            놓친 예약
+                          >{ui("놓친 예약")}
                           </Button>
                         )}
                         <Button
@@ -231,7 +281,7 @@ export function ChatContainer({
                           aria-haspopup="dialog"
                           onClick={openWorkbench}
                         >
-                          <FolderOpen aria-hidden="true" />방 작업
+                          <FolderOpen aria-hidden="true" />{ui("방 작업")}
                         </Button>
                       </div>
                     </header>
@@ -242,7 +292,7 @@ export function ChatContainer({
                         key={key}
                         initialRoom={currentConversationId}
                         createRoom={createRoom}
-                        roomTitle={title || (currentConversationId ? "대화" : "새 대화")}
+                        roomTitle={title || (currentConversationId ? ui("대화") : ui("새 대화"))}
                         detailOpen={detailOpen || sourcesOpen}
                         savedMessages={saved}
                       >
@@ -251,10 +301,15 @@ export function ChatContainer({
                     )}
                   </section>
                   <RoomWorkbench
+                    target={attentionTarget}
+                    approvedRunId={approvedTarget}
                     busy={isLoading}
                     files={workbenchMessages.flatMap((message) => message.files ?? [])}
                     open={workbenchOpen}
-                    onOpenChange={setWorkbenchOpen}
+                    onOpenChange={(open) => {
+                      setWorkbenchOpen(open);
+                      if (!open && currentConversationId) void approved.refetch();
+                    }}
                     onCloseAutoFocus={restoreWorkbenchFocus}
                   />
                   <div ref={setDock} className="contents" />

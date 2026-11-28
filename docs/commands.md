@@ -96,18 +96,6 @@ or single-service helpers on the same Compose stack
 | `make docker-frontend-logs` | Follow frontend logs |
 | `make docker-frontend-build` | Build the frontend image |
 
-### Template upgrade
-
-These run `uvx fastapi-fullstack@latest upgrade` against the upstream template.
-Pass extra flags with `ARGS=...`.
-
-| Command | Description |
-|---------|-------------|
-| `make upgrade-dry-run` | Preview template updates without changes |
-| `make upgrade` | Pull template changes with a 3-way merge |
-| `make upgrade-new-features` | Upgrade and opt into newly added template features |
-| `make upgrade-finalize` | Update the manifest after resolving conflicts |
-
 ## Project CLI
 
 All project CLI commands are invoked via:

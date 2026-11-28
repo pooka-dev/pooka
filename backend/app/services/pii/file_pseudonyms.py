@@ -3,20 +3,19 @@
 import asyncio
 import base64
 import hashlib
-import json
+import sqlite3
 import time
 from uuid import UUID
 
-from cryptography.fernet import InvalidToken
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.crypto import decrypt_value, encrypt_value, is_encrypted
 from app.core.exceptions import AlreadyExistsError, BadRequestError, NotFoundError
 from app.repositories import file_pseudonym as repo
 from app.schemas.file_pseudonyms import FileProtectionInput, FileProtectionResult
 from app.services.conversation import ConversationService
+from app.services.pii.file_keysets import load_vault, seal_vault
 from app.services.protected_runtime import DocumentVault, room_dictionary
 from app.services.protected_runtime.ner import active_profile, ner_spans
 from app.services.protected_runtime.privacy import TOKEN
@@ -33,7 +32,6 @@ from pipeline.file_pseudonyms import (
 
 # Stay below the JSON proxy's 5 MiB body cap, including Base64 and request fields.
 _MAX_UPLOAD = min(MAX_BYTES, 3 * 1024 * 1024)
-_MAX_CIPHERTEXT = 4 * 1024 * 1024
 _DETECTION_SLOT = asyncio.Semaphore(1)
 
 
@@ -124,22 +122,14 @@ class FilePseudonymService:
         data = _decode(request.data.get_secret_value())
         row = await repo.read(self.db, self.room)
         revision = row.revision if row else None
-        try:
-            entries = {}
-            if row:
-                if not is_encrypted(row.ciphertext) or len(row.ciphertext) > _MAX_CIPHERTEXT:
-                    raise ValueError
-                document = json.loads(decrypt_value(row.ciphertext, settings.SECRET_KEY))
-                if document["room"] != str(self.room) or document["version"] != 1:
-                    raise ValueError
-                entries = document["tokens"]
-                if type(entries) is not dict or any(type(v) is not str for v in entries.values()):
-                    raise ValueError
-            vault = Vault(entries)
-        except (InvalidToken, ValueError, KeyError, TypeError) as exc:
-            raise BadRequestError(
-                message="이 방의 복원 정보를 열 수 없습니다. 앱 저장소를 확인하세요."
-            ) from exc
+        vault = (
+            load_vault(
+                row.ciphertext, room=self.room, revision=row.revision, secret=settings.SECRET_KEY
+            )
+            if row
+            else Vault()
+        )
+        previous_entries = vault.entries
 
         terms, _ = await room_dictionary(self.db, self.room)
         async with _DETECTION_SLOT:
@@ -149,22 +139,23 @@ class FilePseudonymService:
                 raise BadRequestError(message=str(exc), code="FILE_PROTECTION_REJECTED") from exc
         if output is not None and len(output) > _MAX_UPLOAD:
             raise BadRequestError(message="가명 처리한 파일이 저장 한도인 3 MiB를 넘습니다.")
-        if request.operation == "mask" and vault.entries != entries:
-            ciphertext = encrypt_value(
-                json.dumps(
-                    {"room": str(self.room), "version": 1, "tokens": vault.entries},
-                    ensure_ascii=False,
-                ),
-                settings.SECRET_KEY,
+        if request.operation == "mask" and vault.entries != previous_entries:
+            ciphertext = seal_vault(
+                vault, room=self.room, revision=(revision or 0) + 1, secret=settings.SECRET_KEY
             )
-            if len(ciphertext) > _MAX_CIPHERTEXT:
-                raise BadRequestError(message="이 방의 복원 정보가 저장 한도를 넘습니다.")
             try:
                 written = await repo.store(
                     self.db, room=self.room, revision=revision, ciphertext=ciphertext
                 )
             except IntegrityError as exc:
                 raise NotFoundError(message="Owned conversation not found.") from exc
+            except OperationalError as exc:
+                code = getattr(exc.orig, "sqlite_errorcode", 0)
+                if code & 0xFF not in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
+                    raise
+                raise AlreadyExistsError(
+                    message="복원 정보를 지금 저장할 수 없습니다. 잠시 후 다시 시도하세요."
+                ) from None
             if not written:
                 raise AlreadyExistsError(
                     message="이 방의 복원 정보가 바뀌었습니다. 다시 확인하세요."

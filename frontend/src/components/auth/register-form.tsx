@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -15,6 +16,7 @@ import { ROUTES } from "@/lib/constants";
 import { EMAIL_RE, getPasswordStrength } from "@/lib/utils";
 
 export function RegisterForm() {
+  const ui = useWorkspaceText();
   const t = useTranslations("auth");
   const router = useRouter();
   const { register } = useAuth();
@@ -69,7 +71,7 @@ export function RegisterForm() {
       <div className="space-y-2">
         <span className="eyebrow text-foreground/55">{t("getStarted")}</span>
         <h1 className="text-display-md text-foreground [&_em]:font-accent [&_em]:font-normal [&_em]:italic">
-          Create your <em>workspace.</em>
+          {ui("Create your")} <em>{ui("workspace.")}</em>
         </h1>
         <p className="text-foreground/65 text-sm">
           {t("hasAccount")}{" "}
@@ -136,7 +138,7 @@ export function RegisterForm() {
           <Input
             id="password"
             type="password"
-            placeholder="At least 8 characters"
+            placeholder={ui("At least 8 characters")}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
@@ -188,7 +190,7 @@ export function RegisterForm() {
           <Input
             id="confirmPassword"
             type="password"
-            placeholder="Repeat the password"
+            placeholder={ui("Repeat the password")}
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
             required
@@ -226,19 +228,19 @@ export function RegisterForm() {
         </Button>
 
         <p className="text-foreground/50 text-center text-xs">
-          By creating an account, you agree to our{" "}
+          {ui("By creating an account, you agree to our")}{" "}
           <Link
             href={ROUTES.LEGAL_TERMS}
             className="text-foreground/70 hover:text-foreground underline-offset-4 hover:underline"
           >
-            Terms
+            {ui("Terms")}
           </Link>{" "}
-          and{" "}
+          {ui("and")}{" "}
           <Link
             href={ROUTES.LEGAL_PRIVACY}
             className="text-foreground/70 hover:text-foreground underline-offset-4 hover:underline"
           >
-            Privacy Policy
+            {ui("Privacy Policy")}
           </Link>
           .
         </p>
@@ -248,4 +250,3 @@ export function RegisterForm() {
     </div>
   );
 }
-

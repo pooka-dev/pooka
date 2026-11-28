@@ -6,6 +6,7 @@
  * content inside a button is invalid), Korean copy and list format, readable size limits, and
  * rejections reported through `onError` with the file name.
  */
+import { useWorkspaceText, type WorkspaceText } from "@/lib/workspace-copy";
 import { Upload } from "lucide-react";
 import { createContext, type ReactNode, useContext } from "react";
 import { type DropzoneOptions, type FileRejection, useDropzone } from "react-dropzone";
@@ -38,7 +39,8 @@ export function formatBytes(bytes: number): string {
   return `${Number.isInteger(size) ? size : size.toFixed(1)} ${units[unit]}`;
 }
 
-const list = (items: string[]) => new Intl.ListFormat("ko", { type: "conjunction" }).format(items);
+const list = (items: string[], locale: string) =>
+  new Intl.ListFormat(locale, { type: "conjunction" }).format(items);
 
 export type DropzoneProps = Omit<DropzoneOptions, "onDrop" | "onError"> & {
   src?: File[];
@@ -50,14 +52,14 @@ export type DropzoneProps = Omit<DropzoneOptions, "onDrop" | "onError"> & {
   children?: ReactNode;
 };
 
-function rejectionMessage(rejection: FileRejection, maxSize?: number): string {
+function rejectionMessage(ui: WorkspaceText, rejection: FileRejection, maxSize?: number): string {
   const error = rejection.errors[0];
   const name = rejection.file.name;
   if (error?.code === "file-too-large" && maxSize)
-    return `${name}: ${formatBytes(maxSize)}보다 큽니다.`;
-  if (error?.code === "file-invalid-type") return `${name}: 첨부할 수 없는 형식입니다.`;
-  if (error?.code === "too-many-files") return "한 번에 첨부할 수 있는 파일 수를 넘었습니다.";
-  return `${name}: 첨부하지 못했습니다.`;
+    return ui("{0}: {1}보다 큽니다.", [name, formatBytes(maxSize)]);
+  if (error?.code === "file-invalid-type") return ui("{0}: 첨부할 수 없는 형식입니다.", [name]);
+  if (error?.code === "too-many-files") return ui("한 번에 첨부할 수 있는 파일 수를 넘었습니다.");
+  return ui("{0}: 첨부하지 못했습니다.", [name]);
 }
 
 export const Dropzone = ({
@@ -73,6 +75,7 @@ export const Dropzone = ({
   children,
   ...options
 }: DropzoneProps) => {
+  const ui = useWorkspaceText();
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     accept,
     maxFiles,
@@ -82,7 +85,7 @@ export const Dropzone = ({
     onDrop: (accepted, rejected) => {
       const first = rejected[0];
       if (first) {
-        onError?.(rejectionMessage(first, maxSize));
+        onError?.(rejectionMessage(ui, first, maxSize));
         return;
       }
       onDrop?.(accepted);
@@ -122,6 +125,7 @@ const Icon = () => (
 );
 
 export const DropzoneEmptyState = ({ children }: { children?: ReactNode }) => {
+  const ui = useWorkspaceText();
   const { src, accept, maxSize, maxFiles } = useDropzoneContext();
   if (src?.length) return null;
   if (children) return <>{children}</>;
@@ -131,12 +135,12 @@ export const DropzoneEmptyState = ({ children }: { children?: ReactNode }) => {
       <Icon />
       <p className="text-sm leading-5 font-medium">
         {maxFiles === 1
-          ? "파일 한 개를 끌어 놓거나 눌러서 고르세요"
-          : "파일을 끌어 놓거나 눌러서 고르세요"}
+          ? ui("파일 한 개를 끌어 놓거나 눌러서 고르세요")
+          : ui("파일을 끌어 놓거나 눌러서 고르세요")}
       </p>
       {types.length || maxSize ? (
         <p className="text-muted-foreground text-xs leading-4">
-          {[types.length ? list(types) : null, maxSize ? `${formatBytes(maxSize)} 이하` : null]
+          {[types.length ? list(types, ui.locale) : null, maxSize ? ui("{0} 이하", [formatBytes(maxSize)]) : null]
             .filter(Boolean)
             .join(" · ")}
         </p>
@@ -146,6 +150,7 @@ export const DropzoneEmptyState = ({ children }: { children?: ReactNode }) => {
 };
 
 export const DropzoneContent = ({ children }: { children?: ReactNode }) => {
+  const ui = useWorkspaceText();
   const { src } = useDropzoneContext();
   if (!src?.length) return null;
   if (children) return <>{children}</>;
@@ -154,9 +159,9 @@ export const DropzoneContent = ({ children }: { children?: ReactNode }) => {
     <>
       <Icon />
       <p className="w-full truncate text-sm leading-5 font-medium">
-        {names.length > 3 ? `${list(names.slice(0, 3))} 외 ${names.length - 3}개` : list(names)}
+        {names.length > 3 ? ui("{0} 외 {1}개", [list(names.slice(0, 3), ui.locale), names.length - 3]) : list(names, ui.locale)}
       </p>
-      <p className="text-muted-foreground text-xs leading-4">끌어 놓거나 눌러서 바꾸세요</p>
+      <p className="text-muted-foreground text-xs leading-4">{ui("끌어 놓거나 눌러서 바꾸세요")}</p>
     </>
   );
 };

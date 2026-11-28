@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { X } from "lucide-react";
@@ -82,6 +83,7 @@ export function SheetTitle({
 }
 
 export function SheetClose({ onClick, className }: { onClick: () => void; className?: string }) {
+  const ui = useWorkspaceText();
   return (
     <button
       onClick={onClick}
@@ -93,7 +95,7 @@ export function SheetClose({ onClick, className }: { onClick: () => void; classN
       )}
     >
       <X className="h-5 w-5" />
-      <span className="sr-only">Close</span>
+      <span className="sr-only">{ui("Close")}</span>
     </button>
   );
 }

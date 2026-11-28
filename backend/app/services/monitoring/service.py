@@ -46,11 +46,8 @@ Action = Literal["run", "resume", "confirm", "skip", "cancel"]
 Sessions = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 Job = tuple[UUID, str, str, int | None, dict | None]
 Redactor = Callable[[bytes, dict[str, str], dict[str, str]], Awaitable[Redaction]]
-# Local OCR of a Canvas: the child's own bound in images.recognize (45 s) plus normalization.
 _OCR_BOUND = timedelta(seconds=50)
-# The run lease covers the worst case of every step after the claim, so a valid summary is
-# never sent only to be discarded at publication: capture, Canvas OCR, preparation, the
-# slowest summary engine, and the publication margin.
+# Budget the full run so a valid external summary can still be published.
 RUN_LEASE = (
     timedelta(seconds=CAPTURE_TIMEOUT)
     + _OCR_BOUND
@@ -110,8 +107,10 @@ async def _lock(db: AsyncSession, rule: MonitorRule) -> None:
     await db.refresh(rule)
 
 
-async def cancel(db: AsyncSession, rule: MonitorRule) -> None:
+async def cancel(db: AsyncSession, rule: MonitorRule, *, expected_run: UUID | None = None) -> None:
     await _lock(db, rule)
+    if expected_run is not None and rule.active_id != expected_run:
+        raise AlreadyExistsError("선택한 회차가 바뀌었습니다. 예약 상태를 다시 확인하세요.")
     if rule.active_id:
         await db.execute(
             update(MonitorRun)
@@ -126,6 +125,40 @@ async def cancel(db: AsyncSession, rule: MonitorRule) -> None:
             .execution_options(synchronize_session=False)
         )
         await db.refresh(rule)
+
+
+async def grant_blocked_run_consent(
+    db: AsyncSession,
+    rule: MonitorRule,
+    run_id: UUID,
+    destination: str,
+    engine: str,
+    timezone: str,
+) -> MonitorRule:
+    """Grant today's outbound permission without editing a rule or operating a run."""
+    await _lock(db, rule)
+    latest = await db.scalar(
+        select(MonitorRun)
+        .where(MonitorRun.rule_id == rule.id)
+        .order_by(MonitorRun.created_at.desc(), MonitorRun.id.desc())
+        .limit(1)
+    )
+    if (
+        not rule.enabled
+        or rule.active_id is not None
+        or rule.last_status != "EXTERNAL_CONSENT_REQUIRED"
+        or latest is None
+        or latest.id != run_id
+        or latest.status != "EXTERNAL_CONSENT_REQUIRED"
+        or rule.summary_engine != engine
+        or rule.timezone != timezone
+        or scope.of_run(rule, latest) != scope.of_rule(rule)
+    ):
+        raise AlreadyExistsError("확인할 회차나 읽기 범위가 바뀌었습니다.")
+    consent.grant(rule, destination)
+    rule.allow_external = True
+    await db.flush()
+    return rule
 
 
 async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> MonitorRule:
@@ -148,7 +181,6 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
     if enabled:
         await validate_task(db, rule.conversation_id, checked.task)
     await cancel(db, rule)
-    # A changed read scope, including a confirmed account change, starts a new baseline.
     changed_scope = (
         checked.url,
         checked.selector,
@@ -199,8 +231,7 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
 
 async def enqueue(db: AsyncSession, rule: MonitorRule, occurrence: str) -> None:
     run_id = uuid4()
-    # The claim returns the committed scope under the writer lock. The caller's copy of the rule
-    # may predate an edit that has since committed, so its fields are never copied.
+    # Use the scope read under the writer lock; the caller may hold an older revision.
     claim = (
         await db.execute(
             update(MonitorRule)
@@ -241,9 +272,10 @@ async def act(
     action: Action,
     *,
     clock: Callable[[], datetime] | None = None,
+    expected_run: UUID | None = None,
 ) -> MonitorRule:
     if action == "cancel":
-        await cancel(db, rule)
+        await cancel(db, rule, expected_run=expected_run)
         return rule
     await _lock(db, rule)
     if action in {"run", "resume", "confirm"}:
@@ -255,6 +287,10 @@ async def act(
                 "절전 중 놓친 예약을 확인 중입니다. 잠시 후 목록을 확인하세요."
             )
     if action == "resume":
+        if expected_run is not None and rule.active_id != expected_run:
+            raise AlreadyExistsError(
+                "선택한 로그인 대기가 끝났습니다. 예약 상태를 다시 확인하세요."
+            )
         run = await db.get(MonitorRun, rule.active_id) if rule.active_id else None
         if not run or run.status != "WAITING_AUTH" or run.space_id is None:
             raise AlreadyExistsError("로그인 확인을 기다리는 실행이 없습니다.")
@@ -417,7 +453,6 @@ async def claim_job(
     if not claimed:
         return None
     rule.last_status = "RUNNING"
-    # Read exactly the scope the run was queued with (scope.of_run labels it the same way).
     where = scope.of_run(rule, run)
     return run.id, where["url"], where["selector"], run.space_id, where["response_scope"]
 
@@ -436,8 +471,7 @@ async def recover_interrupted(db: AsyncSession, started_at: datetime) -> None:
         await db.refresh(run)
         if rule.active_id != run.id or run.status not in {"QUEUED", "RUNNING", "SUMMARIZING"}:
             continue
-        # A previously started login resume stays with its original browser Space. The
-        # user can confirm resume again while the original authentication lease is valid.
+        # Reuse the same browser Space while the original authentication lease is live.
         if run.status == "QUEUED" and run.space_id is not None:
             if rule.enabled and run.lease_until and run.lease_until > started_at:
                 rule.last_status = run.status = "WAITING_AUTH"

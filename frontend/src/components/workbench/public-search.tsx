@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -30,6 +31,7 @@ function inspectedLink(url: string) {
 }
 
 export function PublicSearch({ path, select }: { path: string; select: (result: Result) => void }) {
+  const ui = useWorkspaceText();
   const [query, setQuery] = useState("");
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
@@ -48,10 +50,10 @@ export function PublicSearch({ path, select }: { path: string; select: (result: 
   const link = data && !Array.isArray(data) ? inspectedLink(data.browser_url) : undefined;
   return (
     <details className="rounded-card min-w-0 border px-3 py-2">
-      <summary className={disclosureClass}>공개 웹에서 페이지 찾기</summary>
+      <summary className={disclosureClass}>{ui("공개 웹에서 페이지 찾기")}</summary>
       <div className="mt-3 space-y-2">
         <Input
-          aria-label="공개 자료 검색어"
+          aria-label={ui("공개 자료 검색어")}
           maxLength={250}
           value={query}
           onChange={(e) => {
@@ -60,8 +62,7 @@ export function PublicSearch({ path, select }: { path: string; select: (result: 
             setQuery(e.target.value);
           }}
         />
-        <p className={hintClass}>
-          검색하면 기기에서 개인정보를 검사한 검색어를 DuckDuckGo에 보냅니다.
+        <p className={hintClass}>{ui("검색하면 기기에서 개인정보를 검사한 검색어를 DuckDuckGo에 보냅니다.")}
         </p>
         <Button
           type="button"
@@ -74,7 +75,7 @@ export function PublicSearch({ path, select }: { path: string; select: (result: 
             action.mutate({ text: query, signal: controller.signal });
           }}
         >
-          {action.isPending ? "검색 중…" : "검색어 보내기"}
+          {action.isPending ? ui("검색 중…") : ui("검색어 보내기")}
         </Button>
         <Notice error={action.error} />
         {link && (
@@ -84,23 +85,18 @@ export function PublicSearch({ path, select }: { path: string; select: (result: 
               href={link}
               target="_blank"
               rel="noreferrer"
-            >
-              브라우저에서 검색 결과 열기
+            >{ui("브라우저에서 검색 결과 열기")}
             </a>
-            <p className={hintClass}>
-              DuckDuckGo가 브라우저 확인을 요청했습니다. 확인 후 원하는 결과를 열고 주소를 복사해
-              아래 ‘주소’에 붙여넣으세요.
+            <p className={hintClass}>{ui("DuckDuckGo가 브라우저 확인을 요청했습니다. 확인 후 원하는 결과를 열고 주소를 복사해 아래 ‘주소’에 붙여넣으세요.")}
             </p>
           </div>
         )}
         {data && !Array.isArray(data) && !link && (
-          <p role="alert" className={hintClass}>
-            검색 사이트의 확인 주소를 열 수 없습니다.
+          <p role="alert" className={hintClass}>{ui("검색 사이트의 확인 주소를 열 수 없습니다.")}
           </p>
         )}
         {Array.isArray(data) && !results.length && (
-          <p role="status" className={hintClass}>
-            검색 결과가 없습니다.
+          <p role="status" className={hintClass}>{ui("검색 결과가 없습니다.")}
           </p>
         )}
         <ul className="space-y-1">

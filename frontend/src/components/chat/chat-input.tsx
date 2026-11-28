@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { Button, Badge, Spinner } from "@/components/ui";
 import { Send, Mic, MicOff, Paperclip, X, FileText, Upload } from "lucide-react";
@@ -35,6 +36,7 @@ export function ChatInput({
   slashContext,
   commands,
 }: ChatInputProps) {
+  const ui = useWorkspaceText();
   const [message, setMessage] = useState("");
   const [attachedFiles, setAttachedFiles] = useState<FileUploadResponse[]>([]);
   const [isUploading, setIsUploading] = useState(false);
@@ -152,7 +154,7 @@ export function ChatInput({
     const recognition = new SpeechRecognition();
     recognition.continuous = true;
     recognition.interimResults = true;
-    recognition.lang = navigator.language || "en-US";
+    recognition.lang = ui.locale === "ko" ? "ko-KR" : "en-US";
 
     let finalTranscript = "";
 
@@ -186,7 +188,7 @@ export function ChatInput({
     recognition.start();
     setIsListening(true);
     finalTranscript = message;
-  }, [isListening, message]);
+  }, [isListening, message, ui.locale]);
 
   // File upload to backend — shared by the file picker and drag-and-drop.
   const uploadFiles = useCallback(async (files: File[]) => {
@@ -265,7 +267,7 @@ export function ChatInput({
       {isDragging && (
         <div className="border-foreground/40 bg-card/95 text-foreground absolute inset-0 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed text-sm font-medium backdrop-blur-sm">
           <span className="flex items-center gap-2">
-            <Upload className="h-4 w-4" /> Drop files to attach
+            <Upload className="h-4 w-4" /> {ui("Drop files to attach")}
           </span>
         </div>
       )}
@@ -327,10 +329,10 @@ export function ChatInput({
           value={message}
           onChange={(e) => setMessage(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Type a message..."
+          placeholder={ui("Type a message...")}
           disabled={disabled}
           rows={1}
-          className="placeholder:text-muted-foreground min-h-[40px] flex-1 resize-none scrollbar-thin bg-transparent py-2.5 text-sm focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:text-base"
+          className="text-chat-content placeholder:text-muted-foreground min-h-[40px] flex-1 resize-none scrollbar-thin bg-transparent py-2.5 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
         />
 
         <div className="flex shrink-0 items-center gap-0.5 pb-1">
@@ -358,8 +360,8 @@ export function ChatInput({
             onClick={() => fileInputRef.current?.click()}
             disabled={disabled || isUploading}
             className="h-9 w-9"
-            title="Attach file"
-            aria-label="Attach file"
+            title={ui("Attach file")}
+            aria-label={ui("Attach file")}
           >
             {isUploading ? (
               <Spinner className="text-muted-foreground h-4 w-4" />
@@ -382,10 +384,10 @@ export function ChatInput({
               size="icon"
               onClick={onStop}
               className="h-9 w-9 rounded-lg"
-              title="Stop generating"
+              title={ui("Stop generating")}
             >
               <span className="h-3 w-3 rounded-[3px] bg-current" aria-hidden="true" />
-              <span className="sr-only">Stop generating</span>
+              <span className="sr-only">{ui("Stop generating")}</span>
             </Button>
           ) : (
             <Button
@@ -395,7 +397,7 @@ export function ChatInput({
               className="h-9 w-9 rounded-lg"
             >
               {isProcessing ? <Spinner className="h-4 w-4" /> : <Send className="h-4 w-4" />}
-              <span className="sr-only">Send message</span>
+              <span className="sr-only">{ui("Send message")}</span>
             </Button>
           )}
         </div>

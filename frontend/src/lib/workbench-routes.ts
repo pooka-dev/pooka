@@ -8,6 +8,7 @@ const monitors = `${room}/monitors`;
 // Only these operations may receive the session's bearer token from this proxy.
 const allowed = {
   GET: [
+    "attention",
     "pages",
     `runtime/rooms/${uuid}/cli-chat`,
     `runtime/rooms/${uuid}/cli-runs/${uuid}/events`,
@@ -17,6 +18,7 @@ const allowed = {
     "runtime/local-model",
     runs,
     `${runs}/${uuid}`,
+    `${runs}/${uuid}/approved-file`,
     columns,
     monitors,
     "schedules/missed",
@@ -24,6 +26,7 @@ const allowed = {
     `${monitors}/${uuid}/history`,
   ],
   POST: [
+    "storage/repair",
     "runtime/local-model/probe",
     "pages",
     `runtime/rooms/${uuid}/alias-candidates`,
@@ -38,6 +41,7 @@ const allowed = {
     `${monitors}/(?:preview|search|schedule-detection|proposals)`,
     `${monitors}/proposals/${uuid}/confirm`,
     `${monitors}/${uuid}/(?:run|resume|confirm|skip|cancel)`,
+    `${monitors}/${uuid}/runs/${uuid}/consent`,
   ],
   PUT: [
     column,

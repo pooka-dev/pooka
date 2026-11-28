@@ -1,4 +1,4 @@
-"""Diagram types, spec sanitising and model-facing references for Archify."""
+"""Diagram types, spec sanitising and condensed Archify v3.3.0 authoring rules."""
 
 import json
 import re
@@ -96,14 +96,10 @@ DIAGRAM_TYPES: dict[str, TypeInfo] = {
     ),
 }
 
-# Link and evidence fields that only make sense for a repository-backed diagram
-# viewed from disk. On the server they would point the viewer at other files
-# (or, for brand URLs, make the renderer fetch remote images), so they are
-# removed before rendering and left out of the reference the model reads.
+# Strip links and image fields that could resolve files or trigger network requests.
 _DROP_KEYS = frozenset({"sources", "repository", "href", "drilldowns", "parentHref"})
 # Free-form reader data (message/flow samples): never interpreted as links.
 _OPAQUE_KEYS = frozenset({"payload", "translations"})
-# Set by the server on every render.
 _SERVER_META = frozenset({"output", "quality_profile", "feedback_links"})
 
 MAX_SPEC_CHARS = 150_000
@@ -197,9 +193,6 @@ def prepare_spec(
     return spec, sorted(removed)
 
 
-# ----------------------------------------------------------------- reference
-
-
 def _prune_schema(node: Any) -> Any:
     """Drop removed fields and server-owned meta from a schema the model reads."""
     if isinstance(node, dict):
@@ -284,9 +277,6 @@ def build_reference(package_dir: Path, diagram_type: str) -> str:
             f"## Example\n{_compact(example)}",
         ]
     )
-
-
-# --------------------------------------------------------------- diagnostics
 
 
 def format_failure(receipt: dict[str, Any] | None, fallback: str) -> str:

@@ -3,7 +3,7 @@
 pooka runs on the user's device. The current source checkout starts a
 Next.js UI and FastAPI on loopback. `make desktop` builds the frontend and
 starts the Electron app. Desktop build, launch and tray instructions are in the [desktop guide](specs/desktop-runtime.md). Installer verification is tracked in
-the [desktop release task](../agent-work/2611-desktop-first/progress/261125_004_macos-desktop-release.md).
+the [현재 사양](specs/README.md).
 
 ## Start from source
 
@@ -43,6 +43,10 @@ are bound to loopback. The backend stores SQLite and files in the
 single-service helpers for the same stack. See
 [commands](commands.md#local-containers-optional).
 
+The local Compose backend uses the `development-archify` build target for
+diagram testing. The default Docker build and CI use the `release` target,
+which excludes the Archify renderer and its artwork.
+
 The frontend container uses Node.js and the checked-in npm lockfile. The source-run frontend is available with Bun
 or npm. See the
-[desktop release verification](../agent-work/2611-desktop-first/progress/261125_004_macos-desktop-release.md).
+[현재 사양](specs/README.md).

@@ -363,7 +363,9 @@ async def test_restart_after_login_resume_does_not_replay_an_already_started_occ
         original = await service.claim_job(db, datetime.now(UTC))
         assert original
         await publish(db, original[0], Capture("WAITING_AUTH", space=17))
-    resumed = await client.post(path + f"/{rule_id}/resume")
+    resume_url = path + f"/{rule_id}/resume"
+    selected_run = {"expected_run": str(original[0])}
+    resumed = await client.post(resume_url, params=selected_run)
     assert resumed.status_code == 200 and resumed.json()["last_status"] == "QUEUED"
     monkeypatch.setattr(service, "_started_at", datetime.now(UTC))
     missed = await client.get(settings.API_V1_STR + "/schedules/missed")
@@ -373,7 +375,7 @@ async def test_restart_after_login_resume_does_not_replay_an_already_started_occ
     assert history[0]["id"] == str(original[0]) and history[0]["checkpoint"] == "browser-login"
     async with factory.begin() as db:
         assert await service.claim_job(db, datetime.now(UTC)) is None
-    assert (await client.post(path + f"/{rule_id}/resume")).status_code == 200
+    assert (await client.post(resume_url, params=selected_run)).status_code == 200
     async with factory.begin() as db:
         job = await service.claim_job(db, datetime.now(UTC))
         assert job and job[0] == original[0] and job[3] == 17

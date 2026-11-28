@@ -19,7 +19,7 @@
 | 포털의 납품일이 달라짐 | 허용한 출처를 읽고 로그인 인계와 복귀를 처리한다. 근거와 필요한 문맥을 고른 후 PII 검사와 전송 정책을 적용한다. | 전달받은 문맥에서 날짜를 비교하고 필요하면 허용된 도구를 요청한다. 지원하는 실행기는 이 범위에서 다음 추론 단계와 문맥 압축을 결정한다. |
 | Excel 셀 변경을 제안함 | 원문 근거, 셀 주소, 기준 버전과 결과 형식을 검증한다. 승인 후 사본을 확정하고 이전 버전을 보존한다. | 셀 변경안 또는 오류를 반환하고 자기 실행을 종료한다. |
 
-따라서 실행기의 완료 이벤트를 받아도 문서는 **승인 대기**일 수 있다. 재개할 때도 pooka의 업무 회차와 공급자의 세션을 따로 식별한다. 위의 채팅 예약 경로는 [설계 시안](../../plans/schedule/create.md)이며, 실제 웹 예약·문서 승인 동작은 [데스크톱 사양](../specs/desktop-runtime.md)과 [문서 사양](../specs/document-review.md)에 있다.
+따라서 실행기의 완료 이벤트를 받아도 문서는 **승인 대기**일 수 있다. 재개할 때도 pooka의 업무 회차와 공급자의 세션을 따로 식별한다. 위의 채팅 예약 경로는 [데스크톱 사양](../specs/desktop-runtime.md)이며, 실제 웹 예약·문서 승인 동작은 [데스크톱 사양](../specs/desktop-runtime.md)과 [문서 사양](../specs/document-review.md)에 있다.
 
 ## 제안하는 공통 계약
 
@@ -42,7 +42,7 @@
 
 ### 단계 계약 패키지
 
-단계별 요청·결과 타입, 오류 코드, 016 문서 DTO와 JSON Schema 스냅샷은 `backend/pipeline/contracts/`에 둔다. 이 패키지는 FastAPI·SQLAlchemy·`app` 없이 import되며 제품의 `app/schemas/documents.py`가 같은 객체를 다시 내보낸다. wheel 패키지 목록, 데스크톱 `stage.cjs` 복사 목록과 CI 커버리지 대상에 `pipeline`을 함께 둔다. 단계 구현은 공통 타입과 주입된 인터페이스만 사용하고, FastAPI·DB 세션·앱 설정과의 연결은 앱의 조립 지점에서 맡는다. [공통 계약](../../backend/pipeline/contracts/) · [025 단계 API](../../agent-work/2611-desktop-first/progress/261125_025_agent-stage-apis.md) [CLI 왕복 수용 조건](../../agent-work/2611-desktop-first/progress/261125_022_agent-runtime-contract.md)
+단계별 요청·결과 타입, 오류 코드, 문서 DTO와 JSON Schema 스냅샷을 `backend/pipeline/contracts/`에 둔다. 앱에서 독립된 타입과 주입 포트로 단계 하나씩 교체하고, 평가 앱의 합성 참조는 제품 실행과 분리한다. 이 구조로 다른 단계나 전체 앱을 바꾸지 않고 같은 소비자 계약으로 구현을 비교할 수 있다. [파이프라인 사양과 교체 기준](../specs/agent-pipeline.md) · [공용 계약](../../backend/pipeline/contracts/)
 
 ### 사용자 정책에 따른 실행 환경 선택
 
@@ -60,4 +60,4 @@
 
 ## 검증과 영향
 
-첫 비교 대상은 Claude Code와 Codex의 일반 채팅이다. 동일한 가명 입력을 사용해 허용된 문맥, 결과 이벤트, 취소 뒤 남은 상태를 비교한다. 문서 검증에는 적격 실행기 또는 합성 어댑터를 사용해 같은 HWPX·Excel 자료에서 원문 근거와 수식이 보존되고, 중복 완료 이벤트에도 승인된 사본이 한 번만 반영되는지 확인한다. 실행 능력과 보호 조건이 다르면 차이도 결과에 남긴다. [공통 계약 검증 태스크](../../agent-work/2611-desktop-first/progress/261125_022_agent-runtime-contract.md)
+첫 비교 대상은 Claude Code와 Codex의 일반 채팅이다. 동일한 가명 입력을 사용해 허용된 문맥, 결과 이벤트, 취소 뒤 남은 상태를 비교한다. 문서 검증에는 적격 실행기 또는 합성 어댑터를 사용해 같은 HWPX·Excel 자료에서 원문 근거와 수식이 보존되고, 중복 완료 이벤트에도 승인된 사본이 한 번만 반영되는지 확인한다. 실행 능력과 보호 조건이 다르면 차이도 결과에 남긴다. [현재 사양](../specs/README.md)

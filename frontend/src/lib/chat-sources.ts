@@ -1,5 +1,6 @@
 import { parseRAGResults } from "@/components/chat/tool-results/rag";
 import { parseWebSearch } from "@/components/chat/tool-results/web-search";
+import { displayHostname } from "@/lib/utils";
 import type { ChatMessage, ToolCall } from "@/types";
 
 export interface SourceItem {
@@ -45,11 +46,12 @@ export function extractSources(message: ChatMessage): SourceItem[] {
       const payload = parseWebSearch(result);
       if (payload?.results) {
         payload.results.forEach((hit, i) => {
+          const hostname = displayHostname(hit.url);
           sources.push({
             index: i + 1,
             type: "web",
-            title: hit.title || domainOf(hit.url),
-            subtitle: domainOf(hit.url),
+            title: hit.title || hostname,
+            subtitle: hostname,
             url: hit.url,
             content: hit.content,
           });
@@ -59,12 +61,4 @@ export function extractSources(message: ChatMessage): SourceItem[] {
   }
 
   return sources;
-}
-
-function domainOf(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return url;
-  }
 }

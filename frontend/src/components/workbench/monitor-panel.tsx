@@ -1,9 +1,11 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { SavedPages } from "./saved-pages";
 import { PublicSearch } from "./public-search";
 import { ScheduleDraft } from "./schedule-proposal";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import type { AttentionItem } from "./attention";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -46,6 +48,7 @@ interface Rule extends RuleForm {
   enabled: boolean;
   next_due: string | null;
   last_status: string | null;
+  active_id?: string | null;
   missed_count: number;
 }
 interface History {
@@ -72,10 +75,11 @@ const checkpointLabels: Record<string, string> = {
 };
 
 function MonitorRunStatus({ code, live }: { code: string; live?: boolean }) {
+  const ui = useWorkspaceText();
   const tone = code === "FAILED" ? "danger" : describeScheduleStatus(code).tone;
   return (
     <WorkbenchStatus live={live} tone={tone}>
-      {monitorStatusLabel(code)}
+      {ui(monitorStatusLabel(code))}
     </WorkbenchStatus>
   );
 }
@@ -89,6 +93,7 @@ function MonitorForm({
   path: string;
   saved: () => Promise<unknown>;
 }) {
+  const ui = useWorkspaceText();
   const formId = useId();
   const doctor = useWorkbenchData<import("./shared").Doctor>("runtime/doctor");
 
@@ -125,7 +130,7 @@ function MonitorForm({
   if (accepted) {
     const proposalPath = path + "/proposals/" + accepted.id;
     return (
-      <section className={sectionClass} aria-label="예약 내용 확인">
+      <section className={sectionClass} aria-label={ui("예약 내용 확인")}>
         <h4 className="text-heading font-semibold">{form.name}</h4>
         <p className={hintClass}>
           {form.url} · {form.selector}
@@ -133,11 +138,11 @@ function MonitorForm({
         <p className={hintClass}>
           {form.at_time
             ? (form.weekday == null
-                ? "매일"
-                : "매주 " + ["월", "화", "수", "목", "금", "토", "일"][form.weekday] + "요일") +
+                ? ui("매일")
+                : ("" + ui("매주") + " ") + [ui("월"), ui("화"), ui("수"), ui("목"), ui("금"), ui("토"), ui("일")][form.weekday] + ui("요일")) +
               " " +
               form.at_time
-            : form.interval_minutes + "분마다"}{" "}
+            : form.interval_minutes + ui("분마다")}{" "}
           · {form.timezone}
         </p>
         {form.response_scope && (
@@ -146,8 +151,7 @@ function MonitorForm({
           </p>
         )}
         {form.allow_external && (
-          <p className={hintClass}>
-            규칙 시간대의 오늘, 검사한 변경분을 {destination}으로 전송합니다.
+          <p className={hintClass}>{ui("규칙 시간대의 오늘, 검사한 변경분을 {0}으로 전송합니다.", [destination])}
           </p>
         )}
         <div className="flex flex-wrap gap-2">
@@ -155,8 +159,7 @@ function MonitorForm({
             size="decision"
             disabled={action.isPending || proposalAction.isPending}
             onClick={() => action.mutate(() => apiClient.post(proposalPath + "/confirm"))}
-          >
-            예약 확정
+          >{ui("예약 확정")}
           </Button>
           <Button
             variant="outline"
@@ -167,8 +170,7 @@ function MonitorForm({
                 setAccepted(undefined);
               })
             }
-          >
-            다시 편집
+          >{ui("다시 편집")}
           </Button>
         </div>
         <Notice error={action.error ?? proposalAction.error} />
@@ -221,14 +223,14 @@ function MonitorForm({
       )}
       {!rule && (
         <details>
-          <summary className={disclosureClass}>YAML 설정 가져오기</summary>
+          <summary className={disclosureClass}>{ui("YAML 설정 가져오기")}</summary>
           <Textarea
-            aria-label="예약 YAML"
+            aria-label={ui("예약 YAML")}
             className="mt-2 font-mono text-xs"
             value={yaml}
             onChange={(e) => setYaml(e.target.value)}
             placeholder={
-              "Task:\n  name: 포털 공지\n  url: https://example.org/notices\n  selector: main\n  skill: ego-browser\nSkill:\n  name: ego-browser\nTrigger:\n  task: 포털 공지\n  interval_minutes: 60\n  timezone: Asia/Seoul"
+              `Task:\n  name: ${ui("포털 공지")}\n  url: https://example.org/notices\n  selector: main\n  skill: ego-browser\nSkill:\n  name: ego-browser\nTrigger:\n  task: ${ui("포털 공지")}\n  interval_minutes: 60\n  timezone: Asia/Seoul`
             }
           />
           <Button
@@ -245,14 +247,12 @@ function MonitorForm({
                 }),
               )
             }
-          >
-            설정 미리보기
+          >{ui("설정 미리보기")}
           </Button>
           <Notice error={preview.error} />
         </details>
       )}
-      <label className={fieldClass}>
-        변경 요약 실행기
+      <label className={fieldClass}>{ui("변경 요약 실행기")}
         <select
           className={selectClass}
           value={form.summary_engine ?? "diff"}
@@ -260,11 +260,11 @@ function MonitorForm({
             setForm({ ...form, summary_engine: e.target.value, allow_external: false })
           }
         >
-          <option value="diff">로컬 변경 비교</option>
+          <option value="diff">{ui("로컬 변경 비교")}</option>
           {summaryEngines.map((r) => (
             <option value={r.id} key={r.id}>
               {r.label}
-              {r.id === recommended?.id ? " · 웹 우선순위 1순위" : ""}
+              {r.id === recommended?.id ? (" " + ui("· 웹 우선순위 1순위") + "") : ""}
             </option>
           ))}
         </select>
@@ -280,12 +280,11 @@ function MonitorForm({
             onChange={(e) => setForm({ ...form, allow_external: e.target.checked })}
           />{" "}
           {destination
-            ? `규칙 시간대의 오늘, 이 범위에서 검사한 변경분을 ${destination}으로 전송하는 데 동의합니다.`
-            : "검증 가능한 외부 요약 주소를 찾을 수 없습니다."}
+            ? ui("규칙 시간대의 오늘, 이 범위에서 검사한 변경분을 {0}으로 전송하는 데 동의합니다.", [destination])
+            : ui("검증 가능한 외부 요약 주소를 찾을 수 없습니다.")}
         </label>
       )}
-      <label htmlFor={formId + "-0"} className={fieldClass}>
-        페이지 이름
+      <label htmlFor={formId + "-0"} className={fieldClass}>{ui("페이지 이름")}
         <Input
           id={formId + "-0"}
           required
@@ -294,8 +293,7 @@ function MonitorForm({
           onChange={(e) => setForm({ ...form, name: e.target.value })}
         />
       </label>
-      <label htmlFor={formId + "-1"} className={fieldClass}>
-        주소
+      <label htmlFor={formId + "-1"} className={fieldClass}>{ui("주소")}
         <Input
           id={formId + "-1"}
           required
@@ -307,9 +305,8 @@ function MonitorForm({
         />
       </label>
       <details>
-        <summary className={disclosureClass}>같은 사이트의 JSON 응답 필드 읽기</summary>
-        <label htmlFor={formId + "-response-path"} className={fieldClass}>
-          응답 경로
+        <summary className={disclosureClass}>{ui("같은 사이트의 JSON 응답 필드 읽기")}</summary>
+        <label htmlFor={formId + "-response-path"} className={fieldClass}>{ui("응답 경로")}
           <Input
             id={formId + "-response-path"}
             placeholder="/api/notices"
@@ -326,8 +323,7 @@ function MonitorForm({
           />
         </label>
         {form.response_scope && (
-          <label htmlFor={formId + "-field-path"} className={fieldClass}>
-            저장할 필드
+          <label htmlFor={formId + "-field-path"} className={fieldClass}>{ui("저장할 필드")}
             <Input
               id={formId + "-field-path"}
               required
@@ -344,8 +340,7 @@ function MonitorForm({
           </label>
         )}
       </details>
-      <label htmlFor={formId + "-2"} className={fieldClass}>
-        읽을 범위 (CSS 선택자)
+      <label htmlFor={formId + "-2"} className={fieldClass}>{ui("읽을 범위 (CSS 선택자)")}
         <Input
           id={formId + "-2"}
           required
@@ -357,11 +352,9 @@ function MonitorForm({
         />
       </label>
       <p className={hintClass} id={formId + "-canvas-help"}>
-        <code>canvas#notice</code>로 지정하면 해당 캔버스만 로컬 OCR로 읽고 원본 이미지는
-        폐기합니다.
+        <code>canvas#notice</code>{ui("로 지정하면 해당 캔버스만 로컬 OCR로 읽고 원본 이미지는 폐기합니다.")}
       </p>
-      <label className={fieldClass}>
-        실행 방식
+      <label className={fieldClass}>{ui("실행 방식")}
         <select
           className={selectClass}
           value={form.at_time ? (form.weekday != null ? "weekly" : "daily") : "interval"}
@@ -373,14 +366,13 @@ function MonitorForm({
             })
           }
         >
-          <option value="interval">분 간격</option>
-          <option value="daily">매일</option>
-          <option value="weekly">매주</option>
+          <option value="interval">{ui("분 간격")}</option>
+          <option value="daily">{ui("매일")}</option>
+          <option value="weekly">{ui("매주")}</option>
         </select>
       </label>
       {form.at_time && (
-        <label className={fieldClass} htmlFor={formId + "-time"}>
-          실행 시각
+        <label className={fieldClass} htmlFor={formId + "-time"}>{ui("실행 시각")}
           <Input
             id={formId + "-time"}
             type="time"
@@ -391,24 +383,22 @@ function MonitorForm({
         </label>
       )}
       {form.weekday != null && (
-        <label className={fieldClass}>
-          요일
+        <label className={fieldClass}>{ui("요일")}
           <select
             className={selectClass}
             value={form.weekday}
             onChange={(e) => setForm({ ...form, weekday: Number(e.target.value) })}
           >
-            {["월", "화", "수", "목", "금", "토", "일"].map((day, index) => (
+            {[ui("월"), ui("화"), ui("수"), ui("목"), ui("금"), ui("토"), ui("일")].map((day, index) => (
               <option value={index} key={day}>
-                {day}요일
+                {ui("{0}요일", [ui(day)])}
               </option>
             ))}
           </select>
         </label>
       )}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
-        <label hidden={!!form.at_time} htmlFor={formId + "-3"} className={fieldClass}>
-          주기 (분)
+        <label hidden={!!form.at_time} htmlFor={formId + "-3"} className={fieldClass}>{ui("주기 (분)")}
           <Input
             id={formId + "-3"}
             type="number"
@@ -420,8 +410,7 @@ function MonitorForm({
             onChange={(e) => setForm({ ...form, interval_minutes: Number(e.target.value) })}
           />
         </label>
-        <label htmlFor={formId + "-4"} className={fieldClass}>
-          시간대
+        <label htmlFor={formId + "-4"} className={fieldClass}>{ui("시간대")}
           <Input
             id={formId + "-4"}
             required
@@ -436,7 +425,7 @@ function MonitorForm({
         disabled={action.isPending || proposalAction.isPending || (external && !destination)}
         type="submit"
       >
-        {rule ? "변경 저장" : "예약 추가"}
+        {rule ? ui("변경 저장") : ui("예약 추가")}
       </Button>
       <Notice error={action.error ?? proposalAction.error} />
     </form>
@@ -454,24 +443,24 @@ function RunHistory({
   onUseSource: UseSource;
   onOpenDocument: OpenDocument;
 }) {
+  const ui = useWorkspaceText();
   const history = useWorkbenchData<History[]>(path + "/history", 5000);
   return (
     <div className="text-body space-y-2">
       <Notice error={history.error} />
       {history.isError && (
-        <Button type="button" size="sm" variant="outline" onClick={() => void history.refetch()}>
-          실행 기록 다시 조회
+        <Button type="button" size="sm" variant="outline" onClick={() => void history.refetch()}>{ui("실행 기록 다시 조회")}
         </Button>
       )}
-      {history.isPending && <p>기록 조회 중…</p>}
-      {history.data?.length === 0 && <p>실행 기록이 없습니다.</p>}
+      {history.isPending && <p>{ui("기록 조회 중…")}</p>}
+      {history.data?.length === 0 && <p>{ui("실행 기록이 없습니다.")}</p>}
       <ol className="divide-y">
         {history.data?.map((h) => (
           <li key={h.id} className="space-y-1 py-2">
             <div className="flex flex-wrap items-center gap-2">
               <MonitorRunStatus code={h.status} />
               <time dateTime={h.created_at} className={hintClass}>
-                {formatRunTime(h.created_at, timezone)}
+                {formatRunTime(h.created_at, timezone, ui.locale)}
               </time>
             </div>
             {h.status === "CHECKLIST_POSTED" && h.checklist?.length ? (
@@ -484,12 +473,11 @@ function RunHistory({
               <p className="wrap-anywhere whitespace-pre-wrap">{h.summary}</p>
             ) : (
               monitorStatusGuidance(h.status) && (
-                <p className={hintClass}>{monitorStatusGuidance(h.status)}</p>
+                <p className={hintClass}>{ui(monitorStatusGuidance(h.status) ?? "")}</p>
               )
             )}
             {h.checkpoint && (
-              <p className={hintClass}>
-                마지막 단계 · {checkpointLabels[h.checkpoint] ?? h.checkpoint}
+              <p className={hintClass}>{ui("마지막 단계 ·")} {ui(checkpointLabels[h.checkpoint] ?? h.checkpoint)}
               </p>
             )}
             {h.document_run_id && (
@@ -498,8 +486,7 @@ function RunHistory({
                 variant="outline"
                 size="sm"
                 onClick={() => onOpenDocument(h.document_run_id!)}
-              >
-                문서 변경 내역 열기
+              >{ui("문서 변경 내역 열기")}
               </Button>
             )}
             {safeLink(h.source_url) && (
@@ -508,8 +495,7 @@ function RunHistory({
                 target="_blank"
                 rel="noreferrer"
                 href={safeLink(h.source_url)}
-              >
-                출처 열기
+              >{ui("출처 열기")}
               </a>
             )}
             {h.source_file_id && (
@@ -519,13 +505,12 @@ function RunHistory({
                 onClick={() =>
                   onUseSource(
                     h.source_file_id!,
-                    (h.source_url ? "웹 수집" : "방 자료") +
+                    (h.source_url ? ui("웹 수집") : ui("방 자료")) +
                       " · " +
-                      formatRunTime(h.created_at, timezone),
+                      formatRunTime(h.created_at, timezone, ui.locale),
                   )
                 }
-              >
-                문서 근거로 사용
+              >{ui("문서 근거로 사용")}
               </Button>
             )}
           </li>
@@ -535,50 +520,94 @@ function RunHistory({
   );
 }
 
+function BlockedConsent({
+  rule, run, path, refresh,
+}: { rule: Rule; run: string; path: string; refresh: () => Promise<unknown> }) {
+  const ui = useWorkspaceText();
+  const engine = rule.summary_engine;
+  const destinations = useWorkbenchData<Record<string, string>>(
+    path.slice("/workbench/".length).replace(/\/[^/]+$/, "/external-destinations"),
+  );
+  const destination = engine && destinations.data?.[engine];
+  const action = useWorkbenchAction(refresh);
+  return (
+    <section className="bg-status-warning/10 rounded-card text-body space-y-2 p-3">
+      {action.isSuccess ? (
+        <p role="status">{ui("오늘의 전송 동의를 저장했습니다. 새 실행은 예약 목록에서 시작할 수 있습니다.")}</p>
+      ) : (
+        <>
+          <p>{ui("규칙 시간대의 오늘, 검사한 변경분을 {0}로 보내도록 허용합니다.", [destination || ui("확인된 목적지")])}</p>
+          <p className={hintClass}>{ui("읽기 범위 ·")} {rule.selector}{rule.response_scope ? ` · ${rule.response_scope.path} · ${rule.response_scope.field}` : ""}</p>
+          <Button type="button" size="decision" disabled={!destination || action.isPending}
+            onClick={() => action.mutate(() => apiClient.post(path + "/runs/" + run + "/consent", {
+              destination, engine, timezone: rule.timezone,
+            }))}>{ui("오늘 외부 요약 허용")}
+          </Button>
+        </>
+      )}
+      <Notice error={destinations.error || action.error} />
+    </section>
+  );
+}
+
 function RuleCard({
   rule: r,
   path,
   refresh,
   onUseSource,
   onOpenDocument,
+  target,
 }: {
   rule: Rule;
   path: string;
   refresh: () => Promise<unknown>;
   onUseSource: UseSource;
   onOpenDocument: OpenDocument;
+  target?: AttentionItem;
 }) {
+  const ui = useWorkspaceText();
   const [editing, setEditing] = useState(false);
   const [history, setHistory] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const action = useWorkbenchAction(refresh);
-  const post = (name: string) => action.mutate(() => apiClient.post(path + "/" + name));
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (target) heading.current?.focus();
+  }, [target]);
+  const post = (name: string, run?: string | null) =>
+    action.mutate(() => apiClient.post(path + "/" + name + (run ? "?expected_run=" + encodeURIComponent(run) : "")));
   const busy = action.isPending;
   const waiting = r.last_status === "WAITING_AUTH";
+  const selectedLogin = target?.kind === "login" ? target.run_id : undefined;
+  const stale = selectedLogin && (!waiting || r.active_id !== selectedLogin);
   return (
     <section className={sectionClass} aria-busy={busy}>
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <h3 className="text-heading min-w-0 font-semibold wrap-anywhere">{r.name}</h3>
-        <WorkbenchStatus live>{r.enabled ? "예약 켜짐" : "예약 꺼짐"}</WorkbenchStatus>
+        <h3 ref={heading} tabIndex={target ? -1 : undefined} className="text-heading min-w-0 font-semibold wrap-anywhere">{r.name}</h3>
+        <WorkbenchStatus live>{r.enabled ? ui("예약 켜짐") : ui("예약 꺼짐")}</WorkbenchStatus>
       </div>
       <p className={hintClass}>
         {r.at_time
           ? (r.weekday == null
-              ? "매일"
-              : "매주 " + ["월", "화", "수", "목", "금", "토", "일"][r.weekday] + "요일") +
+              ? ui("매일")
+              : ("" + ui("매주") + " ") + [ui("월"), ui("화"), ui("수"), ui("목"), ui("금"), ui("토"), ui("일")][r.weekday] + ui("요일")) +
             " " +
             r.at_time
-          : r.interval_minutes + "분마다"}{" "}
+          : r.interval_minutes + ui("분마다")}{" "}
         · {r.timezone}
       </p>
       <p className="text-body">
-        <span className="font-medium">다음 실행</span>{" "}
+        <span className="font-medium">{ui("다음 실행")}</span>{" "}
         {r.enabled && r.next_due ? (
-          <time dateTime={r.next_due}>{formatRunTime(r.next_due, r.timezone)}</time>
+          <time dateTime={r.next_due}>{formatRunTime(r.next_due, r.timezone, ui.locale)}</time>
         ) : (
-          "예정 없음"
+          ui("예정 없음")
         )}
       </p>
+      {target && (
+        <p className={hintClass}>{ui("선택한 시각 ·")} <time dateTime={target.occurred_at}>{formatRunTime(target.occurred_at, r.timezone, ui.locale)}</time>
+        </p>
+      )}
       {safeLink(r.url) && (
         <a
           className="text-body text-link block wrap-anywhere underline underline-offset-2"
@@ -591,78 +620,83 @@ function RuleCard({
       )}
       {r.last_status && (
         <div className="text-body flex flex-wrap items-center gap-2">
-          <span className="font-medium">최근 회차</span>
+          <span className="font-medium">{ui("최근 회차")}</span>
           <MonitorRunStatus code={r.last_status} live />
         </div>
       )}
       {r.last_status && monitorStatusGuidance(r.last_status) && (
-        <p className={hintClass}>{monitorStatusGuidance(r.last_status)}</p>
+        <p className={hintClass}>{ui(monitorStatusGuidance(r.last_status) ?? "")}</p>
       )}
-      {waiting && (
+      {target?.kind === "consent" && r.last_status === "EXTERNAL_CONSENT_REQUIRED" && !r.active_id && (
+        <BlockedConsent rule={r} run={target.run_id} path={path} refresh={refresh} />
+      )}
+      {target?.kind === "consent" && (r.last_status !== "EXTERNAL_CONSENT_REQUIRED" || r.active_id) && (
+        <p role="status" className={hintClass}>{ui("선택한 회차에서는 더 이상 전송 동의를 받을 수 없습니다.")}</p>
+      )}
+      {stale && <p role="status" className={hintClass}>{ui("선택한 로그인 대기가 끝났습니다. 현재 예약 상태를 확인하세요.")}</p>}
+      {waiting && !stale && (!target || selectedLogin) && (
         <div className="text-body bg-status-warning/10 rounded-card space-y-2 p-3">
-          <p>ego-lite의 작업 창에서 로그인한 뒤 같은 작업을 재개하세요.</p>
-          <Button size="decision" disabled={busy} onClick={() => post("resume")}>
-            로그인 완료 · 재개
+          <p>{ui("ego-lite의 작업 창에서 로그인한 뒤 같은 작업을 재개하세요.")}</p>
+          <Button size="decision" disabled={busy || !r.active_id} onClick={() => post("resume", selectedLogin ?? r.active_id)}>{ui("로그인 완료 · 재개")}
           </Button>
         </div>
       )}
-      {r.missed_count > 0 && (
+      {!target && r.missed_count > 0 && (
         <div className="text-body bg-status-warning/10 rounded-card space-y-2 p-3">
-          <p>놓친 예약 {r.missed_count}회를 한 번으로 묶었습니다.</p>
+          <p>{ui("놓친 예약 {0}회를 한 번으로 묶었습니다.", [r.missed_count])}</p>
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="decision" disabled={busy} onClick={() => post("confirm")}>
-              확인 후 실행
+            <Button size="decision" disabled={busy} onClick={() => post("confirm")}>{ui("확인 후 실행")}
             </Button>
-            <Button variant="outline" size="decision" disabled={busy} onClick={() => post("skip")}>
-              건너뛰기
+            <Button variant="outline" size="decision" disabled={busy} onClick={() => post("skip")}>{ui("건너뛰기")}
             </Button>
           </div>
         </div>
       )}
       <div className="flex flex-wrap gap-2">
-        {waiting ||
-        r.last_status === "SUMMARIZING" ||
-        r.last_status === "RUNNING" ||
-        r.last_status === "QUEUED" ? (
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => post("cancel")}>
-            실행 취소
+        {(selectedLogin && !stale) || (!target && (
+          waiting || r.last_status === "SUMMARIZING" || r.last_status === "RUNNING" || r.last_status === "QUEUED"
+        )) ? (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy || !!stale || !r.active_id}
+            onClick={() => post("cancel", selectedLogin ?? r.active_id)}
+          >{ui("실행 취소")}
           </Button>
-        ) : (
+        ) : !target && (
           <Button
             variant="outline"
             size="sm"
             disabled={busy || r.missed_count > 0}
             onClick={() => post("run")}
-          >
-            지금 확인
+          >{ui("지금 확인")}
           </Button>
         )}
-        <Button
+        {!target && <Button
           variant="outline"
           size="sm"
           disabled={busy}
           onClick={() => action.mutate(() => apiClient.patch(path, { enabled: !r.enabled }))}
         >
-          {r.enabled ? "예약 끄기" : "예약 켜기"}
-        </Button>
-        <Button
+          {r.enabled ? ui("예약 끄기") : ui("예약 켜기")}
+        </Button>}
+        {!target && <Button
           variant="ghost"
           size="sm"
           aria-expanded={editing}
           onClick={() => setEditing(!editing)}
         >
-          {r.task && r.task.kind !== "web" ? "관리" : "수정"}
-        </Button>
+          {r.task && r.task.kind !== "web" ? ui("관리") : ui("수정")}
+        </Button>}
         <Button
           variant="ghost"
           size="sm"
           aria-expanded={history}
           onClick={() => setHistory(!history)}
-        >
-          실행 기록
+        >{ui("실행 기록")}
         </Button>
       </div>
-      {editing && (
+      {!target && editing && (
         <>
           {(!r.task || r.task.kind === "web") && (
             <MonitorForm
@@ -675,35 +709,31 @@ function RuleCard({
             />
           )}
           {r.task?.kind === "checklist" ? (
-            <ul aria-label="게시할 체크리스트" className="text-body list-disc space-y-1 pl-5">
+            <ul aria-label={ui("게시할 체크리스트")} className="text-body list-disc space-y-1 pl-5">
               {r.task.items?.map((item, index) => <li key={index} className="wrap-anywhere">{item}</li>)}
             </ul>
           ) : (
             r.task && r.task.kind !== "web" && <p className={hintClass}>{r.task.instruction}</p>
           )}
           {deleting ? (
-            <div className="text-body flex flex-wrap items-center gap-2">
-              예약을 삭제할까요?
+            <div className="text-body flex flex-wrap items-center gap-2">{ui("예약을 삭제할까요?")}
               <Button
                 variant="destructive"
                 size="decision"
                 disabled={busy}
                 onClick={() => action.mutate(() => apiClient.delete(path))}
-              >
-                삭제 확인
+              >{ui("삭제 확인")}
               </Button>
               <Button
                 variant="outline"
                 size="decision"
                 disabled={busy}
                 onClick={() => setDeleting(false)}
-              >
-                취소
+              >{ui("취소")}
               </Button>
             </div>
           ) : (
-            <Button size="sm" variant="ghost" onClick={() => setDeleting(true)}>
-              예약 삭제
+            <Button size="sm" variant="ghost" onClick={() => setDeleting(true)}>{ui("예약 삭제")}
             </Button>
           )}
         </>
@@ -725,19 +755,28 @@ export function MonitorPanel({
   roomId,
   onUseSource,
   onOpenDocument,
+  target: attentionTarget,
 }: {
   roomId: string;
   onUseSource: UseSource;
   onOpenDocument: OpenDocument;
+  target?: AttentionItem;
 }) {
+  const ui = useWorkspaceText();
   const path = roomPath(roomId) + "/monitors";
   const query = useWorkbenchData<Rule[]>(path, 3000);
   const [adding, setAdding] = useState(false);
   const [creatingTask, setCreatingTask] = useState(false);
+  const [showList, setShowList] = useState(false);
+  const target = showList ? undefined : attentionTarget;
+  const visibleRules = target ? query.data?.filter((rule) => rule.id === target.rule_id) : query.data;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-heading font-semibold">이 방의 예약</h3>
+        <h3 className="text-heading font-semibold">{target ? ui("선택한 회차") : ui("이 방의 예약")}</h3>
+        {target ? (
+          <Button size="sm" variant="outline" onClick={() => setShowList(true)}>{ui("예약 목록으로")}</Button>
+        ) : (
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
@@ -748,7 +787,7 @@ export function MonitorPanel({
               setCreatingTask(!creatingTask);
             }}
           >
-            {creatingTask ? "입력 닫기" : "새 예약 제안"}
+            {creatingTask ? ui("입력 닫기") : ui("새 예약 제안")}
           </Button>
           <Button
             size="sm"
@@ -759,9 +798,10 @@ export function MonitorPanel({
               setAdding(!adding);
             }}
           >
-            {adding ? "입력 닫기" : "페이지 등록"}
+            {adding ? ui("입력 닫기") : ui("페이지 등록")}
           </Button>
         </div>
+        )}
       </div>
       {creatingTask && (
         <ScheduleDraft
@@ -775,7 +815,7 @@ export function MonitorPanel({
       )}
       {adding && (
         <section className={sectionClass}>
-          <h3 className="text-heading font-semibold">새 예약</h3>
+          <h3 className="text-heading font-semibold">{ui("새 예약")}</h3>
           <MonitorForm
             path={"/workbench/" + path}
             saved={async () => {
@@ -786,13 +826,15 @@ export function MonitorPanel({
         </section>
       )}
       <Notice error={query.error} />
-      {query.isPending && <p className={hintClass}>예약 조회 중…</p>}
-      {query.data?.length === 0 && (
-        <p className={hintClass}>
-          등록한 예약이 없습니다. 앱이 실행 중이고 기기가 깨어 있을 때 처리합니다.
+      {query.isPending && <p className={hintClass}>{ui("예약 조회 중…")}</p>}
+      {!target && query.data?.length === 0 && (
+        <p className={hintClass}>{ui("등록한 예약이 없습니다. 앱이 실행 중이고 기기가 깨어 있을 때 처리합니다.")}
         </p>
       )}
-      {query.data?.map((r) => (
+      {target && query.data && !query.data.some((rule) => rule.id === target.rule_id) && (
+        <p role="status" className={hintClass}>{ui("이 예약을 더 이상 열 수 없습니다.")}</p>
+      )}
+      {visibleRules?.map((r) => (
         <RuleCard
           key={r.id}
           rule={r}
@@ -800,6 +842,7 @@ export function MonitorPanel({
           refresh={query.refetch}
           onUseSource={onUseSource}
           onOpenDocument={onOpenDocument}
+          target={target?.rule_id === r.id ? target : undefined}
         />
       ))}
     </div>

@@ -2,9 +2,11 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Path, Response
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.api.deps import CurrentUser, DBSession, DBWriteSession
+from app.core.exceptions import BadRequestError
 from app.db.models.conversation import Message
 from app.db.models.monitor import MonitorRule, MonitorRun
 from app.schemas.monitor import (
@@ -23,6 +25,7 @@ from app.schemas.monitor import (
     ScheduleSource,
 )
 from app.services.monitoring import consent, proposals, service
+from app.services.monitoring.attention import AttentionItem, pending_attention
 from app.services.monitoring.definition import YamlInput, detect_intent, preview, preview_intent
 from app.services.monitoring.search import PublicResult, SearchHandoff, SearchRequest, public_search
 from app.services.monitoring.tasks import set_checklist_item, sources
@@ -30,6 +33,11 @@ from app.services.protected_runtime import room_dictionary
 
 router = APIRouter(tags=["monitoring"])
 room_router = APIRouter(prefix="/conversations/{room}/monitors")
+
+
+@router.get("/attention", response_model=list[AttentionItem])
+async def attention(db: DBSession, user: CurrentUser) -> Any:
+    return await pending_attention(db, user.id)
 
 
 @router.get("/schedules/missed", response_model=list[MissedSchedule])
@@ -186,12 +194,47 @@ async def history(room: UUID, rule_id: UUID, db: DBSession, user: CurrentUser) -
     )
 
 
-@room_router.post("/{rule_id}/{action}", response_model=MonitorView)
-async def action(
-    room: UUID, rule_id: UUID, action: service.Action, db: DBWriteSession, user: CurrentUser
+class BlockedRunConsent(BaseModel):
+    destination: str = Field(min_length=1, max_length=2048)
+    engine: str = Field(min_length=1, max_length=64)
+    timezone: str = Field(min_length=1, max_length=128)
+
+
+@room_router.post("/{rule_id}/runs/{run_id}/consent", response_model=MonitorView)
+async def grant_run_consent(
+    room: UUID,
+    rule_id: UUID,
+    run_id: UUID,
+    body: BlockedRunConsent,
+    db: DBWriteSession,
+    user: CurrentUser,
 ) -> Any:
     await service.check_room(db, room, user.id)
-    return await service.act(db, await service.get_rule(db, room, rule_id), action)
+    return await service.grant_blocked_run_consent(
+        db,
+        await service.get_rule(db, room, rule_id),
+        run_id,
+        body.destination,
+        body.engine,
+        body.timezone,
+    )
+
+
+@room_router.post("/{rule_id}/{action}", response_model=MonitorView)
+async def action(
+    room: UUID,
+    rule_id: UUID,
+    action: service.Action,
+    db: DBWriteSession,
+    user: CurrentUser,
+    expected_run: UUID | None = None,
+) -> Any:
+    await service.check_room(db, room, user.id)
+    if action in {"cancel", "resume"} and expected_run is None:
+        raise BadRequestError("실행할 조치와 연결된 회차를 선택하세요.")
+    return await service.act(
+        db, await service.get_rule(db, room, rule_id), action, expected_run=expected_run
+    )
 
 
 router.include_router(room_router)

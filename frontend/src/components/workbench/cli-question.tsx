@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { CliQuestionData } from "@/lib/cli-agui";
@@ -21,6 +22,7 @@ export function CliQuestion({
   disabled: boolean;
   onAnswer: () => void;
 }) {
+  const ui = useWorkspaceText();
   const [answers, setAnswers] = useState<Answer[]>(question.items.map(() => ({ text: "" })));
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState("");
@@ -44,12 +46,12 @@ export function CliQuestion({
       const result = await response.json();
       if (!response.ok || result.queued !== true) {
         throw new Error(
-          typeof result.detail === "string" ? result.detail : "답변을 전달하지 못했습니다.",
+          typeof result.detail === "string" ? result.detail : ui("답변을 전달하지 못했습니다."),
         );
       }
       onAnswer();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "답변의 전달을 확인하지 못했습니다.");
+      setError(reason instanceof Error ? reason.message : ui("답변의 전달을 확인하지 못했습니다."));
     } finally {
       sending.current = false;
       setWaiting(false);
@@ -58,7 +60,7 @@ export function CliQuestion({
 
   return (
     <section
-      aria-label="Claude Code 질문"
+      aria-label={ui("Claude Code 질문")}
       className="rounded-dialog bg-card min-w-0 space-y-3 border px-3 py-2"
     >
       {question.items.map((item, index) => {
@@ -82,8 +84,7 @@ export function CliQuestion({
                 </Button>
               ))}
             </div>
-            <label className="text-meta grid gap-1">
-              직접 답변
+            <label className="text-meta grid gap-1">{ui("직접 답변")}
               <input
                 type="text"
                 value={typed}
@@ -101,7 +102,7 @@ export function CliQuestion({
         disabled={disabled || waiting || !answers.every(validAnswer)}
         onClick={() => void send()}
       >
-        {waiting ? "답변 확인 중…" : "답변 보내기"}
+        {waiting ? ui("답변 확인 중…") : ui("답변 보내기")}
       </Button>
       {error && (
         <p role="alert" className="text-body text-status-danger">

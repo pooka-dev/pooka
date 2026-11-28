@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { GuardedLink } from "./guarded-link";
 import { useRouter } from "next/navigation";
 import { LayoutDashboard, MessageSquare, Search, Settings } from "lucide-react";
 import { useTranslations } from "next-intl";
@@ -35,7 +35,7 @@ export function MobileTabBar() {
       {links.map(({ label, href, icon: Icon }) => {
         const active = isActive(href);
         return (
-          <Link
+          <GuardedLink
             key={href}
             href={href}
             aria-current={active ? "page" : undefined}
@@ -52,7 +52,7 @@ export function MobileTabBar() {
           >
             <Icon aria-hidden="true" />
             <span>{label}</span>
-          </Link>
+          </GuardedLink>
         );
       })}
       <button

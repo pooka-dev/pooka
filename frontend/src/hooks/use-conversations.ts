@@ -7,6 +7,7 @@ import { apiClient } from "@/lib/api-client";
 import { qk } from "@/lib/query-keys";
 import { getErrorMessage, setUrlParam } from "@/lib/utils";
 import { useConversationStore, useChatStore } from "@/stores";
+import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
 import type { Conversation, ConversationMessage, ConversationListResponse } from "@/types";
 
 interface CreateConversationResponse {
@@ -40,10 +41,6 @@ export function useConversations() {
   } = useConversationStore();
   const { clearMessages } = useChatStore();
   const hasMoreRef = useRef(true);
-  // React Query owns the list: cached across navigations, deduped, no refetch
-  // storms (this replaces the old manual fetch + session-singleton guard).
-  // Both active and archived are fetched in one call so the sidebar tabs can
-  // partition them client-side. Mutations patch the cache directly.
   const { data: conversations = [], isLoading: listLoading } = useQuery({
     queryKey: qk.conversations.list(),
     queryFn: async () => {
@@ -55,8 +52,6 @@ export function useConversations() {
     },
   });
 
-  // `isLoading` historically reflected both the list fetch and the
-  // select-messages fetch; preserve that union.
   const isLoading = listLoading || selectLoading;
 
   const writeCache = useCallback(
@@ -108,7 +103,6 @@ export function useConversations() {
   );
 
   const fetchConversations = useCallback(async () => {
-    // Refresh the list explicitly, then load a deep-linked room if it still needs loading.
     await queryClient.invalidateQueries({ queryKey: qk.conversations.list() });
     const urlId = new URLSearchParams(window.location.search).get("id");
     if (urlId && useConversationStore.getState().currentConversationId !== urlId) {
@@ -117,6 +111,40 @@ export function useConversations() {
   }, [loadMessages, queryClient]);
 
   const selectConversation = useCallback((id: string) => loadMessages(id, false), [loadMessages]);
+
+  const openConversationAfterLoad = useCallback(async (id: string) => {
+    const prior = useConversationStore.getState().currentConversationId;
+    const runningAtStart = useCliRunGuardStore.getState().busy;
+    activeMessageRequest?.abort();
+    const controller = new AbortController();
+    activeMessageRequest = controller;
+    try {
+      const response = await apiClient.get<MessagesResponse>(`/conversations/${id}/messages`, {
+        signal: controller.signal,
+      });
+      if (
+        activeMessageRequest !== controller ||
+        useConversationStore.getState().currentConversationId !== prior ||
+        (!runningAtStart && useCliRunGuardStore.getState().busy)
+      ) return false;
+      clearMessages();
+      setUrlParam("id", id);
+      useConversationStore.setState({
+        currentConversationId: id,
+        currentMessages: response.items,
+        isLoading: false,
+        error: null,
+      });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (activeMessageRequest === controller) {
+        activeMessageRequest = null;
+        setLoading(false);
+      }
+    }
+  }, [clearMessages, setLoading]);
 
   const loadingMoreRef = useRef(false);
 
@@ -129,7 +157,6 @@ export function useConversations() {
         `/conversations?limit=${PAGE_SIZE}&skip=${current.length}&include_archived=true`,
       );
       if (response.items.length > 0) {
-        // Dedupe in case a refetch raced with the append.
         writeCache((prev) => {
           const seen = new Set(prev.map((c) => c.id));
           return [...prev, ...response.items.filter((c) => !seen.has(c.id))];
@@ -206,8 +233,6 @@ export function useConversations() {
       try {
         await apiClient.delete(`/conversations/${id}`);
         writeCache((prev) => prev.filter((c) => c.id !== id));
-        // Mirror the old store behavior: clear the active selection if it was
-        // the conversation we just removed.
         if (useConversationStore.getState().currentConversationId === id) {
           setCurrentConversationId(null);
         }
@@ -254,15 +279,16 @@ export function useConversations() {
   );
 
   const startNewChat = useCallback(async () => {
+    activeMessageRequest?.abort();
+    activeMessageRequest = null;
+    setLoading(false);
     // A room with no model messages can still own documents, CLI sessions and schedules.
     clearMessages();
     setCurrentMessages([]);
     setCurrentConversationId(null);
-    // Strip the stale ?id= immediately so a refresh mid-flight lands on a
-    // fresh /chat instead of the old conversation. The new id will be set
-    // by the WS conversation_created event on first message.
+    // Clear the old room URL before the new room ID arrives.
     setUrlParam("id", null);
-  }, [clearMessages, setCurrentMessages, setCurrentConversationId]);
+  }, [clearMessages, setCurrentMessages, setCurrentConversationId, setLoading]);
 
   return {
     conversations,
@@ -275,6 +301,7 @@ export function useConversations() {
     hasMore: hasMoreRef.current,
     createConversation,
     selectConversation,
+    openConversationAfterLoad,
     archiveConversation,
     unarchiveConversation,
     deleteConversation,

@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import type { MouseEventHandler } from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,7 @@ function ThinkingBlock({
   open: boolean;
   isStreaming: boolean;
 }) {
+  const ui = useWorkspaceText();
   return (
     <details
       className="border-foreground/10 bg-muted/40 group rounded-lg border px-3 py-2"
@@ -35,7 +37,7 @@ function ThinkingBlock({
     >
       <summary className="text-foreground/55 hover:text-foreground/80 flex cursor-pointer items-center gap-2 font-mono text-[10px] tracking-wider uppercase select-none">
         <span className="bg-foreground/30 inline-block h-1.5 w-1.5 rounded-full" />
-        Thinking
+        {ui("Thinking")}
         {isStreaming && (
           <span className="bg-foreground/40 inline-block h-1 w-1 animate-pulse rounded-full" />
         )}
@@ -61,7 +63,7 @@ function TextBubble({
   return (
     <div
       className={cn(
-        "text-body relative min-w-0",
+        "text-chat-content relative min-w-0",
         isUser ? "bg-muted rounded-card px-3 py-2" : "max-w-prose",
       )}
     >
@@ -80,16 +82,17 @@ function TextBubble({
 }
 
 function ScheduledPost({ text }: { text: string }) {
+  const ui = useWorkspaceText();
   const separator = text.indexOf("\n\n");
-  if (separator < 0) return <p className="text-body wrap-anywhere whitespace-pre-wrap">{text}</p>;
+  if (separator < 0) return <p className="text-chat-content wrap-anywhere whitespace-pre-wrap">{text}</p>;
   const title = text.slice(0, separator);
   const body = text.slice(separator + 2);
   const lines = body.split("\n");
   return (
-    <div className="text-body max-w-prose space-y-1 wrap-anywhere">
+    <div className="text-chat-content max-w-prose space-y-1 wrap-anywhere">
       <p className="font-medium whitespace-pre-wrap">{title}</p>
       {lines.every((line) => line.startsWith("• ")) ? (
-        <ul aria-label="예약 게시 항목" className="list-disc space-y-1 pl-5">
+        <ul aria-label={ui("예약 게시 항목")} className="list-disc space-y-1 pl-5">
           {lines.map((line, index) => (
             <li key={index}>{line.slice(2)}</li>
           ))}
@@ -108,6 +111,7 @@ function SourcesButton({
   sources: SourceItem[];
   onClick: MouseEventHandler<HTMLButtonElement>;
 }) {
+  const ui = useWorkspaceText();
   const ragCount = sources.filter((s) => s.type === "rag").length;
   const webCount = sources.filter((s) => s.type === "web").length;
 
@@ -125,7 +129,7 @@ function SourcesButton({
           </span>
         )}
       </span>
-      <span className="text-meta">출처 {sources.length}개</span>
+      <span className="text-meta">{ui("출처 {0}개", [sources.length])}</span>
     </Button>
   );
 }
@@ -137,6 +141,7 @@ interface MessageItemProps {
 }
 
 export function MessageItem({ message, groupPosition, onRegenerate }: MessageItemProps) {
+  const ui = useWorkspaceText();
   const isUser = message.role === "user";
   const scheduled = message.origin === "local-schedule";
   const updateMessage = useChatStore((state) => state.updateMessage);
@@ -165,7 +170,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
         isUser && "flex-row-reverse",
       )}
     >
-      <span className="sr-only">{isUser ? "나" : scheduled ? "POOKA 예약" : "에이전트"}</span>
+      <span className="sr-only">{isUser ? ui("나") : scheduled ? ui("POOKA 예약") : ui("에이전트")}</span>
       {isGrouped && !isUser && (
         <div
           className="bg-border absolute left-[15px] w-0.5 sm:left-[17px]"
@@ -277,7 +282,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                     <span className="bg-muted-foreground/40 h-1.5 w-1.5 animate-bounce rounded-full [animation-delay:150ms]" />
                     <span className="bg-muted-foreground/40 h-1.5 w-1.5 animate-bounce rounded-full [animation-delay:300ms]" />
                   </div>
-                  <span className="text-muted-foreground text-xs">Thinking...</span>
+                  <span className="text-muted-foreground text-xs">{ui("Thinking...")}</span>
                 </div>
               )}
 
@@ -379,7 +384,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
           <div className={cn("flex items-center gap-2", isUser && "flex-row-reverse")}>
             {message.timestamp && (
               <span className="text-muted-foreground text-[10px]">
-                {new Date(message.timestamp).toLocaleTimeString([], {
+                {new Date(message.timestamp).toLocaleTimeString(ui.locale, {
                   hour: "2-digit",
                   minute: "2-digit",
                 })}
@@ -396,8 +401,8 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
               <button
                 type="button"
                 onClick={onRegenerate}
-                title="Regenerate response"
-                aria-label="Regenerate response"
+                title={ui("Regenerate response")}
+                aria-label={ui("Regenerate response")}
                 className="bg-muted hover:bg-muted/80 text-foreground/70 hover:text-foreground inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors sm:opacity-0 sm:group-hover:opacity-100"
               >
                 <RefreshCw className="h-3 w-3" />

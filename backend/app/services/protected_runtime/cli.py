@@ -96,8 +96,7 @@ _claude = partial(_stream_local_cli, "claude")
 
 
 def _workdir_root() -> Path:
-    # The user's temporary directory, never the app data or source folder: a CLI walks up from
-    # its working directory to a repository root and loads that project's memory and instructions.
+    # Keep the CLI cwd outside project and app data directories.
     root = Path(tempfile.gettempdir()).resolve() / "pooka-cli-rooms"
     root.mkdir(mode=0o700, exist_ok=True)
     if root.is_symlink() or (hasattr(os, "getuid") and root.stat().st_uid != os.getuid()):
@@ -327,8 +326,7 @@ async def stream_cli(
                         )
                         async with aclosing(output) as output:
                             while True:
-                                # The deadline bounds CLI reads only, so it never fires while this
-                                # generator waits at a yield for the HTTP client to take a chunk.
+                                # Arm the deadline only while awaiting CLI output.
                                 async with asyncio.timeout_at(deadline):
                                     chunk = await anext(output, _END)
                                 if chunk is _END:
@@ -416,7 +414,6 @@ async def stream_cli(
             feed.fail(message)
         yield event("error", message)
     except ProtectionError as exc:
-        # Includes an answer whose tokens fail the whole-answer check; no turn is saved.
         if feed is not None:
             feed.fail(exc.message)
         yield event("error", exc.message)
@@ -426,6 +423,5 @@ async def stream_cli(
             feed.fail(message)
         yield event("error", message)
     finally:
-        # The child process and work directory are released by now.
         if feed is not None:
             feed.settle()

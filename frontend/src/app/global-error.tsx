@@ -1,5 +1,9 @@
 "use client";
 
+import { useEffect, useState } from "react";
+import { workspaceText } from "@/lib/workspace-copy";
+import { defaultLocale, readLocaleCookie } from "@/lib/workspace-locale";
+
 export default function GlobalError({
   error,
   reset,
@@ -7,8 +11,11 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const [locale, setLocale] = useState(defaultLocale);
+  useEffect(() => setLocale(readLocaleCookie() ?? defaultLocale), []);
+  const label = (key: string) => workspaceText(locale, key);
   return (
-    <html lang="en">
+    <html lang={locale}>
       <body style={{ margin: 0, fontFamily: "Inter, system-ui, sans-serif" }}>
         <div
           style={{
@@ -42,7 +49,7 @@ export default function GlobalError({
               letterSpacing: "-0.025em",
             }}
           >
-            Something went wrong
+            {label("Something went wrong")}
           </h1>
           <p
             style={{
@@ -51,8 +58,7 @@ export default function GlobalError({
               maxWidth: "28rem",
             }}
           >
-            An unexpected error occurred. Please try again or contact support if the problem
-            persists.
+            {label("An unexpected error occurred. Please try again or contact support if the problem persists.")}
           </p>
           {error.digest && (
             <p
@@ -62,7 +68,7 @@ export default function GlobalError({
                 color: "#71717a",
               }}
             >
-              Error ID: {error.digest}
+              {label("Error ID:")} {error.digest}
             </p>
           )}
           <div style={{ marginTop: "2rem", display: "flex", gap: "0.75rem" }}>
@@ -79,7 +85,7 @@ export default function GlobalError({
                 color: "#fff",
               }}
             >
-              Try again
+              {label("Try again")}
             </button>
             {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
             <a
@@ -95,7 +101,7 @@ export default function GlobalError({
                 textDecoration: "none",
               }}
             >
-              Go home
+              {label("Go home")}
             </a>
           </div>
         </div>
@@ -103,4 +109,3 @@ export default function GlobalError({
     </html>
   );
 }
-

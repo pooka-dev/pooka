@@ -1,6 +1,7 @@
 "use client";
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { Globe, Link } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, displayHostname } from "@/lib/utils";
 
 interface WebHit {
   title: string;
@@ -14,25 +15,14 @@ export interface WebSearchPayload {
   results: WebHit[];
 }
 
-/** Parse a structured `web_search` tool result, or null if it isn't one
- *  (error string / legacy text → caller falls back to the default renderer). */
 export function parseWebSearch(result: string): WebSearchPayload | null {
   try {
-    const p = JSON.parse(result);
-    if (p && typeof p === "object" && p.kind === "web_search" && Array.isArray(p.results)) {
-      return { query: String(p.query ?? ""), results: p.results as WebHit[] };
-    }
+    const payload = JSON.parse(result);
+    return payload && typeof payload === "object" && payload.kind === "web_search" && Array.isArray(payload.results)
+      ? { query: String(payload.query ?? ""), results: payload.results as WebHit[] }
+      : null;
   } catch {
-    /* not JSON — fall back to the raw renderer */
-  }
-  return null;
-}
-
-function domainOf(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return url;
+    return null;
   }
 }
 
@@ -41,14 +31,14 @@ export function WebSearchResults({
   detailed = false,
 }: {
   data: WebSearchPayload;
-  /** Deep-dive view (computer panel): show relevance scores and the full snippet. */
   detailed?: boolean;
 }) {
+  const ui = useWorkspaceText();
   if (data.results.length === 0) {
     return (
       <div className="text-muted-foreground flex items-center gap-2 py-2 text-sm">
         <Globe className="h-4 w-4" />
-        No web results found
+        {ui("No web results found")}
       </div>
     );
   }
@@ -58,7 +48,7 @@ export function WebSearchResults({
       <div className="text-foreground/55 flex items-center gap-2 font-mono text-[10px] tracking-wider uppercase">
         <Globe className="h-3 w-3" />
         <span>
-          {data.results.length} web result{data.results.length !== 1 ? "s" : ""}
+          {data.results.length} {ui("web result")}{data.results.length !== 1 ? "s" : ""}
         </span>
         {detailed && data.query && (
           <span className="text-foreground/40 truncate normal-case">· “{data.query}”</span>
@@ -87,7 +77,7 @@ export function WebSearchResults({
             </div>
             <div className="text-primary mt-1 flex items-center gap-1 truncate pl-[calc(1.5rem+0.5rem)] text-[10px]">
               <Link className="h-2.5 w-2.5 shrink-0" />
-              {domainOf(hit.url)}
+              {displayHostname(hit.url)}
             </div>
             {hit.content && (
               <p

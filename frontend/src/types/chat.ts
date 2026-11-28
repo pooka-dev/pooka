@@ -1,5 +1,4 @@
 export type MessageRole = "user" | "assistant" | "system";
-/** Rating values for message feedback. */
 export enum RatingValue {
   LIKE = 1,
   DISLIKE = -1,
@@ -23,28 +22,17 @@ export interface ChatMessage {
   timestamp: Date;
   toolCalls?: ToolCall[];
   isStreaming?: boolean;
-  /** Group ID for related messages in a multi-agent chain. */
   groupId?: string;
   /** IDs of attached files — kept for sending. Use ``files`` for rendering. */
   fileIds?: string[];
-  /** Full file metadata for rendering attachments. */
   files?: ChatMessageFile[];
-  /** Conversation ID for this message */
   conversationId?: string;
   /** True if message ID is a temporary nanoid, not yet replaced by server ID */
   isTemporaryId?: boolean;
-  /** Current user's rating */
   user_rating?: UserRating;
-  /** Aggregate rating counts */
   rating_count?: { likes: number; dislikes: number } | null;
-  /** Reasoning trace from extended-thinking models. Rendered dimmed +
-   *  collapsible above the final response. */
   thinking?: string;
-  /** Ordered timeline of the assistant turn: reasoning, text and tool
-   *  calls in the exact order they occurred. Rendered in sequence so a
-   *  multi-step turn (think → tools → text → think → tools → text) shows
-   *  correctly. ``content``/``thinking``/``toolCalls`` are kept in sync as
-   *  flat aggregates for copy/persist/rating. */
+  // Keep flat content, thinking, and toolCalls in sync with the ordered parts.
   parts?: MessagePart[];
 }
 
@@ -63,13 +51,10 @@ export interface ResearchReplay {
   subagents: SubagentStatus[];
 }
 
-/** One ordered segment of an assistant turn. */
 export interface MessagePart {
   id: string;
   type: MessagePartType;
-  /** Text for "thinking"/"text" parts. */
   content?: string;
-  /** Tool invocation for "tool" parts. */
   toolCall?: ToolCall;
   research?: ResearchReplay;
 }
@@ -107,7 +92,6 @@ export interface ChartStyle {
   stacked?: boolean;
 }
 
-/** Structured chart payload produced by the agent's `create_chart` tool. */
 export interface ChartSpec {
   kind: "chart";
   chart_type: ChartType;
@@ -198,7 +182,6 @@ export interface ActionRequest {
 
 export interface ReviewConfig {
   tool_name: string;
-  /** Whether to allow editing the tool arguments */
   allow_edit?: boolean;
   /** Maximum time to wait for decision (seconds) */
   timeout?: number;
@@ -231,7 +214,6 @@ export interface ToolApprovalRequiredEvent {
 export interface AskUserQuestion {
   question: string;
   options: string[];
-  /** Whether the user may type a free-form answer instead of picking an option. */
   allowCustom: boolean;
 }
 
@@ -283,7 +265,6 @@ export interface SubagentStatus {
   description: string;
   status: SubagentTaskStatus;
   error: string | null;
-  /** The subagent's returned findings (shown in the detailed research view). */
   result?: string | null;
 }
 

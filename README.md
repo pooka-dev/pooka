@@ -8,49 +8,53 @@ An open-source, local-first AI workspace.
 **AI는 자유롭게, 업무는 나의 방식대로.**<br>
 내 컴퓨터에서 시작하는 오픈소스 AI 업무 공간.
 
-Chat using the Claude Code or Codex account on your computer. When a supplier changes a delivery date, use its HWP/HWPX notice or a monitored web page as evidence for an update to your Excel tracker. In the same room, choose the passage and cells, preview the excerpt if you use an external model, and decide whether to approve the update. You can restore an earlier workbook version there.
+Chat with the Claude Code or Codex account on your computer. Keep source files, recurring checks, and approved documents in the conversation where you use them.
 
-![HWPX evidence, Excel change review and approval in the local chat](frontend/public/document-workflow.gif)
+[Desktop quick start](docs/specs/desktop-runtime.md) · [Current capabilities](docs/specs/README.md) · [Known limitations](docs/known-limitations.md)
 
-Open **방 작업** in a chat to review documents, schedule a page check, choose a local model or inspect installed CLI agents. The Electron app manages a loopback UI and API. Conversations and settings use SQLite, documents stay in local files, and the app can run the review flow without a model account. Model-assisted runs have an explicit destination and protected documents have an outbound preview. [Desktop quick start](docs/specs/desktop-runtime.md) · [Current capabilities](docs/specs/README.md) · [Known limitations](docs/known-limitations.md) · [Product plan](docs/product-plan.md)
+## From an HWPX notice to an approved Excel copy
+
+A sample Korean supplier notice changes the quote amount from **12,000 to 15,000**. In **Room work** (`방 작업`), review the notice alongside `Sheet1!B4`, inspect the draft, and approve a new workbook version. This example runs locally without a model account. [Try the same example](docs/specs/document-review.md#예제-실행)
+
+[![POOKA chat with the approved Excel version and the Save a copy action](docs/assets/approved-workbook.png)](docs/assets/document-workflow.mp4)
+
+The walkthrough uses three product screenshots and synthetic data. [Watch the 15-second walkthrough (MP4)](docs/assets/document-workflow.mp4)
+
+| Time | What you see |
+|---|---|
+| `00:00` | HWPX evidence alongside the current value in `Sheet1!B4`. |
+| `00:05` | The draft changes `12,000` to `15,000` and shows the source excerpt. |
+| `00:10` | The approved version and **Save a copy** (`사본 저장`) in the same conversation. |
+
+<details>
+<summary>View the animated walkthrough (GIF)</summary>
+
+![Three screens showing the HWPX evidence, the Excel draft, and the approved copy](frontend/public/document-workflow.gif)
+
+</details>
+
+Use **Room work** to schedule a page check or a recurring checklist in the same conversation. The desktop app stores conversations in local SQLite and keeps settings and documents on the device. For protected document runs that use an external model, review the masked excerpt and destination before sending. [Scheduling and web checks](docs/specs/desktop-runtime.md#방-작업) · [Protected execution](docs/specs/protected-runtime.md)
 
 ## Open-source foundations
 
-| Upstream project | License | How pooka uses it |
+| Project | License | Role in pooka |
 |---|---|---|
-| [Vstorm's full-stack-ai-agent-template](https://github.com/vstorm-co/full-stack-ai-agent-template) | MIT | The app was generated with `fastapi-fullstack` 0.2.21. The template provides the FastAPI and PydanticAI backend, Next.js 15 chat, authentication, conversation storage and Docker setup. |
-| [A2UI](https://github.com/a2ui-project/a2ui) | Apache-2.0 | The Python SDK validates agent-generated UI and the React renderer displays it. pooka adds `OfficeDocument` and `Diagram` to the catalog and sends button clicks and form submissions back as conversation turns. |
-| [OfficeCLI](https://github.com/iOfficeAI/OfficeCLI) | Apache-2.0 | The agent calls the pinned binary through the guarded `office` tool to read, create and edit `.docx`, `.xlsx` and `.pptx` files. OfficeCLI also renders their HTML previews. |
-| [kordoc](https://github.com/chrisryugj/kordoc) | MIT | The backend extracts Markdown from attached `.hwp` and `.hwpx` files so the agent can read Korean documents and tables. |
-| [Archify](https://github.com/tt-a1i/archify) | Apache-2.0 for the software; see [asset notices](THIRD_PARTY_NOTICES.md#archify--apache-license-20) | The `diagram` tool runs the pinned Node.js package to validate and render 10 diagram types, including architecture, sequence and ERD diagrams. It produces an interactive HTML viewer, an editable spec and, when export succeeds, an SVG that can be embedded in Office files. |
-| [assistant-ui](https://github.com/assistant-ui/assistant-ui) and [AG-UI](https://github.com/ag-ui-protocol/ag-ui) | MIT | Render streamed CLI output in the chat room and handle run, message and cancellation events. |
-| [Electron](https://github.com/electron/electron) | MIT | Runs the local UI, API and system tray and isolates the app session from websites. |
-| [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) | MIT | The optional `archify-mcp` extra exposes the local diagram tools to other CLI agents over stdio. |
+| [assistant-ui](https://github.com/assistant-ui/assistant-ui) and [AG-UI](https://github.com/ag-ui-protocol/ag-ui) | MIT | Chat composer, transcript, and streamed run events for local CLI chat. |
+| [A2UI](https://github.com/a2ui-project/a2ui) | Apache-2.0 | Structured review and result cards, including Office document and diagram previews. |
+| [kordoc](https://github.com/chrisryugj/kordoc) | MIT | Extracts HWP and HWPX text and tables for document review. |
+| [OfficeCLI](https://github.com/iOfficeAI/OfficeCLI) | Apache-2.0 | Reads, edits, and previews Office files through the guarded workspace tool. |
+| [VeilKit](backend/pipeline/privacy/VEILKIT-LICENSE.txt) | MIT | Structured privacy detection and authenticated encryption for room-scoped file recovery mappings. |
+| [Archify](https://github.com/tt-a1i/archify) | Apache-2.0 for software | Optional local renderer for interactive diagrams and SVG. Release builds exclude the runtime. |
+| [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) | MIT | Exposes the optional local Archify tools to compatible CLI clients over stdio. |
+| [Electron](https://github.com/electron/electron) | MIT | Manages the desktop window, tray, and loopback services. |
 
-Runtime Doctor checks the installed Claude Code and Codex clients and their login state. The chat composer offers one model per CLI and low, medium (default), or high effort. ego-lite handles monitored pages and login handoff. [Claude Code setup](https://code.claude.com/docs/en/setup) · [Codex setup](https://developers.openai.com/codex/cli/) · [Supported execution modes](docs/specs/protected-runtime.md)
-
-pooka stores generated files in a workspace for each conversation. In chat,
-`show_document` and `diagram` present those files as A2UI cards with previews and
-download links. Upstream attribution and redistribution notices are in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-```mermaid
-flowchart LR
-    U["Room chat · Next.js"] --> G["Local PII check · FastAPI"]
-    G --> C["Claude Code or Codex · user account"]
-    C --> R["Restore text locally"]
-    R --> U
-    U --> D["Document workbench · review and approve"]
-    D --> W[("SQLite and conversation files")]
-```
+See the [third-party notices](THIRD_PARTY_NOTICES.md) for attribution and distribution terms.
 
 ## Start a chat
 
-Install Claude Code or Codex on this computer and sign in with your subscription. Open pooka, choose the CLI and effort in chat, enter your message and confirm the external send. The supported chat models are Claude Opus 5.5 and GPT-6.2 Astra. Use **방 작업** for HWP and Excel files. [Desktop quick start](docs/specs/desktop-runtime.md) · [Local development](#local-development)
+Install Claude Code or Codex on this computer and sign in with your subscription. Check the installation and login under **Settings → Runtime**, then choose the CLI and effort in the chat composer. [Claude Code setup](https://code.claude.com/docs/en/setup) · [Codex setup](https://developers.openai.com/codex/cli/) · [Supported execution modes](docs/specs/protected-runtime.md)
 
-Local CLI agents can use the same Archify renderer through the optional
-[Archify MCP server](docs/integration.md#local-cli-agents), built with the
-[MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk).
+See how to [connect a CLI client to the local Archify MCP server](docs/integration.md#local-cli-agents).
 
 ## Document tools and scripted agent demo
 
@@ -64,7 +68,7 @@ Local CLI agents can use the same Archify renderer through the optional
 | `diagram(type, spec, name)` | Validate + render a diagram → interactive viewer card in the chat, `<name>.html` + `<name>.svg` in the workspace (errors with JSON paths go back to the model) |
 | `diagram_source(name)` | The spec of an earlier diagram, for revisions |
 | `load_capability` | On-demand skills: vendored OfficeCLI guides (pitch deck, financial model, dashboard, academic paper, Word forms, docx/xlsx/pptx) and the adapted `archify` diagram guide |
-| `ask_user` | Ask clarifying questions mid-run (from the template) |
+| `ask_user` | Ask clarifying questions mid-run |
 
 Office files the user attaches are copied into the workspace so the agent can edit them.
 Attach an `.hwp` or `.hwpx` file to ask about its contents or use its tables as
@@ -131,17 +135,9 @@ backend/app/
 ├── services/             # Business logic — raises domain exceptions
 ├── agents/               # Demo PydanticAI agent + tools (AI_MODEL=demo)
 └── commands/             # Click CLI commands (auto-discovered by `pooka cmd …`)
-
-frontend/src/
-├── app/
-│   ├── [locale]/         # next-intl routes (en)
-│   │   └── (dashboard)/  # Authenticated app
-│   └── api/              # Server-side API proxies (forward auth cookies)
-├── components/           # React components (chat, marketing, ui primitives)
-├── hooks/                # useAuth, useChat, useConversations, …
-├── stores/               # Zustand stores
-└── lib/                  # api-client, server-api, utils
 ```
+
+The frontend guide lists the current layers and links to each layer's specification. [Frontend structure](frontend/README.md#project-structure)
 
 ---
 
@@ -171,12 +167,9 @@ Desktop chat uses the CLI account. The optional `AI_MODEL=demo` WebSocket is ava
 
 ## Development
 
-The [project roadmap](agent-work/roadmap.md),
-[desktop implementation plan](agent-work/2611-desktop-first/README.md), and
-tasks live in [agent-work](agent-work/README.md). Claude Code, Codex and Gemini CLI
-share the repository instructions in [AGENTS.md](AGENTS.md).
-
-Start a UI/UX design or continue a review in [plans/](plans/README.md).
+Use the [product plan](docs/product-plan.md), [current specs](docs/specs/README.md),
+and [repository instructions](AGENTS.md) when contributing. Local planning notes
+and Word documents are ignored by Git.
 
 | Command | What it does |
 |---|---|
@@ -196,23 +189,13 @@ See the [commands reference](docs/commands.md) for every Make target and CLI com
 
 ## Frontend
 
-```bash
-cd frontend
-bun install
-bun dev          # http://127.0.0.1:3000
-bun run lint
-bun run build
-```
-
-The frontend talks to the backend through Next.js API route handlers in `src/app/api/*` (server-side proxy that forwards auth cookies to the FastAPI backend), so HTTP traffic never leaves the frontend origin. The one exception is the demo agent WebSocket (`/api/v1/ws/agent`, `AI_MODEL=demo` only). The browser opens it against the backend at `NEXT_PUBLIC_WS_URL`, which defaults to `ws://127.0.0.1:8000`, the `make run` port. The desktop app passes the API's loopback port to the window instead.
-
-i18n ships with English only (`messages/en.json`) via `next-intl`. Add a locale by adding `messages/<lang>.json` and extending `locales` in `src/i18n.ts`.
+The frontend guide covers local setup, API and demo WebSocket configuration, and the English and Korean catalogs. [Frontend guide](frontend/README.md)
 
 ### Design system and component gallery
 
 Start the frontend with `bun dev` or `npm run dev`, then open the [component gallery](http://127.0.0.1:3000/dev/components). The development gallery uses synthetic data and runs without a backend or login.
 
-See the [design system](plans/design-system/README.md) for the shared UI rules, [font sizes and letter spacing](plans/design-system/README.md#글자-크기와-자간), and the [gallery walkthrough](plans/design-system/README.md#컴포넌트-갤러리).
+See the [frontend guide](frontend/README.md) for the shared component structure.
 
 ---
 
@@ -225,7 +208,3 @@ See the [design system](plans/design-system/README.md) for the shared UI rules, 
 | [Add an API endpoint](docs/howto/add-api-endpoint.md) | Add a new REST endpoint |
 | [Add an agent tool](docs/howto/add-agent-tool.md) | Create a tool for the demo agent |
 | [Customize the agent prompt](docs/howto/customize-agent-prompt.md) | Tune system prompts |
-
----
-
-*Generated with [Full-Stack AI Agent Template](https://github.com/vstorm-co/full-stack-ai-agent-template) v0.2.21.*

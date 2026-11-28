@@ -1,0 +1,41 @@
+# actions/labeler — path-based PR labels (pr-automation.yml).
+# Type labels (type: feat, ...) are added separately from the PR title.
+
+'backend':
+  - changed-files:
+      - any-glob-to-any-file: backend/**
+
+'frontend':
+  - changed-files:
+      - any-glob-to-any-file: frontend/**
+
+'desktop':
+  - changed-files:
+      - any-glob-to-any-file: desktop/**
+
+'agent-work':
+  - changed-files:
+      - any-glob-to-any-file:
+          - agent-work/**
+          - plans/**
+
+'ci':
+  - changed-files:
+      - any-glob-to-any-file:
+          - .github/**
+          - docker-compose*.yml
+          - '**/Dockerfile'
+
+'docs':
+  - changed-files:
+      - any-glob-to-any-file:
+          - '**/*.md'
+          - docs/**
+
+'dependencies':
+  - changed-files:
+      - any-glob-to-any-file:
+          - '**/package.json'
+          - '**/package-lock.json'
+          - '**/pyproject.toml'
+          - '**/uv.lock'

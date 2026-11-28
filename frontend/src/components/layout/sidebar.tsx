@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef } from "react";
-import Link from "next/link";
+import { GuardedLink, useNavigationOnClose } from "./guarded-link";
 import * as Dialog from "@radix-ui/react-dialog";
 import { LayoutDashboard, MessageSquare, ShieldCheck, UserCircle, X } from "lucide-react";
 import { useTranslations } from "next-intl";
@@ -26,6 +26,7 @@ export function Sidebar({ children }: { children: React.ReactNode }) {
   const isActive = useActiveRoute();
   const t = useTranslations("nav");
   const opener = useRef<HTMLElement | null>(null);
+  const navigationOnClose = useNavigationOnClose();
 
   return (
     <Dialog.Root open={isOpen} onOpenChange={(next) => (next ? open() : close())}>
@@ -41,6 +42,7 @@ export function Sidebar({ children }: { children: React.ReactNode }) {
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
+            if (navigationOnClose.complete()) return;
             const trigger = opener.current;
             const target =
               trigger?.isConnected && (trigger.checkVisibility?.() ?? true)
@@ -71,10 +73,11 @@ export function Sidebar({ children }: { children: React.ReactNode }) {
                   )}
                   asChild
                 >
-                  <Link href={href} onClick={close} aria-current={active ? "page" : undefined}>
+                  <GuardedLink href={href} onClick={close} deferWhileRunning={navigationOnClose.defer}
+                    aria-current={active ? "page" : undefined}>
                     <Icon aria-hidden="true" />
                     {t(nameKey)}
-                  </Link>
+                  </GuardedLink>
                 </Button>
               );
             })}

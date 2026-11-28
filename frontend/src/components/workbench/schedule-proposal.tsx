@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -164,6 +165,7 @@ interface DraftProps {
 }
 
 export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }: DraftProps) {
+  const ui = useWorkspaceText();
   const path = "/workbench/" + roomPath(room) + "/monitors";
   const formId = useId();
   const cache = useQueryClient();
@@ -201,8 +203,8 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
   const extractive = kind === "review" || kind === "summary";
   const extraction =
     kind === "summary"
-      ? "선택한 자료의 처음 3줄을 요약으로 게시합니다."
-      : "선택한 자료의 처음 6줄을 검토용으로 게시합니다.";
+      ? ui("선택한 자료의 처음 3줄을 요약으로 게시합니다.")
+      : ui("선택한 자료의 처음 6줄을 검토용으로 게시합니다.");
   const choices = useWorkbenchData<Source[]>(
     roomPath(room) + "/monitors/task-sources",
     false,
@@ -276,29 +278,28 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
   }
 
   return (
-    <section className={sectionClass} aria-label="예약 제안">
+    <section className={sectionClass} aria-label={ui("예약 제안")}>
       <h3 ref={heading} tabIndex={-1} className="text-heading font-semibold">
-        {proposal ? "예약 내용 확인" : "새 예약 제안"}
+        {proposal ? ui("예약 내용 확인") : ui("새 예약 제안")}
       </h3>
       {proposal ? (
         <>
           <p className="text-body break-words">
-            {name} · {labels[kind]}
+            {name} · {ui(labels[kind])}
           </p>
           <p className="text-meta text-muted-foreground">
             {period === "interval"
-              ? `${minutes}분마다`
-              : `${day ? `매주 ${days[Number(day)]}요일` : "매일"} ${time}`}{" "}
+              ? ui("{0}분마다", [minutes])
+              : `${day ? ui("매주 {0}요일", [ui(days[Number(day)]!)]) : ui("매일")} ${time}`}{" "}
             · {timezone}
           </p>
           {proposal.next_due && (
-            <p className="text-body">
-              다음 실행 예상{" "}
-              <time dateTime={proposal.next_due}>{formatRunTime(proposal.next_due, timezone)}</time>
+            <p className="text-body">{ui("다음 실행 예상")}{" "}
+              <time dateTime={proposal.next_due}>{formatRunTime(proposal.next_due, timezone, ui.locale)}</time>
             </p>
           )}
           {kind === "checklist" ? (
-            <ul aria-label="게시할 체크리스트" className="text-body list-disc space-y-1 pl-5">
+            <ul aria-label={ui("게시할 체크리스트")} className="text-body list-disc space-y-1 pl-5">
               {items.map((item, index) => (
                 <li className="wrap-anywhere" key={index}>
                   {item}
@@ -308,8 +309,9 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
           ) : (
             <p className="text-body break-words whitespace-pre-wrap">{instruction}</p>
           )}
-          {extractive && <p className="text-body">{extraction} 결과는 이 방에 남습니다.</p>}
+          {extractive && <p className="text-body">{extraction} {ui("결과는 이 방에 남습니다.")}</p>}
           {kind === "web" && <p className={hintClass}>{url}</p>}
+          {kind === "web" && <p className={hintClass}>{ui("포털 접근과 로그인은 실행 시 확인합니다. 기본 비교는 기기에서 처리합니다.")}</p>}
           {needsSource && (
             <p className={hintClass}>
               {choices.data?.find((file) => file.id === source)?.filename}
@@ -318,7 +320,7 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
           {kind === "modify" && (
             <p className={hintClass}>
               {choices.data?.find((file) => file.id === book)?.filename} · {sheet}!
-              {cell.toUpperCase()} · {valueType === "empty" ? "빈 셀" : value}
+              {cell.toUpperCase()} · {valueType === "empty" ? ui("빈 셀") : value}
             </p>
           )}
           <div className="flex flex-wrap gap-2">
@@ -333,31 +335,27 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
                   onDone();
                 })
               }
-            >
-              예약 확정
+            >{ui("예약 확정")}
             </Button>
             <Button
               type="button"
               variant="outline"
               disabled={busy}
               onClick={() => void dismissDraft(true)}
-            >
-              다시 편집
+            >{ui("다시 편집")}
             </Button>
             <Button
               type="button"
               variant="ghost"
               disabled={busy}
               onClick={() => void dismissDraft(false)}
-            >
-              취소
+            >{ui("취소")}
             </Button>
           </div>
         </>
       ) : (
         <form className="space-y-3" onSubmit={preview} inert={busy} aria-busy={busy}>
-          <label className={fieldClass} htmlFor={formId + "-name"}>
-            예약 이름
+          <label className={fieldClass} htmlFor={formId + "-name"}>{ui("예약 이름")}
             <Input
               id={formId + "-name"}
               value={name}
@@ -366,8 +364,7 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
               onChange={(event) => setName(event.target.value)}
             />
           </label>
-          <label className={fieldClass}>
-            업무
+          <label className={fieldClass}>{ui("업무")}
             <select
               className={selectClass}
               value={kind}
@@ -375,15 +372,14 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
             >
               {Object.entries(labels).map(([key, label]) => (
                 <option key={key} value={key}>
-                  {label}
+                  {ui(label)}
                 </option>
               ))}
             </select>
           </label>
           {kind === "checklist" ? (
             <div className="space-y-1">
-              <label className={fieldClass} htmlFor={formId + "-items"}>
-                체크리스트 항목
+              <label className={fieldClass} htmlFor={formId + "-items"}>{ui("체크리스트 항목")}
               </label>
               <Textarea
                 id={formId + "-items"}
@@ -393,13 +389,12 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
                 required
                 onChange={(event) => setItemText(event.target.value)}
               />
-              <p id={formId + "-items-hint"} className={hintClass}>
-                한 줄에 한 항목씩 입력하세요. 최대 20개, 항목당 160자까지 입력할 수 있습니다.
+              <p id={formId + "-items-hint"} className={hintClass}>{ui("한 줄에 한 항목씩 입력하세요. 최대 20개, 항목당 160자까지 입력할 수 있습니다.")}
               </p>
             </div>
           ) : (
             <label className={fieldClass}>
-              {kind === "reminder" ? "알림 내용" : "예약 메모"}
+              {kind === "reminder" ? ui("알림 내용") : ui("예약 메모")}
               <Textarea
                 value={instruction}
                 required
@@ -409,8 +404,7 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
             </label>
           )}
           {kind === "web" && (
-            <label className={fieldClass} htmlFor={formId + "-url"}>
-              페이지 URL
+            <label className={fieldClass} htmlFor={formId + "-url"}>{ui("페이지 URL")}
               <Input
                 id={formId + "-url"}
                 type="url"
@@ -420,17 +414,16 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
               />
             </label>
           )}
-          {extractive && <p className={hintClass}>{extraction} 결과는 이 방에 남습니다.</p>}
+          {extractive && <p className={hintClass}>{extraction} {ui("결과는 이 방에 남습니다.")}</p>}
           {needsSource && (
-            <label className={fieldClass}>
-              자료
+            <label className={fieldClass}>{ui("자료")}
               <select
                 value={source}
                 required
                 className={selectClass}
                 onChange={(event) => setSource(event.target.value)}
               >
-                <option value="">첨부 자료를 선택하세요</option>
+                <option value="">{ui("첨부 자료를 선택하세요")}</option>
                 {choices.data
                   ?.filter((file) => file.format === "text")
                   .map((file) => (
@@ -443,16 +436,15 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
           )}
           {kind === "modify" && (
             <fieldset className="space-y-2 rounded-md border p-3">
-              <legend className="text-body px-1">수정할 기존 문서</legend>
-              <label className={fieldClass}>
-                대상 XLSX
+              <legend className="text-body px-1">{ui("수정할 기존 문서")}</legend>
+              <label className={fieldClass}>{ui("대상 XLSX")}
                 <select
                   value={book}
                   required
                   className={selectClass}
                   onChange={(event) => setBook(event.target.value)}
                 >
-                  <option value="">XLSX 선택</option>
+                  <option value="">{ui("XLSX 선택")}</option>
                   {choices.data
                     ?.filter((file) => file.format === "workbook")
                     .map((file) => (
@@ -463,8 +455,7 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
                 </select>
               </label>
               <div className="grid grid-cols-2 gap-2">
-                <label className={fieldClass} htmlFor={formId + "-sheet"}>
-                  시트
+                <label className={fieldClass} htmlFor={formId + "-sheet"}>{ui("시트")}
                   <Input
                     id={formId + "-sheet"}
                     value={sheet}
@@ -473,8 +464,7 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
                     onChange={(event) => setSheet(event.target.value)}
                   />
                 </label>
-                <label className={fieldClass} htmlFor={formId + "-cell"}>
-                  셀
+                <label className={fieldClass} htmlFor={formId + "-cell"}>{ui("셀")}
                   <Input
                     id={formId + "-cell"}
                     value={cell}
@@ -485,8 +475,7 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
                   />
                 </label>
               </div>
-              <label className={fieldClass}>
-                값 종류
+              <label className={fieldClass}>{ui("값 종류")}
                 <select
                   value={valueType}
                   className={selectClass}
@@ -495,28 +484,26 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
                     setValue(event.target.value === "boolean" ? "true" : "");
                   }}
                 >
-                  <option value="text">텍스트</option>
-                  <option value="number">숫자</option>
-                  <option value="boolean">참·거짓</option>
-                  <option value="empty">빈 셀</option>
+                  <option value="text">{ui("텍스트")}</option>
+                  <option value="number">{ui("숫자")}</option>
+                  <option value="boolean">{ui("참·거짓")}</option>
+                  <option value="empty">{ui("빈 셀")}</option>
                 </select>
               </label>
               {valueType === "boolean" ? (
-                <label className={fieldClass}>
-                  새 값
+                <label className={fieldClass}>{ui("새 값")}
                   <select
                     value={value}
                     className={selectClass}
                     onChange={(event) => setValue(event.target.value)}
                   >
-                    <option value="true">참</option>
-                    <option value="false">거짓</option>
+                    <option value="true">{ui("참")}</option>
+                    <option value="false">{ui("거짓")}</option>
                   </select>
                 </label>
               ) : (
                 valueType !== "empty" && (
-                  <label className={fieldClass} htmlFor={formId + "-value"}>
-                    새 값
+                  <label className={fieldClass} htmlFor={formId + "-value"}>{ui("새 값")}
                     <Input
                       id={formId + "-value"}
                       value={value}
@@ -526,25 +513,23 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
                   </label>
                 )
               )}
-              <p className={hintClass}>회차마다 초안을 만들고 문서에서 내용을 검토해 확정합니다.</p>
+              <p className={hintClass}>{ui("회차마다 초안을 만들고 문서에서 내용을 검토해 확정합니다.")}</p>
             </fieldset>
           )}
-          <label className={fieldClass}>
-            반복 방식
+          <label className={fieldClass}>{ui("반복 방식")}
             <select
               className={selectClass}
               required
               value={period}
               onChange={(event) => setPeriod(event.target.value)}
             >
-              <option value="">반복 방식 선택</option>
-              <option value="interval">분 간격</option>
-              <option value="clock">매일 또는 매주</option>
+              <option value="">{ui("반복 방식 선택")}</option>
+              <option value="interval">{ui("분 간격")}</option>
+              <option value="clock">{ui("매일 또는 매주")}</option>
             </select>
           </label>
           {period === "interval" && (
-            <label className={fieldClass} htmlFor={formId + "-interval"}>
-              분 간격
+            <label className={fieldClass} htmlFor={formId + "-interval"}>{ui("분 간격")}
               <Input
                 id={formId + "-interval"}
                 type="number"
@@ -558,23 +543,20 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
           )}
           {period === "clock" && (
             <div className="grid grid-cols-2 gap-2">
-              <label className={fieldClass}>
-                요일
+              <label className={fieldClass}>{ui("요일")}
                 <select
                   className={selectClass}
                   value={day}
                   onChange={(event) => setDay(event.target.value)}
                 >
-                  <option value="">매일</option>
+                  <option value="">{ui("매일")}</option>
                   {days.map((label, index) => (
-                    <option key={label} value={index}>
-                      매주 {label}요일
+                    <option key={label} value={index}>{ui("매주 {0}요일", [ui(label)])}
                     </option>
                   ))}
                 </select>
               </label>
-              <label className={fieldClass} htmlFor={formId + "-time"}>
-                시각
+              <label className={fieldClass} htmlFor={formId + "-time"}>{ui("시각")}
                 <Input
                   id={formId + "-time"}
                   type="time"
@@ -587,16 +569,14 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
           )}
           <p className={hintClass}>{timezone}</p>
           <div className="flex gap-2">
-            <Button type="submit" size="decision" disabled={busy}>
-              예약 미리보기
+            <Button type="submit" size="decision" disabled={busy}>{ui("예약 미리보기")}
             </Button>
             <Button
               type="button"
               variant="ghost"
               disabled={busy}
               onClick={() => void dismissDraft(false)}
-            >
-              취소
+            >{ui("취소")}
             </Button>
           </div>
           <Notice error={needsSource ? choices.error : undefined} />
@@ -631,6 +611,7 @@ export function useScheduleFallback(text: string) {
 }
 
 export function useScheduleComposer() {
+  const ui = useWorkspaceText();
   const [draft, setDraft] = useState<{
     room: string;
     text: string;
@@ -708,7 +689,7 @@ export function useScheduleComposer() {
         <Notice error={failure} />
         {notice && (
           <p role="status" className={hintClass}>
-            {notice}
+            {ui(notice)}
           </p>
         )}
       </>

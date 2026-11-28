@@ -1,8 +1,8 @@
 # Permissions & Access Control
 
-The multi-user JWT, admin and demo gallery surfaces come from the template and
-are kept. The desktop navigation does not expose them. See
-[ADR 0007](adr/0007-keep-template-surfaces.md).
+Multi-user JWT authentication, admin tools, and the public demo gallery are
+available through their web routes. Desktop navigation omits those entries.
+[ADR 0007](adr/0007-keep-template-surfaces.md)
 
 ## Roles
 

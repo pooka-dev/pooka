@@ -25,6 +25,8 @@ import type { LucideIcon } from "lucide-react";
 
 import { DialogOverlay } from "@/components/ui/dialog";
 import { useAuth } from "@/hooks";
+import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
+import { useNavigationOnClose } from "./guarded-link";
 import { apiClient } from "@/lib/api-client";
 import { ROUTES } from "@/lib/constants";
 import { isAppAdmin } from "@/lib/utils";
@@ -44,6 +46,7 @@ export function CommandPalette() {
   const [search, setSearch] = useState("");
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const opener = useRef<HTMLElement | null>(null);
+  const navigationOnClose = useNavigationOnClose();
 
   // Global ⌘K / Ctrl+K shortcut + a custom event so UI buttons can open it.
   useEffect(() => {
@@ -82,10 +85,13 @@ export function CommandPalette() {
       .catch(() => setConversations([]));
   }, [open, conversations.length]);
 
-  const go = (href: string) => {
+  const closeAnd = (action: () => void) => {
     setOpen(false);
-    router.push(href);
+    const guard = useCliRunGuardStore.getState();
+    if (guard.busy) navigationOnClose.defer(() => guard.guard(action));
+    else action();
   };
+  const go = (href: string) => closeAnd(() => router.push(href));
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
@@ -95,6 +101,10 @@ export function CommandPalette() {
           aria-describedby={undefined}
           className="bg-popover text-popover-foreground shadow-dialog rounded-dialog fixed top-[min(12dvh,4rem)] left-1/2 z-[61] w-[calc(100%_-_1.5rem)] max-w-[40rem] -translate-x-1/2 border"
           onCloseAutoFocus={(event) => {
+            if (navigationOnClose.complete()) {
+              event.preventDefault();
+              return;
+            }
             const previous = opener.current;
             const target =
               previous?.isConnected && previous.getClientRects().length
@@ -221,10 +231,7 @@ export function CommandPalette() {
                 <PaletteItem
                   icon={LogOut}
                   label={t("logout")}
-                  onSelect={() => {
-                    setOpen(false);
-                    logout();
-                  }}
+                  onSelect={() => closeAnd(logout)}
                 />
               </Group>
             </Command.List>

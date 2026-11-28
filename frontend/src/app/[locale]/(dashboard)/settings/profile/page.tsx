@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, Globe, Monitor, Smartphone, Trash2 } from "lucide-react";
@@ -33,6 +34,7 @@ function DeviceIcon({ type }: { type?: string | null }) {
 }
 
 export default function ProfileSettingsPage() {
+  const ui = useWorkspaceText();
   const { user } = useAuth();
   const { setUser, bumpAvatarVersion, avatarVersion } = useAuthStore();
 
@@ -115,9 +117,9 @@ export default function ProfileSettingsPage() {
       const updated = await res.json();
       setUser(updated);
       bumpAvatarVersion();
-      toast.success("Avatar updated");
+      toast.success(ui("Avatar updated"));
     } catch (err) {
-      toast.error(getErrorMessage(err, "Failed to upload avatar"));
+      toast.error(ui(getErrorMessage(err, "Failed to upload avatar")));
     } finally {
       setAvatarUploading(false);
     }
@@ -127,9 +129,9 @@ export default function ProfileSettingsPage() {
     try {
       await apiClient.delete(`/sessions/${sessionId}`);
       setSessions((prev) => prev.filter((s) => s.id !== sessionId));
-      toast.success("Session revoked");
+      toast.success(ui("Session revoked"));
     } catch {
-      toast.error("Failed to revoke session");
+      toast.error(ui("Failed to revoke session"));
     }
   };
 
@@ -137,9 +139,9 @@ export default function ProfileSettingsPage() {
     try {
       await apiClient.delete("/sessions");
       setSessions((prev) => prev.filter((s) => s.is_current));
-      toast.success("All other sessions revoked");
+      toast.success(ui("All other sessions revoked"));
     } catch {
-      toast.error("Failed to revoke sessions");
+      toast.error(ui("Failed to revoke sessions"));
     }
   };
 
@@ -150,15 +152,15 @@ export default function ProfileSettingsPage() {
   return (
     <div className="space-y-6">
       <SectionCard
-        title="Avatar"
-        description="Square images look best. Up to 2MB. JPG, PNG, WEBP, or GIF."
+        title={ui("Avatar")}
+        description={ui("Square images look best. Up to 2MB. JPG, PNG, WEBP, or GIF.")}
       >
         <div className="flex items-center gap-5">
           <button
             type="button"
             onClick={() => avatarInputRef.current?.click()}
             disabled={avatarUploading}
-            aria-label={user.avatar_url ? "Replace avatar" : "Upload avatar"}
+            aria-label={user.avatar_url ? ui("Replace avatar") : ui("Upload avatar")}
             className="border-border bg-muted hover:bg-accent group relative flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border transition-colors"
           >
             {user.avatar_url ? (
@@ -195,13 +197,13 @@ export default function ProfileSettingsPage() {
               disabled={avatarUploading}
             >
               {avatarUploading
-                ? "Uploading…"
+                ? ui("Uploading…")
                 : user.avatar_url
-                  ? "Replace avatar"
-                  : "Upload avatar"}
+                  ? ui("Replace avatar")
+                  : ui("Upload avatar")}
             </Button>
             <p className="text-muted-foreground mt-2 text-xs">
-              {isAppAdmin(user) ? "Admin · " : ""}Member since{" "}
+              {isAppAdmin(user) ? "Admin · " : ""}{ui("Member since")}{" "}
               {formatDate(user.created_at)}
             </p>
           </div>
@@ -209,8 +211,8 @@ export default function ProfileSettingsPage() {
       </SectionCard>
 
       <SectionCard
-        title="Personal info"
-        description="Visible to teammates in shared organizations."
+        title={ui("Personal info")}
+        description={ui("Visible to teammates in shared organizations.")}
         action={
           <Button onClick={handleSaveProfile} disabled={saving} size="sm">
             {saving ? "Saving…" : "Save changes"}
@@ -223,13 +225,13 @@ export default function ProfileSettingsPage() {
               id="profile-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="How should we call you?"
+              placeholder={ui("How should we call you?")}
             />
           </FormField>
           <FormField
-            label="Email"
+            label={ui("Email")}
             htmlFor="profile-email"
-            description="Changing email may require re-verification depending on your auth setup."
+            description={ui("Changing email may require re-verification depending on your auth setup.")}
           >
             <Input
               id="profile-email"
@@ -243,26 +245,26 @@ export default function ProfileSettingsPage() {
 
       {sessionsAvailable && (
         <SectionCard
-          title="Active sessions"
-          description="Devices currently signed in to your account."
+          title={ui("Active sessions")}
+          description={ui("Devices currently signed in to your account.")}
           action={
             sessions.filter((s) => !s.is_current).length > 0 ? (
               <AlertDialog>
                 <AlertDialogTrigger asChild>
                   <Button variant="outline" size="sm">
-                    Revoke all others
+                    {ui("Revoke all others")}
                   </Button>
                 </AlertDialogTrigger>
                 <AlertDialogContent>
                   <AlertDialogHeader>
-                    <AlertDialogTitle>Revoke all other sessions?</AlertDialogTitle>
+                    <AlertDialogTitle>{ui("Revoke all other sessions?")}</AlertDialogTitle>
                     <AlertDialogDescription>
-                      Every device signed in to your account will be signed out, except this one.
+                      {ui("Every device signed in to your account will be signed out, except this one.")}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction onClick={handleRevokeAll}>Revoke all</AlertDialogAction>
+                    <AlertDialogCancel>{ui("Cancel")}</AlertDialogCancel>
+                    <AlertDialogAction onClick={handleRevokeAll}>{ui("Revoke all")}</AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>
               </AlertDialog>
@@ -276,7 +278,7 @@ export default function ProfileSettingsPage() {
               ))}
             </div>
           ) : sessions.length === 0 ? (
-            <p className="text-muted-foreground text-sm">No session data available.</p>
+            <p className="text-muted-foreground text-sm">{ui("No session data available.")}</p>
           ) : (
             <ul className="space-y-2">
               {sessions.map((session) => (
@@ -296,13 +298,13 @@ export default function ProfileSettingsPage() {
                         <span className="truncate">{session.device_name || "Unknown device"}</span>
                         {session.is_current && (
                           <span className="bg-card border-border text-muted-foreground inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-medium tracking-wide uppercase">
-                            Current
+                            {ui("Current")}
                           </span>
                         )}
                       </p>
                       <p className="text-muted-foreground truncate text-xs">
                         {session.ip_address && `${session.ip_address} · `}
-                        Last active {timeAgo(session.last_used_at)}
+                        {ui("Last active")} {timeAgo(session.last_used_at)}
                       </p>
                     </div>
                   </div>
@@ -312,8 +314,8 @@ export default function ProfileSettingsPage() {
                       size="sm"
                       className="text-muted-foreground hover:text-destructive h-8 shrink-0"
                       onClick={() => handleRevokeSession(session.id)}
-                      title="Revoke session"
-                      aria-label="Revoke session"
+                      title={ui("Revoke session")}
+                      aria-label={ui("Revoke session")}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
@@ -327,4 +329,3 @@ export default function ProfileSettingsPage() {
     </div>
   );
 }
-

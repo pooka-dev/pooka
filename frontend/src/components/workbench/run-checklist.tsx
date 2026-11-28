@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useMutation } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
 import type { RunChecklistItem } from "@/lib/schedule/contract";
@@ -14,6 +15,7 @@ export function RunChecklist({
   items: RunChecklistItem[];
   refresh: () => Promise<unknown>;
 }) {
+  const ui = useWorkspaceText();
   const update = useMutation({
     mutationFn: ({ index, checked }: { index: number; checked: boolean }) =>
       apiClient.patch(path + "/" + index, { checked }),
@@ -22,7 +24,7 @@ export function RunChecklist({
   });
   return (
     <fieldset className="space-y-1" aria-busy={update.isPending}>
-      <legend className="text-body font-medium">회차 체크리스트</legend>
+      <legend className="text-body font-medium">{ui("회차 체크리스트")}</legend>
       {items.map((item, index) => (
         <label key={index} className="text-body min-h-control flex items-center gap-2">
           <input
@@ -38,9 +40,9 @@ export function RunChecklist({
         </label>
       ))}
       <p className={hintClass} aria-live="polite">
-        {items.length}개 중 {items.filter((item) => item.checked).length}개 완료
+        {ui("{0}개 중 {1}개 완료", [items.length, items.filter((item) => item.checked).length])}
       </p>
-      <p className={hintClass}>모델 호출 없음</p>
+      <p className={hintClass}>{ui("모델 호출 없음")}</p>
       <Notice error={update.error} />
     </fieldset>
   );

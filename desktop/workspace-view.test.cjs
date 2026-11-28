@@ -6,14 +6,33 @@ const path = require("node:path");
 const { registerWorkspaceView } = require("./workspace-view.cjs");
 
 const defaults = {
-  density: "standard",
-  roomWidth: "standard",
-  readingWidth: "standard",
+  locale: "en",
+  density: 32,
+  roomWidth: 240,
+  readingWidth: 960,
+  readingFullWidth: false,
+  darkTheme: "default",
+  accent: "default",
+  uiScale: 100,
+  uiFont: "app",
+  chatFont: "app",
+  chatSize: 14,
+  chatLineHeight: 145,
 };
 const selected = {
-  density: "compact",
-  roomWidth: "wide",
-  readingWidth: "focused",
+  locale: "ko",
+  density: 27,
+  roomWidth: 287,
+  readingWidth: 735,
+  readingFullWidth: false,
+  accent: "#174a63",
+  theme: "dark",
+  darkTheme: "catppuccin-mocha",
+  uiScale: 123,
+  uiFont: "Helvetica Neue",
+  chatFont: "systemSerif",
+  chatSize: 19,
+  chatLineHeight: 160,
 };
 
 function profileFor(t) {
@@ -46,19 +65,21 @@ test("a new workspace origin and an app restart restore the profile's last view"
   const first = workspace(profile);
   assert.deepEqual(first.read(), defaults);
   first.write({
-    density: "comfortable",
-    roomWidth: "narrow",
-    readingWidth: "full",
+    ...defaults,
+    theme: "light",
+    density: 40,
+    roomWidth: 200,
+    readingFullWidth: true,
   });
   first.write(selected);
   const second = workspace(profile, "http://127.0.0.1:6712");
   assert.deepEqual(second.read(), selected);
   assert.deepEqual(workspace(profileFor(t)).read(), defaults);
-  second.write(defaults);
-  assert.deepEqual(workspace(profile).read(), defaults);
+  second.write({ ...defaults, theme: "system" });
+  assert.deepEqual(workspace(profile).read(), { ...defaults, theme: "system" });
 });
 
-test("old or corrupt settings fall back per field; invalid writes preserve the last view", (t) => {
+test("legacy settings migrate per field and malformed JSON is reported", (t) => {
   const profile = profileFor(t);
   const target = path.join(profile, "workspace-view.json");
   const app = workspace(profile);
@@ -67,17 +88,20 @@ test("old or corrupt settings fall back per field; invalid writes preserve the l
     JSON.stringify({ density: "comfortable", roomWidth: "narrow" }),
   );
   assert.deepEqual(app.read(), {
-    density: "comfortable",
-    roomWidth: "narrow",
-    readingWidth: "standard",
+    ...defaults,
+    density: 40,
+    roomWidth: 200,
+    readingWidth: 960,
   });
-  fs.writeFileSync(target, "{");
-  assert.deepEqual(app.read(), defaults);
+  for (const malformed of ["{", "null", "[]"]) {
+    fs.writeFileSync(target, malformed);
+    assert.throws(() => app.read(), /Could not read/);
+  }
   fs.writeFileSync(
     target,
-    JSON.stringify({ density: "unknown", roomWidth: "wide" }),
+    JSON.stringify({ density: "unknown", roomWidth: "wide", darkTheme: "removed-theme" }),
   );
-  assert.deepEqual(app.read(), { ...defaults, roomWidth: "wide" });
+  assert.deepEqual(app.read(), { ...defaults, roomWidth: 288 });
   app.write(selected);
   for (const invalid of [
     null,
@@ -85,7 +109,12 @@ test("old or corrupt settings fall back per field; invalid writes preserve the l
     {},
     { density: "compact" },
     { ...selected, roomWidth: 12 },
+    { ...selected, darkTheme: "constructor" },
+    { ...selected, locale: "fr" },
+    { ...selected, darkTheme: "removed-theme" },
     { ...selected, readingWidth: "narrow" },
+    { ...selected, uiScale: "200" },
+    { ...selected, chatFont: "https://example.com/font" },
     { ...selected, name: "draft" },
   ]) {
     assert.throws(() => app.write(invalid), /Invalid workspace view/);

@@ -1,0 +1,9 @@
+# 공용 모듈
+
+[`api-client.ts`](api-client.ts)는 브라우저의 같은 출처 `/api/*`로 JSON 요청을 보내고 `ApiError`를 제공한다. 401에서 세션 갱신을 한 번 시도하고 성공하면 원래 요청을 한 번 다시 보낸다. 여러 요청이 동시에 401을 받으면 갱신 요청을 공유한다. [`server-api.ts`](server-api.ts)는 Next.js 서버에서 FastAPI를 호출한다.
+
+[`file-api.ts`](file-api.ts)는 첨부 파일 전송, [`cli-agui.ts`](cli-agui.ts)와 [`cli-session.ts`](cli-session.ts)는 CLI 실행 스트림과 세션 계약, [`a2ui-protocol.ts`](a2ui-protocol.ts)는 결과 카드 계약을 맡는다. [`query-keys.ts`](query-keys.ts)는 기존 TanStack Query 캐시 키를 제공한다. `workspace-*`는 화면 언어, 문구와 공용 동작을 지원한다.
+
+기존 기능의 개별 API 함수 중 일부가 여기에 있다. 신규 또는 이전하는 개별 엔드포인트 함수의 위치는 [API 레이어](../api/README.md)다.
+
+웹 검색 카드와 출처 목록은 공용 `displayHostname`으로 URL의 호스트명을 표시한다. 앞의 `www.`는 생략하고 URL을 읽을 수 없으면 받은 문자열을 표시한다. [공용 URL 함수](utils.ts)

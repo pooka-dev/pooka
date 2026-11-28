@@ -9,7 +9,8 @@ const doctor = {
   priorities: { chat: ["claude", "codex"], document: [], web: [] },
 };
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page, baseURL }) => {
+  await page.context().addCookies([{ name: "pooka_locale", value: "ko", url: baseURL! }]);
   const credentials = { email: `cli-${randomUUID()}@example.com`, password: randomUUID() + "Aa1!" };
   expect((await page.request.post("/api/auth/register", { data: credentials })).status()).toBe(201);
   expect((await page.request.post("/api/auth/login", { data: credentials })).ok()).toBeTruthy();
@@ -18,7 +19,7 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/cli-chat", (r) => r.fulfill({ json: { messages: [] } }));
   await page.route("**/cli-preferences", (r) => r.fulfill({ json: r.request().postDataJSON() }));
   await page.goto("/chat");
-  await page.getByRole("button", { name: "Reject optional" }).click();
+  await page.getByRole("button", { name: "선택 쿠키 거부" }).click();
 });
 
 test("the destination button and Enter each send a single CLI message", async ({ page }) => {
@@ -114,5 +115,141 @@ test("a rejected CLI request shows its error without retrying another provider",
   await expect(
     page.getByRole("alert").filter({ hasText: "CLI 계정 로그인이 필요합니다." }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "초안으로 돌아가기" }).click();
+  await expect(page.getByRole("textbox", { name: "CLI 입력" })).toBeFocused();
+  await expect(page.getByRole("textbox", { name: "CLI 입력" })).toHaveValue("합성 입력");
   expect(attempts).toEqual(["claude"]);
+});
+
+test("a disconnected response preserves a draft with an unconfirmed delivery notice", async ({ page }) => {
+  let posts = 0;
+  await page.route("**/cli-chat", (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { messages: [] } });
+    posts++;
+    return route.fulfill({ contentType: "application/x-ndjson", body: [
+      { type: "start" }, { type: "text", text: "완료 여부가 불명확한 응답" }, { type: "saving" },
+    ].map((event) => JSON.stringify(event)).join("\n") + "\n" });
+  });
+  const input = page.getByRole("textbox", { name: "CLI 입력" });
+  await input.fill("잘린 연결의 합성 초안");
+  await input.press("Enter");
+  await expect(page.getByRole("alert").getByText("전송 또는 완료 여부를 확인하지 못했습니다")).toBeVisible();
+  await expect(page.getByText("전송 또는 완료 확인 불가", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "초안으로 돌아가기" }).click();
+  await expect(input).toHaveValue("잘린 연결의 합성 초안");
+  expect(posts).toBe(1);
+});
+
+test("Codex throttling preserves its draft and does not switch engines", async ({ page }) => {
+  const attempts: string[] = [];
+  await page.route("**/cli-chat", (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { messages: [] } });
+    attempts.push(route.request().postDataJSON().engine);
+    return route.fulfill({ status: 429, json: { detail: "Synthetic request limit" } });
+  });
+  await page.getByRole("button", { name: /실행기 설정 Claude Code/ }).click();
+  await page.getByRole("combobox", { name: "실행기", exact: true }).selectOption("codex");
+  await page.keyboard.press("Escape");
+  const input = page.getByRole("textbox", { name: "CLI 입력" });
+  await input.fill("Codex 합성 초안");
+  await input.press("Enter");
+  await expect(page.getByRole("alert").getByText(/요청이 제한됐습니다/)).toBeVisible();
+  await page.getByRole("button", { name: "초안으로 돌아가기" }).click();
+  await expect(input).toHaveValue("Codex 합성 초안");
+  expect(attempts).toEqual(["codex"]);
+});
+
+test("narrow navigation asks before leaving an active CLI, and staying keeps it running", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 600 });
+  let unblock!: () => void;
+  const pending = new Promise<void>((resolve) => { unblock = resolve; });
+  await page.route("**/cli-chat", async (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { messages: [] } });
+    await pending;
+    return route.fulfill({ contentType: "application/x-ndjson",
+      body: '{"type":"start"}\n{"type":"text","text":"합성 실행 유지"}\n{"type":"done"}\n' });
+  });
+  const input = page.getByRole("textbox", { name: "CLI 입력" });
+  await input.fill("진행 중인 합성 요청");
+  await input.press("Enter");
+  await expect(page.getByRole("button", { name: "실행 중지" })).toBeVisible();
+  try {
+    await page.getByRole("button", { name: "탐색 메뉴 열기" }).click();
+    await page.getByRole("dialog", { name: "pooka", exact: false }).getByRole("link", { name: "프로필" }).click();
+    const stay = page.getByRole("button", { name: "이 방에 머물기" });
+    await expect(stay).toBeFocused();
+    await stay.click();
+    await expect(page).toHaveURL(/\/chat(?:\?|$)/);
+    await expect(page.getByRole("button", { name: "실행 중지" })).toBeVisible();
+  } finally {
+    unblock();
+  }
+  await expect(page.getByText("합성 실행 유지", { exact: true })).toBeVisible();
+});
+
+test("the language preference updates chat and settings without remounting the room", async ({
+  page,
+}) => {
+  const roomResponse = await page.request.post("/api/conversations", {
+    data: { title: "합성 납기 검토" },
+  });
+  expect(roomResponse.ok()).toBeTruthy();
+  const room = await roomResponse.json();
+  await page.goto("/chat?id=" + room.id);
+  await expect(page.locator("[data-chat-room-heading]")).toHaveText(room.title);
+  const roomUrl = page.url();
+  const draft = "검토기한 2026-12-01";
+  await page.getByRole("textbox", { name: "CLI 입력" }).fill(draft);
+  await page.getByRole("button", { name: "화면 표시 설정", exact: true }).click();
+  await page.getByRole("combobox", { name: "언어", exact: true }).selectOption("en");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page.getByRole("dialog", { name: "Appearance settings" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Appearance settings", exact: true })).toBeFocused();
+  await expect(page.getByRole("textbox", { name: "CLI input" })).toHaveValue(draft);
+  await expect(page.locator("[data-chat-room-heading]")).toHaveText(room.title);
+  await expect(page).toHaveURL(roomUrl);
+
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => { release = resolve; });
+  let sends = 0;
+  let cancels = 0;
+  await page.route("**/cli-chat", async (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { messages: [] } });
+    sends++;
+    await waiting;
+    return route.fulfill({
+      contentType: "application/x-ndjson",
+      body: '{"type":"start"}\n{"type":"text","text":"한국어 CLI 원문"}\n{"type":"done"}\n',
+    });
+  });
+  await page.route("**/cancel?*", (route) => {
+    cancels++;
+    return route.fulfill({ json: { cancelled: true } });
+  });
+  try {
+    await page.getByRole("button", { name: "Send to Claude Code", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Stop run", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Appearance settings", exact: true }).click();
+    await page.getByRole("combobox", { name: "Language", exact: true }).selectOption("ko");
+    await expect(page.locator("html")).toHaveAttribute("lang", "ko");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "실행 중지", exact: true })).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(page.getByText("한국어 CLI 원문", { exact: true })).toBeVisible();
+  expect(sends).toBe(1);
+  expect(cancels).toBe(0);
+  await expect(page).toHaveURL(roomUrl);
+
+  await page.goto("/settings/appearance");
+  await expect(page.locator("html")).toHaveAttribute("lang", "ko");
+  await expect(page.getByRole("heading", { name: "설정", exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "언어", exact: true })).toHaveValue("ko");
+  await page.getByRole("combobox", { name: "언어", exact: true }).selectOption("en");
+  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page.getByRole("combobox", { name: "Language", exact: true })).toHaveValue("en");
 });

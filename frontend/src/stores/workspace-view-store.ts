@@ -1,32 +1,46 @@
 "use client";
 
 import { create } from "zustand";
+import schema from "../../../desktop/workspace-view-options.json";
+import { fields, isValue, readValues } from "../../../desktop/workspace-view-values.cjs";
+import type { DarkThemeId } from "@/components/theme/dark-themes";
+import { readLocaleCookie, type Locale } from "@/lib/workspace-locale";
 
 export type WorkspaceView = {
-  density: "compact" | "standard" | "comfortable";
-  roomWidth: "narrow" | "standard" | "wide";
-  readingWidth: "focused" | "standard" | "full";
+  locale: Locale;
+  density: number;
+  roomWidth: number;
+  readingWidth: number;
+  readingFullWidth: boolean;
+  theme: "light" | "dark" | "system";
+  darkTheme: DarkThemeId;
+  accent: string;
+  uiScale: number;
+  uiFont: string;
+  chatFont: string;
+  chatSize: number;
+  chatLineHeight: number;
 };
 
 type WorkspaceViewState = WorkspaceView & {
   ready: boolean;
+  loadError: boolean;
   error: boolean;
   setView: (change: Partial<WorkspaceView>) => void;
-  resetView: () => void;
+  retrySave: () => void;
 };
 
 interface DesktopPreferences {
-  getWorkspaceView(): Promise<WorkspaceView>;
+  getWorkspaceView(): Promise<Partial<WorkspaceView>>;
   setWorkspaceView(view: WorkspaceView): Promise<void>;
 }
 
-const defaults: WorkspaceView = {
-  density: "standard",
-  roomWidth: "standard",
-  readingWidth: "standard",
-};
-const storagePrefix = "pooka.workspace-view.v1.";
-const fields = ["density", "roomWidth", "readingWidth"] as const;
+export const workspaceViewDefaults = schema.defaults as WorkspaceView;
+export const workspaceViewRanges = schema.ranges;
+export const isWorkspaceFont = (value: string) => isValue("chatFont", value);
+const key = "pooka.workspace-view.v2";
+const legacyPrefix = "pooka.workspace-view.v1.";
+const legacyThemeKey = "theme-storage";
 
 function desktopPreferences() {
   const bridge = (window as Window & { agentKitDesktop?: Partial<DesktopPreferences> })
@@ -34,46 +48,61 @@ function desktopPreferences() {
   if (
     typeof bridge?.getWorkspaceView === "function" &&
     typeof bridge.setWorkspaceView === "function"
-  ) {
-    return bridge as DesktopPreferences;
-  }
+  ) return bridge as DesktopPreferences;
 }
 
-function parseView(value: unknown): WorkspaceView {
-  if (!value || typeof value !== "object") return defaults;
-  const density = "density" in value ? value.density : undefined;
-  const width = "roomWidth" in value ? value.roomWidth : undefined;
-  const reading = "readingWidth" in value ? value.readingWidth : undefined;
-  return {
-    density: density === "compact" || density === "comfortable" ? density : "standard",
-    roomWidth: width === "narrow" || width === "wide" ? width : "standard",
-    readingWidth: reading === "focused" || reading === "full" ? reading : "standard",
-  };
+function parseView(values: unknown): WorkspaceView {
+  return readValues(values) as WorkspaceView;
+}
+
+function legacyTheme(): WorkspaceView["theme"] | undefined {
+  const stored = localStorage.getItem(legacyThemeKey);
+  if (!stored) return;
+  try {
+    const value = JSON.parse(stored)?.state?.theme;
+    if (isValue("theme", value)) return value;
+  } catch {
+    // A damaged legacy theme has no readable preference.
+  }
 }
 
 let revision = 0;
 let loading = false;
 
-function readBrowserView() {
+function readBrowserView(initialLocale?: Locale) {
+  const locale = readLocaleCookie() ?? initialLocale;
+  const current = localStorage.getItem(key);
+  if (current !== null) {
+    const stored = JSON.parse(current);
+    if (!stored || typeof stored !== "object" || Array.isArray(stored)) {
+      throw new TypeError("Invalid workspace view settings");
+    }
+    return parseView({ ...stored, locale: stored.locale ?? locale });
+  }
+  const values = Object.fromEntries(fields.map((field) => [
+    field, localStorage.getItem(legacyPrefix + field),
+  ]));
   return parseView({
-    density: localStorage.getItem(storagePrefix + "density"),
-    roomWidth: localStorage.getItem(storagePrefix + "roomWidth"),
-    readingWidth: localStorage.getItem(storagePrefix + "readingWidth"),
+    ...values,
+    locale,
+    theme: values.theme ?? legacyTheme(),
   });
 }
 
 function onBrowserStorage(event: StorageEvent) {
-  if (event.key !== null && !event.key.startsWith(storagePrefix)) return;
+  if (event.key !== null && event.key !== key && event.key !== legacyThemeKey &&
+      !event.key.startsWith(legacyPrefix)) return;
   try {
-    useWorkspaceViewStore.setState({ ...readBrowserView(), error: false });
+    useWorkspaceViewStore.setState({ ...readBrowserView(), ready: true, error: false, loadError: false });
   } catch {
-    useWorkspaceViewStore.setState({ error: true });
+    useWorkspaceViewStore.setState({ ready: false, loadError: true });
   }
 }
 
 export const useWorkspaceViewStore = create<WorkspaceViewState>((set, get) => ({
-  ...defaults,
+  ...workspaceViewDefaults,
   ready: false,
+  loadError: false,
   error: false,
   setView(change) {
     const current = get();
@@ -87,33 +116,49 @@ export const useWorkspaceViewStore = create<WorkspaceViewState>((set, get) => ({
 
     const desktop = desktopPreferences();
     if (desktop) {
-      // The main process commits messages from this renderer in arrival order.
       void desktop.setWorkspaceView(view).catch(failed);
     } else {
       try {
-        // Different tabs may change different controls before either sees the storage event.
-        for (const field of fields) {
-          if (field in change) localStorage.setItem(storagePrefix + field, view[field]);
-        }
-        set(readBrowserView());
+        const shared = parseView({ ...readBrowserView(), ...change });
+        localStorage.setItem(key, JSON.stringify(shared));
+        set(shared);
       } catch {
         failed();
       }
     }
   },
-  resetView: () => get().setView(defaults),
+  retrySave: () => get().setView(parseView(get())),
 }));
 
-export async function initializeWorkspaceView(): Promise<void> {
+export async function initializeWorkspaceView(initialLocale?: Locale): Promise<void> {
   if (typeof window === "undefined" || loading || useWorkspaceViewStore.getState().ready) return;
   loading = true;
+  useWorkspaceViewStore.setState({ loadError: false });
   try {
     const desktop = desktopPreferences();
-    if (!desktop) window.addEventListener("storage", onBrowserStorage);
-    const view = desktop ? await desktop.getWorkspaceView() : readBrowserView();
-    useWorkspaceViewStore.setState({ ...parseView(view), ready: true, error: false });
+    if (!desktop) {
+      window.addEventListener("storage", onBrowserStorage);
+      useWorkspaceViewStore.setState({ ...readBrowserView(initialLocale), ready: true, error: false });
+      return;
+    }
+    const stored = (await desktop.getWorkspaceView()) ?? {};
+    let theme = stored.theme;
+    if (theme === undefined) {
+      try {
+        theme = legacyTheme();
+      } catch {
+        // Legacy web storage is optional in a desktop profile.
+      }
+    }
+    const view = parseView({ ...stored, theme });
+    try {
+      if (theme !== undefined && stored.theme === undefined) await desktop.setWorkspaceView(view);
+      useWorkspaceViewStore.setState({ ...view, ready: true, error: false });
+    } catch {
+      useWorkspaceViewStore.setState({ ...view, ready: true, error: true });
+    }
   } catch {
-    useWorkspaceViewStore.setState({ ...defaults, ready: true, error: true });
+    useWorkspaceViewStore.setState({ ready: false, loadError: true });
   } finally {
     loading = false;
   }

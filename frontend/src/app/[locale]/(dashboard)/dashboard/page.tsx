@@ -1,8 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
 import {
   Database,
   List,
@@ -16,15 +15,10 @@ import { QuickActions } from "@/components/dashboard/quick-actions";
 import { RecentActivity } from "@/components/dashboard/recent-activity";
 import { StatCard } from "@/components/dashboard/stat-card";
 import { Button } from "@/components/ui";
+import { useDashboardData } from "@/domain/dashboard/use-dashboard-data";
 import { useAuth } from "@/hooks";
-import { apiClient } from "@/lib/api-client";
 import { ROUTES } from "@/lib/constants";
 import { cn, isAppAdmin } from "@/lib/utils";
-import type { HealthResponse } from "@/types";
-interface ConversationsResponse {
-  total?: number;
-  items: Array<{ id: string }>;
-}
 
 function getGreeting(): string {
   const hour = new Date().getHours();
@@ -34,21 +28,9 @@ function getGreeting(): string {
 }
 
 export default function DashboardPage() {
+  const ui = useWorkspaceText();
   const { user } = useAuth();
-
-  // All independent → run in parallel, cached by React Query.
-  const health = useQuery({
-    queryKey: ["health"],
-    queryFn: () => apiClient.get<HealthResponse>("/health"),
-    staleTime: 60_000,
-  });
-  const conversations = useQuery({
-    queryKey: ["conversations", "count"],
-    queryFn: async () => {
-      const d = await apiClient.get<ConversationsResponse>("/conversations?limit=1");
-      return d.total ?? d.items?.length ?? 0;
-    },
-  });
+  const { health, conversations } = useDashboardData();
   const rag = { data: { collections: 0, vectors: 0 }, isLoading: false };
 
   const firstName = user?.full_name?.split(" ")[0] || user?.email?.split("@")[0];
@@ -61,12 +43,12 @@ export default function DashboardPage() {
       <PageHeader
         eyebrow="Dashboard"
         title={firstName ? `${getGreeting()}, ${firstName}` : getGreeting()}
-        description="Here's what's happening with your workspace today."
+        description={ui("Here's what's happening with your workspace today.")}
         actions={
           <Button asChild>
             <Link href={ROUTES.CHAT}>
               <Plus className="h-4 w-4" />
-              New chat
+              {ui("New chat")}
             </Link>
           </Button>
         }
@@ -92,20 +74,20 @@ export default function DashboardPage() {
 
       <div className="flex items-center justify-between">
         <h2 className="text-muted-foreground font-mono text-xs tracking-wider uppercase">
-          Workspace metrics
+          {ui("Workspace metrics")}
         </h2>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
-          label="Conversations"
+          label={ui("Conversations")}
           value={conversations.isLoading ? "—" : (conversations.data ?? 0).toLocaleString()}
           icon={MessageSquare}
           footer="across all chats"
           loading={conversations.isLoading}
         />
         <StatCard
-          label="Knowledge base"
+          label={ui("Knowledge base")}
           value={rag.data ? rag.data.vectors.toLocaleString() : "—"}
           unit={rag.data ? `vector${rag.data.vectors === 1 ? "" : "s"}` : undefined}
           icon={Database}
@@ -130,19 +112,19 @@ export default function DashboardPage() {
       {isAppAdmin(user) && (
         <div>
           <h2 className="font-display text-foreground mb-3 text-base font-semibold">
-            Admin actions
+            {ui("Admin actions")}
           </h2>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <AdminTile
               icon={Star}
-              label="Response ratings"
-              description="View and manage ratings"
+              label={ui("Response ratings")}
+              description={ui("View and manage ratings")}
               href={ROUTES.ADMIN_RATINGS}
             />
             <AdminTile
               icon={List}
-              label="All conversations"
-              description="Inspect any user's chats"
+              label={ui("All conversations")}
+              description={ui("Inspect any user's chats")}
               href={ROUTES.ADMIN_CONVERSATIONS}
             />
           </div>

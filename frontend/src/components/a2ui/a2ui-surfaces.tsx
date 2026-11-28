@@ -11,6 +11,7 @@
  * `./index.ts` (next/dynamic, ssr: false).
  */
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import {
   Component,
   useEffect,
@@ -73,6 +74,7 @@ export interface A2uiSurfacesProps {
 }
 
 export default function A2uiSurfaces({ messages }: A2uiSurfacesProps) {
+  const ui = useWorkspaceText();
   const host = useA2uiHost();
 
   // The action handler reads the latest host through a ref, so the processor
@@ -131,7 +133,7 @@ export default function A2uiSurfaces({ messages }: A2uiSurfacesProps) {
   if (error) {
     return (
       <p className="text-destructive rounded-lg border px-3 py-2 text-xs">
-        This UI could not be displayed: {error}
+        {ui("This UI could not be displayed:")} {error}
       </p>
     );
   }
@@ -142,7 +144,7 @@ export default function A2uiSurfaces({ messages }: A2uiSurfacesProps) {
         {/* Labelled and framed so agent-built UI cannot pass for the app's own. */}
         <div className="border-foreground/15 rounded-xl border border-dashed p-2">
           <div className="text-muted-foreground mb-1.5 px-1 font-mono text-[10px] tracking-wider uppercase">
-            Built by the assistant
+            {ui("Built by the assistant")}
           </div>
           <div
             className="a2ui-host space-y-3 data-[busy=true]:pointer-events-none data-[busy=true]:opacity-60"

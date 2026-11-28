@@ -1,3 +1,6 @@
+"use client";
+
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import Link from "next/link";
 import {
   BookOpen,
@@ -26,10 +29,11 @@ const ACTIONS: Action[] = [
 ];
 
 export function QuickActions() {
+  const ui = useWorkspaceText();
   return (
     <div className="border-border bg-card rounded-xl border p-4 sm:p-5">
       <h2 className="text-foreground/55 mb-2.5 font-mono text-[11px] tracking-wider uppercase">
-        Quick actions
+        {ui("Quick actions")}
       </h2>
       <div className="flex flex-wrap gap-1.5">
         {ACTIONS.map((action) => (

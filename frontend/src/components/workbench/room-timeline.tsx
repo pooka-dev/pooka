@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useMemo } from "react";
 import { MessagePrimitive, ThreadPrimitive, useAuiState } from "@assistant-ui/react";
 import { MarkdownContent } from "@/components/chat/markdown-content";
@@ -9,6 +10,7 @@ import type { ChatMessage } from "@/types";
 const markdownParts = { Text: ({ text }: { text: string }) => <MarkdownContent content={text} /> };
 
 function CliMessageRow() {
+  const ui = useWorkspaceText();
   const role = useAuiState((state) => state.message.role);
   return (
     <MessagePrimitive.Root
@@ -18,8 +20,8 @@ function CliMessageRow() {
           : "max-w-prose min-w-0 px-1 py-2"
       }
     >
-      <span className="sr-only">{role === "user" ? "나" : "에이전트"}</span>
-      <div className="text-body wrap-anywhere whitespace-pre-wrap">
+      <span className="sr-only">{role === "user" ? ui("나") : ui("에이전트")}</span>
+      <div className="text-chat-content wrap-anywhere whitespace-pre-wrap">
         <MessagePrimitive.Parts components={role === "assistant" ? markdownParts : undefined} />
       </div>
     </MessagePrimitive.Root>

@@ -1,7 +1,9 @@
 """Same-format file bytes through the room's protected HTTP workflow."""
 
+import asyncio
 import base64
 import io
+import json
 import re
 import sqlite3
 from contextlib import closing
@@ -16,18 +18,22 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.api.deps import get_current_user, get_db_session
 from app.core.config import settings
+from app.core.crypto import encrypt_value
 from app.db.models import Conversation, User
 from app.db.session import create_sqlite_engine
 from app.main import app
 from app.services.pii import file_pseudonyms as service
 from pipeline.file_pseudonyms import FileProtectionError, Vault, mask, restore, verify
+from pipeline.privacy import detect
 
 _PHONE = b"010-0000-9876"
 _OWNER_SOURCE = "고객 연락처 010-0000-9876\r\n".encode()
 _FIXTURES = Path(__file__).parent / "fixtures" / "documents"
 
 
-def _docx() -> bytes:
+def _docx(
+    body: str = "<w:p><w:r><w:t>전화 010-</w:t></w:r><w:r><w:t>0000-9876 확인</w:t></w:r></w:p>",
+) -> bytes:
     output = io.BytesIO()
     with ZipFile(output, "w") as archive:
         archive.writestr(
@@ -43,14 +49,68 @@ def _docx() -> bytes:
         archive.writestr(
             "word/document.xml",
             '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-            "<w:body><w:p><w:r><w:t>전화 010-</w:t></w:r><w:r><w:t>0000-9876 확인</w:t></w:r>"
-            "</w:p></w:body></w:document>",
+            f"<w:body>{body}</w:body></w:document>",
         )
     return output.getvalue()
 
 
 def _find(text: str) -> list[tuple[int, int]]:
     return [match.span() for match in re.finditer(r"010-0000-\d{4}", text)]
+
+
+def test_rules_include_veilkit_and_preserve_legacy_coverage() -> None:
+    source = "연락처 (02)-0000-9876, in!fo@example.test, 010\n0000\n9876"
+    matches = detect(source)
+    assert [(match.kind, match.value) for match in matches] == [
+        ("PHONE", "(02)-0000-9876"),
+        ("EMAIL", "in!fo@example.test"),
+        ("PHONE", "010\n0000\n9876"),
+    ]
+    assert all(source[match.start : match.end] == match.value for match in matches)
+
+
+@pytest.mark.parametrize(
+    ("opening", "email", "closing"),
+    [
+        ("**", "in!fo@example.test", "**"),
+        ("`", "in!fo@example.test", "`"),
+        ("|", "in!fo@example.test", "|"),
+        ("{", "in!fo@example.test", "}"),
+        ("**", "in*fo@example.test", "**"),
+        ("``", "in`fo@example.test", "``"),
+    ],
+)
+def test_veilkit_keeps_markdown_delimiters_outside_an_email_match(
+    opening: str, email: str, closing: str
+) -> None:
+    source = f"{opening}{email}{closing}"
+
+    def spans(text: str) -> list[tuple[int, int]]:
+        return [(m.start, m.end) for m in detect(text)]
+
+    vault = Vault()
+    copy, report = mask(source.encode(), ".md", detect=spans, vault=vault)
+    assert report.changed == 1
+    assert re.fullmatch(
+        re.escape(opening) + r"\[FILE_PII_[0-9a-f]{32}\]" + re.escape(closing), copy.decode()
+    )
+    assert restore(copy, ".md", vault=vault)[0].decode() == source
+
+
+@pytest.mark.parametrize("control", ["tab", "br"])
+def test_veilkit_rejects_a_replacement_that_crosses_a_word_text_boundary(control: str) -> None:
+    source = _docx(
+        "<w:p><w:r><w:t>(02)</w:t><w:noBreakHyphen/><w:t>0000</w:t>"
+        f"<w:{control}/><w:t>9876</w:t></w:r></w:p>"
+    )
+
+    def spans(text: str) -> list[tuple[int, int]]:
+        return [(m.start, m.end) for m in detect(text)]
+
+    vault = Vault()
+    with pytest.raises(FileProtectionError, match="검사할 수 없는"):
+        mask(source, ".docx", detect=spans, vault=vault)
+    assert not vault.entries
 
 
 @pytest.mark.parametrize(
@@ -113,6 +173,7 @@ def test_unknown_embedded_part_is_rejected_and_vault_unchanged() -> None:
 @pytest.fixture
 async def protected_room(run_alembic, sqlite_db_path, monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "MEDIA_DIR", tmp_path / "files")
+    monkeypatch.setattr(service, "_DETECTION_SLOT", asyncio.Semaphore(1))
     run_alembic("upgrade", "head")
     engine = create_sqlite_engine(URL.create("sqlite+aiosqlite", database=str(sqlite_db_path)))
     sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -165,7 +226,10 @@ async def test_pseudonym_http_export_restore_is_encrypted_and_room_scoped(
         (ciphertext,) = connection.execute(
             "SELECT ciphertext FROM file_pseudonym_vaults"
         ).fetchone()
-        assert ciphertext.startswith("enc:") and _PHONE.decode() not in ciphertext
+        assert ciphertext.startswith("enc:veilkit-v1:")
+        token = re.search(rb"\[FILE_PII_[0-9a-f]{32}\]", copy)
+        assert token is not None and token[0].decode() not in ciphertext
+        assert _PHONE.decode() not in ciphertext
 
     checked = await client.post(first_path, json=_body("verify", copy))
     assert checked.status_code == 200 and checked.json()["sha256"] == result["sha256"]
@@ -185,6 +249,164 @@ async def test_pseudonym_http_export_restore_is_encrypted_and_room_scoped(
 
 
 @pytest.mark.anyio
+async def test_legacy_file_keyset_is_read_and_upgraded_without_changing_tokens(
+    protected_room, sqlite_db_path, monkeypatch
+) -> None:
+    client, room, *_ = protected_room
+    path = f"/api/v1/conversations/{room.id}/file-pseudonyms"
+    token = f"[FILE_PII_{uuid4().hex}]"
+    legacy = encrypt_value(
+        json.dumps({"room": str(room.id), "version": 1, "tokens": {token: _PHONE.decode()}}),
+        settings.SECRET_KEY,
+    )
+    with closing(sqlite3.connect(sqlite_db_path)) as connection, connection:
+        connection.execute(
+            "INSERT INTO file_pseudonym_vaults VALUES (?, ?, ?)", (room.id.hex, 3, legacy)
+        )
+
+    original = await client.post(path, json=_body("restore", token.encode()))
+    assert original.status_code == 200
+    assert base64.b64decode(original.json()["data"]) == _PHONE
+    with closing(sqlite3.connect(sqlite_db_path)) as connection:
+        assert connection.execute(
+            "SELECT revision, ciphertext FROM file_pseudonym_vaults"
+        ).fetchone() == (3, legacy)
+
+    monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
+    monkeypatch.setattr(service, "ner_spans", lambda _: [])
+    same = await client.post(path, json=_body("mask", _PHONE))
+    assert same.status_code == 200
+    assert base64.b64decode(same.json()["data"]) == token.encode()
+    with closing(sqlite3.connect(sqlite_db_path)) as connection:
+        assert connection.execute(
+            "SELECT revision, ciphertext FROM file_pseudonym_vaults"
+        ).fetchone() == (3, legacy)
+
+    source = _PHONE + b"\nsecondary: 010-0000-1234"
+    changed = await client.post(path, json=_body("mask", source))
+    assert changed.status_code == 200 and changed.json()["changed"] == 2
+    copy = base64.b64decode(changed.json()["data"])
+    assert copy.startswith(token.encode())
+    with closing(sqlite3.connect(sqlite_db_path)) as connection:
+        revision, ciphertext = connection.execute(
+            "SELECT revision, ciphertext FROM file_pseudonym_vaults"
+        ).fetchone()
+    assert revision == 4 and ciphertext.startswith("enc:veilkit-v1:")
+    reopened = await client.post(path, json=_body("restore", token.encode()))
+    assert reopened.status_code == 200
+    assert base64.b64decode(reopened.json()["data"]) == _PHONE
+    restored = await client.post(path, json=_body("restore", copy))
+    assert restored.status_code == 200 and base64.b64decode(restored.json()["data"]) == source
+
+
+@pytest.mark.anyio
+async def test_keysets_are_bound_to_room_and_revision(
+    protected_room, sqlite_db_path, monkeypatch
+) -> None:
+    client, room, second, *_ = protected_room
+    path = f"/api/v1/conversations/{room.id}/file-pseudonyms"
+    monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
+    monkeypatch.setattr(service, "ner_spans", lambda _: [])
+    masked = await client.post(path, json=_body("mask", _PHONE))
+    assert masked.status_code == 200
+    copy = base64.b64decode(masked.json()["data"])
+
+    with closing(sqlite3.connect(sqlite_db_path)) as connection, connection:
+        connection.execute(
+            "INSERT INTO file_pseudonym_vaults SELECT ?, revision, ciphertext FROM file_pseudonym_vaults",
+            (second.id.hex,),
+        )
+        connection.execute(
+            "UPDATE file_pseudonym_vaults SET revision = revision + 1 WHERE conversation_id = ?",
+            (room.id.hex,),
+        )
+
+    for bad_path in (path, f"/api/v1/conversations/{second.id}/file-pseudonyms"):
+        rejected = await client.post(bad_path, json=_body("restore", copy))
+        assert rejected.status_code == 400
+        assert _PHONE not in rejected.content and "data" not in rejected.json()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("same_room", [True, False])
+async def test_concurrent_keyset_writes_are_scoped_and_retryable(
+    protected_room, monkeypatch, same_room
+) -> None:
+    client, room, second, *_ = protected_room
+    paths = [
+        f"/api/v1/conversations/{target.id}/file-pseudonyms"
+        for target in (room, room if same_room else second)
+    ]
+    values = [_PHONE, b"010-0000-1234"]
+    monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
+    monkeypatch.setattr(service, "ner_spans", lambda _: [])
+    initial_value = b"010-0000-9870"
+    if same_room:
+        initial = await client.post(paths[0], json=_body("mask", initial_value))
+        assert initial.status_code == 200
+    read = service.repo.read
+    barrier = asyncio.Barrier(2)
+
+    async def read_together(db, target):
+        result = await read(db, target)
+        await asyncio.wait_for(barrier.wait(), timeout=5)
+        return result
+
+    with monkeypatch.context() as race:
+        race.setattr(service.repo, "read", read_together)
+        results = await asyncio.gather(
+            *(
+                client.post(path, json=_body("mask", value))
+                for path, value in zip(paths, values, strict=True)
+            )
+        )
+    assert sorted(result.status_code for result in results) == (
+        [200, 409] if same_room else [200, 200]
+    )
+    for path, value, result in zip(paths, values, results, strict=True):
+        if result.status_code == 409:
+            assert "data" not in result.json()
+            result = await client.post(path, json=_body("mask", value))
+        assert result.status_code == 200
+        copy = base64.b64decode(result.json()["data"])
+        restored = await client.post(path, json=_body("restore", copy))
+        assert restored.status_code == 200
+        assert base64.b64decode(restored.json()["data"]) == value
+    if same_room:
+        initial_copy = base64.b64decode(initial.json()["data"])
+        restored = await client.post(paths[0], json=_body("restore", initial_copy))
+        assert restored.status_code == 200
+        assert base64.b64decode(restored.json()["data"]) == initial_value
+
+
+@pytest.mark.anyio
+async def test_busy_sqlite_writer_returns_retry_without_a_copy(
+    protected_room, sqlite_db_path, monkeypatch
+) -> None:
+    client, room, *_ = protected_room
+    path = f"/api/v1/conversations/{room.id}/file-pseudonyms"
+    monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
+    monkeypatch.setattr(service, "ner_spans", lambda _: [])
+    store = service.repo.store
+
+    async def store_with_short_timeout(db, **kwargs):
+        await (await db.connection()).exec_driver_sql("PRAGMA busy_timeout = 20")
+        return await store(db, **kwargs)
+
+    monkeypatch.setattr(service.repo, "store", store_with_short_timeout)
+    with closing(sqlite3.connect(sqlite_db_path)) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        rejected = await client.post(path, json=_body("mask", _PHONE))
+        assert rejected.status_code == 409 and "data" not in rejected.json()
+        assert rejected.json()["error"]["message"] == (
+            "복원 정보를 지금 저장할 수 없습니다. 잠시 후 다시 시도하세요."
+        )
+        assert connection.execute("SELECT count(*) FROM file_pseudonym_vaults").fetchone() == (0,)
+    retry = await client.post(path, json=_body("mask", _PHONE))
+    assert retry.status_code == 200
+
+
+@pytest.mark.anyio
 async def test_pseudonym_http_needs_pinned_detector_for_export(
     protected_room,
 ) -> None:
@@ -194,6 +416,45 @@ async def test_pseudonym_http_needs_pinned_detector_for_export(
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "FILE_NER_REQUIRED"
     assert _PHONE not in response.content
+
+
+@pytest.mark.anyio
+async def test_veilkit_word_hyphens_are_masked_verified_and_restored(
+    protected_room, monkeypatch
+) -> None:
+    client, room, *_ = protected_room
+    path = f"/api/v1/conversations/{room.id}/file-pseudonyms"
+    monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
+    monkeypatch.setattr(service, "ner_spans", lambda _: [])
+    source = _docx(
+        "<w:p><w:r><w:t>(02)</w:t><w:noBreakHyphen/><w:t>0000</w:t>"
+        "<w:noBreakHyphen/><w:t>9876</w:t></w:r></w:p>"
+        "<w:p><w:r><w:softHyphen/><w:t>in!fo@exa</w:t><w:softHyphen/>"
+        "<w:t>mple.test</w:t><w:softHyphen/></w:r></w:p>"
+    )
+
+    def document_request(operation: str, data: bytes) -> dict[str, str]:
+        return {**_body(operation, data), "format": "docx"}
+
+    masked = await client.post(path, json=document_request("mask", source))
+    assert masked.status_code == 200, masked.text
+    assert masked.json()["changed"] == 2
+    copy = base64.b64decode(masked.json()["data"])
+    with ZipFile(io.BytesIO(copy)) as archive:
+        xml = archive.read("word/document.xml")
+    for fragment in (b"(02)", b">0000<", b">9876<", b"in!fo", b"mple.test", b"noBreakHyphen"):
+        assert fragment not in xml
+    assert xml.count(b"<w:softHyphen/>") == 2
+
+    checked = await client.post(path, json=document_request("verify", copy))
+    assert checked.status_code == 200, checked.text
+    restored = await client.post(path, json=document_request("restore", copy))
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["changed"] == 2
+    with ZipFile(io.BytesIO(base64.b64decode(restored.json()["data"]))) as archive:
+        xml = archive.read("word/document.xml")
+    assert b"(02)-0000-9876" in xml and b"in!fo@example.test" in xml
+    assert xml.count(b"<w:softHyphen/>") == 2
 
 
 @pytest.mark.parametrize("place", ["package part", "element", "attribute"])

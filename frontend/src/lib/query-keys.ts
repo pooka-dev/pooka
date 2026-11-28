@@ -1,10 +1,3 @@
-/**
- * Centralized, typed React Query key factory.
- *
- * One source of truth for cache keys so queries dedupe and mutations can
- * invalidate precisely (e.g. `queryClient.invalidateQueries({ queryKey: qk.billing.credits() })`).
- * Keep keys hierarchical: broader prefixes invalidate everything beneath them.
- */
 export const qk = {
   auth: {
     me: () => ["auth", "me"] as const,
@@ -26,7 +19,6 @@ export const qk = {
     subscription: () => ["billing", "subscription"] as const,
     invoices: () => ["billing", "invoices"] as const,
     paymentMethods: () => ["billing", "payment-methods"] as const,
-    usageTimeline: (days: number) => ["billing", "usage", "timeline", days] as const,
   },
   conversations: {
     all: () => ["conversations"] as const,
