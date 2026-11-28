@@ -84,7 +84,7 @@ async def set_edit_revision(
             WorkbookHead.edit_draft_id == expected,
         )
         .values(edit_draft_id=revision)
-        .returning(WorkbookHead.edit_draft_id)
+        .returning(WorkbookHead.workbook_id)
     )
     if reference is None:
         raise conflict()

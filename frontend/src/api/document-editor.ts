@@ -33,6 +33,12 @@ export function saveEditor(
   return apiClient.post<DocumentRun>(path(room, workbook) + "/edits", input);
 }
 
+export function discardEditor(room: string, workbook: string, version: string, revision: string) {
+  return apiClient.delete<void>(path(room, workbook) + "/edits/" + revision, {
+    params: { base_version_id: version },
+  });
+}
+
 export const draftDownload = (room: string, draft: string) =>
   `/api/workbench/conversations/${room}/documents/runs/${draft}/draft-file`;
 

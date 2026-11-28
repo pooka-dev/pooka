@@ -58,6 +58,14 @@ async def save_workbook_edit(workbook_id: UUID, request: WorkbookEdit, service: 
     return await editor.save(service, workbook_id, request)
 
 
+@router.delete("/workbooks/{workbook_id}/edits/{edit_id}", status_code=204)
+async def discard_workbook_edit(
+    workbook_id: UUID, edit_id: UUID, base_version_id: UUID, service: Service
+) -> Response:
+    await editor.discard(service, workbook_id, base_version_id, edit_id)
+    return Response(status_code=204)
+
+
 @router.get("/runs/{run_id}/draft-file", response_model=None)
 async def download_workbook_draft(run_id: UUID, service: Service) -> Response:
     filename, data = await service.draft_file(run_id)

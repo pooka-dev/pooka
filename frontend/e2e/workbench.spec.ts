@@ -791,7 +791,6 @@ test("a user edits an existing Excel cell and approves it without a source file"
     response.url().includes(`/conversations/${room}/documents/workbooks/`) &&
     response.url().endsWith("/edits") && response.request().method() === "POST",
   );
-  await page.getByRole("button", { name: "초안 저장 및 검토" }).click();
   const response = await edited;
   expect(response.status(), await response.text()).toBe(201);
   const copy = await response.json();

@@ -15,9 +15,11 @@ export type EditorSelection = { sheet: string; cell: string };
 export type GridHandle = {
   changes: () => EditorValue[];
   selection: () => EditorSelection | undefined;
+  read: (sheet: string, address: string) => EditorValue["value"];
+  write: (sheet: string, address: string, value: EditorValue["value"]) => void;
 };
 
-function cellData(value: EditorValue["value"]): SheetCell {
+function cellData(value: EditorValue["value"]): { v: string | number | null; t?: 1 | 2 | 3 } {
   if (value === null) return { v: null };
   if (typeof value === "boolean") return { v: value ? 1 : 0, t: 3 };
   return { v: value, t: typeof value === "number" ? 2 : 1 };
@@ -33,17 +35,19 @@ export default function WorkbookGrid({
   onReady,
   onDirty,
   onError,
+  onEditing,
 }: {
   workbook: EditorView;
   onReady: (handle: GridHandle | undefined) => void;
   onDirty: () => void;
   onError: (error: Error) => void;
+  onEditing: (editing: boolean) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const language = useWorkspaceLanguage();
   const ui = useWorkspaceText();
-  const callbacks = useRef({ onReady, onDirty, onError, ui });
-  callbacks.current = { onReady, onDirty, onError, ui };
+  const callbacks = useRef({ onReady, onDirty, onError, onEditing, ui });
+  callbacks.current = { onReady, onDirty, onError, onEditing, ui };
 
   useEffect(() => {
     if (!root.current) return;
@@ -90,10 +94,20 @@ export default function WorkbookGrid({
         callbacks.current.onError(new Error(callbacks.current.ui("이 편집기에서는 기존 셀의 값만 저장할 수 있습니다.")));
       }
     });
+    const started = univerAPI.addEvent(univerAPI.Event.SheetEditStarted, () => {
+      callbacks.current.onEditing(true);
+    });
+    const ended = univerAPI.addEvent(univerAPI.Event.SheetEditEnded, () => {
+      callbacks.current.onEditing(false);
+    });
     const subscription = univerAPI.addEvent(univerAPI.Event.SheetValueChanged, () => {
       callbacks.current.onDirty();
     });
     callbacks.current.onReady({
+      read: (sheet, address) => cellValue(book.getSheetByName(sheet)?.getRange(address).getCellData() ?? undefined),
+      write: (sheet, address, value) => {
+        book.getSheetByName(sheet)?.getRange(address).setValue(cellData(value));
+      },
       changes: () => {
         const current = book.save();
         const changes: EditorValue[] = [];
@@ -130,6 +144,8 @@ export default function WorkbookGrid({
     return () => {
       callbacks.current.onReady(undefined);
       themeObserver.disconnect();
+      started.dispose();
+      ended.dispose();
       guard.dispose();
       subscription.dispose();
       univer.dispose();

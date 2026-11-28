@@ -325,6 +325,7 @@ export function DocumentPanel({
       <div className={workbook && hancom ? "grid gap-4 xl:grid-cols-2" : "space-y-4"}>
         {workbook && <WorkbookEditor key={workbook + ":" + editorEpoch} room={roomId} workbook={workbook} onSaved={selectNewRun}
           onClose={closeBook}
+          onDiscard={() => { void refresh(); }}
           onDirtyChange={(dirty) => {
             setEditorDirty(dirty);
             onEditorDirty(dirty);

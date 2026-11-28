@@ -285,3 +285,14 @@ async def save(service: DocumentService, workbook: UUID, request: WorkbookEdit) 
     )
     revoke_previews(f"{service.user}:{service.room}:{workbook}:")
     return service.read(run, version)
+
+
+async def discard(service: DocumentService, workbook: UUID, current: UUID, revision: UUID) -> None:
+    from app.services.protected_runtime.preview import revoke_previews
+
+    run = await repo.get(service.db, service.room, revision)
+    if run.workbook_id != workbook or run.base_version_id != current or run.status != "DRAFT_READY":
+        raise repo.conflict()
+    await repo.set_edit_revision(service.db, service.room, workbook, current, revision, None)
+    await repo.transition(service.db, run, "REJECTED")
+    revoke_previews(f"{service.user}:{service.room}:{workbook}:")

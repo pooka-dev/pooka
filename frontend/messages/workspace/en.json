@@ -1322,5 +1322,9 @@
   "{0}쪽": "Page {0}",
   "{0} · {1}쪽": "{0} · Page {1}",
   "페이지를 표시할 수 없습니다. 이전 페이지 또는 원본을 열 수 있습니다.": "This page could not be displayed. Open the previous page or download the original.",
-  "셀 수정이 끝나면 새 AI 요청을 준비하세요.": "Finish editing the cell, then prepare a new AI request."
+  "셀 수정이 끝나면 새 AI 요청을 준비하세요.": "Finish editing the cell, then prepare a new AI request.",
+  "셀 주소로 읽고 편집": "Read and edit by cell address",
+  "유효한 숫자를 입력해 주세요.": "Enter a valid number.",
+  "셀 값": "Cell value",
+  "셀 값 적용": "Apply cell value"
 }
