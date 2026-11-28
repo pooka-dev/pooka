@@ -15,10 +15,11 @@ const Grid = dynamic(() => import("./workbook-grid"), { ssr: false });
 
 export type EditorRequest = EditorSelection & { edit_id: string; book: { id: string; filename: string } };
 
-export function WorkbookEditor({ room, workbook, reload, onSaved, onAsk, onClose, onDirtyChange, onDiscard }: {
+export function WorkbookEditor({ room, workbook, reload, headChanging, onSaved, onAsk, onClose, onDirtyChange, onDiscard }: {
   room: string;
   workbook: string;
   reload: number;
+  headChanging: boolean;
   onSaved: (run: DocumentRun) => void;
   onAsk: (request: EditorRequest) => void;
   onClose: () => void;
@@ -34,6 +35,7 @@ export function WorkbookEditor({ room, workbook, reload, onSaved, onAsk, onClose
   const [dirty, setDirty] = useState(false);
   const [changeNumber, recordChange] = useState(0);
   const [editing, setEditing] = useState(false);
+  const [unapplied, setUnapplied] = useState(false);
   const saving = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [closing, setClosing] = useState(false);
@@ -41,7 +43,7 @@ export function WorkbookEditor({ room, workbook, reload, onSaved, onAsk, onClose
   const [error, setError] = useState<unknown>();
   const data = query.data;
   const draft = saved === undefined ? data?.edit_id : saved;
-  const busy = save.isPending || discard.isPending;
+  const busy = save.isPending || discard.isPending || headChanging;
   const commitLatest = useRef<() => void>(() => {});
   async function commit(ask = false) {
     if (!grid.current || !data || saving.current) return;
@@ -69,7 +71,6 @@ export function WorkbookEditor({ room, workbook, reload, onSaved, onAsk, onClose
         }
         setSaved(revision);
         setDirty(false);
-        onDirtyChange(false);
       }
       if (target && revision) onAsk({ ...target, edit_id: revision, book: { id: workbook, filename: data.filename } });
     } catch (failure) {
@@ -80,16 +81,19 @@ export function WorkbookEditor({ room, workbook, reload, onSaved, onAsk, onClose
   }
   commitLatest.current = () => void commit();
   useEffect(() => {
-    if (!dirty || editing) return;
+    onDirtyChange(editing || unapplied || dirty);
+  }, [editing, unapplied, dirty, onDirtyChange]);
+  useEffect(() => {
+    if (!dirty || editing || unapplied) return;
     timer.current = setTimeout(() => commitLatest.current(), 1200);
     return () => clearTimeout(timer.current);
-  }, [changeNumber, dirty, editing]);
+  }, [changeNumber, dirty, editing, unapplied]);
   return (
     <section className={sectionClass}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-heading font-semibold">{data?.filename ?? ui("장부 편집")}</h3>
         <Button type="button" variant="ghost" disabled={busy} onClick={() => {
-          if (dirty) setClosing(true);
+          if (dirty || editing || unapplied) setClosing(true);
           else onClose();
         }}>{ui("닫기")}</Button>
       </div>
@@ -102,20 +106,21 @@ export function WorkbookEditor({ room, workbook, reload, onSaved, onAsk, onClose
       {query.isPending && <p role="status">{ui("장부를 불러오는 중…")}</p>}
       {data && <div inert={busy}>
         <Grid workbook={data} onReady={(value) => { grid.current = value; setReady(!!value); }}
-          onDirty={() => { setDirty(true); recordChange((count) => count + 1); onDirtyChange(true); }} onError={setError} onEditing={setEditing} />
+          onDirty={() => { setDirty(true); recordChange((count) => count + 1); }} onError={setError}
+          onEditing={setEditing} />
       </div>}
       {data && ready && grid.current && (
-        <WorkbookCellForm workbook={data} grid={grid.current} disabled={busy} onError={setError} />
+        <WorkbookCellForm workbook={data} grid={grid.current} disabled={busy} onError={setError} onUnappliedChange={setUnapplied} />
       )}
       <div className="flex flex-wrap items-center gap-2">
         <Button asChild variant="outline">
           <a href={getFileUrl(workbook) + "?disposition=attachment"} download>{ui("업로드 원본 받기")}</a>
         </Button>
-        <Button disabled={!ready || busy || !dirty} onClick={() => void commit()}>{ui("초안 저장 및 검토")}</Button>
+        <Button disabled={!ready || busy || editing || unapplied || !dirty} onClick={() => void commit()}>{ui("초안 저장 및 검토")}</Button>
         {draft && <Button asChild variant="outline">
           <a href={draftDownload(room, draft)} download>{ui("저장된 편집 사본 받기")}</a>
         </Button>}
-        <Button disabled={!ready || busy || (!draft && !dirty)}
+        <Button disabled={!ready || busy || editing || unapplied || (!draft && !dirty)}
           variant="outline" onClick={() => void commit(true)}>{ui("선택한 셀을 AI에 요청")}</Button>
       </div>
       {draft && !dirty && <p role="status">{ui("초안 저장됨")}</p>}

@@ -2,7 +2,7 @@
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, FileSpreadsheet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/api-client";
@@ -74,7 +74,9 @@ function RunCard({
   roomId,
   refresh,
   editorDirty,
-  onApproval,
+  headChanging,
+  setHeadChanging,
+  onHeadChanged,
 }: {
   run: DocumentRun;
   path: string;
@@ -83,7 +85,9 @@ function RunCard({
   roomId: string;
   refresh: () => Promise<unknown>;
   editorDirty: boolean;
-  onApproval: (workbook: string) => void;
+  headChanging: boolean;
+  setHeadChanging: (changing: boolean) => void;
+  onHeadChanged: (workbook: string) => void;
 }) {
   const ui = useWorkspaceText();
   const action = useWorkbenchAction(refresh);
@@ -91,6 +95,17 @@ function RunCard({
   const blockStaleEdit = editorDirty;
   const readyToApprove = run.status === "REVIEW_REQUIRED" || run.status === "DRAFT_READY";
   const restore = run.status === "APPROVED" && !run.is_current && !!current?.draft_file_id;
+  function changeHead(apply: () => Promise<unknown>) {
+    setHeadChanging(true);
+    action.mutate(async () => {
+      try {
+        await apply();
+        onHeadChanged(run.workbook_id);
+      } finally {
+        setHeadChanging(false);
+      }
+    });
+  }
   return (
     <section className={sectionClass}>
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -149,15 +164,14 @@ function RunCard({
           )}
           <Button
             size="decision"
-            disabled={blockStaleEdit || action.isPending || (run.status === "REVIEW_REQUIRED" && !confirm)}
+            disabled={blockStaleEdit || headChanging || action.isPending || (run.status === "REVIEW_REQUIRED" && !confirm)}
             onClick={() =>
-              action.mutate(async () => {
-                await apiClient.post(path + "/approve", {
+              changeHead(() =>
+                apiClient.post(path + "/approve", {
                   base_version_id: run.base_version_id,
                   confirm_unverified: confirm,
-                });
-                onApproval(run.workbook_id);
-              })
+                }),
+              )
             }
           >{ui("검토한 초안 확정")}
           </Button>
@@ -176,9 +190,9 @@ function RunCard({
           <Button
             variant="outline"
             size="decision"
-            disabled={!confirm || action.isPending}
+            disabled={blockStaleEdit || headChanging || !confirm || action.isPending}
             onClick={() =>
-              action.mutate(() =>
+              changeHead(() =>
                 apiClient.post(path + "/restore", { base_version_id: current?.draft_file_id }),
               )
             }
@@ -232,12 +246,19 @@ export function DocumentPanel({
   const [workbook, setWorkbook] = useState<string>();
   const [editorDirty, setEditorDirty] = useState(false);
   const [editorEpoch, setEditorEpoch] = useState(0);
+  const [changingHead, setChangingHead] = useState<string>();
   const [hancom, setHancom] = useState<{ id: string; filename: string }>();
   const [editorRequest, setEditorRequest] = useState<EditorRequest>();
   const opener = useRef<HTMLElement | null>(null);
   const aiForm = useRef<HTMLDivElement>(null);
+  const updateEditing = useCallback((dirty: boolean) => {
+    setEditorDirty(dirty);
+    onEditorDirty(dirty);
+    if (dirty) setEditorRequest(undefined);
+  }, [onEditorDirty]);
 
   function openBook(id: string) {
+    if (id === changingHead) return;
     opener.current = document.activeElement as HTMLElement | null;
     setWorkbook(id);
     onEditorOpen(true);
@@ -296,7 +317,7 @@ export function DocumentPanel({
             <div key={r.id} className="flex flex-wrap items-center gap-2">
               <FileSpreadsheet className="size-4" aria-hidden />
               <span className="text-body mr-auto min-w-0 wrap-anywhere">{r.workbook_filename}</span>
-              <Button type="button" size="sm" variant="outline" disabled={!!workbook} onClick={() => openBook(r.workbook_id)}>{ui("장부 편집")}</Button>
+              <Button type="button" size="sm" variant="outline" disabled={!!workbook || changingHead === r.workbook_id} onClick={() => openBook(r.workbook_id)}>{ui("장부 편집")}</Button>
               <Button size="sm" variant="outline" onClick={() => {
                 if (r.id === renderedRunId) detail.current?.focus();
                 else {
@@ -313,7 +334,7 @@ export function DocumentPanel({
           <h3 className="text-heading font-semibold">{ui("방에 올린 문서")}</h3>
           <div className="flex flex-wrap gap-2">
             {files.filter((file) => /\.(xlsx|hwp|hwpx)$/i.test(file.filename)).map((file) => (
-              <Button key={file.id} type="button" variant="outline" disabled={/\.xlsx$/i.test(file.filename) && !!workbook}
+              <Button key={file.id} type="button" variant="outline" disabled={/\.xlsx$/i.test(file.filename) && (!!workbook || changingHead === file.id)}
                 onClick={() => {
                   if (/\.xlsx$/i.test(file.filename)) openBook(file.id);
                   else setHancom(file);
@@ -323,14 +344,10 @@ export function DocumentPanel({
         </section>
       )}
       <div className={workbook && hancom ? "grid gap-4 xl:grid-cols-2" : "space-y-4"}>
-        {workbook && <WorkbookEditor key={workbook + ":" + editorEpoch} room={roomId} workbook={workbook} reload={editorEpoch} onSaved={selectNewRun}
+        {workbook && <WorkbookEditor key={workbook + ":" + editorEpoch} room={roomId} workbook={workbook} reload={editorEpoch} headChanging={changingHead === workbook} onSaved={selectNewRun}
           onClose={closeBook}
           onDiscard={() => { void refresh(); }}
-          onDirtyChange={(dirty) => {
-            setEditorDirty(dirty);
-            onEditorDirty(dirty);
-            if (dirty) setEditorRequest(undefined);
-          }}
+          onDirtyChange={updateEditing}
           onAsk={(request) => { setEditorRequest(request); requestAnimationFrame(() => aiForm.current?.focus()); }} />}
         {hancom && <HancomPreview key={hancom.id} room={roomId} document={hancom.id} filename={hancom.filename} onClose={() => setHancom(undefined)} />}
       </div>
@@ -396,7 +413,9 @@ export function DocumentPanel({
             current={current.find((r) => r.workbook_id === run.workbook_id)}
             refresh={refresh}
             editorDirty={editorDirty && run.workbook_id === workbook}
-            onApproval={(approved) => {
+            headChanging={Boolean(changingHead)}
+            setHeadChanging={(changing) => setChangingHead(changing ? run.workbook_id : undefined)}
+            onHeadChanged={(approved) => {
               if (approved === workbook && !editorDirty) {
                 setEditorRequest(undefined);
                 setEditorEpoch((epoch) => epoch + 1);

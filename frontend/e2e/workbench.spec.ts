@@ -134,11 +134,45 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   const secondRun = await currentRun();
   const secondFile = await currentCopyLink(secondRun);
   expect(secondFile).not.toBe(url);
+  await representative.getByRole("button", { name: "장부 편집" }).click();
+  const cellValue = page.getByLabel("셀 값", { exact: true });
+  async function openCellValue() {
+    await page.getByText("셀 주소로 읽고 편집", { exact: true }).click();
+    await page.getByPlaceholder("B4").filter({ visible: true }).first().fill("B4");
+  }
+  await openCellValue();
+  await expect(cellValue).toHaveValue("17000");
   await runSelector.selectOption(originalRun);
-  await expect(page.getByRole("button", { name: "이 버전 복원" })).toBeDisabled();
+  const restore = page.getByRole("button", { name: "이 버전 복원" });
+  await expect(restore).toBeDisabled();
   await page.getByRole("checkbox", { name: /새 확정본으로 복원/ }).check();
-  await page.getByRole("button", { name: "이 버전 복원" }).click();
+  const editSaved = page.waitForResponse((response) =>
+    response.url().endsWith("/edits") && response.request().method() === "POST",
+  );
+  await cellValue.fill("18000");
+  await expect(restore).toBeDisabled();
+  await page.getByRole("button", { name: "셀 값 적용" }).click();
+  await expect(restore).toBeDisabled();
+  expect((await editSaved).status()).toBe(201);
+  await expect(page.getByText("초안 저장됨", { exact: true })).toBeVisible();
+  await runSelector.selectOption(originalRun);
+  await page.getByRole("checkbox", { name: /새 확정본으로 복원/ }).check();
+  let finishRestore = () => {};
+  const blockedRestore = new Promise<void>((resolve) => { finishRestore = resolve; });
+  await page.route("**/restore", async (route) => {
+    await blockedRestore;
+    await route.continue();
+  }, { times: 1 });
+  await restore.click();
+  try {
+    await expect(cellValue).toBeDisabled();
+  } finally {
+    finishRestore();
+  }
   await expect.poll(currentRun).not.toBe(secondRun);
+  await expect(cellValue).toHaveCount(0);
+  await openCellValue();
+  await expect(cellValue).toHaveValue("15000");
   const restoredUrl = await currentCopyLink(await currentRun());
   expect(restoredUrl).not.toBe(secondFile);
   expect(await (await page.request.get(restoredUrl!)).body()).toEqual(await copy.body());

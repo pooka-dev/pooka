@@ -8,11 +8,12 @@ import { useWorkspaceText } from "@/lib/workspace-copy";
 import { fieldClass, selectClass, type Scalar } from "./shared";
 import type { GridHandle } from "./workbook-grid";
 
-export function WorkbookCellForm({ workbook, grid, disabled, onError }: {
+export function WorkbookCellForm({ workbook, grid, disabled, onError, onUnappliedChange }: {
   workbook: EditorView;
   grid: GridHandle;
   disabled: boolean;
   onError: (error: Error) => void;
+  onUnappliedChange: (dirty: boolean) => void;
 }) {
   const ui = useWorkspaceText();
   const [sheet, setSheet] = useState(workbook.sheets[0]?.name ?? "");
@@ -23,11 +24,17 @@ export function WorkbookCellForm({ workbook, grid, disabled, onError }: {
     .find((cell) => cell.address === address.trim().toUpperCase());
 
   useEffect(() => {
+    onUnappliedChange(false);
     if (!selected) return;
     const current = grid.read(sheet, selected.address);
     setValue(current === null ? "" : String(current));
     setKind(current === null ? "null" : typeof current);
-  }, [grid, selected, sheet]);
+  }, [grid, selected, sheet, onUnappliedChange]);
+
+  function changeValue(next: string) {
+    setValue(next);
+    onUnappliedChange(true);
+  }
 
   function apply() {
     if (!selected?.editable) return;
@@ -42,6 +49,7 @@ export function WorkbookCellForm({ workbook, grid, disabled, onError }: {
       }
     }
     grid.write(sheet, selected.address, next);
+    onUnappliedChange(false);
   }
 
   return (
@@ -59,7 +67,7 @@ export function WorkbookCellForm({ workbook, grid, disabled, onError }: {
         {selected && <>
           <label className={fieldClass}>{ui("자료형")}
             <select className={selectClass} value={kind} disabled={!selected.editable}
-              onChange={(event) => { setKind(event.target.value); setValue(event.target.value === "boolean" ? "true" : ""); }}>
+              onChange={(event) => { setKind(event.target.value); changeValue(event.target.value === "boolean" ? "true" : ""); }}>
               <option value="string">{ui("문자열")}</option>
               <option value="number">{ui("숫자")}</option>
               <option value="boolean">{ui("참/거짓")}</option>
@@ -69,10 +77,10 @@ export function WorkbookCellForm({ workbook, grid, disabled, onError }: {
           <label className={fieldClass}>{ui("셀 값")}
             {kind === "boolean" ? (
               <select className={selectClass} value={value} disabled={!selected.editable}
-                onChange={(event) => setValue(event.target.value)}>
+                onChange={(event) => changeValue(event.target.value)}>
                 <option value="true">{ui("참")}</option><option value="false">{ui("거짓")}</option>
               </select>
-            ) : <Input value={value} readOnly={!selected.editable || kind === "null"} onChange={(event) => setValue(event.target.value)} />}
+            ) : <Input value={value} readOnly={!selected.editable || kind === "null"} onChange={(event) => changeValue(event.target.value)} />}
           </label>
           <Button type="button" variant="outline" disabled={!selected.editable} onClick={apply}>{ui("셀 값 적용")}</Button>
         </>}
