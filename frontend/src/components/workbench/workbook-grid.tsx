@@ -76,6 +76,11 @@ export default function WorkbookGrid({
       }
       sheets[id] = { id, name: sheet.name, rowCount, columnCount, cellData: grid };
     });
+    const appearance = document.documentElement;
+    const syncTheme = () => univerAPI.toggleDarkMode(appearance.classList.contains("dark"));
+    syncTheme();
+    const themeObserver = new MutationObserver(syncTheme);
+    themeObserver.observe(appearance, { attributes: true, attributeFilter: ["class"] });
     const book = univerAPI.createWorkbook({ id: "workbook", name: workbook.filename, sheetOrder: order, sheets });
     const guard = univerAPI.addEvent(univerAPI.Event.BeforeCommandExecute, (event) => {
       if (event.id !== SetRangeValuesMutation.id || !event.params?.cellValue) return;
@@ -124,6 +129,7 @@ export default function WorkbookGrid({
     });
     return () => {
       callbacks.current.onReady(undefined);
+      themeObserver.disconnect();
       guard.dispose();
       subscription.dispose();
       univer.dispose();

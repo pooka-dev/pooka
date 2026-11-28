@@ -217,12 +217,14 @@ export function DocumentPanel({
   snapshot,
   selectedRunId,
   onEditorDirty,
+  onEditorOpen,
 }: {
   roomId: string;
   files: ChatMessageFile[];
   snapshot?: { id: string; filename: string };
   selectedRunId?: string;
   onEditorDirty: (dirty: boolean) => void;
+  onEditorOpen: (open: boolean) => void;
 }) {
   const ui = useWorkspaceText();
   const path = roomPath(roomId) + "/documents/runs";
@@ -238,9 +240,11 @@ export function DocumentPanel({
   function openBook(id: string) {
     opener.current = document.activeElement as HTMLElement | null;
     setWorkbook(id);
+    onEditorOpen(true);
   }
   function closeBook() {
     setWorkbook(undefined);
+    onEditorOpen(false);
     setEditorDirty(false);
     onEditorDirty(false);
     opener.current?.focus();

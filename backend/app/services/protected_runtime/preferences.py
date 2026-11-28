@@ -83,7 +83,7 @@ async def read_cli_preferences(db: AsyncSession, room: UUID) -> CliPreferencesRe
 async def save_cli_preferences(
     db: AsyncSession, room: UUID, choice: CliPreferencesUpdate
 ) -> CliPreferencesRead:
-    values = choice.model_dump()
+    values = {**choice.model_dump(), "model": choice.model}
     stmt = insert(RoomCliPreferences).values(conversation_id=room, **values)
     await db.execute(stmt.on_conflict_do_update(index_elements=["conversation_id"], set_=values))
     return CliPreferencesRead.model_validate(values)

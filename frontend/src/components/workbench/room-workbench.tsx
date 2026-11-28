@@ -23,9 +23,9 @@ import type { AttentionItem } from "./attention";
 const tabPanelClass = "mt-0 min-h-0 min-w-0 overflow-y-auto px-4 pt-1 pb-4";
 const tabClass = "min-w-0 grow basis-1/4 wrap-anywhere whitespace-normal";
 
-function RoomContent({ roomId, files, target, approvedRunId, dirty, onDirty }: {
+function RoomContent({ roomId, files, target, approvedRunId, dirty, onDirty, onEditorOpen }: {
   roomId: string; files: ChatMessageFile[]; target?: AttentionItem; approvedRunId?: string;
-  dirty: boolean; onDirty: (dirty: boolean) => void;
+  dirty: boolean; onDirty: (dirty: boolean) => void; onEditorOpen: (open: boolean) => void;
 }) {
   const ui = useWorkspaceText();
   const documentTab = useRef<HTMLButtonElement>(null);
@@ -54,6 +54,7 @@ function RoomContent({ roomId, files, target, approvedRunId, dirty, onDirty }: {
           snapshot={snapshot}
           selectedRunId={selectedRunId}
           onEditorDirty={onDirty}
+          onEditorOpen={onEditorOpen}
         />
       </TabsContent>
       <TabsContent value="monitors" className={tabPanelClass}>
@@ -100,6 +101,7 @@ export function RoomWorkbench({
   const ui = useWorkspaceText();
   const [dirty, setDirty] = useState(false);
   const [closing, setClosing] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     if (!dirty) return;
     function stop(event: BeforeUnloadEvent) { event.preventDefault(); }
@@ -108,7 +110,10 @@ export function RoomWorkbench({
   }, [dirty]);
   function changeOpen(value: boolean) {
     if (!value && dirty) setClosing(true);
-    else onOpenChange(value);
+    else {
+      if (!value) setExpanded(false);
+      onOpenChange(value);
+    }
   }
   const { currentConversationId, createConversation, selectConversation } = useConversations();
   const create = useMutation({
@@ -122,7 +127,7 @@ export function RoomWorkbench({
     <Dialog open={open} onOpenChange={changeOpen}>
       <DialogContent
         onCloseAutoFocus={onCloseAutoFocus}
-        className="inset-y-0 right-0 left-auto h-dvh max-w-xl translate-x-0 translate-y-0 grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-none p-0 shadow-none sm:rounded-none"
+        className={`inset-y-0 right-0 left-auto h-dvh translate-x-0 translate-y-0 grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-none p-0 shadow-none sm:rounded-none ${expanded ? "max-w-[min(100%,72rem)]" : "max-w-xl"}`}
       >
         <DialogHeader className="border-b px-4 py-3 pr-14 text-left">
           <DialogTitle className="text-title">{ui("방 작업")}</DialogTitle>
@@ -134,13 +139,14 @@ export function RoomWorkbench({
             <Button type="button" variant="ghost" onClick={() => {
               setClosing(false);
               setDirty(false);
+              setExpanded(false);
               onOpenChange(false);
             }}>{ui("저장하지 않고 닫기")}</Button>
           </div>}
         </DialogHeader>
         {currentConversationId ? (
           <RoomContent key={currentConversationId + (target?.run_id ?? approvedRunId ?? "")}
-            roomId={currentConversationId} files={files} approvedRunId={approvedRunId} dirty={dirty} onDirty={setDirty}
+            roomId={currentConversationId} files={files} approvedRunId={approvedRunId} dirty={dirty} onDirty={setDirty} onEditorOpen={setExpanded}
             target={target?.room_id === currentConversationId ? target : undefined} />
         ) : (
           <div className="min-w-0 space-y-4 overflow-auto p-4">

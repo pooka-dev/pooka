@@ -767,7 +767,7 @@ test("an unavailable schedule check can be deferred without losing chat and loca
   await expect(page.getByRole("button", { name: "작업용 채팅방 만들기" })).toBeVisible();
 });
 
-test("a user edits an existing Excel cell and approves it without a source file", async ({ page }) => {
+test("a user edits an existing Excel cell and approves it without a source file", async ({ page }, testInfo) => {
   test.setTimeout(90_000);
   const room = await openSavedRoom(page);
   await openWorkbench(page);
@@ -798,6 +798,7 @@ test("a user edits an existing Excel cell and approves it without a source file"
   expect(copy.changes).toMatchObject([{ origin: "user", evidence_refs: [], value: 15000 }]);
   expect(copy.targets).toMatchObject([{ cell: "B4", expected_value: 12000 }]);
   await expect(page.getByText("사용자 직접 수정", { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("workbook-review.png"), fullPage: true });
   const downloads = await page.getByRole("link", { name: "저장된 편집 사본 받기" }).all();
   const draft = await page.request.get((await downloads[0]!.getAttribute("href"))!);
   expect(draft.ok()).toBeTruthy();

@@ -1166,10 +1166,21 @@ async def test_workbook_editor_masks_current_revision_and_expires_previous_previ
         )
     ).status_code == 409
     assert calls == []
-    _, _, current = await prepare(second)
+    current_url, current_body, current = await prepare(second)
     assert old not in current["body"] and new not in current["body"]
     assert "현재 값" in current["body"]
     assert new not in preview["body"] and old not in preview["body"]
+    rejected = await client.post(
+        current_url + "/execute",
+        json={
+            **current_body,
+            "preview_id": current["preview_id"],
+            "allow_external": True,
+        },
+    )
+    assert rejected.status_code >= 400
+    assert len(calls) == 1
+    assert calls[0].content.decode() == current["body"]
 
 
 @pytest.mark.anyio

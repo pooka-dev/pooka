@@ -10,7 +10,7 @@ CliModelId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 class CliPreferencesRead(BaseModel):
     engine: CliEngine
     effort: CliEffort
-    model: CliModelId | None = None
+    model: CliModelId | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CliPreferencesUpdate(CliPreferencesRead):
