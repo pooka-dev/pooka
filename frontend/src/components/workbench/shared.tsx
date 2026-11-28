@@ -131,9 +131,19 @@ export interface RuntimeInfo {
   model: string | null;
 }
 export type TaskType = "document" | "web" | "chat";
+export interface DesktopRelease {
+  app_version: string;
+  veilkit_version: string;
+  platform: string;
+  architecture: string;
+  os_version: string;
+  storage_revision: string | null;
+}
+
 export interface Doctor {
   runtimes: RuntimeInfo[];
   priorities: Record<TaskType, string[]>;
+  desktop?: DesktopRelease;
 }
 
 export function orderedRuntimes(doctor: Doctor | undefined, task: TaskType) {

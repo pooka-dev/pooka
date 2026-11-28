@@ -31,7 +31,8 @@ const bundledNode = path.join(
   "bin",
   win ? "node.exe" : "node",
 );
-const pinnedNode = require("./package.json").devDependencies.node;
+const desktopPackage = require("./package.json");
+const pinnedNode = desktopPackage.devDependencies.node;
 const nodeBin = webkit ? process.execPath : bundledNode;
 if (webkit && (process.platform !== "darwin" || process.arch !== "arm64" || process.versions.node !== pinnedNode))
   throw Error("The WebKit bundle needs native Node " + pinnedNode + " on macOS Apple Silicon");
@@ -133,6 +134,10 @@ run("uv", [
   requirements,
 ]);
 stageVeilkit(stage, interpreter, target);
+fs.writeFileSync(path.join(stage, "desktop-release.json"), JSON.stringify({
+  app_version: desktopPackage.version,
+  veilkit_version: require("./veilkit-lock.json").version,
+}) + "\n");
 fs.rmSync(path.join(stdlib, "ensurepip"), { recursive: true, force: true });
 for (const entry of fs.readdirSync(target)) {
   if (entry === "pip" || /^pip-.*\.dist-info$/.test(entry))

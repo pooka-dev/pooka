@@ -542,6 +542,28 @@ async function checkChatControls(page) {
   await page.keyboard.press("Escape");
 }
 
+async function checkRuntimeDiagnostics(app, page, root) {
+  const chat = page.url();
+  await page.goto(new URL("/settings/runtime", chat).href);
+  await page.getByRole("heading", { name: "앱 정보" }).waitFor();
+  const cookies = page.getByRole("button", { name: "선택 쿠키 거부" });
+  if (await cookies.isVisible()) await cookies.click();
+  const bytes = await download(
+    app, page, page.getByRole("button", { name: "진단 JSON 저장" }),
+    path.join(root, "pooka-diagnostics.json"),
+  );
+  const report = JSON.parse(bytes.toString("utf8"));
+  assert.deepEqual(Object.keys(report), ["desktop", "runtimes"]);
+  assert.equal(report.desktop.app_version, require("./package.json").version);
+  assert.equal(report.desktop.veilkit_version, require("./veilkit-lock.json").version);
+  assert.match(report.desktop.storage_revision, /^\d{4}_/);
+  assert.ok(report.desktop.os_version);
+  assert.ok(report.runtimes.length);
+  for (const runtime of report.runtimes)
+    assert.deepEqual(Object.keys(runtime), ["id", "version", "installed", "auth", "available", "protected"]);
+  await page.goto(chat);
+}
+
 // Playwright has no native tray driver. Select the real Electron MenuItems from the main process.
 async function captureTray(app) {
   await app.evaluate(({ Tray }) => {
@@ -703,6 +725,7 @@ test(
         }
         await page.locator('html[lang="ko"]').waitFor();
         await page.getByRole("button", { name: "방 작업" }).first().waitFor();
+        if (launch === 0 && !source) await checkRuntimeDiagnostics(app, page, root);
         await checkChatControls(page);
         const profileInfo = await page.evaluate(async () => {
           const r = await fetch("/api/auth/me");

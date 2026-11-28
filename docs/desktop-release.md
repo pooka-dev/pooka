@@ -10,6 +10,8 @@ Prepare the signed macOS arm64 DMG and Windows x64 NSIS installer from the same 
 4. On each installer, record the app version, source commit, OS build and installer SHA-256. Attach the files to the draft using the exact names below. Renaming preserves the installer bytes. Include the build's third-party notices and platform SBOMs.
 5. Run **Publish verified desktop stable** for the existing tag. The workflow checks both blobs against the receipts, verifies the Apple team and stapled ticket, verifies the Windows signer, compares both hashes again in the publishing job, then publishes one release. GitHub repository variables are `POOKA_MACOS_TEAM_ID` and `POOKA_WINDOWS_CERT_SHA256`. A public download channel requires public read access to the release assets.
 
+On each signing host, scan the installed application directory to collect the platform inventory. Use the same Syft version for both platforms and match the inventory to the installer used in acceptance. For example, Syft 1.57.2 can scan the copied Mac app with `syft scan 'dir:/Applications/pooka.app' --source-name pooka-macos-arm64 --source-version "$APP_VERSION" -o cyclonedx-json=macos-sbom.json`. The checked-in notice also covers bundled binaries and weights that have no package-manager metadata. [Syft releases](https://github.com/anchore/syft/releases/tag/v1.57.2)
+
 ## Attachments
 
 | Attachment | Content |

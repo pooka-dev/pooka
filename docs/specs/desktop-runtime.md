@@ -17,6 +17,8 @@ Electron과 WebKit 기본 패키지는 Archify 런타임을 제외하며 다이�
 
 설치 리소스의 `runtime/bundled-skills.json`에는 OfficeCLI, kordoc, ego-browser와 선택해 포함한 Archify의 지시 파일, 공급자·버전·라이선스와 런타임을 기록한다. ego-browser는 사용자가 설치하는 외부 런타임으로 표시한다. 스테이징은 지시·고지·런타임 파일과 고정 버전을 검사하며 포함된 도구로 HWP·HWPX 추출과 Archify 출력을 각각 실행한다. [번들 검사](../../desktop/bundled-skills.cjs)
 
+**설정 → 실행 환경 → 앱 정보**에는 설치한 POOKA·VeilKit 버전, 운영체제, 아키텍처와 현재 SQLite 마이그레이션을 표시한다. **진단 JSON 저장**은 이 정보와 실행기별 설치·인증·보호 가능 상태를 현재 기기에 내려받는다. 원본 파일, 계정, 토큰, 금고와 모델 목록은 진단 파일에 담지 않는다.
+
 `npm --prefix desktop run test:smoke`는 임시 프로필에서 패키지 앱을 두 번 기동해 번들 목록과 채팅·접근 제어·로컬 파일 재열기를 검사한다. macOS DMG를 읽기 전용으로 마운트한 뒤에는 `POOKA_SMOKE_EXECUTABLE`에 이미지 안의 `pooka.app/Contents/MacOS/pooka` 절대 경로를 지정한다. CI는 arm64 실행 파일과 번들 고지를 확인하고 통과한 DMG의 SHA-256을 함께 저장한다. Windows CI는 풀어 놓은 앱에서 스모크를 실행한 뒤 해당 앱으로 NSIS 설치 파일을 만든다. [로컬 실행과 모델 설정](protected-runtime.md)
 
 [Archify로 보는 문서 검토와 웹 예약](../../.archify/architecture-agent-pipeline-20261125-142704/agent-pipeline.html)

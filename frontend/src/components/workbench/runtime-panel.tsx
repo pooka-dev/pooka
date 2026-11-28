@@ -34,6 +34,39 @@ const authNames = {
   configured: "인증 설정됨",
 };
 
+function saveRuntimeDiagnostics(doctor: Doctor) {
+  const runtimes = doctor.runtimes.map(({ id, version, installed, auth, available, protected: protection }) => ({
+    id, version, installed, auth, available, protected: protection,
+  }));
+  const bytes = JSON.stringify({ desktop: doctor.desktop, runtimes }, null, 2) + "\n";
+  const url = URL.createObjectURL(new Blob([bytes], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "pooka-diagnostics.json";
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function DesktopInformation({ doctor }: { doctor: Doctor }) {
+  const ui = useWorkspaceText();
+  const desktop = doctor.desktop;
+  if (!desktop) return null;
+  return (
+    <section className={sectionClass}>
+      <h3 className="text-heading font-semibold">{ui("앱 정보")}</h3>
+      <dl className="text-body grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+        <dt>POOKA</dt><dd>{desktop.app_version}</dd>
+        <dt>VeilKit</dt><dd>{desktop.veilkit_version}</dd>
+        <dt>{ui("운영체제")}</dt><dd>{desktop.platform} {desktop.os_version} ({desktop.architecture})</dd>
+        {desktop.storage_revision && <><dt>{ui("저장 버전")}</dt><dd>{desktop.storage_revision}</dd></>}
+      </dl>
+      <Button size="sm" variant="outline" onClick={() => saveRuntimeDiagnostics(doctor)}>
+        {ui("진단 JSON 저장")}
+      </Button>
+    </section>
+  );
+}
+
 function Routing({ doctor, refresh }: { doctor: Doctor; refresh: () => Promise<unknown> }) {
   const ui = useWorkspaceText();
   const [task, setTask] = useState<TaskType>("document");
@@ -175,6 +208,7 @@ export function RuntimePanel({ roomId }: { roomId?: string }) {
         </>
       ) : (
         <>
+          {query.data && <DesktopInformation doctor={query.data} />}
           <section className={sectionClass}><UsageGuidance /></section>
           <LocalModelPanel refreshDoctor={query.refetch} />
           {query.data && <Routing doctor={query.data} refresh={query.refetch} />}

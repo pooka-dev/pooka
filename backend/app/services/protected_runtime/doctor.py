@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import platform
 import re
 import shutil
@@ -11,6 +12,8 @@ from typing import Literal, get_args
 
 import httpx
 from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.exceptions import ExternalServiceError
@@ -100,9 +103,41 @@ class RuntimeInfo(BaseModel):
     legacy_model: str | None = None
 
 
+class DesktopRelease(BaseModel):
+    app_version: str
+    veilkit_version: str
+    platform: str
+    architecture: str
+    os_version: str
+    storage_revision: str | None
+
+
 class DoctorReport(BaseModel):
     runtimes: list[RuntimeInfo]
     priorities: dict[str, list[str]]
+    desktop: DesktopRelease | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+async def desktop_release(db: AsyncSession) -> DesktopRelease | None:
+    manifest = os.environ.get("POOKA_DESKTOP_RELEASE_MANIFEST")
+    if not manifest:
+        return None
+    try:
+        release = json.loads(Path(manifest).read_text(encoding="utf8"))
+        app_version = release["app_version"]
+        veilkit_version = release["veilkit_version"]
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    if not isinstance(app_version, str) or not isinstance(veilkit_version, str):
+        return None
+    return DesktopRelease(
+        app_version=app_version,
+        veilkit_version=veilkit_version,
+        platform=platform.system(),
+        architecture=platform.machine(),
+        os_version=platform.mac_ver()[0] or platform.version(),
+        storage_revision=await db.scalar(text("SELECT version_num FROM alembic_version")),
+    )
 
 
 async def _probe(binary: str, *args: str) -> tuple[int, str]:

@@ -40,6 +40,7 @@ from app.services.protected_runtime import (
     until_disconnect,
     update_priority,
 )
+from app.services.protected_runtime.doctor import desktop_release
 from app.services.protected_runtime.input_plan import (
     CliInputPlanRead,
     CliInputPlanRequest,
@@ -63,6 +64,7 @@ async def doctor(user: CurrentUser, db: DBSession) -> Any:
     return DoctorReport(
         runtimes=await discover(await read_local_model(db, user.id)),
         priorities=await read_priorities(db, user.id),
+        desktop=await desktop_release(db),
     )
 
 
