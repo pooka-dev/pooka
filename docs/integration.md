@@ -4,7 +4,6 @@ The main open-source integrations are listed below.
 
 | Project | License | Role here | How it is consumed |
 |---|---|---|---|
-| [full-stack-ai-agent-template](https://github.com/vstorm-co/full-stack-ai-agent-template) 0.2.21 | MIT | The application: FastAPI + PydanticAI backend, Next.js chat frontend, auth, conversations, Docker | Generated once (see `.fastapi-fullstack.json`), then edited in place |
 | [A2UI](https://github.com/a2ui-project/a2ui) protocol v1.0 | Apache-2.0 | The agent answers with native UI (cards, forms, buttons) instead of only text | `a2ui-agent-sdk` (PyPI) on the backend, `@a2ui/react` + `@a2ui/web_core` (npm) on the frontend |
 | [OfficeCLI](https://github.com/iOfficeAI/OfficeCLI) v1.0.163 | Apache-2.0 | The agent creates, edits and renders .docx / .xlsx / .pptx | Pinned binary (`backend/scripts/install-officecli.sh`, Docker stage) + vendored skills in `backend/skills/` |
 | [kordoc](https://github.com/chrisryugj/kordoc) 4.25.14 | MIT | The agent reads Markdown extracted from HWP and HWPX attachments | Pinned npm package called by the file upload service. See [File Processing](file-processing.md#hancom-attachments). |
@@ -351,11 +350,6 @@ checks a sample render with the same Node.js 22 runtime.
 
 ## Staying current with upstream
 
-* **Template** — `.fastapi-fullstack.json` records the generator version and
-  options; `make upgrade-dry-run` / `make upgrade` use the upstream
-  three-way-merge upgrader. Expect conflicts in `agents/assistant.py`,
-  `services/agent_session.py`, `agents/prompts.py`, `message-item.tsx`,
-  `use-chat.ts`, `chat-container.tsx` — the files this kit extends.
 * **A2UI** — bump `a2ui-agent-sdk` (backend) and `@a2ui/react` /
   `@a2ui/web_core` (frontend) together; run both test suites.
 * **OfficeCLI** — change `OFFICECLI_VERSION` in

@@ -13,14 +13,19 @@ and other coding agents. Keep shared guidance here and in the files it links.
 3. Run the relevant [checks](docs/testing.md) and arrange an independent review.
    Update the owning specification and keep decision history in [ADRs](docs/adr/README.md).
 
+## Code comments
+
+- Prefer clear names, types, and control flow. Keep a short comment only when it explains a necessary constraint the code cannot show, such as a security boundary, compatibility requirement, or ordering dependency.
+- Remove comments that repeat the code, stale explanations, and commented-out code while editing. Record lasting behavior in the owning README or current specification.
+- Preserve license and attribution notices, required tool directives, generated markers, and documentation consumed by the runtime or public interfaces.
+
 ## UI/UX design
 
 For UI/UX design or review, use the [pooka-ux-plan skill](.claude/skills/pooka-ux-plan/SKILL.md) with any local plans or acceptance criteria provided for the issue. Use the [frontend guide](frontend/README.md) and current specs to choose components and verify runtime behavior. Record verified changes in the owning specification.
 
 ## Current runtime
 
-pooka started from Vstorm's full-stack AI agent template. The
-current entry points are a loopback Next.js UI and a loopback FastAPI API. The
+The current entry points are a loopback Next.js UI and a loopback FastAPI API. The
 backend uses Pydantic v2, PydanticAI, SQLAlchemy/SQLite and JWT authentication. A2UI renders
 tool results in chat. OfficeCLI handles Office documents, kordoc reads HWP/HWPX
 attachments, and Archify renders diagrams. [Runtime integration](docs/integration.md)

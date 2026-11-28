@@ -1,4 +1,4 @@
-.PHONY: install format lint test run clean help officecli archify kordoc run-demo db-init dev seed bootstrap dev-down dev-logs dev-rebuild dev-frontend docker-clean upgrade upgrade-dry-run upgrade-new-features upgrade-finalize
+.PHONY: install format lint test run clean help officecli archify kordoc run-demo db-init dev seed bootstrap dev-down dev-logs dev-rebuild dev-frontend docker-clean
 
 # The containers are optional local development tools. SQLite migrations run
 # before the backend starts and the data volume survives container restarts.
@@ -84,20 +84,6 @@ install:
 	@echo "  • make run              # Start development server"
 	@echo ""
 	@echo "Note: backend/.env is pre-configured for development"
-
-# === Template upgrade ===
-# Pull latest template changes via 3-way merge. `make help` lists the targets.
-upgrade:
-	uvx fastapi-fullstack@latest upgrade $(ARGS)
-
-upgrade-dry-run:
-	uvx fastapi-fullstack@latest upgrade --dry-run $(ARGS)
-
-upgrade-new-features:
-	uvx fastapi-fullstack@latest upgrade --with-new-features $(ARGS)
-
-upgrade-finalize:
-	uvx fastapi-fullstack@latest upgrade finalize $(ARGS)
 
 # === Code Quality ===
 format:
@@ -250,12 +236,6 @@ help:
 	@echo "  make docker-build         Build backend images"
 	@echo "  make docker-frontend      Start frontend (separate)"
 	@echo "  make docker-frontend-down Stop frontend"
-	@echo ""
-	@echo "Template upgrade:"
-	@echo "  make upgrade-dry-run       Preview template updates (no changes)"
-	@echo "  make upgrade               Pull latest template changes (3-way merge)"
-	@echo "  make upgrade-new-features  Upgrade + opt into newly added features"
-	@echo "  make upgrade-finalize      Bump manifest after resolving conflicts"
 	@echo ""
 	@echo "Other:"
 	@echo "  make routes        Show all API routes"

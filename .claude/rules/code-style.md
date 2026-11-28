@@ -10,6 +10,8 @@ globs: ["backend/**/*.py", "*.py"]
 - Use `ruff` for linting and formatting: `ruff check . --fix && ruff format .`
 - Line length: 120 characters
 
+Keep comments short and follow the [shared rule](../../AGENTS.md#code-comments). Keep docstrings used by API descriptions, CLI help, or agent tool schemas.
+
 ## Type Hints
 
 - Type hints on ALL function signatures — parameters and return types
@@ -20,6 +22,7 @@ globs: ["backend/**/*.py", "*.py"]
 - Use `TYPE_CHECKING` block for circular import resolution:
   ```python
   from typing import TYPE_CHECKING
+
   if TYPE_CHECKING:
       from app.db.models.session import Session
   ```
