@@ -8,7 +8,7 @@
   "main": "main.cjs",
   "scripts": {
     "start": "node start.cjs",
-    "test": "node --test runtime.test.cjs sample-memory.test.cjs bundled-skills.test.cjs workspace-view.test.cjs approved-export.test.cjs",
+    "test": "node --test runtime.test.cjs sample-memory.test.cjs bundled-skills.test.cjs workspace-view.test.cjs approved-export.test.cjs release-channel.test.cjs",
     "test:smoke": "node --test smoke.cjs",
     "test:checklist": "node checklist-smoke.cjs",
     "package": "node stage.cjs && electron-builder --publish never"
@@ -26,6 +26,8 @@
       "workspace-dark-themes.json",
       "workspace-view-values.cjs",
       "approved-export.cjs",
+      "release-channel.cjs",
+      "release-channel.json",
       "package.json",
       "tray.png"
     ],

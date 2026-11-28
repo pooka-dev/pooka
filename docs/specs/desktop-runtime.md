@@ -25,6 +25,12 @@ Electron과 WebKit 기본 패키지는 Archify 런타임을 제외하며 다이�
 
 정식 릴리스는 동일 태그의 서명 DMG와 EXE를 각 OS에서 설치·업데이트·복구로 검증한 뒤 한 초안에서 함께 공개한다. [출시 작업과 검증 기록 형식](../desktop-release.md)
 
+### 설치 파일과 업데이트
+
+제품 랜딩의 **pooka 다운로드**에서 Apple Silicon Mac용 DMG 또는 Windows x64용 EXE를 받는다. 플랫폼별 주소는 같은 이름을 유지하고 GitHub가 마지막으로 지정한 최신 안정판을 내려준다. **모든 릴리스**에서 이전 버전과 체크섬을 조회할 수 있다. 첫 공개 전에는 준비 상태와 릴리스 목록을 표시한다. [고정 다운로드 주소](../desktop-release.md#public-download-links)
+
+설치된 Electron 앱에서 **트레이 → 업데이트 확인…**을 누르면 공개 GitHub 저장소에 최신 안정판 버전과 첨부 목록을 한 번 요청한다. 요청에 앱 데이터나 로그인 자격 증명을 담지 않는다. 더 높은 버전이 있으면 현재 버전과 새 버전을 표시한다. **브라우저에서 다운로드**를 누르면 표시한 버전의 해당 플랫폼 설치 파일이 기본 브라우저에서 내려받아진다. 네트워크 오류는 안내를 닫은 뒤 다시 확인할 수 있다. 업데이트는 앱을 종료한 뒤 받은 설치 파일을 실행한다. [설치 및 업데이트 검증](../desktop-release.md#check-public-installation-and-upgrade)
+
 ### POOKA WebKit 후보
 
 macOS 14 이상 Apple Silicon에서 `make desktop-webkit`으로 별도 POOKA WebKit 앱을 만든다. AppKit과 시스템 WebKit이 기존 Next.js 화면을 열며 FastAPI가 예약과 로컬 저장을 맡는다. 창을 닫으면 화면을 유지하고, **화면 메모리 해제…**를 확인하면 화면과 Next.js를 닫는다. **채팅 열기**로 같은 후보 프로필을 다시 연다. 후보 `workspace-view.json`에 화면 크기, 테마와 언어를 저장한다. 후보의 데이터 위치와 합성 스모크 실행은 [빌드와 검증](../../desktop/webkit/README.md)을 참조한다.

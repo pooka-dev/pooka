@@ -25,6 +25,7 @@ const {
 const { readWorkspaceView, registerWorkspaceView } = require("./workspace-view.cjs");
 const { registerApprovedExport } = require("./approved-export.cjs");
 const { isLocalDocument, openDocument } = require("./preview.cjs");
+const { installers, isStableTag, checkDesktopUpdate } = require("./release-channel.cjs");
 const nativeMessages = require("./native-messages.json");
 const { defaults: workspaceDefaults } = require("./workspace-view-options.json");
 
@@ -283,6 +284,42 @@ async function start() {
   });
   tray = new Tray(path.join(__dirname, "tray.png"));
   tray.setToolTip("pooka");
+  const installedVersion = app.getVersion();
+  const installedTag = `v${installedVersion}`;
+  const installer = installers[`${process.platform}-${process.arch}`];
+  let checkingForUpdates = false;
+
+  async function checkForUpdates() {
+    if (checkingForUpdates || quitting) return;
+    checkingForUpdates = true;
+    updateTrayMenu();
+    try {
+      const update = await checkDesktopUpdate(installedTag, installer);
+      if (quitting) return;
+      const messages = copy();
+      if (!update) {
+        await dialog.showMessageBox({
+          message: messages.noUpdate,
+          detail: messages.installedVersion.replace("{version}", installedVersion),
+        });
+        return;
+      }
+      const { response } = await dialog.showMessageBox({
+        message: messages.updateAvailable.replace("{version}", update.version),
+        detail: messages.installedVersion.replace("{version}", installedVersion),
+        buttons: [messages.cancel, messages.downloadUpdate],
+        defaultId: 1,
+        cancelId: 0,
+      });
+      if (response === 1 && !quitting) await shell.openExternal(update.url);
+    } catch {
+      if (!quitting) await dialog.showMessageBox({ type: "error", message: copy().updateCheckFailed });
+    } finally {
+      checkingForUpdates = false;
+      if (!quitting) updateTrayMenu();
+    }
+  }
+
   function updateTrayMenu() {
     tray.setContextMenu(
       Menu.buildFromTemplate([
@@ -299,6 +336,13 @@ async function start() {
           enabled: app.isPackaged,
           click: (item) =>
             app.setLoginItemSettings({ openAtLogin: item.checked }),
+        },
+        {
+          id: "check-for-updates",
+          label: copy().trayCheckUpdates,
+          visible: !!installer && app.isPackaged && isStableTag(installedTag),
+          enabled: !checkingForUpdates,
+          click: () => void checkForUpdates().catch(showError),
         },
         { label: copy().trayQuit, click: () => app.quit() },
       ]),

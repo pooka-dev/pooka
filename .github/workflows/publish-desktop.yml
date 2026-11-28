@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing stable tag with a draft and tested installer assets
+        description: Existing stable tag with tested installer assets
         required: true
         type: string
 
@@ -15,12 +15,14 @@ permissions:
   contents: read
 
 env:
-  GH_TOKEN: ${{ github.token }}
   TAG: ${{ inputs.tag }}
 
 jobs:
   verify:
     if: vars.RELEASE_ENABLED == 'true'
+    permissions:
+      # GitHub exposes private drafts only to actors with push access.
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -32,6 +34,8 @@ jobs:
             os: windows-latest
             pattern: '*.exe'
     runs-on: ${{ matrix.os }}
+    env:
+      PLATFORM: ${{ matrix.platform }}
     steps:
       - name: Validate stable tag
         shell: bash
@@ -39,17 +43,21 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - name: Verify the installed candidate identity
+      - name: Download the private draft attachments
         shell: bash
         env:
-          PLATFORM: ${{ matrix.platform }}
+          GH_TOKEN: ${{ github.token }}
           PATTERN: ${{ matrix.pattern }}
         run: |
-          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = false
           gh release download "$TAG" --dir candidate --pattern "$PATTERN" --pattern "$PLATFORM-acceptance.json"
+      - name: Verify the installed candidate identity
+        shell: bash
+        run: |
           set -o pipefail
           node .github/scripts/verify-desktop-release.mjs "$TAG" candidate "$PLATFORM" | tee "$PLATFORM.sha256"
       - name: Verify the macOS signature and stapled ticket
@@ -97,6 +105,7 @@ jobs:
           name: ${{ matrix.platform }}-verified-checksum
           path: ${{ matrix.platform }}.sha256
           if-no-files-found: error
+          overwrite: true
 
   publish:
     needs: verify
@@ -107,6 +116,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -114,10 +124,12 @@ jobs:
         with:
           pattern: '*-verified-checksum'
           merge-multiple: true
-      - name: Publish both verified installers
+      - name: Verify the private release archive
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = false
           gh release download "$TAG" --dir candidate --pattern '*.dmg' --pattern '*.exe' --pattern '*-acceptance.json' --pattern 'THIRD_PARTY_NOTICES.md' --pattern '*-sbom.json'
           test -s candidate/macos-sbom.json && test -s candidate/windows-sbom.json
           cmp THIRD_PARTY_NOTICES.md candidate/THIRD_PARTY_NOTICES.md
@@ -127,8 +139,38 @@ jobs:
             gh release download "$TAG" --dir candidate --pattern SHA256SUMS
             cmp SHA256SUMS candidate/SHA256SUMS
           else
+            test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
             gh release upload "$TAG" SHA256SUMS
           fi
           gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Ei '\.(dmg|exe)$' | sort > installer-names.txt
           printf '%s\n' "pooka-${TAG#v}-macos-arm64.dmg" "pooka-${TAG#v}-windows-x64.exe" | sort | diff - installer-names.txt
-          gh release edit "$TAG" --draft=false --latest
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: publisher
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            desktop
+      - name: Create a token for the public downloads repository
+        id: downloads-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: pooka-dev
+          repositories: pooka-downloads
+          permission-contents: write
+      - name: Publish the private archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
+          if [[ "$is_draft" == true ]]; then
+            gh release edit "$TAG" --draft=false --latest
+          fi
+      - name: Publish the public download assets
+        env:
+          GH_TOKEN: ${{ steps.downloads-token.outputs.token }}
+        run: node publisher/.github/scripts/publish-desktop-release.mjs "$TAG" candidate SHA256SUMS public-assets

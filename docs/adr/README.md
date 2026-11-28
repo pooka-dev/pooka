@@ -17,5 +17,6 @@
 | 0011 | [Mac 첫 공개 범위와 한 장부의 승인](0011-mac-release-scope.md) | 채택 · 공개 검증 대기 |
 | 0012 | [공식 빌드의 이미지 최적화와 다이어그램 런타임](0012-release-runtime-dependencies.md) | 채택 |
 | 0013 | [개인 기기의 XLSX 편집과 Mac·Windows 안정판 동시 공개](0013-local-xlsx-and-stable-release.md) | 채택 · 다음 버전 구현 예정 |
+| 0014 | [GitHub Releases를 쓰는 데스크톱 설치와 업데이트](0014-public-desktop-downloads.md) | 채택 · 첫 공개 안정판 인수 대기 |
 
 새 결정은 다음 번호의 `NNNN-<slug>.md`에 날짜, 상태, 맥락, 선택지, 결정과 영향을 기록합니다. 이전 결정을 대체하면 두 ADR을 서로 연결합니다. 결정의 이력은 이곳에 모읍니다. 현재 동작과 검증 기준은 [사양](../specs/README.md)과 [검증 가이드](../testing.md), 진행 상태는 [현재 사양](../specs/README.md)에 둡니다.
