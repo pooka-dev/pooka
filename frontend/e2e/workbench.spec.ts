@@ -124,7 +124,7 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   await page.getByLabel("새 값").fill("17000");
   await page.getByRole("button", { name: "정정한 새 초안 저장" }).click();
   await expect(page.locator("dd").filter({ hasText: "17000" })).toBeVisible();
-  await expect(page.getByText("사용자 직접 입력", { exact: true })).toBeVisible();
+  await expect(page.getByText("사용자 직접 수정", { exact: true })).toBeVisible();
   const approve = page.getByRole("button", { name: "검토한 초안 확정" });
   await expect(approve).toBeDisabled();
   expect(await currentRun()).toBe(originalRun);
@@ -776,13 +776,18 @@ test("a user edits an existing Excel cell and approves it without a source file"
 
   const grid = page.getByTestId("workbook-grid");
   await expect(grid).toBeVisible();
-  const canvases = await grid.locator("canvas").all();
-  let sheet = null;
-  for (const canvas of canvases) {
-    const rect = await canvas.boundingBox();
-    if (rect && rect.width > 250 && rect.height > 270) sheet = rect;
-  }
-  expect(sheet).not.toBeNull();
+  const canvases = grid.locator("canvas");
+  let sheet: Awaited<ReturnType<typeof canvases.boundingBox>> = null;
+  await expect.poll(async () => {
+    for (const canvas of await canvases.all()) {
+      const rect = await canvas.boundingBox();
+      if (rect && rect.width > 250 && rect.height > 270) {
+        sheet = rect;
+        return true;
+      }
+    }
+    return false;
+  }).toBe(true);
   await page.mouse.click(sheet!.x + 164, sheet!.y + 102);
   await page.keyboard.type("15000");
   await page.keyboard.press("Enter");
@@ -804,4 +809,8 @@ test("a user edits an existing Excel cell and approves it without a source file"
   expect(draft.headers()["content-type"]).toContain("spreadsheetml");
   await page.getByRole("button", { name: "검토한 초안 확정" }).click();
   await expect(page.getByText("현재 확정본", { exact: true })).toBeVisible();
+  await page.getByText("셀 주소로 읽고 편집", { exact: true }).click();
+  await page.getByPlaceholder("B4").filter({ visible: true }).first().fill("B4");
+  await expect(page.getByLabel("셀 값", { exact: true })).toHaveValue("15000");
+
 });
