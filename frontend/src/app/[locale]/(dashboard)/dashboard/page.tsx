@@ -2,7 +2,6 @@
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
 import {
   Database,
   List,
@@ -16,15 +15,10 @@ import { QuickActions } from "@/components/dashboard/quick-actions";
 import { RecentActivity } from "@/components/dashboard/recent-activity";
 import { StatCard } from "@/components/dashboard/stat-card";
 import { Button } from "@/components/ui";
+import { useDashboardData } from "@/domain/dashboard/use-dashboard-data";
 import { useAuth } from "@/hooks";
-import { apiClient } from "@/lib/api-client";
 import { ROUTES } from "@/lib/constants";
 import { cn, isAppAdmin } from "@/lib/utils";
-import type { HealthResponse } from "@/types";
-interface ConversationsResponse {
-  total?: number;
-  items: Array<{ id: string }>;
-}
 
 function getGreeting(): string {
   const hour = new Date().getHours();
@@ -36,20 +30,7 @@ function getGreeting(): string {
 export default function DashboardPage() {
   const ui = useWorkspaceText();
   const { user } = useAuth();
-
-  // All independent → run in parallel, cached by React Query.
-  const health = useQuery({
-    queryKey: ["health"],
-    queryFn: () => apiClient.get<HealthResponse>("/health"),
-    staleTime: 60_000,
-  });
-  const conversations = useQuery({
-    queryKey: ["conversations", "count"],
-    queryFn: async () => {
-      const d = await apiClient.get<ConversationsResponse>("/conversations?limit=1");
-      return d.total ?? d.items?.length ?? 0;
-    },
-  });
+  const { health, conversations } = useDashboardData();
   const rag = { data: { collections: 0, vectors: 0 }, isLoading: false };
 
   const firstName = user?.full_name?.split(" ")[0] || user?.email?.split("@")[0];

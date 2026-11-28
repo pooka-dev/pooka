@@ -42,7 +42,7 @@
 
 ### 단계 계약 패키지
 
-단계별 요청·결과 타입, 오류 코드, 016 문서 DTO와 JSON Schema 스냅샷은 `backend/pipeline/contracts/`에 둔다. 이 패키지는 FastAPI·SQLAlchemy·`app` 없이 import되며 제품의 `app/schemas/documents.py`가 같은 객체를 다시 내보낸다. wheel 패키지 목록, 데스크톱 `stage.cjs` 복사 목록과 CI 커버리지 대상에 `pipeline`을 함께 둔다. 단계 구현은 공통 타입과 주입된 인터페이스만 사용하고, FastAPI·DB 세션·앱 설정과의 연결은 앱의 조립 지점에서 맡는다. [공통 계약](../../backend/pipeline/contracts/) · [파이프라인 사양](../specs/agent-pipeline.md) [현재 사양](../specs/README.md)
+단계별 요청·결과 타입, 오류 코드, 문서 DTO와 JSON Schema 스냅샷을 `backend/pipeline/contracts/`에 둔다. 앱에서 독립된 타입과 주입 포트로 단계 하나씩 교체하고, 평가 앱의 합성 참조는 제품 실행과 분리한다. 이 구조로 다른 단계나 전체 앱을 바꾸지 않고 같은 소비자 계약으로 구현을 비교할 수 있다. [파이프라인 사양과 교체 기준](../specs/agent-pipeline.md) · [공용 계약](../../backend/pipeline/contracts/)
 
 ### 사용자 정책에 따른 실행 환경 선택
 

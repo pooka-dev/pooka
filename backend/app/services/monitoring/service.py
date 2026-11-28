@@ -46,11 +46,8 @@ Action = Literal["run", "resume", "confirm", "skip", "cancel"]
 Sessions = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 Job = tuple[UUID, str, str, int | None, dict | None]
 Redactor = Callable[[bytes, dict[str, str], dict[str, str]], Awaitable[Redaction]]
-# Local OCR of a Canvas: the child's own bound in images.recognize (45 s) plus normalization.
 _OCR_BOUND = timedelta(seconds=50)
-# The run lease covers the worst case of every step after the claim, so a valid summary is
-# never sent only to be discarded at publication: capture, Canvas OCR, preparation, the
-# slowest summary engine, and the publication margin.
+# Budget the full run so a valid external summary can still be published.
 RUN_LEASE = (
     timedelta(seconds=CAPTURE_TIMEOUT)
     + _OCR_BOUND
@@ -184,7 +181,6 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
     if enabled:
         await validate_task(db, rule.conversation_id, checked.task)
     await cancel(db, rule)
-    # A changed read scope, including a confirmed account change, starts a new baseline.
     changed_scope = (
         checked.url,
         checked.selector,
@@ -235,8 +231,7 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
 
 async def enqueue(db: AsyncSession, rule: MonitorRule, occurrence: str) -> None:
     run_id = uuid4()
-    # The claim returns the committed scope under the writer lock. The caller's copy of the rule
-    # may predate an edit that has since committed, so its fields are never copied.
+    # Use the scope read under the writer lock; the caller may hold an older revision.
     claim = (
         await db.execute(
             update(MonitorRule)
@@ -458,7 +453,6 @@ async def claim_job(
     if not claimed:
         return None
     rule.last_status = "RUNNING"
-    # Read exactly the scope the run was queued with (scope.of_run labels it the same way).
     where = scope.of_run(rule, run)
     return run.id, where["url"], where["selector"], run.space_id, where["response_scope"]
 
@@ -477,8 +471,7 @@ async def recover_interrupted(db: AsyncSession, started_at: datetime) -> None:
         await db.refresh(run)
         if rule.active_id != run.id or run.status not in {"QUEUED", "RUNNING", "SUMMARIZING"}:
             continue
-        # A previously started login resume stays with its original browser Space. The
-        # user can confirm resume again while the original authentication lease is valid.
+        # Reuse the same browser Space while the original authentication lease is live.
         if run.status == "QUEUED" and run.space_id is not None:
             if rule.enabled and run.lease_until and run.lease_until > started_at:
                 rule.last_status = run.status = "WAITING_AUTH"

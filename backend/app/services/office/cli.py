@@ -15,22 +15,16 @@ from app.services.office.errors import OfficeUnavailableError
 
 logger = logging.getLogger(__name__)
 
-# backend/.bin/officecli — where `make officecli` installs the pinned build.
 _LOCAL_BIN = Path(__file__).resolve().parents[3] / ".bin" / "officecli"
 
-# Server-side defaults, mirroring what `officecli mcp` sets for itself:
-# no background update checks, no self-install, no resident processes (every
-# command opens, edits and saves the file, so other readers always see it).
+# Disable updates and resident mode so each command saves before returning.
 _FIXED_ENV = {
     "OFFICECLI_SKIP_UPDATE": "1",
     "OFFICECLI_NO_AUTO_INSTALL": "1",
     "OFFICECLI_NO_AUTO_RESIDENT": "1",
     "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
 }
-# Only these variables of the server's environment reach the child process —
-# API keys and database credentials never do.
-# OFFICECLI_MMDC is left out on purpose: it would enable browser-based diagram
-# rendering, and the guard only allows render=native.
+# Allowlist the child environment; OFFICECLI_MMDC would enable browser rendering.
 _PASSTHROUGH_ENV = ("PATH", "LANG", "LC_ALL", "TZ", "SystemRoot", "WINDIR")
 
 
@@ -85,13 +79,11 @@ class OfficeCli:
     def _env(self, tmpdir: Path | None) -> dict[str, str]:
         env = {k: os.environ[k] for k in _PASSTHROUGH_ENV if k in os.environ}
         env.update(_FIXED_ENV)
-        # officecli keeps config/state under $HOME/.officecli; keep it out of
-        # the real home directory and away from the workspaces.
+        # Redirect OfficeCLI's config and state to a dedicated home.
         self.home.mkdir(parents=True, exist_ok=True)
         env["HOME"] = str(self.home)
         env["OFFICECLI_STATE_DIR"] = str(self.home / "state")
-        # Temp files (large batch output, screenshots, mermaid HTML) go to a
-        # per-run folder the caller deletes, never to the shared system temp.
+        # Keep generated scratch files inside the per-run cleanup directory.
         if tmpdir is not None:
             env["TMPDIR"] = env["TMP"] = env["TEMP"] = str(tmpdir)
         return env

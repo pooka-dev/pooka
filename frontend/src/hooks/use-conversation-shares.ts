@@ -15,10 +15,7 @@ import type {
 export function useConversationShares() {
   const queryClient = useQueryClient();
 
-  // The shares list belongs to whichever conversation was last requested via
-  // fetchShares. React Query owns the cache; we just track which key is active.
   const [conversationId, setConversationId] = useState<string | null>(null);
-  // shared-with-me is paginated; remember the last requested window.
   const [sharedWithMeParams, setSharedWithMeParams] = useState<{
     skip: number;
     limit: number;
@@ -71,7 +68,6 @@ export function useConversationShares() {
           `/conversations/${conversationId}/shares`,
           data,
         );
-        // Optimistically prepend so the dialog updates instantly, then refetch.
         queryClient.setQueryData<ConversationShare[]>(
           qk.conversationShares.list(conversationId),
           (prev = []) => [share, ...prev],

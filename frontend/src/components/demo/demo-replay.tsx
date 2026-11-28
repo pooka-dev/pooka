@@ -61,7 +61,6 @@ interface ReplayStep extends TurnStep {
   key: string;
   status: StepStatus;
 }
-// A single frame in the "Agent's computer" timeline — one reasoning/tool/response step.
 interface Frame extends TurnStep {
   key: string;
   idx: number;
@@ -298,8 +297,6 @@ function RawIO({ tool, resultText }: { tool: ToolCall; resultText: string }) {
   );
 }
 
-// The computer panel goes deeper than the chat: richer web/research/fetch renderers, plus the
-// raw tool I/O the chat hides. Text/thinking/research have no raw layer.
 function FrameContent({ frame }: { frame: Frame }) {
   if (frame.kind === "thinking") return <ThinkingView content={frame.content ?? ""} />;
   if (frame.kind === "text") return <ResponseView content={frame.content ?? ""} />;
@@ -307,8 +304,7 @@ function FrameContent({ frame }: { frame: Frame }) {
 
   const tool = frame.tool;
   if (!tool) return <div className="text-foreground/50 p-3 text-sm">Working…</div>;
-  // `tool.result == null` must yield "" — stringifying it would give the literal
-  // two-char string `""`, which is truthy and renders as a bogus content box.
+  // Empty results must not render as output.
   const resultText =
     tool.result == null
       ? ""
@@ -360,7 +356,6 @@ interface NodePreview {
   code?: boolean;
 }
 
-// Strip Markdown syntax so a snippet reads as clean prose (no #, **, `code`, [links], bullets…).
 function stripMarkdown(s: string): string {
   return s
     .replace(/```[\s\S]*?```/g, " ")
@@ -472,7 +467,6 @@ function graphNodePreview(frame: Frame): NodePreview {
   return { tag: "Tool", body: clipText(result, 160) };
 }
 
-// Type-colored accents so the run graph reads at a glance (reasoning / response / research / tool).
 type AccentKey = "reasoning" | "response" | "research" | "tool";
 const NODE_ACCENT: Record<AccentKey, { chip: string; icon: string }> = {
   reasoning: { chip: "bg-amber-500/10 text-amber-600 dark:text-amber-400", icon: "text-amber-500" },
@@ -805,14 +799,9 @@ export function DemoReplay({ rawMessages }: DemoReplayProps) {
   const [expanded, setExpanded] = useState(true);
   const userToggledExpand = useRef(false);
 
-  // Agent's computer panel — optional; opened from the thumbnail. `pinnedIdx` holds a frame the
-  // user scrubbed/clicked to (null = follow the live/active frame).
   const [panelOpen, setPanelOpen] = useState(false);
   const [pinnedIdx, setPinnedIdx] = useState<number | null>(null);
 
-  // Flat timeline of reasoning/tool/response steps — built from what's REVEALED so far
-  // (`displayMessages`), so the computer/graph unfold in lockstep with the chat instead of
-  // showing the whole run up-front. Idle → full conversation (finished / pre-play).
   const frames = useMemo<Frame[]>(() => {
     const out: Frame[] = [];
     let promptKey = "p-0";
@@ -855,9 +844,6 @@ export function DemoReplay({ rawMessages }: DemoReplayProps) {
   const progress =
     messages.length > 0 ? Math.round((displayMessages.length / messages.length) * 100) : 0;
 
-  // Steps for the CURRENT prompt only — the active assistant turn's checklist. Derived from the
-  // REVEALED turn (`displayMessages`), so a step only appears once the agent starts it; the last
-  // one is active while streaming. No pending rows — nothing shows before the agent gets to it.
   const steps = useMemo<ReplayStep[]>(() => {
     if (!isReplaying) return [];
     const idx = displayMessages.length - 1;
@@ -872,7 +858,6 @@ export function DemoReplay({ rawMessages }: DemoReplayProps) {
       key: `${idx}-${k}`,
       status: !last.isStreaming ? "done" : k === built - 1 ? "active" : "done",
     }));
-    // `tick` bumps on every visual update so statuses track the stream.
   }, [isReplaying, displayMessages, tick]);
 
   const doneCount = steps.filter((s) => s.status === "done").length;
@@ -887,7 +872,6 @@ export function DemoReplay({ rawMessages }: DemoReplayProps) {
   }, [pinnedIdx, liveIdx]);
   const shownIdx = clamp(pinnedIdx ?? liveIdx ?? lastLiveIdx.current, 0, Math.max(0, totalSteps - 1));
   const shownFrame = frames[shownIdx] ?? null;
-  // The computer shows only the current prompt's frames — not the whole conversation.
   const currentGroup = promptGroups.find((g) => g.key === shownFrame?.promptKey) ?? promptGroups[0] ?? null;
   const groupFrames = currentGroup?.frames ?? [];
   const localIndex = Math.max(
@@ -900,21 +884,17 @@ export function DemoReplay({ rawMessages }: DemoReplayProps) {
     if (target) setPinnedIdx(target.frames[0]?.idx ?? shownIdx);
   };
 
-  // Per-task live timer — runs only on the currently-active step, resets when it changes,
-  // and disappears once that step completes.
   const activeKey = useMemo(() => steps.find((s) => s.status === "active")?.key ?? null, [steps]);
   const [activeStart, setActiveStart] = useState<number | null>(null);
   const [, setClock] = useState(0);
   useEffect(() => {
     setActiveStart(activeKey ? Date.now() : null);
   }, [activeKey]);
-  // Tick the timer only while running (frozen while paused).
   useEffect(() => {
     if (!isReplaying || !activeKey || paused) return;
     const id = setInterval(() => setClock((c) => c + 1), 250);
     return () => clearInterval(id);
   }, [isReplaying, activeKey, paused]);
-  // Shift the start forward by the paused duration so elapsed time resumes seamlessly.
   const pausedAtRef = useRef<number | null>(null);
   useEffect(() => {
     if (paused) {
@@ -972,7 +952,6 @@ export function DemoReplay({ rawMessages }: DemoReplayProps) {
     });
   };
 
-  // Keep the container pinned to the bottom while replaying.
   useEffect(() => {
     if (!isReplaying || !following) return;
     const container = scrollRef.current;
@@ -983,12 +962,7 @@ export function DemoReplay({ rawMessages }: DemoReplayProps) {
     }
   }, [tick, isReplaying, following]);
 
-  // Disengage auto-scroll only on a genuine user scroll-up GESTURE (wheel up or
-  // a downward touch drag). We deliberately don't watch the "scroll" event: each
-  // new replayed turn commits its message and pops the next bubble in, which
-  // shifts the layout and nudges scrollTop — the old scroll-based check read
-  // that as "the user scrolled up" and killed the follow at every turn boundary.
-  // Programmatic scrollBy and reflows never fire wheel/touch, so this is immune.
+  // Watch user gestures rather than scroll events so layout shifts do not disable follow.
   useEffect(() => {
     if (!isReplaying) return;
     const container = scrollRef.current;
@@ -1040,9 +1014,7 @@ export function DemoReplay({ rawMessages }: DemoReplayProps) {
   return (
 
     <div className={cn("mx-auto flex h-[calc(100vh-3.5rem)] w-full", panelVisible ? "max-w-none" : "max-w-4xl")}>
-      {/* Chat + dock column — grows to fill the left; the panel takes a fixed share on the right */}
       <div className={cn("flex min-w-0 flex-1 flex-col px-4", panelVisible && "hidden lg:flex")}>
-        {/* Messages — scrollable container, fills remaining height */}
         <div
           ref={scrollRef}
           className="[&::-webkit-scrollbar-thumb]:bg-border [&::-webkit-scrollbar-thumb:hover]:bg-brand/50 flex-1 overflow-y-auto py-4 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-transparent"
@@ -1060,7 +1032,6 @@ export function DemoReplay({ rawMessages }: DemoReplayProps) {
           {isReplaying && <div aria-hidden className="h-[24vh]" />}
         </div>
 
-        {/* Pre-play overlay — cinematic reveal moment */}
         {showPrePlay && (
           <div className="bg-foreground/60 fixed inset-0 z-30 flex flex-col items-center justify-center gap-7 backdrop-blur-sm">
             <button
@@ -1091,7 +1062,6 @@ export function DemoReplay({ rawMessages }: DemoReplayProps) {
           </div>
         )}
 
-        {/* Jump-to-active button — re-engages auto-scroll after manual scroll-up */}
         {isReplaying && !following && (
           <button
             type="button"
@@ -1103,7 +1073,6 @@ export function DemoReplay({ rawMessages }: DemoReplayProps) {
           </button>
         )}
 
-        {/* Bottom dock — replay status panel + controls, pinned by the flex column */}
         <div className="bg-background/70 -mx-4 px-4 pt-2 pb-4">
           {showPrePlay ? (
             <div className="flex justify-center">
@@ -1120,7 +1089,6 @@ export function DemoReplay({ rawMessages }: DemoReplayProps) {
             <div className="border-border/70 bg-card/80 mx-auto flex max-w-3xl gap-2.5 overflow-hidden rounded-2xl border p-2 shadow-[0_8px_30px_-12px_oklch(0%_0_0/0.25)] backdrop-blur">
               <ToolThumb frame={shownFrame} onClick={togglePanel} live />
               <div className="min-w-0 flex-1">
-                {/* Header — live status; the whole row toggles the step list */}
                 <button
                   type="button"
                   onClick={toggleExpand}
@@ -1155,7 +1123,6 @@ export function DemoReplay({ rawMessages }: DemoReplayProps) {
                   />
                 </button>
 
-                {/* Slim progress line */}
                 <div className="bg-border/50 mt-1 h-px w-full overflow-hidden">
                   <div
                     className="bg-brand h-full transition-[width] duration-500 ease-out"
@@ -1163,7 +1130,6 @@ export function DemoReplay({ rawMessages }: DemoReplayProps) {
                   />
                 </div>
 
-                {/* Expandable step timeline — animated open/close via grid rows */}
                 <div
                   className={cn(
                     "grid transition-[grid-template-rows] duration-300 ease-out",
@@ -1187,7 +1153,6 @@ export function DemoReplay({ rawMessages }: DemoReplayProps) {
                   </div>
                 </div>
 
-                {/* Controls */}
                 <div className="border-border/50 mt-1 flex items-center justify-end gap-1 border-t px-1 pt-1.5">
                   <button
                     type="button"
@@ -1209,7 +1174,6 @@ export function DemoReplay({ rawMessages }: DemoReplayProps) {
               </div>
             </div>
           ) : (
-            // Finished — the panel stays, grouped into a collapsible section per prompt.
             <div className="border-border/70 bg-card/80 mx-auto max-w-3xl overflow-hidden rounded-2xl border shadow-[0_8px_30px_-12px_oklch(0%_0_0/0.25)] backdrop-blur">
               <div className="flex items-center gap-2.5 px-3 py-3">
                 <ToolThumb frame={shownFrame} onClick={togglePanel} live={false} />
@@ -1285,7 +1249,6 @@ export function DemoReplay({ rawMessages }: DemoReplayProps) {
         </div>
       </div>
 
-      {/* Agent's computer — optional side panel (full-width drawer on narrow screens) */}
       {panelVisible && (
         <aside className="border-border/60 bg-card/40 flex w-full min-w-0 flex-col border-l lg:w-[46%] lg:max-w-[820px] lg:min-w-[400px] lg:shrink-0">
           <AgentComputer
@@ -1315,4 +1278,3 @@ export function DemoReplay({ rawMessages }: DemoReplayProps) {
 
   );
 }
-

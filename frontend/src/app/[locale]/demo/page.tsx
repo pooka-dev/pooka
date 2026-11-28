@@ -63,9 +63,7 @@ export default async function DemoGalleryPage({
 
   return (
     <div className="theme-dark bg-background min-h-screen">
-      {/* Hero */}
       <div className="relative overflow-hidden px-4 pb-20 pt-24 sm:pt-32">
-        {/* Ambient glow blobs */}
         <div
           aria-hidden
           className="pointer-events-none absolute -right-40 -top-40 h-[560px] w-[560px] rounded-full"
@@ -78,7 +76,6 @@ export default async function DemoGalleryPage({
         />
 
         <div className="relative mx-auto max-w-5xl">
-          {/* Live indicator */}
           <div className="mb-6 inline-flex items-center gap-2 font-mono text-xs font-medium uppercase tracking-[0.18em] text-brand">
             <span className="relative flex h-1.5 w-1.5">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand opacity-60" />
@@ -99,7 +96,6 @@ export default async function DemoGalleryPage({
         </div>
       </div>
 
-      {/* Cards */}
       <div className="mx-auto max-w-5xl px-4 pb-24">
         {demos.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-border py-20 text-center">
@@ -113,13 +109,11 @@ export default async function DemoGalleryPage({
                 href={`/${locale}/demo/${demo.id}`}
                 className="group relative flex flex-col overflow-hidden rounded-2xl border border-border bg-card p-6 transition-all duration-300 hover:border-brand/30"
               >
-                {/* Hover gradient reveal */}
                 <div
                   className="pointer-events-none absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300 group-hover:opacity-100"
                   style={cardHoverGradient}
                 />
 
-                {/* Wave trace + turn count */}
                 <div className="relative mb-5 flex items-end justify-between">
                   <WaveTrace seed={demo.id} count={demo.message_count} />
                   <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
@@ -127,19 +121,16 @@ export default async function DemoGalleryPage({
                   </span>
                 </div>
 
-                {/* Title */}
                 <h2 className="relative mb-3 font-display text-xl font-bold leading-tight text-foreground">
                   {demo.title || "Agent session"}
                 </h2>
 
-                {/* Preview */}
                 {demo.preview && (
                   <p className="relative line-clamp-2 text-sm leading-relaxed text-muted-foreground">
                     &ldquo;{demo.preview}&rdquo;
                   </p>
                 )}
 
-                {/* CTA */}
                 <div className="relative mt-auto flex items-center justify-end pt-6">
                   <span className="inline-flex items-center gap-1.5 text-sm font-medium text-brand transition-transform duration-200 group-hover:translate-x-0.5">
                     Watch replay
@@ -154,4 +145,3 @@ export default async function DemoGalleryPage({
     </div>
   );
 }
-

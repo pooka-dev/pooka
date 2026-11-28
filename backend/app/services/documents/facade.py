@@ -122,7 +122,6 @@ def _bind_rows(
         if label is not None and label == label_key(bound.label):
             target.row_key = bound.entity_id.strip()
         else:
-            # The row now holds another label (or none): the approval no longer names this row.
             target.row_key_issue = "ROW_KEY_STALE_BINDING"
 
 
@@ -194,7 +193,6 @@ class DocumentService:
             fingerprint=digest(data),
             extraction_status="complete" if display_known else "partial",
             units=cells,
-            # Without an approved identifier column rows are not compared: one run-level notice.
             diagnostics=([] if display_known else ["DISPLAY_FORMAT_UNAVAILABLE"])
             + ([] if binding else ["ROW_KEY_UNBOUND"]),
         )
@@ -246,7 +244,6 @@ class DocumentService:
                     ]
                 )
         diagnostics = run.evidence_ir["diagnostics"] + run.workbook_ir["diagnostics"]
-        # Each grounding cause once: why a draft is unverified or why a change waits for review.
         for change in run.changes or []:
             # Runs saved before `ROW_KEY_UNBOUND` was recorded at creation still get the notice.
             unbound = ["ROW_KEY_UNBOUND"] if change.get("grounding") == "unbound" else []
@@ -393,7 +390,6 @@ class DocumentService:
     ) -> RunRead:
         run = await repo.get(self.db, self.room, run_id)
         if allowed is not None:
-            # A model answer for a run the user rejected meanwhile (or that failed) is dropped.
             workflow.advance(run.status, "result")
         elif run.status != "READY":
             raise repo.conflict()
@@ -456,7 +452,7 @@ class DocumentService:
             except KeyError as exc:
                 raise ValidationError(message="정정할 작업의 셀과 근거만 선택하세요.") from exc
 
-        # A correction is an independent draft. Remint opaque refs and retain both versions.
+        # A correction creates a new draft with its own references.
         corrected = Proposal(
             schema_version=1,
             changes=[
@@ -630,13 +626,12 @@ class DocumentService:
                 ) from exc
 
         async def complete(proposal: Proposal) -> RunRead:
-            # The completing session atomically publishes the proposal if the claim is still live.
+            # Publish in a new transaction only while the run still owns the claim.
             async with sessions.begin() as finishing:
                 completed = DocumentService(finishing, self.room, self.user, workbook=self.workbook)
                 return await completed.propose(run_id, proposal, allowed=set(request.evidence_refs))
 
         async def record_failure(exc: BaseException) -> None:
-            # The preview check runs before starting the model or child process.
             signal: RunSignal = "expired" if isinstance(exc, PreviewExpiredError) else "error"
             async with sessions.begin() as recording:
                 active = await repo.get(recording, self.room, run_id)
@@ -694,7 +689,6 @@ class DocumentService:
         _, base = await self.load(current)
         copy = await self._copy(old.workbook_filename, snapshot)
         await repo.publish(self.db, self.room, old.workbook_id, current, copy.id)
-        # Restoration is a version operation, not a replay of a prior cell proposal.
         restore_ir = dict(
             old.workbook_ir,
             source_version_id=str(current),

@@ -1,9 +1,3 @@
-/**
- * Client-side API client.
- * All requests go through Next.js API routes (/api/*), never directly to the backend.
- * This keeps the backend URL hidden from the browser.
- */
-
 import { useAuthStore } from "@/stores";
 
 export class ApiError extends Error {
@@ -28,18 +22,10 @@ interface RequestOptions extends Omit<RequestInit, "body"> {
   body?: unknown;
 }
 
-// The proxy route that mints a fresh access token from the refresh cookie.
 const REFRESH_ENDPOINT = "/auth/refresh";
 
-// Shared in-flight refresh promise so a burst of concurrent 401s triggers only
-// ONE refresh round-trip. Reset once the refresh settles.
 let refreshPromise: Promise<boolean> | null = null;
 
-/**
- * Attempt a single token refresh, de-duplicating concurrent callers.
- * Resolves true on success (cookies + in-memory access token updated), false
- * if the refresh itself failed (caller should surface the original 401).
- */
 function refreshAccessToken(): Promise<boolean> {
   if (!refreshPromise) {
     refreshPromise = fetch(`/api${REFRESH_ENDPOINT}`, {
@@ -51,11 +37,10 @@ function refreshAccessToken(): Promise<boolean> {
         try {
           const data = (await res.json()) as { access_token?: string };
           if (data?.access_token) {
-            // Keep the in-memory token (used for WS auth) in sync.
             useAuthStore.getState().setAccessToken(data.access_token);
           }
         } catch {
-          // Body wasn't JSON — cookies were still rotated, treat as success.
+          // A successful refresh can rotate cookies without a JSON body.
         }
         return true;
       })
@@ -90,9 +75,6 @@ class ApiClient {
 
     let response = await doFetch();
 
-    // Transparent 401 recovery: refresh once, then retry the request once.
-    // Never recurse into the refresh endpoint itself (would loop), and only
-    // attempt this a single time per call.
     if (response.status === 401 && endpoint !== REFRESH_ENDPOINT) {
       const refreshed = await refreshAccessToken();
       if (refreshed) {
@@ -114,7 +96,6 @@ class ApiClient {
       );
     }
 
-    // Handle empty responses
     const text = await response.text();
     if (!text) {
       return null as T;

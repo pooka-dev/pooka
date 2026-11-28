@@ -108,7 +108,6 @@ async def get_current_user(
     if payload is None:
         raise AuthenticationError(message="Invalid or expired token")
 
-    # Ensure this is an access token, not a refresh token
     if payload.get("type") != "access":
         raise AuthenticationError(message="Invalid token type")
 
@@ -179,9 +178,7 @@ CurrentSuperuser = Annotated[User, Depends(get_current_active_superuser)]
 CurrentAdmin = Annotated[User, Depends(RoleChecker(UserRole.ADMIN))]
 
 
-# is_app_admin is a global flag on the User model — independent of team
-# membership. Routes guarded by this dep (e.g. /admin/users) stay reachable
-# even when teams are disabled, so the dep itself must not be gated.
+# Global admin routes must remain usable with teams disabled.
 async def _require_app_admin(user: CurrentUser) -> User:
     """Raises 403 unless the user has the is_app_admin flag set."""
     if not getattr(user, "is_app_admin", False):
@@ -248,8 +245,7 @@ async def get_current_user_ws(
     if not auth_token:
         raise WebSocketException(code=4001, reason="Missing authentication token")
     if not subprotocol_token:
-        # Browsers attach cookies to cross-site WebSocket handshakes (CSWSH),
-        # so cookie auth only counts from the app's own origins.
+        # Restrict cookie-authenticated WebSockets to prevent cross-site handshakes.
         origin = websocket.headers.get("origin")
         allowed = {o.rstrip("/") for o in [*settings.CORS_ORIGINS, settings.FRONTEND_URL]}
         if origin is not None and origin.rstrip("/") not in allowed:
@@ -275,8 +271,7 @@ async def get_current_user_ws(
         if not user.is_active:
             raise WebSocketException(code=4001, reason="User account is disabled")
 
-        # Eagerly load all columns, then detach from session to avoid
-        # "instance not bound to a Session" errors after the context manager exits
+        # Load user fields before detaching from the closing session.
         await db.refresh(user)
         db.expunge(user)
         return user

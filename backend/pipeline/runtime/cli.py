@@ -27,9 +27,7 @@ _TURN_NOTIFICATIONS = ("item/agentMessage/delta", "turn/completed", "model/rerou
 
 
 def cli_environment() -> dict[str, str]:
-    # Existing CLI account credentials are managed by the CLI. Do not inherit
-    # the application's provider keys, database settings or desktop session token.
-    # USER names the macOS Keychain account that holds a Claude Code subscription login.
+    # Keep app credentials out of the CLI; USER locates the macOS Keychain login.
     allowed = (
         "HOME",
         "USER",

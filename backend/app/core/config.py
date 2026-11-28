@@ -39,7 +39,6 @@ class Settings(BaseSettings):
     MODELS_CACHE_DIR: Path = Path("./models_cache")
     MEDIA_DIR: Path = Path("./media")
     MAX_UPLOAD_SIZE_MB: int = 50  # Max file upload size in MB
-    # Soft per-org storage cap surfaced on /billing — not enforced yet (5 GB).
     STORAGE_SOFT_LIMIT_BYTES: int = 5 * 1024 * 1024 * 1024
 
     SQLITE_DB_PATH: Path | None = None
@@ -91,9 +90,6 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
     ALGORITHM: str = "HS256"
 
-    # Public URL of the frontend; used to build OAuth redirect targets and
-    # Stripe checkout/portal return URLs. Always declared (not gated) because
-    # the billing model_validator references it unconditionally.
     FRONTEND_URL: str = "http://localhost:3000"
 
     API_KEY: str = "change-me-in-production"
@@ -111,7 +107,6 @@ class Settings(BaseSettings):
             )
         return v
 
-    # Optional managed document inference. Subscription chat uses the installed CLIs.
     OPENAI_API_KEY: str = ""
     AI_MODEL: Literal["cli", "demo"] = "cli"
 
@@ -125,53 +120,30 @@ class Settings(BaseSettings):
     def scripted_demo_enabled(self) -> bool:
         return self.AI_MODEL == "demo" and self.ENVIRONMENT in {"local", "development"}
 
-    # === OfficeCLI (document tools) ===
-    # Off: no document tools, no officecli processes, no Office guidance in the prompt.
     OFFICE_TOOLS_ENABLED: bool = True
-    # Binary name or path. `make officecli` installs a pinned, checksum-verified
-    # build into backend/.bin/, which is picked up automatically when this is
-    # left at the default and `officecli` is not on PATH.
     OFFICECLI_BIN: str = "officecli"
     OFFICECLI_TIMEOUT_SECONDS: float = 120.0
-    # Per-conversation document workspaces live under this directory:
-    # {OFFICE_WORKSPACE_DIR}/{conversation_id}/
     OFFICE_WORKSPACE_DIR: Path = Path("./media/workspaces")
     OFFICE_MAX_FILE_MB: int = 50
-    # Max characters of command output returned to the model per tool call.
     OFFICE_MAX_OUTPUT_CHARS: int = 20_000
-    # Let documents pull images/models from http(s) URLs. Off by default: the
-    # server would fetch any URL the model writes into a property (SSRF).
+    # Off by default to keep document properties from making arbitrary HTTP requests.
     OFFICE_ALLOW_REMOTE_RESOURCES: bool = False
 
-    # === A2UI (agent-generated UI) ===
     A2UI_ENABLED: bool = True
-    # "express" (compact DSL, fewer tokens) or "json" (A2UI JSON messages).
     A2UI_INFERENCE_FORMAT: Literal["express", "json"] = "express"
-    # Let agent-built UI load images/video/audio from https:// URLs. Off by
-    # default: a URL the model writes (or a prompt injection makes it write)
-    # can carry conversation data to another server when the browser loads it.
+    # Remote media URLs can leak conversation data in browser requests.
     A2UI_ALLOW_REMOTE_MEDIA: bool = False
 
-    # === Archify (native diagrams) ===
-    # Off: no diagram tools, no Node processes, no diagram guidance or skill.
     ARCHIFY_ENABLED: bool = True
-    # Package directory holding bin/archify.mjs. Empty: backend/.bin/archify
-    # (installed by `make archify`, pinned and checksum-verified).
     ARCHIFY_DIR: str = ""
-    # Node runtime for Archify (18+) and kordoc (20+).
     NODE_BIN: str = "node"
     ARCHIFY_TIMEOUT_SECONDS: float = 60.0
-    # "standard" is lenient enough for chat; "showcase" adds stricter
-    # composition checks (more model retries, more polished output).
     ARCHIFY_QUALITY: Literal["standard", "showcase"] = "standard"
 
-    # === kordoc (HWP and HWPX attachments) ===
     KORDOC_ENABLED: bool = True
-    # Empty: use the pinned local install from `make kordoc`.
     KORDOC_DIR: str = ""
     KORDOC_TIMEOUT_SECONDS: float = 30.0
 
-    # Document inference and PII detection are configured independently.
     DOCUMENT_LOCAL_BASE_URL: str = "http://127.0.0.1:11434/v1"
     DOCUMENT_LOCAL_MODEL: str = ""
     DOCUMENT_EXTERNAL_MODEL: str = ""
@@ -182,20 +154,11 @@ class Settings(BaseSettings):
     DOCUMENT_NER_MANIFEST_SHA256: str = ""
     PII_PROXY_TOKEN: str = ""
 
-    # === Personal data protection (pseudonymisation before the cloud model) ===
-    # off   — nothing is masked (default)
-    # rules — regex + checksums find structured IDs (phone, e-mail, RRN, card, …);
-    #         no model, negligible CPU/RAM
-    # local — rules + a local OpenAI-compatible model (Ollama, LM Studio, vLLM)
-    #         that also finds names, addresses and organisations
     PII_MODE: Literal["off", "rules", "local"] = "off"
     PII_LOCAL_BASE_URL: str = "http://localhost:11434/v1"
     PII_LOCAL_MODEL: str = ""
     PII_LOCAL_TIMEOUT_SECONDS: float = 30.0
-    # True: refuse the turn when the configured tier cannot run (e.g. the local
-    # model is down). False: fall back to rules and tell the user.
     PII_STRICT: bool = False
-    # Images cannot be masked; withhold them from the model while PII mode is on.
     PII_BLOCK_IMAGES: bool = True
 
     CORS_ORIGINS: list[str] = [

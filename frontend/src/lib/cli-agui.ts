@@ -7,7 +7,6 @@ export type CliQuestionData = {
 
 class ReportedFailure extends Error {}
 
-/** Chat-side signals of one attempt: accepted (with the server-issued run), first text, saving. */
 export type CliStatus =
   | { type: "start"; run: string | null; engine: string | null; followup?: boolean }
   | { type: "text" }
@@ -17,7 +16,6 @@ export type CliStatus =
   | { type: "done" }
   | { type: "error"; text: string; deliveryUnknown: boolean };
 
-/** Translate one cancellable local CLI response into an AG-UI text run. */
 export function cliEventStream(
   body: ReadableStream<Uint8Array>,
   threadId: string,

@@ -22,8 +22,6 @@ import {
 } from "@/lib/a2ui-protocol";
 import { setUrlParam } from "@/lib/utils";
 import { useConversationStore } from "@/stores";
-/** A message the user typed while the agent was busy / socket offline.
- *  Held outside the chat history until the drainer ships it. */
 export interface QueuedMessage {
   id: string;
   content: string;
@@ -52,20 +50,13 @@ export function useChat(options: UseChatOptions = {}) {
   } = useChatStore();
 
   const [isProcessing, setIsProcessing] = useState(false);
-  // Held in a ref instead of state because the WS handler reads it
-  // synchronously: events arriving in the same tick (e.g. model_request_start
-  // + text_delta in one server flush) need to see the just-created message id
-  // without waiting for React's batched re-render. The handler never causes a
-  // re-render based on this id, so state isn't needed.
+  // Refs expose the new message ID to consecutive frames before React renders.
   const currentMessageIdRef = useRef<string | null>(null);
   const setCurrentMessageId = useCallback((id: string | null) => {
     currentMessageIdRef.current = id;
   }, []);
   const currentGroupIdRef = useRef<string | null>(null);
-  // Outbound queue: messages typed while agent is busy / socket offline. Held
-  // here (not in the chat history) so the UI can surface them as cancellable
-  // "pending" entries above the input. The ref is the source of truth for the
-  // drainer effect; the parallel state triggers re-renders for the UI.
+  // The ref owns pending sends. State mirrors the queue for rendering.
   const messageQueueRef = useRef<QueuedMessage[]>([]);
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
   const modelRef = useRef<string | null>(null);
@@ -86,7 +77,6 @@ export function useChat(options: UseChatOptions = {}) {
         }
 
         const newMsgId = nanoid();
-        // Use current conversationId from store to avoid closure issues
         const effectiveConversationId =
           currentConversationIdFromStore || conversationId || undefined;
         addMessage({
@@ -107,12 +97,9 @@ export function useChat(options: UseChatOptions = {}) {
 
       switch (wsEvent.type) {
         case "conversation_created": {
-          // Handle new conversation created by backend
           const { conversation_id } = wsEvent.data as { conversation_id: string };
           setCurrentConversationId(conversation_id);
-          // Reflect the new ID in the URL so the page is refreshable + shareable.
           setUrlParam("id", conversation_id);
-          // Update all messages that don't have a conversationId yet
           const { updateMessagesWhere } = useChatStore.getState();
           updateMessagesWhere(
             (msg) => !msg.conversationId,
@@ -123,18 +110,14 @@ export function useChat(options: UseChatOptions = {}) {
         }
 
         case "message_saved": {
-          // Assistant message was saved to database, update local ID to real database ID
           const { message_id } = wsEvent.data as { message_id: string };
           if (currentMessageIdRef.current) {
-            // Update the current streaming message's ID to the real database ID
             updateMessage(currentMessageIdRef.current, (msg) => ({
               ...msg,
               id: message_id,
               isTemporaryId: false,
             }));
           } else {
-            // Fallback: find the last assistant message with a temp ID
-            // This handles cases where currentMessageId was already cleared
             const messages = useChatStore.getState().messages;
             const lastTemp = [...messages]
               .reverse()
@@ -151,14 +134,11 @@ export function useChat(options: UseChatOptions = {}) {
         }
 
         case "model_request_start": {
-          // PydanticAI/LangChain - create message immediately
           createNewMessage("");
           break;
         }
 
         case "text_delta": {
-          // Append to the ordered parts timeline (extends the trailing
-          // text part or starts a new one after a thinking/tool part).
           if (currentMessageIdRef.current) {
             const content = (wsEvent.data as { index: number; content: string }).content;
             appendTextDelta(currentMessageIdRef.current, content);
@@ -167,8 +147,6 @@ export function useChat(options: UseChatOptions = {}) {
         }
 
         case "thinking_delta": {
-          // Reasoning trace from extended-thinking models — its own
-          // ordered part so it renders before the tools/text that follow.
           if (!currentMessageIdRef.current) {
             createNewMessage("");
           }
@@ -181,12 +159,10 @@ export function useChat(options: UseChatOptions = {}) {
 
         case "llm_started":
         case "llm_completed": {
-          // LLM lifecycle events - optionally show status
           break;
         }
 
         case "tool_call": {
-          // Add tool call to current message
           if (currentMessageIdRef.current) {
             const { tool_name, args, tool_call_id } = wsEvent.data as {
               tool_name: string;
@@ -205,7 +181,6 @@ export function useChat(options: UseChatOptions = {}) {
         }
 
         case "tool_result": {
-          // Update tool call with result
           if (currentMessageIdRef.current) {
             const { tool_call_id, content } = wsEvent.data as {
               tool_call_id: string;
@@ -220,11 +195,8 @@ export function useChat(options: UseChatOptions = {}) {
         }
 
         case "final_result": {
-          // Finalize message
           if (currentMessageIdRef.current) {
             const { output } = wsEvent.data as { output: string };
-            // If the model returned text only via final_result (no streamed
-            // text_delta), append it as the trailing text part.
             const fr = useChatStore
               .getState()
               .messages.find((m) => m.id === currentMessageIdRef.current);
@@ -236,15 +208,12 @@ export function useChat(options: UseChatOptions = {}) {
               isStreaming: false,
             }));
           }
-          // Stay "processing" until the server's `complete`: it is still
-          // persisting the turn and drops frames sent before then.
-          // Don't clear currentMessageId yet - we need it for message_saved event
+          // Wait for complete so the server can save the turn and send message_saved.
           currentGroupIdRef.current = null;
           break;
         }
 
         case "pii_masked": {
-          // Personal data was replaced with tokens before reaching the model.
           const info = (wsEvent.data ?? {}) as {
             count?: number;
             kinds?: Record<string, number>;
@@ -273,7 +242,6 @@ export function useChat(options: UseChatOptions = {}) {
         }
 
         case "error": {
-          // Handle error
           if (currentMessageIdRef.current) {
             const id = currentMessageIdRef.current;
             const { message } = wsEvent.data as { message: string };
@@ -291,7 +259,6 @@ export function useChat(options: UseChatOptions = {}) {
         }
 
         case "tool_approval_required": {
-          // Human-in-the-Loop: AI wants to execute tools that need approval
           const { action_requests, review_configs } = wsEvent.data as {
             action_requests: Array<{
               id: string;
@@ -308,7 +275,6 @@ export function useChat(options: UseChatOptions = {}) {
             actionRequests: action_requests,
             reviewConfigs: review_configs,
           });
-          // Show pending tools in the current message
           if (currentMessageIdRef.current) {
             const id = currentMessageIdRef.current;
             const toolNames = action_requests.map((ar) => ar.tool_name).join(", ");
@@ -339,10 +305,7 @@ export function useChat(options: UseChatOptions = {}) {
 
         case "complete": {
           setIsProcessing(false);
-          // Clear currentMessageId after complete (message_saved should have handled ID mapping)
           setCurrentMessageId(null);
-          // The turn just debited credits server-side — nudge any mounted
-          // billing view to refetch so the user doesn't see stale numbers.
           if (typeof window !== "undefined") {
             window.dispatchEvent(new Event("billing:refresh"));
           }
@@ -351,8 +314,6 @@ export function useChat(options: UseChatOptions = {}) {
       }
     },
     [
-      // currentMessageId is read via currentMessageIdRef inside the handler,
-      // so we deliberately omit it here — that's the whole point of the ref.
       addMessage,
       updateMessage,
       appendTextDelta,
@@ -367,9 +328,7 @@ export function useChat(options: UseChatOptions = {}) {
     ],
   );
 
-  // Access token lives in memory only (populated by login/refresh responses).
-  // It is sent to the WS via Sec-WebSocket-Protocol rather than a URL query
-  // string so it does not end up in access logs or Referer headers.
+  // Use a subprotocol to keep the access token out of URLs and access logs.
   const accessToken = useAuthStore((state) => state.accessToken);
 
   const wsUrl = `${WS_URL}/api/v1/ws/agent`;
@@ -378,20 +337,14 @@ export function useChat(options: UseChatOptions = {}) {
     [accessToken],
   );
 
-  // Guards against firing a token refresh on every backoff attempt — one
-  // in-flight /me at a time is enough to recover a stale access token.
   const refreshingRef = useRef(false);
 
   const { isConnected, connect, disconnect, sendMessage } = useWebSocket({
     url: wsUrl,
     protocols: wsProtocols,
     onMessage: handleWebSocketMessage,
-    // A dropped socket is often a stale access token. Refresh it so the
-    // auto-reconnect (and the token-gated connect effect) uses a fresh one.
-    // The hook only calls this on genuine drops (not deliberate disconnects),
-    // and the ref keeps concurrent reconnect attempts from stampeding /me.
+    // A dropped socket may need a fresh token; share one recovery request.
     onClose: () => {
-      // The turn (if any) died with the socket; don't keep the UI "processing".
       setIsProcessing(false);
       if (refreshingRef.current) return;
       refreshingRef.current = true;
@@ -403,7 +356,7 @@ export function useChat(options: UseChatOptions = {}) {
             if (data.access_token) useAuthStore.getState().setAccessToken(data.access_token);
           }
         } catch {
-          // ignore — backoff reconnect will retry
+          // The next reconnect can retry recovery.
         } finally {
           refreshingRef.current = false;
         }
@@ -411,11 +364,7 @@ export function useChat(options: UseChatOptions = {}) {
     },
   });
 
-  // Own the socket lifecycle here: only open once the in-memory access token is
-  // available (the WS authenticates via Sec-WebSocket-Protocol). Connecting
-  // before the token loads used to open a token-less socket that the server
-  // rejects, triggering a reconnect storm + console errors on every page load.
-  // When the token refreshes, `connect` changes identity → reconnect with it.
+  // Wait for an access token before opening the authenticated socket.
   useEffect(() => {
     if (!accessToken) return;
     connect();
@@ -438,7 +387,6 @@ export function useChat(options: UseChatOptions = {}) {
       const payload: Record<string, unknown> = {
         message: content,
         conversation_id: conversationId || null,
-        // Tells the backend this client renders A2UI (enables the show_ui tool).
         a2ui_capabilities: A2UI_RENDERER_CAPABILITIES,
       };
       if (fileIds?.length) payload.file_ids = fileIds;
@@ -451,9 +399,6 @@ export function useChat(options: UseChatOptions = {}) {
 
   const sendChatMessage = useCallback(
     (content: string, fileIds?: string[], files?: ChatMessageFile[]) => {
-      // Queue when the agent is busy OR the socket is offline. The queue is
-      // surfaced above the input as pending entries the user can cancel; the
-      // drainer effect below pops the head as soon as the agent is idle.
       if (isProcessing || !isConnected) {
         const id = nanoid();
         messageQueueRef.current.push({ id, content, fileIds, files });
@@ -465,7 +410,6 @@ export function useChat(options: UseChatOptions = {}) {
     [isProcessing, isConnected, doSend],
   );
 
-  /** A button/form on an A2UI surface fired: send it to the agent as the next turn. */
   const sendUiAction = useCallback(
     (action: A2uiAction): boolean => {
       if (isProcessing || !isConnected) return false;
@@ -505,7 +449,6 @@ export function useChat(options: UseChatOptions = {}) {
     (decisions: Decision[]) => {
       setPendingApproval(null);
 
-      // Update message to show decisions were made
       if (currentMessageIdRef.current) {
         const approvedCount = decisions.filter((d) => d.type === "approve").length;
         const editedCount = decisions.filter((d) => d.type === "edit").length;
@@ -525,7 +468,6 @@ export function useChat(options: UseChatOptions = {}) {
         }));
       }
 
-      // Send resume message to WebSocket
       sendMessage({
         type: "resume",
         decisions: decisions.map((d) => {
@@ -558,22 +500,17 @@ export function useChat(options: UseChatOptions = {}) {
     }
     setCurrentMessageId(null);
     currentGroupIdRef.current = null;
-    // isProcessing clears on the server's `complete` (sent once the cancelled
-    // turn has unwound), so nothing is sent while it is still running.
+    // Keep the queue blocked until the server finishes cancelling the turn.
     setPendingApproval(null);
     setPendingQuestions(null);
   }, [sendMessage, updateMessage, setCurrentMessageId]);
 
-  // Drain message queue when processing finishes AND we're back online.
-  // Re-runs on either flip so a reconnect after offline → drains; a busy turn
-  // ending → drains the next one.
   useEffect(() => {
     if (isConnected && !isProcessing && messageQueueRef.current.length > 0) {
       const next = messageQueueRef.current.shift();
       setQueuedMessages([...messageQueueRef.current]);
       if (next) {
-        // Small debounce so the UI shows the queue clearing visibly before
-        // the next user bubble lands; also avoids racing the WS state flip.
+        // Delay the next send until the socket state settles.
         setTimeout(() => doSend(next.content, next.fileIds, next.files), 100);
       }
     }
@@ -598,7 +535,6 @@ export function useChat(options: UseChatOptions = {}) {
     setThinkingEffort: (effort: "low" | "medium" | "high" | null) => {
       thinkingEffortRef.current = effort;
     },
-    // Human-in-the-Loop support
     pendingApproval,
     sendResumeDecisions,
     pendingQuestions,

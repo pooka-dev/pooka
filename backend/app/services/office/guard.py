@@ -37,16 +37,6 @@ from app.services.office.errors import OfficeArgumentError
 
 DOCUMENT_EXTENSIONS = frozenset({".docx", ".xlsx", ".pptx"})
 
-# How an option consumes its argument.
-#   flag     — no value (an inline "=true"/"=false" is accepted)
-#   value    — a value officecli never opens as a file (address, text, number)
-#   file     — a workspace file name
-#   csv      — a workspace .csv/.tsv/.txt file name
-#   prop     — key=value property
-#   data     — inline JSON or a workspace .json file (merge)
-#   commands — inline batch JSON
-#   input    — workspace file holding batch JSON (its content is checked too)
-#   xml      — raw XML fragment
 OptionKind = Literal["flag", "value", "file", "csv", "prop", "data", "commands", "input", "xml"]
 
 _COMMON_OPTIONS: dict[str, OptionKind] = {
@@ -56,9 +46,7 @@ _COMMON_OPTIONS: dict[str, OptionKind] = {
     "-?": "flag",
 }
 
-# Options per verb, from `officecli <verb> --help` (v1.0.163). Anything else is
-# refused. Deliberately absent: view --browser/--grid/--render/--screenshot-*,
-# import --stdin.
+# Allowlist from OfficeCLI v1.0.163 help; omit browser/render paths and import --stdin.
 VERB_OPTIONS: dict[str, dict[str, OptionKind]] = {
     "create": {"--type": "value", "--force": "flag", "--locale": "value", "--minimal": "flag"},
     "view": {
@@ -120,8 +108,6 @@ VERB_OPTIONS: dict[str, dict[str, OptionKind]] = {
 
 ALLOWED_VERBS = frozenset({"help", *VERB_OPTIONS})
 
-# Most positionals each verb takes (document first). `set`/`add` also take
-# trailing key=value props, which are checked as properties.
 _MAX_POSITIONALS = {
     "create": 1,
     "view": 2,
@@ -144,10 +130,8 @@ _MAX_POSITIONALS = {
 _TRAILING_PROPS_VERBS = frozenset({"set", "add"})
 _READ_ONLY_VERBS = frozenset({"view", "get", "query", "raw", "validate", "dump"})
 
-# `view` modes that only read the document and print text/HTML/SVG.
 VIEW_MODES = frozenset({"text", "annotated", "outline", "stats", "issues", "html", "svg"})
 
-# Items a batch may contain.
 _BATCH_COMMANDS = frozenset(
     {
         "add",
@@ -166,7 +150,6 @@ _BATCH_COMMANDS = frozenset(
     }
 )
 
-# Batch-item fields that hold document addresses / XPath / selectors, never files.
 _DOM_FIELDS = frozenset(
     {
         "command",
@@ -192,10 +175,8 @@ _DOM_FIELDS = frozenset(
         "dumpversion",
     }
 )
-# Keys that always name a file officecli writes or reads: workspace names only.
 _STRICT_FILE_KEYS = frozenset({"out", "o", "save", "input", "file", "output"})
-# Property keys officecli resolves as a local file / URL source. Any value of
-# these that resolves outside the workspace is refused, existing or not.
+# Local source paths must remain in the workspace, even before a file exists.
 _SOURCE_KEYS = frozenset(
     {
         "src",
@@ -221,8 +202,7 @@ _SOURCE_KEYS = frozenset(
         "fill",
     }
 )
-# `add --type diagram|flowchart` renders mermaid in a headless browser unless
-# render=native; that browser loads attacker-written HTML from file://.
+# Native rendering avoids starting Chromium on document-controlled file:// HTML.
 _DIAGRAM_TYPES = frozenset({"diagram", "flowchart"})
 _SAFE_DIAGRAM_RENDER = frozenset({"native", "shapes"})
 
@@ -295,12 +275,8 @@ class ArgumentGuard:
     def __init__(self, workspace: Path, *, allow_remote: bool = False) -> None:
         self.workspace = workspace
         self.allow_remote = allow_remote
-        # Set by check(): the document the command operates on, and whether
-        # the verb may write to it.
         self.document: str | None = None
         self.mutates = False
-
-    # ------------------------------------------------------------------ values
 
     def check_value(self, value: str, *, key: str | None = None) -> None:
         """Refuse a property / field value that reaches outside the workspace.
@@ -351,8 +327,7 @@ class ArgumentGuard:
         resolved = (self.workspace / Path(text).expanduser()).resolve()
         if _inside(self.workspace, resolved):
             return
-        # DOM addresses such as /slide[2] (slide-jump links, connector ends)
-        # do not exist on disk and pass for ordinary keys.
+        # DOM addresses such as /slide[2] are selectors rather than filesystem paths.
         if key in _SOURCE_KEYS or resolved.exists():
             raise self._outside(key)
 
@@ -388,8 +363,6 @@ class ArgumentGuard:
                 "Diagrams use the built-in renderer here: add render=native "
                 "(e.g. --prop render=native). Browser rendering is disabled."
             )
-
-    # ------------------------------------------------------------------- batch
 
     def check_batch_items(self, raw_json: str) -> None:
         try:
@@ -470,8 +443,6 @@ class ArgumentGuard:
         if path.is_symlink() or path.stat().st_size > MAX_INPUT_BYTES:
             raise _refuse("The --input file must be a regular workspace file under 2 MB.")
         self.check_batch_items(path.read_text(encoding="utf-8", errors="replace"))
-
-    # -------------------------------------------------------------------- args
 
     def check(self, args: list[str]) -> list[str]:
         """Validate ``args`` (without the leading ``officecli``); return them unchanged."""
@@ -561,8 +532,7 @@ class ArgumentGuard:
             self._check_input_file(value)
         elif kind == "xml":
             self._check_xml(value)
-        # "value" options (--type, --xpath, --find, --range, …) are document
-        # addresses, text or numbers; officecli never opens them as files.
+        # These value options are text or selectors in OfficeCLI and never open files.
 
     def _check_positionals(self, verb: str, positionals: list[str], props: dict[str, str]) -> None:
         if not positionals:

@@ -1,11 +1,3 @@
-/**
- * Read-only session view of one app-started CLI attempt.
- *
- * The backend numbers each display event. The viewer keeps the last sequence it rendered and
- * reconnects with `after`, so a dropped connection is reported as a gap instead of repeating or
- * silently skipping lines. Nothing here can start, stop or save a run.
- */
-
 export type CliPhase =
   "connecting" | "running" | "saving" | "saved" | "save_failed" | "failed" | "stopping" | "stopped";
 
@@ -17,7 +9,6 @@ export const CLOSED_PHASES: ReadonlySet<CliPhase> = new Set([
   "stopped",
 ]);
 
-/** Visible state names. They match the chat response status so both read the same way. */
 export const PHASE_LABEL: Record<CliPhase, string> = {
   connecting: "실행기 연결 확인 중",
   running: "실행 중",
@@ -93,7 +84,6 @@ function parseFailure(value: unknown): SessionFailure | undefined {
   }
 }
 
-/** Accept only the documented frame shapes; anything else is dropped. */
 export function parseFeedItem(line: string): FeedItem | null {
   let item: Record<string, unknown>;
   try {
@@ -158,7 +148,6 @@ function trim(rows: SessionRow[]) {
   return rows.length > MAX_ROWS ? rows.slice(rows.length - MAX_ROWS) : rows;
 }
 
-/** Fold one feed frame into the view. Events at or before `last` are duplicates and ignored. */
 export function reduceSession(state: SessionState, item: FeedItem): SessionState {
   switch (item.type) {
     case "hello":
@@ -193,7 +182,7 @@ export function reduceSession(state: SessionState, item: FeedItem): SessionState
         ]),
       };
     case "end":
-      // `expired`: the server closed a long viewer; the run may continue, so offer to reconnect.
+      // An expired viewer can reconnect while its run is still active.
       if (item.reason === "expired") return disconnected(state);
       return {
         ...state,
@@ -275,7 +264,6 @@ export async function followCliRun(
   return ended;
 }
 
-/** Closed phase of an attempt after the chat stream stopped, or null if not confirmed in time. */
 export async function settledPhase(
   room: string,
   run: string,
@@ -285,7 +273,6 @@ export async function settledPhase(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let phase: CliPhase | null = null;
   try {
-    // Ask only for what comes after the newest event: the hello and the end frame.
     await followCliRun(room, run, 2 ** 31, controller.signal, (item) => {
       if (item.type === "end" && !item.reason && CLOSED_PHASES.has(item.phase)) phase = item.phase;
     });

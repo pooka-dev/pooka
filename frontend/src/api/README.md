@@ -1,0 +1,10 @@
+# API 요청
+
+`src/api`는 브라우저 측 엔드포인트 함수가 모이는 곳이다. 함수는 요청 경로와 메서드, 쿼리와 본문을 정하고 [공용 HTTP 전송](../lib/api-client.ts)을 사용한다. 성공하면 JSON을 파싱한 응답 전체를 기존 필드명과 중첩 구조로 반환한다. 실패 HTTP 응답은 `ApiError`로, 네트워크·JSON 파싱 오류는 원래 예외로 전파한다. 조회용 캐시나 화면에 필요한 값의 계산은 [도메인](../domain/README.md)에 있다.
+
+| 함수 | 브라우저 요청 | 반환값 |
+| --- | --- | --- |
+| [`getHealth`](health.ts) | `GET /api/health` | `HealthResponse` |
+| [`listConversations`](conversations.ts) | `GET /api/conversations?limit=<limit>` | `ConversationListResponse` 전체 (`items`, `total`) |
+
+위 두 요청은 대시보드에서 사용한다. `src/app/api`의 [Next.js Route Handler](../app/README.md)가 실제 브라우저 URL을 제공한다. 기존 파일 전송, 작업 공간과 일부 채팅 API의 현재 위치는 [공용 모듈](../lib/README.md)을 참조한다.

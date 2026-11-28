@@ -27,10 +27,7 @@ from app.services.office.workspace import WorkspaceFile, WorkspaceManager
 
 logger = logging.getLogger(__name__)
 
-# Applied to every rendered preview. The preview HTML is OfficeCLI's own
-# renderer output, but the document it renders may come from an untrusted
-# upload, so it runs in an opaque-origin sandbox that cannot reach the app or
-# make network requests beyond the renderer's KaTeX/font CDNs.
+# Treat rendered uploads as untrusted HTML in an opaque-origin sandbox.
 PREVIEW_CSP = "; ".join(
     [
         "sandbox allow-scripts",
@@ -85,20 +82,13 @@ class OfficeService:
             if binary
             else None
         )
-        # Commands on one workspace run one at a time: without resident mode
-        # every command rewrites the file, so overlapping writes would race.
-        # Weak maps: an entry lives only while someone holds or waits on it.
+        # Each command rewrites the file; serialize workspace writers.
         self._locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
-        # Previews render from a snapshot outside the workspace lock, so a slow
-        # render never stalls the agent; one render per document version, and
-        # a few at a time per process.
         self._render_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = (
             weakref.WeakValueDictionary()
         )
         self._render_slots = asyncio.Semaphore(_MAX_CONCURRENT_RENDERS)
         self._extract_slots = asyncio.Semaphore(_MAX_CONCURRENT_EXTRACTS)
-
-    # ---------------------------------------------------------------- status
 
     @property
     def available(self) -> bool:
@@ -147,8 +137,6 @@ class OfficeService:
             finally:
                 os.close(fd)
 
-    # ------------------------------------------------------------- workspace
-
     def workspace_for(self, conversation_id: object) -> Path:
         return self.workspaces.path_for(conversation_id)
 
@@ -171,8 +159,6 @@ class OfficeService:
 
     def import_file(self, workspace: Path, filename: str, data: bytes) -> str:
         return self.workspaces.add_file(workspace, filename, data)
-
-    # -------------------------------------------------------------- commands
 
     def _redact(self, text: str, workspace: Path) -> str:
         """Hide server paths: the model only ever sees workspace-relative names."""
@@ -247,8 +233,6 @@ class OfficeService:
         elif guard.mutates and guard.document:
             (workspace / guard.document).unlink(missing_ok=True)
 
-    # --------------------------------------------------------------- preview
-
     async def render_preview(self, workspace: Path, name: str) -> str:
         """Render a document to standalone HTML (cached until the file changes).
 
@@ -278,8 +262,7 @@ class OfficeService:
                 return inject_csp(cache.read_text(encoding="utf-8", errors="replace"))
             scratch = Path(tempfile.mkdtemp(prefix="render-", dir=cache.parent))
             try:
-                # Snapshot under the workspace lock (a quick copy), so the render
-                # never reads a file the agent is rewriting — and never blocks it.
+                # Snapshot under the lock, then render outside it so edits can proceed.
                 async with self._workspace_lock(workspace):
                     shutil.copy2(path, scratch / name)
                 async with self._render_slots:
@@ -301,8 +284,6 @@ class OfficeService:
                 shutil.rmtree(scratch, ignore_errors=True)
         return inject_csp(cache.read_text(encoding="utf-8", errors="replace"))
 
-    # ---------------------------------------------------------- text extract
-
     async def extract_text(self, data: bytes, filename: str) -> str | None:
         """Plain-text view of an Office file (used to give uploads to the model)."""
         if self._cli is None:
@@ -312,8 +293,7 @@ class OfficeService:
             return None
         if len(data) > self.max_file_bytes:
             return None
-        # Bounded: uploads run this on the request path, so cap concurrency
-        # and time rather than starting one .NET process per upload.
+        # Cap extraction concurrency and time on the upload request path.
         async with self._extract_slots:
             with tempfile.TemporaryDirectory(prefix="officecli-extract-") as tmp:
                 target = Path(tmp) / f"upload{suffix}"

@@ -1,0 +1,7 @@
+# 도메인 훅
+
+브라우저 화면에 필요한 서버 상태를 기능별 훅으로 제공한다. 조회는 `useQuery`, 변경은 `useMutation`을 사용한다. 훅이 [API 함수](../api/README.md)를 호출하고 쿼리 키, 캐시·무효화, 응답에서 필요한 값의 계산을 맡는다. 기존 키는 [query-keys.ts](../lib/query-keys.ts)를 재사용한다.
+
+현재 [대시보드의 `useDashboardData`](dashboard/use-dashboard-data.ts)는 상태와 대화 수를 독립적으로 조회한다. 상태 조회의 유효 기간은 60초다. 대화 수는 `limit=1` 응답의 `total`을 쓰고, 집계 값이 없는 응답은 `items` 길이 또는 0으로 표시한다. 캐시 키는 `['health']`와 `['conversations', 'count']`다.
+
+기존 채팅·인증·공유와 일부 작업 공간의 네트워크 훅은 [훅 레이어](../hooks/README.md)와 해당 컴포넌트에 있다. 새 호출과 이전하는 호출에 이 레이어의 경계를 적용한다.

@@ -1,10 +1,4 @@
-/**
- * Schedule (web monitoring) API contract shared by the schedule UI parts.
- *
- * "Current" types mirror backend/app/schemas/monitor.py. Types and fields marked
- * `@proposed G#` are the additions in plans/schedule/contract.md and do not exist
- * in the backend yet; remove the tag when the backend ships them.
- */
+// Compare current fields with backend/app/schemas/monitor.py. @proposed marks planned additions.
 
 /** ISO 8601 timestamp with offset, as serialized by FastAPI. */
 export type IsoDateTime = string;
@@ -12,11 +6,7 @@ export type IsoDateTime = string;
 /** Calendar weekday as Python `date.weekday()`: 0 = Monday … 6 = Sunday. */
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
-/**
- * Codes the backend monitoring service writes to `last_status` and run `status`.
- * The last block comes from `AppException.code` raised while reading a canvas or
- * summarizing (services/monitoring/service.py `run_job`), so the set is open until G6.
- */
+// The API may also return a canvas or summary error code outside this list.
 export const SCHEDULE_STATUS_CODES = [
   "READY",
   "CHECKLIST_POSTED",
