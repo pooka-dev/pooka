@@ -11,14 +11,10 @@ local-model tier in the app finds those.
 
 import bisect
 import calendar
-import os
 import re
 from dataclasses import dataclass
 
-if os.environ.get("POOKA_BUNDLED_VEILKIT") == "1":
-    from veilkit import PiiMatch, detect_pii
-else:
-    from pipeline.privacy._veilkit_detection import PiiMatch, detect_pii
+from pipeline.privacy._veilkit_detection import PiiMatch, detect_pii
 
 
 @dataclass(frozen=True)

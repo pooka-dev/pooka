@@ -14,7 +14,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path.cwd()))
 
 if Path(__file__).resolve().with_name("veilkit-bundle.json").is_file():
+    from pipeline.privacy import rules
+    from veilkit import detect_pii
+
     os.environ["POOKA_BUNDLED_VEILKIT"] = "1"
+    rules.detect_pii = detect_pii
 
 bundled_ner = Path(__file__).resolve().with_name("korean-ner") / "manifest.json"
 if bundled_ner.is_file() and not (
