@@ -1,7 +1,6 @@
 """Check the staged document runtime using only disposable local workspaces."""
 
 import asyncio
-import hashlib
 import json
 import os
 import runpy
@@ -31,15 +30,20 @@ async def verify_tools(
         raise RuntimeError(
             "The staged POOKA detector must run the pinned VeilKit wheel"
         )
-    from inspect import getfile
+    from app.services.pii._veilkit_keyset_crypto import _KeysetCipher as PreviousCipher
 
-    vendored = bundle / "backend/app/services/pii/_veilkit_keyset_crypto.py"
-    if _KeysetCipher.__module__ != "veilkit._keyset_crypto" or (
-        hashlib.sha256(vendored.read_bytes()).digest()
-        != hashlib.sha256(Path(getfile(_KeysetCipher)).read_bytes()).digest()
+    key = b"k" * 32
+    salt = b"s" * 16
+    values = ((1, "합성 연락처"),)
+    incoming = PreviousCipher(key, salt)
+    staged = _KeysetCipher(key, salt)
+    if (
+        _KeysetCipher.__module__ != "veilkit._keyset_crypto"
+        or staged.open("room:1", incoming.seal("room:1", values)) != values
+        or incoming.open("room:1", staged.seal("room:1", values)) != values
     ):
         raise RuntimeError(
-            "The staged VeilKit keyset must match the room vault wire format"
+            "The staged VeilKit keyset cannot read or write the prior wire format"
         )
     if (bundle / "korean-ner").is_dir():
         ner_spans("합성 문서의 개인정보 보호를 확인합니다.")
