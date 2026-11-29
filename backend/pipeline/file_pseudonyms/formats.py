@@ -5,6 +5,7 @@ import io
 import re
 from collections.abc import Callable
 from pathlib import PurePosixPath
+from typing import Protocol
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
 import lxml.etree as etree
@@ -27,7 +28,13 @@ _PACKAGE_REL = _OOXML + "package/2006/relationships"
 _CONTENT_TYPES = _OOXML + "package/2006/content-types"
 _CUSTOM_PROPS = _OOXML + "officeDocument/2006/custom-properties"
 _MARKUP_COMPAT = _OOXML + "markup-compatibility/2006"
-_WORD_2010 = "http://schemas.microsoft.com/office/word/2010/wordml"
+_MS_OFFICE = "http://schemas.microsoft.com/office/"
+_WORD_2010 = _MS_OFFICE + "word/2010/wordml"
+_WORD_2012 = _MS_OFFICE + "word/2012/wordml"
+_XL_AC = _MS_OFFICE + "spreadsheetml/2009/9/ac"
+_XL_REVISION = _MS_OFFICE + "spreadsheetml/2014/revision"
+_XL_REVISION_2 = _MS_OFFICE + "spreadsheetml/2015/revision2"
+_XL_REVISION_3 = _MS_OFFICE + "spreadsheetml/2016/revision3"
 _DRAW = "{" + _OOXML + "drawingml/2006/main}"
 _OPF = "http://www.idpf.org/2007/opf/"
 _OCF = "urn:oasis:names:tc:opendocument:xmlns:container"
@@ -50,7 +57,7 @@ _NAMESPACES = {
     _OOXML + "drawingml/2006/picture": {"pic"},
     "http://schemas.microsoft.com/office/word/2006/wordml": {"wne"},
     _WORD_2010: {"w14"},
-    "http://schemas.microsoft.com/office/word/2012/wordml": {"w15"},
+    _WORD_2012: {"w15"},
     "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing": {"wp14"},
     "http://schemas.microsoft.com/office/word/2010/wordprocessingShape": {"wps"},
     "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup": {"wpg"},
@@ -72,6 +79,38 @@ _NAMESPACES = {
     "http://www.hancom.co.kr/schema/2011/hpf": {"hpf"},
     _OPF: {"opf"},
     _OCF: {"ocf"},
+}
+_EXTENSION_PREFIXES = {
+    _XL_AC: "x14ac",
+    _MS_OFFICE + "spreadsheetml/2009/9/main": "x14",
+    _MS_OFFICE + "spreadsheetml/2010/11/main": "x15",
+    _MS_OFFICE + "spreadsheetml/2015/02/main": "x16r2",
+    _XL_REVISION: "xr",
+    _XL_REVISION_2: "xr2",
+    _XL_REVISION_3: "xr3",
+    _MS_OFFICE + "spreadsheetml/2016/revision6": "xr6",
+    _MS_OFFICE + "spreadsheetml/2016/revision10": "xr10",
+    _MS_OFFICE + "word/2015/wordml/symex": "w16se",
+    _MS_OFFICE + "word/2016/wordml/cid": "w16cid",
+    _MS_OFFICE + "word/2018/wordml": "w16",
+    _MS_OFFICE + "word/2018/wordml/cex": "w16cex",
+    _MS_OFFICE + "word/2020/wordml/sdtdatahash": "w16sdtdh",
+    _MS_OFFICE + "word/2023/wordml/word16du": "w16du",
+    _MS_OFFICE + "word/2024/wordml/sdtformatlock": "w16sdtfl",
+    "http://www.hancom.co.kr/hwpml/2016/paragraph": "hp10",
+    _HWP + "history": "hhs",
+    _HWP + "master-page": "hm",
+    "http://www.hancom.co.kr/hwpml/2016/ooxmlchart": "ooxmlchart",
+    "http://www.hancom.co.kr/hwpml/2016/HwpUnitChar": "hwpunitchar",
+    "http://www.idpf.org/2007/ops": "epub",
+    "urn:oasis:names:tc:opendocument:xmlns:config:1.0": "config",
+}
+_PREFIXES = _NAMESPACES | {uri: {prefix} for uri, prefix in _EXTENSION_PREFIXES.items()}
+_EXTENSION_ATTRIBUTES = {
+    _XL_AC: {"dyDescent", "knownFonts"},
+    _XL_REVISION: {"uid"},
+    _XL_REVISION_2: {"uid"},
+    _XL_REVISION_3: {"uid"},
 }
 _RELATIONSHIP_TYPES = {
     _OFFICE_REL + "/" + kind
@@ -126,7 +165,59 @@ _INTEGER = re.compile(r"-?[0-9]{1,10}")
 _EXCEL_INTEGER = re.compile(r"-?(?:0|[1-9][0-9]{0,14})")
 _HEX_COLOR = re.compile(r"[0-9a-fA-F]{6}")
 _HEX_ID = re.compile(r"[0-9a-fA-F]{8}")
-_STANDARD_FONTS = {"Aptos", "Aptos Display", "Arial", "Calibri", "Calibri Light", "Times New Roman"}
+_GUID = re.compile(r"\{[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\}")
+_EXCEL_SEQUENCE_UID = re.compile(r"\{00000000-([0-9a-fA-F]{4})-0000-0000-000000000000\}")
+_EXCEL_UID_ELEMENTS = {
+    "{" + _XL_REVISION + "}uid": {_X + local for local in ("worksheet", "sheet", "dataValidation")},
+    "{" + _XL_REVISION_2 + "}uid": {_X + "workbookView"},
+    "{" + _XL_REVISION_3 + "}uid": {_X + "definedName"},
+}
+_STANDARD_FONTS = {
+    "Aptos",
+    "Aptos Display",
+    "Aptos Narrow",
+    "Arial",
+    "Arial Unicode MS",
+    "Calibri",
+    "Calibri Light",
+    "Cambria",
+    "Cordia New",
+    "DaunPenh",
+    "Malgun Gothic",
+    "Microsoft JhengHei",
+    "Microsoft YaHei",
+    "MS PGothic",
+    "MS PMincho",
+    "Nyala",
+    "Shruti",
+    "SimSun",
+    "Times New Roman",
+    "Traditional Arabic",
+    "Tunga",
+    "Vrinda",
+    "Yu Gothic",
+    "Yu Mincho",
+    "HY중고딕",
+    "맑은 고딕",
+    "宋体",
+    "隶书",
+    "微軟正黑體",
+    "\uff2d\uff33 \uff30ゴシック",
+}
+_THEME_FONT_SCRIPTS = {
+    "Arab",
+    "Beng",
+    "Ethi",
+    "Gujr",
+    "Hang",
+    "Hans",
+    "Hant",
+    "Hebr",
+    "Jpan",
+    "Khmr",
+    "Knda",
+    "Thai",
+}
 _WORD_DIMENSIONS = {
     _W + "pgSz": {"w", "h", "code"},
     _W + "pgMar": {"top", "right", "bottom", "left", "header", "footer", "gutter"},
@@ -185,7 +276,7 @@ _STYLE_ENUMS = {
         "lightGrid",
         "lightTrellis",
     },
-    (_HH + "font", "face"): {"HY견고딕"},
+    (_HH + "font", "face"): {"HY견고딕", "함초롬돋움", "함초롬바탕", "맑은 고딕"},
     (_HH + "fontface", "lang"): {"HANGUL", "LATIN", "HANJA", "JAPANESE", "OTHER", "SYMBOL", "USER"},
     (_HH + "borderFill", "centerLine"): {"NONE"},
     (_HH + "charPr", "symMark"): {"NONE"},
@@ -289,7 +380,10 @@ _GROUPS = {
 
 Edits = list[tuple[int, int, str]]
 Transform = Callable[[str, bool], Edits]
-InspectStructure = Callable[[str], None]
+
+
+class InspectStructure(Protocol):
+    def __call__(self, text: str, *, sequence: str | None = None) -> None: ...
 
 
 class FileProtectionError(ValueError):
@@ -434,10 +528,22 @@ def _structural_value(node: etree._Element, key: str, value: str) -> bool:
         return _ID.fullmatch(value) is not None
     if key == "{" + _MARKUP_COMPAT + "}Ignorable":
         return all(
-            prefix in _NAMESPACES.get(node.nsmap.get(prefix) or "", ()) for prefix in value.split()
+            prefix in _PREFIXES.get(node.nsmap.get(prefix) or "", ()) for prefix in value.split()
         )
+    if tag in _EXCEL_UID_ELEMENTS.get(key, ()):
+        return _GUID.fullmatch(value) is not None
+    if tag in {_X + "row", _X + "sheetFormatPr"} and key == "{" + _XL_AC + "}dyDescent":
+        return re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,4})?", value) is not None
+    if tag == _X + "fonts" and key == "{" + _XL_AC + "}knownFonts":
+        return value in {"0", "1", "false", "true"}
     if tag == _W + "p" and key in {"{" + _WORD_2010 + "}paraId", "{" + _WORD_2010 + "}textId"}:
         return _HEX_ID.fullmatch(value) is not None
+    parent = node.getparent()
+    if parent is not None and parent.tag == _W + "settings":
+        if (tag, key) == ("{" + _WORD_2010 + "}docId", "{" + _WORD_2010 + "}val"):
+            return _HEX_ID.fullmatch(value) is not None and 0 < int(value, 16) < 0x80000000
+        if (tag, key) == ("{" + _WORD_2012 + "}docId", "{" + _WORD_2012 + "}val"):
+            return _GUID.fullmatch(value) is not None
     if key == "{" + _XSI + "}type" and tag in {
         "{" + _DC_TERMS + "}created",
         "{" + _DC_TERMS + "}modified",
@@ -455,6 +561,16 @@ def _structural_value(node: etree._Element, key: str, value: str) -> bool:
         (_X + "name", "val"),
         (_W + "font", _W + "name"),
     }:
+        return value in _STANDARD_FONTS
+    if (
+        tag in {_DRAW + part for part in ("ea", "cs", "font")}
+        and parent is not None
+        and parent.tag in {_DRAW + "majorFont", _DRAW + "minorFont"}
+    ):
+        return (key == "typeface" and value in _STANDARD_FONTS) or (
+            tag == _DRAW + "font" and key == "script" and value in _THEME_FONT_SCRIPTS
+        )
+    if tag == _W + "rFonts" and key in {_W + part for part in ("ascii", "hAnsi", "eastAsia", "cs")}:
         return value in _STANDARD_FONTS
     if (tag, key) == (_DRAW + "ln", "w") or key in _HWP_NUMERIC_ATTRIBUTES.get(tag, ()):
         return _INTEGER.fullmatch(value) is not None
@@ -611,9 +727,11 @@ def _xml(
         key = (qname.namespace, qname.localname)
         if key in inspected_names:
             return
-        if (
-            qname.namespace is None or qname.namespace in _NAMESPACES
-        ) and qname.localname.isascii():
+        if qname.localname.isascii() and (
+            qname.namespace is None
+            or qname.namespace in _NAMESPACES
+            or qname.localname in _EXTENSION_ATTRIBUTES.get(qname.namespace or "", ())
+        ):
             inspect_structure(qname.localname)
         else:
             transform(qname.localname, False)
@@ -624,11 +742,11 @@ def _xml(
             if (prefix, uri) not in inspected_namespaces:
                 inspected_namespaces.add((prefix, uri))
                 if prefix:
-                    if prefix in _NAMESPACES.get(uri, ()):
+                    if prefix in _PREFIXES.get(uri, ()):
                         inspect_structure(prefix)
                     else:
                         transform(prefix, False)
-                if uri in _NAMESPACES:
+                if uri in _PREFIXES:
                     inspect_structure(uri)
                 else:
                     transform(uri, False)
@@ -669,7 +787,13 @@ def _xml(
             elif (
                 attribute in _REFERENCE_ATTRS and _reference(val, attribute, name, names)
             ) or _structural_value(node, key, val):
-                inspect_structure(val)
+                if node.tag in _EXCEL_UID_ELEMENTS.get(key, ()) and (
+                    sequence := _EXCEL_SEQUENCE_UID.fullmatch(val)
+                ):
+                    # Excel pads local sequence IDs with zeros that trigger PII rules.
+                    inspect_structure(val, sequence=sequence[1])
+                else:
+                    inspect_structure(val)
             elif val.strip():
                 editable = attribute in {"author", "initials", "descr", "title"}  # user metadata
                 edits = transform(val, editable)
@@ -707,11 +831,11 @@ def rewrite(
             return _text(data, suffix, transform)
         if suffix in _PARTS:
 
-            def inspect(text: str) -> None:
+            def inspect(text: str, *, sequence: str | None = None) -> None:
                 if inspect_structure is None:
                     transform(text, False)
                 else:
-                    inspect_structure(text)
+                    inspect_structure(text, sequence=sequence)
 
             return _parts(data, suffix, transform, inspect)
     except (

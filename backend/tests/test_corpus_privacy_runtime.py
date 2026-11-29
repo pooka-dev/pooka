@@ -24,6 +24,7 @@ async def test_protected_excerpt_across_managed_transport(case, monkeypatch, tmp
     monkeypatch.setattr(settings, "MEDIA_DIR", tmp_path)
     monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST", None)
     monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST_SHA256", "")
+    monkeypatch.delenv("POOKA_BUNDLED_NER_MANIFEST", raising=False)
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "synthetic-key")
     monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", engines.CLI_MODELS["codex"])
     assert source["target"] == "external"

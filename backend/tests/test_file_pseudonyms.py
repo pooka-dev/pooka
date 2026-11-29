@@ -13,6 +13,7 @@ from uuid import uuid4
 from zipfile import ZipFile
 
 import httpx
+import lxml.etree as etree
 import pytest
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -23,7 +24,9 @@ from app.core.crypto import encrypt_value
 from app.db.models import Conversation, User
 from app.db.session import create_sqlite_engine
 from app.main import app
+from app.schemas.file_pseudonyms import FileProtectionInput
 from app.services.pii import file_pseudonyms as service
+from app.services.protected_runtime import ProtectionError
 from app.services.protected_runtime.ner import active_profile
 from pipeline.file_pseudonyms import Detector, FileProtectionError, Vault, mask, restore, verify
 from pipeline.privacy import detect
@@ -31,6 +34,9 @@ from pipeline.privacy import detect
 _PHONE = b"010-0000-9876"
 _OWNER_SOURCE = "고객 연락처 010-0000-9876\r\n".encode()
 _FIXTURES = Path(__file__).parent / "fixtures" / "documents"
+_MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+_XR = "http://schemas.microsoft.com/office/spreadsheetml/2014/revision"
+_SEQUENCE_UID = b"{00000000-0001-0000-0000-000000000000}"
 
 
 def _docx(
@@ -108,6 +114,265 @@ def _with_office_parts(data: bytes, parts: dict[str, bytes]) -> bytes:
         for name, value in parts.items():
             target.writestr(name, value)
     return output.getvalue()
+
+
+def _office_sample_root(
+    data: bytes, namespaces: dict[str, str], *, ignorable: bool = True
+) -> etree._Element:
+    source = etree.fromstring(data)
+    nsmap = source.nsmap | namespaces
+    if ignorable:
+        nsmap["mc"] = _MC
+    root = etree.Element(source.tag, attrib=source.attrib, nsmap=nsmap)
+    root.text = source.text
+    root.extend(source)
+    if ignorable:
+        root.set(f"{{{_MC}}}Ignorable", " ".join(namespaces))
+    return root
+
+
+def _office_theme(book: ZipFile) -> bytes:
+    root = etree.fromstring(book.read("xl/theme/theme1.xml"))
+    namespace = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    for collection in root.iter(namespace + "minorFont", namespace + "majorFont"):
+        for script, font in (
+            ("Hans", "宋体"),
+            ("Hang", "Malgun Gothic"),
+            ("Hebr", "Arial Unicode MS"),
+        ):
+            etree.SubElement(collection, namespace + "font", script=script, typeface=font)
+    return etree.tostring(root)
+
+
+@pytest.fixture(params=["xlsx", "docx", "hwpx"], ids=["excel-365", "word-365", "hancom-hwpx"])
+def modern_office_sample(request: pytest.FixtureRequest) -> tuple[str, bytes, dict[str, bytes]]:
+    suffix = "." + request.param
+    workbook = (_FIXTURES / "master.xlsx").read_bytes()
+    if suffix == ".xlsx":
+        part = "xl/worksheets/sheet1.xml"
+        with ZipFile(io.BytesIO(workbook)) as source:
+            sheet = _office_sample_root(
+                source.read(part),
+                {
+                    "x14ac": "http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac",
+                    "xr": _XR,
+                    "xr2": "http://schemas.microsoft.com/office/spreadsheetml/2015/revision2",
+                    "xr3": "http://schemas.microsoft.com/office/spreadsheetml/2016/revision3",
+                },
+            )
+            sheet.set(f"{{{_XR}}}uid", _SEQUENCE_UID.decode())
+            ns = "{" + sheet.nsmap["x"] + "}"
+            row = sheet.find(f".//{ns}row[@r='4']")
+            assert row is not None
+            row.set(f"{{{sheet.nsmap['x14ac']}}}dyDescent", "0.25")
+            cell = row.find(f"{ns}c[@r='A4']/{ns}v")
+            assert cell is not None
+            cell.text = _PHONE.decode()
+            other = etree.SubElement(row, ns + "c", r="D4", t="str")
+            etree.SubElement(other, ns + "v").text = _SEQUENCE_UID.decode()
+            sheet_xml = etree.tostring(sheet)
+            theme = _office_theme(source)
+        data = _with_office_parts(workbook, {part: sheet_xml, "xl/theme/theme1.xml": theme})
+        return (
+            suffix,
+            data,
+            {
+                part: b'xr:uid="' + _SEQUENCE_UID + b'"',
+                "xl/theme/theme1.xml": b'typeface="Malgun Gothic"',
+            },
+        )
+    if suffix == ".docx":
+        part = "word/document.xml"
+        data = _docx()
+        with ZipFile(io.BytesIO(data)) as source, ZipFile(io.BytesIO(workbook)) as book:
+            document = _office_sample_root(
+                source.read(part),
+                {
+                    "w14": "http://schemas.microsoft.com/office/word/2010/wordml",
+                    "w15": "http://schemas.microsoft.com/office/word/2012/wordml",
+                    "w16se": "http://schemas.microsoft.com/office/word/2015/wordml/symex",
+                    "w16cid": "http://schemas.microsoft.com/office/word/2016/wordml/cid",
+                    "w16": "http://schemas.microsoft.com/office/word/2018/wordml",
+                    "w16cex": "http://schemas.microsoft.com/office/word/2018/wordml/cex",
+                    "w16sdtdh": "http://schemas.microsoft.com/office/word/2020/wordml/sdtdatahash",
+                },
+            )
+            word = "{" + document.nsmap["w"] + "}"
+            body = document.find(word + "body")
+            assert body is not None
+            paragraph = etree.SubElement(body, word + "p")
+            revision = etree.SubElement(
+                paragraph, word + "ins", {word + "id": "0", word + "author": "Malgun Gothic"}
+            )
+            etree.SubElement(etree.SubElement(revision, word + "r"), word + "t").text = "宋体"
+            types = source.read("[Content_Types].xml").replace(
+                b'application/xml"',
+                b'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"',
+            )
+            types = types.replace(
+                b"</Types>",
+                b'<Override PartName="/word/theme/theme1.xml" '
+                b'ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/></Types>',
+            )
+            root_rels = source.read("_rels/.rels").replace(
+                b'Type="officeDocument"',
+                b'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"',
+            )
+            theme = _office_theme(book)
+        data = _with_office_parts(
+            data,
+            {
+                part: etree.tostring(document),
+                "[Content_Types].xml": types,
+                "_rels/.rels": root_rels,
+                "word/theme/theme1.xml": theme,
+                "word/_rels/document.xml.rels": (
+                    b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                    b'<Relationship Id="rId1" '
+                    b'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" '
+                    b'Target="theme/theme1.xml"/></Relationships>'
+                ),
+            },
+        )
+        return (
+            suffix,
+            data,
+            {part: b"w16cid=", "word/theme/theme1.xml": b'typeface="Arial Unicode MS"'},
+        )
+    part = "Contents/header.xml"
+    data = (_FIXTURES / "notice.hwpx").read_bytes()
+    with ZipFile(io.BytesIO(data)) as source:
+        head = _office_sample_root(
+            source.read(part),
+            {
+                "hp10": "http://www.hancom.co.kr/hwpml/2016/paragraph",
+                "hhs": "http://www.hancom.co.kr/hwpml/2011/history",
+                "hm": "http://www.hancom.co.kr/hwpml/2011/master-page",
+                "ooxmlchart": "http://www.hancom.co.kr/hwpml/2016/ooxmlchart",
+                "hwpunitchar": "http://www.hancom.co.kr/hwpml/2016/HwpUnitChar",
+                "epub": "http://www.idpf.org/2007/ops",
+                "config": "urn:oasis:names:tc:opendocument:xmlns:config:1.0",
+            },
+            ignorable=False,
+        )
+    for font in head.iter(f"{{{head.nsmap['hh']}}}font"):
+        font.set("face", "함초롬바탕" if font.get("id") == "0" else "함초롬돋움")
+    return (
+        suffix,
+        _with_office_parts(data, {part: etree.tostring(head)}),
+        {
+            part: 'face="함초롬바탕"'.encode(),
+        },
+    )
+
+
+def test_modern_office_syntax_roundtrips_with_product_detector(
+    modern_office_sample: tuple[str, bytes, dict[str, bytes]],
+    office_detectors: tuple[Detector, Detector],
+) -> None:
+    suffix, data, markers = modern_office_sample
+    detector, structure = office_detectors
+    vault = Vault()
+    with service.DocumentVault() as term_guard:
+        masked, report = mask(
+            data,
+            suffix,
+            detect=detector,
+            detect_structure=structure,
+            vault=vault,
+            has_protected_term=term_guard.has_protected_term,
+        )
+        verify(
+            masked,
+            suffix,
+            detect=detector,
+            detect_structure=structure,
+            vault=vault,
+            has_protected_term=term_guard.has_protected_term,
+        )
+    restored, recovery = restore(masked, suffix, vault=vault)
+    assert report.changed == recovery.changed > 0 and recovery.unresolved == 0
+    phone = b"010-0000-0000" if suffix == ".hwpx" else _PHONE
+    with ZipFile(io.BytesIO(masked)) as copy, ZipFile(io.BytesIO(restored)) as original:
+        for name, value in markers.items():
+            assert value in copy.read(name) and value in original.read(name)
+        assert all(phone not in copy.read(name) for name in copy.namelist())
+        assert any(phone in original.read(name) for name in original.namelist())
+        if suffix == ".xlsx":
+            assert copy.read("xl/worksheets/sheet1.xml").count(_SEQUENCE_UID) == 1
+            assert original.read("xl/worksheets/sheet1.xml").count(_SEQUENCE_UID) == 2
+        if suffix == ".docx" and active_profile()[0] is not None:
+            for value in (b"Malgun Gothic", "宋体".encode()):
+                assert value not in copy.read("word/document.xml")
+                assert value in original.read("word/document.xml")
+                assert value in copy.read("word/theme/theme1.xml")
+
+
+@pytest.mark.parametrize("value", ["author@example.test", "{7B26C0A5-59D8-40D8-96C4-01000009876A}"])
+def test_excel_uid_with_user_value_is_rejected_by_mask_and_verify(
+    value: str, office_detectors: tuple[Detector, Detector]
+) -> None:
+    data = (_FIXTURES / "master.xlsx").read_bytes()
+    part = "xl/worksheets/sheet1.xml"
+    with ZipFile(io.BytesIO(data)) as source:
+        sheet = _office_sample_root(source.read(part), {"xr": _XR})
+    sheet.set(f"{{{_XR}}}uid", value)
+    data = _with_office_parts(data, {part: etree.tostring(sheet)})
+    detector, structure = office_detectors
+    vault = Vault()
+    with pytest.raises(FileProtectionError, match="안전하게 바꿀 수 없는"):
+        mask(data, ".xlsx", detect=detector, detect_structure=structure, vault=vault)
+    with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+        verify(data, ".xlsx", detect=detector, detect_structure=structure, vault=vault)
+    assert not vault.entries
+
+
+def test_room_term_in_excel_sequence_uid_is_rejected_by_mask_and_verify(
+    office_detectors: tuple[Detector, Detector],
+) -> None:
+    data = (_FIXTURES / "master.xlsx").read_bytes()
+    part = "xl/worksheets/sheet1.xml"
+    with ZipFile(io.BytesIO(data)) as source:
+        sheet = _office_sample_root(source.read(part), {"xr": _XR})
+    sheet.set(f"{{{_XR}}}uid", _SEQUENCE_UID.decode())
+    data = _with_office_parts(data, {part: etree.tostring(sheet)})
+    detector, structure = office_detectors
+    vault = Vault()
+    with service.DocumentVault({_SEQUENCE_UID.decode(): "TERM"}) as term_guard:
+        with pytest.raises(FileProtectionError, match="안전하게 바꿀 수 없는"):
+            mask(
+                data,
+                ".xlsx",
+                detect=detector,
+                detect_structure=structure,
+                vault=vault,
+                has_protected_term=term_guard.has_protected_term,
+            )
+        with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+            verify(
+                data,
+                ".xlsx",
+                detect=detector,
+                detect_structure=structure,
+                vault=vault,
+                has_protected_term=term_guard.has_protected_term,
+            )
+    assert not vault.entries
+
+
+def test_excel_sheet_name_with_protected_value_stays_immutable(
+    office_detectors: tuple[Detector, Detector],
+) -> None:
+    data = (_FIXTURES / "master.xlsx").read_bytes()
+    part = "xl/workbook.xml"
+    with ZipFile(io.BytesIO(data)) as source:
+        workbook = source.read(part).replace(b'name="Sheet1"', b'name="author@example.test"')
+    data = _with_office_parts(data, {part: workbook})
+    detector, structure = office_detectors
+    vault = Vault()
+    with pytest.raises(FileProtectionError, match="안전하게 바꿀 수 없는"):
+        mask(data, ".xlsx", detect=detector, detect_structure=structure, vault=vault)
+    assert not vault.entries
 
 
 @pytest.mark.parametrize("cell_type", ["str", "inlineStr", "s"])
@@ -388,6 +653,21 @@ def _body(operation: str, data: bytes) -> dict[str, str]:
     return {"operation": operation, "format": "txt", "data": base64.b64encode(data).decode()}
 
 
+@pytest.mark.parametrize("operation", ["mask", "verify"])
+def test_structure_only_office_still_requires_a_valid_ner_profile(
+    operation: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    profile = tmp_path / "manifest.json"
+    profile.write_bytes(b"damaged")
+    monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST", profile)
+    monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST_SHA256", "0" * 64)
+    monkeypatch.setattr(service, "ner_spans", lambda _: pytest.fail("No document content to scan."))
+    source = _docx("<w:p/>")
+    request = FileProtectionInput.model_validate({**_body(operation, source), "format": "docx"})
+    with pytest.raises(ProtectionError, match="필수 NER 검사"):
+        service._operate(request, source, Vault(), {})
+
+
 @pytest.mark.anyio
 async def test_pseudonym_http_masks_an_ner_only_value_in_office(protected_room) -> None:
     if active_profile()[0] is None:
@@ -428,6 +708,7 @@ async def test_pseudonym_http_export_restore_is_encrypted_and_room_scoped(
     first_path = f"/api/v1/conversations/{room.id}/file-pseudonyms"
     second_path = f"/api/v1/conversations/{second.id}/file-pseudonyms"
     monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
+    monkeypatch.setattr(service, "ensure_ner_profile", lambda *_: None)
     monkeypatch.setattr(service, "ner_spans", lambda _: [])
     masked = await client.post(first_path, json=_body("mask", _OWNER_SOURCE))
     assert masked.status_code == 200, masked.text
@@ -488,6 +769,7 @@ async def test_legacy_file_keyset_is_read_and_upgraded_without_changing_tokens(
         ).fetchone() == (3, legacy)
 
     monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
+    monkeypatch.setattr(service, "ensure_ner_profile", lambda *_: None)
     monkeypatch.setattr(service, "ner_spans", lambda _: [])
     same = await client.post(path, json=_body("mask", _PHONE))
     assert same.status_code == 200
@@ -521,6 +803,7 @@ async def test_keysets_are_bound_to_room_and_revision(
     client, room, second, *_ = protected_room
     path = f"/api/v1/conversations/{room.id}/file-pseudonyms"
     monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
+    monkeypatch.setattr(service, "ensure_ner_profile", lambda *_: None)
     monkeypatch.setattr(service, "ner_spans", lambda _: [])
     masked = await client.post(path, json=_body("mask", _PHONE))
     assert masked.status_code == 200
@@ -554,6 +837,7 @@ async def test_concurrent_keyset_writes_are_scoped_and_retryable(
     ]
     values = [_PHONE, b"010-0000-1234"]
     monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
+    monkeypatch.setattr(service, "ensure_ner_profile", lambda *_: None)
     monkeypatch.setattr(service, "ner_spans", lambda _: [])
     initial_value = b"010-0000-9870"
     if same_room:
@@ -601,6 +885,7 @@ async def test_busy_sqlite_writer_returns_retry_without_a_copy(
     client, room, *_ = protected_room
     path = f"/api/v1/conversations/{room.id}/file-pseudonyms"
     monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
+    monkeypatch.setattr(service, "ensure_ner_profile", lambda *_: None)
     monkeypatch.setattr(service, "ner_spans", lambda _: [])
     store = service.repo.store
 
@@ -639,6 +924,7 @@ async def test_veilkit_word_hyphens_are_masked_verified_and_restored(
     client, room, *_ = protected_room
     path = f"/api/v1/conversations/{room.id}/file-pseudonyms"
     monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
+    monkeypatch.setattr(service, "ensure_ner_profile", lambda *_: None)
     monkeypatch.setattr(service, "ner_spans", lambda _: [])
     source = _docx(
         "<w:p><w:r><w:t>(02)</w:t><w:noBreakHyphen/><w:t>0000</w:t>"

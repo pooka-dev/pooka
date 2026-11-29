@@ -46,11 +46,9 @@ def _isolated_cli_workdirs(monkeypatch, tmp_path):
 
 @pytest.fixture
 def verified_ner(monkeypatch, tmp_path):
-    """A verified NER profile is active, so external sends may carry masked sentences.
-
-    Only the profile selection is replaced; the classifier itself finds no extra spans here.
-    """
+    """Use the synthetic profile and deterministic rules for these wire contract cases."""
     monkeypatch.setattr(engines, "active_profile", lambda: (tmp_path / "manifest.json", "fixture"))
+    monkeypatch.setattr(engines, "ner_spans", lambda _: [])
 
 
 def test_legacy_tool_output_masks_field_names_and_turn_disposes_keys():
@@ -276,9 +274,14 @@ def test_pinned_cpu_ner_real_inference_and_reload(tmp_path, monkeypatch):
         )
     )
     monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST", profile)
-    monkeypatch.setattr(
-        settings, "DOCUMENT_NER_MANIFEST_SHA256", hashlib.sha256(profile.read_bytes()).hexdigest()
-    )
+    digest = hashlib.sha256(profile.read_bytes()).hexdigest()
+    monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST_SHA256", digest)
+    ner.ensure_ner_profile(profile, digest)
+    other = tmp_path / "other" / "manifest.json"
+    other.parent.mkdir()
+    other.write_bytes(profile.read_bytes())
+    with pytest.raises(ProtectionError, match="필수 NER 검사"):
+        ner.ensure_ner_profile(other, digest)
     for _ in range(2):
         assert ner.ner_spans("계약 청명 검토") == [(3, 5, "ORG")]
         ner._expire(ner._GENERATION)
@@ -987,6 +990,7 @@ async def test_rules_only_profile_sends_no_free_text_to_external_engines(
     monkeypatch.setattr(settings, "MEDIA_DIR", tmp_path)
     monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST", None)
     monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST_SHA256", "")
+    monkeypatch.delenv("POOKA_BUNDLED_NER_MANIFEST", raising=False)
     monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "gpt-6.2-astra")
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "unit-test-key")
     monkeypatch.setattr(settings, "DOCUMENT_COMPANY_MODEL", "private-vllm")
@@ -1037,6 +1041,7 @@ async def test_rules_only_check_skips_only_exact_app_authored_text(monkeypatch, 
     monkeypatch.setattr(settings, "MEDIA_DIR", tmp_path)
     monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST", None)
     monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST_SHA256", "")
+    monkeypatch.delenv("POOKA_BUNDLED_NER_MANIFEST", raising=False)
     monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "gpt-6.2-astra")
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "unit-test-key")
     seen: list[httpx.Request] = []
@@ -1448,9 +1453,7 @@ def test_prompts_describe_tokens_without_a_shape_that_restore_rejects(monkeypatc
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("preview", [True, False])
-async def test_unencodable_request_closes_the_vault_and_fails_as_an_executor_error(
-    preview, monkeypatch
-):
+async def test_unencodable_request_closes_the_vault_without_sending(preview, monkeypatch):
     from app.services.protected_runtime import preview_protected_document, privacy
 
     monkeypatch.setattr(settings, "DOCUMENT_LOCAL_MODEL", "fixture")
@@ -1473,7 +1476,12 @@ async def test_unencodable_request_closes_the_vault_and_fails_as_an_executor_err
         "proposal_schema": {},
         "terms": {"김가람": "PER"},
     }
-    with pytest.raises(ExternalServiceError, match="요청 본문"):
+    error, message = (
+        (ExternalServiceError, "요청 본문")
+        if ner.active_profile()[0] is None
+        else (ProtectionError, "필수 NER 검사")
+    )
+    with pytest.raises(error, match=message):
         if preview:
             await preview_protected_document(scope="room/surrogate", **args)
         else:

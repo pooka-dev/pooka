@@ -17,7 +17,7 @@ from app.schemas.file_pseudonyms import FileProtectionInput, FileProtectionResul
 from app.services.conversation import ConversationService
 from app.services.pii.file_keysets import load_vault, seal_vault
 from app.services.protected_runtime import DocumentVault, room_dictionary
-from app.services.protected_runtime.ner import active_profile, ner_spans
+from app.services.protected_runtime.ner import active_profile, ensure_ner_profile, ner_spans
 from app.services.protected_runtime.privacy import TOKEN
 from pipeline.file_pseudonyms import (
     MAX_BYTES,
@@ -89,8 +89,7 @@ def _operate(
         )
     deadline = time.monotonic() + 15.0
     cached: dict[tuple[str, bool], list[tuple[int, int]]] = {}
-    # Empty or structure-only Office files still require a verified model profile.
-    ner_spans("")
+    ensure_ner_profile(profile[0], profile[1])
 
     def detect(text: str, *, use_ner: bool = True) -> list[tuple[int, int]]:
         if time.monotonic() > deadline:
@@ -110,14 +109,25 @@ def _operate(
         return detect(text, use_ner=False)
 
     guarded_detector: Detector = detect
-    if request.operation == "verify":
-        verify(
-            data, suffix, detect=guarded_detector, vault=vault, detect_structure=detect_structure
+    with DocumentVault(terms) as term_guard:
+        if request.operation == "verify":
+            verify(
+                data,
+                suffix,
+                detect=guarded_detector,
+                vault=vault,
+                detect_structure=detect_structure,
+                has_protected_term=term_guard.has_protected_term,
+            )
+            return None, Report(0, 0)
+        return mask(
+            data,
+            suffix,
+            detect=guarded_detector,
+            vault=vault,
+            detect_structure=detect_structure,
+            has_protected_term=term_guard.has_protected_term,
         )
-        return None, Report(0, 0)
-    return mask(
-        data, suffix, detect=guarded_detector, vault=vault, detect_structure=detect_structure
-    )
 
 
 class FilePseudonymService:

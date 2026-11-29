@@ -13,7 +13,7 @@ from app.services.protected_runtime.ner_bundle import MANIFEST_SHA256, default_b
 from app.services.protected_runtime.privacy import ProtectionError
 
 _LOCK = threading.Lock()
-_STATE: tuple[str, Any, Any, list[str]] | None = None
+_STATE: tuple[tuple[Path, str], Any, Any, list[str]] | None = None
 _TIMER: threading.Timer | None = None
 _GENERATION = 0
 
@@ -34,7 +34,7 @@ def _bytes(path: Path, digest: str, limit: int) -> bytes:
     return data
 
 
-def _load(path: Path, digest: str) -> tuple[str, Any, Any, list[str]]:
+def _load(path: Path, digest: str) -> tuple[Any, Any, list[str]]:
     from onnxruntime import InferenceSession, SessionOptions, disable_telemetry_events
     from tokenizers import Tokenizer
 
@@ -59,7 +59,7 @@ def _load(path: Path, digest: str) -> tuple[str, Any, Any, list[str]]:
     tokenizer = Tokenizer.from_buffer(tokenizer_bytes)
     tokenizer.enable_truncation(max_length=256, stride=32)
     tokenizer.no_padding()
-    return digest, session, tokenizer, labels
+    return session, tokenizer, labels
 
 
 def active_profile() -> tuple[Path | None, str]:
@@ -74,8 +74,31 @@ def active_profile() -> tuple[Path | None, str]:
     return path, digest
 
 
-def ner_spans(text: str) -> list[tuple[int, int, str]]:
+def _session(path: Path, digest: str) -> tuple[Any, Any, list[str]]:
     global _STATE, _TIMER, _GENERATION
+    profile = (path, digest)
+    if _STATE is None or _STATE[0] != profile:
+        _STATE = (profile, *_load(path, digest))
+    _, session, tokenizer, labels = _STATE
+    _GENERATION += 1
+    if _TIMER:
+        _TIMER.cancel()
+    _TIMER = threading.Timer(300.0, _expire, args=(_GENERATION,))
+    _TIMER.daemon = True
+    _TIMER.start()
+    return session, tokenizer, labels
+
+
+def ensure_ner_profile(path: Path, digest: str) -> None:
+    """Load and validate the selected profile without running inference."""
+    try:
+        with _LOCK:
+            _session(path, digest)
+    except Exception as exc:
+        raise ProtectionError(message="필수 NER 검사를 완료하지 못했습니다.") from exc
+
+
+def ner_spans(text: str) -> list[tuple[int, int, str]]:
     path, digest = active_profile()
     if path is None:
         if digest:
@@ -85,15 +108,7 @@ def ner_spans(text: str) -> list[tuple[int, int, str]]:
         import numpy as np
 
         with _LOCK:
-            if _STATE is None or digest != _STATE[0]:
-                _STATE = _load(path, digest)
-            _, session, tokenizer, labels = _STATE
-            _GENERATION += 1
-            if _TIMER:
-                _TIMER.cancel()
-            _TIMER = threading.Timer(300.0, _expire, args=(_GENERATION,))
-            _TIMER.daemon = True
-            _TIMER.start()
+            session, tokenizer, labels = _session(path, digest)
             enc = tokenizer.encode(text)
             spans = []
             for part in [enc, *enc.overflowing]:
