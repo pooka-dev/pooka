@@ -274,6 +274,7 @@ class DocumentVault:
     """Mask and restore fields within an expiring, in-memory run scope."""
 
     _protection_error: Callable[..., Exception] = ProtectionError
+    _empty_term_error: Callable[..., Exception] | None = None
 
     @staticmethod
     def _new_scope() -> str:
@@ -339,7 +340,8 @@ class DocumentVault:
         for term in self._terms:
             word = protected_term_key(term)
             if not word or word in index:
-                raise self._protection_error(message="정규화된 보호 용어가 비어 있거나 중복됩니다.")
+                error = (self._empty_term_error if not word else None) or self._protection_error
+                raise error(message="정규화된 보호 용어가 비어 있거나 중복됩니다.")
             index.add_word(word, (len(word), term))
         index.make_automaton()
         return index

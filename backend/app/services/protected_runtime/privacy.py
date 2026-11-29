@@ -41,8 +41,13 @@ class ProtectionError(ValidationError):
     code = LocalProtectionError.code
 
 
+class EmptyProtectionTermError(ProtectionError):
+    pass
+
+
 class DocumentVault(LocalDocumentVault):
     _protection_error = ProtectionError
+    _empty_term_error = EmptyProtectionTermError
 
     def protection_snapshot(self) -> tuple[set[str], dict[str, str]]:
         self._check()

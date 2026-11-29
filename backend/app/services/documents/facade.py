@@ -1,7 +1,8 @@
 """Local document workflow with immutable input versions and explicit publication."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, TypedDict
 from uuid import UUID, uuid4
@@ -51,7 +52,9 @@ from app.services.file_storage import get_file_storage
 from app.services.file_upload import FileUploadService
 from app.services.kordoc import hwp_table_source
 from app.services.protected_runtime.connection import LocalModelConfig
+from app.services.protected_runtime.privacy import EmptyProtectionTermError
 from app.services.protected_runtime.privacy import token_shaped as token_shaped
+from pipeline.privacy.normalization import is_ignorable_gap
 from pipeline.proposal import ProposalError
 from pipeline.proposal import grounding as _grounding
 from pipeline.proposal import supported as supported
@@ -64,6 +67,7 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 # Reviewed fields are app-owned and do not change the original proposal's identity.
 _supported = supported
 _APP_FIELDS = {"origin", "row_key", "grounding", "grounding_issues"}
+_MAX_EMPTY_TERM_LOCATIONS = 32
 
 
 class _ExecutionContext(TypedDict):
@@ -83,10 +87,26 @@ class _SelectedExecution:
     context: _ExecutionContext
     dictionary: tuple[dict[str, str], dict[str, str]]
     column_binding: str
+    empty_term_locations: list[dict[str, str | int]]
 
 
 _DocumentStages = DocumentStages[_SelectedExecution, RunState, dict[str, Any], Proposal, RunRead]
 _WorkflowRunner = Callable[[_DocumentStages], Awaitable[RunRead]]
+
+
+@contextmanager
+def _explain_empty_terms(locations: list[dict[str, str | int]]) -> Generator[None, None, None]:
+    try:
+        yield
+    except EmptyProtectionTermError as exc:
+        if locations:
+            exc.details = {
+                "reason": "EMPTY_PROTECTION_TERM",
+                "locations": locations[:_MAX_EMPTY_TERM_LOCATIONS],
+                "location_count": len(locations),
+                "guidance": "표시한 셀, 근거 자료, 방 사전 또는 가림 표현을 수정한 뒤 새 미리보기를 만드세요.",
+            }
+        raise
 
 
 def _bind_rows(
@@ -599,19 +619,45 @@ class DocumentService:
             raise ValidationError(message="Invalid evidence selection.", code="INVALID_EVIDENCE")
         dictionary = await room_dictionary(self.db, self.room)
         terms, aliases = (part.copy() for part in dictionary)
-        for term in request.additional_terms:
+        empty_locations: list[dict[str, str | int]] = []
+        for index, term in enumerate(request.additional_terms):
             terms.setdefault(term, "TERM")
-        for entry in request.additional_aliases:
+            if is_ignorable_gap(term):
+                empty_locations.append({"field": "additional_terms", "index": index})
+        alias_indices = {}
+        for index, entry in enumerate(request.additional_aliases):
             aliases[entry.alias] = entry.canonical
             terms[entry.alias] = entry.kind
+            alias_indices[entry.alias] = index
+        room_parts = set()
+        for alias, canonical in aliases.items():
+            for part, term in (("alias", alias), ("canonical", canonical)):
+                if not is_ignorable_gap(term):
+                    continue
+                if alias in alias_indices:
+                    empty_locations.append(
+                        {"field": "additional_aliases", "index": alias_indices[alias], "part": part}
+                    )
+                if alias in dictionary[1] and (
+                    part == "alias" or dictionary[1][alias] == canonical
+                ):
+                    room_parts.add(part)
+        empty_locations.extend(
+            {"field": "room_dictionary", "part": part} for part in sorted(room_parts)
+        )
         for unit in run.evidence_ir["units"]:
             header = unit.get("column_header")
             if header and (kind := HEADERS.get(canonical_key(header, ""))):
                 terms.setdefault(unit["text"], kind)
+                if is_ignorable_gap(unit["text"]):
+                    empty_locations.append(
+                        {"field": "evidence", "evidence_ref": unit["evidence_ref"]}
+                    )
         saved = await columns.selections(
             self.db, run, data, workbook=self.workbook, saved_only=True
         )
-        rule_binding = columns.protect(saved, terms)
+        rule_binding, empty_targets = columns.protect(saved, terms)
+        empty_target_refs = dict.fromkeys(empty_targets)
         target_text = {
             t["target_ref"]: t.get("field_hint") or DEFAULT_TARGET_TEXT
             for t in run.workbook_ir["units"]
@@ -625,6 +671,8 @@ class DocumentService:
                 header = unit.get("column_header")
                 if header and (kind := HEADERS.get(canonical_key(header, ""))):
                     terms.setdefault(value_text, kind)
+                    if is_ignorable_gap(value_text):
+                        empty_target_refs[unit["target_ref"]] = None
                 key = unit["target_ref"]
                 target_text[key] = f"{target_text[key]} · 현재 값: {value_text}"
         context: _ExecutionContext = {
@@ -638,13 +686,15 @@ class DocumentService:
             "instruction": DOCUMENT_INSTRUCTION,
             "proposal_schema": ModelProposal.model_json_schema(),
         }
-        return _SelectedExecution(context, dictionary, rule_binding)
+        empty_locations.extend({"field": "target", "target_ref": ref} for ref in empty_target_refs)
+        return _SelectedExecution(context, dictionary, rule_binding, empty_locations)
 
     async def preview(self, run_id: UUID, request: RunExecute) -> dict[str, Any]:
         from app.services.protected_runtime import preview_protected_document
 
         selected = await self._execution_context(run_id, request)
-        return await preview_protected_document(**selected.context)
+        with _explain_empty_terms(selected.empty_term_locations):
+            return await preview_protected_document(**selected.context)
 
     async def execute(
         self,
@@ -714,12 +764,13 @@ class DocumentService:
             async def before_send() -> None:
                 await check_current(selected)
 
-            return await run_protected_document(
-                **selected.context,
-                allow_external=request.allow_external,
-                preview_id=request.preview_id,
-                before_send=before_send,
-            )
+            with _explain_empty_terms(selected.empty_term_locations):
+                return await run_protected_document(
+                    **selected.context,
+                    allow_external=request.allow_external,
+                    preview_id=request.preview_id,
+                    before_send=before_send,
+                )
 
         def decode(raw: dict[str, Any]) -> Proposal:
             try:

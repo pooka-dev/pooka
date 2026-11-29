@@ -840,6 +840,7 @@ async def _assert_filler_blocked(
     code: str,
     message: str,
     final_status: str,
+    details: dict,
 ) -> None:
     url = f"{path}/{run['id']}"
     evidence = [e["evidence_ref"] for e in run["evidence"] if e["text"] == "15000"]
@@ -849,11 +850,20 @@ async def _assert_filler_blocked(
             url + "/" + action, json={"engine": engine, "evidence_refs": evidence}
         )
         assert response.status_code == 422, response.text
-        assert response.json() == {"error": {"code": code, "message": message, "details": None}}
+        assert response.json() == {"error": {"code": code, "message": message, "details": details}}
         result = (await client.get(url)).json()
         assert result["status"] == ("READY" if action == "preview" else final_status)
         assert result["draft_file_id"] is None and not result["is_current"]
     assert (await client.get(url + "/draft-file")).status_code == 404
+
+
+def _empty_filler_details(*locations: dict) -> dict:
+    return {
+        "reason": "EMPTY_PROTECTION_TERM",
+        "locations": list(locations),
+        "location_count": len(locations),
+        "guidance": "표시한 셀, 근거 자료, 방 사전 또는 가림 표현을 수정한 뒤 새 미리보기를 만드세요.",
+    }
 
 
 async def _assert_filler_files_preserved(
@@ -908,9 +918,46 @@ async def test_filler_only_remembered_column_values_block_document(
     rules = await client.put(rule_url, json={"kind": "ORG", "header_row": 3})
     assert rules.status_code == 200, rules.text
     assert all(rule["state"] == "ACTIVE" for rule in rules.json())
+    refs = [
+        {"field": "target", "target_ref": target["target_ref"]}
+        for target in run["targets"]
+        if target["expected_value"] != "가상테스트거래처"
+    ]
     await _assert_filler_blocked(
-        client, path, run, "PROTECTION_BLOCKED", _EMPTY_PROTECTION_MESSAGE, "FAILED"
+        client,
+        path,
+        run,
+        "PROTECTION_BLOCKED",
+        _EMPTY_PROTECTION_MESSAGE,
+        "FAILED",
+        _empty_filler_details(*refs),
     )
+    await _assert_filler_files_preserved(client, {book: original}, approved)
+    if len(values) != 1:
+        return
+
+    visible_value = "가상테스트거래처"
+    edited = await client.post(
+        approved[0] + "/edits",
+        json={
+            "base_version_id": approved[2],
+            "changes": [{"sheet": "Sheet1", "cell": "A4", "value": "\u3164" + visible_value}],
+        },
+    )
+    assert edited.status_code == 201, edited.text
+    recovery = await _start_document(
+        client, path, {**request, "workbook_id": book, "cell": "A4", "edit_id": edited.json()["id"]}
+    )
+    assert recovery["targets"][0]["expected_value"] == "\u3164" + visible_value
+    evidence = [e["evidence_ref"] for e in recovery["evidence"] if e["text"] == "15000"]
+    preview = await client.post(
+        f"{path}/{recovery['id']}/preview", json={"engine": "local", "evidence_refs": evidence}
+    )
+    assert preview.status_code == 200, preview.text
+    prepared = preview.json()
+    target = json.loads(prepared["payload"]["messages"][1]["content"])["targets"][0]
+    assert "현재 값:" in target["text"] and "[O" in target["text"]
+    assert visible_value not in prepared["body"]
     await _assert_filler_files_preserved(client, {book: original}, approved)
 
 
@@ -943,6 +990,12 @@ async def test_filler_only_changed_protected_header_blocks_document(workflow, fi
         "COLUMN_SCHEMA_CHANGED",
         "기억한 열의 헤더가 달라졌습니다. 보호 규칙을 다시 확인하세요.",
         "READY",
+        {
+            "reason": "EMPTY_PROTECTED_HEADER",
+            "target_ref": run["targets"][0]["target_ref"],
+            "header_row": 3,
+            "guidance": "헤더 이름을 수정하거나 이름이 있는 헤더 행을 다시 선택한 뒤 새 미리보기를 만드세요.",
+        },
     )
     await _assert_filler_files_preserved(client, {book: BOOK}, approved)
     rebound = await client.put(
@@ -982,7 +1035,13 @@ async def test_filler_only_hwpx_value_under_protected_header_blocks_document(
     value = next(e for e in run["evidence"] if e["text"] == "\uffa0")
     assert value["column_header"] == "연락처"
     await _assert_filler_blocked(
-        client, path, run, "PROTECTION_BLOCKED", _EMPTY_PROTECTION_MESSAGE, "FAILED"
+        client,
+        path,
+        run,
+        "PROTECTION_BLOCKED",
+        _EMPTY_PROTECTION_MESSAGE,
+        "FAILED",
+        _empty_filler_details({"field": "evidence", "evidence_ref": value["evidence_ref"]}),
     )
     await _assert_filler_files_preserved(client, {book: BOOK, source: original}, approved)
 
@@ -1012,9 +1071,48 @@ async def test_filler_only_legacy_room_dictionary_blocks_document(
         )
     run = await _start_document(client, path, request)
     await _assert_filler_blocked(
-        client, path, run, "PROTECTION_BLOCKED", _EMPTY_PROTECTION_MESSAGE, "FAILED"
+        client,
+        path,
+        run,
+        "PROTECTION_BLOCKED",
+        _EMPTY_PROTECTION_MESSAGE,
+        "FAILED",
+        _empty_filler_details(
+            {"field": "room_dictionary", "part": "alias" if alias == "\u3164" else "canonical"}
+        ),
     )
     await _assert_filler_files_preserved(client, {book: BOOK}, approved)
+
+
+@pytest.mark.anyio
+async def test_duplicate_protection_term_keeps_generic_error(workflow, filler_transport):
+    client, path, request, _, _ = workflow
+    run = await _start_document(client, path, request)
+    body = {
+        "engine": "local",
+        "evidence_refs": [run["evidence"][0]["evidence_ref"]],
+        "additional_terms": ["Acme", "\uff21\uff43\uff4d\uff45"],
+    }
+    response = await client.post(f"{path}/{run['id']}/preview", json=body)
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": {
+            "code": "PROTECTION_BLOCKED",
+            "message": _EMPTY_PROTECTION_MESSAGE,
+            "details": None,
+        }
+    }
+    response = await client.post(
+        f"{path}/{run['id']}/preview", json={**body, "additional_terms": ["\u3164"]}
+    )
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": {
+            "code": "PROTECTION_BLOCKED",
+            "message": _EMPTY_PROTECTION_MESSAGE,
+            "details": _empty_filler_details({"field": "additional_terms", "index": 0}),
+        }
+    }
 
 
 @pytest.mark.anyio

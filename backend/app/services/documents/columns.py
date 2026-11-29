@@ -14,6 +14,7 @@ from app.core.exceptions import ValidationError
 from app.db.models.document import DocumentRun, ProtectedColumn
 from app.schemas.documents import ColumnRuleInput, ColumnRuleRead, Target
 from app.services.documents.ooxml import DEFAULT_WORKBOOK, FIELD_LABELS, WorkbookAdapter, coordinate
+from pipeline.privacy.normalization import is_ignorable_gap
 
 
 @dataclass
@@ -139,13 +140,24 @@ async def store(
     await db.flush()
 
 
-def protect(items: list[Selection], terms: dict[str, str]) -> str:
+def protect(items: list[Selection], terms: dict[str, str]) -> tuple[str, list[str]]:
     revisions = []
+    empty_refs = []
     for item in items:
-        if item.read().state != "ACTIVE" or item.rule is None:
+        selection = item.read()
+        if selection.state != "ACTIVE" or item.rule is None:
+            details = None
+            if selection.header_label and is_ignorable_gap(selection.header_label):
+                details = {
+                    "reason": "EMPTY_PROTECTED_HEADER",
+                    "target_ref": selection.target_ref,
+                    "header_row": selection.header_row,
+                    "guidance": "헤더 이름을 수정하거나 이름이 있는 헤더 행을 다시 선택한 뒤 새 미리보기를 만드세요.",
+                }
             raise ValidationError(
                 message="기억한 열의 헤더가 달라졌습니다. 보호 규칙을 다시 확인하세요.",
                 code="COLUMN_SCHEMA_CHANGED",
+                details=details,
             )
         value = item.target.expected_value
         if value is not None and item.target.formatted_value is None:
@@ -158,5 +170,7 @@ def protect(items: list[Selection], terms: dict[str, str]) -> str:
         for literal in values:
             if literal and literal.strip():
                 terms.setdefault(literal, item.rule.kind)
+        if any(literal and is_ignorable_gap(literal) for literal in values):
+            empty_refs.append(item.target.target_ref)
         revisions.append(item.rule.revision)
-    return _binding(revisions)
+    return _binding(revisions), empty_refs
