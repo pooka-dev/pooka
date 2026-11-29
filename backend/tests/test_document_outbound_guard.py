@@ -280,6 +280,7 @@ async def test_previously_masked_original_guards_later_excerpts(
     ("known", "public", "term_source"),
     [
         ("정다미", "정다민 확인", "explicit"),
+        ("정다미", "정다민\u20dd 확인", "explicit"),
         ("서울시", "서울신문 보도", "explicit"),
         ("가나다", "가나닭", "explicit"),
         ("김가라", "김가람 참석", "ner"),
@@ -318,6 +319,38 @@ async def test_partial_hangul_cluster_passes_but_whole_known_value_blocks(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("known", "variant", "from_ner"),
+    [
+        pytest.param("Northwind Orchard", "NORTHWIND ORCHARD\u20dd", False, id="enclosing-circle"),
+        pytest.param("Northwind Orchard", "NORTHWIND ORCHARD\u20e3", False, id="keycap"),
+        pytest.param("김가람", "김 가람\u20dd", False, id="hangul-enclosing-circle"),
+        pytest.param("Saffron Orchard", "SAFFRON ORCHARD\u0332", True, id="ner-underline"),
+        pytest.param("가람", "가-람\u20dd 씨", False, id="bounded-short-enclosing-circle"),
+    ],
+)
+async def test_attached_marks_keep_the_base_protected_value_blocked(
+    known, variant, from_ner, receiver, verified_ner, monkeypatch
+):
+    evidence = {"variant": variant}
+    terms = {known: "PER"}
+    if from_ner:
+        evidence = {"known": known, **evidence}
+        terms = {}
+        monkeypatch.setattr(
+            engines, "ner_spans", lambda text: [(0, len(text), "PER")] if text == known else []
+        )
+    args = _args("managed", terms=terms, evidence=evidence)
+    with pytest.raises(KnownValueError) as rejected:
+        await engines.preview_protected_document(**args)
+    assert rejected.value.details == {"evidence_ref": "variant"}
+    with pytest.raises(KnownValueError):
+        await engines.run_protected_document(**args, allow_external=True)
+    assert args["scope"] not in preview._held
+    assert receiver.dials == receiver.connections == 0 and not receiver.requests
+
+
+@pytest.mark.anyio
 async def test_ner_only_value_keeps_accents_and_blocks_exact_embedded_repeat(
     receiver, verified_ner, monkeypatch
 ):
@@ -347,7 +380,9 @@ async def test_ner_only_value_keeps_accents_and_blocks_exact_embedded_repeat(
 async def test_bounded_short_variants_keep_attached_public_values(receiver, verified_ner):
     public = {
         f"public_{index}": value
-        for index, value in enumerate(["가-람이", "이가-람", "3가-람", "가-람3", "이\u034f가-람"])
+        for index, value in enumerate(
+            ["가-람이", "이가-람", "3가-람", "가-람3", "이\u034f가-람", "가-람\u20dd이"]
+        )
     }
     args = _args(
         "company", terms={"가람": "TERM"}, evidence=public | {"exact": "가람이", "prefix": "이가람"}

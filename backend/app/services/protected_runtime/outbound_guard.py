@@ -3,6 +3,7 @@
 import hashlib
 import json
 import unicodedata
+from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -17,6 +18,7 @@ _MAX_MATCHES_PER_FIELD = 8192
 _IGNORABLE = regex.compile(r"[\p{Default_Ignorable_Code_Point}\p{Cf}]+")
 _GRAPHEME = regex.compile(r"\X")
 _ACCENT = regex.compile(r"(?=\p{Diacritic})\p{M}")
+_MARKS = regex.compile(r"\p{M}+")
 _SEPARATORS = frozenset("_./\N{MIDDLE DOT}\N{MINUS SIGN}")
 _HANGUL_SEPARATORS = frozenset({"\u3161", "\uffda", "\u1173"})
 
@@ -41,6 +43,17 @@ class _Comparison:
                 chars.append(char)
                 offsets.append(offset)
         return _Comparison("".join(chars), offsets)
+
+    def cluster_boundary(self, index: int, *, left: bool) -> int | None:
+        if index in (0, len(self.offsets)) or self.offsets[index - 1] != self.offsets[index]:
+            return index
+        cluster = self.offsets[index]
+        # Attached marks can decorate a whole match without changing its base letters.
+        if left:
+            start = bisect_left(self.offsets, cluster, 0, index)
+            return start if _MARKS.fullmatch(self.text, start, index) else None
+        end = bisect_right(self.offsets, cluster, index)
+        return end if _MARKS.fullmatch(self.text, index, end) else None
 
 
 def _comparison(text: str) -> _Comparison:
@@ -156,17 +169,20 @@ def _verify_comparison(
         if remaining[first] == remaining[stop]:
             continue
         start, end = offsets[first][0], offsets[last][1]
-        # A decomposed character or syllable must match at both original cluster boundaries.
-        if (first and offsets[first - 1][1] > start) or (
-            stop < len(offsets) and offsets[stop][0] < end
-        ):
+        left_edge = comparison.cluster_boundary(first, left=True)
+        right_edge = comparison.cluster_boundary(stop, left=False)
+        if left_edge is None or right_edge is None:
             continue
         spelling = unicodedata.normalize("NFKC", original[start:end])
         exact = spelling in spellings
-        left = _neighbor(original, offsets[first - 1], start, left=True) if first else ""
-        right = _neighbor(original, offsets[stop], end, left=False) if stop < len(offsets) else ""
+        left = _neighbor(original, offsets[left_edge - 1], start, left=True) if left_edge else ""
+        right = (
+            _neighbor(original, offsets[right_edge], end, left=False)
+            if right_edge < len(offsets)
+            else ""
+        )
         if letters < _MIN_DISTINCTIVE:
-            whole_field = first == 0 and stop == len(offsets)
+            whole_field = left_edge == 0 and right_edge == len(offsets)
             bounded_pair = letters == 2 and not (left.isalnum() or right.isalnum())
             if not (spellings and (exact or whole_field or bounded_pair)):
                 continue
