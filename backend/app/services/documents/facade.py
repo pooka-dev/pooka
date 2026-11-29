@@ -95,16 +95,24 @@ _WorkflowRunner = Callable[[_DocumentStages], Awaitable[RunRead]]
 
 
 @contextmanager
-def _explain_empty_terms(locations: list[dict[str, str | int]]) -> Generator[None, None, None]:
+def _explain_empty_terms(
+    locations: list[dict[str, str | int]], *, execution_failed: bool = False
+) -> Generator[None, None, None]:
     try:
         yield
     except EmptyProtectionTermError as exc:
         if locations:
+            next_step = (
+                "새 작업으로 다시 준비하세요." if execution_failed else "새 미리보기를 만드세요."
+            )
             exc.details = {
                 "reason": "EMPTY_PROTECTION_TERM",
                 "locations": locations[:_MAX_EMPTY_TERM_LOCATIONS],
                 "location_count": len(locations),
-                "guidance": "표시한 셀, 근거 자료, 방 사전 또는 가림 표현을 수정한 뒤 새 미리보기를 만드세요.",
+                "guidance": (
+                    "오류 위치에 따라 셀, 방 사전 또는 가림 표현을 수정하거나 근거 자료를 교체하세요. "
+                    + next_step
+                ),
             }
         raise
 
@@ -764,7 +772,7 @@ class DocumentService:
             async def before_send() -> None:
                 await check_current(selected)
 
-            with _explain_empty_terms(selected.empty_term_locations):
+            with _explain_empty_terms(selected.empty_term_locations, execution_failed=True):
                 return await run_protected_document(
                     **selected.context,
                     allow_external=request.allow_external,

@@ -336,12 +336,15 @@ class DocumentVault:
     def _build_dictionary(self) -> ahocorasick.Automaton | None:
         if not self._terms:
             return None
+        words = {term: protected_term_key(term) for term in self._terms}
+        message = "정규화된 보호 용어가 비어 있거나 중복됩니다."
+        if "" in words.values():
+            error = self._empty_term_error or self._protection_error
+            raise error(message=message)
         index = ahocorasick.Automaton()
-        for term in self._terms:
-            word = protected_term_key(term)
-            if not word or word in index:
-                error = (self._empty_term_error if not word else None) or self._protection_error
-                raise error(message="정규화된 보호 용어가 비어 있거나 중복됩니다.")
+        for term, word in words.items():
+            if word in index:
+                raise self._protection_error(message=message)
             index.add_word(word, (len(word), term))
         index.make_automaton()
         return index
