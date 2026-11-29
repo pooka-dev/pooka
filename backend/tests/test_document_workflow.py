@@ -850,7 +850,18 @@ async def _assert_filler_blocked(
             url + "/" + action, json={"engine": engine, "evidence_refs": evidence}
         )
         assert response.status_code == 422, response.text
-        assert response.json() == {"error": {"code": code, "message": message, "details": details}}
+        expected_details = details
+        if action == "execute" and final_status == "FAILED":
+            expected_details = {
+                **details,
+                "guidance": (
+                    "오류 위치에 따라 셀, 방 사전 또는 가림 표현을 수정하거나 근거 자료를 교체하세요. "
+                    "새 작업으로 다시 준비하세요."
+                ),
+            }
+        assert response.json() == {
+            "error": {"code": code, "message": message, "details": expected_details}
+        }
         result = (await client.get(url)).json()
         assert result["status"] == ("READY" if action == "preview" else final_status)
         assert result["draft_file_id"] is None and not result["is_current"]
@@ -862,7 +873,10 @@ def _empty_filler_details(*locations: dict) -> dict:
         "reason": "EMPTY_PROTECTION_TERM",
         "locations": list(locations),
         "location_count": len(locations),
-        "guidance": "표시한 셀, 근거 자료, 방 사전 또는 가림 표현을 수정한 뒤 새 미리보기를 만드세요.",
+        "guidance": (
+            "오류 위치에 따라 셀, 방 사전 또는 가림 표현을 수정하거나 근거 자료를 교체하세요. "
+            "새 미리보기를 만드세요."
+        ),
     }
 
 
@@ -962,7 +976,9 @@ async def test_filler_only_remembered_column_values_block_document(
 
 
 @pytest.mark.anyio
-async def test_filler_only_changed_protected_header_blocks_document(workflow, filler_transport):
+async def test_filler_only_changed_protected_header_blocks_document(
+    workflow, filler_transport, monkeypatch
+):
     client, path, request, _, _ = workflow
     book = request["workbook_id"]
     approved = await _approve_filler_test_baseline(client, path, book)
@@ -970,6 +986,18 @@ async def test_filler_only_changed_protected_header_blocks_document(workflow, fi
     rule_url = f"{path}/{initial['id']}/column-rules/{initial['targets'][0]['target_ref']}"
     saved = await client.put(rule_url, json={"kind": "ORG", "header_row": 3})
     assert saved.status_code == 200, saved.text
+    monkeypatch.setattr(engines, "active_profile", lambda: (Path("verified-ner"), "synthetic"))
+    monkeypatch.setattr(engines, "ner_spans", lambda _: [])
+    earlier_preview = await client.post(
+        f"{path}/{initial['id']}/preview",
+        json={
+            "engine": "managed",
+            "evidence_refs": [
+                e["evidence_ref"] for e in initial["evidence"] if e["text"] == "15000"
+            ],
+        },
+    )
+    assert earlier_preview.status_code == 200, earlier_preview.text
     edit = await client.post(
         approved[0] + "/edits",
         json={
@@ -983,20 +1011,32 @@ async def test_filler_only_changed_protected_header_blocks_document(workflow, fi
     )
     rules = (await client.get(f"{path}/{run['id']}/column-rules")).json()
     assert rules[0]["state"] == "CHANGED" and rules[0]["header_label"] == "\u3164\uffa0"
+    message = "기억한 열의 헤더가 달라졌습니다. 보호 규칙을 다시 확인하세요."
+    details = {
+        "reason": "EMPTY_PROTECTED_HEADER",
+        "target_ref": run["targets"][0]["target_ref"],
+        "header_row": 3,
+        "guidance": "헤더 이름을 수정하거나 이름이 있는 헤더 행을 다시 선택한 뒤 새 미리보기를 만드세요.",
+    }
     await _assert_filler_blocked(
-        client,
-        path,
-        run,
-        "COLUMN_SCHEMA_CHANGED",
-        "기억한 열의 헤더가 달라졌습니다. 보호 규칙을 다시 확인하세요.",
-        "READY",
-        {
-            "reason": "EMPTY_PROTECTED_HEADER",
-            "target_ref": run["targets"][0]["target_ref"],
-            "header_row": 3,
-            "guidance": "헤더 이름을 수정하거나 이름이 있는 헤더 행을 다시 선택한 뒤 새 미리보기를 만드세요.",
+        client, path, run, "COLUMN_SCHEMA_CHANGED", message, "READY", details
+    )
+    evidence = [e["evidence_ref"] for e in run["evidence"] if e["text"] == "15000"]
+    url = f"{path}/{run['id']}"
+    external = await client.post(
+        url + "/execute",
+        json={
+            "engine": "managed",
+            "evidence_refs": evidence,
+            "allow_external": True,
+            "preview_id": earlier_preview.json()["preview_id"],
         },
     )
+    assert external.status_code == 422
+    assert external.json() == {
+        "error": {"code": "COLUMN_SCHEMA_CHANGED", "message": message, "details": details}
+    }
+    assert (await client.get(url)).json()["status"] == "READY"
     await _assert_filler_files_preserved(client, {book: BOOK}, approved)
     rebound = await client.put(
         f"{path}/{run['id']}/column-rules/{run['targets'][0]['target_ref']}",
@@ -1004,9 +1044,8 @@ async def test_filler_only_changed_protected_header_blocks_document(workflow, fi
     )
     assert rebound.status_code == 200, rebound.text
     assert rebound.json()[0]["state"] == "ACTIVE"
-    evidence = [e["evidence_ref"] for e in run["evidence"] if e["text"] == "15000"]
     preview = await client.post(
-        f"{path}/{run['id']}/preview", json={"engine": "local", "evidence_refs": evidence}
+        url + "/preview", json={"engine": "local", "evidence_refs": evidence}
     )
     assert preview.status_code == 200, preview.text
     body = preview.json()["body"]
@@ -1113,6 +1152,71 @@ async def test_duplicate_protection_term_keeps_generic_error(workflow, filler_tr
             "details": _empty_filler_details({"field": "additional_terms", "index": 0}),
         }
     }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("empty_first", [False, True], ids=["duplicates-first", "empty-first"])
+async def test_empty_protection_term_takes_precedence_over_duplicates(
+    workflow, filler_transport, empty_first
+):
+    client, path, request, _, _ = workflow
+    run = await _start_document(client, path, request)
+    duplicates = ["김가람", "김가람\u200b"]
+    terms = ["\u3164", *duplicates] if empty_first else [*duplicates, "\u3164"]
+    response = await client.post(
+        f"{path}/{run['id']}/preview",
+        json={
+            "engine": "local",
+            "evidence_refs": [run["evidence"][0]["evidence_ref"]],
+            "additional_terms": terms,
+        },
+    )
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": {
+            "code": "PROTECTION_BLOCKED",
+            "message": _EMPTY_PROTECTION_MESSAGE,
+            "details": _empty_filler_details(
+                {"field": "additional_terms", "index": 0 if empty_first else 2}
+            ),
+        }
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("short", [" ", "-", "1"], ids=["space", "separator", "digit"])
+async def test_filler_with_short_value_overmasks_public_evidence(
+    workflow, filler_transport, monkeypatch, short
+):
+    client, path, request, _, _ = workflow
+    monkeypatch.setattr(engines, "ner_spans", lambda _: [])
+    value = "\u3164" + short
+    original = patch(BOOK, inspect_target(BOOK, "Sheet1", "A4"), value)
+    book = await _upload_document(client, "short-value.xlsx", original, XLSX)
+    public_text = f"공개{short}문서{short}안내"
+    source = await _upload_document(client, "public.txt", public_text.encode(), "text/plain")
+    run = await _start_document(
+        client, path, {**request, "workbook_id": book, "source_id": source, "cell": "A4"}
+    )
+    assert run["targets"][0]["expected_value"] == value
+    url = f"{path}/{run['id']}"
+    body = {"engine": "local", "evidence_refs": [run["evidence"][0]["evidence_ref"]]}
+    unprotected = await client.post(url + "/preview", json=body)
+    assert unprotected.status_code == 200, unprotected.text
+    before = json.loads(unprotected.json()["payload"]["messages"][1]["content"])
+    assert before["evidence"][0]["text"] == public_text
+    saved = await client.put(
+        f"{url}/column-rules/{run['targets'][0]['target_ref']}",
+        json={"kind": "PER", "header_row": 3},
+    )
+    assert saved.status_code == 200, saved.text
+    protected = await client.post(url + "/preview", json=body)
+    assert protected.status_code == 200, protected.text
+    projected = json.loads(protected.json()["payload"]["messages"][1]["content"])
+    masked = projected["evidence"][0]["text"]
+    token = masked.removeprefix("공개").partition("문서")[0]
+    assert token.startswith("[P1#") and token.endswith("]")
+    assert masked == f"공개{token}문서{token}안내"
 
 
 @pytest.mark.anyio
