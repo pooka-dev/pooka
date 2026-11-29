@@ -23,7 +23,8 @@ from app.db.models import Conversation, User
 from app.db.session import create_sqlite_engine
 from app.main import app
 from app.services.pii import file_pseudonyms as service
-from pipeline.file_pseudonyms import FileProtectionError, Vault, mask, restore, verify
+from app.services.protected_runtime.ner import active_profile
+from pipeline.file_pseudonyms import Detector, FileProtectionError, Vault, mask, restore, verify
 from pipeline.privacy import detect
 
 _PHONE = b"010-0000-9876"
@@ -56,6 +57,42 @@ def _docx(
 
 def _find(text: str) -> list[tuple[int, int]]:
     return [match.span() for match in re.finditer(r"010-0000-\d{4}", text)]
+
+
+@pytest.fixture(params=["rules", "korean-ner"])
+def office_detector(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Detector:
+    if request.param == "rules":
+        monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST", None)
+        monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST_SHA256", "")
+        monkeypatch.delenv("POOKA_BUNDLED_NER_MANIFEST", raising=False)
+    elif active_profile()[0] is None:
+        pytest.skip("Configure the pinned Korean NER profile to test desktop detection.")
+
+    def detector(text: str) -> list[tuple[int, int]]:
+        with service.DocumentVault() as vault:
+            spans = service._detected_spans(text, vault)
+        if spans:
+            print(
+                f"detected {[(start, end, text[start:end]) for start, end in spans]!r} in {text!r}"
+            )
+        return spans
+
+    return detector
+
+
+@pytest.mark.parametrize("filename", ["master.xlsx", "notice.hwpx", "minimal.docx"])
+def test_office_roundtrip_with_product_detector(filename: str, office_detector: Detector) -> None:
+    suffix = Path(filename).suffix
+    data = _docx() if suffix == ".docx" else (_FIXTURES / filename).read_bytes()
+    vault = Vault()
+    copy, report = mask(data, suffix, detect=office_detector, vault=vault)
+    verify(copy, suffix, detect=office_detector, vault=vault)
+    restored, recovered = restore(copy, suffix, vault=vault)
+    assert report.changed == recovered.changed and recovered.unresolved == 0
+    with ZipFile(io.BytesIO(data)) as original, ZipFile(io.BytesIO(restored)) as result:
+        assert set(result.namelist()) == {
+            part.filename for part in original.infolist() if not part.is_dir()
+        }
 
 
 def test_rules_include_veilkit_and_preserve_legacy_coverage() -> None:
