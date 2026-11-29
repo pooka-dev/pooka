@@ -88,7 +88,42 @@ class EntityBinding(Contract):
     rows: list[BoundRow] = Field(default_factory=list, max_length=32)
 
 
+class WorkbookEditValue(CellAddress):
+    value: Scalar
+
+
+class WorkbookEdit(Contract):
+    base_version_id: UUID
+    expected_edit_id: UUID | None = None
+    proposal_run_id: UUID | None = None
+    changes: list[WorkbookEditValue] = Field(max_length=32)
+
+
+class WorkbookEditCell(Contract):
+    row: int
+    column: int
+    address: str
+    value: Scalar
+    editable: bool
+    formula: str | None
+
+
+class WorkbookEditSheet(Contract):
+    name: str
+    cells: list[WorkbookEditCell]
+    merges: list[str]
+
+
+class WorkbookEditView(Contract):
+    filename: str
+    version: UUID
+    edit_id: UUID | None = None
+    sheets: list[WorkbookEditSheet]
+    edits: list[WorkbookEditValue] = Field(default_factory=list)
+
+
 class RunCreate(CellAddress):
+    edit_id: UUID | None = None
     workbook_id: UUID
     source_id: UUID
     additional_targets: list[CellAddress] = Field(default_factory=list, max_length=31)
@@ -150,6 +185,7 @@ class RunRead(Contract):
     status: RunState
     base_version_id: UUID
     base_sha256: str
+    edit_revision_id: UUID | None = None
     workbook_id: UUID
     source_id: UUID
     workbook_filename: str

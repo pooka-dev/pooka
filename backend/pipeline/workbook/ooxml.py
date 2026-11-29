@@ -151,7 +151,9 @@ def _text(element: Any) -> str:
     )
 
 
-def value_of(archive: ZipFile, cell: Any, *, editable: bool = False) -> Scalar:
+def value_of(
+    archive: ZipFile, cell: Any, *, editable: bool = False, shared_strings: list[Any] | None = None
+) -> Scalar:
     kind = cell.get("t", "n")
     value = cell.findtext(MAIN + "v")
     if kind == "inlineStr":
@@ -166,7 +168,12 @@ def value_of(archive: ZipFile, cell: Any, *, editable: bool = False) -> Scalar:
     if kind == "s":
         if not value.isdecimal():
             raise WorkbookError("Invalid shared string reference.")
-        shared = xml(archive, "xl/sharedStrings.xml").findall(MAIN + "si")[int(value)]
+        entries = (
+            shared_strings
+            if shared_strings is not None
+            else xml(archive, "xl/sharedStrings.xml").findall(MAIN + "si")
+        )
+        shared = entries[int(value)]
         if editable and any(child.tag != MAIN + "t" for child in shared):
             raise WorkbookError(
                 "Rich-text cells require manual editing to preserve inline formatting."

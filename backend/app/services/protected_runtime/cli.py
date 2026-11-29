@@ -72,7 +72,13 @@ _END = object()
 
 
 async def _stream_local_cli(
-    engine: CliEngine, binary: str, cwd: str, text: str, effort: CliEffort
+    engine: CliEngine,
+    binary: str,
+    cwd: str,
+    text: str,
+    effort: CliEffort,
+    *,
+    model: str | None = None,
 ) -> AsyncGenerator[str]:
     try:
         output = stream_local_cli(
@@ -80,7 +86,7 @@ async def _stream_local_cli(
             binary,
             cwd,
             approved_text=text,
-            model=CLI_MODELS[engine],
+            model=model or CLI_MODELS[engine],
             effort=effort,
             on_status=run_signal,
         )
@@ -312,13 +318,19 @@ async def stream_cli(
                     deadline = asyncio.get_running_loop().time() + _RUN_SECONDS
                     try:
                         output = (
-                            runner(binary, cwd, prompt, request.effort)
+                            runner(
+                                binary,
+                                cwd,
+                                prompt,
+                                request.effort,
+                                **({"model": request.model} if request.model else {}),
+                            )
                             if live is None
                             else stream_claude_live(
                                 binary,
                                 cwd,
                                 approved_text=prompt,
-                                model=CLI_MODELS["claude"],
+                                model=request.model or CLI_MODELS["claude"],
                                 effort=request.effort,
                                 on_status=run_signal,
                                 continuation=live.channel,

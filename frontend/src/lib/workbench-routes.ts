@@ -17,8 +17,10 @@ const allowed = {
     `runtime/doctor`,
     "runtime/local-model",
     runs,
+    `${room}/documents/workbooks/${uuid}`,
+    `${room}/documents/hancom/${uuid}/page/[0-9]{1,3}`,
     `${runs}/${uuid}`,
-    `${runs}/${uuid}/approved-file`,
+    `${runs}/${uuid}/(?:approved|draft)-file`,
     columns,
     monitors,
     "schedules/missed",
@@ -36,6 +38,7 @@ const allowed = {
     `${room}/file-pseudonyms`,
     `runtime/rooms/${uuid}/cli-chat`,
     runs,
+    `${room}/documents/workbooks/${uuid}/edits`,
     `${runs}/${uuid}/(?:preview|propose|correct|approve|reject|execute|restore)`,
     monitors,
     `${monitors}/(?:preview|search|schedule-detection|proposals)`,
@@ -53,7 +56,7 @@ const allowed = {
     "storage",
   ],
   PATCH: [`${monitors}/${uuid}`, `${monitors}/${uuid}/runs/${uuid}/checklist/(?:[0-9]|1[0-9])`],
-  DELETE: [column, `pages/${uuid}`, `runtime/rooms/${uuid}/aliases`, `${monitors}/${uuid}`, `${monitors}/proposals/${uuid}`],
+  DELETE: [`${room}/documents/workbooks/${uuid}/edits/${uuid}`, column, `pages/${uuid}`, `runtime/rooms/${uuid}/aliases`, `${monitors}/${uuid}`, `${monitors}/proposals/${uuid}`],
 };
 const routes = new Map(
   Object.entries(allowed).map(([method, paths]) => [

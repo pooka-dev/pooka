@@ -155,11 +155,27 @@ class DocumentService:
         except FileNotFoundError as exc:
             raise NotFoundError(message="The local document file is missing.") from exc
 
+    async def load_attached(self, file_id: UUID) -> tuple[ChatFile, bytes]:
+        from app.db.models.conversation import Message
+
+        file = await self.files.get_user_file(file_id, self.user)
+        if file.message_id:
+            message = await self.db.get(Message, file.message_id)
+            if message is None or message.conversation_id != self.room:
+                raise NotFoundError(message="The file is attached to another room.")
+        if await repo.has_other_room_file(self.db, self.room, file_id):
+            raise NotFoundError(message="The file belongs to another room.")
+        return await self.load(file_id)
+
     async def start(self, request: RunCreate) -> RunRead:
         book = await self.files.get_user_file(request.workbook_id, self.user)
         if book.file_type != "xlsx":
             raise BadRequestError(message="The base must be an XLSX workbook.")
-        source, source_bytes = await self.load(request.source_id)
+        if request.edit_id is not None:
+            await self.load_attached(book.id)
+            source, source_bytes = await self.load_attached(request.source_id)
+        else:
+            source, source_bytes = await self.load(request.source_id)
         structured = await hwp_table_source(source_bytes) if source.file_type == "hwp" else None
         binding = request.entity_binding
         ir = await asyncio.to_thread(
@@ -177,7 +193,21 @@ class DocumentService:
             ir.source_kind = "web"
             ir.source_url = url
         current = await repo.open_head(self.db, self.room, book.id)
-        _, data = await self.load(current)
+        _, original = await self.load(current)
+        data = original
+        if request.edit_id is not None:
+            if await repo.edit_revision(self.db, self.room, book.id) != request.edit_id:
+                raise repo.conflict()
+            edit = await repo.get(self.db, self.room, request.edit_id)
+            if (
+                edit.status != "DRAFT_READY"
+                or edit.base_version_id != current
+                or not edit.draft_file_id
+            ):
+                raise repo.conflict()
+            _, data = await self.load(edit.draft_file_id)
+            if digest(data) != edit.draft_sha256:
+                raise repo.conflict()
         cells = await asyncio.to_thread(
             self.workbook.inspect_targets,
             data,
@@ -190,7 +220,7 @@ class DocumentService:
             source_id=book.id,
             source_version_id=current,
             source_kind="xlsx",
-            fingerprint=digest(data),
+            fingerprint=digest(original),
             extraction_status="complete" if display_known else "partial",
             units=cells,
             diagnostics=([] if display_known else ["DISPLAY_FORMAT_UNAVAILABLE"])
@@ -203,6 +233,7 @@ class DocumentService:
             source_id=source.id,
             base_version_id=current,
             base_sha256=book_ir.fingerprint,
+            edit_revision_id=request.edit_id,
             workbook_ir=book_ir.model_dump(mode="json"),
             evidence_ir=ir.model_dump(mode="json"),
             status="READY",
@@ -256,6 +287,7 @@ class DocumentService:
             status=run.status,
             base_version_id=run.base_version_id,
             base_sha256=run.base_sha256,
+            edit_revision_id=run.edit_revision_id,
             workbook_id=run.workbook_id,
             source_id=run.source_id,
             workbook_filename=run.workbook_filename,
@@ -278,6 +310,15 @@ class DocumentService:
     async def get(self, run_id: UUID) -> RunRead:
         run = await repo.get(self.db, self.room, run_id)
         return self.read(run, await repo.head(self.db, self.room, run.workbook_id))
+
+    async def draft_file(self, run_id: UUID) -> tuple[str, bytes]:
+        run = await repo.get(self.db, self.room, run_id)
+        if run.status not in {"DRAFT_READY", "APPROVED"} or not run.draft_file_id:
+            raise NotFoundError(message="Workbook draft not found.")
+        _, data = await self.load(run.draft_file_id)
+        if digest(data) != run.draft_sha256:
+            raise repo.conflict()
+        return f"draft-{str(run.id)[:8]}-{run.workbook_filename}", data
 
     async def approved_file(self, run_id: UUID) -> tuple[str, bytes]:
         run = await repo.get(self.db, self.room, run_id)
@@ -315,7 +356,19 @@ class DocumentService:
         _, evidence = await self.load(run.source_id)
         if digest(data) != run.base_sha256 or digest(evidence) != run.evidence_ir["fingerprint"]:
             raise repo.conflict()
-        return data
+        if run.edit_revision_id is None:
+            return data
+        if await repo.edit_revision(self.db, self.room, run.workbook_id) != run.edit_revision_id:
+            raise repo.conflict()
+        if run.edit_revision_id == run.id:
+            return data
+        edit = await repo.get(self.db, self.room, run.edit_revision_id)
+        if edit.status != "DRAFT_READY" or not edit.draft_file_id:
+            raise repo.conflict()
+        _, draft = await self.load(edit.draft_file_id)
+        if digest(draft) != edit.draft_sha256:
+            raise repo.conflict()
+        return draft
 
     async def _copy(
         self,
@@ -431,6 +484,35 @@ class DocumentService:
                     "grounding_issues": issues,
                 }
             )
+        if run.edit_revision_id and run.edit_revision_id != run.id:
+            prior = await repo.get(self.db, self.room, run.edit_revision_id)
+            replaced = {
+                (targets[change.target_ref].sheet, targets[change.target_ref].cell)
+                for change in proposal.changes
+            }
+            prior_targets = {unit["target_ref"]: unit for unit in prior.workbook_ir["units"]}
+            inherited = []
+            for change in prior.changes:
+                target = prior_targets[change["target_ref"]]
+                if (target["sheet"], target["cell"]) not in replaced:
+                    inherited.append(target)
+                    reviewed.append(change)
+            fields["workbook_ir"] = {
+                **run.workbook_ir,
+                "units": [*run.workbook_ir["units"], *inherited],
+            }
+            if len(reviewed) > 32:
+                raise ValidationError(message="A review can include up to 32 cells.")
+            if any(item.get("evidence_refs") for item in prior.changes):
+                prior_evidence = {unit["evidence_ref"]: unit for unit in prior.evidence_ir["units"]}
+                needed = {ref for item in reviewed for ref in item["evidence_refs"]} - set(evidence)
+                fields["evidence_ir"] = {
+                    **run.evidence_ir,
+                    "units": [
+                        *run.evidence_ir["units"],
+                        *(prior_evidence[ref] for ref in sorted(needed)),
+                    ],
+                }
         await repo.transition(self.db, run, state, changes=reviewed, **fields)
         return self.read(run, run.base_version_id)
 
@@ -471,6 +553,7 @@ class DocumentService:
             base_version_id=old.base_version_id,
             base_sha256=old.base_sha256,
             status="READY",
+            edit_revision_id=old.edit_revision_id if old.edit_revision_id != old.id else None,
             evidence_ir={
                 **old.evidence_ir,
                 "units": [
@@ -525,16 +608,28 @@ class DocumentService:
             self.db, run, data, workbook=self.workbook, saved_only=True
         )
         rule_binding = columns.protect(saved, terms)
+        target_text = {
+            t["target_ref"]: t.get("field_hint") or DEFAULT_TARGET_TEXT
+            for t in run.workbook_ir["units"]
+        }
+        if run.edit_revision_id and run.edit_revision_id != run.id:
+            for unit in run.workbook_ir["units"]:
+                value = unit["expected_value"]
+                if value is None:
+                    continue
+                value_text = str(value)
+                header = unit.get("column_header")
+                if header and (kind := HEADERS.get(canonical_key(header, ""))):
+                    terms.setdefault(value_text, kind)
+                key = unit["target_ref"]
+                target_text[key] = f"{target_text[key]} · 현재 값: {value_text}"
         context: _ExecutionContext = {
             "scope": f"{self.user}:{self.room}:{run.workbook_id}:{run.id}:{rule_binding}",
             "engine": request.engine,
             "local_model": await read_local_model(self.db, self.user),
             "terms": terms,
             "aliases": aliases,
-            "targets": {
-                t["target_ref"]: t.get("field_hint") or DEFAULT_TARGET_TEXT
-                for t in run.workbook_ir["units"]
-            },
+            "targets": target_text,
             "evidence": evidence,
             "instruction": DOCUMENT_INSTRUCTION,
             "proposal_schema": ModelProposal.model_json_schema(),
@@ -591,6 +686,12 @@ class DocumentService:
                     != active.base_version_id
                 ):
                     raise repo.conflict()
+                if (
+                    active.edit_revision_id
+                    and await repo.edit_revision(checking, self.room, active.workbook_id)
+                    != active.edit_revision_id
+                ):
+                    raise PreviewExpiredError()
                 if (
                     await room_dictionary(checking, self.room) != selected.dictionary
                     or await columns.current_binding(checking, active) != selected.column_binding
@@ -659,14 +760,31 @@ class DocumentService:
                     message="Explicitly confirm the value that requires review.",
                     code="REVIEW_REQUIRED",
                 )
+            inherited = set()
+            if run.edit_revision_id and run.edit_revision_id != run.id:
+                prior = await repo.get(self.db, self.room, run.edit_revision_id)
+                inherited = {change["target_ref"] for change in prior.changes}
             file_id, sha = await self._draft(
-                run, base, [ReviewedChange.model_validate(c) for c in run.changes]
+                run,
+                base,
+                [
+                    ReviewedChange.model_validate(c)
+                    for c in run.changes
+                    if c["target_ref"] not in inherited
+                ],
             )
         assert file_id is not None
         _, output = await self.load(file_id)
         if digest(output) != sha:
             raise repo.conflict()
-        await repo.publish(self.db, self.room, run.workbook_id, request.base_version_id, file_id)
+        await repo.publish(
+            self.db,
+            self.room,
+            run.workbook_id,
+            request.base_version_id,
+            file_id,
+            edit_id=run.edit_revision_id,
+        )
         await repo.transition(self.db, run, state, draft_file_id=file_id, draft_sha256=sha)
         return self.read(run, file_id)
 

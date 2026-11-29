@@ -210,8 +210,16 @@ function InteractiveThread({
   }, [historyTurns]);
   const available = engines.filter((item) => item.available);
   const engine = preference?.engine ?? available[0]?.id ?? "";
-  const effort = preference?.effort ?? "medium";
-  const ready = !checking && !doctorError && available.some((item) => item.id === engine);
+  const runtimeChoice = available.find((item) => item.id === engine);
+  const catalog = runtimeChoice?.models;
+  const model = preference?.model ?? (catalog?.length
+    ? (preference ? runtimeChoice?.legacy_model ?? runtimeChoice?.model : runtimeChoice?.model) ?? undefined
+    : undefined);
+  const selectedModel = catalog?.find((item) => item.id === model);
+  const effort = preference?.effort ?? selectedModel?.default_effort ??
+    (selectedModel?.efforts.includes("medium") ? "medium" : selectedModel?.efforts[0]) ?? "medium";
+  const ready = !checking && !doctorError && !!runtimeChoice &&
+    (!catalog?.length || selectedModel?.efforts.includes(effort) === true);
   const [error, setError] = useState<Error | null>(null);
   const [inputError, setInputError] = useState<Error | null>(null);
   const [preferenceError, setPreferenceError] = useState(false);
@@ -258,7 +266,7 @@ function InteractiveThread({
           activeRoom.current = room;
           init.signal?.throwIfAborted();
           if (pick.savePreference) {
-            const next = { engine: pick.engine, effort: pick.effort };
+            const next = { engine: pick.engine, effort: pick.effort, ...(pick.model ? { model: pick.model } : {}) };
             setPreference(next);
             persistPreference(room, next);
           }
@@ -464,7 +472,7 @@ function InteractiveThread({
         return;
       }
       if (composer.getState().text !== source || !ready) return;
-      const destination = { engine, effort, recentLimit: includeRecent ? recentTurns : 0 };
+      const destination = { engine, effort, model, recentLimit: includeRecent ? recentTurns : 0 };
       if (length <= CLI_TEXT_LIMIT) {
         send(source.trim(), destination, undefined, source);
         return;
@@ -488,6 +496,7 @@ function InteractiveThread({
       plan.source !== runtime.thread.composer.getState().text ||
       plan.engine !== engine ||
       plan.effort !== effort ||
+      plan.model !== model ||
       plan.recentLimit !== (includeRecent ? recentTurns : 0)
     )
       return;
@@ -746,6 +755,7 @@ function InteractiveThread({
             <Composer
               engines={available}
               engine={engine}
+              model={model}
               effort={effort}
               ready={ready}
               checking={checking}
@@ -753,8 +763,17 @@ function InteractiveThread({
               recentTurns={recentTurns}
               includeRecent={includeRecent}
               onRecent={setIncludeRecent}
-              onEngine={(id) => choosePreference({ engine: id, effort })}
-              onEffort={(value) => choosePreference({ engine, effort: value })}
+              onEngine={(id) => {
+                const next = available.find((item) => item.id === id);
+                const item = next?.models?.find((entry) => entry.default);
+                choosePreference({ engine: id, model: item?.id, effort: item?.default_effort ?? item?.efforts[0] ?? effort });
+              }}
+              onModel={(id) => {
+                const item = catalog?.find((entry) => entry.id === id);
+                if (item) choosePreference({ engine, model: id,
+                  effort: item.efforts.includes(effort) ? effort : item.default_effort ?? item.efforts[0] ?? effort });
+              }}
+              onEffort={(value) => choosePreference({ engine, model, effort: value })}
               preparing={preparing}
               plan={plan}
               onClosePlan={() => setPlan(null)}
@@ -771,6 +790,7 @@ function InteractiveThread({
 function Composer({
   engines,
   engine,
+  model,
   effort,
   ready,
   checking,
@@ -779,6 +799,7 @@ function Composer({
   includeRecent,
   onRecent,
   onEngine,
+  onModel,
   onEffort,
   preparing,
   plan,
@@ -788,6 +809,7 @@ function Composer({
 }: {
   engines: RuntimeInfo[];
   engine: string;
+  model?: string;
   effort: Effort;
   ready: boolean;
   checking: boolean;
@@ -796,6 +818,7 @@ function Composer({
   includeRecent: boolean;
   onRecent: (yes: boolean) => void;
   onEngine: (id: string) => void;
+  onModel: (id: string) => void;
   onEffort: (value: Effort) => void;
   preparing: boolean;
   plan: InitialInputPlan | null;
@@ -814,6 +837,7 @@ function Composer({
     plan?.source === text &&
     plan.engine === engine &&
     plan.effort === effort &&
+    plan.model === model &&
     plan.recentLimit === (includeRecent ? recentTurns : 0) &&
     ready &&
     !busy
@@ -866,6 +890,8 @@ function Composer({
               engines={engines}
               engine={engine}
               engineLabel={label}
+              model={model}
+              onModelChange={onModel}
               effort={effort}
               disabled={running || checking || preparing}
               onEngineChange={onEngine}
@@ -924,7 +950,7 @@ function Composer({
         ) : (
           <>
             {selectedEngine?.location === "external" &&
-              ui("외부 추론{0} · 탐지한 개인정보를 이 기기에서 가명으로 바꿔 보냅니다.", [selectedEngine.model ? ` · ${selectedEngine.model}` : ""])}
+              ui("외부 추론{0} · 탐지한 개인정보를 이 기기에서 가명으로 바꿔 보냅니다.", [model ?? selectedEngine.model ? ` · ${model ?? selectedEngine.model}` : ""])}
           </>
         )}
       </p>

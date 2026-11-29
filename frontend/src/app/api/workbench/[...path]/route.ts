@@ -53,7 +53,7 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
       }
     }
     const sessionEvents = request.method === "GET" && path.endsWith("/events");
-    const approvedFile = request.method === "GET" && path.endsWith("/approved-file");
+    const workbookFile = request.method === "GET" && (/\/(approved|draft)-file$/.test(path));
     if (sessionEvents) {
       const after = request.nextUrl.searchParams.get("after");
       if (after !== null && /^[0-9]{1,10}$/.test(after)) target.searchParams.set("after", after);
@@ -61,6 +61,7 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
     const body = request.method === "GET" ? undefined : await smallBody(request);
     if (body === null)
       return NextResponse.json({ detail: "요청 크기가 5 MiB를 초과했습니다.", code: "WORKBENCH_REQUEST_TOO_LARGE" }, { status: 413 });
+    const hancomPage = request.method === "GET" && /\/hancom\/[^/]+\/page\/[0-9]+$/.test(path);
     const response = await desktopBackendFetch(target, {
       method: request.method,
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -84,12 +85,18 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
       status: response.status,
       headers: {
         "Cache-Control": "private, no-store",
-        "Content-Type": approvedFile
+        "Content-Type": workbookFile
           ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-          : (path.endsWith("/cli-chat") && request.method === "POST") || sessionEvents
+          : hancomPage
+            ? "image/svg+xml"
+            : (path.endsWith("/cli-chat") && request.method === "POST") || sessionEvents
             ? "application/x-ndjson"
             : "application/json",
-        ...(approvedFile && {
+        ...(hancomPage && {
+          "Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'none'",
+          "X-Content-Type-Options": "nosniff",
+        }),
+        ...(workbookFile && {
           "Content-Disposition": response.headers.get("Content-Disposition") ?? "attachment",
           "X-Content-Type-Options": "nosniff",
         }),

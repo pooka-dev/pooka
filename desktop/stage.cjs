@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const stageVeilkit = require("./stage-veilkit.cjs");
 const { writeBundledSkills } = require("./bundled-skills.cjs");
 const here = __dirname;
 const root = path.dirname(here);
@@ -30,7 +31,8 @@ const bundledNode = path.join(
   "bin",
   win ? "node.exe" : "node",
 );
-const pinnedNode = require("./package.json").devDependencies.node;
+const desktopPackage = require("./package.json");
+const pinnedNode = desktopPackage.devDependencies.node;
 const nodeBin = webkit ? process.execPath : bundledNode;
 if (webkit && (process.platform !== "darwin" || process.arch !== "arm64" || process.versions.node !== pinnedNode))
   throw Error("The WebKit bundle needs native Node " + pinnedNode + " on macOS Apple Silicon");
@@ -85,7 +87,7 @@ const requirements = path.join(build, "runtime-requirements.txt");
 const extras = (
   process.env.POOKA_DESKTOP_EXTRAS ??
   process.env.AGENT_KIT_DESKTOP_EXTRAS ??
-  "image-ocr,korean-ner"
+  "korean-ner"
 )
   .split(",")
   .map((value) => value.trim())
@@ -131,6 +133,19 @@ run("uv", [
   "-r",
   requirements,
 ]);
+stageVeilkit(stage, interpreter, target);
+const git = (args) => execFileSync("git", args, {
+  cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+}).trim();
+let sourceCommit = null;
+if (fs.existsSync(path.join(root, ".git")) && !git(["status", "--porcelain"])) {
+  sourceCommit = git(["rev-parse", "HEAD"]);
+}
+fs.writeFileSync(path.join(stage, "desktop-release.json"), JSON.stringify({
+  app_version: desktopPackage.version,
+  veilkit_version: require("./veilkit-lock.json").version,
+  source_commit: sourceCommit,
+}) + "\n");
 fs.rmSync(path.join(stdlib, "ensurepip"), { recursive: true, force: true });
 for (const entry of fs.readdirSync(target)) {
   if (entry === "pip" || /^pip-.*\.dist-info$/.test(entry))
@@ -178,7 +193,26 @@ for (const family of ["inter", "bricolage-grotesque", "geist-mono"]) {
   );
 }
 
+for (const pkg of ["presets", "preset-sheets-core"]) {
+  copy(
+    path.join(web, "node_modules", "@univerjs", pkg, "LICENSE"),
+    path.join(stage, "notices", "univer", pkg + ".txt"),
+  );
+}
+
 writeBundledSkills(stage, { bundleArchify });
+
+if (extras.includes("korean-ner")) {
+  run(interpreter, [
+    "-B", "-c",
+    "import sys; from pathlib import Path; from app.services.protected_runtime.ner_bundle import install_bundle; install_bundle(Path(sys.argv[1]))",
+    path.join(stage, "korean-ner"),
+  ], {
+    cwd: path.join(stage, "backend"),
+    env: { ...process.env, PYTHONNOUSERSITE: "1", PYTHONPATH: "" },
+  });
+}
+
 
 run(interpreter, ["-B", path.join(here, "verify_bundle.py"), stage], {
   cwd: path.join(stage, "backend"),

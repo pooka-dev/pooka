@@ -2,18 +2,22 @@
 
 import asyncio
 import json
+import os
 import platform
 import re
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_args
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.exceptions import ExternalServiceError
+from app.schemas.runtime import CliEffort, CliEngine
 from app.services.protected_runtime.chat_models import CLI_MODELS
 from app.services.protected_runtime.cli import CliRequest
 from app.services.protected_runtime.connection import LocalModelConfig, loopback
@@ -21,13 +25,64 @@ from app.services.protected_runtime.engines import connection, managed_model_rea
 from app.services.protected_runtime.executables import resolve_cli
 from app.services.protected_runtime.isolated_claude import supported_binary
 from app.services.protected_runtime.privacy import ProtectionError
-from pipeline.runtime import LocalCliError, cli_environment, codex_session
+from pipeline.runtime import LocalCliError, cli_environment
+from pipeline.runtime.cli import codex_efforts, discover_cli_models
 
 _CATALOG = {
     "claude": ("Claude Code", "claude", "https://code.claude.com/docs/en/setup"),
     "codex": ("Codex CLI", "codex", "https://developers.openai.com/codex/cli/"),
     "ego-lite": ("ego lite", "ego-browser", "https://lite.ego.app/"),
 }
+
+
+class RuntimeModel(BaseModel):
+    id: str
+    label: str
+    efforts: list[str]
+    default_effort: str | None = None
+    default: bool = False
+
+
+async def _model_catalog(engine: CliEngine, executable: str) -> list[RuntimeModel]:
+    async with asyncio.timeout(8):
+        rows = await discover_cli_models(engine, executable)
+    models = []
+    for row in rows:
+        if engine == "codex":
+            key = row.get("model")
+            efforts = codex_efforts(row)
+            default = row.get("isDefault") is True
+            default_effort = row.get("defaultReasoningEffort")
+        else:
+            key = row.get("value")
+            if key != "default" and not (isinstance(key, str) and key.startswith("claude-")):
+                continue
+            efforts = row.get("supportedEffortLevels")
+            default = key == "default"
+            default_effort = row.get("defaultEffort")
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", key):
+            continue
+        allowed = get_args(CliEffort)
+        levels = (
+            list(dict.fromkeys(level for level in efforts if level in allowed))
+            if isinstance(efforts, list)
+            else []
+        )
+        if not levels:
+            continue
+        label = row.get("displayName")
+        models.append(
+            RuntimeModel(
+                id=key,
+                label=label[:160] if isinstance(label, str) and label else key,
+                efforts=levels,
+                default=default,
+                default_effort=default_effort if default_effort in levels else None,
+            )
+        )
+    if not models:
+        raise LocalCliError("설치된 실행기에서 사용할 수 있는 모델을 확인하지 못했습니다.")
+    return models
 
 
 class RuntimeInfo(BaseModel):
@@ -43,11 +98,46 @@ class RuntimeInfo(BaseModel):
     model: str | None = None
     protocol: Literal["ready", "unsupported", "unknown"] = "unknown"
     live_input: bool = False
+    version: str | None = None
+    models: list[RuntimeModel] = Field(default_factory=list)
+    legacy_model: str | None = None
+
+
+class DesktopRelease(BaseModel):
+    app_version: str
+    veilkit_version: str
+    platform: str
+    architecture: str
+    os_version: str
+    storage_revision: str | None
 
 
 class DoctorReport(BaseModel):
     runtimes: list[RuntimeInfo]
     priorities: dict[str, list[str]]
+    desktop: DesktopRelease | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+async def desktop_release(db: AsyncSession) -> DesktopRelease | None:
+    manifest = os.environ.get("POOKA_DESKTOP_RELEASE_MANIFEST")
+    if not manifest:
+        return None
+    try:
+        release = json.loads(Path(manifest).read_text(encoding="utf8"))
+        app_version = release["app_version"]
+        veilkit_version = release["veilkit_version"]
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    if not isinstance(app_version, str) or not isinstance(veilkit_version, str):
+        return None
+    return DesktopRelease(
+        app_version=app_version,
+        veilkit_version=veilkit_version,
+        platform=platform.system(),
+        architecture=platform.machine(),
+        os_version=platform.mac_ver()[0] or platform.version(),
+        storage_revision=await db.scalar(text("SELECT version_num FROM alembic_version")),
+    )
 
 
 async def _probe(binary: str, *args: str) -> tuple[int, str]:
@@ -89,6 +179,7 @@ async def _cli(
         location="local" if engine == "ego-lite" else "external",
         install_url=url,
         model=CLI_MODELS.get(engine),
+        legacy_model=CLI_MODELS.get(engine),
         detail=f"{command} 실행 파일을 찾을 수 없습니다. 공식 CLI를 설치하고 pooka를 다시 여세요.",
     )
     if not path:
@@ -100,6 +191,10 @@ async def _cli(
         base.available = True
         return base
     try:
+        code, version = await _probe(path, "--version")
+        match = re.search(r"\b\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?\b", version)
+        if not code and match:
+            base.version = match.group(0)
         if engine == "codex":
             _, help_text = await _probe(path, "app-server", "--help")
             if "stdio://" not in help_text:
@@ -115,18 +210,7 @@ async def _cli(
                 base.detail = "codex login으로 ChatGPT 계정에 로그인하세요."
                 return base
             base.auth = "configured"
-            if probe_catalog:
-                with tempfile.TemporaryDirectory(prefix="pooka-doctor-") as cwd:
-                    async with (
-                        asyncio.timeout(8),
-                        codex_session(path, cwd, model=CLI_MODELS["codex"]) as (_, efforts),
-                    ):
-                        if not {"low", "medium", "high"}.issubset(efforts):
-                            base.protocol = "unsupported"
-                            base.detail = "Codex 모델의 낮음·보통·높음 노력 지원을 확인하세요."
-                            return base
         elif engine == "claude":
-            code, version = await _probe(path, "--version")
             match = re.search(r"\b(\d+)\.(\d+)\.(\d+)\b", version)
             if code or not match or tuple(map(int, match.groups())) < (2, 1, 280):
                 base.protocol = "unsupported"
@@ -169,6 +253,9 @@ async def _cli(
             else:
                 base.auth = "not_configured"
                 base.detail = "claude auth login으로 Claude 구독 계정에 로그인하세요."
+        if probe_catalog and base.auth == "configured" and engine in {"codex", "claude"}:
+            base.models = await _model_catalog(engine, path)
+            base.model = next((model.id for model in base.models if model.default), None)
         base.available = base.protocol == "ready" and base.auth == "configured"
         if base.available:
             base.detail = "사용자 CLI 계정 · 일반 텍스트 채팅"
@@ -176,7 +263,7 @@ async def _cli(
     except LocalCliError as exc:
         base.detail = (
             str(exc)
-            or "Codex 계정과 모델 목록을 읽을 수 없습니다. CLI를 업데이트하고 다시 확인하세요."
+            or "CLI 계정과 모델 목록을 읽을 수 없습니다. 실행기를 업데이트하고 다시 확인하세요."
         )
         return base
     except (OSError, TimeoutError, ValueError, TypeError, AttributeError, KeyError):
@@ -294,6 +381,15 @@ async def check_cli(request: CliRequest) -> str:
     state = await _cli(request.engine, executable=path, probe_catalog=False)
     if not state.available:
         raise ExternalServiceError(message=state.detail)
+    if request.model is not None:
+        try:
+            models = await _model_catalog(request.engine, path)
+        except (LocalCliError, OSError, TimeoutError, ValueError) as exc:
+            raise ExternalServiceError(message="실행기의 모델 목록을 확인할 수 없습니다.") from exc
+        if not any(
+            model.id == request.model and request.effort in model.efforts for model in models
+        ):
+            raise ExternalServiceError(message="모델 또는 노력 수준을 다시 선택하세요.")
     if request.live_input and not state.live_input:
         raise ExternalServiceError(
             message="이 실행기와 플랫폼에서는 실행 중 입력을 사용할 수 없습니다."

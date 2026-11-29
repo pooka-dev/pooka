@@ -15,7 +15,7 @@ const title = "주간 마감 확인";
 const labels = ["남은 업무 확인", "마감 자료 보관", "담당자에게 인계"];
 
 async function dismissCookieNotice(page) {
-  const button = page.getByRole("button", { name: "Reject optional" });
+  const button = page.getByRole("button", { name: /선택 쿠키 거부|Reject optional/ });
   if (await button.isVisible()) await button.click();
   await button.waitFor({ state: "hidden" });
 }
@@ -29,6 +29,7 @@ test(
     fs.mkdirSync(outputRoot, { recursive: true });
     const evidence = fs.mkdtempSync(path.join(outputRoot, "pooka-checklist-evidence-"));
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), "pooka-checklist-profile-"));
+    fs.writeFileSync(path.join(profile, "workspace-view.json"), JSON.stringify({ locale: "ko" }), { mode: 0o600 });
     const report = { executable, cliPosts: 0, registrations: 0, missedApprovals: 0, steps: [] };
     t.diagnostic("Evidence: " + evidence);
     function record(action, details = {}) {
@@ -180,6 +181,7 @@ test(
       page = await start();
       const review = page.getByRole("region", { name: "예약", exact: true });
       await expect(review.getByRole("heading", { name: title })).toBeVisible({ timeout: 20000 });
+      await dismissCookieNotice(page);
       assert.equal(await page.getByLabel("CLI 입력").count(), 0);
       const before = await data(page, historyPath);
       assert.equal(before.filter((run) => run.status === "CHECKLIST_POSTED").length, 1);

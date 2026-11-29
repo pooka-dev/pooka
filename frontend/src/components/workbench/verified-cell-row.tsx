@@ -90,7 +90,7 @@ export function VerifiedCellRow({ run, targetRef }: { run: DocumentRun; targetRe
             {change.origin && (
               <>
                 <dt className="text-muted-foreground">{ui("제안 출처")}</dt>
-                <dd>{change.origin === "user" ? ui("사용자 직접 입력") : ui("실행기 제안")}</dd>
+                <dd>{change.origin === "user" ? ui("사용자 직접 수정") : ui("실행기 제안")}</dd>
               </>
             )}
           </>

@@ -1,5 +1,6 @@
 "use client";
 
+import type { Scalar } from "@/types/document-work";
 import type { ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
@@ -105,11 +106,22 @@ export function WorkbenchStatus({
   );
 }
 
+export interface RuntimeModel {
+  id: string;
+  label: string;
+  efforts: import("@/lib/cli-chat-preferences").Effort[];
+  default_effort: import("@/lib/cli-chat-preferences").Effort | null;
+  default: boolean;
+}
+
 export interface RuntimeInfo {
   id: string;
   label: string;
   installed: boolean;
   live_input?: boolean;
+  version?: string | null;
+  models?: RuntimeModel[];
+  legacy_model?: string | null;
   auth: "unknown" | "not_required" | "not_configured" | "configured";
   protected: boolean;
   available: boolean;
@@ -119,9 +131,19 @@ export interface RuntimeInfo {
   model: string | null;
 }
 export type TaskType = "document" | "web" | "chat";
+export interface DesktopRelease {
+  app_version: string;
+  veilkit_version: string;
+  platform: string;
+  architecture: string;
+  os_version: string;
+  storage_revision: string | null;
+}
+
 export interface Doctor {
   runtimes: RuntimeInfo[];
   priorities: Record<TaskType, string[]>;
+  desktop?: DesktopRelease;
 }
 
 export function orderedRuntimes(doctor: Doctor | undefined, task: TaskType) {
@@ -134,57 +156,14 @@ export function orderedRuntimes(doctor: Doctor | undefined, task: TaskType) {
   return [...doctor.runtimes].sort((a, b) => rank(a.id) - rank(b.id));
 }
 
-export type Scalar = string | number | boolean | null;
+export type { DocumentRun, Grounding, GroundingIssue, Scalar } from "@/types/document-work";
 export function showValue(value: Scalar) {
   if (value === null) return "빈 셀";
   if (typeof value === "string") return JSON.stringify(value);
   return String(value);
 }
 
-// Mirrors `Grounding` and `GroundingIssue` in backend/pipeline/contracts/documents.py.
-export type Grounding =
-  "verified" | "unverified_row" | "unverified_column" | "unbound" | "unsupported";
-export type GroundingIssue =
-  | "ROW_KEY_EMPTY"
-  | "ROW_KEY_NOT_APPROVED"
-  | "ROW_KEY_NO_COLUMN"
-  | "ROW_KEY_STALE_BINDING"
-  | "ROW_KEY_AMBIGUOUS_COLUMN"
-  | "ROW_KEY_AMBIGUOUS_RECORD"
-  | "ROW_KEY_MISMATCH"
-  | "COLUMN_HEADER_MISSING"
-  | "COLUMN_HEADER_MISMATCH"
-  | "COLUMN_HEADER_AMBIGUOUS"
-  | "COLUMN_LAYOUT_UNCLEAR";
 
-export interface DocumentRun {
-  id: string;
-  status:
-    "READY" | "FAILED" | "EXECUTING" | "REVIEW_REQUIRED" | "DRAFT_READY" | "APPROVED" | "REJECTED";
-  base_version_id: string;
-  base_sha256: string;
-  workbook_id: string;
-  source_id: string;
-  targets: { target_ref: string; sheet: string; cell: string; expected_value: Scalar }[];
-  evidence: { evidence_ref: string; text: string; location: string }[];
-  a2ui?: import("@/lib/a2ui-protocol").A2uiWireMessage[];
-  diagnostics: string[];
-  changes: {
-    basis?: "derived" | "direct";
-    origin?: "user" | "model" | null;
-    target_ref: string;
-    value: Scalar;
-    evidence_refs: string[];
-    row_key?: string | null;
-    grounding?: Grounding | null;
-    grounding_issues?: GroundingIssue[];
-  }[];
-  draft_file_id: string | null;
-  is_current: boolean;
-  workbook_filename: string;
-  source_filename: string;
-  created_at: string;
-}
 
 export function roomPath(roomId: string) {
   return "conversations/" + encodeURIComponent(roomId);

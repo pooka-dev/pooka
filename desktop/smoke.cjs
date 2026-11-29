@@ -167,7 +167,7 @@ async function approveWorkbook(app, page, root) {
   assert.equal(approved.status, "APPROVED");
   assert.equal(approved.is_current, true);
   const url = new URL(approval.url()).pathname.replace(/\/approve$/, "/approved-file");
-  const destination = path.join(fs.realpathSync(root), "승인본-사본.xlsx");
+  const destination = path.join(await fs.promises.realpath(root), "승인본-사본.xlsx");
   await page.getByRole("button", { name: "근거와 기준값 확인" }).click();
   await page.getByRole("checkbox", { name: /15000/ }).first().check();
   await page.getByText("변경 값 직접 입력", { exact: true }).click();
@@ -222,7 +222,14 @@ async function approveWorkbook(app, page, root) {
       globalThis.smokeCompleteApprovedDialog({ canceled: false, filePath: target });
     }, destination);
   }
-  await page.getByText("저장 위치 · " + destination).waitFor({ timeout: 15000 });
+  const exported = page.getByRole("status").filter({ hasText: "저장 위치 ·" });
+  try {
+    await exported.waitFor({ timeout: 15000 });
+  } catch (error) {
+    throw new Error("Native export status: " + (await page.getByRole("alert").allTextContents()).join(" "), { cause: error });
+  }
+  const displayed = (await exported.innerText()).split("저장 위치 ·")[1].trim();
+  assert.equal(await fs.promises.realpath(displayed), await fs.promises.realpath(destination));
   const bytes = await page.evaluate(async (url) => {
     const response = await fetch(url);
     return [...new Uint8Array(await response.arrayBuffer())];
@@ -513,13 +520,48 @@ async function checkChatControls(page) {
     return;
   }
   await settings.click();
+  const engine = await page.getByRole("combobox", { name: "실행기", exact: true }).inputValue();
+  const catalog = await page.evaluate(async (id) => {
+    const response = await fetch("/api/workbench/runtime/doctor");
+    const doctor = await response.json();
+    return doctor.runtimes.find((row) => row.id === id);
+  }, engine);
+  const model = page.getByRole("combobox", { name: "모델", exact: true });
+  assert.equal(await model.inputValue(), catalog.model);
+  const selected = catalog.models.find((entry) => entry.id === catalog.model);
+  assert.ok(selected?.efforts.length);
   const effort = page.getByRole("combobox", { name: "노력 수준" });
-  assert.equal(await effort.inputValue(), "medium");
+  assert.equal(
+    await effort.inputValue(),
+    selected.default_effort ?? (selected.efforts.includes("medium") ? "medium" : selected.efforts[0]),
+  );
   assert.deepEqual(
     await effort.locator("option").evaluateAll((options) => options.map((o) => o.value)),
-    ["low", "medium", "high"],
+    selected.efforts,
   );
   await page.keyboard.press("Escape");
+}
+
+async function checkRuntimeDiagnostics(app, page, root) {
+  const chat = page.url();
+  await page.goto(new URL("/settings/runtime", chat).href);
+  await page.getByRole("heading", { name: "앱 정보" }).waitFor();
+  const cookies = page.getByRole("button", { name: "선택 쿠키 거부" });
+  if (await cookies.isVisible()) await cookies.click();
+  const bytes = await download(
+    app, page, page.getByRole("button", { name: "진단 JSON 저장" }),
+    path.join(root, "pooka-diagnostics.json"),
+  );
+  const report = JSON.parse(bytes.toString("utf8"));
+  assert.deepEqual(Object.keys(report), ["desktop", "runtimes"]);
+  assert.equal(report.desktop.app_version, require("./package.json").version);
+  assert.equal(report.desktop.veilkit_version, require("./veilkit-lock.json").version);
+  assert.match(report.desktop.storage_revision, /^\d{4}_/);
+  assert.ok(report.desktop.os_version);
+  assert.ok(report.runtimes.length);
+  for (const runtime of report.runtimes)
+    assert.deepEqual(Object.keys(runtime), ["id", "version", "installed", "auth", "available", "protected"]);
+  await page.goto(chat);
 }
 
 // Playwright has no native tray driver. Select the real Electron MenuItems from the main process.
@@ -683,6 +725,7 @@ test(
         }
         await page.locator('html[lang="ko"]').waitFor();
         await page.getByRole("button", { name: "방 작업" }).first().waitFor();
+        if (launch === 0 && !source) await checkRuntimeDiagnostics(app, page, root);
         await checkChatControls(page);
         const profileInfo = await page.evaluate(async () => {
           const r = await fetch("/api/auth/me");

@@ -1,7 +1,14 @@
 import type { Metadata } from "next";
+import { unstable_cache } from "next/cache";
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowRight, BookOpen, Globe2, HardDrive, Layers2, ScanLine, Sparkles } from "lucide-react";
+import { ArrowRight, BookOpen, Download, Globe2, HardDrive, Layers2, ScanLine, Sparkles } from "lucide-react";
+
+import {
+  fetchLatestDesktopRelease,
+  installers,
+  releasePage,
+} from "../../../../desktop/release-channel.cjs";
 
 import {
   landingLanguage,
@@ -16,6 +23,13 @@ import styles from "./landing.module.css";
 
 const artwork = "/landing/workspace-still-life.webp";
 const brandLine = "Bring your agent. Own your workflow.";
+const getDownloadStatus = unstable_cache(async () => {
+  try {
+    return (await fetchLatestDesktopRelease()) ? "ready" : "pending";
+  } catch {
+    return "unavailable";
+  }
+}, ["pooka-desktop-downloads"], { revalidate: 60 });
 
 type Props = { searchParams: LandingParams };
 
@@ -58,6 +72,9 @@ function Wordmark({ label }: { label: string }) {
 export default async function LandingPage({ searchParams }: Props) {
   const lang = await landingLanguage(searchParams);
   const t = landingTranslations(lang);
+  const inDesktop = Boolean(process.env.AGENT_KIT_WEB_SESSION);
+  const downloadStatus = inDesktop ? null : await getDownloadStatus();
+  const downloadsReady = downloadStatus === "ready";
   const principles = [
     { icon: HardDrive, title: t("deviceTitle"), body: t("deviceBody") },
     { icon: Layers2, title: t("agentTitle"), body: t("agentBody") },
@@ -112,13 +129,20 @@ export default async function LandingPage({ searchParams }: Props) {
             </h1>
             <p className={styles.intro}>{t("description")}</p>
             <div className={styles.actions}>
-              <Link href="/prototype" className={styles.primary}>
+              {downloadsReady && (
+                <a href="#download" className={styles.primary}>
+                  <Download size={17} aria-hidden="true" /> {t("download")}
+                </a>
+              )}
+              <Link href="/prototype" className={downloadsReady ? styles.textLink : styles.primary}>
                 {t("preview")} <ArrowRight size={18} aria-hidden="true" />
               </Link>
-              <a href="#how" className={styles.textLink}>
-                <BookOpen size={17} aria-hidden="true" />
-                {t("install")}
-              </a>
+              {!downloadsReady && (
+                <a href={inDesktop ? "#how" : "#download"} className={styles.textLink}>
+                  {inDesktop ? <BookOpen size={17} aria-hidden="true" /> : <Download size={17} aria-hidden="true" />}
+                  {t(inDesktop ? "install" : "download")}
+                </a>
+              )}
             </div>
           </div>
           <div className={styles.art}>
@@ -147,6 +171,30 @@ export default async function LandingPage({ searchParams }: Props) {
         <div id="features">
           <ServiceShowcase locale={lang} />
         </div>
+
+        {!inDesktop && (
+          <section className={styles.downloads} id="download" aria-labelledby="download-title">
+            <div className={styles.startInner}>
+              <div>
+                <h2 id="download-title">{t("download")}</h2>
+                {!downloadsReady && <p>{t(downloadStatus === "pending" ? "downloadPending" : "downloadUnavailable")}</p>}
+              </div>
+              <div className={styles.downloadActions}>
+                {downloadsReady && (
+                  <>
+                    <a className={styles.primary} href={`${releasePage}/latest/download/${installers["darwin-arm64"]}`}>
+                      {t("downloadMac")}
+                    </a>
+                    <a className={styles.primary} href={`${releasePage}/latest/download/${installers["win32-x64"]}`}>
+                      {t("downloadWindows")}
+                    </a>
+                  </>
+                )}
+                <a className={styles.textLink} href={releasePage}>{t("allReleases")}</a>
+              </div>
+            </div>
+          </section>
+        )}
 
         <section className={styles.start} id="how" aria-labelledby="start-title">
           <div className={styles.startInner}>

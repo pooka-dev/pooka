@@ -110,6 +110,7 @@ class CellChange(ChangeFields):
 
 
 class ReviewedChange(CellChange):
+    evidence_refs: list[Reference] = Field(max_length=16)
     origin: Literal["user", "model"] | None = None
     # Set by the app, never by a proposal: the matched row identifier and the grounding result.
     row_key: str | None = None

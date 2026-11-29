@@ -5,6 +5,7 @@ from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import Path as PathParam
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser
@@ -22,8 +23,11 @@ from app.schemas.documents import (
     RunRead,
     RunRestore,
     SourceIR,
+    WorkbookEdit,
+    WorkbookEditView,
 )
-from app.services.documents import DocumentService
+from app.services.documents import DocumentService, editor
+from app.services.kordoc import render_hancom_page
 from app.services.protected_runtime import until_disconnect
 
 router = APIRouter(prefix="/conversations/{conversation_id}/documents", tags=["documents"])
@@ -41,6 +45,55 @@ async def owned_service(
 
 
 Service = Annotated[DocumentService, Depends(owned_service)]
+
+
+@router.get("/workbooks/{workbook_id}", response_model=WorkbookEditView)
+async def view_workbook(workbook_id: UUID, service: Service, response: Response) -> Any:
+    response.headers["Cache-Control"] = "no-store"
+    return await editor.view(service, workbook_id)
+
+
+@router.post("/workbooks/{workbook_id}/edits", response_model=RunRead, status_code=201)
+async def save_workbook_edit(workbook_id: UUID, request: WorkbookEdit, service: Service) -> Any:
+    return await editor.save(service, workbook_id, request)
+
+
+@router.delete("/workbooks/{workbook_id}/edits/{edit_id}", status_code=204)
+async def discard_workbook_edit(
+    workbook_id: UUID, edit_id: UUID, base_version_id: UUID, service: Service
+) -> Response:
+    await editor.discard(service, workbook_id, base_version_id, edit_id)
+    return Response(status_code=204)
+
+
+@router.get("/runs/{run_id}/draft-file", response_model=None)
+async def download_workbook_draft(run_id: UUID, service: Service) -> Response:
+    filename, data = await service.draft_file(run_id)
+    return Response(
+        data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": "attachment; filename*=UTF-8''" + quote(filename, safe=""),
+        },
+    )
+
+
+@router.get("/hancom/{file_id}/page/{page}", response_model=None)
+async def hancom_page(
+    file_id: UUID, page: Annotated[int, PathParam(ge=1, le=100)], service: Service
+) -> Response:
+    file, data = await service.load_attached(file_id)
+    svg = await render_hancom_page(data, file.file_type, page)
+    return Response(
+        svg,
+        media_type="image/svg+xml",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'none'",
+        },
+    )
 
 
 @router.post("/runs", response_model=RunRead, status_code=status.HTTP_201_CREATED)

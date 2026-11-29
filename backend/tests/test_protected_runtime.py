@@ -395,7 +395,9 @@ async def test_doctor_distinguishes_missing_protocol_and_logged_out(monkeypatch)
     monkeypatch.setattr(doctor, "_probe", AsyncMock(return_value=(0, "old help")))
     assert (await doctor._cli("codex")).protocol == "unsupported"
     monkeypatch.setattr(
-        doctor, "_probe", AsyncMock(side_effect=[(0, "stdio://"), (1, "Not logged in")])
+        doctor,
+        "_probe",
+        AsyncMock(side_effect=[(0, "0.172.0"), (0, "stdio://"), (1, "Not logged in")]),
     )
     state = await doctor._cli("codex")
     assert state.auth == "not_configured" and not state.protected and not state.available
@@ -467,16 +469,42 @@ async def test_cli_doctor_requires_subscriber_login_and_current_claude(monkeypat
     flags = (
         "--effort --model --tools --strict-mcp-config --no-session-persistence --setting-sources"
     )
+    monkeypatch.setattr(
+        doctor,
+        "discover_cli_models",
+        AsyncMock(
+            return_value=[
+                {
+                    "value": "default",
+                    "displayName": "Default",
+                    "supportedEffortLevels": ["medium", "max"],
+                },
+                {
+                    "value": "claude-new-model",
+                    "displayName": "New model",
+                    "supportedEffortLevels": ["high"],
+                },
+            ]
+        ),
+    )
     for method, ready in [("api_key", False), ("claude.ai", True)]:
         status = json.dumps({"loggedIn": True, "authMethod": method, "apiProvider": "firstParty"})
         monkeypatch.setattr(
             doctor, "_probe", AsyncMock(side_effect=[(0, "2.1.280"), (0, flags), (0, status)])
         )
-        assert (await doctor._cli("claude")).available is ready
+        state = await doctor._cli("claude")
+        assert state.available is ready
+        if ready:
+            assert state.version == "2.1.280"
+            assert state.model == "default"
+            assert [(model.id, model.efforts) for model in state.models] == [
+                ("default", ["medium", "max"]),
+                ("claude-new-model", ["high"]),
+            ]
     monkeypatch.setattr(
         doctor,
         "_probe",
-        AsyncMock(side_effect=[(0, "stdio://"), (0, "Logged in using an API key")]),
+        AsyncMock(side_effect=[(0, "0.172.0"), (0, "stdio://"), (0, "Logged in using an API key")]),
     )
     assert not (await doctor._cli("codex")).available
 
@@ -498,9 +526,9 @@ def test_cli_request_offers_only_supported_models_and_efforts_and_masks_opt_in_c
     assert req.effort == "medium" and not req.include_recent
     for invalid in [
         {"engine": "gemini"},
-        {"effort": "max"},
+        {"effort": "unadvertised"},
         {"temperature": 1},
-        {"model": "gpt-4o"},
+        {"model": "--untrusted"},
     ]:
         with pytest.raises(SchemaError):
             cli.CliRequest.model_validate(data | invalid)

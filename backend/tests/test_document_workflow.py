@@ -1068,3 +1068,191 @@ async def test_native_hwp_to_approved_excel_over_loopback(workflow, monkeypatch)
     assert approval.status_code == 200 and approval.json()["is_current"]
     copy = await client.get("/api/v1/files/" + approval.json()["draft_file_id"])
     assert inspect_target(copy.content, "Sheet1", "B4").expected_value == 15000
+
+
+@pytest.mark.anyio
+async def test_workbook_editor_download_and_manual_approval(workflow):
+    client, path, request, _, _ = workflow
+    root = f"{path.rsplit('/', 1)[0]}/workbooks/{request['workbook_id']}"
+    read = await client.get(root)
+    assert read.status_code == 200, read.text
+    view = read.json()
+    b4 = next(c for c in view["sheets"][0]["cells"] if c["address"] == "B4")
+    assert b4["editable"] and b4["value"] == 12000
+    body = {
+        "base_version_id": view["version"],
+        "changes": [{"sheet": "Sheet1", "cell": "B4", "value": 15000}],
+    }
+    saved = await client.post(root + "/edits", json=body)
+    assert saved.status_code == 201, saved.text
+    draft = saved.json()
+    assert draft["changes"][0]["origin"] == "user" and draft["changes"][0]["evidence_refs"] == []
+    assert (await client.post(root + "/edits", json=body)).status_code == 409
+    pending = (await client.get(root)).json()
+    assert pending["edit_id"] == draft["id"]
+    assert pending["edits"] == body["changes"]
+    url = f"{path}/{draft['id']}"
+    copy = await client.get(url + "/draft-file")
+    assert copy.status_code == 200 and "draft-" in copy.headers["content-disposition"]
+    assert inspect_target(copy.content, "Sheet1", "B4").expected_value == 15000
+    assert (await client.get(url + "/approved-file")).status_code == 404
+    for _ in range(2):
+        result = await client.post(url + "/approve", json={"base_version_id": view["version"]})
+        assert result.status_code == 200, result.text
+        assert result.json()["status"] == "APPROVED"
+    assert (await client.get(url + "/approved-file")).content == copy.content
+    assert (await client.get(root)).json()["edit_id"] is None
+
+
+@pytest.mark.anyio
+async def test_workbook_editor_masks_current_revision_and_expires_previous_preview(
+    workflow, monkeypatch
+):
+    client, path, request, _, _ = workflow
+    root = f"{path.rsplit('/', 1)[0]}/workbooks/{request['workbook_id']}"
+    view = (await client.get(root)).json()
+    old, new = "010-1234-5678", "010-2345-6789"
+    request = {**request, "cell": "A4"}
+
+    async def edit(value, expected=None):
+        saved = await client.post(
+            root + "/edits",
+            json={
+                "base_version_id": view["version"],
+                "expected_edit_id": expected,
+                "changes": [{"sheet": "Sheet1", "cell": "A4", "value": value}],
+            },
+        )
+        assert saved.status_code == 201, saved.text
+        return saved.json()["id"]
+
+    async def prepare(revision):
+        started = await client.post(path, json={**request, "edit_id": revision})
+        assert started.status_code == 201, started.text
+        run = started.json()
+        url = path + "/" + run["id"]
+        body = {"engine": "managed", "evidence_refs": [run["evidence"][0]["evidence_ref"]]}
+        result = await client.post(url + "/preview", json=body)
+        assert result.status_code == 200, result.text
+        return url, body, result.json()
+
+    monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "gpt-6.2-astra")
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "dummy-test-credential")
+    monkeypatch.setattr(engines, "active_profile", lambda: (Path("verified-ner"), "synthetic"))
+    monkeypatch.setattr(engines, "ner_spans", lambda _: [])
+    calls = []
+
+    def transport(request):
+        calls.append(request)
+        return httpx.Response(503)
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        engines.httpx,
+        "AsyncClient",
+        lambda **kw: real(transport=httpx.MockTransport(transport), **kw),
+    )
+    first = await edit(old)
+    former, body, preview = await prepare(first)
+    second = await edit(new, first)
+    assert (
+        await client.post(
+            former + "/execute",
+            json={
+                **body,
+                "preview_id": preview["preview_id"],
+                "allow_external": True,
+            },
+        )
+    ).status_code == 409
+    assert calls == []
+    current_url, current_body, current = await prepare(second)
+    assert old not in current["body"] and new not in current["body"]
+    assert "현재 값" in current["body"]
+    assert new not in preview["body"] and old not in preview["body"]
+    rejected = await client.post(
+        current_url + "/execute",
+        json={
+            **current_body,
+            "preview_id": current["preview_id"],
+            "allow_external": True,
+        },
+    )
+    assert rejected.status_code >= 400
+    assert len(calls) == 1
+    assert calls[0].content.decode() == current["body"]
+
+
+@pytest.mark.anyio
+async def test_hancom_page_is_an_isolated_local_image(workflow):
+    client, path, request, _, _ = workflow
+    if not (Path(__file__).resolve().parents[1] / ".bin/kordoc/node_modules/kordoc").is_dir():
+        pytest.skip("requires the bundled kordoc package")
+    response = await client.get(f"{path.rsplit('/', 1)[0]}/hancom/{request['source_id']}/page/1")
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "image/svg+xml"
+    assert "sandbox" in response.headers["content-security-policy"]
+    assert response.headers["cache-control"] == "no-store"
+    assert "15000" in response.text
+
+
+@pytest.mark.anyio
+async def test_workbook_editor_restores_a_room_vault_and_keeps_the_upload(workflow, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.repositories import file_pseudonym
+    from app.services.pii.file_keysets import seal_vault
+    from pipeline.file_pseudonyms import Vault, mask
+
+    client, path, request, _, other_room = workflow
+    phone = "010-1234-5678"
+    raw = patch(BOOK, inspect_target(BOOK, "Sheet1", "A4"), phone)
+    room_url = path.removesuffix("/documents/runs")
+    room_id = UUID(room_url.rsplit("/", 1)[1])
+    vault = Vault()
+
+    def detect_phone(text):
+        start = text.find(phone)
+        return [] if start < 0 else [(start, start + len(phone))]
+
+    data, report = mask(raw, ".xlsx", detect=detect_phone, vault=vault)
+    assert report.changed == 1
+    assert "[FILE_PII_" in inspect_target(data, "Sheet1", "A4").expected_value
+    ciphertext = seal_vault(vault, room=room_id, revision=1, secret=settings.SECRET_KEY)
+
+    async def keyset(_, room):
+        return SimpleNamespace(ciphertext=ciphertext, revision=1) if room == room_id else None
+
+    monkeypatch.setattr(file_pseudonym, "read", keyset)
+    uploaded = await client.post(
+        "/api/v1/files/upload", files={"file": ("masked.xlsx", data, XLSX)}
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    book = uploaded.json()["id"]
+    wrong = await client.get(f"/api/v1/conversations/{other_room.id}/documents/workbooks/{book}")
+    assert wrong.status_code == 400
+    root = f"{room_url}/documents/workbooks/{book}"
+    opened = await client.get(root)
+    assert opened.status_code == 200, opened.text
+    opened = opened.json()
+    assert (
+        next(c for c in opened["sheets"][0]["cells"] if c["address"] == "A4")["value"]
+        == "010-1234-5678"
+    )
+    result = await client.post(
+        root + "/edits",
+        json={
+            "base_version_id": book,
+            "changes": [{"sheet": "Sheet1", "cell": "A4", "value": "010-2345-6789"}],
+        },
+    )
+    assert result.status_code == 201, result.text
+    draft = result.json()
+    wrong_draft = await client.get(
+        f"/api/v1/conversations/{other_room.id}/documents/workbooks/{draft['draft_file_id']}"
+    )
+    assert wrong_draft.status_code == 404
+    copy = await client.get(f"{path}/{draft['id']}/draft-file")
+    assert inspect_target(copy.content, "Sheet1", "A4").expected_value == "010-2345-6789"
+    original = await client.get(f"/api/v1/files/{book}?disposition=attachment")
+    assert original.content == data

@@ -241,7 +241,8 @@
   gap: 28px;
   padding-block: clamp(40px, 5.5vw, 78px);
 }
-.start h2 {
+.start h2,
+.downloads h2 {
   font-family: var(--font-display), system-ui, sans-serif;
   font-size: clamp(30px, 3.6vw, 49px);
   font-weight: 590;
@@ -249,13 +250,20 @@
   letter-spacing: -0.045em;
   margin: 0;
 }
-.start p {
+.start p,
+.downloads p {
   margin: 10px 0 0;
   color: var(--landing-muted);
   word-break: keep-all;
 }
 .startInner > div:first-child {
   max-width: 33rem;
+}
+.downloadActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 16px;
 }
 .commands {
   min-width: 0;

@@ -72,6 +72,7 @@ jobs:
           node_version=$(node -p 'require("./package.json").devDependencies.node')
           cmp "notices/node-v$node_version-LICENSE" "$runtime/NODE-LICENSE"
           test ! -e "$runtime/backend/.bin/archify"
+          node -e 'if (require(process.argv[1]).source_commit !== process.env.GITHUB_SHA) process.exit(1)' "$runtime/desktop-release.json"
           "$runtime/python/bin/python3" -I -c 'from importlib.util import find_spec; assert not find_spec("pip") and not find_spec("ensurepip")'
           POOKA_SMOKE_EXECUTABLE="$executable" npm run test:smoke
           (cd dist && shasum -a 256 "${image#dist/}" > SHA256SUMS)
@@ -91,6 +92,8 @@ jobs:
           $bundledNotice = (Get-FileHash "$runtime/NODE-LICENSE").Hash
           if ($expectedNotice -ne $bundledNotice) { throw 'Bundled Node.js notice does not match' }
           if (Test-Path "$runtime/backend/.bin/archify") { throw 'Archify must be absent from the release' }
+          $build = Get-Content "$runtime/desktop-release.json" -Raw | ConvertFrom-Json
+          if ($build.source_commit -ne $env:GITHUB_SHA) { throw 'Bundled source commit does not match' }
           & "$runtime/backend/.bin/officecli.exe" --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:smoke
@@ -102,6 +105,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $installers = @(Get-ChildItem dist -Filter *.exe -File)
           if ($installers.Count -ne 1) { throw 'Expected one Windows installer' }
+      - name: Install and run the Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Get-ChildItem dist -Filter *.exe -File
+          $installed = Join-Path $env:RUNNER_TEMP 'pooka-installer-check'
+          $process = Start-Process $installer.FullName -ArgumentList @('/S', "/D=$installed") -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer returned $($process.ExitCode)" }
+          $executable = Join-Path $installed 'pooka.exe'
+          if (-not (Test-Path $executable -PathType Leaf)) { throw 'The installer did not install pooka.exe' }
+          $env:POOKA_SMOKE_EXECUTABLE = $executable
+          npm run test:smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sum = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path $PWD.Path 'dist/SHA256SUMS'), "$sum  $($installer.Name)`n")
       - uses: actions/upload-artifact@v4
         with:
           name: pooka-${{ runner.os }}-${{ runner.arch }}

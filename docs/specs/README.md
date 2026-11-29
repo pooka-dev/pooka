@@ -11,6 +11,7 @@
 | 로컬 CLI가 호출하는 Archify 도구 | [stdio MCP와 실행 조건](../integration.md#local-cli-agents) |
 | 채팅 첨부파일, HWP·HWPX, 원본 다운로드 | [파일 처리](../file-processing.md) |
 | Electron 트레이·로컬 저장·시간대 예약·로그인 인계 | [데스크톱 사용과 웹 수집](desktop-runtime.md) |
+| 데스크톱 안정판 다운로드와 버전 확인 | [설치 파일과 업데이트](desktop-runtime.md#설치-파일과-업데이트) |
 | 문서 정규화·셀 변경·출처·버전 승인 및 복원 | [문서 검토](document-review.md) |
 | Claude Code·Codex 일반 채팅, 모델·노력 수준과 전송 | [구독형 CLI 실행](protected-runtime.md#채팅방의-실행기) |
 | 실행 중 CLI 응답을 보는 세션 보기 패널 | [실행 중 CLI 세션 보기](protected-runtime.md#실행-중-cli-세션-보기) |

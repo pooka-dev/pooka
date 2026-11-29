@@ -1,20 +1,6 @@
 name: Production Release
 
-# Runs only when vars.RELEASE_ENABLED == 'true'.
-# Manual run (Actions UI "Run workflow" or `gh workflow run prod-release.yml -f bump=minor`).
-#   1. Create a release commit (frontend · desktop package.json + lockfiles, backend pyproject.toml + uv.lock) on top of the latest canary (= the build verified on sandbox)
-#   2. vX.Y.Z tag + GitHub Release (latest) — notes = every change since the previous stable
-#   3. Force-with-lease push main to the release commit
-#   4. Remove the accumulated canary pre-releases / tags (up to the released base)
-# Desktop installers are not built here — run "Local desktop installers" (desktop-package.yml) for the tag.
-#
-# A full re-run / new run after the tag push is blocked by release.mjs (the base canary is already part of vX.Y.Z).
-# If a later step failed, create the GitHub Release for that tag manually.
-# If hotfix commits that exist only on main are missing from develop, the force push would drop them — release.mjs blocks it.
-# It passes when the same patch was cherry-picked to develop. Use skip_main_check only when those commits may be lost.
-# If only docs / ci commits landed since the previous stable, release / deploy are skipped (release.mjs NON_DEPLOY_TYPES).
-# push / tag / release = GitHub App token (vars.RELEASE_APP_ID + secrets.RELEASE_APP_PRIVATE_KEY).
-# The App must be a bypass actor for the main / develop protection rules. Pushes made with the App token trigger workflows.
+# Prepare a stable tag and draft. The stable desktop promotion workflow publishes after both install checks.
 
 on:
   workflow_dispatch:
@@ -45,10 +31,6 @@ jobs:
     if: vars.RELEASE_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    outputs:
-      skip: ${{ steps.plan.outputs.skip }}
-      tag: ${{ steps.plan.outputs.tag }}
-      canary_tags: ${{ steps.plan.outputs.canary_tags }}
     steps:
       - name: Generate GitHub App Token
         id: app-token
@@ -109,34 +91,4 @@ jobs:
         env:
           TAG: ${{ steps.plan.outputs.tag }}
           NOTES: ${{ steps.plan.outputs.notes_file }}
-        run: gh release create "$TAG" --latest --verify-tag --title "$TAG" --notes-file "$NOTES"
-
-  # Canary cleanup runs only after the release (tag + GitHub Release) succeeds — on failure the canaries stay so a re-run can recover.
-  cleanup-canaries:
-    needs: release
-    if: needs.release.outputs.skip != 'true' && needs.release.outputs.canary_tags != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      CANARY_TAGS: ${{ needs.release.outputs.canary_tags }}
-    steps:
-      - name: Generate GitHub App Token
-        id: app-token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ vars.RELEASE_APP_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-
-      - name: Remove canary pre-releases
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          # Tag left without a release → delete the ref directly. Already removed (re-run) → ignore.
-          for t in $CANARY_TAGS; do
-            gh release delete "$t" --yes --cleanup-tag \
-              || gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$t" \
-              || true
-          done
+        run: gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file "$NOTES"

@@ -1,0 +1,176 @@
+name: Publish verified desktop stable
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable tag with tested installer assets
+        required: true
+        type: string
+
+concurrency:
+  group: release-prod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag }}
+
+jobs:
+  verify:
+    if: vars.RELEASE_ENABLED == 'true'
+    permissions:
+      # GitHub exposes private drafts only to actors with push access.
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos
+            os: macos-15
+            pattern: '*.dmg'
+          - platform: windows
+            os: windows-latest
+            pattern: '*.exe'
+    runs-on: ${{ matrix.os }}
+    env:
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - name: Validate stable tag
+        shell: bash
+        run: '[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Download the private draft attachments
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PATTERN: ${{ matrix.pattern }}
+        run: |
+          test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = false
+          gh release download "$TAG" --dir candidate --pattern "$PATTERN" --pattern "$PLATFORM-acceptance.json"
+      - name: Verify the installed candidate identity
+        shell: bash
+        run: |
+          set -o pipefail
+          node .github/scripts/verify-desktop-release.mjs "$TAG" candidate "$PLATFORM" | tee "$PLATFORM.sha256"
+      - name: Verify the macOS signature and stapled ticket
+        if: matrix.platform == 'macos'
+        shell: bash
+        env:
+          APPLE_TEAM: ${{ vars.POOKA_MACOS_TEAM_ID }}
+        run: |
+          [[ "$APPLE_TEAM" =~ ^[A-Z0-9]{10}$ ]]
+          image="candidate/pooka-${TAG#v}-macos-arm64.dmg"
+          codesign --verify --strict -R "anchor apple generic and certificate leaf[subject.OU] = \"$APPLE_TEAM\"" "$image"
+          xcrun stapler validate "$image"
+          hdiutil verify "$image"
+          mount=$(mktemp -d)
+          hdiutil attach "$image" -mountpoint "$mount" -nobrowse -readonly
+          trap 'hdiutil detach "$mount"; rmdir "$mount"' EXIT
+          app="$mount/pooka.app"
+          codesign --verify --deep --strict "$app"
+          lipo "$app/Contents/MacOS/pooka" -verify_arch arm64
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "${TAG#v}"
+          node .github/scripts/verify-desktop-release.mjs "$TAG" candidate macos "$app/Contents/Resources/runtime/desktop-release.json"
+      - name: Verify the Windows signature
+        if: matrix.platform == 'windows'
+        env:
+          EXPECTED_SIGNER: ${{ vars.POOKA_WINDOWS_CERT_SHA256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:TAG.Substring(1)
+          $installer = Get-Item "candidate/pooka-$version-windows-x64.exe"
+          $signature = Get-AuthenticodeSignature $installer.FullName
+          if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate) { throw 'Invalid installer signature' }
+          $actual = $signature.SignerCertificate.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256)
+          if ($actual -ne $env:EXPECTED_SIGNER) { throw 'Installer publisher differs from the configured signer' }
+          $installed = Join-Path $env:RUNNER_TEMP 'pooka-verified-stable'
+          $process = Start-Process $installer.FullName -ArgumentList @('/S', "/D=$installed") -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer returned $($process.ExitCode)" }
+          $exe = Get-Item (Join-Path $installed 'pooka.exe')
+          $info = $exe.VersionInfo
+          if ("$($info.ProductMajorPart).$($info.ProductMinorPart).$($info.ProductBuildPart)" -ne $version) { throw 'Installed application version differs from the tag' }
+          $runtime = Join-Path $installed 'resources/runtime/desktop-release.json'
+          node .github/scripts/verify-desktop-release.mjs $env:TAG candidate windows $runtime
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}-verified-checksum
+          path: ${{ matrix.platform }}.sha256
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-verified-checksum'
+          merge-multiple: true
+      - name: Verify the private release archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = false
+          gh release download "$TAG" --dir candidate --pattern '*.dmg' --pattern '*.exe' --pattern '*-acceptance.json' --pattern 'THIRD_PARTY_NOTICES.md' --pattern '*-sbom.json'
+          test -s candidate/macos-sbom.json && test -s candidate/windows-sbom.json
+          cmp THIRD_PARTY_NOTICES.md candidate/THIRD_PARTY_NOTICES.md
+          node .github/scripts/verify-desktop-release.mjs "$TAG" candidate > SHA256SUMS
+          cat macos.sha256 windows.sha256 | diff - SHA256SUMS
+          if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fxq SHA256SUMS; then
+            gh release download "$TAG" --dir candidate --pattern SHA256SUMS
+            cmp SHA256SUMS candidate/SHA256SUMS
+          else
+            test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+            gh release upload "$TAG" SHA256SUMS
+          fi
+          gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Ei '\.(dmg|exe)$' | sort > installer-names.txt
+          printf '%s\n' "pooka-${TAG#v}-macos-arm64.dmg" "pooka-${TAG#v}-windows-x64.exe" | sort | diff - installer-names.txt
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: publisher
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            desktop
+      - name: Create a token for the public downloads repository
+        id: downloads-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: pooka-dev
+          repositories: pooka-downloads
+          permission-contents: write
+      - name: Publish the private archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
+          if [[ "$is_draft" == true ]]; then
+            gh release edit "$TAG" --draft=false --latest
+          fi
+      - name: Publish the public download assets
+        env:
+          GH_TOKEN: ${{ steps.downloads-token.outputs.token }}
+        run: node publisher/.github/scripts/publish-desktop-release.mjs "$TAG" candidate SHA256SUMS public-assets

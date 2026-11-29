@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { convertToHwpx, detectFormat, detectOle2Format, detectZipFormat, parse } from "kordoc";
+import { convertToHwpx, detectFormat, detectOle2Format, detectZipFormat, parse, renderDocument } from "kordoc";
 
 async function detectDocumentType(input) {
   const container = detectFormat(input);
@@ -12,7 +12,7 @@ function hancomType(type) {
   return type === "hwp3" ? "hwp" : type;
 }
 
-const [filename, expectedType, output] = process.argv.slice(2);
+const [filename, expectedType, output, page] = process.argv.slice(2);
 if (expectedType !== "hwp" && expectedType !== "hwpx") {
   process.exit(2);
 }
@@ -24,7 +24,15 @@ if (hancomType(detectedType) !== expectedType) {
   process.exit(2);
 }
 
-if (output === "hwpx" && expectedType === "hwp") {
+if (output === "svg") {
+  const index = Number(page);
+  if (detectedType === "hwp3" || !Number.isInteger(index) || index < 1 || index > 100) {
+    process.exit(2);
+  }
+  const result = await renderDocument(input, { format: "svg", pages: [index], maxImageBytes: 1024 * 1024 });
+  if (result.assets.length !== 1) process.exit(2);
+  process.stdout.write(result.assets[0].data);
+} else if (output === "hwpx" && expectedType === "hwp") {
   const converted = await convertToHwpx(input, { engine: "kordoc" });
   process.stdout.write(converted.mode === "preserve" ? "P" : "C");
   process.stdout.write(Buffer.from(converted.data));

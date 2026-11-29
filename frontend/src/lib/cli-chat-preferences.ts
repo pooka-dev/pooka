@@ -1,10 +1,11 @@
 import { apiClient } from "@/lib/api-client";
 
-export type Effort = "low" | "medium" | "high";
+export type Effort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 
 export interface CliChatPreference {
   engine: string;
   effort: Effort;
+  model?: string | null;
 }
 
 const pendingSaves = new Map<string, Promise<unknown>>();

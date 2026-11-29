@@ -11,15 +11,25 @@ make install officecli archify kordoc
 make desktop
 ```
 
-깨끗한 체크아웃에서 설치본을 만들려면 먼저 `make officecli kordoc`를 실행한다. `make desktop-package`는 프런트엔드를 빌드하고 CPython, Node, 준비한 문서 런타임, 라이선스 고지를 앱에 스테이징한다. macOS에서는 DMG, Windows에서는 NSIS 설치 파일이 `desktop/dist/`에 생성된다. 기본 번들은 CPU용 OCR·NER 라이브러리를 포함한다. NER 가중치는 사용자가 선택해 별도로 설치한다. 작은 빌드는 `POOKA_DESKTOP_EXTRAS='' make desktop-package`로 만들 수 있다.
+깨끗한 체크아웃에서 설치본을 만들려면 먼저 `make officecli kordoc`를 실행한다. `make desktop-package`는 프런트엔드를 빌드하고 CPython, Node, 준비한 문서 런타임, 라이선스 고지를 앱에 스테이징한다. macOS에서는 DMG, Windows에서는 NSIS 설치 파일이 `desktop/dist/`에 생성된다. 기본 번들은 고정한 VeilKit 코어와 CPU용 한국어 NER·가중치를 포함한다. 이미지 OCR은 별도 빌드 선택 사항이다. 작은 빌드는 `POOKA_DESKTOP_EXTRAS='' make desktop-package`로 만들 수 있다.
 
 Electron과 WebKit 기본 패키지는 Archify 런타임을 제외하며 다이어그램 도구가 비활성화된다. 로컬 검증용으로 포함하려면 `make archify` 후 패키징 명령에 `POOKA_DESKTOP_BUNDLE_ARCHIFY=1`을 지정한다. Next.js는 원본 URL에서 이미지를 제공하며 Sharp와 libvips는 배포 번들에서 제외된다. [배포 결정](../adr/0012-release-runtime-dependencies.md)
 
 설치 리소스의 `runtime/bundled-skills.json`에는 OfficeCLI, kordoc, ego-browser와 선택해 포함한 Archify의 지시 파일, 공급자·버전·라이선스와 런타임을 기록한다. ego-browser는 사용자가 설치하는 외부 런타임으로 표시한다. 스테이징은 지시·고지·런타임 파일과 고정 버전을 검사하며 포함된 도구로 HWP·HWPX 추출과 Archify 출력을 각각 실행한다. [번들 검사](../../desktop/bundled-skills.cjs)
 
+**설정 → 실행 환경 → 앱 정보**에는 설치한 POOKA·VeilKit 버전, 운영체제, 아키텍처와 현재 SQLite 마이그레이션을 표시한다. **진단 JSON 저장**은 이 정보와 실행기별 설치·인증·보호 가능 상태를 현재 기기에 내려받는다. 원본 파일, 계정, 토큰, 금고와 모델 목록은 진단 파일에 담지 않는다.
+
 `npm --prefix desktop run test:smoke`는 임시 프로필에서 패키지 앱을 두 번 기동해 번들 목록과 채팅·접근 제어·로컬 파일 재열기를 검사한다. macOS DMG를 읽기 전용으로 마운트한 뒤에는 `POOKA_SMOKE_EXECUTABLE`에 이미지 안의 `pooka.app/Contents/MacOS/pooka` 절대 경로를 지정한다. CI는 arm64 실행 파일과 번들 고지를 확인하고 통과한 DMG의 SHA-256을 함께 저장한다. Windows CI는 풀어 놓은 앱에서 스모크를 실행한 뒤 해당 앱으로 NSIS 설치 파일을 만든다. [로컬 실행과 모델 설정](protected-runtime.md)
 
 [Archify로 보는 문서 검토와 웹 예약](../../.archify/architecture-agent-pipeline-20261125-142704/agent-pipeline.html)
+
+정식 릴리스는 동일 태그의 서명 DMG와 EXE를 각 OS에서 설치·업데이트·복구로 검증한 뒤 한 초안에서 함께 공개한다. [출시 작업과 검증 기록 형식](../desktop-release.md)
+
+### 설치 파일과 업데이트
+
+제품 랜딩의 **pooka 다운로드**에서 Apple Silicon Mac용 DMG 또는 Windows x64용 EXE를 받는다. 플랫폼별 주소는 같은 이름을 유지하고 GitHub가 마지막으로 지정한 최신 안정판을 내려준다. **모든 릴리스**에서 이전 버전과 체크섬을 조회할 수 있다. 첫 공개 전에는 준비 상태와 릴리스 목록을 표시한다. [고정 다운로드 주소](../desktop-release.md#public-download-links)
+
+설치된 Electron 앱에서 **트레이 → 업데이트 확인…**을 누르면 공개 GitHub 저장소에 최신 안정판 버전과 첨부 목록을 한 번 요청한다. 요청에 앱 데이터나 로그인 자격 증명을 담지 않는다. 더 높은 버전이 있으면 현재 버전과 새 버전을 표시한다. **브라우저에서 다운로드**를 누르면 표시한 버전의 해당 플랫폼 설치 파일이 기본 브라우저에서 내려받아진다. 네트워크 오류는 안내를 닫은 뒤 다시 확인할 수 있다. 업데이트는 앱을 종료한 뒤 받은 설치 파일을 실행한다. [설치 및 업데이트 검증](../desktop-release.md#check-public-installation-and-upgrade)
 
 ### POOKA WebKit 후보
 
@@ -27,7 +37,7 @@ macOS 14 이상 Apple Silicon에서 `make desktop-webkit`으로 별도 POOKA Web
 
 ## 일반 채팅
 
-자신의 컴퓨터에서 Claude Code 또는 Codex에 먼저 로그인한다. 채팅의 실행기 설정에서 실행기와 노력 수준을 고른 다음, 실행기 이름이 표시된 보내기 버튼 또는 Enter로 보낸다. 방을 다시 열면 저장한 실행기·노력 수준을 불러오고, 완료한 최근 대화를 포함할지는 전송할 때마다 바꿀 수 있다. CLI가 설치되지 않았거나 계정·모델이 준비되지 않은 경우 실행 환경 점검에서 이유를 확인한다. 일반 채팅에는 모델 공급자 API 키를 입력할 필요가 없다. 원본 문서로 작업할 때는 같은 방의 **방 작업**에서 파일과 셀 범위를 지정한다. [지원 모델과 보호 경로](protected-runtime.md)
+자신의 컴퓨터에서 Claude Code 또는 Codex에 먼저 로그인한다. 채팅의 실행기 설정에서 실제 설치된 실행기가 보고한 모델과 노력 수준을 고른 다음, 실행기 이름이 표시된 보내기 버튼 또는 Enter로 보낸다. 방을 다시 열면 저장한 실행기·노력 수준을 불러오고, 완료한 최근 대화를 포함할지는 전송할 때마다 바꿀 수 있다. CLI가 설치되지 않았거나 계정·모델이 준비되지 않은 경우 실행 환경 점검에서 이유를 확인한다. 일반 채팅에는 모델 공급자 API 키를 입력할 필요가 없다. 원본 문서로 작업할 때는 같은 방의 **방 작업**에서 파일과 셀 범위를 지정한다. [지원 모델과 보호 경로](protected-runtime.md)
 
 ## 화면 구성과 키보드
 
