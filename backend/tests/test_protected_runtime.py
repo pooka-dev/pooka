@@ -36,6 +36,7 @@ from app.services.protected_runtime import (
 )
 from app.services.protected_runtime.models import CliTurn, RuntimePriority
 from app.services.protected_runtime.privacy import TOKEN, RestoredStream
+from pipeline.privacy import document
 
 
 @pytest.fixture(autouse=True)
@@ -120,13 +121,14 @@ def test_union_mask_priority_crossing_terms_and_nfkc_offsets():
         pytest.param(
             "", "010-12\ufe0f34-5678", "\u200b123", "T", id="mixed-boundaries-selector-and-space"
         ),
+        pytest.param("7\u3164", "010-12\u200b34-5678", "", "T", id="mixed-boundaries-left-only"),
         pytest.param(
             "", "4111-11\u316411-1111-1111", "\u31649", "C", id="mixed-boundaries-payment-card"
         ),
         pytest.param(
             "\ufb03 7\u200b",
             "９００１\ufe000１-１２３４５６７",
-            "\u3164987",
+            "\u3164986",
             "R",
             id="mixed-boundaries-resident-number",
         ),
@@ -148,6 +150,29 @@ def test_rule_matches_keep_numeric_boundaries_and_source_offsets(
         assert replacements == [(len(prefix), len(prefix + value), token)]
         assert masked == prefix + token + suffix
         assert vault.restore(masked) == original
+
+
+@pytest.mark.parametrize(
+    "public",
+    ["2026-1\u31641-30\u200b12", "12,3\u200b45\u3164원", "999\u3164999\u200b99999"],
+)
+def test_mixed_numeric_boundaries_preserve_public_values(public: str) -> None:
+    with DocumentVault() as vault:
+        assert vault.mask(public) == public
+
+
+def test_numeric_comparison_budget_fails_closed(monkeypatch) -> None:
+    monkeypatch.setattr(document, "_MAX_NUMERIC_COMPARISONS", 1)
+    replacements = []
+    with (
+        DocumentVault() as vault,
+        pytest.raises(ProtectionError, match="정형값 경계 비교"),
+    ):
+        vault.mask(
+            "7\u200b010-12\u316434-5678\ufe0f123",
+            on_replacement=lambda *span: replacements.append(span),
+        )
+    assert replacements == []
 
 
 def test_rule_matches_cover_an_email_that_may_continue_across_an_ignorable() -> None:

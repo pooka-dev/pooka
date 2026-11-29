@@ -496,10 +496,16 @@ async def test_structured_controls_match_the_previewed_wire_bytes(engine, receiv
         monkeypatch.setattr(engines, "run_isolated", run_isolated)
     monkeypatch.setattr(DocumentVault, "_new_scope", staticmethod(lambda: "cdef12345678"))
     amount = "\uff12\uff15\uff10\uff10\uff10"
+    mixed_phone = "010-12\ufe0f34-5678"
+    public_suffix = "\u200b123"
     args = _args(
         engine,
         terms={"target_ref": "TERM", "cdef": "TERM"},
-        evidence={"number": amount, "telephone": "010-0000-0000"},
+        evidence={
+            "number": amount,
+            "telephone": "010-0000-0000",
+            "mixed_telephone": mixed_phone + public_suffix,
+        },
     )
     shown = await engines.preview_protected_document(**args)
     assert receiver.dials == receiver.connections == 0 and not receiver.requests
@@ -518,6 +524,9 @@ async def test_structured_controls_match_the_previewed_wire_bytes(engine, receiv
     assert projection["evidence"][0]["text"] == amount
     token = projection["evidence"][1]["text"]
     assert "cdef" in token and TOKEN.fullmatch(token)
+    mixed = projection["evidence"][2]["text"]
+    assert TOKEN.fullmatch(mixed.removesuffix(public_suffix)) and mixed.endswith(public_suffix)
+    assert mixed_phone.encode() not in body
     with pytest.raises(PreviewExpiredError):
         await engines.run_protected_document(
             **args, allow_external=True, preview_id=shown["preview_id"]

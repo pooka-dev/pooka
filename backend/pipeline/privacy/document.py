@@ -10,13 +10,14 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from copy import copy
+from functools import lru_cache
 from typing import Self
 
 import ahocorasick
 from rapidfuzz.fuzz import ratio
 
 from pipeline.privacy.normalization import mark_ignorable_boundaries, strip_ignorable_with_offsets
-from pipeline.privacy.rules import detect
+from pipeline.privacy.rules import Match, detect
 
 HEADERS = {
     "성명": "PER",
@@ -93,6 +94,14 @@ _TITLE_NAME = re.compile(
     r"(?<![가-힣])([가-힣](?:[ \t]?[가-힣]){1,3})[ \t]+(?:대리|과장|팀장|부장)(?=님|에게|[은는이가을를과와도]|[^가-힣]|$)"
 )
 _MAX_FIELD = 32000
+_MAX_NUMERIC_COMPARISONS = 8192
+_MAX_NUMERIC_RULE_WIDTH = 37
+_MAX_NUMERIC_RULE_DIGITS = 19
+_RULE_LEFT_CONTEXT = 26
+_RULE_RIGHT_CONTEXT = 2
+_NUMERIC_LEFT_GAP = re.compile(r"[\d+\-.A-Z][\d+(MSROD]")
+_NUMERIC_RIGHT_GAP = re.compile(r"\d[\d.A-Z]")
+_NUMERIC_RULE_BODY = re.compile(r"[\d+().\sA-Z-]+")
 
 
 class ProtectionError(ValueError):
@@ -170,7 +179,67 @@ def _shadow(text: str) -> tuple[str, list[int]]:
     return _normalize_with_offsets(zip(source_indices, comparable, strict=True))
 
 
-def _rule_spans(text: str, compact: str, indices: list[int]) -> Iterator[tuple[int, int, str]]:
+def _mixed_numeric_spans(
+    compact: str, indices: list[int], protection_error: Callable[..., Exception]
+) -> Iterator[tuple[int, int, str]]:
+    gaps = [i for i in range(1, len(indices)) if indices[i] > indices[i - 1] + 1]
+    remaining = _MAX_NUMERIC_COMPARISONS
+
+    @lru_cache(maxsize=256)
+    def compare(view: str) -> list[Match]:
+        nonlocal remaining
+        if remaining == 0:
+            raise protection_error(message="한 발췌의 정형값 경계 비교가 너무 많습니다.")
+        remaining -= 1
+        return detect(view)
+
+    for i, edge in enumerate(gaps):
+        if i > 0 and _NUMERIC_RIGHT_GAP.fullmatch(compact, edge - 1, edge + 1):
+            interior = gaps[i - 1]
+            digits_begin = edge - _MAX_NUMERIC_RULE_DIGITS - 1
+            long_digit_run = digits_begin >= 0 and compact[digits_begin:edge].isdecimal()
+            if edge - interior < _MAX_NUMERIC_RULE_WIDTH and not long_digit_run:
+                begin = max(0, edge - _MAX_NUMERIC_RULE_WIDTH - _RULE_LEFT_CONTEXT)
+                for match in compare(compact[begin:edge]):
+                    start = begin + match.start
+                    if edge == begin + match.end and start < interior and match.kind != "EMAIL":
+                        yield start, edge, match.kind
+
+        if i + 1 == len(gaps) or not _NUMERIC_LEFT_GAP.fullmatch(compact, edge - 1, edge + 1):
+            continue
+        interior = gaps[i + 1]
+        if interior - edge >= _MAX_NUMERIC_RULE_WIDTH:
+            continue
+        context = compact[max(0, edge - _RULE_LEFT_CONTEXT) : edge] + "\0"
+        limit = edge + _MAX_NUMERIC_RULE_WIDTH
+        digits_end = edge + _MAX_NUMERIC_RULE_DIGITS
+        if len(compact) > digits_end and compact[edge : digits_end + 1].isdecimal():
+            limit = digits_end
+        else:
+            for match in compare(context + compact[edge : limit + _RULE_RIGHT_CONTEXT]):
+                end = edge + match.end - len(context)
+                if (
+                    match.start == len(context)
+                    and interior < end <= limit
+                    and match.kind != "EMAIL"
+                ):
+                    yield edge, end, match.kind
+
+        for j in range(i + 2, len(gaps)):
+            end = gaps[j]
+            if end > limit:
+                break
+            if end - edge < 7 or not _NUMERIC_RIGHT_GAP.fullmatch(compact, end - 1, end + 1):
+                continue
+            if _NUMERIC_RULE_BODY.fullmatch(compact, edge, end):
+                for match in compare(context + compact[edge:end]):
+                    if match.start == len(context) and match.end == len(context) + end - edge:
+                        yield edge, end, match.kind
+
+
+def _rule_spans(
+    text: str, compact: str, indices: list[int], protection_error: Callable[..., Exception]
+) -> Iterator[tuple[int, int, str]]:
     views = [(compact, indices)]
     bounded = mark_ignorable_boundaries(text)
     if bounded != text:
@@ -189,6 +258,12 @@ def _rule_spans(text: str, compact: str, indices: list[int]) -> Iterator[tuple[i
             if (start, end) not in seen:
                 seen.add((start, end))
                 yield start, end, _KINDS.get(match.kind, match.kind)
+    if bounded != text:
+        for first, last, kind in _mixed_numeric_spans(compact, indices, protection_error):
+            start, end = indices[first], indices[last - 1] + 1
+            if (start, end) not in seen:
+                seen.add((start, end))
+                yield start, end, _KINDS.get(kind, kind)
 
 
 class DocumentVault:
@@ -336,7 +411,7 @@ class DocumentVault:
                     for last, (width, kind, value) in index.iter(shadow):
                         start, end = indices[last - width + 1], indices[last] + 1
                         add(start, end, 1, kind, value)
-            for start, end, kind in _rule_spans(text, shadow, indices):
+            for start, end, kind in _rule_spans(text, shadow, indices, self._protection_error):
                 add(start, end, 2, kind)
             for name in _TITLE_NAME.finditer(shadow):
                 add(indices[name.start(1)], indices[name.end(1) - 1] + 1, 3, "PER")
