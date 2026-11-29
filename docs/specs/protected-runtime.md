@@ -111,7 +111,9 @@ pooka 백엔드와 독립 설치용 `pooka-pipeline-privacy`는 `regex`를 직�
 
 완성된 한국어 웹 변경 요약은 복원한 한글 이름 바로 뒤의 은·는, 이·가, 을·를, 과·와, 으로·로를 받침에 맞춘다. 원문에서 그대로 인용한 표현, 코드·인용 구간과 발음을 결정하기 어려운 값은 보존한다. CLI 스트림과 Excel 셀은 원래 값 그대로 복원한다.
 
-문서 미리보기·실행 API에서 금고가 정규화된 빈 보호 용어를 발견하면 HTTP 422 `PROTECTION_BLOCKED`를 반환한다. 기존 메시지에 `error.details.reason`의 `EMPTY_PROTECTION_TERM`, `locations`, `location_count`, `guidance`를 더한다. `locations`에 포함된 최대 32곳은 `target_ref`, `evidence_ref`, 방 사전의 입력 칸 종류 또는 이번 실행의 요청 항목 인덱스로 식별한다. 인덱스는 0부터 시작한다. 저장된 헤더가 채움 문자 등 제외 문자뿐인 값으로 바뀌면 HTTP 422 `COLUMN_SCHEMA_CHANGED`에 `reason`의 `EMPTY_PROTECTED_HEADER`, `target_ref`, `header_row`, `guidance`를 담는다. 오류 상세와 로그에는 셀·헤더·사전의 원래 표현을 싣지 않는다. 중복 키만 발견하면 기존 공용 오류를 반환한다. [문서 API 회귀](../../backend/tests/test_document_workflow.py)
+문서 미리보기·실행 API에서 금고가 정규화된 빈 보호 용어를 발견하면 HTTP 422 `PROTECTION_BLOCKED`를 반환한다. 기존 메시지에 `error.details.reason`의 `EMPTY_PROTECTION_TERM`, `locations`, `location_count`, `guidance`를 더한다. `locations`에 포함된 최대 32곳은 `target_ref`, `evidence_ref`, 방 사전의 입력 칸 종류 또는 이번 실행의 요청 항목 인덱스로 식별한다. 인덱스는 0부터 시작한다. 빈 키와 중복 키가 함께 있으면 입력 순서와 관계없이 빈 키를 먼저 안내한다. 중복 키만 발견하면 기존 공용 오류를 반환한다.
+
+오류 위치에 해당하는 입력을 수정하거나 근거 파일을 교체한다. 미리보기 실패에는 새 미리보기를, 실행권을 얻은 뒤 금고 검사가 실패한 경우에는 새 작업을 안내한다. 저장된 헤더가 채움 문자 등 제외 문자뿐인 값으로 바뀌면 HTTP 422 `COLUMN_SCHEMA_CHANGED`에 `reason`의 `EMPTY_PROTECTED_HEADER`, `target_ref`, `header_row`, `guidance`를 담는다. 오류 상세와 로그에는 셀·헤더·사전의 원래 표현을 싣지 않는다. [문서 API 회귀](../../backend/tests/test_document_workflow.py)
 
 ### 알려진 한계
 
@@ -121,6 +123,7 @@ pooka 백엔드와 독립 설치용 `pooka-pipeline-privacy`는 `regex`를 직�
 - 원문과 정규화 토큰 창을 함께 추론하면 준비 시간이 늘어난다. 고정 한국어 NER에서 매 줄에 U+FFA0가 있는 12,000자 합성 문장은 1.5초 준비 제한에 도달해 발신을 중단했다.
 - 원문과 정규화 본문의 한국어 NER 탐지 범위를 합칠 때, 인명과 한글 채움 문자로만 구분된 공개 단어의 일부도 가려질 수 있다. 고정 모델은 합성 입력 `김민수ㅤCorp 발표`에서 이름과 U+3164에 이어 `Cor`까지 가렸다. 합성 XLSX 셀의 `김ﾠ민수에게`에서는 이름에 붙은 조사까지 가려졌다.
 - 선택한 보호 열의 셀, 보호 헤더로 인식된 한컴 근거 열의 값, 이전 방 사전 항목이 제외 문자로만 구성되면 금고를 열 수 없어 해당 문서 실행을 중단한다. 한컴의 보호 용어는 출처 문서 전체에서 수집하므로 그 셀의 발췌 선택만 해제해도 차단은 계속된다. 저장한 Excel 헤더가 채움 문자로 바뀌는 경우에는 헤더 변경 검사에서 먼저 차단한다. 실패한 미리보기는 새 승인 ID를 발급하지 않고, 실행권을 얻은 기기 내 직접 실행이 금고에서 실패하면 `FAILED`가 된다. 업로드와 직전 확정본은 유지한다. 수정한 셀·근거·방 사전으로 다시 준비하고 새 미리보기에서 발신을 검토한다. [복구 정책](../adr/0004-outbound-privacy-boundary.md#빈-보호값에서의-복구)
+- 보호 열 셀에서 제외 문자를 제거한 뒤 공백, 구분자 또는 한 글자가 남으면 그 문자가 보호 용어로 등록될 수 있다. U+3164 뒤에 공백 한 칸, 하이픈 또는 숫자 `1`을 붙인 합성 셀은 각각 문서의 공개 근거에 나타난 같은 문자를 가렸다. [과마스킹 재현](../../backend/tests/test_document_workflow.py)
 
 ### 선택형 한국어 CPU NER
 
