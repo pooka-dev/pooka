@@ -70,12 +70,14 @@ def _find(text: str) -> list[tuple[int, int]]:
 
 @pytest.fixture
 def pinned_ner_manifest(monkeypatch):
-    if not (manifest := os.environ.get("POOKA_PINNED_NER_TEST_MANIFEST")):
+    if manifest := os.environ.get("POOKA_PINNED_NER_TEST_MANIFEST"):
+        monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST", Path(manifest))
+        monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST_SHA256", MANIFEST_SHA256)
+    path, digest = active_profile()
+    if path is None or digest != MANIFEST_SHA256:
         pytest.skip("set POOKA_PINNED_NER_TEST_MANIFEST to the pinned Korean CPU NER manifest")
     pytest.importorskip("onnxruntime")
     pytest.importorskip("tokenizers")
-    monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST", Path(manifest))
-    monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST_SHA256", MANIFEST_SHA256)
 
 
 @pytest.mark.parametrize("ignored", ["\uffa0", "\u200b", "\u3164", "\u00ad", "\u2060", "\u034f"])
@@ -93,18 +95,20 @@ def test_pinned_ner_preserves_complete_name_before_normalization(pinned_ner_mani
     assert (3, 6, "PER") in ner_spans(original)
 
 
-@pytest.mark.parametrize("file_format", ["txt", "docx"])
+@pytest.mark.parametrize(
+    ("file_format", "gap"),
+    [
+        pytest.param("txt", "\uffa0", id="txt-halfwidth-filler"),
+        pytest.param("docx", "\uffa0", id="docx-halfwidth-filler"),
+        pytest.param("docx", "\u3164", id="docx-hangul-filler"),
+        pytest.param("docx", "\u034f", id="docx-combining-grapheme-joiner"),
+        pytest.param("docx", "", id="docx-plain"),
+    ],
+)
 def test_pinned_ner_protects_name_in_verified_file_copy(
-    pinned_ner_manifest, monkeypatch, file_format: str
+    pinned_ner_manifest, file_format: str, gap: str
 ) -> None:
-    if file_format == "docx":
-        # Isolate the Korean body text from the separate Office metadata false positives.
-        monkeypatch.setattr(
-            service,
-            "ner_spans",
-            lambda text: ner_spans(text) if re.search(r"[가-힣]", text) else [],
-        )
-    name = "김\uffa0민수"
+    name = f"김{gap}민수"
     sentence = f"담당자 {name}에게 연락하세요."
     data = (
         _docx(f"<w:p><w:r><w:t>{sentence}</w:t></w:r></w:p>")
@@ -117,13 +121,19 @@ def test_pinned_ner_protects_name_in_verified_file_copy(
     vault = Vault()
     copy, report = service._operate(request, data, vault, {})
     assert copy is not None
-    service._operate(request.model_copy(update={"operation": "verify"}), copy, vault, {})
-    assert report.changed == 1
-    restored, recovered = restore(copy, f".{file_format}", vault=vault)
+    assert report.changed == 1 and report.unresolved == 0
+    verified, verification = service._operate(
+        request.model_copy(update={"operation": "verify"}), copy, vault, {}
+    )
+    assert verified is None and verification.unresolved == 0
+    restored, recovered = service._operate(
+        request.model_copy(update={"operation": "restore"}), copy, vault, {}
+    )
+    assert restored is not None
     assert recovered.changed == 1 and recovered.unresolved == 0
     if file_format == "docx":
         with ZipFile(io.BytesIO(copy)) as archive:
-            assert name.encode() not in archive.read("word/document.xml")
+            assert all(name.encode() not in archive.read(part) for part in archive.namelist())
         with ZipFile(io.BytesIO(restored)) as archive:
             assert sentence.encode() in archive.read("word/document.xml")
     else:
@@ -138,8 +148,8 @@ def office_detectors(
         monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST", None)
         monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST_SHA256", "")
         monkeypatch.delenv("POOKA_BUNDLED_NER_MANIFEST", raising=False)
-    elif active_profile()[0] is None:
-        pytest.skip("Configure the pinned Korean NER profile to test desktop detection.")
+    else:
+        request.getfixturevalue("pinned_ner_manifest")
 
     @lru_cache(maxsize=1024)
     def detector(text: str, *, use_ner: bool = True) -> list[tuple[int, int]]:
@@ -391,8 +401,9 @@ def test_excel_uid_with_user_value_is_rejected_by_mask_and_verify(
     assert not vault.entries
 
 
+@pytest.mark.parametrize("gap", ["", "\u3164"], ids=["literal", "normalized-room-term"])
 def test_room_term_in_excel_sequence_uid_is_rejected_by_mask_and_verify(
-    office_detectors: tuple[Detector, Detector],
+    office_detectors: tuple[Detector, Detector], gap: str
 ) -> None:
     data = (_FIXTURES / "master.xlsx").read_bytes()
     part = "xl/worksheets/sheet1.xml"
@@ -402,7 +413,8 @@ def test_room_term_in_excel_sequence_uid_is_rejected_by_mask_and_verify(
     data = _with_office_parts(data, {part: etree.tostring(sheet)})
     detector, structure = office_detectors
     vault = Vault()
-    with service.DocumentVault({_SEQUENCE_UID.decode(): "TERM"}) as term_guard:
+    term = _SEQUENCE_UID.decode().replace("-0001-", f"-00{gap}01-")
+    with service.DocumentVault({term: "TERM"}) as term_guard:
         with pytest.raises(FileProtectionError, match="안전하게 바꿀 수 없는"):
             mask(
                 data,
@@ -582,6 +594,37 @@ def test_rules_include_veilkit_and_preserve_legacy_coverage() -> None:
 
 
 @pytest.mark.parametrize(
+    ("before", "protected", "after"),
+    [
+        pytest.param("사업자번호 ", "123-45\u3164-67891", "\u200b1 공개", id="business-right-gap"),
+        pytest.param(
+            "사업자번호 8\u200b", "123-45\u3164-67891", "\u200b1 공개", id="business-two-gaps"
+        ),
+        pytest.param("공개: <", "ali\u3164ce@example.test", ">\u200b1 공개", id="email-delimited"),
+        pytest.param("공개: ", "alice@exa\u3164mple.test", "\u200b1 공개", id="email-right-gap"),
+    ],
+)
+def test_file_copy_masks_mixed_gaps_without_taking_public_neighbors(
+    before: str, protected: str, after: str
+) -> None:
+    source = (before + protected + after).encode()
+
+    def detector(text: str) -> list[tuple[int, int]]:
+        with service.DocumentVault() as terms:
+            return service._detected_spans(text, terms, use_ner=False)
+
+    vault = Vault()
+    copy, masked = mask(source, ".txt", detect=detector, vault=vault)
+    assert masked.changed == 1
+    assert re.fullmatch(
+        re.escape(before) + r"\[FILE_PII_[0-9a-f]{32}\]" + re.escape(after), copy.decode()
+    )
+    verify(copy, ".txt", detect=detector, vault=vault)
+    restored, recovered = restore(copy, ".txt", vault=vault)
+    assert restored == source and recovered.changed == 1 and recovered.unresolved == 0
+
+
+@pytest.mark.parametrize(
     ("opening", "email", "closing"),
     [
         ("**", "in!fo@example.test", "**"),
@@ -733,9 +776,9 @@ def test_structure_only_office_still_requires_a_valid_ner_profile(
 
 
 @pytest.mark.anyio
-async def test_pseudonym_http_masks_an_ner_only_value_in_office(protected_room) -> None:
-    if active_profile()[0] is None:
-        pytest.skip("Configure the pinned Korean NER profile to test desktop detection.")
+async def test_pseudonym_http_masks_an_ner_only_value_in_office(
+    protected_room, pinned_ner_manifest
+) -> None:
     client, room, *_ = protected_room
     path = f"/api/v1/conversations/{room.id}/file-pseudonyms"
     value = "김민수".encode()
