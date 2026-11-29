@@ -15,6 +15,7 @@ from typing import Self
 import ahocorasick
 from rapidfuzz.fuzz import ratio
 
+from pipeline.privacy.normalization import strip_ignorable_with_offsets
 from pipeline.privacy.rules import detect
 
 HEADERS = {
@@ -122,9 +123,10 @@ def token_parts(token: str) -> tuple[str, int, str] | None:
 def token_shaped(text: str) -> bool:
     """Whether text holds a token shape that no restore can account for, without a vault.
 
-    Checked on NFKC text without format characters: a bracketed token in any casing, width or
-    spacing, the earlier `[PII` form, a token head `[P1#` or a tail with its index `1#d4]`. A
-    vault's restore also rejects its own tokens' inner parts left without brackets.
+    Checked on NFKC text after excluding format and default-ignorable characters: a bracketed
+    token in any casing, width or spacing, the earlier `[PII` form, a token head `[P1#` or a
+    tail with its index `1#d4]`. A vault's restore also rejects its own tokens' inner parts
+    left without brackets.
     """
     normalized = _shadow(text)[0]
     return bool(_RESERVED.search(normalized) or _TOKEN_FRAGMENT.search(normalized))
@@ -155,10 +157,9 @@ def alias_candidates(text: str, masters: Iterable[str], kind: str) -> list[tuple
 
 
 def _shadow(text: str) -> tuple[str, list[int]]:
+    comparable, source_indices = strip_ignorable_with_offsets(text)
     chars, indices = [], []
-    for i, char in enumerate(text):
-        if unicodedata.category(char) == "Cf":
-            continue
+    for i, char in zip(source_indices, comparable, strict=True):
         normalized = unicodedata.normalize("NFKC", char)
         chars.append(normalized)
         indices.extend([i] * len(normalized))
@@ -212,7 +213,7 @@ class DocumentVault:
     def _bare_inner(self, normalized: str) -> bool:
         """Whether a registered token's inner part (`P1#55`) appears without its brackets.
 
-        ``normalized`` is NFKC text without format characters and without the exact tokens.
+        ``normalized`` is NFKC text after excluding ignorable characters and exact tokens.
         Whitespace is ignored and the minted casing is required, so ordinary text such as a
         lowercase URL fragment (`/p1#ab`) or an issue number (`#12`) does not match.
         """

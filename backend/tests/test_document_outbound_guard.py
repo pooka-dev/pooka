@@ -34,31 +34,29 @@ from app.services.protected_runtime import (
 )
 from app.services.protected_runtime.isolated_claude import run_isolated, supported_binary
 from app.services.protected_runtime.outbound_guard import MaskedField, verify_masked_fields
-from app.services.protected_runtime.privacy import TOKEN, token_shaped
+from app.services.protected_runtime.privacy import TOKEN, RestoredStream, token_shaped
 from tests.test_document_workflow import NOTICE
 from tests.test_document_workflow import workflow as workflow
 
 EXTERNAL_ENGINES = ("managed", "company", "claude-managed")
 HOSTS = ("api.openai.com", "model.example.test")
 IGNORED_CHARACTERS = [
-    pytest.param("\u0600", True, id="format-only"),
-    pytest.param("\u200b", True, id="zero-width-space"),
-    pytest.param("\u034f", False, id="combining-grapheme-joiner"),
-    pytest.param("\ufe00", False, id="first-variation-selector"),
-    pytest.param("\ufe0f", False, id="last-variation-selector"),
-    pytest.param("\u180b", False, id="first-mongolian-selector"),
-    pytest.param("\u180c", False, id="second-mongolian-selector"),
-    pytest.param("\u180d", False, id="third-mongolian-selector"),
-    pytest.param("\u3164", False, id="hangul-filler"),
-    pytest.param("\uffa0", False, id="halfwidth-hangul-filler"),
-    pytest.param("\U000e0100", False, id="supplementary-variation-selector"),
+    pytest.param("\u0600", id="format-only"),
+    pytest.param("\u200b", id="zero-width-space"),
+    pytest.param("\u034f", id="combining-grapheme-joiner"),
+    pytest.param("\ufe00", id="first-variation-selector"),
+    pytest.param("\ufe0f", id="last-variation-selector"),
+    pytest.param("\u180b", id="first-mongolian-selector"),
+    pytest.param("\u180c", id="second-mongolian-selector"),
+    pytest.param("\u180d", id="third-mongolian-selector"),
+    pytest.param("\u3164", id="hangul-filler"),
+    pytest.param("\uffa0", id="halfwidth-hangul-filler"),
+    pytest.param("\U000e0100", id="supplementary-variation-selector"),
 ]
 
 
-@pytest.mark.parametrize(("ignored", "vault_matches"), IGNORED_CHARACTERS)
-def test_ignored_characters_in_protected_terms_and_aliases(
-    ignored: str, vault_matches: bool
-) -> None:
+@pytest.mark.parametrize("ignored", IGNORED_CHARACTERS)
+def test_ignored_characters_in_protected_terms_and_aliases(ignored: str) -> None:
     office = f"o\ufb03{ignored}ce"
     saffron = f"sa{ignored}\ufb00ron"
     prefix, separator, suffix = f"L{ignored}!", "?", f"/{ignored}R"
@@ -69,10 +67,6 @@ def test_ignored_characters_in_protected_terms_and_aliases(
             verify_masked_fields(vault, [(field, original)])
 
         projected = vault.mask(original, on_replacement=field.record_replacement)
-        if not vault_matches:
-            assert projected == original and not field.replacements
-            return
-
         office_token, alias_token = TOKEN.findall(projected)
         second_start = len(prefix + office + separator)
         assert field.replacements == [
@@ -84,22 +78,25 @@ def test_ignored_characters_in_protected_terms_and_aliases(
         verify_masked_fields(vault, [(field, projected)])
 
 
-@pytest.mark.parametrize(("ignored", "vault_matches"), IGNORED_CHARACTERS)
-def test_ignored_characters_inside_token_shapes(ignored: str, vault_matches: bool) -> None:
+@pytest.mark.parametrize("ignored", IGNORED_CHARACTERS)
+def test_ignored_characters_inside_token_shapes(ignored: str) -> None:
     with DocumentVault({"office": "ORG"}) as vault:
         token = vault.mask("office")
         damaged = token.replace("#", ignored + "#")
         assert vault.restore(token) == "office"
-        assert token_shaped(damaged) is vault_matches
-        if not vault_matches:
-            assert vault.mask(damaged) == vault.restore(damaged) == damaged
-            return
-
+        assert token_shaped(damaged)
         with pytest.raises(ProtectionError, match="예약된"):
             vault.mask(damaged)
-        for fragment in (damaged, damaged.split("#")[0] + "#", damaged[2:], damaged[1:-1]):
+        split = damaged.index("#")
+        for fragment in (damaged, damaged[: split + 1], damaged[2:], damaged[1:-1]):
             with pytest.raises(ProtectionError, match="수정되거나 불완전한"):
                 vault.restore(fragment)
+
+        stream = RestoredStream(vault)
+        stream.feed(damaged[:split])
+        stream.feed(damaged[split:])
+        with pytest.raises(ProtectionError, match="수정되거나 불완전한"):
+            stream.finish()
 
 
 @dataclass

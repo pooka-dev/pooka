@@ -4,7 +4,6 @@ import hashlib
 import json
 import unicodedata
 from bisect import bisect_left, bisect_right
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -12,10 +11,10 @@ import ahocorasick
 import regex
 
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
+from pipeline.privacy.normalization import is_ignorable_gap, strip_ignorable_with_offsets
 
 _MIN_DISTINCTIVE = 3
 _MAX_MATCHES_PER_FIELD = 8192
-_IGNORABLE = regex.compile(r"[\p{Default_Ignorable_Code_Point}\p{Cf}]+")
 _GRAPHEME = regex.compile(r"\X")
 _ACCENT = regex.compile(r"(?=\p{Diacritic})\p{M}")
 _MARKS = regex.compile(r"\p{M}+")
@@ -57,17 +56,7 @@ class _Comparison:
 
 
 def _comparison(text: str) -> _Comparison:
-    ignored = list(_IGNORABLE.finditer(text))
-    source_offsets: Sequence[int] = range(len(text))
-    if ignored:
-        kept = []
-        cursor = 0
-        for gap in ignored:
-            kept.extend(range(cursor, gap.start()))
-            cursor = gap.end()
-        kept.extend(range(cursor, len(text)))
-        source_offsets = kept
-        text = "".join(text[index] for index in kept)
+    text, source_offsets = strip_ignorable_with_offsets(text)
 
     chars: list[str] = []
     offsets: list[tuple[int, int]] = []
@@ -144,7 +133,7 @@ def _index(
 def _neighbor(original: str, position: tuple[int, int], boundary: int, *, left: bool) -> str:
     start, end = position
     gap = original[end:boundary] if left else original[boundary:start]
-    if gap and not _IGNORABLE.fullmatch(gap):
+    if gap and not is_ignorable_gap(gap):
         return ""
     return unicodedata.normalize("NFKC", original[start])
 
