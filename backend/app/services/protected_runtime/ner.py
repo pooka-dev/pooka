@@ -5,17 +5,21 @@ import json
 import os
 import re
 import threading
+from bisect import bisect_left
 from pathlib import Path
 from typing import Any
 
 from app.core.config import settings
 from app.services.protected_runtime.ner_bundle import MANIFEST_SHA256, default_bundle
 from app.services.protected_runtime.privacy import ProtectionError
+from pipeline.privacy.normalization import strip_ignorable_with_offsets
 
 _LOCK = threading.Lock()
 _STATE: tuple[str, Any, Any, list[str]] | None = None
 _TIMER: threading.Timer | None = None
 _GENERATION = 0
+_MAX_REUSED_WINDOWS = 64
+_WindowInputs = tuple[tuple[int, ...], ...]
 
 
 def _expire(generation: int) -> None:
@@ -74,6 +78,78 @@ def active_profile() -> tuple[Path | None, str]:
     return path, digest
 
 
+def _infer_spans(
+    text: str,
+    session: Any,
+    tokenizer: Any,
+    labels: list[str],
+    predictions: dict[_WindowInputs, list[int]] | None,
+    *,
+    source_edges: list[int] | None = None,
+) -> list[tuple[int, int, str]]:
+    import numpy as np
+
+    enc = tokenizer.encode(text)
+    spans = []
+    names = [item.name for item in session.get_inputs()]
+    windows = [enc, *enc.overflowing]
+    for window, part in enumerate(windows):
+        token_offsets = part.offsets
+        if source_edges is not None:
+            start = next((s for s, e in token_offsets if s < e), 0) if window else 0
+            end = (
+                next((e for s, e in reversed(token_offsets) if s < e), start)
+                if window + 1 < len(windows)
+                else len(text)
+            )
+            if not 0 <= start <= end <= len(text):
+                raise ProtectionError()
+            # The original character immediately before and after the window include edge gaps.
+            if source_edges[end + 1] - source_edges[start] == end - start + 1:
+                continue
+        inputs = {
+            "input_ids": part.ids,
+            "attention_mask": part.attention_mask,
+            "token_type_ids": part.type_ids,
+        }
+        key = None
+        indices = None
+        if predictions is not None:
+            key = tuple(tuple(inputs[name]) for name in names)
+            indices = predictions.get(key)
+        if indices is None:
+            feed = {name: np.array([inputs[name]], dtype=np.int64) for name in names}
+            scores = session.run(None, feed)[0]
+            if scores.shape != (1, len(part.ids), len(labels)) or not np.isfinite(scores).all():
+                raise ProtectionError()
+            indices = scores.argmax(-1)[0].tolist()
+            if (
+                predictions is not None
+                and key is not None
+                and len(predictions) < _MAX_REUSED_WINDOWS
+            ):
+                predictions[key] = indices
+        active: tuple[int, int, str] | None = None
+        for n, (start, end) in zip(indices, token_offsets, strict=True):
+            if not 0 <= start <= end <= len(text):
+                raise ProtectionError()
+            label = labels[n]
+            if label != "O" and start < end:
+                kind = label[2:]
+                if active and label.startswith("I-") and active[2] == kind:
+                    active = (active[0], end, kind)
+                else:
+                    if active:
+                        spans.append(active)
+                    active = (start, end, kind)
+            elif active:
+                spans.append(active)
+                active = None
+        if active:
+            spans.append(active)
+    return spans
+
+
 def ner_spans(text: str) -> list[tuple[int, int, str]]:
     global _STATE, _TIMER, _GENERATION
     path, digest = active_profile()
@@ -82,8 +158,7 @@ def ner_spans(text: str) -> list[tuple[int, int, str]]:
             raise ProtectionError(message="필수 NER 매니페스트 경로를 찾을 수 없습니다.")
         return []
     try:
-        import numpy as np
-
+        comparable, offsets = strip_ignorable_with_offsets(text)
         with _LOCK:
             if _STATE is None or digest != _STATE[0]:
                 _STATE = _load(path, digest)
@@ -94,36 +169,26 @@ def ner_spans(text: str) -> list[tuple[int, int, str]]:
             _TIMER = threading.Timer(300.0, _expire, args=(_GENERATION,))
             _TIMER.daemon = True
             _TIMER.start()
-            enc = tokenizer.encode(text)
-            spans = []
-            for part in [enc, *enc.overflowing]:
-                inputs = {
-                    "input_ids": part.ids,
-                    "attention_mask": part.attention_mask,
-                    "token_type_ids": part.type_ids,
-                }
-                feed = {
-                    i.name: np.array([inputs[i.name]], dtype=np.int64) for i in session.get_inputs()
-                }
-                scores = session.run(None, feed)[0]
-                if scores.shape != (1, len(part.ids), len(labels)) or not np.isfinite(scores).all():
-                    raise ProtectionError()
-                active: tuple[int, int, str] | None = None
-                for n, (start, end) in zip(scores.argmax(-1)[0], part.offsets, strict=True):
-                    label = labels[int(n)]
-                    if label != "O" and start < end:
-                        kind = label[2:]
-                        if active and label.startswith("I-") and active[2] == kind:
-                            active = (active[0], end, kind)
-                        else:
-                            if active:
-                                spans.append(active)
-                            active = (start, end, kind)
-                    elif active:
-                        spans.append(active)
-                        active = None
-                if active:
-                    spans.append(active)
-            return spans
+            if comparable == text:
+                return _infer_spans(text, session, tokenizer, labels, None)
+            predictions: dict[_WindowInputs, list[int]] = {}
+            # Removing a gap can change token boundaries and shorten a previously detected entity.
+            original = _infer_spans(text, session, tokenizer, labels, predictions)
+            normalized = _infer_spans(
+                comparable,
+                session,
+                tokenizer,
+                labels,
+                predictions,
+                source_edges=[-1, *offsets, len(text)],
+            )
+
+        spans = {(offsets[start], offsets[end - 1] + 1, kind) for start, end, kind in normalized}
+        for start, end, kind in original:
+            first = bisect_left(offsets, start)
+            last = bisect_left(offsets, end, lo=first)
+            if first < last:
+                spans.add((offsets[first], offsets[last - 1] + 1, kind))
+        return sorted(spans)
     except Exception as exc:
         raise ProtectionError(message="필수 NER 검사를 완료하지 못했습니다.") from exc

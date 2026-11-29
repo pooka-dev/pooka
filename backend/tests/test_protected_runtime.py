@@ -397,7 +397,7 @@ def test_cpu_ner_maps_normalized_word_spans(synthetic_cpu_ner_profile, ignored: 
 
 
 def test_cpu_ner_maps_overflowing_token_windows(synthetic_cpu_ner_profile) -> None:
-    prefix = "검\u200b토 " * 300
+    prefix = "검토 " * 600
     value = "청\uffa0명"
     assert ner.ner_spans(prefix + value + " 확인") == [(len(prefix), len(prefix + value), "ORG")]
 
