@@ -323,7 +323,12 @@ async def test_real_sqlite_room_alias_and_priorities_survive_restart_and_do_not_
                 db, a.id, PriorityUpdate(task="document", order=["claude", "local"])
             )
         async with sessions.begin() as db:
-            assert await room_dictionary(db, room.id) == ({"가람": "ORG"}, {"가람": "가람기업"})
+            terms, aliases = await room_dictionary(db, room.id)
+            assert (terms, aliases) == ({"가람": "ORG"}, {"가람": "가람기업"})
+            with DocumentVault(terms, aliases) as vault:
+                token = vault.mask("가\u180b람")
+                assert TOKEN.fullmatch(token)
+                assert vault.restore(token) == "가람기업"
             assert await room_dictionary(db, other.id) == ({}, {})
             assert (await read_priorities(db, a.id))["document"] == ["claude", "local"]
             assert (await read_priorities(db, b.id))["document"][0] == "local"

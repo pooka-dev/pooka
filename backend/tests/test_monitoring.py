@@ -291,7 +291,8 @@ async def test_schedule_intent_requires_owned_room_and_explicit_registration(dat
 
 
 @pytest.mark.anyio
-async def test_portal_handoff_delta_to_approved_workbook(database, monkeypatch):
+@pytest.mark.parametrize("ignored", ["", "\ufe0f"], ids=["plain", "variation-selector"])
+async def test_portal_handoff_delta_to_approved_workbook(database, monkeypatch, ignored: str):
     from app.schemas.documents import CellChange, Proposal, RunApprove, RunCreate
     from app.services.documents import DocumentService
     from app.services.documents.facade import XLSX
@@ -330,9 +331,10 @@ async def test_portal_handoff_delta_to_approved_workbook(database, monkeypatch):
     assert first.status == "BASELINE_SAVED" and not calls
     same = await capture("run", Capture("COLLECTED", "공통 제목\n12000"))
     assert same.status == "SKIPPED_NO_CHANGE" and not calls
-    changed = await capture("run", Capture("COLLECTED", "공통 제목\n15000\n010-1234-5678"))
+    phone = f"010-12{ignored}34-5678"
+    changed = await capture("run", Capture("COLLECTED", f"공통 제목\n15000\n{phone}"))
     assert changed.status == "CHANGED" and len(calls) == 1
-    assert "공통 제목" not in calls[0] and "010-1234-5678" not in calls[0] and "[T1#" in calls[0]
+    assert "공통 제목" not in calls[0] and phone not in calls[0] and "[T1#" in calls[0]
     async with factory.begin() as db:
         original = (Path(__file__).parent / "fixtures/documents/master.xlsx").read_bytes()
         book = await FileUploadService(db).upload(

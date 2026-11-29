@@ -206,20 +206,23 @@ def _body(operation: str, data: bytes) -> dict[str, str]:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("ignored", ["", "\uffa0"], ids=["plain", "halfwidth-hangul-filler"])
 async def test_pseudonym_http_export_restore_is_encrypted_and_room_scoped(
-    protected_room, sqlite_db_path, monkeypatch
+    protected_room, sqlite_db_path, monkeypatch, ignored: str
 ) -> None:
     client, room, second, another, room_owner = protected_room
     first_path = f"/api/v1/conversations/{room.id}/file-pseudonyms"
     second_path = f"/api/v1/conversations/{second.id}/file-pseudonyms"
     monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
     monkeypatch.setattr(service, "ner_spans", lambda _: [])
-    masked = await client.post(first_path, json=_body("mask", _OWNER_SOURCE))
+    phone = _PHONE.replace(b"9876", f"98{ignored}76".encode())
+    source = _OWNER_SOURCE.replace(_PHONE, phone)
+    masked = await client.post(first_path, json=_body("mask", source))
     assert masked.status_code == 200, masked.text
     assert masked.headers["cache-control"] == "private, no-store"
     result = masked.json()
     copy = base64.b64decode(result["data"])
-    assert b"FILE_PII_" in copy and _PHONE not in copy
+    assert b"FILE_PII_" in copy and phone not in copy
     assert result["filename"] == "가명-사본.txt" and result["changed"] == 1
 
     with closing(sqlite3.connect(sqlite_db_path)) as connection:
@@ -229,12 +232,12 @@ async def test_pseudonym_http_export_restore_is_encrypted_and_room_scoped(
         assert ciphertext.startswith("enc:veilkit-v1:")
         token = re.search(rb"\[FILE_PII_[0-9a-f]{32}\]", copy)
         assert token is not None and token[0].decode() not in ciphertext
-        assert _PHONE.decode() not in ciphertext
+        assert phone.decode() not in ciphertext
 
     checked = await client.post(first_path, json=_body("verify", copy))
     assert checked.status_code == 200 and checked.json()["sha256"] == result["sha256"]
     output = await client.post(first_path, json=_body("restore", copy))
-    assert output.status_code == 200 and base64.b64decode(output.json()["data"]) == _OWNER_SOURCE
+    assert output.status_code == 200 and base64.b64decode(output.json()["data"]) == source
     wrong_room = await client.post(second_path, json=_body("restore", copy))
     assert wrong_room.status_code == 200 and wrong_room.json()["unresolved"] == 1
     assert base64.b64decode(wrong_room.json()["data"]) == copy
