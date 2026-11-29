@@ -111,3 +111,10 @@ package syntax. The operation masks detected values that can be edited safely
 and rejects files with protected values in other locations. The verifier
 reopens the output and applies the same checks before the copy can be saved.
 [Protected runtime specification](specs/protected-runtime.md#파일-가명-사본과-복원)
+
+The regression fixtures reproduce a subset of Excel and Word 365 Transitional
+packages and Hancom HWPX. They include Office extension namespace declarations,
+Excel worksheet UIDs and the selected Microsoft and Hancom fonts. Coverage is
+limited to the tested package parts and fields. Additional parts and values
+can still cause a file to be rejected.
+[Schema references and fixture scope](adr/0008-file-pseudonym-copies.md#2026-11-30-office-구조와-개인정보-검사)
