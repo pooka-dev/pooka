@@ -326,6 +326,8 @@ XLSX 비교는 실제 사본을 별도로 열어 확인한다. 시트 XML은 허
 
 파일 사본용 영속 금고는 `uv run --directory backend pytest -q tests/test_file_pseudonyms.py`로 검증한다. 합성 자료로 이전 Fernet 대응표의 읽기와 갱신, 토큰의 동일성, 방·리비전 인증, 동시 쓰기의 `409`와 재시도, 방 삭제 후 대응표 제거를 확인한다. 잠금 검증은 별도 SQLite 연결이 쓰기 트랜잭션을 열고 있는 동안 실행한다. [파일 사본 검증](../backend/tests/test_file_pseudonyms.py)
 
+같은 테스트의 Office 사례는 DOCX·XLSX·HWPX 왕복과 개인정보가 있는 메타데이터의 가림·차단을 실제 정형 탐지기로 확인한다. CPU NER까지 검증하려면 고정 프로필을 선택하고 `uv run --directory backend --extra korean-ner pytest -q tests/test_file_pseudonyms.py`를 실행한다. NER 프로필이 없으면 해당 사례를 건너뛴다. [로컬 NER 프로필](specs/protected-runtime.md#선택형-한국어-cpu-ner)
+
 ### L3–L4 발신 미리보기와 앱 관리 전송
 
 `/prepare → /consent → /replay`의 `transport` 경로는 합성 목적지에 `httpx.MockTransport`를 주입한다. JSON 객체 비교에 더해 `Request.content`의 바이트와 목적지를 캡처한다. 보호 외부 추론의 동의는 미리보기의 본문 해시와 목적지에 묶인다. 일반 구독 CLI는 아래 표준 입출력 경계에서 평가한다. [준비·전송 코드](../backend/app/services/protected_runtime/engines.py) · [현행 미리보기](../backend/app/services/protected_runtime/preview.py) · [기존 제품 문서 회귀](../backend/tests/test_document_workflow.py)

@@ -1,6 +1,6 @@
 # File Processing
 
-This document covers file validation, text extraction and downloads in web chat.
+This document covers file validation, text extraction, downloads in web chat and room file pseudonym copies.
 
 ## Chat File Uploads
 
@@ -101,3 +101,13 @@ The `ChatFile` database model tracks uploaded files:
 - Deleting a conversation removes its database records and generated-file
   workspace. Original attachments can remain on disk under `MEDIA_DIR`.
   [현재 사양](specs/README.md)
+
+## Office file pseudonym copies
+
+The room's file pseudonym operation opens and validates the allowed DOCX, XLSX
+and HWPX package parts. The local NER scans logical document text, spreadsheet
+strings and user metadata. The rules and room dictionary also check validated
+package syntax. The operation masks detected values that can be edited safely
+and rejects files with protected values in other locations. The verifier
+reopens the output and applies the same checks before the copy can be saved.
+[Protected runtime specification](specs/protected-runtime.md#파일-가명-사본과-복원)
