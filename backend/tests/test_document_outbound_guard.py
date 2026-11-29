@@ -198,10 +198,12 @@ async def test_known_value_blocks_preview_direct_and_retry(
     _leave_residue(monkeypatch, term + " 검토", len(term) - 1 if partial else 0)
     with pytest.raises(KnownValueError) as blocked:
         await engines.preview_protected_document(**args)
-    assert term not in str(blocked.value) and blocked.value.details is None
+    assert term not in str(blocked.value)
+    assert blocked.value.details == {"evidence_ref": "selected"}
     for _ in range(2):
-        with pytest.raises(KnownValueError, match=blocked.value.message):
+        with pytest.raises(KnownValueError, match=blocked.value.message) as rejected:
             await engines.run_protected_document(**args, allow_external=True)
+        assert rejected.value.details == blocked.value.details
     assert args["scope"] not in preview._held
     assert receiver.dials == receiver.connections == 0
     assert receiver.requests == receiver.claude_prompts == []
@@ -218,6 +220,29 @@ async def test_known_value_blocks_preview_direct_and_retry(
         pytest.param("Northwind-Orchard", "Northwind\t\u2010\u00a0Orchard", id="hyphen-and-space"),
         pytest.param("Northwind-Orchard", "NorthwindOrchard", id="no-separator"),
         pytest.param("Northwind Orchard", "Northwind\u200bOrchard", id="format-character"),
+        pytest.param("Northwind Orchard", "North\u034fwind Orchard", id="grapheme-joiner"),
+        pytest.param("Northwind Orchard", "North\ufe0fwind Orchard", id="variation-selector"),
+        pytest.param("Northwind Orchard", "North\u180bwind Orchard", id="mongolian-selector"),
+        pytest.param("Northwind Orchard", "North\u3164wind Orchard", id="hangul-filler"),
+        pytest.param("Northwind Orchard", "North\uffa0wind Orchard", id="halfwidth-filler"),
+        pytest.param(
+            "Northwind Orchard", "North\U000e0100wind Orchard", id="supplementary-selector"
+        ),
+        pytest.param("Northwind Orchard", "North\U000e0061wind Orchard", id="tag"),
+        pytest.param("Northwind Orchard", "Northwind_Orchard", id="underscore"),
+        pytest.param("Northwind Orchard", "Northwind.Orchard", id="full-stop"),
+        pytest.param("Northwind Orchard", "Northwind\u00b7Orchard", id="middle-dot"),
+        pytest.param("Northwind Orchard", "Northwind/Orchard", id="slash"),
+        pytest.param("Northwind Orchard", "Northwind\u3161Orchard", id="hangul-separator"),
+        pytest.param("김금주", "김\u3161금주", id="separate-hangul-vowel-from-syllable"),
+        pytest.param("Élodie Martin", "Elodie Martin", id="remove-explicit-accent"),
+        pytest.param("Elodie Martin", "Élodie Martin", id="insert-explicit-accent"),
+        pytest.param("Northwind Orchard", "xNORTHWIND ORCHARD", id="multiword-prefix"),
+        pytest.param("Northwind Orchard", "NorthwindOrchard2026", id="multiword-suffix"),
+        pytest.param("Northwind", "NorthWIND2026", id="single-token-variant-suffix"),
+        pytest.param("가람", "가 람 씨", id="bounded-short-space"),
+        pytest.param("가람", "가-람 씨", id="bounded-short-hyphen"),
+        pytest.param("QX", "Qx 확인", id="bounded-short-case"),
     ],
 )
 async def test_known_value_normalization(known, variant, receiver, verified_ner, monkeypatch):
@@ -246,6 +271,126 @@ async def test_previously_masked_original_guards_later_excerpts(
         await engines.preview_protected_document(**args)
     with pytest.raises(KnownValueError):
         await engines.run_protected_document(**args, allow_external=True)
+    assert receiver.dials == receiver.connections == 0 and not receiver.requests
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("normalization", ["NFC", "NFD"])
+@pytest.mark.parametrize(
+    ("known", "public", "term_source"),
+    [
+        ("정다미", "정다민 확인", "explicit"),
+        ("서울시", "서울신문 보도", "explicit"),
+        ("가나다", "가나닭", "explicit"),
+        ("김가라", "김가람 참석", "ner"),
+    ],
+)
+async def test_partial_hangul_cluster_passes_but_whole_known_value_blocks(
+    known, public, term_source, normalization, receiver, verified_ner, monkeypatch
+):
+    public = unicodedata.normalize(normalization, public)
+    known_field = {"evidence": {"public": public}}
+    if term_source == "ner":
+        monkeypatch.setattr(
+            engines, "ner_spans", lambda text: [(0, len(text), "PER")] if text == known else []
+        )
+        known_field["evidence"]["known"] = known
+    else:
+        known_field["terms"] = {known: "TERM"}
+    args = _args("company", **known_field)
+    shown = await engines.preview_protected_document(**args)
+    projection = json.loads(shown["payload"]["messages"][1]["content"])
+    assert projection["evidence"][0]["text"] == public
+    await engines.run_protected_document(
+        **args, allow_external=True, preview_id=shown["preview_id"]
+    )
+    assert receiver.dials == receiver.connections == len(receiver.requests) == 1
+
+    residue = f"{unicodedata.normalize(normalization, known)} 확인"
+    _leave_residue(monkeypatch, residue, 0)
+    args["evidence"]["public"] = residue
+    with pytest.raises(KnownValueError) as rejected:
+        await engines.preview_protected_document(**args)
+    assert rejected.value.details == {"evidence_ref": "public"}
+    with pytest.raises(KnownValueError):
+        await engines.run_protected_document(**args, allow_external=True)
+    assert receiver.dials == receiver.connections == len(receiver.requests) == 1
+
+
+@pytest.mark.anyio
+async def test_ner_only_value_keeps_accents_and_blocks_exact_embedded_repeat(
+    receiver, verified_ner, monkeypatch
+):
+    known = "ÉlodieMartin"
+    monkeypatch.setattr(
+        engines, "ner_spans", lambda text: [(0, len(text), "PER")] if text == known else []
+    )
+    args = _args("managed", evidence={"known": known, "public": "ElodieMartin 확인"})
+    shown = await engines.preview_protected_document(**args)
+    projection = json.loads(shown["payload"]["messages"][1]["content"])
+    assert projection["evidence"][1]["text"] == args["evidence"]["public"]
+    await engines.run_protected_document(
+        **args, allow_external=True, preview_id=shown["preview_id"]
+    )
+    assert receiver.dials == receiver.connections == len(receiver.requests) == 1
+
+    args["evidence"]["public"] = "xÉlodieMartinLLC"
+    with pytest.raises(KnownValueError) as rejected:
+        await engines.preview_protected_document(**args)
+    assert rejected.value.details == {"evidence_ref": "public"}
+    with pytest.raises(KnownValueError):
+        await engines.run_protected_document(**args, allow_external=True)
+    assert receiver.dials == receiver.connections == len(receiver.requests) == 1
+
+
+@pytest.mark.anyio
+async def test_bounded_short_variants_keep_attached_public_values(receiver, verified_ner):
+    public = {
+        f"public_{index}": value
+        for index, value in enumerate(["가-람이", "이가-람", "3가-람", "가-람3", "이\u034f가-람"])
+    }
+    args = _args(
+        "company", terms={"가람": "TERM"}, evidence=public | {"exact": "가람이", "prefix": "이가람"}
+    )
+    shown = await engines.preview_protected_document(**args)
+    projection = json.loads(shown["payload"]["messages"][1]["content"])
+    assert [e["text"] for e in projection["evidence"][: len(public)]] == list(public.values())
+    assert all(TOKEN.search(e["text"]) for e in projection["evidence"][len(public) :])
+    await engines.run_protected_document(
+        **args, allow_external=True, preview_id=shown["preview_id"]
+    )
+    assert receiver.dials == receiver.connections == len(receiver.requests) == 1
+
+
+@pytest.mark.anyio
+async def test_exact_single_ascii_token_inside_public_word_is_exempt(
+    receiver, verified_ner, monkeypatch
+):
+    _leave_residue(monkeypatch, "catalogue", 0)
+    args = _args("company", terms={"cat": "TERM"}, evidence={"public": "catalogue"})
+    shown = await engines.preview_protected_document(**args)
+    await engines.run_protected_document(
+        **args, allow_external=True, preview_id=shown["preview_id"]
+    )
+    assert receiver.dials == receiver.connections == len(receiver.requests) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("contents", "details"),
+    [
+        ({"instruction": "Saffron.Orchard"}, {"field": "instruction"}),
+        ({"targets": {"synthetic_target": "Saffron.Orchard"}}, {"target_ref": "synthetic_target"}),
+    ],
+)
+async def test_residue_locations_expose_only_field_identifiers(
+    contents, details, receiver, verified_ner
+):
+    args = _args("company", terms={"Saffron Orchard": "ORG"}, **contents)
+    with pytest.raises(KnownValueError) as rejected:
+        await engines.preview_protected_document(**args)
+    assert rejected.value.details == details
+    assert "Saffron" not in str(rejected.value)
     assert receiver.dials == receiver.connections == 0 and not receiver.requests
 
 
@@ -297,11 +442,11 @@ async def test_independent_public_fragments_and_short_values_pass(
     monkeypatch.setattr(engines, "ner_spans", short_span)
     args = _args(
         "managed",
-        terms={"Cedar Orchard": "ORG", "CAT": "TERM", "QX": "TERM"},
+        terms={"Cedar Orchard": "ORG", "QX": "TERM"},
         evidence={
             "short": "QZ",
             "explicit_short": "QX",
-            "public": "Orchard catalogue / qz / qx",
+            "public": "Orchard catalogue / qz / qx701",
         },
     )
     shown = await engines.preview_protected_document(**args)

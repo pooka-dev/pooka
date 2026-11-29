@@ -19,7 +19,6 @@ from app.services.protected_runtime.connection import LocalModelConfig, loopback
 from app.services.protected_runtime.isolated_claude import NotSent, run_isolated
 from app.services.protected_runtime.ner import active_profile, ner_spans
 from app.services.protected_runtime.outbound_guard import (
-    KnownValueError,
     MaskedField,
     checked_body_digest,
     require_checked_body,
@@ -136,19 +135,21 @@ def _mask_fields(
     external = underlying in _EXTERNAL
     fields: list[tuple[MaskedField, str]] = []
 
-    def mask(value: str) -> str:
+    def mask(value: str, **location: str) -> str:
         entities = ner_spans(value)
         if not external:
             return vault.mask(value, entities=entities)
-        field = MaskedField(value, entities)
+        field = MaskedField(value, entities, location)
         projected = vault.mask(value, entities=entities, on_replacement=field.record_replacement)
         fields.append((field, projected))
         return projected
 
     projection: dict[str, Any] = {
-        "instruction": mask(instruction),
-        "targets": [{"target_ref": k, "text": mask(v)} for k, v in targets.items()],
-        "evidence": [{"evidence_ref": k, "text": mask(v)} for k, v in evidence.items()],
+        "instruction": mask(instruction, field="instruction"),
+        "targets": [{"target_ref": k, "text": mask(v, target_ref=k)} for k, v in targets.items()],
+        "evidence": [
+            {"evidence_ref": k, "text": mask(v, evidence_ref=k)} for k, v in evidence.items()
+        ],
     }
     if external:
         verify_masked_fields(vault, fields)
@@ -374,12 +375,6 @@ async def preview_protected_document(
     vault, _, body, checked_digest = await _document_payload(
         underlying, model, targets, evidence, instruction, proposal_schema, terms, aliases
     )
-    if underlying in _EXTERNAL:
-        try:
-            require_checked_body(body, checked_digest)
-        except KnownValueError:
-            vault.close()
-            raise
     return remember(
         scope, binding, vault, body, endpoint(url), checked_document_digest=checked_digest
     )

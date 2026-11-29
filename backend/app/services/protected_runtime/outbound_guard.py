@@ -3,15 +3,22 @@
 import hashlib
 import json
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 import ahocorasick
+import regex
 
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
 
 _MIN_DISTINCTIVE = 3
 _MAX_MATCHES_PER_FIELD = 8192
+_IGNORABLE = regex.compile(r"[\p{Default_Ignorable_Code_Point}\p{Cf}]+")
+_GRAPHEME = regex.compile(r"\X")
+_ACCENT = regex.compile(r"(?=\p{Diacritic})\p{M}")
+_SEPARATORS = frozenset("_./\N{MIDDLE DOT}\N{MINUS SIGN}")
+_HANGUL_SEPARATORS = frozenset({"\u3161", "\uffda", "\u1173"})
 
 
 class KnownValueError(ProtectionError):
@@ -19,36 +26,59 @@ class KnownValueError(ProtectionError):
     message = "발신 본문에서 보호값이 모두 가려졌는지 확인할 수 없습니다. 자료 범위를 확인하세요."
 
 
-def _comparison(text: str) -> tuple[str, list[tuple[int, int]]]:
+@dataclass(frozen=True)
+class _Comparison:
+    text: str = field(repr=False)
+    offsets: list[tuple[int, int]]
+
+    def without_accents(self) -> "_Comparison":
+        if not _ACCENT.search(self.text):
+            return self
+        chars = []
+        offsets = []
+        for char, offset in zip(self.text, self.offsets, strict=True):
+            if not _ACCENT.fullmatch(char):
+                chars.append(char)
+                offsets.append(offset)
+        return _Comparison("".join(chars), offsets)
+
+
+def _comparison(text: str) -> _Comparison:
+    ignored = list(_IGNORABLE.finditer(text))
+    source_offsets: Sequence[int] = range(len(text))
+    if ignored:
+        kept = []
+        cursor = 0
+        for gap in ignored:
+            kept.extend(range(cursor, gap.start()))
+            cursor = gap.end()
+        kept.extend(range(cursor, len(text)))
+        source_offsets = kept
+        text = "".join(text[index] for index in kept)
+
     chars: list[str] = []
     offsets: list[tuple[int, int]] = []
-    start = 0
-    while start < len(text):
-        end = start + 1
-        while end < len(text) and unicodedata.combining(text[end]):
-            end += 1
-        folded = unicodedata.normalize("NFKD", text[start:end]).casefold()
+    for match in _GRAPHEME.finditer(text):
+        cluster = match.group()
+        # A standalone ㅡ is a separator. The vowel inside a Korean syllable is content.
+        if cluster in _HANGUL_SEPARATORS:
+            continue
+        start, end = match.span()
+        offset = (source_offsets[start], source_offsets[end - 1] + 1)
+        folded = unicodedata.normalize("NFKD", cluster).casefold()
         for char in unicodedata.normalize("NFKD", folded):
-            if (
-                char.isspace()
-                or char == "\N{MINUS SIGN}"
-                or unicodedata.category(char) in {"Pd", "Cf"}
-            ):
+            if char.isspace() or char in _SEPARATORS or unicodedata.category(char) == "Pd":
                 continue
             chars.append(char)
-            offsets.append((start, end))
-        start = end
-    return "".join(chars), offsets
-
-
-def _ascii_word(char: str) -> bool:
-    return char.isascii() and char.isalnum()
+            offsets.append(offset)
+    return _Comparison("".join(chars), offsets)
 
 
 @dataclass
 class MaskedField:
     original: str = field(repr=False)
     entities: list[tuple[int, int, str]]
+    location: dict[str, str]
     replacements: list[tuple[int, int, str]] = field(default_factory=list, repr=False)
 
     def record_replacement(self, start: int, end: int, token: str) -> None:
@@ -60,74 +90,123 @@ class MaskedField:
         cursor = 0
         for start, end, token in self.replacements:
             if not cursor <= start < end <= len(self.original) or token not in issued:
-                raise KnownValueError()
+                raise KnownValueError(details=self.location)
             pieces.extend((self.original[cursor:start], token))
             covered[start:end] = b"\1" * (end - start)
             cursor = end
         pieces.append(self.original[cursor:])
         if "".join(pieces) != projected or any(
-            0 in covered[start:end] for start, end, _ in self.entities
+            not 0 <= start < end <= len(self.original) or 0 in covered[start:end]
+            for start, end, _ in self.entities
         ):
-            raise KnownValueError()
+            raise KnownValueError(details=self.location)
         return covered
 
 
-def verify_masked_fields(vault: DocumentVault, fields: list[tuple[MaskedField, str]]) -> None:
-    configured, issued = vault.protection_snapshot()
-    known = configured | set(issued.values())
-    checked = []
-    for source, projected in fields:
-        checked.append((source.original, source.checked_offsets(projected, issued)))
-        known.update(source.original[start:end] for start, end, _ in source.replacements)
-
+def _index(
+    configured: set[str], detected: set[str], *, fold_accents: bool = False
+) -> ahocorasick.Automaton | None:
     words: dict[str, set[str]] = {}
-    for literal in known:
-        word, _ = _comparison(literal)
+    detected_words: set[str] = set()
+    for literal in configured | detected:
+        comparison = _comparison(literal)
+        word = comparison.without_accents().text if fold_accents else comparison.text
         if not word:
             continue
         spellings = words.setdefault(word, set())
         if literal in configured:
             spellings.add(unicodedata.normalize("NFKC", literal))
+        if literal in detected:
+            detected_words.add(word)
     if not words:
-        return
+        return None
     index = ahocorasick.Automaton()
     for word, spellings in words.items():
-        distinctive = sum(char.isalnum() for char in unicodedata.normalize("NFC", word))
-        index.add_word(word, (len(word), distinctive >= _MIN_DISTINCTIVE, spellings))
+        letters = sum(char.isalnum() for char in unicodedata.normalize("NFC", word))
+        index.add_word(word, (len(word), letters, spellings, word in detected_words))
     index.make_automaton()
+    return index
 
-    for original, covered in checked:
-        if 0 not in covered:
+
+def _neighbor(original: str, position: tuple[int, int], boundary: int, *, left: bool) -> str:
+    start, end = position
+    gap = original[end:boundary] if left else original[boundary:start]
+    if gap and not _IGNORABLE.fullmatch(gap):
+        return ""
+    return unicodedata.normalize("NFKC", original[start])
+
+
+def _verify_comparison(
+    source: MaskedField, covered: bytearray, comparison: _Comparison, index: ahocorasick.Automaton
+) -> None:
+    original = source.original
+    offsets = comparison.offsets
+    remaining = [0]
+    for start, end in offsets:
+        remaining.append(remaining[-1] + (0 in covered[start:end]))
+    if not remaining[-1]:
+        return
+
+    for count, (last, (width, letters, spellings, detected)) in enumerate(
+        index.iter(comparison.text), 1
+    ):
+        if count > _MAX_MATCHES_PER_FIELD:
+            raise ProtectionError(message="한 발췌의 보호값 대조 구간이 너무 많습니다.")
+        first, stop = last - width + 1, last + 1
+        if remaining[first] == remaining[stop]:
             continue
-        folded, offsets = _comparison(original)
-        remaining = [0]
-        for start, end in offsets:
-            remaining.append(remaining[-1] + (0 in covered[start:end]))
-        if not remaining[-1]:
+        start, end = offsets[first][0], offsets[last][1]
+        # A decomposed character or syllable must match at both original cluster boundaries.
+        if (first and offsets[first - 1][1] > start) or (
+            stop < len(offsets) and offsets[stop][0] < end
+        ):
             continue
-        for count, (last, (width, distinctive, spellings)) in enumerate(index.iter(folded), 1):
-            if count > _MAX_MATCHES_PER_FIELD:
-                raise ProtectionError(message="한 발췌의 보호값 대조 구간이 너무 많습니다.")
-            first = last - width + 1
-            if remaining[first] == remaining[last + 1]:
+        spelling = unicodedata.normalize("NFKC", original[start:end])
+        exact = spelling in spellings
+        left = _neighbor(original, offsets[first - 1], start, left=True) if first else ""
+        right = _neighbor(original, offsets[stop], end, left=False) if stop < len(offsets) else ""
+        if letters < _MIN_DISTINCTIVE:
+            whole_field = first == 0 and stop == len(offsets)
+            bounded_pair = letters == 2 and not (left.isalnum() or right.isalnum())
+            if not (spellings and (exact or whole_field or bounded_pair)):
                 continue
-            start, end = offsets[first][0], offsets[last][1]
-            if spellings and (
-                (first == 0 and last + 1 == len(folded))
-                or unicodedata.normalize("NFKC", original[start:end]) in spellings
-            ):
-                raise KnownValueError()
-            if not distinctive:
-                continue
-            # A variant inside an unbroken Latin word or identifier can be unrelated public text.
-            left = first > 0 and offsets[first - 1][1] >= start and _ascii_word(folded[first - 1])
-            right = (
-                last + 1 < len(folded)
-                and offsets[last + 1][0] <= end
-                and _ascii_word(folded[last + 1])
-            )
-            if not ((left and _ascii_word(folded[first])) or (right and _ascii_word(folded[last]))):
-                raise KnownValueError()
+        elif (
+            not detected
+            and exact
+            and spelling.isascii()
+            and spelling.isalnum()
+            and any(neighbor.isascii() and neighbor.isalnum() for neighbor in (left, right))
+        ):
+            continue
+        raise KnownValueError(details=source.location)
+
+
+def verify_masked_fields(vault: DocumentVault, fields: list[tuple[MaskedField, str]]) -> None:
+    configured, issued = vault.protection_snapshot()
+    configured_spellings = {unicodedata.normalize("NFKC", literal) for literal in configured}
+    restored = set(issued.values())
+    entities: set[str] = set()
+    checked = []
+    for source, projected in fields:
+        checked.append((source, source.checked_offsets(projected, issued)))
+        restored.update(source.original[start:end] for start, end, _ in source.replacements)
+        entities.update(source.original[start:end] for start, end, _ in source.entities)
+    detected = entities | {
+        literal
+        for literal in restored
+        if unicodedata.normalize("NFKC", literal) not in configured_spellings
+    }
+
+    strict = _index(configured, detected)
+    if strict is None:
+        return
+    accentless = _index(configured, set(), fold_accents=True)
+    for source, covered in checked:
+        if 0 in covered:
+            comparison = _comparison(source.original)
+            _verify_comparison(source, covered, comparison, strict)
+            if accentless is not None:
+                _verify_comparison(source, covered, comparison.without_accents(), accentless)
 
 
 def checked_body_digest(data: dict[str, Any], body: bytes) -> bytes:
