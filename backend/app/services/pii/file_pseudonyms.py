@@ -47,11 +47,13 @@ def _decode(value: str) -> bytes:
     return data
 
 
-def _detected_spans(text: str, detector: DocumentVault) -> list[tuple[int, int]]:
+def _detected_spans(
+    text: str, detector: DocumentVault, *, use_ner: bool = True
+) -> list[tuple[int, int]]:
     """Recover exact source offsets from the shared detector's guarded masking output."""
     if not text.strip():
         return []
-    masked = detector.mask(text, entities=ner_spans(text))
+    masked = detector.mask(text, entities=ner_spans(text) if use_ner else ())
     original_offset = masked_offset = 0
     spans = []
     for token in TOKEN.finditer(masked):
@@ -86,26 +88,36 @@ def _operate(
             code="FILE_NER_REQUIRED",
         )
     deadline = time.monotonic() + 15.0
-    cached: dict[str, list[tuple[int, int]]] = {}
+    cached: dict[tuple[str, bool], list[tuple[int, int]]] = {}
+    # Empty or structure-only Office files still require a verified model profile.
+    ner_spans("")
 
-    def detect(text: str) -> list[tuple[int, int]]:
+    def detect(text: str, *, use_ner: bool = True) -> list[tuple[int, int]]:
         if time.monotonic() > deadline:
             raise FileProtectionError("파일의 개인정보 검사 시간이 초과되었습니다.")
-        if text not in cached:
+        key = (text, use_ner)
+        if key not in cached:
             # No alias expansion here: restoring a file must recover the exact source spelling.
             with DocumentVault(terms) as detector:
                 if active_profile() != profile:
                     raise FileProtectionError("파일 검사 중 개인정보 탐지 프로필이 바뀌었습니다.")
-                cached[text] = _detected_spans(text, detector)
+                cached[key] = _detected_spans(text, detector, use_ner=use_ner)
                 if active_profile() != profile:
                     raise FileProtectionError("파일 검사 중 개인정보 탐지 프로필이 바뀌었습니다.")
-        return cached[text]
+        return cached[key]
+
+    def detect_structure(text: str) -> list[tuple[int, int]]:
+        return detect(text, use_ner=False)
 
     guarded_detector: Detector = detect
     if request.operation == "verify":
-        verify(data, suffix, detect=guarded_detector, vault=vault)
+        verify(
+            data, suffix, detect=guarded_detector, vault=vault, detect_structure=detect_structure
+        )
         return None, Report(0, 0)
-    return mask(data, suffix, detect=guarded_detector, vault=vault)
+    return mask(
+        data, suffix, detect=guarded_detector, vault=vault, detect_structure=detect_structure
+    )
 
 
 class FilePseudonymService:

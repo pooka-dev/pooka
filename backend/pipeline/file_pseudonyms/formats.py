@@ -19,31 +19,221 @@ _WORD_HYPHENS = {_W + "softHyphen": "", _W + "noBreakHyphen": "-"}
 _WORD_BREAKS = {_W + name for name in ("tab", "ptab", "br", "cr", "sym")}
 _X = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
+_HWP = "http://www.hancom.co.kr/hwpml/2011/"
+_HH = "{" + _HWP + "head}"
+_OOXML = "http://schemas.openxmlformats.org/"
+_OFFICE_REL = _OOXML + "officeDocument/2006/relationships"
+_PACKAGE_REL = _OOXML + "package/2006/relationships"
+_CONTENT_TYPES = _OOXML + "package/2006/content-types"
+_CUSTOM_PROPS = _OOXML + "officeDocument/2006/custom-properties"
+_MARKUP_COMPAT = _OOXML + "markup-compatibility/2006"
+_WORD_2010 = "http://schemas.microsoft.com/office/word/2010/wordml"
+_DRAW = "{" + _OOXML + "drawingml/2006/main}"
+_OPF = "http://www.idpf.org/2007/opf/"
+_OCF = "urn:oasis:names:tc:opendocument:xmlns:container"
+_XSI = "http://www.w3.org/2001/XMLSchema-instance"
+_DC_TERMS = "http://purl.org/dc/terms/"
+_NAMESPACES = {
+    _W[1:-1]: {"w"},
+    _X[1:-1]: {"x", "s"},
+    _DRAW[1:-1]: {"a"},
+    _OFFICE_REL: {"r"},
+    _PACKAGE_REL: {"pr"},
+    _CONTENT_TYPES: {"ct"},
+    _OOXML + "package/2006/metadata/core-properties": {"cp"},
+    _OOXML + "officeDocument/2006/extended-properties": {"ap", "ep"},
+    _CUSTOM_PROPS: {"op"},
+    _OOXML + "officeDocument/2006/docPropsVTypes": {"vt"},
+    _OOXML + "officeDocument/2006/math": {"m"},
+    _MARKUP_COMPAT: {"mc"},
+    _OOXML + "drawingml/2006/wordprocessingDrawing": {"wp"},
+    _OOXML + "drawingml/2006/picture": {"pic"},
+    "http://schemas.microsoft.com/office/word/2006/wordml": {"wne"},
+    _WORD_2010: {"w14"},
+    "http://schemas.microsoft.com/office/word/2012/wordml": {"w15"},
+    "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing": {"wp14"},
+    "http://schemas.microsoft.com/office/word/2010/wordprocessingShape": {"wps"},
+    "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup": {"wpg"},
+    "http://schemas.microsoft.com/office/word/2010/wordprocessingInk": {"wpi"},
+    "http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas": {"wpc"},
+    "urn:schemas-microsoft-com:office:office": {"o"},
+    "urn:schemas-microsoft-com:office:word": {"w10"},
+    "urn:schemas-microsoft-com:vml": {"v"},
+    "http://purl.org/dc/elements/1.1/": {"dc"},
+    _DC_TERMS: {"dcterms"},
+    _XSI: {"xsi"},
+    "http://www.w3.org/XML/1998/namespace": {"xml"},
+    _HWP + "head": {"hh"},
+    _HWP + "paragraph": {"hp"},
+    _HWP + "core": {"hc"},
+    _HWP + "section": {"hs"},
+    _HWP + "version": {"hv"},
+    _HWP + "app": {"ha"},
+    "http://www.hancom.co.kr/schema/2011/hpf": {"hpf"},
+    _OPF: {"opf"},
+    _OCF: {"ocf"},
+}
+_RELATIONSHIP_TYPES = {
+    _OFFICE_REL + "/" + kind
+    for kind in (
+        "officeDocument",
+        "styles",
+        "settings",
+        "webSettings",
+        "fontTable",
+        "numbering",
+        "theme",
+        "worksheet",
+        "sharedStrings",
+        "extended-properties",
+        "custom-properties",
+        "header",
+        "footer",
+        "comments",
+        "footnotes",
+        "endnotes",
+    )
+} | {_PACKAGE_REL + "/metadata/core-properties", "officeDocument"}
+_CONTENT_TYPE_VALUES = {
+    "application/vnd.openxmlformats-officedocument." + kind + "+xml"
+    for kind in (
+        "spreadsheetml.sheet.main",
+        "spreadsheetml.worksheet",
+        "spreadsheetml.sharedStrings",
+        "spreadsheetml.styles",
+        "wordprocessingml.document.main",
+        "wordprocessingml.styles",
+        "wordprocessingml.settings",
+        "wordprocessingml.webSettings",
+        "wordprocessingml.fontTable",
+        "wordprocessingml.numbering",
+        "wordprocessingml.header",
+        "wordprocessingml.footer",
+        "wordprocessingml.comments",
+        "wordprocessingml.footnotes",
+        "wordprocessingml.endnotes",
+        "theme",
+        "extended-properties",
+        "custom-properties",
+    )
+} | {
+    "application/vnd.openxmlformats-package.core-properties+xml",
+    "application/vnd.openxmlformats-package.relationships+xml",
+    "application/xml",
+}
+_ID = re.compile(r"(?:r(?:Id)?[0-9]{1,8}|R[0-9a-fA-F]{16})")
+_INTEGER = re.compile(r"-?[0-9]{1,10}")
+_EXCEL_INTEGER = re.compile(r"-?(?:0|[1-9][0-9]{0,14})")
+_HEX_COLOR = re.compile(r"[0-9a-fA-F]{6}")
+_HEX_ID = re.compile(r"[0-9a-fA-F]{8}")
+_STANDARD_FONTS = {"Aptos", "Aptos Display", "Arial", "Calibri", "Calibri Light", "Times New Roman"}
+_WORD_DIMENSIONS = {
+    _W + "pgSz": {"w", "h", "code"},
+    _W + "pgMar": {"top", "right", "bottom", "left", "header", "footer", "gutter"},
+    _W + "spacing": {"before", "after", "line"},
+    _W + "ind": {"left", "right", "start", "end", "hanging", "firstLine"},
+}
+_HWP_NUMERIC_ATTRIBUTES = {
+    _HH + "charPr": {"height"},
+    _HH + "paraHead": {"charPrIDRef"},
+    _HH + "lineSpacing": {"value"},
+    _HH + "style": {"langID"},
+    _HP + "secPr": {"spaceColumns"},
+    _HP + "pagePr": {"width", "height"},
+    _HP + "margin": {"header", "footer", "left", "right", "top", "bottom"},
+    _HP + "noteSpacing": {"betweenNotes", "belowLine", "aboveLine"},
+    _HP + "noteLine": {"length"},
+    _HP + "tbl": {"id"},
+    _HP + "sz": {"width"},
+    _HP + "outMargin": {"bottom"},
+    _HP + "inMargin": {"left", "right"},
+    _HP + "cellSz": {"width"},
+}
+_STYLE_ENUMS = {
+    (_DRAW + "schemeClr", "val"): {
+        "phClr",
+        "bg1",
+        "tx1",
+        "bg2",
+        "tx2",
+        "dk1",
+        "lt1",
+        "dk2",
+        "lt2",
+        "hlink",
+        "folHlink",
+        *(f"accent{i}" for i in range(1, 7)),
+    },
+    (_X + "patternFill", "patternType"): {
+        "none",
+        "solid",
+        "gray125",
+        "gray0625",
+        "mediumGray",
+        "darkGray",
+        "lightGray",
+        "darkHorizontal",
+        "darkVertical",
+        "darkDown",
+        "darkUp",
+        "darkGrid",
+        "darkTrellis",
+        "lightHorizontal",
+        "lightVertical",
+        "lightDown",
+        "lightUp",
+        "lightGrid",
+        "lightTrellis",
+    },
+    (_HH + "font", "face"): {"HY견고딕"},
+    (_HH + "fontface", "lang"): {"HANGUL", "LATIN", "HANJA", "JAPANESE", "OTHER", "SYMBOL", "USER"},
+    (_HH + "borderFill", "centerLine"): {"NONE"},
+    (_HH + "charPr", "symMark"): {"NONE"},
+    (_HH + "align", "horizontal"): {
+        "JUSTIFY",
+        "LEFT",
+        "RIGHT",
+        "CENTER",
+        "DISTRIBUTE",
+        "DISTRIBUTE_SPACE",
+    },
+    (_HH + "heading", "type"): {"NONE", "OUTLINE", "NUMBER", "BULLET"},
+    (_HH + "style", "type"): {"PARA", "CHAR"},
+    (_HH + "compatibleDocument", "targetProgram"): {"HWP2018"},
+    (_HP + "pagePr", "gutterType"): {"LEFT_ONLY"},
+    (_HP + "placement", "place"): {"EACH_COLUMN"},
+    (_HP + "tbl", "dropcapstyle"): {"None"},
+    (_HP + "pos", "vertRelTo"): {"PARA"},
+    **{
+        (_HH + name, "type"): {"NONE"}
+        for name in ("slash", "backSlash", "leftBorder", "rightBorder", "topBorder", "bottomBorder")
+    },
+}
 _PARTS = {
     ".docx": (
         "word/document.xml",
         r"(?:word/(?:document|styles|numbering|fontTable|settings|webSettings|footnotes|endnotes|"
-        r"comments|header\d+|footer\d+|theme/theme\d+)\.xml|"
-        r"word/_rels/(?:document|header\d+|footer\d+|footnotes|endnotes|comments)\.xml\.rels)",
+        r"comments|header[0-9]+|footer[0-9]+|theme/theme[0-9]+)\.xml|"
+        r"word/_rels/(?:document|header[0-9]+|footer[0-9]+|footnotes|endnotes|comments)\.xml\.rels)",
     ),
     ".xlsx": (
         "xl/workbook.xml",
-        r"(?:xl/(?:workbook|styles|sharedStrings|theme/theme\d+|worksheets/sheet\d+)\.xml|"
+        r"(?:xl/(?:workbook|styles|sharedStrings|theme/theme[0-9]+|worksheets/sheet[0-9]+)\.xml|"
         r"xl/_rels/workbook\.xml\.rels)",
     ),
     ".hwpx": (
         "Contents/content.hpf",
         r"(?:mimetype|version\.xml|settings\.xml|META-INF/(?:container|manifest)\.xml|"
-        r"Contents/(?:content\.hpf|(?:header|section\d+)\.xml)|Preview/PrvText\.txt)",
+        r"Contents/(?:content\.hpf|(?:header|section[0-9]+)\.xml)|Preview/PrvText\.txt)",
     ),
 }
 _REQUIRED_ROOTS = {
     "word/document.xml": _W + "document",
     "xl/workbook.xml": _X + "workbook",
-    "Contents/content.hpf": "{http://www.idpf.org/2007/opf/}package",
-    "META-INF/container.xml": "{urn:oasis:names:tc:opendocument:xmlns:container}container",
-    "[Content_Types].xml": "{http://schemas.openxmlformats.org/package/2006/content-types}Types",
-    "_rels/.rels": "{http://schemas.openxmlformats.org/package/2006/relationships}Relationships",
+    "Contents/content.hpf": "{" + _OPF + "}package",
+    "META-INF/container.xml": "{" + _OCF + "}container",
+    "[Content_Types].xml": "{" + _CONTENT_TYPES + "}Types",
+    "_rels/.rels": "{" + _PACKAGE_REL + "}Relationships",
 }
 _OPC = r"(?:\[Content_Types\]\.xml|_rels/\.rels|docProps/(?:app|core|custom)\.xml)"
 _UNSAFE_TAGS = {
@@ -99,6 +289,7 @@ _GROUPS = {
 
 Edits = list[tuple[int, int, str]]
 Transform = Callable[[str, bool], Edits]
+InspectStructure = Callable[[str], None]
 
 
 class FileProtectionError(ValueError):
@@ -146,7 +337,9 @@ def _text(data: bytes, suffix: str, transform: Transform) -> bytes:
     return (b"\xef\xbb\xbf" if bom else b"") + result.encode("utf-8")
 
 
-def _parts(data: bytes, suffix: str, transform: Transform) -> bytes:
+def _parts(
+    data: bytes, suffix: str, transform: Transform, inspect_structure: InspectStructure
+) -> bytes:
     required, part_pattern = _PARTS[suffix]
     output = io.BytesIO()
     with ZipFile(io.BytesIO(data)) as source, ZipFile(output, "w") as target:
@@ -165,6 +358,11 @@ def _parts(data: bytes, suffix: str, transform: Transform) -> bytes:
             raise _unsupported()
         if suffix == ".hwpx":
             items.sort(key=lambda item: item.filename != "mimetype")
+        grouped_styles = (
+            _grouped_integer_styles(source.read("xl/styles.xml"))
+            if suffix == ".xlsx" and "xl/styles.xml" in names
+            else set()
+        )
         for part in items:
             name = part.filename
             if (
@@ -183,7 +381,7 @@ def _parts(data: bytes, suffix: str, transform: Transform) -> bytes:
                 )
             ):
                 raise _unsupported()
-            transform(name, False)
+            inspect_structure(name)
             raw = source.read(part)
             if name == "mimetype":
                 if raw != b"application/hwp+zip":
@@ -193,17 +391,17 @@ def _parts(data: bytes, suffix: str, transform: Transform) -> bytes:
             if name == "Preview/PrvText.txt":
                 changed = _text(raw, ".txt", transform)
             else:
-                changed = _xml(raw, name, names, transform)
+                changed = _xml(raw, name, names, transform, inspect_structure, grouped_styles)
             target.writestr(ZipInfo(name), changed, ZIP_DEFLATED)
     return output.getvalue()
 
 
-def _reference(value: str, attribute: str, name: str, names: set[str]) -> None:
+def _reference(value: str, attribute: str, name: str, names: set[str]) -> bool:
     if attribute not in {"href", "full-path", "Target", "PartName"}:
         # Structural MIME and relationship type values may use standard namespace URLs.
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9+./:@_-]{0,199}", value):
             raise _unsupported()
-        return
+        return False
     if not re.fullmatch(r"/?[A-Za-z0-9_./\[\]-]+", value) or ".." in PurePosixPath(value).parts:
         raise _unsupported()
     parent = PurePosixPath(name).parent
@@ -214,6 +412,122 @@ def _reference(value: str, attribute: str, name: str, names: set[str]) -> None:
         candidates.add("Contents/" + value)
     if not names.intersection(candidates):
         raise _unsupported()
+    return True
+
+
+def _structural_value(node: etree._Element, key: str, value: str) -> bool:
+    tag = node.tag
+    if tag == "{" + _PACKAGE_REL + "}Relationship":
+        return (key == "Type" and value in _RELATIONSHIP_TYPES) or (
+            key == "Id" and _ID.fullmatch(value) is not None
+        )
+    if tag in {"{" + _CONTENT_TYPES + "}" + local for local in ("Default", "Override")}:
+        return (key == "ContentType" and value in _CONTENT_TYPE_VALUES) or (
+            tag.endswith("}Default") and key == "Extension" and value in {"xml", "rels"}
+        )
+    if tag == "{" + _OCF + "}rootfile":
+        return key == "media-type" and value in {
+            "application/hwpml-package+xml",
+            "application/hwp+zip",
+        }
+    if key == "{" + _OFFICE_REL + "}id":
+        return _ID.fullmatch(value) is not None
+    if key == "{" + _MARKUP_COMPAT + "}Ignorable":
+        return all(
+            prefix in _NAMESPACES.get(node.nsmap.get(prefix) or "", ()) for prefix in value.split()
+        )
+    if tag == _W + "p" and key in {"{" + _WORD_2010 + "}paraId", "{" + _WORD_2010 + "}textId"}:
+        return _HEX_ID.fullmatch(value) is not None
+    if key == "{" + _XSI + "}type" and tag in {
+        "{" + _DC_TERMS + "}created",
+        "{" + _DC_TERMS + "}modified",
+    }:
+        prefix, separator, local = value.partition(":")
+        return bool(separator and local == "W3CDTF" and node.nsmap.get(prefix) == _DC_TERMS)
+    if tag == "{" + _CUSTOM_PROPS + "}property" and key == "fmtid":
+        return value.upper() == "{D5CDD505-2E9C-101B-9397-08002B2CF9AE}"
+    if tag in {_DRAW + "sysClr", _DRAW + "srgbClr"} and key == (
+        "lastClr" if tag.endswith("sysClr") else "val"
+    ):
+        return _HEX_COLOR.fullmatch(value) is not None
+    if (tag, key) in {
+        (_DRAW + "latin", "typeface"),
+        (_X + "name", "val"),
+        (_W + "font", _W + "name"),
+    }:
+        return value in _STANDARD_FONTS
+    if (tag, key) == (_DRAW + "ln", "w") or key in _HWP_NUMERIC_ATTRIBUTES.get(tag, ()):
+        return _INTEGER.fullmatch(value) is not None
+    if key.startswith(_W):
+        attribute = key[len(_W) :]
+        if attribute in _WORD_DIMENSIONS.get(tag, ()):
+            return _INTEGER.fullmatch(value) is not None
+        if attribute.startswith("rsid"):
+            return _HEX_ID.fullmatch(value) is not None
+        if (tag, attribute) == (_W + "compatSetting", "uri"):
+            return value == "http://schemas.microsoft.com/office/word"
+        if tag in {_W + "themeFontLang", _W + "lang"} and attribute in {"val", "eastAsia", "bidi"}:
+            return re.fullmatch(r"[a-z]{2,3}(?:-[A-Z]{2})?", value) is not None
+    return value in _STYLE_ENUMS.get((tag, key), ())
+
+
+def _inspect_cell_value(
+    node: etree._Element,
+    text: str,
+    transform: Transform,
+    inspect_structure: InspectStructure,
+    grouped_styles: set[str],
+) -> bool:
+    parent = node.getparent()
+    if node.tag != _X + "v" or parent is None or parent.tag != _X + "c":
+        return False
+    cell_type = parent.get("t", "n")
+    if (cell_type == "s" and re.fullmatch(r"[0-9]{1,7}", text)) or (
+        cell_type == "b" and text in {"0", "1"}
+    ):
+        inspect_structure(text)
+    elif cell_type == "n" and parent.get("s") in grouped_styles and _EXCEL_INTEGER.fullmatch(text):
+        # Check the raw number for identifiers and the displayed number for NER.
+        inspect_structure(text)
+        transform(f"{int(text):,}", False)
+    else:
+        editable = cell_type == "str" and parent.find(_X + "f") is None
+        if edits := transform(text, editable):
+            node.text = _apply(text, edits)
+    return True
+
+
+def _parse_xml(raw: bytes, name: str) -> etree._Element:
+    parser = etree.XMLParser(
+        resolve_entities=False, no_network=True, remove_comments=True, remove_pis=True
+    )
+    root = etree.fromstring(raw, parser)
+    expected = _REQUIRED_ROOTS.get(name)
+    if root.getroottree().docinfo.doctype or (expected is not None and root.tag != expected):
+        raise _unsupported()
+    return root
+
+
+def _grouped_integer_styles(raw: bytes) -> set[str]:
+    root = _parse_xml(raw, "xl/styles.xml")
+    formats = root.findall(_X + "cellXfs")
+    if (
+        root.tag != _X + "styleSheet"
+        or len(formats) != 1
+        or any(
+            re.fullmatch(r"\+?0*3", item.get("numFmtId", "").strip())
+            for item in root.iterfind(f"{_X}numFmts/{_X}numFmt")
+        )
+    ):
+        return set()
+    # Excel's built-in number format 3 displays a grouped integer as #,##0.
+    return {
+        str(index)
+        for index, style in enumerate(formats[0])
+        if style.tag == _X + "xf"
+        and style.get("numFmtId") == "3"
+        and style.get("applyNumberFormat") in {"1", "true"}
+    }
 
 
 def _replace_group(nodes: list[etree._Element], transform: Transform) -> None:
@@ -280,32 +594,46 @@ def _replace_group(nodes: list[etree._Element], transform: Transform) -> None:
         offset = limit
 
 
-def _xml(raw: bytes, name: str, names: set[str], transform: Transform) -> bytes:
-    parser = etree.XMLParser(
-        resolve_entities=False, no_network=True, remove_comments=True, remove_pis=True
-    )
-    root = etree.fromstring(raw, parser)
-    expected = _REQUIRED_ROOTS.get(name)
-    if root.getroottree().docinfo.doctype or (expected is not None and root.tag != expected):
-        raise _unsupported()
+def _xml(
+    raw: bytes,
+    name: str,
+    names: set[str],
+    transform: Transform,
+    inspect_structure: InspectStructure,
+    grouped_styles: set[str],
+) -> bytes:
+    root = _parse_xml(raw, name)
     handled = set()
     inspected_namespaces = set()
-    inspected_names: set[str] = set()
+    inspected_names: set[tuple[str | None, str]] = set()
 
-    def inspect_name(localname: str) -> None:
-        if localname not in inspected_names:
-            transform(localname, False)
-            inspected_names.add(localname)
+    def inspect_name(qname: etree.QName) -> None:
+        key = (qname.namespace, qname.localname)
+        if key in inspected_names:
+            return
+        if (
+            qname.namespace is None or qname.namespace in _NAMESPACES
+        ) and qname.localname.isascii():
+            inspect_structure(qname.localname)
+        else:
+            transform(qname.localname, False)
+        inspected_names.add(key)
 
     for node in root.iter():
         for prefix, uri in node.nsmap.items():
             if (prefix, uri) not in inspected_namespaces:
                 inspected_namespaces.add((prefix, uri))
                 if prefix:
-                    transform(prefix, False)
-                transform(uri, False)
+                    if prefix in _NAMESPACES.get(uri, ()):
+                        inspect_structure(prefix)
+                    else:
+                        transform(prefix, False)
+                if uri in _NAMESPACES:
+                    inspect_structure(uri)
+                else:
+                    transform(uri, False)
         value = etree.QName(node)
-        inspect_name(value.localname)
+        inspect_name(value)
         if value.localname in _UNSAFE_TAGS:
             raise _unsupported()
         if (
@@ -332,24 +660,29 @@ def _xml(raw: bytes, name: str, names: set[str], transform: Transform) -> bytes:
             _replace_group(nodes, transform)
             handled.update(nodes)
         for key, val in node.attrib.items():
-            attribute = etree.QName(key).localname
-            inspect_name(attribute)
+            qname = etree.QName(key)
+            attribute = qname.localname
+            inspect_name(qname)
             if attribute == "TargetMode":
                 if val != "Internal":
                     raise _unsupported()
-            elif attribute in _REFERENCE_ATTRS:
-                _reference(val, attribute, name, names)
-                transform(val, False)
+            elif (
+                attribute in _REFERENCE_ATTRS and _reference(val, attribute, name, names)
+            ) or _structural_value(node, key, val):
+                inspect_structure(val)
             elif val.strip():
                 editable = attribute in {"author", "initials", "descr", "title"}  # user metadata
-                if node.tag == _X + "sheet" and attribute == "name":
-                    # Sheet names can be referred to by formulas. Refuse a change rather than
-                    # introducing dangling references or overlong Excel names.
-                    editable = False
                 edits = transform(val, editable)
                 if edits:
                     node.set(key, _apply(val, edits))
-        if node not in handled and node.text and node.text.strip():
+        if (
+            node not in handled
+            and node.text
+            and node.text.strip()
+            and not _inspect_cell_value(
+                node, node.text, transform, inspect_structure, grouped_styles
+            )
+        ):
             editable_node = node.tag in _CONTENT or (
                 name.startswith("docProps/") and value.localname in _TEXT_NAMES
             )
@@ -361,13 +694,26 @@ def _xml(raw: bytes, name: str, names: set[str], transform: Transform) -> bytes:
     return etree.tostring(root, encoding="UTF-8", xml_declaration=True)
 
 
-def rewrite(data: bytes, suffix: str, transform: Transform) -> bytes:
+def rewrite(
+    data: bytes,
+    suffix: str,
+    transform: Transform,
+    *,
+    inspect_structure: InspectStructure | None = None,
+) -> bytes:
     suffix = suffix.lower()
     try:
         if suffix in _TEXT:
             return _text(data, suffix, transform)
         if suffix in _PARTS:
-            return _parts(data, suffix, transform)
+
+            def inspect(text: str) -> None:
+                if inspect_structure is None:
+                    transform(text, False)
+                else:
+                    inspect_structure(text)
+
+            return _parts(data, suffix, transform, inspect)
     except (
         UnicodeError,
         etree.LxmlError,

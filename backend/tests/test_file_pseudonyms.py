@@ -7,6 +7,7 @@ import json
 import re
 import sqlite3
 from contextlib import closing
+from functools import lru_cache
 from pathlib import Path
 from uuid import uuid4
 from zipfile import ZipFile
@@ -60,7 +61,9 @@ def _find(text: str) -> list[tuple[int, int]]:
 
 
 @pytest.fixture(params=["rules", "korean-ner"])
-def office_detector(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Detector:
+def office_detectors(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Detector, Detector]:
     if request.param == "rules":
         monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST", None)
         monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST_SHA256", "")
@@ -68,31 +71,174 @@ def office_detector(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPa
     elif active_profile()[0] is None:
         pytest.skip("Configure the pinned Korean NER profile to test desktop detection.")
 
-    def detector(text: str) -> list[tuple[int, int]]:
+    @lru_cache(maxsize=1024)
+    def detector(text: str, *, use_ner: bool = True) -> list[tuple[int, int]]:
         with service.DocumentVault() as vault:
-            spans = service._detected_spans(text, vault)
-        if spans:
-            print(
-                f"detected {[(start, end, text[start:end]) for start, end in spans]!r} in {text!r}"
-            )
-        return spans
+            return service._detected_spans(text, vault, use_ner=use_ner)
 
-    return detector
+    return detector, lambda text: detector(text, use_ner=False)
 
 
 @pytest.mark.parametrize("filename", ["master.xlsx", "notice.hwpx", "minimal.docx"])
-def test_office_roundtrip_with_product_detector(filename: str, office_detector: Detector) -> None:
+def test_office_roundtrip_with_product_detector(
+    filename: str, office_detectors: tuple[Detector, Detector]
+) -> None:
+    detector, structure_detector = office_detectors
     suffix = Path(filename).suffix
     data = _docx() if suffix == ".docx" else (_FIXTURES / filename).read_bytes()
     vault = Vault()
-    copy, report = mask(data, suffix, detect=office_detector, vault=vault)
-    verify(copy, suffix, detect=office_detector, vault=vault)
+    copy, report = mask(
+        data, suffix, detect=detector, vault=vault, detect_structure=structure_detector
+    )
+    verify(copy, suffix, detect=detector, vault=vault, detect_structure=structure_detector)
     restored, recovered = restore(copy, suffix, vault=vault)
     assert report.changed == recovered.changed and recovered.unresolved == 0
     with ZipFile(io.BytesIO(data)) as original, ZipFile(io.BytesIO(restored)) as result:
         assert set(result.namelist()) == {
             part.filename for part in original.infolist() if not part.is_dir()
         }
+
+
+def _with_office_parts(data: bytes, parts: dict[str, bytes]) -> bytes:
+    output = io.BytesIO()
+    with ZipFile(io.BytesIO(data)) as source, ZipFile(output, "w") as target:
+        for name in source.namelist():
+            if name not in parts:
+                target.writestr(name, source.read(name))
+        for name, value in parts.items():
+            target.writestr(name, value)
+    return output.getvalue()
+
+
+@pytest.mark.parametrize("cell_type", ["str", "inlineStr", "s"])
+def test_workbook_text_cells_mask_and_restore_with_product_detector(
+    cell_type: str, office_detectors: tuple[Detector, Detector]
+) -> None:
+    data = (_FIXTURES / "master.xlsx").read_bytes()
+    part = "xl/worksheets/sheet1.xml"
+    with ZipFile(io.BytesIO(data)) as source:
+        sheet = source.read(part)
+        relationships = source.read("xl/_rels/workbook.xml.rels")
+        content_types = source.read("[Content_Types].xml")
+    cells = {
+        "str": b'<x:c r="A4" t="str"><x:v>' + _PHONE + b"</x:v></x:c>",
+        "inlineStr": b'<x:c r="A4" t="inlineStr"><x:is><x:t>' + _PHONE + b"</x:t></x:is></x:c>",
+        "s": b'<x:c r="A4" t="s"><x:v>0</x:v></x:c>',
+    }
+    original = re.search(rb'<x:c r="A4"[^>]*>.*?</x:c>', sheet)
+    assert original is not None
+    parts = {part: sheet.replace(original[0], cells[cell_type])}
+    if cell_type == "s":
+        part = "xl/sharedStrings.xml"
+        parts[part] = (
+            b'<x:sst xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            b"<x:si><x:r><x:t>010-</x:t></x:r><x:r><x:t>0000-9876</x:t></x:r></x:si></x:sst>"
+        )
+        relationship = (
+            b'<Relationship Id="rId8" Type="http://schemas.openxmlformats.org/'
+            b'officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>'
+        )
+        parts["xl/_rels/workbook.xml.rels"] = relationships.replace(
+            b"</Relationships>", relationship + b"</Relationships>"
+        )
+        override = (
+            b'<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.'
+            b'openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
+        )
+        parts["[Content_Types].xml"] = content_types.replace(b"</Types>", override + b"</Types>")
+    prepared = _with_office_parts(data, parts)
+    detector, structure_detector = office_detectors
+    vault = Vault()
+    copy, report = mask(
+        prepared, ".xlsx", detect=detector, vault=vault, detect_structure=structure_detector
+    )
+    assert report.changed == 1 and list(vault.entries.values()) == [_PHONE.decode()]
+    restored, recovered = restore(copy, ".xlsx", vault=vault)
+    assert recovered.changed == 1 and recovered.unresolved == 0
+    with ZipFile(io.BytesIO(copy)) as masked, ZipFile(io.BytesIO(restored)) as original:
+        sheet = masked.read("xl/worksheets/sheet1.xml")
+        assert b"B4*1.1" in sheet and b">12000<" in sheet and b">13200<" in sheet
+        assert _PHONE not in masked.read(part) and b"FILE_PII_" in masked.read(part)
+        assert _PHONE in original.read(part)
+
+
+def test_word_author_comment_and_tracked_change_stay_protected(
+    office_detectors: tuple[Detector, Detector],
+) -> None:
+    ns = b"http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    source = _with_office_parts(
+        _docx(
+            '<w:p><w:ins w:id="0" w:author="editor@example.test">'
+            "<w:r><w:t>revision</w:t></w:r></w:ins></w:p>"
+        ),
+        {
+            "docProps/core.xml": (
+                b'<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/'
+                b'metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">'
+                b"<dc:creator>owner@example.test</dc:creator></cp:coreProperties>"
+            ),
+            "word/comments.xml": (
+                b'<w:comments xmlns:w="'
+                + ns
+                + b'"><w:comment w:id="0" w:author="reviewer@example.test">'
+                b"<w:p><w:r><w:t>010-0000-9876</w:t></w:r></w:p></w:comment></w:comments>"
+            ),
+        },
+    )
+    detector, structure_detector = office_detectors
+    vault = Vault()
+    copy, report = mask(
+        source, ".docx", detect=detector, vault=vault, detect_structure=structure_detector
+    )
+    restored, recovered = restore(copy, ".docx", vault=vault)
+    assert report.changed == recovered.changed == 4 and not recovered.unresolved
+    with ZipFile(io.BytesIO(copy)) as masked, ZipFile(io.BytesIO(restored)) as original:
+        for name, private in (
+            ("docProps/core.xml", b"owner@example.test"),
+            ("word/document.xml", b"editor@example.test"),
+            ("word/comments.xml", b"reviewer@example.test"),
+            ("word/comments.xml", _PHONE),
+        ):
+            assert private not in masked.read(name)
+            assert private in original.read(name)
+
+
+def test_workbook_grouped_numeric_cell_still_blocks_a_structured_identifier(
+    office_detectors: tuple[Detector, Detector],
+) -> None:
+    data = (_FIXTURES / "master.xlsx").read_bytes()
+    name = "xl/worksheets/sheet1.xml"
+    with ZipFile(io.BytesIO(data)) as source:
+        sheet = source.read(name)
+    data = _with_office_parts(data, {name: sheet.replace(b">12000<", b">9001011234567<")})
+    detector, structure_detector = office_detectors
+    vault = Vault()
+    with pytest.raises(FileProtectionError, match="안전하게 바꿀 수 없는"):
+        mask(data, ".xlsx", detect=detector, vault=vault, detect_structure=structure_detector)
+    assert not vault.entries
+
+
+def test_hwpx_blocks_private_values_from_uneditable_metadata(
+    office_detectors: tuple[Detector, Detector],
+) -> None:
+    data = (_FIXTURES / "notice.hwpx").read_bytes()
+    part = "Contents/content.hpf"
+    with ZipFile(io.BytesIO(data)) as source:
+        package = source.read(part)
+    data = _with_office_parts(
+        data,
+        {
+            part: package.replace(
+                b"</opf:metadata>",
+                b'<opf:meta name="creator" content="owner@example.test"/></opf:metadata>',
+            )
+        },
+    )
+    detector, structure_detector = office_detectors
+    vault = Vault()
+    with pytest.raises(FileProtectionError, match="안전하게 바꿀 수 없는"):
+        mask(data, ".hwpx", detect=detector, vault=vault, detect_structure=structure_detector)
+    assert not vault.entries
 
 
 def test_rules_include_veilkit_and_preserve_legacy_coverage() -> None:
@@ -240,6 +386,38 @@ async def protected_room(run_alembic, sqlite_db_path, monkeypatch, tmp_path):
 
 def _body(operation: str, data: bytes) -> dict[str, str]:
     return {"operation": operation, "format": "txt", "data": base64.b64encode(data).decode()}
+
+
+@pytest.mark.anyio
+async def test_pseudonym_http_masks_an_ner_only_value_in_office(protected_room) -> None:
+    if active_profile()[0] is None:
+        pytest.skip("Configure the pinned Korean NER profile to test desktop detection.")
+    client, room, *_ = protected_room
+    path = f"/api/v1/conversations/{room.id}/file-pseudonyms"
+    value = "김민수".encode()
+    text = "담당자 김민수에게 연락하세요."
+    assert not detect(text)
+    with service.DocumentVault() as vault:
+        assert not service._detected_spans(text, vault, use_ner=False)
+    source = _docx(
+        '<w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" w14:paraId="00100000">'
+        f'<w:ins w:id="0" w:author="{value.decode()}">'
+        f"<w:r><w:t>{text}</w:t></w:r></w:ins></w:p>"
+    )
+
+    masked = await client.post(path, json={**_body("mask", source), "format": "docx"})
+    assert masked.status_code == 200, masked.text
+    assert masked.json()["changed"] == 2
+    copy = base64.b64decode(masked.json()["data"])
+    with ZipFile(io.BytesIO(copy)) as archive:
+        xml = archive.read("word/document.xml")
+        assert value not in xml and b"FILE_PII_" in xml
+    verified = await client.post(path, json={**_body("verify", copy), "format": "docx"})
+    assert verified.status_code == 200, verified.text
+    restored = await client.post(path, json={**_body("restore", copy), "format": "docx"})
+    assert restored.status_code == 200, restored.text
+    with ZipFile(io.BytesIO(base64.b64decode(restored.json()["data"]))) as archive:
+        assert archive.read("word/document.xml").count(value) == 2
 
 
 @pytest.mark.anyio
@@ -444,10 +622,9 @@ async def test_busy_sqlite_writer_returns_retry_without_a_copy(
 
 
 @pytest.mark.anyio
-async def test_pseudonym_http_needs_pinned_detector_for_export(
-    protected_room,
-) -> None:
+async def test_pseudonym_http_needs_pinned_detector_for_export(protected_room, monkeypatch) -> None:
     client, room, *_ = protected_room
+    monkeypatch.setattr(service, "active_profile", lambda: (None, ""))
     path = f"/api/v1/conversations/{room.id}/file-pseudonyms"
     response = await client.post(path, json=_body("mask", _OWNER_SOURCE))
     assert response.status_code == 400
