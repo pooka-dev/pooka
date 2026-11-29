@@ -10,6 +10,7 @@ from pipeline.file_pseudonyms.formats import MAX_BYTES, Edits, FileProtectionErr
 TOKEN = re.compile(r"\[FILE_PII_[0-9a-f]{32}\]")
 RESERVED = re.compile(r"\[\s*file[ _-]*pii", re.IGNORECASE)
 Detector = Callable[[str], Sequence[tuple[int, int]]]
+TermCheck = Callable[[str], bool]
 _MAX_VALUES = 8192
 _MAX_TEXT = 400_000
 
@@ -63,13 +64,22 @@ def validate(data: bytes, suffix: str) -> None:
     rewrite(data, suffix, lambda text, mutable: [])
 
 
-def mask(data: bytes, suffix: str, *, detect: Detector, vault: Vault) -> tuple[bytes, Report]:
+def mask(
+    data: bytes,
+    suffix: str,
+    *,
+    detect: Detector,
+    vault: Vault,
+    detect_structure: Detector | None = None,
+    has_protected_term: TermCheck | None = None,
+) -> tuple[bytes, Report]:
+    """Mask editable content and reject protected values in immutable fields."""
     _check_size(data)
     changed = 0
     inspected = 0
     working = Vault(vault.entries)
 
-    def transform(text: str, mutable: bool) -> Edits:
+    def transform(text: str, mutable: bool, detector: Detector = detect) -> Edits:
         nonlocal changed, inspected
         inspected += len(text)
         if inspected > _MAX_TEXT:
@@ -77,21 +87,45 @@ def mask(data: bytes, suffix: str, *, detect: Detector, vault: Vault) -> tuple[b
         if RESERVED.search(text):
             raise FileProtectionError("문서에 예약된 파일 가명 표기가 있습니다.")
         edits = []
-        for start, end in _verified_spans(text, detect):
+        for start, end in _verified_spans(text, detector):
             if not mutable:
                 raise FileProtectionError("안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.")
             edits.append((start, end, working.put(text[start:end])))
             changed += 1
         return edits
 
-    result = rewrite(data, suffix, transform)
-    verify(result, suffix, detect=detect, vault=working)
+    def inspect_structure(text: str, *, sequence: str | None = None) -> None:
+        nonlocal inspected
+        if sequence is not None and has_protected_term is not None:
+            if has_protected_term(text):
+                raise FileProtectionError("안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.")
+            inspected += len(text) - len(sequence)
+            text = sequence
+        transform(text, False, detect_structure or detect)
+
+    result = rewrite(data, suffix, transform, inspect_structure=inspect_structure)
+    verify(
+        result,
+        suffix,
+        detect=detect,
+        vault=working,
+        detect_structure=detect_structure,
+        has_protected_term=has_protected_term,
+    )
     vault.entries = working.entries
     vault._by_value = working._by_value
     return result, Report(changed, 0)
 
 
-def verify(data: bytes, suffix: str, *, detect: Detector, vault: Vault) -> None:
+def verify(
+    data: bytes,
+    suffix: str,
+    *,
+    detect: Detector,
+    vault: Vault,
+    detect_structure: Detector | None = None,
+    has_protected_term: TermCheck | None = None,
+) -> None:
     """Reparse the exact candidate output and reject residual values and foreign tokens."""
     _check_size(data)
 
@@ -105,7 +139,16 @@ def verify(data: bytes, suffix: str, *, detect: Detector, vault: Vault) -> None:
         _inspect_plain(text[cursor:], detect)
         return []
 
-    if rewrite(data, suffix, inspect) != data:
+    def inspect_structure(text: str, *, sequence: str | None = None) -> None:
+        if sequence is not None and has_protected_term is not None:
+            if has_protected_term(text):
+                raise FileProtectionError("가명 사본에 가려지지 않은 값이 남아 있습니다.")
+            text = sequence
+        if TOKEN.search(text):
+            raise FileProtectionError("검사할 수 없는 가명 표기가 있습니다.")
+        _inspect_plain(text, detect_structure or detect)
+
+    if rewrite(data, suffix, inspect, inspect_structure=inspect_structure) != data:
         # A stripped comment, extra field, trailing payload or uninspected metadata must
         # not turn an arbitrary uploaded document into an apparently verified original.
         raise FileProtectionError("검사한 형식의 가명 사본이 아닙니다. 새 가명 사본을 만드세요.")

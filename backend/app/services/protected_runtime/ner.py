@@ -15,7 +15,7 @@ from app.services.protected_runtime.privacy import ProtectionError
 from pipeline.privacy.normalization import strip_ignorable_with_offsets
 
 _LOCK = threading.Lock()
-_STATE: tuple[str, Any, Any, list[str]] | None = None
+_STATE: tuple[tuple[Path, str], Any, Any, list[str]] | None = None
 _TIMER: threading.Timer | None = None
 _GENERATION = 0
 _MAX_REUSED_WINDOWS = 64
@@ -38,7 +38,7 @@ def _bytes(path: Path, digest: str, limit: int) -> bytes:
     return data
 
 
-def _load(path: Path, digest: str) -> tuple[str, Any, Any, list[str]]:
+def _load(path: Path, digest: str) -> tuple[Any, Any, list[str]]:
     from onnxruntime import InferenceSession, SessionOptions, disable_telemetry_events
     from tokenizers import Tokenizer
 
@@ -63,7 +63,7 @@ def _load(path: Path, digest: str) -> tuple[str, Any, Any, list[str]]:
     tokenizer = Tokenizer.from_buffer(tokenizer_bytes)
     tokenizer.enable_truncation(max_length=256, stride=32)
     tokenizer.no_padding()
-    return digest, session, tokenizer, labels
+    return session, tokenizer, labels
 
 
 def active_profile() -> tuple[Path | None, str]:
@@ -76,6 +76,30 @@ def active_profile() -> tuple[Path | None, str]:
         if bundled := os.environ.get("POOKA_BUNDLED_NER_MANIFEST"):
             return Path(bundled), MANIFEST_SHA256
     return path, digest
+
+
+def _session(path: Path, digest: str) -> tuple[Any, Any, list[str]]:
+    global _STATE, _TIMER, _GENERATION
+    profile = (path, digest)
+    if _STATE is None or _STATE[0] != profile:
+        _STATE = (profile, *_load(path, digest))
+    _, session, tokenizer, labels = _STATE
+    _GENERATION += 1
+    if _TIMER:
+        _TIMER.cancel()
+    _TIMER = threading.Timer(300.0, _expire, args=(_GENERATION,))
+    _TIMER.daemon = True
+    _TIMER.start()
+    return session, tokenizer, labels
+
+
+def ensure_ner_profile(path: Path, digest: str) -> None:
+    """Load and validate the selected profile without running inference."""
+    try:
+        with _LOCK:
+            _session(path, digest)
+    except Exception as exc:
+        raise ProtectionError(message="필수 NER 검사를 완료하지 못했습니다.") from exc
 
 
 def _infer_spans(
@@ -151,7 +175,6 @@ def _infer_spans(
 
 
 def ner_spans(text: str) -> list[tuple[int, int, str]]:
-    global _STATE, _TIMER, _GENERATION
     path, digest = active_profile()
     if path is None:
         if digest:
@@ -160,15 +183,7 @@ def ner_spans(text: str) -> list[tuple[int, int, str]]:
     try:
         comparable, offsets = strip_ignorable_with_offsets(text)
         with _LOCK:
-            if _STATE is None or digest != _STATE[0]:
-                _STATE = _load(path, digest)
-            _, session, tokenizer, labels = _STATE
-            _GENERATION += 1
-            if _TIMER:
-                _TIMER.cancel()
-            _TIMER = threading.Timer(300.0, _expire, args=(_GENERATION,))
-            _TIMER.daemon = True
-            _TIMER.start()
+            session, tokenizer, labels = _session(path, digest)
             if comparable == text:
                 return _infer_spans(text, session, tokenizer, labels, None)
             predictions: dict[_WindowInputs, list[int]] = {}

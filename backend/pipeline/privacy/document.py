@@ -347,6 +347,13 @@ class DocumentVault:
     def __exit__(self, *args: object) -> None:
         self.close()
 
+    def has_protected_term(self, text: str) -> bool:
+        self._check()
+        return (
+            self._dictionary is not None
+            and next(self._dictionary.iter(_shadow(text)[0]), None) is not None
+        )
+
     def _check(self) -> None:
         if self._closed or time.monotonic() >= self._expires:
             self.close()

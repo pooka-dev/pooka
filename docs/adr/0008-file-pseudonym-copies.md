@@ -52,3 +52,17 @@ VeilKit의 독립 SQLite 저장소는 전용 파일과 변경 불가능한 키�
 데스크톱과 백엔드 wheel은 도입한 소스의 원본 MIT 고지를 함께 배포한다. 독립 privacy와 mask-everything wheel도 각각 자체 배포 파일에 고지를 담는다. 원본 파일과 스냅샷은 제3자 고지에서 확인한다. [VeilKit 출처](../../THIRD_PARTY_NOTICES.md#veilkit--mit)
 
 백엔드 소스 배포본은 제품 코드와 마이그레이션, 빌드 설정, 고지를 포함한다. 로컬 도구 설치본과 개발 평가 자료는 체크아웃에 둔다. [배포 파일 목록](../../backend/pyproject.toml)
+
+## 2026-11-30 Office 구조와 개인정보 검사
+
+Office XML의 부품 경로, 관계 URI, 네임스페이스 접두부를 사용자 텍스트와 함께 NER에 입력하면서 고정 모델이 파일 형식에 공통인 문자열을 개인정보로 분류했다. 그 결과 정상 XLSX·DOCX·HWPX도 고칠 수 없는 위치에서 값이 탐지됐다는 이유로 거절됐다.
+
+허용된 구조는 패키지 검사, 정형 규칙과 방 사전으로 확인한다. 본문과 셀의 논리 텍스트, 사용자 메타데이터 및 구조로 확인되지 않은 값은 현재 로컬 NER까지 적용한다. 편집 가능한 메타데이터는 가리고, 나머지에서 값이 탐지되면 처리를 중단한다. XLSX가 명시적으로 기본 천 단위 정수 서식을 적용한 셀은 기기에서 표시 문자열을 만들어 NER로 검사하고, 저장된 숫자를 규칙과 방 사전으로 별도 검사한다. 생성과 검증이 동일한 분류를 사용한다. [현재 사양](../specs/protected-runtime.md#파일-가명-사본과-복원)
+
+### Office 365와 한컴 HWPX 합성 표본
+
+- Excel은 MS-XLSX 30.0의 Transitional 스키마를 참조한다. 검증 표본에는 `x14ac`·`xr`·`xr2`·`xr3`와 `mc:Ignorable`, 워크시트의 `xr:uid` 및 행 높이 보정 속성 `x14ac:dyDescent`가 있다. GUID는 지정된 XML 요소·속성과 표준 형태를 모두 확인한다. Excel 순번형 GUID에 한해 고정 0 패딩을 규칙 검사 입력에서 빼며 전체 GUID는 방 사전으로 검사한다. 그 밖의 GUID는 원문에 정형 규칙을 적용하며, 셀·본문·사용자 메타데이터는 기존 검사를 적용한다. [MS-XLSX 30.0](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/2c5dee00-eff2-4b22-92b6-0738acd4475e) · [Excel 확장 스키마](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/6624db33-496c-47f7-a562-a54cb01b133f) · [행과 시트 속성](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/07d607af-5618-4ca2-b683-6a78dc0d9627)
+- Word는 MS-DOCX 23.0의 확장 선언을 참조한다. 표본은 `w14`·`w15`·`w16se`·`w16cid`·`w16`·`w16cex`·`w16sdtdh`와 DrawingML 테마의 `宋体`, `Malgun Gothic`, `Arial Unicode MS`를 포함한다. 글꼴 값은 등록한 글꼴 관련 요소와 속성에만 적용한다. 작성자·본문·사용자 정의 글꼴은 전체 검사를 받는다. [MS-DOCX 23.0](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-docx/b839fe1f-e1ca-4fa6-8c26-5954d0abbccd) · [Word 확장 스키마](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-docx/d0a2e301-0ff7-4e9e-9bb7-ff47070dce0a) · [DrawingML 글꼴 속성](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.minorfont?view=openxml-3.0.1) · [Microsoft 글꼴 목록](https://learn.microsoft.com/en-us/typography/font-list/)
+- 한컴은 KS X 6101의 2024년 개정과 한컴이 공개한 `header.xml` 예제를 참조한다. 합성 표본에는 한컴 2011·2016 네임스페이스 선언과 `함초롬바탕`이 있다. 패키지 부품 허용 범위와 메타데이터 검사 기준은 그대로 적용한다. [KS X 6101](https://www.standard.go.kr/KSCI/standardIntro/getStandardSearchView.do?ksNo=KSX6101&menuId=503&tmprKsNo=KSX6101&topMenuId=502) · [한컴 HWPX 예제](https://tech.hancom.com/python-hwpx-parsing-1/)
+
+합성 표본의 생성·검증·복원을 두 macOS 번들 VeilKit 환경에서 확인했다. 새 Office·한컴 프로그램으로 저장한 실제 파일과 선택적 확장 부품은 별도 인수 범위다.
