@@ -33,12 +33,73 @@ from app.services.protected_runtime import (
     preview,
 )
 from app.services.protected_runtime.isolated_claude import run_isolated, supported_binary
-from app.services.protected_runtime.privacy import TOKEN
+from app.services.protected_runtime.outbound_guard import MaskedField, verify_masked_fields
+from app.services.protected_runtime.privacy import TOKEN, token_shaped
 from tests.test_document_workflow import NOTICE
 from tests.test_document_workflow import workflow as workflow
 
 EXTERNAL_ENGINES = ("managed", "company", "claude-managed")
 HOSTS = ("api.openai.com", "model.example.test")
+IGNORED_CHARACTERS = [
+    pytest.param("\u0600", True, id="format-only"),
+    pytest.param("\u200b", True, id="zero-width-space"),
+    pytest.param("\u034f", False, id="combining-grapheme-joiner"),
+    pytest.param("\ufe00", False, id="first-variation-selector"),
+    pytest.param("\ufe0f", False, id="last-variation-selector"),
+    pytest.param("\u180b", False, id="first-mongolian-selector"),
+    pytest.param("\u180c", False, id="second-mongolian-selector"),
+    pytest.param("\u180d", False, id="third-mongolian-selector"),
+    pytest.param("\u3164", False, id="hangul-filler"),
+    pytest.param("\uffa0", False, id="halfwidth-hangul-filler"),
+    pytest.param("\U000e0100", False, id="supplementary-variation-selector"),
+]
+
+
+@pytest.mark.parametrize(("ignored", "vault_matches"), IGNORED_CHARACTERS)
+def test_ignored_characters_in_protected_terms_and_aliases(
+    ignored: str, vault_matches: bool
+) -> None:
+    office = f"o\ufb03{ignored}ce"
+    saffron = f"sa{ignored}\ufb00ron"
+    prefix, separator, suffix = f"L{ignored}!", "?", f"/{ignored}R"
+    original = prefix + office + separator + saffron + suffix
+    with DocumentVault({"office": "ORG", "saffron": "ORG"}, {"saffron": "Amber Orchard"}) as vault:
+        field = MaskedField(original, [], {"evidence_ref": "synthetic"})
+        with pytest.raises(KnownValueError):
+            verify_masked_fields(vault, [(field, original)])
+
+        projected = vault.mask(original, on_replacement=field.record_replacement)
+        if not vault_matches:
+            assert projected == original and not field.replacements
+            return
+
+        office_token, alias_token = TOKEN.findall(projected)
+        second_start = len(prefix + office + separator)
+        assert field.replacements == [
+            (len(prefix), len(prefix + office), office_token),
+            (second_start, second_start + len(saffron), alias_token),
+        ]
+        assert projected == prefix + office_token + separator + alias_token + suffix
+        assert vault.restore(projected) == prefix + office + separator + "Amber Orchard" + suffix
+        verify_masked_fields(vault, [(field, projected)])
+
+
+@pytest.mark.parametrize(("ignored", "vault_matches"), IGNORED_CHARACTERS)
+def test_ignored_characters_inside_token_shapes(ignored: str, vault_matches: bool) -> None:
+    with DocumentVault({"office": "ORG"}) as vault:
+        token = vault.mask("office")
+        damaged = token.replace("#", ignored + "#")
+        assert vault.restore(token) == "office"
+        assert token_shaped(damaged) is vault_matches
+        if not vault_matches:
+            assert vault.mask(damaged) == vault.restore(damaged) == damaged
+            return
+
+        with pytest.raises(ProtectionError, match="예약된"):
+            vault.mask(damaged)
+        for fragment in (damaged, damaged.split("#")[0] + "#", damaged[2:], damaged[1:-1]):
+            with pytest.raises(ProtectionError, match="수정되거나 불완전한"):
+                vault.restore(fragment)
 
 
 @dataclass
