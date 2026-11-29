@@ -6,6 +6,7 @@ import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 from zipfile import ZipFile
 
@@ -770,6 +771,250 @@ async def test_remembered_columns_mask_raw_and_display_values_and_block_on_heade
         "state"
     ] == "ACTIVE"
     assert (await client.delete(rule)).json()[0]["state"] == "UNSET"
+
+
+_EMPTY_PROTECTION_MESSAGE = "정규화된 보호 용어가 비어 있거나 중복됩니다."
+
+
+def _replace_fixture_part(data: bytes, part: str, contents: bytes) -> bytes:
+    output = io.BytesIO()
+    with ZipFile(io.BytesIO(data)) as original, ZipFile(output, "w") as changed:
+        for entry in original.infolist():
+            changed.writestr(entry, contents if entry.filename == part else original.read(entry))
+    return output.getvalue()
+
+
+async def _upload_document(client: httpx.AsyncClient, name: str, data: bytes, mime: str) -> str:
+    response = await client.post("/api/v1/files/upload", files={"file": (name, data, mime)})
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+async def _start_document(client: httpx.AsyncClient, path: str, body: dict) -> dict:
+    response = await client.post(path, json=body)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+@pytest.fixture
+def filler_transport(monkeypatch):
+    monkeypatch.setattr(settings, "DOCUMENT_LOCAL_MODEL", "synthetic")
+    monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "gpt-6.2-astra")
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "dummy-test-credential")
+    calls = []
+
+    async def capture(*args, **kwargs):
+        calls.append("send")
+        pytest.fail("Unexpected document transmission")
+
+    monkeypatch.setattr(engines, "completion", capture)
+    monkeypatch.setattr(engines, "run_isolated", capture)
+    yield calls
+    assert calls == []
+
+
+async def _approve_filler_test_baseline(client: httpx.AsyncClient, path: str, book: str) -> tuple:
+    root = f"{path.removesuffix('/runs')}/workbooks/{book}"
+    draft = await client.post(
+        root + "/edits",
+        json={
+            "base_version_id": book,
+            "changes": [{"sheet": "Sheet1", "cell": "B4", "value": 15000}],
+        },
+    )
+    assert draft.status_code == 201, draft.text
+    run = draft.json()
+    url = f"{path}/{run['id']}/approved-file"
+    approved = await client.post(f"{path}/{run['id']}/approve", json={"base_version_id": book})
+    assert approved.status_code == 200, approved.text
+    copy = await client.get(url)
+    assert copy.status_code == 200
+    assert inspect_target(copy.content, "Sheet1", "B4").expected_value == 15000
+    return root, url, approved.json()["draft_file_id"], copy.content
+
+
+async def _assert_filler_blocked(
+    client: httpx.AsyncClient,
+    path: str,
+    run: dict,
+    code: str,
+    message: str,
+    final_status: str,
+) -> None:
+    url = f"{path}/{run['id']}"
+    evidence = [e["evidence_ref"] for e in run["evidence"] if e["text"] == "15000"]
+    assert len(evidence) == 1
+    for action, engine in [("preview", "managed"), ("execute", "local")]:
+        response = await client.post(
+            url + "/" + action, json={"engine": engine, "evidence_refs": evidence}
+        )
+        assert response.status_code == 422, response.text
+        assert response.json() == {"error": {"code": code, "message": message, "details": None}}
+        result = (await client.get(url)).json()
+        assert result["status"] == ("READY" if action == "preview" else final_status)
+        assert result["draft_file_id"] is None and not result["is_current"]
+    assert (await client.get(url + "/draft-file")).status_code == 404
+
+
+async def _assert_filler_files_preserved(
+    client: httpx.AsyncClient, original: dict[str, bytes], approved: tuple
+) -> None:
+    root, url, version, data = approved
+    assert (await client.get(root)).json()["version"] == version
+    assert (await client.get(url)).content == data
+    for file_id, uploaded in original.items():
+        assert (await client.get(f"/api/v1/files/{file_id}")).content == uploaded
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "values",
+    [
+        pytest.param(["\u3164"], id="single-cell"),
+        pytest.param(["\u3164", "\uffa0", "\u3164"], id="multiple-cells"),
+        pytest.param(["가상테스트거래처", "\u3164\uffa0"], id="mixed-with-real-value"),
+    ],
+)
+async def test_filler_only_remembered_column_values_block_document(
+    workflow, filler_transport, values
+):
+    client, path, request, _, _ = workflow
+    part = "xl/worksheets/sheet1.xml"
+    with ZipFile(io.BytesIO(BOOK)) as archive:
+        sheet = ET.fromstring(archive.read(part))
+    sheet.find(f".//{MAIN}c[@r='A4']/{MAIN}v").text = values[0]
+    sheet_data = sheet.find(f"{MAIN}sheetData")
+    for row, value in enumerate(values[1:], 5):
+        row_element = ET.SubElement(sheet_data, f"{MAIN}row", r=str(row))
+        cell = ET.SubElement(row_element, f"{MAIN}c", r=f"A{row}", t="str")
+        ET.SubElement(cell, f"{MAIN}v").text = value
+    original = _replace_fixture_part(BOOK, part, ET.tostring(sheet))
+    book = await _upload_document(client, "filler.xlsx", original, XLSX)
+    approved = await _approve_filler_test_baseline(client, path, book)
+    run = await _start_document(
+        client,
+        path,
+        {
+            **request,
+            "workbook_id": book,
+            "cell": "A4",
+            "additional_targets": [
+                {"sheet": "Sheet1", "cell": f"A{row}"} for row in range(5, 4 + len(values))
+            ],
+        },
+    )
+    assert [t["expected_value"] for t in run["targets"]] == values
+    rule_url = f"{path}/{run['id']}/column-rules/{run['targets'][0]['target_ref']}"
+    rules = await client.put(rule_url, json={"kind": "ORG", "header_row": 3})
+    assert rules.status_code == 200, rules.text
+    assert all(rule["state"] == "ACTIVE" for rule in rules.json())
+    await _assert_filler_blocked(
+        client, path, run, "PROTECTION_BLOCKED", _EMPTY_PROTECTION_MESSAGE, "FAILED"
+    )
+    await _assert_filler_files_preserved(client, {book: original}, approved)
+
+
+@pytest.mark.anyio
+async def test_filler_only_changed_protected_header_blocks_document(workflow, filler_transport):
+    client, path, request, _, _ = workflow
+    book = request["workbook_id"]
+    approved = await _approve_filler_test_baseline(client, path, book)
+    initial = await _start_document(client, path, {**request, "cell": "A4"})
+    rule_url = f"{path}/{initial['id']}/column-rules/{initial['targets'][0]['target_ref']}"
+    saved = await client.put(rule_url, json={"kind": "ORG", "header_row": 3})
+    assert saved.status_code == 200, saved.text
+    edit = await client.post(
+        approved[0] + "/edits",
+        json={
+            "base_version_id": approved[2],
+            "changes": [{"sheet": "Sheet1", "cell": "A3", "value": "\u3164\uffa0"}],
+        },
+    )
+    assert edit.status_code == 201, edit.text
+    run = await _start_document(
+        client, path, {**request, "cell": "A4", "edit_id": edit.json()["id"]}
+    )
+    rules = (await client.get(f"{path}/{run['id']}/column-rules")).json()
+    assert rules[0]["state"] == "CHANGED" and rules[0]["header_label"] == "\u3164\uffa0"
+    await _assert_filler_blocked(
+        client,
+        path,
+        run,
+        "COLUMN_SCHEMA_CHANGED",
+        "기억한 열의 헤더가 달라졌습니다. 보호 규칙을 다시 확인하세요.",
+        "READY",
+    )
+    await _assert_filler_files_preserved(client, {book: BOOK}, approved)
+    rebound = await client.put(
+        f"{path}/{run['id']}/column-rules/{run['targets'][0]['target_ref']}",
+        json={"kind": "ORG", "header_row": 3},
+    )
+    assert rebound.status_code == 200, rebound.text
+    assert rebound.json()[0]["state"] == "ACTIVE"
+    evidence = [e["evidence_ref"] for e in run["evidence"] if e["text"] == "15000"]
+    preview = await client.post(
+        f"{path}/{run['id']}/preview", json={"engine": "local", "evidence_refs": evidence}
+    )
+    assert preview.status_code == 200, preview.text
+    body = preview.json()["body"]
+    assert "\u3164" not in body and "\uffa0" not in body and "가상거래처" not in body
+    await _assert_filler_files_preserved(client, {book: BOOK}, approved)
+
+
+@pytest.mark.anyio
+async def test_filler_only_hwpx_value_under_protected_header_blocks_document(
+    workflow, filler_transport, monkeypatch
+):
+    client, path, request, _, _ = workflow
+    book = request["workbook_id"]
+    approved = await _approve_filler_test_baseline(client, path, book)
+    part = "Contents/section0.xml"
+    with ZipFile(io.BytesIO(NOTICE)) as archive:
+        section = archive.read(part)
+    original = _replace_fixture_part(
+        NOTICE, part, section.replace(b"010-0000-0000", "\uffa0".encode())
+    )
+    monkeypatch.setattr(
+        "app.services.file_upload.extract_hancom_text", AsyncMock(return_value=None)
+    )
+    source = await _upload_document(client, "filler.hwpx", original, "application/hwp+zip")
+    run = await _start_document(client, path, {**request, "source_id": source})
+    value = next(e for e in run["evidence"] if e["text"] == "\uffa0")
+    assert value["column_header"] == "연락처"
+    await _assert_filler_blocked(
+        client, path, run, "PROTECTION_BLOCKED", _EMPTY_PROTECTION_MESSAGE, "FAILED"
+    )
+    await _assert_filler_files_preserved(client, {book: BOOK, source: original}, approved)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("alias", "canonical"),
+    [("\u3164", "가상대표표기"), ("가상별칭", "\uffa0")],
+    ids=["alias", "canonical"],
+)
+async def test_filler_only_legacy_room_dictionary_blocks_document(
+    workflow, filler_transport, sqlite_db_path, alias, canonical
+):
+    client, path, request, _, _ = workflow
+    book = request["workbook_id"]
+    approved = await _approve_filler_test_baseline(client, path, book)
+    room = UUID(path.split("/")[4])
+    alias_url = f"/api/v1/runtime/rooms/{room}/aliases"
+    result = await client.put(
+        alias_url, json={"alias": alias, "canonical": canonical, "kind": "ORG"}
+    )
+    assert result.status_code == 422 and (await client.get(alias_url)).json() == []
+    with closing(sqlite3.connect(sqlite_db_path)) as connection, connection:
+        connection.execute(
+            "INSERT INTO alias_map (conversation_id, alias, canonical, kind) VALUES (?, ?, ?, ?)",
+            (room.hex, alias, canonical, "ORG"),
+        )
+    run = await _start_document(client, path, request)
+    await _assert_filler_blocked(
+        client, path, run, "PROTECTION_BLOCKED", _EMPTY_PROTECTION_MESSAGE, "FAILED"
+    )
+    await _assert_filler_files_preserved(client, {book: BOOK}, approved)
 
 
 @pytest.mark.anyio
