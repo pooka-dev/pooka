@@ -489,6 +489,14 @@ XLSX 비교는 실제 사본을 별도로 열어 확인한다. 시트 XML은 허
 
 네이티브 검증은 지원 조건과 테스트 데이터를 명시해 별도로 실행한다. 일반 구독 CLI 실제 요청, 보호 CLI 샌드박스·릴레이, 기기 내 실제 모델은 아래 관측 범위로 구분한다. 미지원 플랫폼·실행기 버전·로그인 부재·설치 자산 부재는 검증 미실행 사유다. [기존 opt-in 네이티브 시험](../backend/tests/test_protected_runtime_native.py) · [문서 통합 시험](../backend/tests/test_document_workflow.py)
 
+제외 문자에 대한 고정 한국어 CPU NER 회귀는 아래 명령으로 실행한다. 원문 좌표와 문장 속·단독 인명, TXT 사본의 검증·복원을 검사한다. DOCX 테스트는 별도 Office 구조 문자열 판정의 영향을 피하도록 실제 모델 호출을 합성 본문 텍스트로 제한한다. [사본과 NER 회귀](../backend/tests/test_file_pseudonyms.py)
+
+```sh
+ORT_DISABLE_TELEMETRY=1 POOKA_PINNED_NER_TEST_MANIFEST=/path/to/manifest.json \
+  uv run --directory backend --extra korean-ner pytest \
+  tests/test_protected_runtime.py tests/test_file_pseudonyms.py -k 'cpu_ner or pinned_ner'
+```
+
 | ID | 입력과 동작 | 기대 결과 |
 | --- | --- | --- |
 | `NAT-01` | 지원 버전·모델이 있는 두 일반 구독 CLI에 승인한 합성 텍스트 한 턴을 각각 보낸다. | 시작 확인·텍스트·정상 완료·저장 후 재조회가 실제 로컬 프로세스로 성립한다. 각각의 클라이언트·플랫폼·계정 확인 범위를 남긴다. |
