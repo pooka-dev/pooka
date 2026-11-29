@@ -37,6 +37,7 @@ from app.services.protected_runtime import (
 from app.services.protected_runtime.models import CliTurn, RuntimePriority
 from app.services.protected_runtime.privacy import TOKEN, RestoredStream
 from pipeline.privacy import document
+from pipeline.privacy.normalization import strip_ignorable_with_offsets
 
 
 @pytest.fixture(autouse=True)
@@ -400,6 +401,33 @@ def test_cpu_ner_maps_overflowing_token_windows(synthetic_cpu_ner_profile) -> No
     prefix = "검토 " * 600
     value = "청\uffa0명"
     assert ner.ner_spans(prefix + value + " 확인") == [(len(prefix), len(prefix + value), "ORG")]
+
+
+@pytest.mark.parametrize(
+    ("gap_position", "expected_words"),
+    [
+        pytest.param(448 * 3, (300, 600), id="before-overflow-window"),
+        pytest.param(703 * 3 + 2, (600, 800), id="after-overflow-window"),
+    ],
+)
+def test_cpu_ner_compares_only_windows_touching_an_ignored_character(
+    synthetic_cpu_ner_profile, gap_position: int, expected_words: tuple[int, ...]
+) -> None:
+    # The middle overflow window covers words 448 through 703.
+    words = ["검토"] * 940
+    for index in (100, 300, 600, 800, 935):
+        words[index] = "청명"
+    text = " ".join(words)
+    original = text[:gap_position] + "\uffa0" + text[gap_position:]
+    comparable, offsets = strip_ignorable_with_offsets(original)
+    path, digest = ner.active_profile()
+    assert path is not None
+    _, session, tokenizer, labels = ner._load(path, digest)
+
+    spans = ner._infer_spans(
+        comparable, session, tokenizer, labels, None, source_edges=[-1, *offsets, len(original)]
+    )
+    assert spans == [(index * 3, index * 3 + 2, "ORG") for index in expected_words]
 
 
 @pytest.mark.anyio
