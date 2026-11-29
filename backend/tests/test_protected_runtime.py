@@ -340,7 +340,8 @@ async def test_required_ner_digest_mismatch_blocks_before_request(tmp_path, monk
     call.assert_not_awaited()
 
 
-def test_pinned_cpu_ner_real_inference_and_reload(tmp_path, monkeypatch):
+@pytest.fixture
+def synthetic_cpu_ner_profile(tmp_path, monkeypatch):
     pytest.importorskip("onnxruntime")
     tokenizers = pytest.importorskip("tokenizers")
     # ONNX OneHot(input_ids, depth=2, [0,1]); a synthetic classifier with no learned weights.
@@ -368,10 +369,37 @@ def test_pinned_cpu_ner_real_inference_and_reload(tmp_path, monkeypatch):
     monkeypatch.setattr(
         settings, "DOCUMENT_NER_MANIFEST_SHA256", hashlib.sha256(profile.read_bytes()).hexdigest()
     )
+    yield
+    ner._expire(ner._GENERATION)
+
+
+def test_pinned_cpu_ner_real_inference_and_reload(synthetic_cpu_ner_profile):
     for _ in range(2):
         assert ner.ner_spans("계약 청명 검토") == [(3, 5, "ORG")]
         ner._expire(ner._GENERATION)
         assert ner._STATE is None
+
+
+@pytest.mark.parametrize(
+    "ignored", ["\uffa0", "\u3164", "\u200b", "\u00ad", "\u2060", "\u034f", "\U000e0100"]
+)
+def test_cpu_ner_maps_normalized_word_spans(synthetic_cpu_ner_profile, ignored: str) -> None:
+    value = f"청{ignored}명"
+    prefix, separator = "계약 \u200b", "\uffa0, 검토 "
+    second_start = len(prefix + value + separator)
+    original = prefix + value + separator + value + "."
+    expected = [
+        (len(prefix), len(prefix + value), "ORG"),
+        (second_start, second_start + len(value), "ORG"),
+    ]
+    assert ner.ner_spans(original) == expected
+    assert ner.ner_spans(value) == [(0, len(value), "ORG")]
+
+
+def test_cpu_ner_maps_overflowing_token_windows(synthetic_cpu_ner_profile) -> None:
+    prefix = "검\u200b토 " * 300
+    value = "청\uffa0명"
+    assert ner.ner_spans(prefix + value + " 확인") == [(len(prefix), len(prefix + value), "ORG")]
 
 
 @pytest.mark.anyio

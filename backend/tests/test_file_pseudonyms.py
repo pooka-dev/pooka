@@ -4,6 +4,7 @@ import asyncio
 import base64
 import io
 import json
+import os
 import re
 import sqlite3
 from contextlib import closing
@@ -22,7 +23,10 @@ from app.core.crypto import encrypt_value
 from app.db.models import Conversation, User
 from app.db.session import create_sqlite_engine
 from app.main import app
+from app.schemas.file_pseudonyms import FileProtectionInput
 from app.services.pii import file_pseudonyms as service
+from app.services.protected_runtime.ner import ner_spans
+from app.services.protected_runtime.ner_bundle import MANIFEST_SHA256
 from pipeline.file_pseudonyms import FileProtectionError, Vault, mask, restore, verify
 from pipeline.privacy import detect
 
@@ -56,6 +60,68 @@ def _docx(
 
 def _find(text: str) -> list[tuple[int, int]]:
     return [match.span() for match in re.finditer(r"010-0000-\d{4}", text)]
+
+
+@pytest.fixture
+def pinned_ner_manifest(monkeypatch):
+    if not (manifest := os.environ.get("POOKA_PINNED_NER_TEST_MANIFEST")):
+        pytest.skip("set POOKA_PINNED_NER_TEST_MANIFEST to the pinned Korean CPU NER manifest")
+    pytest.importorskip("onnxruntime")
+    pytest.importorskip("tokenizers")
+    monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST", Path(manifest))
+    monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST_SHA256", MANIFEST_SHA256)
+
+
+@pytest.mark.parametrize("ignored", ["\uffa0", "\u200b", "\u3164", "\u00ad", "\u2060", "\u034f"])
+def test_pinned_ner_detects_name_with_ignored_characters(pinned_ner_manifest, ignored: str) -> None:
+    name = f"김{ignored}민수"
+    prefix = "담당자 "
+    assert ner_spans(f"{prefix}{name}에게 연락하세요.") == [
+        (len(prefix), len(prefix + name), "PER")
+    ]
+    assert ner_spans(name) == [(0, len(name), "PER")]
+
+
+def test_pinned_ner_preserves_complete_name_before_normalization(pinned_ner_manifest) -> None:
+    original = "공개\u3164김민수\u3164공개"
+    assert (3, 6, "PER") in ner_spans(original)
+
+
+@pytest.mark.parametrize("file_format", ["txt", "docx"])
+def test_pinned_ner_protects_name_in_verified_file_copy(
+    pinned_ner_manifest, monkeypatch, file_format: str
+) -> None:
+    if file_format == "docx":
+        # Isolate the Korean body text from the separate Office metadata false positives.
+        monkeypatch.setattr(
+            service,
+            "ner_spans",
+            lambda text: ner_spans(text) if re.search(r"[가-힣]", text) else [],
+        )
+    name = "김\uffa0민수"
+    sentence = f"담당자 {name}에게 연락하세요."
+    data = (
+        _docx(f"<w:p><w:r><w:t>{sentence}</w:t></w:r></w:p>")
+        if file_format == "docx"
+        else sentence.encode()
+    )
+    request = FileProtectionInput.model_validate(
+        {"format": file_format, "operation": "mask", "data": base64.b64encode(data).decode()}
+    )
+    vault = Vault()
+    copy, report = service._operate(request, data, vault, {})
+    assert copy is not None
+    service._operate(request.model_copy(update={"operation": "verify"}), copy, vault, {})
+    assert report.changed == 1
+    restored, recovered = restore(copy, f".{file_format}", vault=vault)
+    assert recovered.changed == 1 and recovered.unresolved == 0
+    if file_format == "docx":
+        with ZipFile(io.BytesIO(copy)) as archive:
+            assert name.encode() not in archive.read("word/document.xml")
+        with ZipFile(io.BytesIO(restored)) as archive:
+            assert sentence.encode() in archive.read("word/document.xml")
+    else:
+        assert name.encode() not in copy and restored == data
 
 
 def test_rules_include_veilkit_and_preserve_legacy_coverage() -> None:
