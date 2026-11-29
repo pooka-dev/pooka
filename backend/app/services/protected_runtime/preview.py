@@ -45,6 +45,7 @@ class Approved:
     body: bytes
     consent: bytes
     deadline: float | None = None
+    checked_document_digest: bytes | None = None
 
     @property
     def expired(self) -> bool:
@@ -79,7 +80,13 @@ def _expire(scope: str, identifier: str) -> None:
 
 
 def remember(
-    scope: str, binding: bytes, vault: DocumentVault, body: bytes, destination: str
+    scope: str,
+    binding: bytes,
+    vault: DocumentVault,
+    body: bytes,
+    destination: str,
+    *,
+    checked_document_digest: bytes | None = None,
 ) -> dict[str, Any]:
     """Hold one preview per scope. The response shows the bytes that a consent will send."""
     try:
@@ -104,7 +111,12 @@ def remember(
         timer = threading.Timer(_TTL, _expire, args=(scope, identifier))
         timer.daemon = True
         approved = Approved(
-            vault, payload, body, consent_binding(destination, body), time.monotonic() + _TTL
+            vault,
+            payload,
+            body,
+            consent_binding(destination, body),
+            time.monotonic() + _TTL,
+            checked_document_digest,
         )
         _held[scope] = _Held(identifier, binding, approved, timer)
         timer.start()
