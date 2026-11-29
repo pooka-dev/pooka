@@ -108,6 +108,28 @@ def test_union_mask_priority_crossing_terms_and_nfkc_offsets():
         pytest.param(
             "\ufb03!", "０１０-１２\u200b３４-５６７８", "\uffa0123", "T", id="mixed-ignorable"
         ),
+        pytest.param(
+            "", "010-12\u316434-5678", "\u3164123", "T", id="mixed-boundaries-hangul-filler"
+        ),
+        pytest.param(
+            "", "010-12\u200b34-5678", "\u200b123", "T", id="mixed-boundaries-zero-width-space"
+        ),
+        pytest.param(
+            "", "010-12\u316434-5678", "\u200b123", "T", id="mixed-boundaries-filler-and-space"
+        ),
+        pytest.param(
+            "", "010-12\ufe0f34-5678", "\u200b123", "T", id="mixed-boundaries-selector-and-space"
+        ),
+        pytest.param(
+            "", "4111-11\u316411-1111-1111", "\u31649", "C", id="mixed-boundaries-payment-card"
+        ),
+        pytest.param(
+            "\ufb03 7\u200b",
+            "９００１\ufe000１-１２３４５６７",
+            "\u3164987",
+            "R",
+            id="mixed-boundaries-resident-number",
+        ),
     ],
 )
 def test_rule_matches_keep_numeric_boundaries_and_source_offsets(
