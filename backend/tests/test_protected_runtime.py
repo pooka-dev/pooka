@@ -96,6 +96,48 @@ def test_union_mask_priority_crossing_terms_and_nfkc_offsets():
         assert vault.restore(vault.mask("검토자: 가람", header=" 담당자 ")) == "검토자: 가람"
 
 
+@pytest.mark.parametrize(
+    ("prefix", "value", "suffix", "kind"),
+    [
+        pytest.param("", "010-1234-5678", "\u3164123", "T", id="phone-before-hangul-filler"),
+        pytest.param("", "010-1234-5678", "\uffa0123", "T", id="phone-before-halfwidth-filler"),
+        pytest.param("7\u3164", "010-1234-5678", "", "T", id="phone-after-hangul-filler"),
+        pytest.param("", "900101-1234567", "\u31649", "R", id="resident-number"),
+        pytest.param("", "010-1234-5678", "\u200b123", "T", id="zero-width-space"),
+        pytest.param("", "4111-1111-1111-1111", "\u31649", "C", id="payment-card"),
+        pytest.param(
+            "\ufb03!", "０１０-１２\u200b３４-５６７８", "\uffa0123", "T", id="mixed-ignorable"
+        ),
+    ],
+)
+def test_rule_matches_keep_numeric_boundaries_and_source_offsets(
+    prefix: str, value: str, suffix: str, kind: str
+) -> None:
+    original = prefix + value + suffix
+    replacements = []
+
+    def record(start: int, end: int, token: str) -> None:
+        replacements.append((start, end, token))
+
+    with DocumentVault() as vault:
+        masked = vault.mask(original, on_replacement=record)
+        (token,) = TOKEN.findall(masked)
+        assert token.startswith(f"[{kind}1#")
+        assert replacements == [(len(prefix), len(prefix + value), token)]
+        assert masked == prefix + token + suffix
+        assert vault.restore(masked) == original
+
+
+def test_rule_matches_cover_an_email_that_may_continue_across_an_ignorable() -> None:
+    original = "합성 abc\u3164alias@example.test 공개"
+    with DocumentVault() as vault:
+        masked = vault.mask(original)
+        (token,) = TOKEN.findall(masked)
+        assert token.startswith("[E1#")
+        assert masked == f"합성 {token} 공개"
+        assert vault.restore(masked) == original
+
+
 def test_alias_review_only_and_vault_scope_collision_ttl_cleanup():
     a, b = "한빛테크", "㈜한빛 테크"
     assert alias_candidates(a, [b], "ORG") == [(b, 100)]

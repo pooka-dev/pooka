@@ -22,3 +22,8 @@ def strip_ignorable_with_offsets(text: str) -> tuple[str, Sequence[int]]:
 
 def is_ignorable_gap(text: str) -> bool:
     return _IGNORABLE.fullmatch(text) is not None
+
+
+def mark_ignorable_boundaries(text: str) -> str:
+    """Keep offsets and use a separator that structured patterns cannot consume."""
+    return _IGNORABLE.sub(lambda match: "\0" * len(match[0]), text)

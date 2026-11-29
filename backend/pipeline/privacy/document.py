@@ -8,14 +8,14 @@ import secrets
 import time
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from copy import copy
 from typing import Self
 
 import ahocorasick
 from rapidfuzz.fuzz import ratio
 
-from pipeline.privacy.normalization import strip_ignorable_with_offsets
+from pipeline.privacy.normalization import mark_ignorable_boundaries, strip_ignorable_with_offsets
 from pipeline.privacy.rules import detect
 
 HEADERS = {
@@ -156,14 +156,39 @@ def alias_candidates(text: str, masters: Iterable[str], kind: str) -> list[tuple
     return sorted(ranked, key=lambda match: (-match[1], match[0]))[:10]
 
 
-def _shadow(text: str) -> tuple[str, list[int]]:
-    comparable, source_indices = strip_ignorable_with_offsets(text)
+def _normalize_with_offsets(source: Iterable[tuple[int, str]]) -> tuple[str, list[int]]:
     chars, indices = [], []
-    for i, char in zip(source_indices, comparable, strict=True):
+    for i, char in source:
         normalized = unicodedata.normalize("NFKC", char)
         chars.append(normalized)
         indices.extend([i] * len(normalized))
     return "".join(chars), indices
+
+
+def _shadow(text: str) -> tuple[str, list[int]]:
+    comparable, source_indices = strip_ignorable_with_offsets(text)
+    return _normalize_with_offsets(zip(source_indices, comparable, strict=True))
+
+
+def _rule_spans(text: str, compact: str, indices: list[int]) -> Iterator[tuple[int, int, str]]:
+    views = [(compact, indices)]
+    bounded = mark_ignorable_boundaries(text)
+    if bounded != text:
+        views.append(_normalize_with_offsets(enumerate(bounded)))
+        # Preserve matches with an embedded Cf and a non-Cf ignorable separator at the edge.
+        legacy = _normalize_with_offsets(
+            (i, char) for i, char in enumerate(text) if unicodedata.category(char) != "Cf"
+        )
+        if legacy not in views:
+            views.append(legacy)
+
+    seen: set[tuple[int, int]] = set()
+    for comparison, offsets in views:
+        for match in detect(comparison):
+            start, end = offsets[match.start], offsets[match.end - 1] + 1
+            if (start, end) not in seen:
+                seen.add((start, end))
+                yield start, end, _KINDS.get(match.kind, match.kind)
 
 
 class DocumentVault:
@@ -311,13 +336,8 @@ class DocumentVault:
                     for last, (width, kind, value) in index.iter(shadow):
                         start, end = indices[last - width + 1], indices[last] + 1
                         add(start, end, 1, kind, value)
-            for match in detect(shadow):
-                add(
-                    indices[match.start],
-                    indices[match.end - 1] + 1,
-                    2,
-                    _KINDS.get(match.kind, match.kind),
-                )
+            for start, end, kind in _rule_spans(text, shadow, indices):
+                add(start, end, 2, kind)
             for name in _TITLE_NAME.finditer(shadow):
                 add(indices[name.start(1)], indices[name.end(1) - 1] + 1, 3, "PER")
         header_kind = HEADERS.get(canonical_key(header or "", ""))
