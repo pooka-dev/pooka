@@ -50,3 +50,15 @@ which excludes the Archify renderer and its artwork.
 The frontend container uses Node.js and the checked-in npm lockfile. The source-run frontend is available with Bun
 or npm. See the
 [현재 사양](specs/README.md).
+
+## Release notes
+
+When the repository variable `RELEASE_ENABLED` is `true`, a merge to
+`develop` creates a `vX.Y.Z-canary.N` GitHub pre-release. It is skipped when
+only docs or CI commits landed since the previous tag, or when the commit
+already has a canary tag. A manual
+`prod-release.yml` run creates the stable `vX.Y.Z` release. Both write their
+notes from the commits since the previous tag, grouped by Conventional Commits
+type (`.github/scripts/release.mjs`). Neither workflow builds installers; run
+`desktop-package.yml` for the tag. `docs/releases/` keeps hand-written notes
+for installer test candidates such as `v0.1.0-rc.2`.

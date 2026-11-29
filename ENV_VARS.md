@@ -11,19 +11,21 @@ starting values for local development.
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `PROJECT_NAME` | optional | `pooka` | Used in logs, OpenAPI title, email templates |
+| `PROJECT_NAME` | optional | `pooka` | OpenAPI title and the `service` field of `/api/v1/health/live` and `/health/ready` |
 | `DEBUG` | optional | `false` | Enables debug responses. The example file sets `true` for local development. |
 | `ENVIRONMENT` | optional | `local` | Accepts `local`, `development`, `staging` or `production`. |
 | `TIMEZONE` | optional | `UTC` | IANA TZ name (e.g. `Europe/Warsaw`) |
-| `FRONTEND_URL` | optional | `http://localhost:3000` | Used by password-reset / magic-link emails |
+| `FRONTEND_URL` | optional | `http://localhost:3000` | Allowed in addition to `CORS_ORIGINS` when checking the origin of cookie-authenticated WebSockets |
 | `MEDIA_DIR` | optional | `./media` | Root directory for uploaded originals and the default SQLite file |
+| `STORAGE_SOFT_LIMIT_BYTES` | optional | `5368709120` (5 GiB) | Default app data limit before new writes are blocked. A saved storage policy overrides it. |
+| `MAX_UPLOAD_SIZE_MB` | optional | `50` | Reported by `/api/v1/health` only. Uploads are capped at 10 MiB by `MAX_UPLOAD_SIZE` in `backend/app/services/file_storage.py`. |
 
 ## Auth & secrets
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `SECRET_KEY` | **required in production build** | (local placeholder) | JWT signing key. Rotating invalidates all tokens |
-| `API_KEY` | **required in production build** | (local placeholder) | Static admin key for the `X-API-Key` header |
+| `API_KEY` | **required in production build** | (local placeholder) | Shared key checked by `ValidAPIKey` through the `X-API-Key` header. No current route uses it. |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | optional | `30` | JWT access token lifetime |
 | `REFRESH_TOKEN_EXPIRE_MINUTES` | optional | `10080` | JWT refresh token lifetime (7 days) |
 
@@ -32,6 +34,7 @@ starting values for local development.
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `SQLITE_DB_PATH` | optional | `<MEDIA_DIR>/pooka.sqlite3` | Local database file. Relative paths resolve from the backend working directory. |
+| `DB_ECHO` | optional | `false` | Logs every SQL statement. Use only for local debugging. |
 
 The async application and the Alembic CLI open the same SQLite file. Set this
 variable to a fresh path when testing migrations or running a second instance.
