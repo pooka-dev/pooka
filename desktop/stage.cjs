@@ -2,9 +2,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const stageVeilkit = require("./stage-veilkit.cjs");
+const resolveVeilkitPin = require("./veilkit-pin.cjs");
 const { writeBundledSkills } = require("./bundled-skills.cjs");
 const here = __dirname;
 const root = path.dirname(here);
+const veilkitPin = resolveVeilkitPin();
 const webkit = process.env.POOKA_STAGE_WEBKIT === "1";
 const stage = webkit ? path.join(here, "webkit", "out", "stage") : path.join(here, "stage");
 const build = path.join(here, ".release-cache");
@@ -133,7 +135,7 @@ run("uv", [
   "-r",
   requirements,
 ]);
-stageVeilkit(stage, interpreter, target);
+stageVeilkit(stage, interpreter, target, veilkitPin);
 const git = (args) => execFileSync("git", args, {
   cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
 }).trim();
@@ -143,7 +145,7 @@ if (fs.existsSync(path.join(root, ".git")) && !git(["status", "--porcelain"])) {
 }
 fs.writeFileSync(path.join(stage, "desktop-release.json"), JSON.stringify({
   app_version: desktopPackage.version,
-  veilkit_version: require("./veilkit-lock.json").version,
+  veilkit_version: veilkitPin.version,
   source_commit: sourceCommit,
 }) + "\n");
 fs.rmSync(path.join(stdlib, "ensurepip"), { recursive: true, force: true });
