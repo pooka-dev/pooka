@@ -45,6 +45,9 @@ from pipeline.file_pseudonyms import (
     validate,
     verify,
 )
+from pipeline.file_pseudonyms import (
+    formats as file_formats,
+)
 from pipeline.file_pseudonyms.editor_terms import EditorTerms
 from pipeline.privacy import detect
 
@@ -1463,6 +1466,7 @@ def _assert_no_private_zip_text(archive: ZipFile, fragments: tuple[str, ...]) ->
 
 
 _XLSX_THUMB = "docProps/thumbnail.png"
+_XLSX_THUMB_JPEG = "docProps/thumbnail.jpeg"
 _XLSX_THUMB_REL = _PACKAGE_RELS + "/metadata/thumbnail"
 _XLSX_METADATA = "xl/metadata.xml"
 _XLSX_METADATA_REL = _OFFICE_RELS + "/sheetMetadata"
@@ -1500,13 +1504,19 @@ def _xlsx_optional_sample(book: bytes, parts: tuple[str, ...], variant: str = ""
     types = roots[_TYPES]
     contents = {}
     for part in parts:
-        if part == _XLSX_THUMB:
-            uri, mime, rels = _XLSX_THUMB_REL, "image/png", roots[_ROOT_RELS]
+        if part in {_XLSX_THUMB, _XLSX_THUMB_JPEG}:
+            uri, rels = _XLSX_THUMB_REL, roots[_ROOT_RELS]
             image = io.BytesIO()
-            metadata = PngImagePlugin.PngInfo()
-            metadata.add_text("Description", _XLSX_THUMB_MARKER)
-            Image.new("RGB", (8, 8), (4, 103, 197)).save(image, format="PNG", pnginfo=metadata)
-            contents[part] = image.getvalue()
+            pixels = Image.new("RGB", (8, 8), (4, 103, 197))
+            if part == _XLSX_THUMB:
+                mime = "image/png"
+                metadata = PngImagePlugin.PngInfo()
+                metadata.add_text("Description", _XLSX_THUMB_MARKER)
+                pixels.save(image, format="PNG", pnginfo=metadata)
+            else:
+                mime = "image/jpeg"
+                pixels.save(image, format="JPEG")
+            contents[part] = image.getvalue() + (b"\0" * 4 if variant == "jpeg-padded" else b"")
         elif part == _XLSX_METADATA:
             uri, mime, rels = _XLSX_METADATA_REL, _XLSX_METADATA_TYPE, roots[_BOOK_RELS]
             contents[part] = _XLSX_CELL_METADATA.encode()
@@ -1529,7 +1539,7 @@ def _xlsx_optional_sample(book: bytes, parts: tuple[str, ...], variant: str = ""
             rel.set("Target", "/" + part)
         extension = part.rsplit(".", 1)[1]
         type_ns = etree.QName(types).namespace
-        if part == _XLSX_THUMB and variant != "absolute":
+        if part in {_XLSX_THUMB, _XLSX_THUMB_JPEG} and variant != "absolute":
             declaration = etree.SubElement(
                 types, f"{{{type_ns}}}Default", Extension=extension, ContentType=mime
             )
@@ -1549,9 +1559,9 @@ def _xlsx_optional_sample(book: bytes, parts: tuple[str, ...], variant: str = ""
             rel.set("Type", _OFFICE_RELS + "/image")
         if variant == "bad-mime":
             declaration.set("ContentType", "image/jpeg")
-        if variant in {"missing-part", "only-declaration"}:
+        if variant == "missing-part":
             del contents[part]
-        if variant in {"missing-rel", "only-declaration"}:
+        if variant == "missing-rel":
             rels.remove(rel)
         if variant == "missing-declaration":
             types.remove(declaration)
@@ -1602,6 +1612,26 @@ def _xlsx_optional_sample(book: bytes, parts: tuple[str, ...], variant: str = ""
         )
     if variant == "repeated-label":
         sheet.find(f".//{_X}c[@r='A1']/{_X}v").text = _XLSX_SITE_GUID[1:-1].lower()
+    if variant == "label-attribute":
+        sheet.set(f"{{{_XR}}}uid", _XLSX_SITE_GUID)
+    if variant == "label-compact":
+        sheet.find(f".//{_X}c[@r='A1']/{_X}v").text = _XLSX_SITE_GUID[1:-1].replace("-", "")
+    if variant == "orphan-image-default":
+        extension = "jpg" if _XLSX_THUMB_JPEG in parts else "jpeg"
+        etree.SubElement(
+            types,
+            f"{{{etree.QName(types).namespace}}}Default",
+            Extension=extension,
+            ContentType="image/jpeg",
+        )
+    if variant == "leftover-relationship-type":
+        etree.SubElement(
+            roots[_ROOT_RELS],
+            f"{{{_PACKAGE_RELS}}}Relationship",
+            Type=_XLSX_THUMB_REL.replace("/thumbnail", "/Thumbnail"),
+            Target="/docProps/app.xml",
+            Id="rId88",
+        )
     if variant == "legacy-label":
         with ZipFile(io.BytesIO(book)) as archive:
             root = etree.fromstring(archive.read("docProps/custom.xml"))
@@ -1626,6 +1656,7 @@ def _xlsx_optional_sample(book: bytes, parts: tuple[str, ...], variant: str = ""
     [
         ((_XLSX_THUMB,), ""),
         ((_XLSX_THUMB,), "absolute"),
+        ((_XLSX_THUMB_JPEG,), "jpeg-padded"),
         ((_XLSX_METADATA,), ""),
         ((_XLSX_METADATA,), "unreferenced-dynamic"),
         ((_XLSX_LABEL,), ""),
@@ -1662,12 +1693,14 @@ def test_xlsx_optional_parts_are_removed_and_cells_roundtrip(
                         _XLSX_THUMB_MARKER,
                     ),
                 )
-                if _XLSX_THUMB in parts:
+                for thumbnail in set(parts) & {_XLSX_THUMB, _XLSX_THUMB_JPEG}:
                     assert all(
-                        original.read(_XLSX_THUMB) not in archive.read(n)
-                        for n in archive.namelist()
+                        original.read(thumbnail) not in archive.read(n) for n in archive.namelist()
                     )
-                    assert b'Extension="png"' not in archive.read(_TYPES)
+                    assert (
+                        f'Extension="{thumbnail.rsplit(".", 1)[1]}"'.encode()
+                        not in archive.read(_TYPES)
+                    )
                 raw = archive.read(_SHEET)
                 assert b" cm=" not in raw and b" vm=" not in raw
                 sheet = etree.fromstring(raw)
@@ -1694,7 +1727,6 @@ def test_xlsx_optional_parts_are_removed_and_cells_roundtrip(
                 "missing-part",
                 "missing-rel",
                 "missing-declaration",
-                "only-declaration",
                 "duplicate-id",
                 "wrong-source",
                 "shared-reference",
@@ -1702,6 +1734,7 @@ def test_xlsx_optional_parts_are_removed_and_cells_roundtrip(
                 "bad-image",
                 "foreign-relationship",
                 "base-uri",
+                "leftover-relationship-type",
             )
         ),
         *(
@@ -1718,6 +1751,8 @@ def test_xlsx_optional_parts_are_removed_and_cells_roundtrip(
         ),
         ((_XLSX_LABEL,), "active-label"),
         ((_XLSX_LABEL,), "repeated-label"),
+        ((_XLSX_LABEL,), "label-attribute"),
+        ((_XLSX_LABEL,), "label-compact"),
         ((_XLSX_LABEL,), "legacy-label"),
         ((), "orphan-cm"),
     ],
@@ -1736,6 +1771,64 @@ def test_xlsx_optional_parts_reject_unproven_removal(
     with pytest.raises(FileProtectionError):
         mask(source, ".xlsx", detect=detector, vault=vault)
     assert not vault.entries
+
+
+@pytest.mark.parametrize("parts", [(), (_XLSX_THUMB,), (_XLSX_THUMB_JPEG,)])
+def test_xlsx_retains_unmatched_image_defaults(
+    workbook_with_empty_core_authors: bytes, parts: tuple[str, ...]
+) -> None:
+    source = _xlsx_optional_sample(workbook_with_empty_core_authors, parts, "orphan-image-default")
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=_find, vault=vault)
+    verify(copy, ".xlsx", detect=_find, vault=vault)
+    assert set(report.removed_parts) == set(parts)
+    with ZipFile(io.BytesIO(copy)) as archive:
+        defaults = {
+            node.get("Extension")
+            for node in etree.fromstring(archive.read(_TYPES))
+            if node.get("ContentType") == "image/jpeg"
+        }
+        assert defaults == ({"jpg"} if _XLSX_THUMB_JPEG in parts else {"jpeg"})
+
+
+def test_xlsx_thumbnail_rejects_windows_normalized_member_name(
+    workbook_with_empty_core_authors: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _xlsx_optional_sample(workbook_with_empty_core_authors, (_XLSX_THUMB,))
+    output = io.BytesIO()
+    with ZipFile(io.BytesIO(source)) as archive, ZipFile(output, "w") as target:
+        for name in archive.namelist():
+            written_name = name.replace("/", "\\") if name == _XLSX_THUMB else name
+            target.writestr(written_name, archive.read(name))
+
+    class WindowsZipFile(ZipFile):
+        def __init__(self, stream: io.BytesIO, mode: str = "r") -> None:
+            super().__init__(stream, mode)
+            if mode == "r":
+                original = _XLSX_THUMB.replace("/", "\\")
+                if original in self.NameToInfo:
+                    info = self.NameToInfo.pop(original)
+                    info.filename = _XLSX_THUMB
+                    self.NameToInfo[_XLSX_THUMB] = info
+
+    monkeypatch.setattr(file_formats, "ZipFile", WindowsZipFile)
+    with pytest.raises(FileProtectionError):
+        mask(output.getvalue(), ".xlsx", detect=_find, vault=Vault())
+
+
+def test_xlsx_thumbnail_count_is_validated_before_relationships(
+    workbook_with_empty_core_authors: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _xlsx_optional_sample(
+        workbook_with_empty_core_authors, (_XLSX_THUMB,), "multiple-thumbnails"
+    )
+
+    def unexpected_relationship(*_: object) -> None:
+        pytest.fail("Thumbnail cardinality must be checked before matching relationships.")
+
+    monkeypatch.setattr(file_formats, "_xlsx_optional_relationship", unexpected_relationship)
+    with pytest.raises(FileProtectionError):
+        mask(source, ".xlsx", detect=_find, vault=Vault())
 
 
 @pytest.mark.parametrize("variant", ["canonical", "absolute"])
