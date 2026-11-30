@@ -153,6 +153,7 @@ class Settings(BaseSettings):
     DOCUMENT_NER_MANIFEST: Path | None = None
     DOCUMENT_NER_MANIFEST_SHA256: str = ""
     FILE_PSEUDONYMS_REMOVE_XLSX_PRINTER_SETTINGS: bool = True
+    DOCUMENT_TEXT_REVIEW_EXPERIMENT: Literal["off", "manual", "candidates"] = "off"
     PII_PROXY_TOKEN: str = ""
 
     PII_MODE: Literal["off", "rules", "local"] = "off"

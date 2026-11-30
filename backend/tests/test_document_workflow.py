@@ -25,7 +25,7 @@ from app.core.config import settings
 from app.core.exceptions import BadRequestError
 from app.db.models import Conversation, User
 from app.db.session import create_sqlite_engine
-from app.main import app
+from app.main import app, create_app
 from app.services import protected_runtime
 from app.services.documents import columns, editor
 from app.services.documents.facade import XLSX, DocumentService
@@ -125,7 +125,14 @@ def test_source_coordinates_and_kordoc_fallback_are_explicit() -> None:
 
 
 @pytest.fixture
-async def workflow(tmp_path, run_alembic, sqlite_db_path, monkeypatch):
+async def workflow(tmp_path, run_alembic, sqlite_db_path, monkeypatch, request):
+    workflow_app = app
+    if getattr(request, "param", "off") == "manual":
+        veilkit = pytest.importorskip("veilkit")
+        if not hasattr(veilkit, "project_text_review"):
+            pytest.skip("VeilKit keyless text review is unavailable")
+        monkeypatch.setattr(settings, "DOCUMENT_TEXT_REVIEW_EXPERIMENT", "manual")
+        workflow_app = create_app()
     run_alembic("upgrade", "head")
     monkeypatch.setattr(settings, "MEDIA_DIR", tmp_path / "media")
     monkeypatch.setattr(settings, "SQLITE_DB_PATH", sqlite_db_path)
@@ -145,11 +152,11 @@ async def workflow(tmp_path, run_alembic, sqlite_db_path, monkeypatch):
         async with sessions.begin() as db:
             yield db
 
-    monkeypatch.setitem(app.dependency_overrides, get_db_session, session)
-    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: owner)
+    monkeypatch.setitem(workflow_app.dependency_overrides, get_db_session, session)
+    monkeypatch.setitem(workflow_app.dependency_overrides, get_current_user, lambda: owner)
     try:
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test"
+            transport=httpx.ASGITransport(app=workflow_app), base_url="http://test"
         ) as client:
 
             async def upload(name, content, mime):
@@ -556,7 +563,9 @@ async def _protected_local_run_and_version_history(workflow, monkeypatch):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("workflow", ["off", "manual"], indirect=True)
 async def test_external_approval_sends_exactly_the_selected_one_use_preview(workflow, monkeypatch):
+    review_mode = settings.DOCUMENT_TEXT_REVIEW_EXPERIMENT
     client, path, request, _, _ = workflow
     run = (await client.post(path, json=request)).json()
     url = path + "/" + run["id"]
@@ -565,7 +574,7 @@ async def test_external_approval_sends_exactly_the_selected_one_use_preview(work
     body = {
         "engine": "managed",
         "evidence_refs": evidence,
-        "additional_terms": ["15000"],
+        "additional_terms": ["15000"] if review_mode == "off" else [],
         "additional_aliases": [
             {"alias": "010-0000-0000", "canonical": "가상 연락처", "kind": "TERM"}
         ],
@@ -578,7 +587,7 @@ async def test_external_approval_sends_exactly_the_selected_one_use_preview(work
 
     def transport(request: httpx.Request) -> httpx.Response:
         payload = json.loads(request.content)
-        captured.append(payload)
+        captured.append((str(request.url), request.content))
         numeric_token = next(
             item["text"]
             for item in json.loads(payload["messages"][1]["content"])["evidence"]
@@ -609,6 +618,25 @@ async def test_external_approval_sends_exactly_the_selected_one_use_preview(work
         await client.post(url + "/execute", json={**body, "allow_external": True})
     ).status_code == 422
     result = await client.post(url + "/preview", json=body)
+    if review_mode == "manual":
+        assert result.status_code == 422 and result.json()["error"]["code"] == "PROTECTION_BLOCKED"
+        result = await client.post(url + "/text-review", json=body)
+        assert result.status_code == 200, result.text
+        pending = result.json()
+        assert pending["kind"] == "text-review" and "preview_id" not in pending
+        assert result.headers["Cache-Control"] == "no-store" and captured == []
+        segment = next(item for item in pending["segments"] if item["ref"] == refs["15000"])
+        assert segment["text"] == "15000" and segment["candidates"] == []
+        result = await client.post(
+            url + "/text-review",
+            json={
+                **body,
+                "text_review": {
+                    "review_id": pending["review_id"],
+                    "add": [{"segment_id": segment["segment_id"], "start": 0, "end": 5}],
+                },
+            },
+        )
     assert result.status_code == 200, result.text
     prepared = result.json()
     assert prepared["expires_in_seconds"] > 0 and captured == []
@@ -634,12 +662,84 @@ async def test_external_approval_sends_exactly_the_selected_one_use_preview(work
     assert (await client.get(foreign_url)).json()["status"] == "READY"
     result = await client.post(url + "/execute", json={**execution, "allow_external": True})
     assert result.status_code == 200, result.text
-    assert captured == [prepared["payload"]] and result.json()["changes"][0]["value"] == 15000
+    assert captured == [(prepared["destination"], prepared["body"].encode())]
+    assert result.json()["changes"][0]["value"] == 15000
     assert result.json()["status"] == "DRAFT_READY"
     assert (
         await client.post(url + "/execute", json={**execution, "allow_external": True})
     ).status_code == 409
     assert len(captured) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("workflow", ["manual"], indirect=True)
+async def test_experimental_review_scope_refreshes_after_a_protected_column_change(
+    workflow, monkeypatch
+):
+    client, path, request, _, _ = workflow
+    source = await client.post(
+        "/api/v1/files/upload",
+        files={"file": ("review-notice.txt", "원가 12000\n표시 12,000".encode(), "text/plain")},
+    )
+    run = (await client.post(path, json={**request, "source_id": source.json()["id"]})).json()
+    route = path + "/" + run["id"]
+    monkeypatch.setattr(settings, "DOCUMENT_COMPANY_MODEL", "synthetic")
+    monkeypatch.setattr(settings, "DOCUMENT_COMPANY_BASE_URL", "https://model.example.test/v1")
+    monkeypatch.setattr(engines, "active_profile", lambda: (Path("verified-ner"), "synthetic"))
+    args = {
+        "engine": "company",
+        "evidence_refs": [entry["evidence_ref"] for entry in run["evidence"]],
+    }
+    pending = (await client.post(route + "/text-review", json=args)).json()
+    assert "12000" in str(pending["segments"]) and "12,000" in str(pending["segments"])
+    rule = route + "/column-rules/" + run["targets"][0]["target_ref"]
+    assert (await client.put(rule, json={"kind": "AMT"})).status_code == 200
+    expired = await client.post(
+        route + "/text-review", json={**args, "text_review": {"review_id": pending["review_id"]}}
+    )
+    assert expired.json()["error"]["code"] == "PREVIEW_EXPIRED"
+    pending = (await client.post(route + "/text-review", json=args)).json()
+    assert "12000" not in str(pending["segments"]) and "12,000" not in str(pending["segments"])
+    final = await client.post(
+        route + "/text-review", json={**args, "text_review": {"review_id": pending["review_id"]}}
+    )
+    assert final.status_code == 200, final.text
+    assert "[M1#" in final.json()["body"]
+
+
+@pytest.mark.anyio
+async def test_default_openapi_and_preview_reject_experiment_fields(monkeypatch):
+    monkeypatch.setattr(settings, "DOCUMENT_TEXT_REVIEW_EXPERIMENT", "off")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "local")
+    default_app = create_app()
+    schema = default_app.openapi()
+    route = next(path for path in schema["paths"] if path.endswith("/runs/{run_id}/preview"))
+    contract = schema["paths"][route]["post"]
+    assert contract["requestBody"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/RunExecute"
+    }
+    assert contract["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/RunPreviewRead"
+    }
+    assert route.replace("/preview", "/text-review") not in schema["paths"]
+    assert "RunTextReviewRequest" not in schema["components"]["schemas"]
+
+    default_app.dependency_overrides[owned_service] = lambda: object()
+    route = route.format(conversation_id=uuid4(), run_id=uuid4())
+    body = {
+        "engine": "company",
+        "evidence_refs": ["synthetic"],
+        "text_review": {"review_id": "synthetic"},
+    }
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=default_app), base_url="http://test"
+    ) as client:
+        assert (
+            await client.post(route.replace("/preview", "/text-review"), json=body)
+        ).status_code == 404
+        invalid = await client.post(route, json=body)
+    assert invalid.status_code == 422
+    assert invalid.json()["detail"][0]["type"] == "extra_forbidden"
 
 
 @pytest.mark.anyio

@@ -6,10 +6,10 @@ The 016 source, proposal and review DTOs (``SourceIR``, ``Evidence``, ``Target``
 """
 
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Generic, Literal, TypeVar
 from uuid import UUID
 
-from pydantic import Field, StrictBool
+from pydantic import Field, StrictBool, StrictInt
 
 from app.schemas.runtime import AliasChoice
 from pipeline.contracts.documents import (
@@ -148,10 +148,23 @@ class RunApprove(Contract):
     confirm_unverified: StrictBool = False
 
 
-class RunExecute(Contract):
-    engine: Literal[
-        "local", "managed", "codex", "claude", "claude-local", "claude-managed", "company"
-    ]
+class TextReviewRange(Contract):
+    segment_id: str = Field(min_length=1, max_length=24)
+    start: StrictInt = Field(ge=0, le=64_000)
+    end: StrictInt = Field(gt=0, le=64_000)
+
+
+class TextReviewSelections(Contract):
+    review_id: str = Field(min_length=1, max_length=128)
+    keep: list[TextReviewRange] = Field(default_factory=list, max_length=512)
+    add: list[TextReviewRange] = Field(default_factory=list, max_length=512)
+
+
+_Engine = TypeVar("_Engine", bound=str)
+
+
+class _ExecutionRequest(Contract, Generic[_Engine]):
+    engine: _Engine
     allow_external: StrictBool = False
     preview_id: str | None = Field(default=None, min_length=1, max_length=128)
     additional_terms: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(
@@ -159,6 +172,14 @@ class RunExecute(Contract):
     )
     additional_aliases: list[AliasChoice] = Field(default_factory=list, max_length=64)
     evidence_refs: list[Reference] = Field(min_length=1, max_length=32)
+
+
+class RunExecute(
+    _ExecutionRequest[
+        Literal["local", "managed", "codex", "claude", "claude-local", "claude-managed", "company"]
+    ]
+):
+    pass
 
 
 class ProtectedCellLocation(Contract):
@@ -175,6 +196,10 @@ class ProtectedCellBlockDetails(Contract):
     guidance: str = "표시된 셀의 값을 수정하거나 실제로 비운 뒤 새 미리보기를 만드세요."
 
 
+class RunTextReviewRequest(_ExecutionRequest[Literal["managed", "claude-managed", "company"]]):
+    text_review: TextReviewSelections | None = None
+
+
 class RunPreviewRead(Contract):
     preview_id: str
     expires_in_seconds: int
@@ -187,6 +212,28 @@ class RunPreviewRead(Contract):
     skipped_protected_cells: list[ProtectedCellLocation] = Field(
         default_factory=list, max_length=32
     )
+
+
+class TextReviewCandidateRead(Contract):
+    start: int
+    end: int
+    kind: str
+    sources: tuple[str, ...]
+
+
+class TextReviewSegmentRead(Contract):
+    segment_id: str
+    field: Literal["targets", "evidence"]
+    ref: str
+    text: str
+    candidates: list[TextReviewCandidateRead]
+
+
+class RunTextReviewPending(Contract):
+    kind: Literal["text-review"] = "text-review"
+    review_id: str
+    expires_in_seconds: int
+    segments: list[TextReviewSegmentRead]
 
 
 ColumnKind = Literal["ORG", "PER", "ADDR", "TEL", "EMAIL", "ACCOUNT", "AMT", "TERM"]

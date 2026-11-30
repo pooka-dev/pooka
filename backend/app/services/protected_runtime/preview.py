@@ -11,9 +11,12 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
+
+if TYPE_CHECKING:
+    from app.services.protected_runtime.text_review_experiment import TextReviewDraft
 
 
 class PreviewExpiredError(ProtectionError):
@@ -56,8 +59,14 @@ class Approved:
 class _Held:
     identifier: str
     binding: bytes
-    approved: Approved
+    item: "Approved | TextReviewDraft | None"
+    deadline: float
     timer: threading.Timer
+
+    def close(self) -> None:
+        self.timer.cancel()
+        if self.item is not None:
+            self.item.vault.close()
 
 
 _held: dict[str, _Held] = {}
@@ -66,17 +75,48 @@ _held: dict[str, _Held] = {}
 def revoke_previews(scope_prefix: str) -> None:
     with _LOCK:
         for scope in [scope for scope in _held if scope.startswith(scope_prefix)]:
-            entry = _held.pop(scope)
-            entry.timer.cancel()
-            entry.approved.vault.close()
+            _held.pop(scope).close()
 
 
 def _expire(scope: str, identifier: str) -> None:
     with _LOCK:
         entry = _held.get(scope)
         if entry and entry.identifier == identifier:
-            _held.pop(scope)
-            entry.approved.vault.close()
+            _held.pop(scope).close()
+
+
+def _hold(
+    scope: str,
+    identifier: str,
+    binding: bytes,
+    item: "Approved | TextReviewDraft",
+    deadline: float,
+    *,
+    claimed_review: str | None = None,
+) -> None:
+    with _LOCK:
+        old = _held.get(scope)
+        if claimed_review is not None and (
+            old is None
+            or old.identifier != claimed_review
+            or old.item is not None
+            or time.monotonic() >= old.deadline
+        ):
+            item.vault.close()
+            raise PreviewExpiredError()
+        if not scope or (old is None and len(_held) >= 32):
+            item.vault.close()
+            raise ProtectionError(
+                message="대기 중인 미리보기가 너무 많습니다. 잠시 후 다시 요청하세요."
+            )
+        if old is not None:
+            old.close()
+        timer = threading.Timer(
+            max(0, deadline - time.monotonic()), _expire, args=(scope, identifier)
+        )
+        timer.daemon = True
+        _held[scope] = _Held(identifier, binding, item, deadline, timer)
+        timer.start()
 
 
 def remember(
@@ -87,6 +127,7 @@ def remember(
     destination: str,
     *,
     checked_document_digest: bytes | None = None,
+    claimed_review: str | None = None,
 ) -> dict[str, Any]:
     """Hold one preview per scope. The response shows the bytes that a consent will send."""
     try:
@@ -98,28 +139,11 @@ def remember(
         vault.close()
         raise ProtectionError(message="발신 본문을 확인할 수 없습니다.") from None
     identifier = secrets.token_urlsafe(32)
-    with _LOCK:
-        if not scope or (scope not in _held and len(_held) >= 32):
-            vault.close()
-            raise ProtectionError(
-                message="대기 중인 미리보기가 너무 많습니다. 잠시 후 다시 요청하세요."
-            )
-        old = _held.pop(scope, None)
-        if old:
-            old.timer.cancel()
-            old.approved.vault.close()
-        timer = threading.Timer(_TTL, _expire, args=(scope, identifier))
-        timer.daemon = True
-        approved = Approved(
-            vault,
-            payload,
-            body,
-            consent_binding(destination, body),
-            time.monotonic() + _TTL,
-            checked_document_digest,
-        )
-        _held[scope] = _Held(identifier, binding, approved, timer)
-        timer.start()
+    deadline = time.monotonic() + _TTL
+    approved = Approved(
+        vault, payload, body, consent_binding(destination, body), deadline, checked_document_digest
+    )
+    _hold(scope, identifier, binding, approved, deadline, claimed_review=claimed_review)
     return {
         "preview_id": identifier,
         "expires_in_seconds": _TTL,
@@ -134,10 +158,51 @@ def remember(
 def consume(scope: str, identifier: str, binding: bytes) -> Approved:
     with _LOCK:
         entry = _held.get(scope)
-        if entry and secrets.compare_digest(entry.identifier.encode(), identifier.encode()):
+        if (
+            entry
+            and isinstance(entry.item, Approved)
+            and secrets.compare_digest(entry.identifier.encode(), identifier.encode())
+        ):
             _held.pop(scope)
             entry.timer.cancel()
-            if not entry.approved.expired and secrets.compare_digest(entry.binding, binding):
-                return entry.approved
-            entry.approved.vault.close()
+            if not entry.item.expired and secrets.compare_digest(entry.binding, binding):
+                return entry.item
+            entry.item.vault.close()
     raise PreviewExpiredError()
+
+
+def remember_review(scope: str, binding: bytes, draft: "TextReviewDraft") -> dict[str, Any]:
+    identifier = secrets.token_urlsafe(32)
+    _hold(scope, identifier, binding, draft, time.monotonic() + _TTL)
+    return {
+        "kind": "text-review",
+        "review_id": identifier,
+        "expires_in_seconds": _TTL,
+        "segments": draft.readers,
+    }
+
+
+def claim_review(scope: str, identifier: str, binding: bytes) -> "TextReviewDraft":
+    with _LOCK:
+        entry = _held.get(scope)
+        if (
+            entry
+            and entry.item is not None
+            and not isinstance(entry.item, Approved)
+            and secrets.compare_digest(entry.identifier.encode(), identifier.encode())
+        ):
+            if time.monotonic() >= entry.deadline or not secrets.compare_digest(
+                entry.binding, binding
+            ):
+                _held.pop(scope).close()
+                raise PreviewExpiredError()
+            draft, entry.item = entry.item, None
+            return draft
+    raise PreviewExpiredError()
+
+
+def discard_review_claim(scope: str, identifier: str) -> None:
+    with _LOCK:
+        entry = _held.get(scope)
+        if entry and entry.identifier == identifier and entry.item is None:
+            _held.pop(scope).close()

@@ -53,6 +53,10 @@ class DocumentVault(LocalDocumentVault):
         self._check()
         return set(self._terms), self._values.copy()
 
+    def issue_review_token(self, kind: str, original: str) -> str:
+        self._check()
+        return self._issue_token(kind, original)
+
     @staticmethod
     def _new_scope() -> str:
         return secrets.token_hex(6)

@@ -40,8 +40,10 @@ from app.schemas.documents import (
     RunRead,
     RunRestore,
     RunSignal,
+    RunTextReviewRequest,
     SourceIR,
     Target,
+    TextReviewSelections,
 )
 from app.services.conversation import ConversationService
 from app.services.documents import columns, workflow
@@ -709,7 +711,9 @@ class DocumentService:
         )
         return await self.propose(new.id, corrected, prior_changes=previous)
 
-    async def _execution_context(self, run_id: UUID, request: RunExecute) -> _SelectedExecution:
+    async def _execution_context(
+        self, run_id: UUID, request: RunExecute | RunTextReviewRequest
+    ) -> _SelectedExecution:
         from app.services.protected_runtime import (
             DEFAULT_TARGET_TEXT,
             DOCUMENT_INSTRUCTION,
@@ -849,6 +853,21 @@ class DocumentService:
                 raise PreviewExpiredError()
 
     async def preview(self, run_id: UUID, request: RunExecute) -> dict[str, Any]:
+        return await self._preview(run_id, request, mode="final")
+
+    async def preview_text_review(
+        self, run_id: UUID, request: RunTextReviewRequest
+    ) -> dict[str, Any]:
+        return await self._preview(run_id, request, mode="review", selections=request.text_review)
+
+    async def _preview(
+        self,
+        run_id: UUID,
+        request: RunExecute | RunTextReviewRequest,
+        *,
+        mode: Literal["final", "review"],
+        selections: TextReviewSelections | None = None,
+    ) -> dict[str, Any]:
         from app.services.protected_runtime import preview_protected_document
 
         selected = await self._execution_context(run_id, request)
@@ -857,12 +876,15 @@ class DocumentService:
             await self._check_prepared(run_id, selected, status="READY")
 
         with _explain_empty_terms(selected.empty_term_locations):
-            return {
-                **await preview_protected_document(
-                    **selected.context, before_remember=before_remember
-                ),
-                "skipped_protected_cells": selected.skipped_protected_cells,
-            }
+            preview = await preview_protected_document(
+                **selected.context,
+                before_remember=before_remember,
+                preview_mode=mode,
+                text_review=selections,
+            )
+        if "preview_id" in preview:
+            preview["skipped_protected_cells"] = selected.skipped_protected_cells
+        return preview
 
     async def execute(
         self,

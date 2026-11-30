@@ -124,6 +124,10 @@ A FastAPI project
     )
 
     app.include_router(api_router, prefix=settings.API_V1_STR)
+    if settings.DOCUMENT_TEXT_REVIEW_EXPERIMENT != "off":
+        from app.api.routes.v1.documents import text_review_router
+
+        app.include_router(text_review_router, prefix=settings.API_V1_STR)
 
     add_pagination(app)
 
