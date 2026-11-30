@@ -2552,7 +2552,8 @@ def _xml(
                 edits = transform(val, editable)
                 if edits:
                     node.set(key, _apply(val, edits))
-        if worksheet_formula and (token := excel_sheet.surrogate_token(node)):
+        if worksheet_formula and (surrogate := excel_sheet.surrogate_token(node)):
+            token, explicit_number = surrogate
             cell = node.getparent()
             if transform_number is not None and (
                 cell.findtext(_X + "v") != excel_sheet.SURROGATE_VALUE
@@ -2565,7 +2566,7 @@ def _xml(
                 raw = _apply(token, edits)
                 if excel_catalogue.exact_decimal(raw) is None:
                     raise _unsupported()
-                restored_surrogates.append((cell, token, raw))
+                restored_surrogates.append((cell, explicit_number, raw))
             if edits or transform_number is not None:
                 excel.recalculate = True
         elif worksheet_formula or conditional_formula:
@@ -2671,13 +2672,13 @@ def _xml(
                 node.text = _apply(node.text, edits)
         if node.tail and node.tail.strip():
             transform(node.tail, False)
-    for cell, token, raw in restored_surrogates:
+    for cell, explicit_number, raw in restored_surrogates:
         cell.remove(cell.find(_X + "f"))
         value = cell.find(_X + "v")
         if value is None:
             value = etree.SubElement(cell, _X + "v")
         value.text = raw
-        if excel_numbers.NUMBER_TOKEN.fullmatch(token)[1] == "N":
+        if explicit_number:
             cell.set("t", "n")
         else:
             cell.attrib.pop("t", None)

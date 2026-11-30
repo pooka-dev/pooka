@@ -31,12 +31,13 @@ def write_surrogate(cell: etree._Element, token: str) -> None:
     value.addprevious(formula)
 
 
-def surrogate_token(formula: etree._Element) -> str | None:
+def surrogate_token(formula: etree._Element) -> tuple[str, bool] | None:
     text = formula.text or ""
     if not text.startswith('COUNTA("') or not text.endswith('")'):
         return None
     token = text.removeprefix('COUNTA("').removesuffix('")')
-    if NUMBER_TOKEN.fullmatch(token) is None:
+    match = NUMBER_TOKEN.fullmatch(token)
+    if match is None:
         return None
     cell = formula.getparent()
     if (
@@ -46,7 +47,7 @@ def surrogate_token(formula: etree._Element) -> str | None:
         or cell.findtext(X + "v") not in (None, "", SURROGATE_VALUE)
     ):
         return None
-    return token
+    return token, match[1] == "N"
 
 
 def _string_runs(element: etree._Element) -> str:
