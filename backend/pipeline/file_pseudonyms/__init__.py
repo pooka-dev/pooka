@@ -7,14 +7,9 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from pipeline.file_pseudonyms.editor_terms import EditorTerms, forced_authors
-from pipeline.file_pseudonyms.formats import (
-    MAX_BYTES,
-    EditorMetadata,
-    Edits,
-    FileProtectionError,
-    Span,
-    rewrite,
-)
+from pipeline.file_pseudonyms.errors import FileProtectionError, unsupported
+from pipeline.file_pseudonyms.excel_path_terms import ExcelPathTerms
+from pipeline.file_pseudonyms.formats import MAX_BYTES, EditorMetadata, Edits, Span, rewrite
 
 TOKEN = re.compile(r"\[FILE_PII_[0-9a-f]{32}\]")
 RESERVED = re.compile(r"\[\s*file[ _-]*pii", re.IGNORECASE)
@@ -94,6 +89,7 @@ def _skip_text(
     *,
     run_boundaries: tuple[int, ...] = (),
     raw_spans: Sequence[Span] = (),
+    path_value: bool = True,
 ) -> Edits:
     return []
 
@@ -123,6 +119,7 @@ def mask(
     vault: Vault,
     detect_structure: Detector | None = None,
     has_protected_term: TermCheck | None = None,
+    remove_xlsx_printer_settings: bool = False,
 ) -> tuple[bytes, Report]:
     """Mask editable content and reject protected values in immutable fields."""
     _check_size(data)
@@ -131,9 +128,10 @@ def mask(
     working = Vault(vault.entries)
     removed_parts: tuple[str, ...] = ()
     editor_terms: EditorTerms | None = None
+    path_terms: ExcelPathTerms | None = None
 
     def record_metadata(metadata: EditorMetadata) -> None:
-        nonlocal removed_parts, editor_terms
+        nonlocal removed_parts, editor_terms, path_terms
         removed_parts = tuple(metadata.removed_parts)
         values = forced_authors(
             metadata.removed_authors + metadata.core_authors, metadata.application
@@ -141,6 +139,8 @@ def mask(
         values.extend(value for value in metadata.account_ids if value)
         if values:
             editor_terms = EditorTerms(values)
+        if metadata.path_values is not None:
+            path_terms = ExcelPathTerms(metadata.path_values)
 
     def check_input(text: str) -> None:
         nonlocal inspected
@@ -158,9 +158,15 @@ def mask(
         value: bool = True,
         run_boundaries: tuple[int, ...] = (),
         raw_spans: Sequence[Span] = (),
+        path_value: bool = True,
     ) -> Edits:
         nonlocal changed
         check_input(text)
+        if path_value and path_terms is not None:
+            if not mutable:
+                path_terms.reject_residue(text)
+            else:
+                raw_spans = (*raw_spans, *path_terms.spans(text))
         edits = []
         detected = _spans_across_runs(text, detector, run_boundaries, raw_spans)
         if value and editor_terms is not None:
@@ -185,6 +191,7 @@ def mask(
         value: bool = False,
         unrecognized: bool = False,
         exact: bool = False,
+        path_value: bool = False,
     ) -> None:
         nonlocal inspected
         if (
@@ -205,11 +212,13 @@ def mask(
             inspected += len(text) - len(sequence)
             text = sequence
         detector = detect if unrecognized else detect_structure or detect
-        transform(text, False, detector, value=value and not exact)
+        transform(text, False, detector, value=value and not exact, path_value=path_value)
 
     def scan_header(text: str) -> Iterable[Span]:
         check_input(text)
         detected = _verified_spans(text, detect_structure or detect)
+        if path_terms is not None:
+            detected = _merge_spans([*detected, *path_terms.spans(text)])
         if editor_terms is not None:
             return _merge_spans([*detected, *editor_terms.spans(text)])
         return detected
@@ -222,6 +231,7 @@ def mask(
             inspect_structure=inspect_structure,
             scan_header=scan_header,
             observe_editor_metadata=record_metadata,
+            remove_xlsx_printer_settings=remove_xlsx_printer_settings,
         )
         verify(
             result,
@@ -231,6 +241,7 @@ def mask(
             detect_structure=detect_structure,
             has_protected_term=has_protected_term,
             _editor_terms=editor_terms,
+            _path_terms=path_terms,
         )
     finally:
         if editor_terms is not None:
@@ -249,6 +260,7 @@ def verify(
     detect_structure: Detector | None = None,
     has_protected_term: TermCheck | None = None,
     _editor_terms: EditorTerms | None = None,
+    _path_terms: ExcelPathTerms | None = None,
 ) -> None:
     """Reparse the exact candidate output and reject residual values and foreign tokens."""
     _check_size(data)
@@ -256,7 +268,9 @@ def verify(
 
     def recover_authors(metadata: EditorMetadata) -> None:
         nonlocal editor_terms
-        if metadata.core_authors:
+        if suffix.lower() == ".xlsx" and metadata.removed_parts:
+            raise unsupported(metadata.removed_parts[0])
+        if _editor_terms is None and metadata.core_authors:
             remaining = _MAX_TEXT
 
             def original(match: re.Match[str]) -> str:
@@ -272,10 +286,17 @@ def verify(
                 editor_terms = EditorTerms(values)
 
     def check_plain(
-        text: str, detector: Detector, *, value: bool = True, run_boundaries: tuple[int, ...] = ()
+        text: str,
+        detector: Detector,
+        *,
+        value: bool = True,
+        run_boundaries: tuple[int, ...] = (),
+        path_value: bool = True,
     ) -> None:
         if value and editor_terms is not None:
             editor_terms.reject_residue(text)
+        if path_value and _path_terms is not None:
+            _path_terms.reject_residue(text)
         _inspect_plain(text, detector, run_boundaries)
 
     def inspect(
@@ -285,10 +306,11 @@ def verify(
         *,
         run_boundaries: tuple[int, ...] = (),
         raw_spans: Sequence[Span] = (),
+        path_value: bool = True,
     ) -> Edits:
         def inspect_gap(start: int, end: int) -> None:
             boundaries = tuple(offset - start for offset in run_boundaries if start < offset < end)
-            check_plain(text[start:end], detector, run_boundaries=boundaries)
+            check_plain(text[start:end], detector, run_boundaries=boundaries, path_value=path_value)
 
         cursor = 0
         for match in TOKEN.finditer(text):
@@ -311,6 +333,7 @@ def verify(
         value: bool = False,
         unrecognized: bool = False,
         exact: bool = False,
+        path_value: bool = False,
     ) -> None:
         if (
             (term_only or sequence is not None)
@@ -330,7 +353,7 @@ def verify(
         if TOKEN.search(text):
             raise FileProtectionError("검사할 수 없는 가명 표기가 있습니다.")
         detector = detect if unrecognized else detect_structure or detect
-        check_plain(text, detector, value=value and not exact)
+        check_plain(text, detector, value=value and not exact, path_value=path_value)
 
     def scan_header(text: str) -> Iterable[Span]:
         cursor = 0
@@ -350,7 +373,7 @@ def verify(
             inspect,
             inspect_structure=inspect_structure,
             scan_header=scan_header,
-            observe_editor_metadata=recover_authors if _editor_terms is None else None,
+            observe_editor_metadata=recover_authors,
             inspect_preview=inspect_preview,
         )
     finally:
@@ -386,6 +409,7 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
         *,
         run_boundaries: tuple[int, ...] = (),
         raw_spans: Sequence[Span] = (),
+        path_value: bool = True,
     ) -> Edits:
         nonlocal changed, unresolved
         unresolved += len(RESERVED.findall(TOKEN.sub("", text)))

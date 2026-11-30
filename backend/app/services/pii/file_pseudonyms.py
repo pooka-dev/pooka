@@ -127,6 +127,7 @@ def _operate(
             vault=vault,
             detect_structure=detect_structure,
             has_protected_term=term_guard.has_protected_term,
+            remove_xlsx_printer_settings=settings.FILE_PSEUDONYMS_REMOVE_XLSX_PRINTER_SETTINGS,
         )
 
 
