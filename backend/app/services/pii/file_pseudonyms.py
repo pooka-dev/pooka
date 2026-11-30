@@ -189,5 +189,6 @@ class FilePseudonymService:
             sha256=hashlib.sha256(output if output is not None else data).hexdigest(),
             changed=report.changed,
             unresolved=report.unresolved,
+            removed_parts=report.removed_parts,
             data=base64.b64encode(output).decode() if output is not None else None,
         )

@@ -394,6 +394,7 @@ _GROUPS = {
 
 Edits = list[tuple[int, int, str]]
 Transform = Callable[[str, bool], Edits]
+ObserveRemovals = Callable[[dict[str, tuple[str, ...]]], None]
 
 
 class InspectStructure(Protocol):
@@ -447,20 +448,43 @@ def _text(data: bytes, suffix: str, transform: Transform) -> bytes:
 
 def _preview_text(data: bytes, transform: Transform) -> bytes:
     if data.startswith((BOM_UTF32_LE, BOM_UTF32_BE)):
-        raise _unsupported()
+        raise FileProtectionError("미리보기 텍스트의 UTF-32 인코딩은 지원하지 않습니다.")
     for bom, encoding in ((BOM_UTF16_LE, "utf-16-le"), (BOM_UTF16_BE, "utf-16-be")):
         if data.startswith(bom):
-            text = data[len(bom) :].decode(encoding)
-            if any(
-                (ord(char) < 32 and char not in "\r\n\t") or char in "\ufffe\uffff" for char in text
+            content = data[len(bom) :]
+            if content.startswith(
+                (BOM_UTF8, BOM_UTF16_LE, BOM_UTF16_BE, BOM_UTF32_LE, BOM_UTF32_BE)
             ):
                 raise _unsupported()
+            text = content.decode(encoding)
+            if not _valid_utf16_preview(text):
+                raise _unsupported()
             return bom + _apply(text, transform(text, True)).encode(encoding)
+    if data and not data.startswith(BOM_UTF8) and len(data) % 2 == 0:
+        for encoding in ("utf-16-le", "utf-16-be"):
+            try:
+                other = data.decode(encoding)
+            except UnicodeDecodeError:
+                continue
+            if _valid_utf16_preview(other):
+                raise FileProtectionError(
+                    "검사할 수 없는 미리보기 인코딩입니다. UTF BOM이 필요합니다."
+                )
     return _text(data, ".txt", transform)
 
 
+def _valid_utf16_preview(text: str) -> bool:
+    return not text.startswith("\ufeff") and all(
+        (ord(char) >= 32 or char in "\r\n\t") and char not in "\ufffe\uffff" for char in text
+    )
+
+
 def _parts(
-    data: bytes, suffix: str, transform: Transform, inspect_structure: InspectStructure
+    data: bytes,
+    suffix: str,
+    transform: Transform,
+    inspect_structure: InspectStructure,
+    observe_removals: ObserveRemovals | None,
 ) -> bytes:
     required, part_pattern = _PARTS[suffix]
     output = io.BytesIO()
@@ -502,19 +526,23 @@ def _parts(
             checked_items.append(part)
 
         roots: dict[str, etree._Element] = {}
+        removed: dict[str, tuple[str, ...]] = {}
         preview_id = None
         if discarded not in names:
             discarded = None
         if suffix == ".docx" and discarded is not None:
-            roots = _remove_word_people(source, names)
+            roots, removed[discarded] = _remove_word_people(source, names)
         if suffix == ".hwpx":
             checked_items.sort(key=lambda item: item.filename != "mimetype")
             roots[_HWPX_PACKAGE] = _parse_xml(source.read(_HWPX_PACKAGE), _HWPX_PACKAGE)
-            _remove_hwpx_author_metadata(roots[_HWPX_PACKAGE])
+            removed = _remove_hwpx_author_metadata(roots[_HWPX_PACKAGE])
             if discarded is not None:
                 preview_id = _remove_hwpx_preview_image(source, names, roots)
+                removed[discarded] = ()
         if discarded is not None:
             names.remove(discarded)
+        if removed and observe_removals is not None:
+            observe_removals(removed)
 
         grouped_styles = (
             _grouped_integer_styles(source.read("xl/styles.xml"))
@@ -534,6 +562,7 @@ def _parts(
                 raw = source.read(part)
                 if raw != b"application/hwp+zip":
                     raise _unsupported()
+                inspect_structure("application/hwp+zip")
                 target.writestr(ZipInfo(name), raw, ZIP_STORED)
                 continue
             root = roots.get(name)
@@ -554,7 +583,15 @@ def _parts(
                 for node in root.iter()
             ):
                 raise _unsupported()
-            changed = _xml(root, name, names, transform, inspect_structure, grouped_styles)
+            changed = _xml(
+                root,
+                name,
+                names,
+                transform,
+                inspect_structure,
+                grouped_styles,
+                inspect_target_mode=suffix != ".xlsx",
+            )
             target.writestr(ZipInfo(name), changed, ZIP_DEFLATED)
     return output.getvalue()
 
@@ -706,7 +743,9 @@ def _require_metadata_leaf(
         raise _unsupported()
 
 
-def _remove_word_people(source: ZipFile, names: set[str]) -> dict[str, etree._Element]:
+def _remove_word_people(
+    source: ZipFile, names: set[str]
+) -> tuple[dict[str, etree._Element], tuple[str, ...]]:
     rels_name = "word/_rels/document.xml.rels"
     types_name = "[Content_Types].xml"
     document_name = "word/document.xml"
@@ -762,8 +801,20 @@ def _remove_word_people(source: ZipFile, names: set[str]) -> dict[str, etree._El
 
     people = _parse_xml(source.read(_WORD_PEOPLE), _WORD_PEOPLE)
     word15 = "{" + _WORD_2012 + "}"
-    if people.attrib or (people.text or "").strip():
+    ignorable = "{" + _MARKUP_COMPAT + "}Ignorable"
+    prefixes = people.get(ignorable, "").split()
+    if (
+        set(people.attrib) - {ignorable}
+        or (people.text or "").strip()
+        or (ignorable in people.attrib and not prefixes)
+        or any(
+            not re.fullmatch(r"(?:w14|w15|w16(?:se|cid|cex|sdtdh|du|sdtfl)?|wp14)", prefix)
+            or prefix not in _PREFIXES.get(people.nsmap.get(prefix, ""), ())
+            for prefix in prefixes
+        )
+    ):
         raise _unsupported()
+    values = []
     for person in people:
         if (
             person.tag != word15 + "person"
@@ -773,6 +824,7 @@ def _remove_word_people(source: ZipFile, names: set[str]) -> dict[str, etree._El
             or (person.tail or "").strip()
         ):
             raise _unsupported()
+        values.append(person.get(word15 + "author", ""))
         for presence in person:
             if presence.tag != word15 + "presenceInfo" or set(presence.attrib) != {
                 word15 + "providerId",
@@ -780,13 +832,16 @@ def _remove_word_people(source: ZipFile, names: set[str]) -> dict[str, etree._El
             }:
                 raise _unsupported()
             _require_metadata_leaf(presence, {word15 + "providerId", word15 + "userId"})
+            values.extend(
+                presence.get(word15 + attribute, "") for attribute in ("providerId", "userId")
+            )
 
     rels.remove(relationship)
     types.remove(override)
-    return roots
+    return roots, tuple(values)
 
 
-def _remove_hwpx_author_metadata(package: etree._Element) -> None:
+def _remove_hwpx_author_metadata(package: etree._Element) -> dict[str, tuple[str, ...]]:
     opf = "{" + _OPF + "}"
     metadata = package.findall(opf + "metadata")
     entries = [
@@ -796,14 +851,19 @@ def _remove_hwpx_author_metadata(package: etree._Element) -> None:
         if entry.get("name") in {"creator", "lastsaveby"}
     ]
     if not entries:
-        return
+        return {}
     if len(metadata) != 1 or len({entry.get("name") for entry in entries}) != len(entries):
         raise _unsupported()
+    removed = {}
     for entry in entries:
         _require_metadata_leaf(entry, {"name", "content"}, allow_text=True)
         if (entry.text or "").strip() and entry.get("content") not in {None, "text"}:
             raise _unsupported()
+        content = entry.get("content", "")
+        value = entry.text if entry.text is not None else "" if content == "text" else content
+        removed[f"{_HWPX_PACKAGE}:{entry.get('name')}"] = (value,)
         metadata[0].remove(entry)
+    return removed
 
 
 def _remove_hwpx_preview_reference(
@@ -818,9 +878,11 @@ def _remove_hwpx_preview_reference(
     attributes = {path_key, mime_key}
     item_id = None
     if manifest_item:
-        attributes.add("id")
+        attributes.update({"id", "isEmbeded"})
         item_id = entry.get("id", "")
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}", item_id):
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}", item_id) or entry.get(
+            "isEmbeded"
+        ) not in {None, "0", "1", "true", "false"}:
             raise _unsupported()
     _require_metadata_leaf(entry, attributes)
     if entry.get(mime_key) != "image/png":
@@ -974,6 +1036,8 @@ def _xml(
     transform: Transform,
     inspect_structure: InspectStructure,
     grouped_styles: set[str],
+    *,
+    inspect_target_mode: bool,
 ) -> bytes:
     handled = set()
     inspected_namespaces = set()
@@ -1049,6 +1113,8 @@ def _xml(
             if attribute == "TargetMode":
                 if val != "Internal":
                     raise _unsupported()
+                if inspect_target_mode:
+                    inspect_structure(val)
             elif (
                 (attribute in _REFERENCE_ATTRS and _reference(val, attribute, name, names))
                 or _structural_value(node, key, val)
@@ -1091,6 +1157,7 @@ def rewrite(
     transform: Transform,
     *,
     inspect_structure: InspectStructure | None = None,
+    observe_removals: ObserveRemovals | None = None,
 ) -> bytes:
     suffix = suffix.lower()
     try:
@@ -1104,7 +1171,7 @@ def rewrite(
                 else:
                     inspect_structure(text, sequence=sequence)
 
-            return _parts(data, suffix, transform, inspect)
+            return _parts(data, suffix, transform, inspect, observe_removals)
     except (
         UnicodeError,
         etree.LxmlError,

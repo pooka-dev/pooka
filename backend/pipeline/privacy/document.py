@@ -179,6 +179,10 @@ def _shadow(text: str) -> tuple[str, list[int]]:
     return _normalize_with_offsets(zip(source_indices, comparable, strict=True))
 
 
+def protected_term_key(text: str) -> str:
+    return _shadow(text)[0]
+
+
 def _mixed_numeric_spans(
     compact: str, indices: list[int], protection_error: Callable[..., Exception]
 ) -> Iterator[tuple[int, int, str]]:
@@ -333,7 +337,7 @@ class DocumentVault:
             return None
         index = ahocorasick.Automaton()
         for term in self._terms:
-            word = _shadow(term)[0]
+            word = protected_term_key(term)
             if not word or word in index:
                 raise self._protection_error(message="정규화된 보호 용어가 비어 있거나 중복됩니다.")
             index.add_word(word, (len(word), term))
@@ -351,8 +355,17 @@ class DocumentVault:
         self._check()
         return (
             self._dictionary is not None
-            and next(self._dictionary.iter(_shadow(text)[0]), None) is not None
+            and next(self._dictionary.iter(protected_term_key(text)), None) is not None
         )
+
+    def _dictionary_spans(self, shadow: str, indices: list[int]) -> Iterator[tuple[int, int, str]]:
+        if self._dictionary is not None:
+            for last, (length, term) in self._dictionary.iter(shadow):
+                yield indices[last - length + 1], indices[last] + 1, term
+
+    def protected_term_spans(self, text: str) -> Iterator[tuple[int, int, str]]:
+        self._check()
+        yield from self._dictionary_spans(*_shadow(text))
 
     def _check(self) -> None:
         if self._closed or time.monotonic() >= self._expires:
@@ -398,12 +411,8 @@ class DocumentVault:
         for start, end, kind in entities:
             add(start, end, 4, kind)
         if shadow:
-            if self._dictionary:
-                for last, (length, term) in self._dictionary.iter(shadow):
-                    start, end = indices[last - length + 1], indices[last] + 1
-                    add(
-                        start, end, 0, self._terms[term], self._aliases.get(term) or text[start:end]
-                    )
+            for start, end, term in self._dictionary_spans(shadow, indices):
+                add(start, end, 0, self._terms[term], self._aliases.get(term) or text[start:end])
             if include_known and self._tokens:
                 known: dict[str, tuple[str, str]] = {}
                 for kind, value in self._tokens:

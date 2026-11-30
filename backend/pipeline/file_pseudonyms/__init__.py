@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from uuid import uuid4
 
+from pipeline.file_pseudonyms.editor_terms import EditorTerms
 from pipeline.file_pseudonyms.formats import MAX_BYTES, Edits, FileProtectionError, rewrite
 
 TOKEN = re.compile(r"\[FILE_PII_[0-9a-f]{32}\]")
@@ -19,6 +20,7 @@ _MAX_TEXT = 400_000
 class Report:
     changed: int
     unresolved: int
+    removed_parts: tuple[str, ...] = ()
 
 
 class Vault:
@@ -58,6 +60,17 @@ def _check_size(data: bytes) -> None:
         raise FileProtectionError("파일이 비어 있거나 보호 크기 한도를 초과했습니다.")
 
 
+def _merge_spans(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if merged and start < merged[-1][1]:
+            first, last = merged[-1]
+            merged[-1] = (first, max(last, end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
 def validate(data: bytes, suffix: str) -> None:
     """Validate the supported file representation before other local operations."""
     _check_size(data)
@@ -78,6 +91,14 @@ def mask(
     changed = 0
     inspected = 0
     working = Vault(vault.entries)
+    removed_parts: tuple[str, ...] = ()
+    editor_terms: EditorTerms | None = None
+
+    def record_removals(removed: dict[str, tuple[str, ...]]) -> None:
+        nonlocal removed_parts, editor_terms
+        removed_parts = tuple(removed)
+        if values := [value for part_values in removed.values() for value in part_values if value]:
+            editor_terms = EditorTerms(values)
 
     def transform(text: str, mutable: bool, detector: Detector = detect) -> Edits:
         nonlocal changed, inspected
@@ -87,7 +108,10 @@ def mask(
         if RESERVED.search(text):
             raise FileProtectionError("문서에 예약된 파일 가명 표기가 있습니다.")
         edits = []
-        for start, end in _verified_spans(text, detector):
+        detected = list(_verified_spans(text, detector))
+        if editor_terms is not None:
+            detected = _merge_spans([*detected, *editor_terms.spans(text)])
+        for start, end in detected:
             if not mutable:
                 raise FileProtectionError("안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.")
             edits.append((start, end, working.put(text[start:end])))
@@ -103,18 +127,36 @@ def mask(
             text = sequence
         transform(text, False, detect_structure or detect)
 
-    result = rewrite(data, suffix, transform, inspect_structure=inspect_structure)
-    verify(
-        result,
-        suffix,
-        detect=detect,
-        vault=working,
-        detect_structure=detect_structure,
-        has_protected_term=has_protected_term,
-    )
+    def checking_residue(detector: Detector) -> Detector:
+        def check(text: str) -> Sequence[tuple[int, int]]:
+            if editor_terms is not None:
+                editor_terms.reject_residue(text)
+            return detector(text)
+
+        return check
+
+    try:
+        result = rewrite(
+            data,
+            suffix,
+            transform,
+            inspect_structure=inspect_structure,
+            observe_removals=record_removals,
+        )
+        verify(
+            result,
+            suffix,
+            detect=checking_residue(detect),
+            vault=working,
+            detect_structure=checking_residue(detect_structure or detect),
+            has_protected_term=has_protected_term,
+        )
+    finally:
+        if editor_terms is not None:
+            editor_terms.close()
     vault.entries = working.entries
     vault._by_value = working._by_value
-    return result, Report(changed, 0)
+    return result, Report(changed, 0, removed_parts)
 
 
 def verify(
@@ -164,6 +206,7 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
     _check_size(data)
     changed = 0
     unresolved = 0
+    removed_parts: list[str] = []
 
     def transform(text: str, mutable: bool) -> Edits:
         nonlocal changed, unresolved
@@ -178,9 +221,12 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
                 edits.append((match.start(), match.end(), value))
         return edits
 
-    result = rewrite(data, suffix, transform)
+    def record_removals(removed: dict[str, tuple[str, ...]]) -> None:
+        removed_parts.extend(removed)
+
+    result = rewrite(data, suffix, transform, observe_removals=record_removals)
     _check_size(result)
-    return result, Report(changed, unresolved)
+    return result, Report(changed, unresolved, tuple(removed_parts))
 
 
 __all__ = [
