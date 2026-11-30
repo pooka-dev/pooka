@@ -211,6 +211,7 @@ class ColumnRuleRead(Contract):
 class ColumnRuleRemovalInput(Contract):
     confirm: StrictBool | None = None
     expected_revision: UUID | None = None
+    impact_token: str | None = Field(default=None, pattern=r"^[0-9]{1,20}\.[0-9a-f]{64}$")
 
 
 class ColumnRuleRemovalImpact(Contract):
@@ -227,6 +228,7 @@ class ColumnRuleRemovalImpact(Contract):
 class ColumnRuleRemovalRead(Contract):
     rules: list[ColumnRuleRead]
     impact: ColumnRuleRemovalImpact
+    impact_token: str | None = None
 
 
 class RunRestore(Contract):

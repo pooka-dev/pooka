@@ -47,10 +47,12 @@ interface Rule {
 }
 type Save = { kind: Kind; header_row?: number };
 type RuleRevision = { target: string; revision: string | null };
-type Update = RuleRevision & { save?: Save };
+type Update = RuleRevision & { save: Save };
+type RemovalApproval = RuleRevision & { impactToken: string };
 type RemovalRead = {
   rules: Rule[];
   impact: { sheet: string; column: string; ready_run_count: number };
+  impact_token: string | null;
 };
 
 export function useColumnRules(path: string, resetConsent: () => void) {
@@ -59,23 +61,30 @@ export function useColumnRules(path: string, resetConsent: () => void) {
   const userId = useAuthStore((state) => state.user?.id);
   const queryKey = ["workbench", userId, path];
   const ruleUrl = (target: string) => "/workbench/" + path + "/" + encodeURIComponent(target);
-  const readRemoval = ({ target, revision }: RuleRevision, confirm: boolean) =>
-    apiClient.delete<RemovalRead>(ruleUrl(target), {
-      body: { confirm, expected_revision: revision },
-    });
-  const action = useMutation({
-    mutationFn: async ({ target, revision, save }: Update) =>
-      save
-        ? apiClient.put<Rule[]>(ruleUrl(target), { ...save, expected_revision: revision })
-        : (await readRemoval({ target, revision }, true)).rules,
+  const mutationOptions = {
     onMutate: async () => {
       resetConsent();
       await client.cancelQueries({ queryKey, exact: true });
     },
-    onSuccess: (rules) => client.setQueryData(queryKey, rules),
+    onSuccess: (rules: Rule[]) => client.setQueryData(queryKey, rules),
     onError: () => query.refetch(),
     retry: false,
+  };
+  const save = useMutation({
+    ...mutationOptions,
+    mutationFn: ({ target, revision, save }: Update) =>
+      apiClient.put<Rule[]>(ruleUrl(target), { ...save, expected_revision: revision }),
   });
+  const remove = useMutation({
+    ...mutationOptions,
+    mutationFn: async ({ target, revision, impactToken }: RemovalApproval) => {
+      const result = await apiClient.delete<RemovalRead>(ruleUrl(target), {
+        body: { confirm: true, expected_revision: revision, impact_token: impactToken },
+      });
+      return result.rules;
+    },
+  });
+  const pending = save.isPending || remove.isPending;
   const rules = query.data ?? [];
   const conflict = rules.some(
     (r) => r.kind && (r.state === "CHANGED" || r.state === "UNAVAILABLE"),
@@ -84,13 +93,18 @@ export function useColumnRules(path: string, resetConsent: () => void) {
     rules,
     conflict,
     loading: query.isPending,
-    blocked: query.isPending || query.isError || action.isPending || conflict,
-    pending: action.isPending,
-    error: action.error ?? query.error,
+    blocked: query.isPending || query.isError || pending || conflict,
+    pending,
+    error: remove.error ?? save.error ?? query.error,
+    removalError: remove.error,
     refresh: () => query.refetch(),
-    update: action.mutate,
-    remove: action.mutateAsync,
-    inspectRemoval: (rule: RuleRevision) => readRemoval(rule, false),
+    update: save.mutate,
+    remove: remove.mutateAsync,
+    resetRemoval: remove.reset,
+    inspectRemoval: ({ target, revision }: RuleRevision) =>
+      apiClient.delete<RemovalRead>(ruleUrl(target), {
+        body: { confirm: false, expected_revision: revision },
+      }),
   };
 }
 
@@ -187,23 +201,25 @@ export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rul
   });
   const rule = controls.rules.find((r) => r.target_ref === id) ?? controls.rules[0];
   const impact = inspection.data?.impact;
+  const impactToken = inspection.data?.impact_token;
   const choice = inspection.variables;
   const stale =
-    !!choice && (choice.target !== rule?.target_ref || choice.revision !== rule?.revision);
-  const english = ui.locale === "en";
+    (controls.removalError instanceof ApiError && controls.removalError.status === 409) ||
+    (!!choice && (choice.target !== rule?.target_ref || choice.revision !== rule?.revision));
   const onOpenChange = (next: boolean) => {
     if (controls.pending) return;
     if (next && rule?.kind && rule.revision) {
       removed.current = false;
+      controls.resetRemoval();
       inspection.reset();
       inspection.mutate({ target: rule.target_ref, revision: rule.revision });
     }
     setOpen(next);
   };
   const confirm = async () => {
-    if (!choice || !impact || stale) return;
+    if (!choice || !impact || !impactToken || stale) return;
     try {
-      await controls.remove(choice);
+      await controls.remove({ ...choice, impactToken });
       removed.current = true;
       setOpen(false);
     } catch {
@@ -259,8 +275,8 @@ export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rul
             {ui("기억한 보호 열의 머리글을 확인해야 실행할 수 있습니다.")}
           </p>
         )}
-        <Notice error={controls.error} />
-        {controls.error && (
+        <Notice error={open ? undefined : controls.error} />
+        {!open && controls.error && (
           <Button type="button" size="sm" variant="ghost" onClick={() => controls.refresh()}>
             {ui("보호 열 다시 조회")}
           </Button>
@@ -279,58 +295,48 @@ export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rul
         }}
       >
         <AlertDialogHeader>
-          <AlertDialogTitle>
-            {english ? "Remove column protection?" : "보호 열 규칙을 해제할까요?"}
-          </AlertDialogTitle>
+          <AlertDialogTitle>{ui("보호 열 규칙을 해제할까요?")}</AlertDialogTitle>
           <AlertDialogDescription>
-            {english
-              ? "Future runs that select this column may include values covered only by this rule."
-              : "이 열을 선택하는 다음 실행에서는 이 규칙으로만 가리던 값이 전송 내용에 남을 수 있습니다."}
+            {ui(
+              "이 열을 선택하는 다음 실행에서는 이 규칙으로만 가리던 값이 전송 내용에 남을 수 있습니다.",
+            )}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {inspection.isPending && (
           <p className={hintClass} role="status">
-            {english ? "Checking affected runs…" : "영향 범위를 확인하는 중…"}
+            {ui("영향 범위를 확인하는 중…")}
           </p>
         )}
         {impact && (
           <div className="space-y-1 text-sm wrap-anywhere">
             <p className="font-medium">
-              {english
-                ? `This chat · ${run.workbook_filename} · ${impact.sheet} ${impact.column}`
-                : `이 채팅방 · ${run.workbook_filename} · ${impact.sheet} ${impact.column}열`}
+              {ui("이 채팅방 · {0} · {1} {2}열", [
+                run.workbook_filename,
+                impact.sheet,
+                impact.column,
+              ])}
             </p>
             <p className={hintClass}>
-              {english
-                ? `Ready runs selecting this column: ${impact.ready_run_count}`
-                : `이 열을 선택한 준비 상태의 작업 ${impact.ready_run_count}개`}
+              {ui("이 열을 선택한 준비 상태의 작업 {0}개", [impact.ready_run_count])}
             </p>
           </div>
         )}
         {stale && (
           <p role="alert" className={hintClass}>
-            {english
-              ? "The rule changed. Reopen to check its current impact."
-              : "규칙이 바뀌었습니다. 다시 열어 최신 영향 범위를 확인하세요."}
+            {ui("대화상자를 다시 열어 최신 영향 범위를 확인하세요.")}
           </p>
         )}
-        <Notice error={inspection.error ?? controls.error} />
+        <Notice error={inspection.error ?? controls.removalError} />
         <AlertDialogFooter>
           <AlertDialogCancel disabled={controls.pending}>{ui("취소")}</AlertDialogCancel>
           <Button
             type="button"
             variant="destructive"
             size="decision"
-            disabled={!impact || stale || controls.pending}
+            disabled={!impact || !impactToken || stale || controls.pending}
             onClick={() => void confirm()}
           >
-            {controls.pending
-              ? english
-                ? "Removing…"
-                : "해제 중…"
-              : english
-                ? "Confirm removal"
-                : "해제 확인"}
+            {ui(controls.pending ? "해제 중…" : "해제 확인")}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

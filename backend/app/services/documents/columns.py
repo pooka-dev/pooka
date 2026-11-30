@@ -2,8 +2,12 @@
 
 import asyncio
 import hashlib
+import hmac
+import json
+import secrets
 from collections.abc import Iterable
 from dataclasses import dataclass
+from time import monotonic
 from uuid import UUID, uuid4
 
 import regex
@@ -18,6 +22,7 @@ from app.repositories.document import conflict
 from app.schemas.documents import (
     ColumnRuleInput,
     ColumnRuleRead,
+    ColumnRuleRemovalImpact,
     ProtectedCellBlockDetails,
     ProtectedCellLocation,
     Target,
@@ -34,9 +39,9 @@ from pipeline.privacy.normalization import is_ignorable_gap, strip_ignorable_wit
 
 _SHORT_RESIDUAL = regex.compile(r"\X|[\p{P}\p{S}\s]+")
 _BLANK_FILL = frozenset("\u115f\u1160\u200b\u3164\uffa0")
-_UNSUPPORTED_CONTROL = regex.compile(
-    r"[\p{Bidi_Control}\p{Variation_Selector}\U000E0000-\U000E007F]"
-)
+_FORMAT_CONTROLS = regex.compile(r"[\p{Bidi_Control}\p{Variation_Selector}\U000E0000-\U000E007F]")
+_IMPACT_SECRET = secrets.token_bytes(32)
+_IMPACT_TTL_SECONDS = 60
 
 
 @dataclass
@@ -203,6 +208,49 @@ def changed_rule() -> AlreadyExistsError:
     )
 
 
+def bind_removal(
+    scope: str,
+    target_ref: str,
+    revision: UUID,
+    impact: ColumnRuleRemovalImpact,
+    ready_ids: list[UUID],
+) -> bytes:
+    return json.dumps(
+        [
+            scope,
+            target_ref,
+            str(revision),
+            impact.model_dump(mode="json"),
+            sorted(map(str, ready_ids)),
+        ],
+        sort_keys=True,
+    ).encode()
+
+
+def _impact_signature(deadline: str, binding: bytes) -> str:
+    return hmac.digest(_IMPACT_SECRET, deadline.encode() + b"\0" + binding, "sha256").hex()
+
+
+def issue_impact_token(binding: bytes) -> str:
+    deadline = str(int(monotonic()) + _IMPACT_TTL_SECONDS)
+    return f"{deadline}.{_impact_signature(deadline, binding)}"
+
+
+def check_impact_token(token: str, binding: bytes) -> None:
+    deadline, _, signature = token.partition(".")
+    if (
+        not deadline.isdecimal()
+        or monotonic() >= int(deadline)
+        or not secrets.compare_digest(
+            signature.encode(), _impact_signature(deadline, binding).encode()
+        )
+    ):
+        raise AlreadyExistsError(
+            message="보호 열 해제 영향 범위가 달라졌거나 만료되었습니다. 다시 확인하세요.",
+            code="COLUMN_RULE_IMPACT_EXPIRED",
+        )
+
+
 async def remove(
     db: AsyncSession, run: DocumentRun, item: Selection, expected_revision: UUID
 ) -> None:
@@ -226,6 +274,9 @@ class ColumnProtection:
 
 
 def _short_residual(literal: str) -> bool:
+    # Preserve normal masking when formatting controls accompany ordinary cell content.
+    if _BLANK_FILL.isdisjoint(literal) and _FORMAT_CONTROLS.search(literal):
+        return False
     residual, _ = strip_ignorable_with_offsets(literal)
     if not residual or residual == literal:
         return False
@@ -273,8 +324,7 @@ def protect(items: list[Selection], data: bytes, terms: dict[str, str]) -> Colum
             )
         literals = [str(value) for value in (formatted, expected, current) if value is not None]
         if any(
-            _UNSUPPORTED_CONTROL.search(literal)
-            or (is_ignorable_gap(literal) and not _BLANK_FILL.issuperset(literal))
+            is_ignorable_gap(literal) and not _BLANK_FILL.issuperset(literal)
             for literal in literals
         ):
             unsupported_controls.append(item.location())

@@ -407,41 +407,64 @@ class DocumentService:
         target_ref: str,
         choice: ColumnRuleRemovalInput,
     ) -> ColumnRuleRemovalRead:
-        if choice.confirm is None or choice.expected_revision is None:
+        if (
+            choice.confirm is None
+            or choice.expected_revision is None
+            or (choice.confirm and choice.impact_token is None)
+        ):
             raise ValidationError(
                 message="보호 열 해제 범위와 최신 규칙을 확인하세요.",
                 code="COLUMN_RULE_CONFIRMATION_REQUIRED",
             )
+        if not choice.confirm:
+            await self.db.execute(text("BEGIN"))
         run, data, items = await self._column_settings(run_id)
         item = columns.select_target(items, target_ref)
         rule = item.active_rule
         if rule is None or rule.revision != choice.expected_revision:
             raise columns.changed_rule()
         if choice.confirm:
-            await columns.remove(self.db, run, item, choice.expected_revision)
+            # Keep the checked impact and the write in the same SQLite writer transaction.
+            await self.db.execute(text("BEGIN IMMEDIATE"))
         affected = await repo.runs_selecting_column(
             self.db, self.room, run.workbook_id, item.target.sheet, item.column
         )
+        ready_ids = [affected_id for affected_id, status in affected if status == "READY"]
+        impact = ColumnRuleRemovalImpact(
+            conversation_id=run.conversation_id,
+            workbook_id=run.workbook_id,
+            sheet=item.target.sheet,
+            column=item.column,
+            target_refs=[
+                i.target.target_ref
+                for i in items
+                if (i.target.sheet, i.column) == (item.target.sheet, item.column)
+            ],
+            ready_run_count=len(ready_ids),
+        )
+        binding = columns.bind_removal(
+            self._preview_scope(run.workbook_id, run.id),
+            target_ref,
+            rule.revision,
+            impact,
+            ready_ids,
+        )
+        token = None
         if choice.confirm:
+            assert choice.impact_token is not None
+            columns.check_impact_token(choice.impact_token, binding)
+            await columns.remove(self.db, run, item, choice.expected_revision)
             after_column_changed(
                 self.db,
                 [self._preview_scope(run.workbook_id, affected_id) for affected_id, _ in affected],
             )
             items = await columns.selections(self.db, run, data, workbook=self.workbook)
+        else:
+            token = columns.issue_impact_token(binding)
         return ColumnRuleRemovalRead(
             rules=[i.read() for i in items],
-            impact=ColumnRuleRemovalImpact(
-                conversation_id=run.conversation_id,
-                workbook_id=run.workbook_id,
-                sheet=item.target.sheet,
-                column=item.column,
-                target_refs=[
-                    i.target.target_ref
-                    for i in items
-                    if (i.target.sheet, i.column) == (item.target.sheet, item.column)
-                ],
-                ready_run_count=sum(status == "READY" for _, status in affected),
-            ),
+            impact=impact,
+            impact_token=token,
         )
 
     async def _base(self, run: DocumentRun) -> bytes:
