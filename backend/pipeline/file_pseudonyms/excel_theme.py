@@ -368,10 +368,6 @@ def known_theme_name(path: tuple[str, ...]) -> bool:
     return path == _FAMILY
 
 
-def is_structural_guid(path: tuple[str, ...], key: str) -> bool:
-    return path == _FAMILY and key in {"id", "vid"}
-
-
 def known_stock_font(value: str, previously_known_fonts: set[str]) -> bool:
     return value in previously_known_fonts or value in _FONT_NAMES
 

@@ -19,8 +19,6 @@ CALC_FEATURES_NS = _MS + "2018/calcfeatures"
 _CALC_FEATURES = "{" + CALC_FEATURES_NS + "}"
 _XR = "{" + _MS + "2014/revision}"
 _UID = _XR + "uid"
-_XR2_UID = "{" + _MS + "2015/revision2}uid"
-_XR3_UID = "{" + _MS + "2016/revision3}uid"
 _XR6 = "{" + _MS + "2016/revision6}"
 _UID_LAST_SAVE = "{" + _MS + "2016/revision10}uidLastSave"
 _NIL_GUID = "{00000000-0000-0000-0000-000000000000}"
@@ -310,15 +308,6 @@ _SHEET_PROTECTION = _WORKSHEET + _qpath("sheetProtection")
 _X14_VALIDATION = _WORKSHEET + _qpath(
     "extLst", "ext", _X14 + "dataValidations", _X14 + "dataValidation"
 )
-_STRUCTURAL_UIDS = {
-    _WORKSHEET: _UID,
-    _WORKBOOK_SHEET: _UID,
-    _WORKSHEET + _qpath("dataValidations", "dataValidation"): _UID,
-    _X14_VALIDATION: _UID,
-    _STYLE_FORMAT: _UID,
-    _WORKBOOK + _qpath("bookViews", "workbookView"): _XR2_UID,
-    _DEFINED_NAME: _XR3_UID,
-}
 _STYLE_INDEX = partial(_uint, maximum=65490)
 _OUTLINE = partial(_uint, maximum=7)
 _ZOOM = partial(_uint, minimum=10, maximum=400)
@@ -369,7 +358,7 @@ _ATTRIBUTES: dict[ElementPath, AttributeRules] = {
     _STYLES + _qpath("numFmts", "numFmt"): {"numFmtId": _U32},
     _CELL_FORMAT: dict.fromkeys(("numFmtId", "fillId", "fontId", "borderId", "xfId"), _U32),
     _BASE_FORMAT: dict.fromkeys(("numFmtId", "fillId", "fontId", "borderId"), _U32),
-    _STYLE_FORMAT: {"xfId": _U32, "builtinId": _U32},
+    _STYLE_FORMAT: {"xfId": _U32, "builtinId": _U32, _UID: partial(_pattern, _GUID)},
     **{
         (*base, X + "alignment"): {
             "textRotation": _rotation,
@@ -530,6 +519,7 @@ _ATTRIBUTES: dict[ElementPath, AttributeRules] = {
         "saltValue": _salt_value,
         "spinCount": partial(_uint, maximum=10_000_000),
     },
+    _X14_VALIDATION: {_UID: partial(_pattern, _GUID)},
     _CELL_PATH: {
         "r": _cell_ref,
         "s": _STYLE_INDEX,
@@ -587,7 +577,6 @@ _EXTENSIONS = {
 _EXT_PATH = _qpath("extLst", "ext")
 _TAGS = (
     {path[-1] for path in (*_ATTRIBUTES, *_BUILTIN_NAMES)}
-    | {path[-1] for path in _STRUCTURAL_UIDS}
     | {tag for extensions in _EXTENSIONS.values() for tag in extensions.values()}
     | {X + "ext", X + "name", X + "definedName", X + "formula"}
 )
@@ -750,8 +739,12 @@ def is_protection_binary(path: ElementPath, key: str) -> bool:
     }
 
 
-def is_structural_uid(path: ElementPath, key: str) -> bool:
-    return _STRUCTURAL_UIDS.get(path) == key
+def is_validation_uid(path: ElementPath, key: str) -> bool:
+    return path == _X14_VALIDATION and key == _UID
+
+
+def is_cell_style_uid(path: ElementPath, key: str) -> bool:
+    return path == _STYLE_FORMAT and key == _UID
 
 
 def is_cell_style_name(path: ElementPath, key: str) -> bool:
@@ -836,8 +829,6 @@ def typed_attribute(
     path: ElementPath, node: etree._Element, key: str, value: str, refs: FormatReferences
 ) -> tuple[str, ...] | None:
     """Return the inspection views, an empty tuple for invalid values, or None."""
-    if is_structural_uid(path, key):
-        return (value,) if _GUID.fullmatch(value) else ()
     if is_cell_style_name(path, key):
         builtin_id = _U32(node.get("builtinId", ""))
         return (value,) if value in _BUILTIN_CELL_STYLES.get(builtin_id or "", ()) else None
