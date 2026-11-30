@@ -4,7 +4,7 @@
 
 | 부품 | 기준 동작 | 준비 브랜치 동작 |
 | --- | --- | --- |
-| `xl/calcChain.xml` | 부품을 발견하면 차단했다. | `c`의 `r`·`i`·`l`·`s`·`a`만 확인한다. 첫 시트 ID와 다음 셀의 생략된 ID, A1 주소, 실제 수식 셀, 통합 문서 관계와 콘텐츠 유형이 일치하면 순서를 보존한다. 잘못된 구성은 `[xl/calcChain.xml]` 등 해당 부품으로 거절한다. |
+| `xl/calcChain.xml` | 부품을 발견하면 차단했다. | `c`의 `r`·`i`·`l`·`s`·`a`만 확인한다. 첫 시트 ID와 다음 셀의 생략된 ID, A1 주소, 수식 셀과 검증한 배열 수식 범위, 통합 문서 관계와 콘텐츠 유형이 일치하면 순서를 보존한다. 배열 기준 셀의 `a`·`s` 한 쌍과 범위 안에 저장된 캐시 셀을 처리한다. 잘못된 구성은 `[xl/calcChain.xml]` 등 해당 부품으로 거절한다. |
 | `xl/workbook.xml#absPath` | `AlternateContent`를 차단했다. | 통합 문서 바로 아래 호환성 분기의 단일 `mc:Choice`를 검증한다. 표준 URI에 바인딩된 `Requires="x15"` 또는 `Requires="x15ac"`, 단일 `x15ac:absPath`, 선택적 빈 대체 분기만 허용한다. 저장 위치를 제거하고 원래 경로와 사용자 식별자의 반복을 가리거나 차단한다. |
 | `xl/printerSettings/printerSettingsN.bin` | 부품을 발견하면 차단했다. | 기본 차단을 유지하고 `[xl/printerSettings/printerSettings1.bin]` 형식으로 거절한다. 서버 설정 활성화 시 해당 바이너리, 콘텐츠 유형과 시트의 `pageSetup` 관계 ID 및 관계를 제거한다. `pageSetup`의 인쇄 용지 등 별도 설정을 보존한다. |
 | `xl/worksheets/_rels/sheetN.xml.rels` | 부품을 발견하면 차단했다. | 통합 문서에 연결된 시트 대상으로 향하는 내부 하이퍼링크만 보존한다. 제거 대상 프린터 설정에는 정해진 `../printerSettings/printerSettingsN.bin` 상대 철자나 정확한 패키지 절대 경로를 허용한다. 외부, 순회, 중복, 누락 및 범위 밖 참조는 차단한다. |
@@ -12,9 +12,9 @@
 ## 저장 경로와 반복 식별자
 
 - 절대 파일 URI, Mac·Linux 절대 경로, Windows 드라이브 경로와 UNC 경로를 검사한다. Windows 드라이브 바로 아래 단일 폴더도 처리한다. OneDrive 개인 `https://d.docs.live.net/<CID>/…`와 SharePoint `https://<테넌트>.sharepoint.com/personal/<계정>/…`의 알려진 HTTPS 경로를 오프라인에서 검증한다. 쿼리·프래그먼트·임의 호스트와 인코딩된 경로 구분 기호가 포함된 URI는 차단한다.
-- 전체 경로, `Users`·`home` 직후 계정, OneDrive 개인 ID, SharePoint 개인 계정·테넌트 이름을 대상으로 한다. UNC의 서버·공유 이름은 일반 별칭(`fileserver`, `server`, `localhost`, `share`, `shared`, `common`, `public`) 이외에 문자가 포함되면 잠재적 식별자로 본다.
-- 숫자만 있는 구성요소와 다음 기본 폴더를 식별 용어에서 제외한다. Users, home, Desktop, Documents, Downloads, OneDrive, OneDrive - Personal, OneDrive - 개인, Library, AppData, Mobile Documents, `com~apple~CloudDocs`, iCloud Drive, Pictures, Music, Videos, Public, Default, 바탕 화면, 바탕화면, 문서, 다운로드, 사진, 음악, 동영상, 공용.
-- XML 인코딩과 엔티티를 해석한 텍스트와 사용자 값 속성에서 보호값을 찾는다. 요소명, 속성명, 네임스페이스와 내부 관계 대상·콘텐츠 유형 등 검증된 구조 값에는 기존 구조 검사와 탐지를 적용한다. 라틴 문자는 유니코드 정규화, 대소문자 폴딩과 토큰 경계로 찾는다. 한글 두 음절 이상인 이름은 조사나 호칭이 붙어도 전체 이름을 찾는다. 공백·일부 표시 제어문자·퍼센트 인코딩을 해석한 뒤에도 보호값이 남으면 차단한다. 키릴 동형 문자 치환, 이름의 일부 조각과 여러 독립 필드에 흩어진 임의 인코딩은 이 강제 탐지의 범위 밖이다.
+- 전체 경로와 `Users`, `home`, `Documents and Settings` 직후 계정, OneDrive 개인 ID, SharePoint 개인 계정·테넌트 이름을 보호한다. UNC의 `home$`, `home`, `profiles`, `users` 공유 아래 계정을 포함한다. 일반 UNC 공유의 첫 폴더가 두 음절 이상의 한글 또는 구분 기호로 나뉜 문자 이름이면 계정 후보로 본다. 일반 별칭(`fileserver`, `server`, `localhost`, `share`, `shared`, `common`, `public`)을 제외한 문자형 서버·공유 이름도 후보에 포함한다.
+- 뚜렷한 계정 위치가 없는 로컬 경로는 드라이브·경로의 첫 폴더 또는 `/Volumes` 직후 이름을 후보로 본다. 일반 파일 시스템 경로, 숫자 폴더 및 기본 폴더에는 전체 경로 보호를 적용한다. 계정 위치의 숫자 사번은 보호한다. 기본 폴더에는 Users, home, Desktop, Documents, Downloads, OneDrive, OneDrive - Personal, OneDrive - 개인, Library, AppData, Mobile Documents, `com~apple~CloudDocs`, iCloud Drive, Pictures, Music, Videos, Public, Shared, Default, Documents and Settings, Macintosh HD, Macintosh HD - Data, 바탕 화면, 바탕화면, 문서, 다운로드, 사진, 음악, 동영상, 공용을 포함한다. 일반 프로젝트·개인 폴더명의 독립적인 반복에는 기존 NER와 규칙을 적용한다.
+- XML 인코딩과 엔티티를 해석한 텍스트와 사용자 값 속성에서 보호값을 찾는다. 요소명, 속성명, 네임스페이스와 내부 관계 대상·콘텐츠 유형 등 검증된 구조 값에는 기존 구조 검사와 탐지를 적용한다. 전체 경로, 라틴 문자·숫자 세 자 이상 또는 한글 두 음절 이상인 전체 계정 값은 다른 문자에 붙어도 찾는다. 더 짧은 계정과 계정을 나눈 구성 토큰에는 토큰 경계를 적용한다. 유니코드 정규화, 대소문자 폴딩, 공백·결합 부호·일부 표시 제어문자 제거로 반복을 찾고, 퍼센트 인코딩을 해석한 뒤에도 보호값이 남으면 차단한다. 키릴 동형 문자 치환과 여러 독립 필드에 흩어진 임의 인코딩은 이 강제 탐지의 범위 밖이다.
 
 ## 합성 시험 범위
 
@@ -36,6 +36,12 @@
 | 같은 표본의 고정 NER 제품 가명 사본 발급 | 0/32 통과 | 0/32 통과. 불변 사용자 값 탐지 12개, 기타 패키지·수식 제한 18개, 프린터 설정 1개, 계산 체인 1개가 차단됐다. |
 
 현실 경로 재시험에서는 리뷰 스크립트의 UNC 선행 역슬래시 둘을 보존했다. 라이브러리 표본 시험은 경로 대응의 효과를 분리하기 위해 외부 탐지 대신 빈 탐지기를 전달했다. 앱에서 재저장본 전체를 지원한다고 판단하려면 제품 탐지 경로와 실제 Excel 파일 열기를 추가 검증해야 한다. 공개 시험 파일은 저장 경로가 포함돼 그대로 커밋하지 않았다. [공개 표본 경로·SHA-256·파일별 결과](xlsx-editor-parts-umya.md)
+
+## 독립 리뷰 2라운드 이후 재검증
+
+`4dcf1f9`에 계정 반복과 배열 계산 체인의 재현을, `943dc96`에 수정을 기록했다. 오프라인 회귀 555개와 현실 경로 11개가 통과했다. 네이티브 Claude와 번들 kordoc이 필요한 두 시험은 건너뛰었다. 숫자 계정 누락과 연도 과가림을 재현한 W8, 시스템 폴더를 가린 W9, 전체 계정의 토큰 경계를 되살린 변이와 잘못된 배열 중복을 허용한 변이를 각각 검출했다. 공개 표본 `issue_268.xlsx`의 `F2`는 배열 주·하위 체인에 한 번씩 나타나며 `F3:F5`는 범위에 속한 저장된 값이다. 수정 후 이 계산 체인이 부품 검증을 통과했다. 합성 장부에서 수식, 캐시 값과 체인 순서를 보존하고, 범위 밖·누락·중첩·중복 변형을 차단했다.
+
+공개 표본 32개는 모두 `absPath`를 제거했다. 라이브러리 생성·검증·복원은 9개가 통과했다. 이전에 통과했던 두 파일은 식별자 검사 강화 후 `docProps/app.xml`의 `lpstr`과 `xl/workbook.xml`의 `revisionPtr@documentId`에서 차단됐다. 고정 NER 제품 사본 발급은 0/32다. 첫 차단은 Excel 빌드 번호 `fileVersion@rupBuild`의 NER 오탐 16건, 지원 밖 패키지 부품 14건, 확장 크기 한도 1건, 기본 프린터 설정 1건이었다. `issue_268.xlsx`도 배열 계산 체인 검증을 통과한 뒤 빌드 번호에서 차단됐다. P1부터 Excel의 구조 속성 타입 목록에 없는 숫자·열거·GUID에는 일반 NER 검사가 적용됐으며, 이 기존 동작이 공개 표본 사본 발급의 주된 차단 원인이다. [파일별 결과](xlsx-editor-parts-umya.md)
 
 ## Excel 실기기에서 확인할 항목
 
