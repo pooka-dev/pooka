@@ -14,8 +14,13 @@
     ]
   },
   "inspect": {"confirm": false, "expected_revision": "10000000-0000-4000-8000-000000000001"},
+  "impact_token": "123456.1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
   "remove": {
-    "request": {"confirm": true, "expected_revision": "10000000-0000-4000-8000-000000000001"},
+    "request": {
+      "confirm": true,
+      "expected_revision": "10000000-0000-4000-8000-000000000001",
+      "impact_token": "123456.1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+    },
     "rules": [
       {
         "target_ref": "t1",

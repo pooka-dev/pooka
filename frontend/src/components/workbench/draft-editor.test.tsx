@@ -94,6 +94,9 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
     { ...saved, kind: null as string | null, revision: null as string | null, state: "UNSET" },
   ];
   const confirmations: unknown[] = [];
+  let inspectedRevision: string | null = null;
+  let rejectImpact = false;
+  let ruleReads = 0;
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     if (url.endsWith("/doctor")) {
       return Response.json({
@@ -112,7 +115,10 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
         body_bytes: 15,
       });
     }
-    if (url === path && init.method === "GET") return Response.json(rules);
+    if (url === path && init.method === "GET") {
+      ruleReads += 1;
+      return Response.json(rules);
+    }
     if (url === path + "/t1" && init.method === "PUT") {
       expect(JSON.parse(String(init.body))).toEqual(columnWire.save.request);
       rules = columnWire.save.rules;
@@ -121,9 +127,27 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
     if (url === path + "/t1" && init.method === "DELETE") {
       const body = JSON.parse(String(init.body));
       confirmations.push(body);
-      expect(body).toEqual(body.confirm ? columnWire.remove.request : columnWire.inspect);
-      if (body.confirm) rules = columnWire.remove.rules;
-      return Response.json({ rules, impact: columnWire.impact });
+      if (body.confirm) {
+        expect(body).toEqual({
+          ...columnWire.remove.request,
+          expected_revision: inspectedRevision,
+        });
+        if (rejectImpact) {
+          return Response.json(
+            { code: "COLUMN_RULE_IMPACT_EXPIRED", detail: "영향 범위가 만료되었습니다." },
+            { status: 409 },
+          );
+        }
+        rules = columnWire.remove.rules;
+      } else {
+        inspectedRevision = rules[0]!.revision;
+        expect(body).toEqual({ ...columnWire.inspect, expected_revision: inspectedRevision });
+      }
+      return Response.json({
+        rules,
+        impact: columnWire.impact,
+        impact_token: body.confirm ? null : columnWire.impact_token,
+      });
     }
     throw new Error(`Unexpected request ${init.method} ${url}`);
   });
@@ -170,9 +194,37 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
   await waitFor(() => expect(opener).toHaveFocus());
   expect(screen.getByRole("button", { name: "전송 내용 미리보기" })).toBeDisabled();
   fireEvent.click(opener);
-  const confirm = await screen.findByRole("button", { name: "해제 확인" });
-  await waitFor(() => expect(confirm).toBeEnabled());
-  fireEvent.click(confirm);
+  await waitFor(() => expect(screen.getByRole("button", { name: "해제 확인" })).toBeEnabled());
+  const nextRevision = "10000000-0000-4000-8000-000000000003";
+  rules = [{ ...rules[0]!, revision: nextRevision }];
+  await client.refetchQueries();
+  expect(
+    await screen.findByText("대화상자를 다시 열어 최신 영향 범위를 확인하세요."),
+  ).toBeVisible();
+  expect(screen.getByRole("button", { name: "해제 확인" })).toBeDisabled();
+  expect(confirmations).toEqual([columnWire.inspect, columnWire.inspect, columnWire.inspect]);
+  fireEvent.click(screen.getByRole("button", { name: "취소" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+  const latestInspection = { ...columnWire.inspect, expected_revision: nextRevision };
+  const latestApproval = { ...columnWire.remove.request, expected_revision: nextRevision };
+  fireEvent.click(screen.getByRole("button", { name: "보호 열 해제" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "해제 확인" })).toBeEnabled());
+  const readsBeforeConfirm = ruleReads;
+  rejectImpact = true;
+  fireEvent.click(screen.getByRole("button", { name: "해제 확인" }));
+  expect(
+    await screen.findByText("영향 범위가 만료되었습니다.", { selector: "[role=alert]" }),
+  ).toBeVisible();
+  await waitFor(() => expect(ruleReads).toBeGreaterThan(readsBeforeConfirm));
+  expect(screen.getByRole("button", { name: "해제 확인" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "취소" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+  rejectImpact = false;
+  fireEvent.click(screen.getByRole("button", { name: "보호 열 해제" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "해제 확인" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "해제 확인" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   await waitFor(() => expect(screen.getByRole("combobox", { name: "통합문서 열" })).toHaveFocus());
   await waitFor(() =>
@@ -182,6 +234,9 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
     columnWire.inspect,
     columnWire.inspect,
     columnWire.inspect,
-    columnWire.remove.request,
+    latestInspection,
+    latestApproval,
+    latestInspection,
+    latestApproval,
   ]);
 });

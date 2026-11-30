@@ -27,7 +27,7 @@ from app.db.models import Conversation, User
 from app.db.session import create_sqlite_engine
 from app.main import app
 from app.services import protected_runtime
-from app.services.documents import editor
+from app.services.documents import columns, editor
 from app.services.documents.facade import XLSX, DocumentService
 from app.services.documents.ooxml import MAIN, WorkbookAdapter, inspect_target, patch
 from app.services.documents.sources import source_ir
@@ -37,6 +37,7 @@ from app.services.protected_runtime import preview as protected_preview
 from pipeline import workbook
 from pipeline.contracts import Scalar, Target
 from pipeline.contracts.workbook import WorkbookReader, WorkbookStage
+from pipeline.privacy.normalization import strip_ignorable_with_offsets
 from pipeline.workbook import ooxml
 
 FIXTURES = Path(__file__).parent / "fixtures" / "documents"
@@ -778,7 +779,7 @@ async def test_remembered_columns_mask_raw_and_display_values_and_block_on_heade
     ).json()[0]["state"] == "ACTIVE"
     active = (await client.get(route + "/column-rules")).json()[0]
     cleared = await client.request(
-        "DELETE", rule, json={"confirm": True, "expected_revision": active["revision"]}
+        "DELETE", rule, json=await _review_column_removal(client, rule, active["revision"])
     )
     assert cleared.status_code == 200
     assert cleared.json()["rules"][0]["state"] == "UNSET"
@@ -811,6 +812,18 @@ async def _start_document(client: httpx.AsyncClient, path: str, body: dict) -> d
     response = await client.post(path, json=body)
     assert response.status_code == 201, response.text
     return response.json()
+
+
+async def _review_column_removal(client: httpx.AsyncClient, rule: str, revision: str) -> dict:
+    review = await client.request(
+        "DELETE", rule, json={"confirm": False, "expected_revision": revision}
+    )
+    assert review.status_code == 200, review.text
+    return {
+        "confirm": True,
+        "expected_revision": revision,
+        "impact_token": review.json()["impact_token"],
+    }
 
 
 @pytest.fixture
@@ -1311,7 +1324,8 @@ async def test_filler_with_short_value_is_blocked_before_masking(
     [
         pytest.param("\u3164\U000e0031\U000e007f", id="tag-characters"),
         pytest.param("\uffa0\ufe0f", id="variation-selector"),
-        pytest.param("가상\u202e값", id="bidi-control-with-content"),
+        pytest.param("\u202e\u202c", id="bidi-control-only"),
+        pytest.param("\U000e0100", id="ideographic-variation-selector-only"),
         pytest.param("\u00ad", id="soft-hyphen-only"),
     ],
 )
@@ -1408,6 +1422,11 @@ async def test_filler_requires_all_cell_representations(
         "\u3164\u200b가상테스트거래처",
         "가상\uffa0테스트거래처",
         "가상테스트거래처\u3164",
+        "가상정여울\u200e",
+        "\u202a010-0000-0017\u202c",
+        "샘플연락처☎\ufe0f",
+        "☎\ufe0f",
+        "漢\U000e0100",
     ],
 )
 async def test_column_recovery_preserves_existing_value_types_and_masks_hidden_text(
@@ -1447,8 +1466,11 @@ async def test_column_recovery_preserves_existing_value_types_and_masks_hidden_t
         target = json.loads(data["payload"]["messages"][1]["content"])["targets"][0]["text"]
         if value:
             current = target.split("현재 값: ", 1)[1]
-            token = current.strip("\u3164\uffa0\u200b")
-            assert token.startswith("[O") and token.endswith("]")
+            token, _ = strip_ignorable_with_offsets(current)
+            assert token.startswith("[") and token.endswith("]")
+            visible, _ = strip_ignorable_with_offsets(value)
+            if len(visible) > 1:
+                assert visible not in data["body"] and value not in data["body"]
         assert "가상테스트거래처" not in data["body"]
     assert (await client.get(approved[0])).json()["edit_id"] == edit_id
     await _assert_filler_files_preserved(client, {book: BOOK}, approved)
@@ -1511,11 +1533,12 @@ async def test_column_removal_requires_confirmation_and_expires_only_affected_pr
     assert revision
     protected = await preview(url, args)
     assert "가상해제대상" not in protected["body"]
-    confirmation = {"confirm": True, "expected_revision": revision}
+    confirmation = await _review_column_removal(client, rule, revision)
     assert (await client.delete(rule)).status_code == 422
     for missing in (
         {"expected_revision": revision},
         {"confirm": True},
+        {"confirm": True, "expected_revision": revision},
         {"confirm": "true", "expected_revision": revision},
     ):
         blocked = await client.request("DELETE", rule, json=missing)
@@ -1609,17 +1632,28 @@ async def test_column_removal_wire_contract_used_by_workbench(workflow):
     assert saved.json() == spec["save"]["rules"]
     inspected = await client.request("DELETE", rule, json=spec["inspect"])
     assert inspected.status_code == 200, inspected.text
-    assert inspected.json() == {"rules": spec["save"]["rules"], "impact": spec["impact"]}
+    token = inspected.json()["impact_token"]
+    assert inspected.json() == {
+        "rules": spec["save"]["rules"],
+        "impact": spec["impact"],
+        "impact_token": token,
+    }
     assert (await client.get(rules)).json() == spec["save"]["rules"]
 
     stale = await client.put(rule, json=spec["save"]["request"])
     assert stale.status_code == 409 and stale.json()["error"]["code"] == "COLUMN_RULE_CHANGED"
-    removed = await client.request("DELETE", rule, json=spec["remove"]["request"])
+    removed = await client.request(
+        "DELETE", rule, json={**spec["remove"]["request"], "impact_token": token}
+    )
     assert removed.status_code == 200, removed.text
     removed_revision = removed.json()["rules"][0]["revision"]
     assert removed_revision != revision
     spec["remove"]["rules"][0]["revision"] = removed_revision
-    assert removed.json() == {"rules": spec["remove"]["rules"], "impact": spec["impact"]}
+    assert removed.json() == {
+        "rules": spec["remove"]["rules"],
+        "impact": spec["impact"],
+        "impact_token": None,
+    }
 
     stale = await client.put(rule, json={**spec["save"]["request"], "expected_revision": revision})
     assert stale.status_code == 409
@@ -1629,6 +1663,51 @@ async def test_column_removal_wire_contract_used_by_workbench(workflow):
     )
     assert rebound.status_code == 200 and rebound.json()[0]["state"] == "ACTIVE"
     assert rebound.json()[0]["revision"] != removed_revision
+
+
+@pytest.mark.anyio
+async def test_column_removal_token_expires_and_binds_run_revision_and_impact(
+    workflow, monkeypatch
+):
+    client, path, request, _, _ = workflow
+    clock = 1000.0
+    monkeypatch.setattr(columns, "monotonic", lambda: clock)
+    first = await _start_document(client, path, request)
+    second = await _start_document(client, path, request)
+    first_rule = f"{path}/{first['id']}/column-rules/{first['targets'][0]['target_ref']}"
+    second_rule = f"{path}/{second['id']}/column-rules/{second['targets'][0]['target_ref']}"
+    saved = await client.put(first_rule, json={"kind": "AMT"})
+    assert saved.status_code == 200, saved.text
+    revision = saved.json()[0]["revision"]
+    old = await client.request(
+        "DELETE", first_rule, json={"confirm": False, "expected_revision": str(uuid4())}
+    )
+    assert old.status_code == 409 and old.json()["error"]["code"] == "COLUMN_RULE_CHANGED"
+
+    approval = await _review_column_removal(client, first_rule, revision)
+    token = approval["impact_token"]
+    forged = {**approval, "impact_token": token[:-1] + ("a" if token[-1] != "a" else "b")}
+    for target, body in ((second_rule, approval), (first_rule, forged)):
+        rejected = await client.request("DELETE", target, json=body)
+        assert rejected.status_code == 409
+        assert rejected.json()["error"]["code"] == "COLUMN_RULE_IMPACT_EXPIRED"
+
+    clock += 61
+    expired = await client.request("DELETE", first_rule, json=approval)
+    assert expired.status_code == 409
+    assert expired.json()["error"]["code"] == "COLUMN_RULE_IMPACT_EXPIRED"
+
+    approval = await _review_column_removal(client, first_rule, revision)
+    await _start_document(client, path, request)
+    drift = await client.request("DELETE", first_rule, json=approval)
+    assert drift.status_code == 409
+    assert drift.json()["error"]["code"] == "COLUMN_RULE_IMPACT_EXPIRED"
+    assert (await client.get(first_rule.rsplit("/", 1)[0])).json()[0]["revision"] == revision
+    approved = await _review_column_removal(client, first_rule, revision)
+    removed = await client.request("DELETE", first_rule, json=approved)
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["impact"]["ready_run_count"] == 3
+    assert (await client.request("DELETE", first_rule, json=approved)).status_code == 409
 
 
 @pytest.mark.anyio
@@ -1700,7 +1779,7 @@ async def test_column_removal_blocks_overlapping_preparation_and_dispatch(
         with fail_after(10):
             await paused.wait()
         removed = await client.request(
-            "DELETE", rule, json={"confirm": True, "expected_revision": revision}
+            "DELETE", rule, json=await _review_column_removal(client, rule, revision)
         )
         assert removed.status_code == 200, removed.text
         resume.set()
