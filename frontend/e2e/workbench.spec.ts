@@ -746,6 +746,10 @@ test("missed schedules open before chat and allow postponing or skipping", async
     room_title: "예약을 만든 방",
     rule_name: "아침 확인",
     missed_count: 2,
+    first_due: "2026-11-23T00:00:00Z",
+    definition_revision: "0".repeat(64),
+    can_run: true,
+    timezone: "Asia/Seoul",
   };
   await page.route("**/api/workbench/schedules/missed", (route) =>
     route.fulfill({ json: pending ? [schedule] : [] }),

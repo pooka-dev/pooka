@@ -1,16 +1,19 @@
 """Persist monitor state before starting browser I/O. Only the current run can publish."""
 
 import asyncio
+import hashlib
+import json
 import logging
 from collections.abc import Awaitable, Callable
-from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractAsyncContextManager, suppress
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
+import psutil
 from pydantic import ValidationError as SchemaError
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import (
@@ -26,6 +29,9 @@ from app.db.session import get_worker_db_context
 from app.repositories.document import open_head
 from app.schemas.monitor import (
     MissedSchedule,
+    MissedScheduleBatch,
+    MissedScheduleBatchResult,
+    MissedScheduleSelection,
     MonitorEdit,
     MonitorInput,
     NoticeScope,
@@ -55,6 +61,8 @@ Sessions = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 Job = tuple[UUID, str, str, int | None, dict | None]
 Redactor = Callable[[bytes, dict[str, str], dict[str, str]], Awaitable[Redaction]]
 _OCR_BOUND = timedelta(seconds=50)
+MIN_AVAILABLE_MEMORY = 512 * 1024**2
+PARALLEL_AVAILABLE_MEMORY = 1024**3
 # Budget the full run so a valid external summary can still be published.
 RUN_LEASE = (
     timedelta(seconds=CAPTURE_TIMEOUT)
@@ -300,7 +308,12 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
 
 
 async def enqueue(
-    db: AsyncSession, rule: MonitorRule, occurrence: str, *, scheduled_for: datetime | None = None
+    db: AsyncSession,
+    rule: MonitorRule,
+    occurrence: str,
+    *,
+    scheduled_for: datetime | None = None,
+    allow_parallel: bool = False,
 ) -> None:
     run_id = uuid4()
     # Use the scope read under the writer lock; the caller may hold an older revision.
@@ -320,11 +333,15 @@ async def enqueue(
         )
     ).first()
     if claim:
+        position = await db.scalar(select(func.max(MonitorRun.queue_position)))
         db.add(
             MonitorRun(
                 id=run_id,
                 rule_id=rule.id,
                 occurrence=occurrence,
+                scheduled_for=scheduled_for,
+                allow_parallel=allow_parallel,
+                queue_position=(position or 0) + 1,
                 business_date=(scheduled_for or datetime.now(UTC))
                 .astimezone(ZoneInfo(rule.timezone))
                 .date(),
@@ -348,6 +365,8 @@ async def act(
     *,
     clock: Callable[[], datetime] | None = None,
     expected_run: UUID | None = None,
+    expected_missed: MissedScheduleSelection | None = None,
+    allow_parallel: bool = False,
 ) -> MonitorRule:
     if action == "cancel":
         await cancel(db, rule, expected_run=expected_run)
@@ -387,6 +406,12 @@ async def act(
             raise AlreadyExistsError("확인할 지난 회차가 없습니다.")
         if rule.active_id:
             raise AlreadyExistsError("현재 실행이 끝나면 다시 확인하세요.")
+        if expected_missed and (
+            rule.missed_count != expected_missed.missed_count
+            or rule.first_missed_due != expected_missed.first_due
+            or _definition_revision(rule) != expected_missed.definition_revision
+        ):
+            raise AlreadyExistsError("놓친 예약이 바뀌었습니다. 목록을 다시 확인하세요.")
         count = rule.missed_count
         pending = plan_occurrence(
             rule.next_due,
@@ -398,18 +423,19 @@ async def act(
             first_valid=bool(rule.task and rule.task.get("notice_scope")),
             awaiting_confirmation=True,
         )
+        if pending and expected_missed:
+            raise AlreadyExistsError("놓친 예약이 바뀌었습니다. 목록을 다시 확인하세요.")
         if pending:
             count += pending.missed_count
-            rule.next_due = pending.next_due
         scheduled_for = rule.first_missed_due
-        rule.first_missed_due = None
-        rule.missed_count = 0
+        remaining = 0
+        next_missed = None
         if action == "confirm" and rule.task and rule.task.get("notice_scope"):
             if not scheduled_for:
                 raise AlreadyExistsError("누락 회차의 원래 예정일을 확인할 수 없습니다.")
-            rule.missed_count = count - 1
-            if rule.missed_count:
-                rule.first_missed_due = next_due(
+            remaining = count - 1
+            if remaining:
+                next_missed = next_due(
                     scheduled_for,
                     rule.interval_minutes,
                     rule.timezone,
@@ -418,6 +444,10 @@ async def act(
                     first_valid=True,
                 )
             count = 1
+        if pending:
+            rule.next_due = pending.next_due
+        rule.first_missed_due = next_missed
+        rule.missed_count = remaining
         occurrence = f"missed:{count}:{uuid4().hex}"
         if action == "skip":
             rule.last_status = "SKIPPED_MISSED"
@@ -433,7 +463,9 @@ async def act(
                 )
             )
         else:
-            await enqueue(db, rule, occurrence, scheduled_for=scheduled_for)
+            await enqueue(
+                db, rule, occurrence, scheduled_for=scheduled_for, allow_parallel=allow_parallel
+            )
     elif rule.missed_count:
         raise AlreadyExistsError("놓친 예약의 실행 여부를 먼저 확인하세요.")
     elif not rule.active_id:
@@ -492,6 +524,18 @@ async def advance_due(
 async def claim_job(
     db: AsyncSession, now: datetime, *, clock: Callable[[], datetime] | None = None
 ) -> tuple[UUID, str, str, int | None, dict | None] | None:
+    claimed = await _claim_next_job(db, now, clock=clock)
+    return claimed[0] if claimed else None
+
+
+async def _claim_next_job(
+    db: AsyncSession,
+    now: datetime,
+    *,
+    clock: Callable[[], datetime] | None = None,
+    require_parallel: bool = False,
+    can_start: bool = True,
+) -> tuple[Job, bool] | None:
     # An uncertain interrupted capture may have handed control to the user. Never replay it.
     expired = list(
         await db.scalars(
@@ -519,18 +563,22 @@ async def claim_job(
             .where(MonitorRule.active_id == run.id)
             .values(active_id=None, last_status="EXPIRED")
         )
+    if not can_start:
+        return None
     pair = (
         await db.execute(
             select(MonitorRun, MonitorRule)
             .join(MonitorRule, MonitorRule.active_id == MonitorRun.id)
             .where(MonitorRun.status == "QUEUED")
-            .order_by(MonitorRun.created_at)
+            .order_by(MonitorRun.queue_position.nulls_first(), MonitorRun.created_at, MonitorRun.id)
             .limit(1)
         )
     ).first()
     if not pair:
         return None
     run, rule = pair
+    if require_parallel and not run.allow_parallel:
+        return None
     await _lock(db, rule)
     if rule.active_id != run.id:
         return None
@@ -552,7 +600,13 @@ async def claim_job(
     response_scope = where["response_scope"]
     if response_scope and response_scope.get("account_field"):
         response_scope = {**response_scope, "expected_account": where["account"]}
-    return run.id, where["url"], where["selector"], run.space_id, response_scope
+    return (
+        run.id,
+        where["url"],
+        where["selector"],
+        run.space_id,
+        response_scope,
+    ), run.allow_parallel
 
 
 async def recover_interrupted(db: AsyncSession, started_at: datetime) -> None:
@@ -583,6 +637,14 @@ async def recover_interrupted(db: AsyncSession, started_at: datetime) -> None:
             prefix, _, remainder = run.occurrence.partition(":")
             count, _, _ = remainder.partition(":")
             rule.missed_count += int(count) if prefix == "missed" and count.isdecimal() else 1
+            due = run.scheduled_for
+            if due is None:
+                with suppress(ValueError):
+                    legacy_due = datetime.fromisoformat(run.occurrence)
+                    if legacy_due.tzinfo is not None:
+                        due = legacy_due
+            if due and (rule.first_missed_due is None or due < rule.first_missed_due):
+                rule.first_missed_due = due
         # Started runs can have already read or sent data. Do not replay them on restart.
         run.status, run.lease_until = "INTERRUPTED", None
         rule.active_id, rule.last_status = None, "INTERRUPTED"
@@ -668,22 +730,64 @@ async def run_job(
         await publish(db, run_id, result, summary)
 
 
+def _capture_capacity() -> int:
+    available = psutil.virtual_memory().available
+    if available < MIN_AVAILABLE_MEMORY:
+        return 0
+    return 2 if available >= PARALLEL_AVAILABLE_MEMORY else 1
+
+
+async def _run_claimed_job(job: Job) -> None:
+    try:
+        await run_job(job)
+    except Exception as exc:
+        logger.warning("Monitor worker could not finish a job (%s)", type(exc).__name__)
+
+
 async def capture_loop() -> None:
-    while True:
-        try:
-            paused, _ = read_power_state()
-            async with get_worker_db_context() as db:
-                job = (
-                    None
-                    if paused
-                    else await claim_job(db, datetime.now(UTC), clock=lambda: datetime.now(UTC))
-                )
-            if job:
-                await run_job(job)
-                continue
-        except Exception as exc:
-            logger.warning("Monitor worker could not finish cycle (%s)", type(exc).__name__)
-        await asyncio.sleep(3)
+    running: dict[asyncio.Task[None], bool] = {}
+    async with asyncio.TaskGroup() as workers:
+        while True:
+            running = {task: parallel for task, parallel in running.items() if not task.done()}
+            try:
+                paused, _ = read_power_state()
+                if not paused:
+                    can_start = len(running) < _capture_capacity() and all(running.values())
+                    async with get_worker_db_context() as db:
+                        claimed = await _claim_next_job(
+                            db,
+                            datetime.now(UTC),
+                            clock=lambda: datetime.now(UTC),
+                            require_parallel=bool(running),
+                            can_start=can_start,
+                        )
+                    if claimed:
+                        job, parallel = claimed
+                        running[workers.create_task(_run_claimed_job(job))] = parallel
+                        continue
+            except Exception as exc:
+                logger.warning("Monitor worker could not finish cycle (%s)", type(exc).__name__)
+            if running:
+                await asyncio.wait(running, timeout=3, return_when=asyncio.FIRST_COMPLETED)
+            else:
+                await asyncio.sleep(3)
+
+
+def _definition_revision(rule: MonitorRule) -> str:
+    definition = (
+        scope.of_rule(rule),
+        rule.name,
+        rule.task,
+        rule.interval_minutes,
+        rule.timezone,
+        rule.at_time,
+        rule.weekday,
+        rule.summary_engine,
+        rule.allow_external,
+        rule.external_consent_destination,
+        rule.external_consent_at.isoformat() if rule.external_consent_at else None,
+    )
+    return hashlib.sha256(json.dumps(definition, sort_keys=True).encode()).hexdigest()
 
 
 async def missed_schedules(db: AsyncSession, owner: UUID) -> list[MissedSchedule]:
@@ -702,23 +806,59 @@ async def missed_schedules(db: AsyncSession, owner: UUID) -> list[MissedSchedule
         while await advance_due(db, cutoff, recovered_at=cutoff):
             pass
     rows = await db.execute(
-        select(
-            Conversation.id,
-            MonitorRule.id,
-            Conversation.title,
-            MonitorRule.name,
-            MonitorRule.missed_count,
-        )
-        .join(MonitorRule, MonitorRule.conversation_id == Conversation.id)
+        select(MonitorRule, Conversation.title)
+        .join(Conversation, Conversation.id == MonitorRule.conversation_id)
         .where(Conversation.user_id == owner, MonitorRule.enabled, MonitorRule.missed_count > 0)
-        .order_by(MonitorRule.next_due, MonitorRule.id)
+        .order_by(MonitorRule.first_missed_due.nulls_last(), MonitorRule.id)
     )
     return [
         MissedSchedule(
-            room_id=room, rule_id=rule, room_title=title, rule_name=name, missed_count=count
+            room_id=rule.conversation_id,
+            rule_id=rule.id,
+            room_title=title,
+            rule_name=rule.name,
+            missed_count=rule.missed_count,
+            first_due=rule.first_missed_due,
+            definition_revision=_definition_revision(rule),
+            can_run=rule.active_id is None,
+            timezone=rule.timezone,
         )
-        for room, rule, title, name, count in rows
+        for rule, title in rows
     ]
+
+
+async def queue_missed_batch(
+    db: AsyncSession, owner: UUID, batch: MissedScheduleBatch
+) -> MissedScheduleBatchResult:
+    if read_power_state()[0]:
+        raise AlreadyExistsError("절전 뒤 예약 확인이 끝나면 다시 시도하세요.")
+    selected = {entry.rule_id: entry for entry in batch.schedules}
+    if len(selected) != len(batch.schedules):
+        raise BadRequestError("같은 예약을 두 번 선택했습니다.")
+    rules = list(
+        await db.scalars(
+            select(MonitorRule)
+            .join(Conversation, Conversation.id == MonitorRule.conversation_id)
+            .where(Conversation.user_id == owner, MonitorRule.id.in_(selected))
+            .order_by(MonitorRule.first_missed_due.nulls_last(), MonitorRule.id)
+        )
+    )
+    if len(rules) != len(selected):
+        raise NotFoundError("예약을 찾을 수 없습니다.")
+    queued = 0
+    for rule in rules:
+        try:
+            await act(
+                db,
+                rule,
+                "confirm",
+                expected_missed=selected[rule.id],
+                allow_parallel=batch.mode == "parallel",
+            )
+        except AlreadyExistsError:
+            continue
+        queued += 1
+    return MissedScheduleBatchResult(queued=queued, skipped=len(selected) - queued)
 
 
 async def monitor_loop() -> None:

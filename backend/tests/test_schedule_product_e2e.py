@@ -13,7 +13,8 @@ from sqlalchemy import func, select
 from app.api.deps import get_current_user, get_db_session
 from app.core.config import settings
 from app.db.models.conversation import Conversation, Message
-from app.db.models.monitor import MonitorRule, ScheduleProposal
+from app.db.models.monitor import MonitorRule, MonitorRun, ScheduleProposal
+from app.db.models.user import User
 from app.main import app
 from app.schemas.documents import RunApprove
 from app.services.documents import DocumentService
@@ -46,6 +47,76 @@ def reminder():
         "interval_minutes": 5,
         "task": {"kind": "reminder", "instruction": "문서를 확인하세요."},
     }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["sequential", "parallel"])
+async def test_missed_batch_queues_only_confirmed_owned_schedules(schedule_api, monkeypatch, mode):
+    from app.schemas.monitor import MonitorInput
+
+    factory, room, client, _ = schedule_api
+    now = datetime.now(UTC).replace(microsecond=0)
+    async with factory.begin() as db:
+        other_user = User(email="other@example.test")
+        db.add(other_user)
+        await db.flush()
+        other_room = Conversation(user_id=other_user.id)
+        db.add(other_room)
+        await db.flush()
+        rule = MonitorInput(name="점검", url="https://example.test/notices", interval_minutes=5)
+        older = await service.create(db, room.id, rule, first_due=now - timedelta(minutes=9))
+        newer = await service.create(db, room.id, rule, first_due=now - timedelta(minutes=3))
+        foreign = await service.create(db, other_room.id, rule, first_due=older.next_due)
+    monkeypatch.setattr(service, "_started_at", now)
+    path = settings.API_V1_STR + "/schedules/missed"
+    rows = (await client.get(path)).json()
+    assert [(row["rule_id"], row["missed_count"], row["can_run"]) for row in rows] == [
+        (str(older.id), 2, True),
+        (str(newer.id), 1, True),
+    ]
+    assert datetime.fromisoformat(rows[0]["first_due"]) == older.next_due
+    async with factory.begin() as db:
+        assert await service.claim_job(db, now) is None
+
+    selection_keys = ("rule_id", "missed_count", "first_due", "definition_revision")
+    selected = [{key: row[key] for key in selection_keys} for row in reversed(rows)]
+    foreign_selection = {**selected[1], "rule_id": str(foreign.id)}
+    forbidden = await client.post(
+        path + "/run", json={"mode": mode, "schedules": [selected[0], foreign_selection]}
+    )
+    assert forbidden.status_code == 404
+    assert (await client.get(path)).json() == rows
+
+    async with factory.begin() as db:
+        saved = await db.get(MonitorRule, older.id)
+        saved.selector = "#changed-scope"
+    stale = await client.post(path + "/run", json={"mode": mode, "schedules": [selected[1]]})
+    assert stale.json() == {"queued": 0, "skipped": 1}
+    rows = (await client.get(path)).json()
+    selected = [{key: row[key] for key in selection_keys} for row in reversed(rows)]
+
+    body = {"mode": mode, "schedules": selected}
+    results = await asyncio.gather(*(client.post(path + "/run", json=body) for _ in range(2)))
+    assert [response.status_code for response in results] == [200, 200]
+    assert sorted(response.json()["queued"] for response in results) == [0, 2]
+    assert sorted(response.json()["skipped"] for response in results) == [0, 2]
+    assert (await client.get(path)).json() == []
+    async with factory.begin() as db:
+        runs = list(await db.scalars(select(MonitorRun).order_by(MonitorRun.queue_position)))
+        assert [(run.rule_id, run.scheduled_for, run.allow_parallel) for run in runs] == [
+            (older.id, older.next_due, mode == "parallel"),
+            (newer.id, newer.next_due, mode == "parallel"),
+        ]
+        runs[0].created_at = now + timedelta(seconds=1)
+        runs[1].created_at = now - timedelta(seconds=1)
+        await db.flush()
+        first = await service.claim_job(db, now)
+        assert first and first[0] == runs[0].id
+        second = await service._claim_next_job(db, now, require_parallel=True)
+        if mode == "parallel":
+            assert second and second[0][0] == runs[1].id
+        else:
+            assert second is None
 
 
 @pytest.mark.anyio
@@ -202,6 +273,9 @@ async def test_restart_keeps_last_started_checkpoint_and_reprompts_unstarted_run
     monkeypatch.setattr(service, "_started_at", datetime.now(UTC))
     missed = (await client.get(settings.API_V1_STR + "/schedules/missed")).json()
     assert [(row["rule_id"], row["missed_count"]) for row in missed] == [(str(second), 1)]
+    assert datetime.fromisoformat(missed[0]["first_due"]) == datetime.fromisoformat(
+        "2026-11-27T09:00:00+09:00"
+    )
     for rule, checkpoint in ((first, "running"), (second, "queued")):
         history = (await client.get(path + f"/{rule}/history")).json()
         assert history[0]["status"] == "INTERRUPTED"

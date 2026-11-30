@@ -17,6 +17,8 @@ const { _electron } = require(
 );
 const fixtures = path.resolve(__dirname, "../backend/tests/fixtures/documents");
 const demoPrompt = "Show the local demo report.";
+const offlineScheduleNames = ["설치본 예약", "설치본 묶음 예약 1", "설치본 묶음 예약 2"];
+const unloadedScheduleName = "화면 해제 예약";
 
 const { packagedExecutable } = require("./packaged-executable.cjs");
 const { defaults } = require("./workspace-view-options.json");
@@ -72,22 +74,26 @@ async function makePreviousProfile(fresh, previous) {
       .prepare("UPDATE users SET email = ? WHERE email = ?")
       .run("desktop@agentkit.example", "desktop@pooka.example");
     assert.equal(result.changes, 1);
-    const missed = old.prepare("UPDATE monitor_rules SET next_due = ? WHERE name = ?")
-      .run(new Date(Date.now() - 60_000).toISOString().slice(0, -1).replace("T", " ") + "000", "설치본 예약");
-    assert.equal(missed.changes, 1);
+    const setDue = old.prepare("UPDATE monitor_rules SET next_due = ? WHERE name = ?");
+    const due = sqliteDate(Date.now() - 60_000);
+    for (const name of offlineScheduleNames) assert.equal(setDue.run(due, name).changes, 1);
   } finally {
     old.close();
   }
 }
 
-async function setReminder(page, roomId) {
-  return await page.evaluate(async (room) => {
+function sqliteDate(timestamp) {
+  return new Date(timestamp).toISOString().slice(0, -1).replace("T", " ") + "000";
+}
+
+async function setReminder(page, roomId, name) {
+  return await page.evaluate(async ({ room, name }) => {
     const path = "/api/workbench/conversations/" + room + "/monitors/proposals";
     const response = await fetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        name: "설치본 예약",
+        name,
         url: "",
         interval_minutes: 1440,
         task: { kind: "reminder", instruction: "설치본 확인이 필요합니다." },
@@ -98,34 +104,44 @@ async function setReminder(page, roomId) {
     const confirm = await fetch(path + "/" + proposal.id + "/confirm", { method: "POST" });
     if (!confirm.ok) throw Error("Schedule confirmation refused: " + confirm.status);
     return (await confirm.json()).id;
-  }, roomId);
+  }, { room: roomId, name });
 }
 
-async function expectMissedAndStart(page, roomId, ruleId) {
+async function expectMissedAndStart(page, roomId, ruleIds) {
   const review = page.getByRole("region", { name: "예약", exact: true });
-  await review.getByRole("heading", { name: "설치본 예약" }).waitFor({ timeout: 30000 });
+  for (const name of offlineScheduleNames) {
+    await review.getByRole("heading", { name, exact: true }).waitFor({ timeout: 30000 });
+  }
   assert.equal(await page.getByRole("textbox", { name: "CLI 입력" }).count(), 0);
-  const path = "/api/workbench/conversations/" + roomId + "/monitors/" + ruleId + "/history";
-  const count = async () =>
+  const runsPath = "/api/workbench/conversations/" + roomId + "/monitors/";
+  const count = async (ruleId) =>
     page.evaluate(async (url) => {
       const response = await fetch(url);
       if (!response.ok) throw Error("Schedule results refused: " + response.status);
       return (await response.json()).filter((run) => run.status === "REMINDER_POSTED").length;
-    }, path);
-  assert.equal(await count(), 0);
-  await review.getByRole("button", { name: "지금 한 번 실행" }).click();
+    }, runsPath + ruleId + "/history");
+  assert.deepEqual(await Promise.all(ruleIds.map(count)), [0, 0, 0]);
+  await review.getByText("첫 미실행 시각", { exact: false }).first().waitFor();
+  const first = review.getByRole("listitem").filter({ hasText: offlineScheduleNames[0] });
+  await first.getByRole("button", { name: "지금 한 번 실행" }).click();
+  await first.waitFor({ state: "hidden" });
+  await review.getByRole("button", { name: "모두 순차 실행" }).waitFor();
+  await review.getByRole("button", { name: "모두 동시 실행" }).click();
   await review.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "채팅방 열기", exact: true }).click();
   await page.getByRole("heading", { name: "문서 작업", exact: true }).waitFor();
   for (let attempt = 0; attempt < 40; ++attempt) {
-    if ((await count()) === 1) break;
+    if ((await Promise.all(ruleIds.map(count))).every((value) => value === 1)) break;
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  assert.equal(await count(), 1);
+  assert.deepEqual(await Promise.all(ruleIds.map(count)), [1, 1, 1]);
   await page.getByRole("button", { name: "예약", exact: true }).click();
   const workbench = page.getByRole("region", { name: "예약 작업" });
-  await workbench.getByRole("button", { name: "실행 기록", exact: true }).click();
-  await workbench.getByText("설치본 확인이 필요합니다.", { exact: true }).waitFor();
+  const rule = workbench.locator("section").filter({
+    has: page.getByRole("heading", { name: offlineScheduleNames[0], exact: true }),
+  });
+  await rule.getByRole("button", { name: "실행 기록", exact: true }).click();
+  await rule.getByText("설치본 확인이 필요합니다.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await workbench.waitFor({ state: "hidden" });
 }
@@ -695,8 +711,8 @@ async function checkDemoLayout(app, page, artifact, iframe) {
   }
 }
 
-async function waitUntil(predicate, description) {
-  const deadline = Date.now() + 8000;
+async function waitUntil(predicate, description, timeout = 8000) {
+  const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     if (await predicate()) return;
     await delay(100);
@@ -853,7 +869,7 @@ async function selectTray(app, id, response) {
   );
 }
 
-async function checkMemoryRelease(app, page, profileInfo, approved) {
+async function checkMemoryRelease(app, page, profileInfo, approved, profile) {
   await selectTray(app, "unload-workspace", 0);
   assert.equal(await page.evaluate(() => location.origin), profileInfo.origin);
   const closed = page.waitForEvent("close", { timeout: 15000 });
@@ -868,6 +884,21 @@ async function checkMemoryRelease(app, page, profileInfo, approved) {
     ).status,
     403,
   );
+  const db = new DatabaseSync(path.join(profile, "media", "pooka.sqlite3"));
+  try {
+    db.exec("PRAGMA busy_timeout = 3000");
+    const update = db.prepare("UPDATE monitor_rules SET next_due = ? WHERE name = ?");
+    assert.equal(update.run(sqliteDate(Date.now() + 1000), unloadedScheduleName).changes, 1);
+    const posted = db.prepare(`
+      SELECT COUNT(*) AS count FROM monitor_runs
+      JOIN monitor_rules ON monitor_rules.id = monitor_runs.rule_id
+      WHERE monitor_rules.name = ? AND monitor_runs.status = 'REMINDER_POSTED'
+    `);
+    await waitUntil(() => posted.get(unloadedScheduleName).count === 1,
+      "the schedule worker should post with the chat window and UI server unloaded", 15000);
+  } finally {
+    db.close();
+  }
   const reopened = app.waitForEvent("window", { timeout: 30000 });
   await selectTray(app, "open-chat");
   const restored = await reopened;
@@ -914,7 +945,7 @@ test(
     const executablePath = source ? require("electron") : packagedExecutable();
     const fresh = path.join(root, "pooka");
     const previous = path.join(root, "Agent Kit");
-    let fileId, approved, userId, roomId, reminderId, pseudonym;
+    let fileId, approved, userId, roomId, reminderIds, pseudonym;
     const originalText = Buffer.from("가상 연락처 010-0000-9876\r\n", "utf8");
     for (let launch = 0; launch < 2; launch++) {
       const profile = launch === 0 ? fresh : previous;
@@ -957,7 +988,7 @@ test(
         }
         const page = await app.firstWindow({ timeout: 60000 });
         await page.waitForURL(/\/chat\/?$/, { timeout: 60000 });
-        if (launch === 1) await expectMissedAndStart(page, roomId, reminderId);
+        if (launch === 1) await expectMissedAndStart(page, roomId, reminderIds);
         const viewSettings = await page.evaluate(() => window.agentKitDesktop.getWorkspaceView());
         if (launch === 0) {
           const { theme: _theme, ...withoutTheme } = defaults;
@@ -1121,9 +1152,11 @@ test(
         assert.ok(blocked);
         await preview.close();
         if (launch === 0) {
-          reminderId = await setReminder(page, roomId);
-          assert.ok(reminderId);
-          ports.add(await checkMemoryRelease(app, page, profileInfo, approved));
+          reminderIds = [];
+          for (const name of offlineScheduleNames) reminderIds.push(await setReminder(page, roomId, name));
+          assert.ok(reminderIds.every(Boolean));
+          assert.ok(await setReminder(page, roomId, unloadedScheduleName));
+          ports.add(await checkMemoryRelease(app, page, profileInfo, approved, profile));
           for (const pid of macRuntimePids(app)) children.add(pid);
         }
       } catch (error) {

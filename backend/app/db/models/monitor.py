@@ -58,6 +58,9 @@ class MonitorRun(Base):
     occurrence: Mapped[str]
     status: Mapped[str]
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+    scheduled_for: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    allow_parallel: Mapped[bool] = mapped_column(default=False, server_default="0")
+    queue_position: Mapped[int | None] = mapped_column(index=True)
     lease_until: Mapped[datetime | None] = mapped_column(UTCDateTime())
     space_id: Mapped[int | None]
     summary: Mapped[str] = mapped_column(default="")

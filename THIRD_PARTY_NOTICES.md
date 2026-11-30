@@ -3,6 +3,12 @@
 The [project license](LICENSE) covers pooka and its inherited source.
 The components listed below carry their own license notices.
 
+## psutil — BSD 3-Clause
+
+The local schedule worker uses `psutil` to check available system memory before
+starting a job. Its Python package includes the upstream license and copyright
+notice in the desktop bundle.
+
 ## VeilKit — MIT
 
 POOKA uses three portions of the [VeilKit](https://github.com/pooka-dev/veilkit-oss)

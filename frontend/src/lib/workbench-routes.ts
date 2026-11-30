@@ -31,6 +31,7 @@ const allowed = {
     `${monitors}/${uuid}/notices/history`,
   ],
   POST: [
+    "schedules/missed/run",
     "storage/repair",
     "runtime/local-model/probe",
     "pages",
