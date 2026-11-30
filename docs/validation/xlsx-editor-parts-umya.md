@@ -2,7 +2,7 @@
 
 출처는 umya-spreadsheet 3.1.1 배포 소스의 `tests/test_files/`이다. 배포본의 `Cargo.toml`과 `LICENSE`는 MIT 라이선스를 명시한다. 파일에는 원래 저장 경로가 있어, 검증에서는 SHA-256을 대조한 읽기 전용 사본을 사용했다. 합성 회귀는 동일한 `Choice Requires="x15"`와 자식의 인라인 `xmlns:x15ac`를 재현한다.
 
-해당 디렉터리의 XLSX 75개 중 `absPath`가 있는 표본 32개를 시험했다. 32개 모두 기준에서 경로 처리가 차단됐고, 수정 뒤 경로가 제거됐다. 라이브러리는 빈 외부 탐지기로 생성·검증·복원을 시험했다. `943dc96`에서 측정한 제품 열은 고정 한국어 NER과 정형 규칙을 사용하는 가명 사본 발급 결과다.
+해당 디렉터리의 XLSX 75개 중 `absPath`가 있는 표본 32개를 시험했다. 32개 모두 기준에서 경로 처리가 차단됐고, 수정 뒤 경로가 제거됐다. 라이브러리는 빈 외부 탐지기로 생성·검증·복원을 시험했다. `0dfafd5`에서 측정한 제품 열은 고정 한국어 NER과 정형 규칙을 사용하는 가명 사본 발급 결과다.
 
 | 파일 | 입력 SHA-256 | 라이브러리 | 제품의 첫 차단 원인 |
 | --- | --- | --- | --- |
@@ -17,8 +17,8 @@
 | `tests/test_files/issue_178_2.xlsx` | `1fd87c6407b4bbac0423f8a85f1eb5110a3772d150802a22c6e78e3649c6d7da` | 통과 | `fileVersion@rupBuild` NER 오탐 |
 | `tests/test_files/issue_181.xlsx` | `58b74d9939a2c32305d8ffa86ca8e3d9f3b36ebc4bbb9ba918df81dac7bbb89a` | 통과 | `fileVersion@rupBuild` NER 오탐 |
 | `tests/test_files/issue_181_2.xlsx` | `010e785ea1f104718480f5ed4b008b84f424fe88147fa6a56a06928ef6a4cdd2` | 통과 | `fileVersion@rupBuild` NER 오탐 |
-| `tests/test_files/issue_184_2.xlsx` | `339648d94decc4ac6ee1c532b6534a158bf5e18d03fa4b0d649288c25cd26b14` | 경로 식별자 잔존 | `fileVersion@rupBuild` NER 오탐 |
-| `tests/test_files/issue_185.xlsx` | `ee9f72808d62f16acaf3d171ff58a49d30ec698605fb237b5031da33875ad86e` | 경로 식별자 잔존 | `fileVersion@rupBuild` NER 오탐 |
+| `tests/test_files/issue_184_2.xlsx` | `339648d94decc4ac6ee1c532b6534a158bf5e18d03fa4b0d649288c25cd26b14` | 통과 | `fileVersion@rupBuild` NER 오탐 |
+| `tests/test_files/issue_185.xlsx` | `ee9f72808d62f16acaf3d171ff58a49d30ec698605fb237b5031da33875ad86e` | 통과 | `fileVersion@rupBuild` NER 오탐 |
 | `tests/test_files/issue_188_3.xlsx` | `1c0fe025abb7fe1c750646ca57c358e89776e695fadaa42f2dc724db5b2f4683` | 패키지·수식 제한 | 지원 밖 패키지 부품 |
 | `tests/test_files/issue_194.xlsx` | `b1c0293c1e778f2a7a807c13f54e275b0645615f3549b256c67646ae86862f3e` | 패키지·수식 제한 | 지원 밖 패키지 부품 |
 | `tests/test_files/issue_194_2.xlsx` | `401ea5aa4ecd8ea6f329655c2041752bad387368e433bfc676a5d882d879f997` | 패키지·수식 제한 | 지원 밖 패키지 부품 |

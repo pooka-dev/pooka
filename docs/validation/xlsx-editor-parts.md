@@ -13,8 +13,9 @@
 
 - 절대 파일 URI, Mac·Linux 절대 경로, Windows 드라이브 경로와 UNC 경로를 검사한다. Windows 드라이브 바로 아래 단일 폴더도 처리한다. OneDrive 개인 `https://d.docs.live.net/<CID>/…`와 SharePoint `https://<테넌트>.sharepoint.com/personal/<계정>/…`의 알려진 HTTPS 경로를 오프라인에서 검증한다. 쿼리·프래그먼트·임의 호스트와 인코딩된 경로 구분 기호가 포함된 URI는 차단한다.
 - 전체 경로와 `Users`, `home`, `Documents and Settings` 직후 계정, OneDrive 개인 ID, SharePoint 개인 계정·테넌트 이름을 보호한다. UNC의 `home$`, `home`, `profiles`, `users` 공유 아래 계정을 포함한다. 일반 UNC 공유의 첫 폴더가 두 음절 이상의 한글 또는 구분 기호로 나뉜 문자 이름이면 계정 후보로 본다. 일반 별칭(`fileserver`, `server`, `localhost`, `share`, `shared`, `common`, `public`)을 제외한 문자형 서버·공유 이름도 후보에 포함한다.
-- 뚜렷한 계정 위치가 없는 로컬 경로는 드라이브·경로의 첫 폴더 또는 `/Volumes` 직후 이름을 후보로 본다. 일반 파일 시스템 경로, 숫자 폴더 및 기본 폴더에는 전체 경로 보호를 적용한다. 계정 위치의 숫자 사번은 보호한다. 기본 폴더에는 Users, home, Desktop, Documents, Downloads, OneDrive, OneDrive - Personal, OneDrive - 개인, Library, AppData, Mobile Documents, `com~apple~CloudDocs`, iCloud Drive, Pictures, Music, Videos, Public, Shared, Default, Documents and Settings, Macintosh HD, Macintosh HD - Data, 바탕 화면, 바탕화면, 문서, 다운로드, 사진, 음악, 동영상, 공용을 포함한다. 일반 프로젝트·개인 폴더명의 독립적인 반복에는 기존 NER와 규칙을 적용한다.
-- XML 인코딩과 엔티티를 해석한 텍스트와 사용자 값 속성에서 보호값을 찾는다. 요소명, 속성명, 네임스페이스와 내부 관계 대상·콘텐츠 유형 등 검증된 구조 값에는 기존 구조 검사와 탐지를 적용한다. 전체 경로, 라틴 문자·숫자 세 자 이상 또는 한글 두 음절 이상인 전체 계정 값은 다른 문자에 붙어도 찾는다. 더 짧은 계정과 계정을 나눈 구성 토큰에는 토큰 경계를 적용한다. 유니코드 정규화, 대소문자 폴딩, 공백·결합 부호·일부 표시 제어문자 제거로 반복을 찾고, 퍼센트 인코딩을 해석한 뒤에도 보호값이 남으면 차단한다. 키릴 동형 문자 치환과 여러 독립 필드에 흩어진 임의 인코딩은 이 강제 탐지의 범위 밖이다.
+- 뚜렷한 계정 위치가 없는 로컬 경로는 드라이브·경로의 첫 폴더 또는 `/Volumes` 직후 이름을 후보로 본다. 이 추정에서는 숫자 폴더와 일반 파일 시스템·업무 폴더를 제외하고 전체 경로를 보호한다. 일반 업무 폴더 목록은 Work, Workspace, Workspaces, Project, Projects, Shared, Data, Temp, Dev, Src, 업무, 프로젝트, 공유, 자료다. 기본 폴더에는 Users, home, Desktop, Documents, Downloads, OneDrive, OneDrive - Personal, OneDrive - 개인, Library, AppData, Mobile Documents, `com~apple~CloudDocs`, iCloud Drive, Pictures, Music, Videos, Public, Shared, Default, Documents and Settings, Macintosh HD, Macintosh HD - Data, 바탕 화면, 바탕화면, 문서, 다운로드, 사진, 음악, 동영상, 공용을 포함한다. 일반 프로젝트·개인 폴더명의 독립적인 반복에는 기존 NER와 규칙을 적용한다.
+- 계정 위치에서 확인한 숫자 전용 계정은 네 자리 이상이면 별도 식별자로 보호한다. 세 자리 이하는 전체 경로 안에서 보호한다. SharePoint의 독립 구성 토큰에서는 `ac`, `biz`, `co`, `com`, `de`, `edu`, `eu`, `gov`, `info`, `io`, `jp`, `kr`, `mil`, `my`, `net`, `org`, `sharepoint`, `uk`, `us`를 제외한다. 전체 경로와 계정·테넌트 전체 값은 계속 보호한다.
+- XML 인코딩과 엔티티를 해석한 텍스트와 사용자 값 속성에서 보호값을 찾는다. 요소명, 속성명, 네임스페이스와 내부 관계 대상·콘텐츠 유형 등 검증된 구조 값에는 기존 구조 검사와 탐지를 적용한다. 전체 경로와 길이 기준을 충족한 전체 계정 값은 다른 문자에 붙어도 찾는다. 라틴 문자를 포함해 라틴 문자·숫자가 합계 세 자 이상인 계정과 한글 두 음절 이상인 계정이 해당한다. 더 짧은 문자 계정과 계정을 나눈 구성 토큰에는 토큰 경계를 적용한다. 유니코드 정규화, 대소문자 폴딩, 공백·결합 부호·일부 표시 제어문자 제거로 반복을 찾고, 퍼센트 인코딩을 해석한 뒤에도 보호값이 남으면 차단한다. 키릴 동형 문자 치환과 여러 독립 필드에 흩어진 임의 인코딩은 이 강제 탐지의 범위 밖이다.
 
 ## 합성 시험 범위
 
@@ -41,7 +42,15 @@
 
 `4dcf1f9`에 계정 반복과 배열 계산 체인의 재현을, `943dc96`에 수정을 기록했다. 오프라인 회귀 555개와 현실 경로 11개가 통과했다. 네이티브 Claude와 번들 kordoc이 필요한 두 시험은 건너뛰었다. 숫자 계정 누락과 연도 과가림을 재현한 W8, 시스템 폴더를 가린 W9, 전체 계정의 토큰 경계를 되살린 변이와 잘못된 배열 중복을 허용한 변이를 각각 검출했다. 공개 표본 `issue_268.xlsx`의 `F2`는 배열 주·하위 체인에 한 번씩 나타나며 `F3:F5`는 범위에 속한 저장된 값이다. 수정 후 이 계산 체인이 부품 검증을 통과했다. 합성 장부에서 수식, 캐시 값과 체인 순서를 보존하고, 범위 밖·누락·중첩·중복 변형을 차단했다.
 
-공개 표본 32개는 모두 `absPath`를 제거했다. 라이브러리 생성·검증·복원은 9개가 통과했다. 이전에 통과했던 두 파일은 식별자 검사 강화 후 `docProps/app.xml`의 `lpstr`과 `xl/workbook.xml`의 `revisionPtr@documentId`에서 차단됐다. 고정 NER 제품 사본 발급은 0/32다. 첫 차단은 Excel 빌드 번호 `fileVersion@rupBuild`의 NER 오탐 16건, 지원 밖 패키지 부품 14건, 확장 크기 한도 1건, 기본 프린터 설정 1건이었다. `issue_268.xlsx`도 배열 계산 체인 검증을 통과한 뒤 빌드 번호에서 차단됐다. P1부터 Excel의 구조 속성 타입 목록에 없는 숫자·열거·GUID에는 일반 NER 검사가 적용됐으며, 이 기존 동작이 공개 표본 사본 발급의 주된 차단 원인이다. [파일별 결과](xlsx-editor-parts-umya.md)
+`943dc96`에서 공개 표본 32개는 모두 `absPath`를 제거했다. 라이브러리 생성·검증·복원은 9개가 통과했다. 이전에 통과했던 두 파일은 식별자 검사 강화 후 `docProps/app.xml`의 `lpstr`과 `xl/workbook.xml`의 `revisionPtr@documentId`에서 차단됐다. 고정 NER 제품 사본 발급은 0/32였다. 첫 차단은 Excel 빌드 번호 `fileVersion@rupBuild`의 NER 오탐 16건, 지원 밖 패키지 부품 14건, 확장 크기 한도 1건, 기본 프린터 설정 1건이었다. `issue_268.xlsx`도 배열 계산 체인 검증을 통과한 뒤 빌드 번호에서 차단됐다. P1부터 Excel의 구조 속성 타입 목록에 없는 숫자·열거·GUID에는 일반 NER 검사가 적용됐으며, 이 기존 동작이 공개 표본 사본 발급의 주된 차단 원인이다. [파일별 결과](xlsx-editor-parts-umya.md)
+
+## 독립 리뷰 3라운드와 최종 조정
+
+3라운드에서 계정 반복·계정 후보·배열 계산 체인의 세 지적이 해소됐고, 추가 병합 차단 사항을 찾지 못했다. 독립 시험 284개가 통과했고 변이 8개를 검출했다. 후속 테스트는 `28895a5`, 수정은 `0dfafd5`에 기록했다.
+
+일반 업무 루트, 짧은 숫자 전용 계정, SharePoint 도메인 꼬리를 조정한 뒤 `issue_184_2.xlsx`와 `issue_185.xlsx`가 라이브러리 생성·검증·복원을 통과했다. 읽기 전용 공개 표본의 입력 SHA-256을 대조했다. 전체 경로 제거 32/32, 라이브러리 왕복 11/32, 고정 NER 제품 사본 발급 0/32다. 제품의 첫 차단 원인은 그대로 16건의 NER 오탐, 지원 밖 부품 14건, 크기 한도 1건, 프린터 설정 1건이다. [파일별 결과](xlsx-editor-parts-umya.md)
+
+XLSX 재저장 집중 회귀 143개와 관련 모듈의 고정 NER 회귀 577개가 통과했다. 관련 모듈에서 네이티브 Claude와 번들 kordoc 시험 두 건을 건너뛰었다. 네트워크를 차단한 전체 백엔드 시험은 1,532개 통과, 48개 건너뜀, 실패 3개, 시험 준비 오류 67개였다. 루프백 소켓을 쓰는 모니터링·문서 발신 보호 시험 70개를 같은 환경의 `688f721`에서 재실행해 동일한 시험 ID와 결과를 확인했다. 002 거절 사유 분류와 독립 wheel 왕복도 확인했다.
 
 ## Excel 실기기에서 확인할 항목
 
