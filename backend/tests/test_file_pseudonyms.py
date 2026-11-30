@@ -52,6 +52,8 @@ _SEQUENCE_UID = b"{00000000-0001-0000-0000-000000000000}"
 _SHEET = "xl/worksheets/sheet1.xml"
 _X = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _HEADER_EMAIL = "excel-header@example.test"
+_CUSTOM_VIEW_HEADER = "customSheetViews/customSheetView/headerFooter/"
+_VIEW_GUID = "{F3A061A9-D5FD-4F9C-A7CD-483AD476BA25}"
 
 
 def _docx(
@@ -222,7 +224,7 @@ def workbook_with_header() -> Callable[[str, str], bytes]:
                             node.set("differentOddEven", "1")
                             node.set("differentFirst", "1")
                         elif element == "customSheetView":
-                            node.set("guid", "{F3A061A9-D5FD-4F9C-A7CD-483AD476BA25}")
+                            node.set("guid", _VIEW_GUID)
                     node.text = text
                     data = etree.tostring(sheet, encoding="UTF-8", xml_declaration=True)
                 target.writestr(ZipInfo(name), data, ZIP_DEFLATED)
@@ -413,6 +415,23 @@ def test_excel_header_masks_raw_detection_inside_editable_run(
     )
 
 
+def test_excel_header_mask_blocks_raw_code_overlap_before_verification(
+    workbook_with_header: Callable[[str, str], bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def raw_detector(text: str) -> list[tuple[int, int]]:
+        return [match.span() for match in re.finditer(r"foo&Bbar@example\.test", text)]
+
+    def unexpected_verify(*args: object, **kwargs: object) -> None:
+        pytest.fail("The mask pass must reject the raw overlap before verifying a candidate.")
+
+    monkeypatch.setattr("pipeline.file_pseudonyms.verify", unexpected_verify)
+    source = workbook_with_header("oddHeader", "&Cfoo&Bbar@example.test 공개 안내")
+    vault = Vault()
+    with pytest.raises(FileProtectionError, match="코드에 안전하게 가릴 수 없는 값"):
+        mask(source, ".xlsx", detect=_header_rules, vault=vault, detect_structure=raw_detector)
+    assert not vault.entries
+
+
 def test_excel_header_reports_cross_section_detection_limit(
     workbook_with_header: Callable[[str, str], bytes],
 ) -> None:
@@ -439,6 +458,78 @@ def test_excel_header_masks_custom_sheet_view(
     assert report.changed == 1
     assert _header_text(copy, "oddHeader") == "&C " + next(iter(vault.entries))
     _assert_header_roundtrip(source, copy, vault, _header_detector, "excel-header", "example.test")
+
+
+@pytest.mark.parametrize(
+    "tag", ["oddHeader", "evenHeader", "firstHeader", "oddFooter", "evenFooter", "firstFooter"]
+)
+def test_excel_header_custom_view_roundtrips_with_pinned_product_ner(
+    tag: str,
+    workbook_with_header: Callable[[str, str], bytes],
+    pinned_ner_manifest: None,
+) -> None:
+    source = workbook_with_header(_CUSTOM_VIEW_HEADER + tag, f"&C {_HEADER_EMAIL}")
+    vault = Vault()
+    copy, report = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, vault, {}
+    )
+    assert copy is not None and report.changed == 1
+    assert _header_text(copy, tag) == "&C " + next(iter(vault.entries))
+    with ZipFile(io.BytesIO(copy)) as archive:
+        raw = archive.read(_SHEET)
+        assert _VIEW_GUID.encode() in raw
+        assert b"excel-header" not in raw and b"example.test" not in raw
+    service._operate(
+        FileProtectionInput(operation="verify", format="xlsx", data=""), copy, vault, {}
+    )
+    restored, recovered = restore(copy, ".xlsx", vault=vault)
+    assert restored == source and (recovered.changed, recovered.unresolved) == (1, 0)
+
+
+@pytest.mark.parametrize(
+    "guid", [None, "", _VIEW_GUID[1:-1], _VIEW_GUID.replace("F3", "G3"), " " + _VIEW_GUID]
+)
+def test_excel_header_custom_view_requires_a_strict_guid(
+    guid: str | None,
+    workbook_with_header: Callable[[str, str], bytes],
+) -> None:
+    source = workbook_with_header(_CUSTOM_VIEW_HEADER + "oddHeader", "&C공지")
+    with ZipFile(io.BytesIO(source)) as archive:
+        sheet = etree.fromstring(archive.read(_SHEET))
+    view = next(sheet.iter(_X + "customSheetView"))
+    if guid is None:
+        del view.attrib["guid"]
+    else:
+        view.set("guid", guid)
+    source = _with_office_parts(
+        source, {_SHEET: etree.tostring(sheet, encoding="UTF-8", xml_declaration=True)}
+    )
+    with pytest.raises(FileProtectionError):
+        validate(source, ".xlsx")
+    with pytest.raises(FileProtectionError):
+        mask(source, ".xlsx", detect=_find, vault=Vault(), detect_structure=_find)
+
+
+def test_excel_header_custom_view_guid_only_checks_room_terms(
+    workbook_with_header: Callable[[str, str], bytes],
+) -> None:
+    def detector(text: str) -> list[tuple[int, int]]:
+        return [(0, len(text))] if text == _VIEW_GUID else []
+
+    source = workbook_with_header(_CUSTOM_VIEW_HEADER + "oddHeader", "&C공지")
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=detector, vault=vault, detect_structure=detector)
+    assert copy == source and report.changed == 0
+    verify(copy, ".xlsx", detect=detector, vault=vault, detect_structure=detector)
+    for operation in (mask, verify):
+        with pytest.raises(FileProtectionError):
+            operation(
+                source,
+                ".xlsx",
+                detect=_find,
+                vault=vault,
+                has_protected_term=lambda text: text == _VIEW_GUID,
+            )
 
 
 @pytest.mark.parametrize(
@@ -501,8 +592,8 @@ def test_excel_header_rejects_unknown_or_malformed_codes(
         ('&"excel-header@example.test,Bold"', _HEADER_EMAIL),
         ('&"김민수,Bold"', "김민수"),
         ('&"Arial,김민수"', "김민수"),
-        ('&"Arial,Bold"', "Arial"),
-        ('&"Arial,Bold"', "Bold"),
+        ('&"Calibri 김민수,Bold"', "Calibri 김민수"),
+        ('&"Arial,Bold 홍길동"', "Bold 홍길동"),
     ],
 )
 def test_excel_header_rejects_sensitive_font_arguments(
@@ -518,6 +609,47 @@ def test_excel_header_rejects_sensitive_font_arguments(
     with pytest.raises(FileProtectionError):
         verify(source, ".xlsx", detect=detector, vault=vault, detect_structure=_find)
     assert not vault.entries
+
+
+@pytest.mark.parametrize("term", ["Calibri", "Semibold"])
+def test_excel_header_allowlisted_font_arguments_still_use_structure_detector(
+    term: str,
+    workbook_with_header: Callable[[str, str], bytes],
+) -> None:
+    def detector(text: str) -> list[tuple[int, int]]:
+        return [(0, len(text))] if text == term else []
+
+    source = workbook_with_header("oddHeader", '&C&"Calibri,Semibold"')
+    for operation in (mask, verify):
+        with pytest.raises(FileProtectionError):
+            operation(source, ".xlsx", detect=_find, vault=Vault(), detect_structure=detector)
+
+
+@pytest.mark.parametrize(
+    "font",
+    [
+        "Calibri,Regular",
+        "Cambria,Bold",
+        "Malgun Gothic,Bold",
+        "Segoe UI,Semibold",
+        "나눔고딕,Bold",
+        " \uff23alibri ,\uff33emibold",
+    ],
+)
+def test_excel_header_standard_font_pairs_pass_pinned_product_ner(
+    font: str,
+    workbook_with_header: Callable[[str, str], bytes],
+    pinned_ner_manifest: None,
+) -> None:
+    source = workbook_with_header("oddHeader", f'&C&"{font}"안내')
+    vault = Vault()
+    copy, report = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, vault, {}
+    )
+    assert copy == source and report.changed == 0 and not vault.entries
+    service._operate(
+        FileProtectionInput(operation="verify", format="xlsx", data=""), source, vault, {}
+    )
 
 
 def test_excel_header_accepts_localized_font_style(
@@ -543,7 +675,11 @@ def test_excel_header_pinned_ner_checks_localized_and_private_font_payloads(
         clean, ".xlsx", detect=detector, vault=Vault(), detect_structure=_header_rules
     )
     assert copy == clean and report.changed == 0
-    for name, style in [("김민수", "Bold"), ("맑은 고딕", "홍길동")]:
+    for name, style in [
+        ("김민수", "Bold"),
+        ("Calibri 김민수", "Bold"),
+        ("맑은 고딕", "Bold 홍길동"),
+    ]:
         source = workbook_with_header("oddHeader", template.format(name=name, style=style))
         vault = Vault()
         with pytest.raises(FileProtectionError):
@@ -607,6 +743,20 @@ def test_excel_header_mask_preserves_escaped_line_break_and_compiles_same_runs(
     assert report.changed == 1
     assert _header_text(copy, "oddHeader") == "&C안내_x000A_" + next(iter(vault.entries))
     _assert_header_roundtrip(source, copy, vault, _header_detector, "excel-header", "example.test")
+
+
+def test_excel_header_blocks_detection_crossing_escaped_line_break(
+    workbook_with_header: Callable[[str, str], bytes],
+) -> None:
+    def detector(text: str) -> list[tuple[int, int]]:
+        return [match.span() for match in re.finditer(r"010-1234\n-5678", text)]
+
+    source = workbook_with_header("oddHeader", "&C010-1234_x000A_-5678")
+    for operation in (mask, verify):
+        with pytest.raises(FileProtectionError):
+            operation(
+                source, ".xlsx", detect=detector, detect_structure=_header_rules, vault=Vault()
+            )
 
 
 def test_excel_header_masks_split_names_with_the_pinned_ner(
