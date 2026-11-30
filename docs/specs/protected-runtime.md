@@ -149,7 +149,7 @@ uv run --directory backend --extra korean-ner pooka cmd install-korean-ner
 
 NER은 원문을 검사한 다음 공용 금고와 같은 제외 문자 집합을 뺀 본문의 토큰 창 중 그 문자가 있던 위치를 포함하거나 맞닿은 창을 다시 검사한다. 모델 입력 배열이 동일한 창의 분류 결과는 발췌별로 최대 64개까지 재사용한다. 두 검사 결과를 원문 Unicode 코드 포인트 좌표로 합치고 실제 일치 범위 내부의 제외 문자도 함께 가린다. 범위 양끝 바깥의 제외 문자는 보존한다.
 
-번들 CPU NER와 RapidOCR의 ONNX Runtime 텔레메트리를 끄기 위해 데스크톱 사이드카와 OCR 작업자의 시작 환경에 `ORT_DISABLE_TELEMETRY=1`을 강제한다. Python 사이드카와 NER·OCR 진입점도 ONNX Runtime을 불러오기 전에 같은 값을 강제한다. macOS 소스에서 NER·OCR을 실행해 기기 식별자·이벤트 저장소 생성과 텔레메트리 발신 시도가 0건임을 확인했다. 새 설치본과 Windows의 동작은 출시 후보 인수에서 확인한다. [출시 인수](../desktop-release.md)
+번들 CPU NER와 RapidOCR의 ONNX Runtime 텔레메트리를 끄기 위해 데스크톱 사이드카와 OCR 작업자의 시작 환경에 `ORT_DISABLE_TELEMETRY=1`을 강제한다. Python 사이드카와 NER·OCR 진입점도 ONNX Runtime을 불러오기 전에 같은 값을 강제한다. macOS 소스에서 NER·OCR을 실행해 기기 식별자·이벤트 저장소 생성과 텔레메트리 발신 시도가 0건임을 확인했다. macOS arm64 개발 DMG 검증에서 런처 설정 재현은 사이드카에 `1`을 전달했고 ORT 저장소는 0건이었다. 같은 설치본에서 Python 가드만 확인하는 DOCX 왕복은 사이드카에 변수를 전달하지 않은 경우와 문자열 `0`을 전달한 경우 각각 저장소 0건을 기록했다. 배포 서명·공증 후보와 Windows는 출시 후보 인수에서 확인한다. [macOS 번들 검증](../desktop-office-reacceptance.md#b1-반영-arm64-dmg) · [출시 인수](../desktop-release.md)
 
 CPU NER의 ONNX Runtime 로드는 `ner._load` 한 곳에 있다. Office의 프로필 사전 확인(`ensure_ner_profile`)과 본문 탐지(`ner_spans`)는 같은 로더를 사용한다. 제외 문자 제거 전후의 토큰 창도 같은 세션을 사용한다. RapidOCR는 검사기 부모가 만든 제한된 환경으로 작업자를 실행하고, 작업자는 ONNX Runtime 및 RapidOCR를 가져오기 전에 값을 다시 강제한다. OCR 사용 가능 여부의 `find_spec`는 모듈을 로드하지 않는다.
 
@@ -175,6 +175,8 @@ XLSX의 홀수·짝수·첫 페이지 머리말과 바닥말은 워크시트와 
 탐지 범위가 서식으로 나뉘면 원래 텍스트 런마다 토큰을 발급하고 변경 건수도 위치별로 셉니다. 각 조각은 대응표에 별도 값으로 저장되며 같은 조각은 방 안에서 같은 토큰을 받을 수 있습니다. 검증은 사본의 원시 문자열, 구역별 텍스트와 개별 런을 다시 확인합니다. 복원은 토큰을 원래 런에서 되돌립니다. 편집된 사본에서 값을 되돌릴 때 코드가 달라지거나 크기 한도를 넘기면 해당 토큰을 미해결로 보고하고 안전하게 복원할 수 있는 토큰은 복원합니다. [Excel 머리말·바닥말 구문](../adr/0008-file-pseudonym-copies.md#2026-11-30-xlsx-머리말과-바닥말)
 
 검증한 표본은 Excel 365의 `x14ac`·`xr` 계열 선언과 워크시트 UID, Word 365의 `w14`·`w15`·`w16` 계열 선언 및 DrawingML 테마 글꼴, 한컴 HWPX의 2011·2016 네임스페이스와 한글 글꼴을 재현한 합성 파일입니다. Excel이 지정된 UID 속성에 쓰는 순번형 GUID는 전체 값의 방 사전 검사와 순번의 규칙 검사를 거칩니다. 같은 값이 셀, 본문 또는 작성자에 있으면 해당 사용자 값의 검사를 적용합니다. 이 범위의 합성 표본을 기존 macOS 번들 Python에서 검증했습니다. Office·한컴의 개별 설치본과 확장 부품은 출시 후보 검증에서 별도로 확인합니다. [스키마 및 표본 범위](../adr/0008-file-pseudonym-copies.md#2026-11-30-office-구조와-개인정보-검사)
+
+최종 후보에서 두 OS의 설치본, 실제 편집기 재저장본, 사본의 원문 잔존·검사·복원 및 서식 보존을 [Office 3형식 재인수](../desktop-office-reacceptance.md)에 기록합니다.
 
 ### 편집기가 저장한 개인정보 메타데이터
 

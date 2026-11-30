@@ -162,6 +162,7 @@ for (const directory of [scripts, path.join(target, "bin"), path.join(target, "S
     fs.rmSync(path.join(directory, entry), { force: true });
   }
 }
+fs.rmSync(path.join(target, "onnxruntime", "tools", "onnxruntime_test.py"), { force: true });
 for (const entry of [
   "app",
   "cli",

@@ -20,6 +20,8 @@ PACKAGE_PARTS = {
     ".hwpx": "Contents/content.hpf",
     ".xlsx": "xl/workbook.xml",
 }
+TEXT_ENCODINGS = ("utf-8", "utf-16-le", "utf-16-be")
+OFFICE_TEXT_RUNS = {"t", "delText"}
 
 
 def sha256(path):
@@ -71,11 +73,18 @@ def edited_workbook(file, officecli):
     return {"file": str(file), "Sheet1": cells}
 
 
-def marker_locations(path, marker, part):
-    encoded = [marker.encode(encoding) for encoding in ("utf-8", "utf-16-le", "utf-16-be")]
+def marker_locations(path, marker, part, *, normalize=None):
+    values = {marker, normalize(marker)} if normalize else {marker}
+    encoded = [
+        value.encode(encoding) for value in values if value
+        for encoding in TEXT_ENCODINGS
+    ]
 
     def contains(data):
         return any(value in data for value in encoded)
+
+    def text_contains(text):
+        return marker in text if normalize is None else any(value in normalize(text) for value in values if value)
 
     suffix = path.suffix.lower()
     if suffix in {".txt", ".md", ".csv"} and part is None:
@@ -94,15 +103,22 @@ def marker_locations(path, marker, part):
             matches.append("ZIP comment")
         for member in members:
             data = archive.read(member)
-            if contains(data) or contains(member.extra) or contains(member.comment) or marker in member.filename:
+            if contains(data) or contains(member.extra) or contains(member.comment) or text_contains(member.filename):
                 matches.append(member.filename)
                 continue
             if member.filename.endswith((".xml", ".rels", ".hpf")):
                 xml = ElementTree.fromstring(data)
-                if marker in "".join(xml.itertext()) or any(
-                    marker in value for node in xml.iter() for value in node.attrib.values()
+                if text_contains("".join(xml.itertext())) or text_contains("".join(
+                    node.text or "" for node in xml.iter()
+                    if node.tag.rsplit("}", 1)[-1] in OFFICE_TEXT_RUNS
+                )) or any(
+                    text_contains(value) for node in xml.iter() for value in node.attrib.values()
                 ):
                     matches.append(member.filename)
+            elif normalize and any(
+                text_contains(data.decode(encoding, errors="replace")) for encoding in TEXT_ENCODINGS
+            ):
+                matches.append(member.filename)
         if part is None and not matches:
             # ZIP readers expose central directory metadata, which can differ from local headers.
             source.seek(0)
