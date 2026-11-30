@@ -5,6 +5,7 @@ import type { ConversationMessage } from "@/types";
 
 interface ConversationState {
   currentConversationId: string | null;
+  navigationVersion: number;
   currentMessages: ConversationMessage[];
   isLoading: boolean;
   error: string | null;
@@ -19,6 +20,7 @@ interface ConversationState {
 
 const initialState = {
   currentConversationId: null,
+  navigationVersion: 0,
   currentMessages: [],
   isLoading: false,
   error: null,

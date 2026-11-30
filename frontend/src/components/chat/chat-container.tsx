@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { MouseEvent } from "react";
 import dynamic from "next/dynamic";
 import { FileSpreadsheet, PanelRight } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useConversations } from "@/hooks";
 import { useSavedRoomMessages } from "./saved-room-messages";
@@ -27,6 +28,8 @@ import { ConversationSidebar } from "./conversation-sidebar";
 import { PaneDivider } from "./pane-divider";
 import { useWorkspacePanels, type WorkspacePane } from "./workspace-panels";
 import { RoomListOpener } from "./room-list-toggle";
+import { WorkspaceBackButton } from "./workspace-back-button";
+import { useChatHistory } from "./use-chat-history";
 import { AppearanceSettingsButton } from "@/components/settings/appearance-settings-button";
 import { APP_NAME } from "@/lib/constants";
 import { WorkspaceUtilities } from "./workspace-utilities";
@@ -59,7 +62,9 @@ export function ChatContainer({
     conversations,
     createConversation,
     selectConversation,
+    adoptConversation,
     openConversationAfterLoad,
+    startNewChat,
   } = useConversations();
   // Keep the new thread mounted while its first turn acquires a permanent room ID.
   const draft = useRef({ generation: 0, adoptedRoom: "" });
@@ -89,6 +94,9 @@ export function ChatContainer({
   const [scheduleRoom, setScheduleRoom] = useState<string>();
   const [scheduleTarget, setScheduleTarget] = useState<AttentionItem>();
   const [scheduleError, setScheduleError] = useState("");
+  const history = useChatHistory(scheduleOpen
+    ? { screen: "schedule", roomId: scheduleRoom, target: scheduleTarget }
+    : { screen: "chat", roomId: currentConversationId });
   const workbenchOpener = useRef<HTMLButtonElement>(null);
   const headerWorkbenchButton = useRef<HTMLButtonElement>(null);
   const workspaceFilesButton = useRef<HTMLButtonElement>(null);
@@ -108,7 +116,7 @@ export function ChatContainer({
 
   function openDocument(target: DocumentTarget, stay: (message?: string) => void) {
     const open = async () => {
-      if (target.roomId !== currentConversationId && !(await openConversationAfterLoad(target.roomId))) {
+      if (target.roomId !== currentConversationId && await openConversationAfterLoad(target.roomId) !== "opened") {
         const artifact = useFilePreviewStore.getState();
         if (artifact.dirty) artifact.guard(() => void open(), stay);
         else stay("이 채팅방을 더 이상 열 수 없습니다.");
@@ -124,16 +132,44 @@ export function ChatContainer({
     else useCliRunGuardStore.getState().guard(() => void open(), stay);
   }
 
+  function enterSchedule(roomId?: string, target?: AttentionItem) {
+    useFilePreviewStore.getState().reset();
+    useSourcesPanelStore.getState().close();
+    setWorkspaceFilesRoom(null);
+    setScheduleTarget(target);
+    setScheduleRoom(roomId);
+    setScheduleError("");
+    setScheduleOpen(true);
+  }
+
   function showSchedules(target?: AttentionItem, stay?: () => void) {
     useFilePreviewStore.getState().guard(() => {
-      useFilePreviewStore.getState().reset();
-      useSourcesPanelStore.getState().close();
-      setWorkspaceFilesRoom(null);
-      setScheduleTarget(target);
-      setScheduleRoom(target?.room_id ?? currentConversationId ?? undefined);
-      setScheduleError("");
-      setScheduleOpen(true);
+      enterSchedule(target?.room_id ?? currentConversationId ?? conversations[0]?.id, target);
     }, stay);
+  }
+
+  function goBack() {
+    if (!history.previous) return;
+    const changesRoom = history.previous.screen === "chat" && history.previous.roomId !== currentConversationId;
+    const guard = changesRoom ? useCliRunGuardStore.getState().guard : useFilePreviewStore.getState().guard;
+    guard(() => void history.restorePrevious(async (destination, stillCurrent) => {
+      if (destination.screen === "schedule") {
+        enterSchedule(destination.roomId, destination.target);
+      } else {
+        if (changesRoom && destination.roomId) {
+          const result = await openConversationAfterLoad(destination.roomId, () =>
+            stillCurrent() && useChatSidebarStore.getState().scheduleOpen === scheduleOpen,
+          );
+          if (result === "failed") toast.error(ui("채팅방을 열지 못했습니다. 다시 시도해 주세요."));
+          if (result === "missing") toast.error(ui("이 채팅방을 더 이상 열 수 없습니다."));
+          if (result !== "opened") return result;
+        }
+        if (changesRoom && !destination.roomId) void startNewChat();
+        setScheduleOpen(false);
+        requestAnimationFrame(() => chatHeading.current?.focus({ preventScroll: true }));
+      }
+      return "opened";
+    }));
   }
 
   function openAttention(item: AttentionItem, stay: (message?: string) => void) {
@@ -207,10 +243,10 @@ export function ChatContainer({
         throw new Error("채팅방이 바뀌었습니다. 현재 방에서 다시 보내 주세요.");
       }
       draft.current = { generation: draft.current.generation + 1, adoptedRoom: room.id };
-      void selectConversation(room.id);
+      void adoptConversation(room.id);
       return room.id;
     },
-    [createConversation, selectConversation],
+    [createConversation, adoptConversation],
   );
 
   const saved = useSavedRoomMessages(currentConversationId, currentMessages);
@@ -322,10 +358,7 @@ export function ChatContainer({
                       })}
                       controls={scheduleControls}
                       error={scheduleError}
-                      onBack={() => {
-                        setScheduleOpen(false);
-                        requestAnimationFrame(() => chatHeading.current?.focus());
-                      }}
+                      onBack={history.previous ? goBack : undefined}
                     />
                   )}
                   <section
@@ -337,6 +370,7 @@ export function ChatContainer({
                     <header data-workspace-toolbar="chat" className={`${styles.toolbar} ${styles.chatToolbar} flex shrink-0 items-center justify-between gap-2 px-3`}>
                       <div className="flex min-w-0 items-center gap-2">
                         <RoomListOpener />
+                        <WorkspaceBackButton onBack={history.previous ? goBack : undefined} />
                         <h1
                           data-chat-room-heading
                           ref={chatHeading}

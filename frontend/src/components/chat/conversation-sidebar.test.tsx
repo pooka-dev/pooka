@@ -67,8 +67,8 @@ it("keeps the selected list when moving from the sidebar to its drawer", async (
   const navigation = within(sidebar.getByRole("navigation", { name: "Chat views" }));
   expect(navigation.getByRole("button", { name: "Conversations" })).toHaveAttribute("aria-pressed", "true");
   fireEvent.click(navigation.getByRole("button", { name: "Archived" }));
-  expect(sidebar.getByRole("button", { name: "Previous supplier", exact: true })).toBeVisible();
-  expect(sidebar.queryByRole("button", { name: "Supply notices", exact: true })).toBeNull();
+  expect(sidebar.getByRole("button", { name: "Previous supplier" })).toBeVisible();
+  expect(sidebar.queryByRole("button", { name: "Supply notices" })).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "Open conversation list" }));
   const drawer = within(await screen.findByRole("dialog", { name: "Conversations" }));
@@ -83,12 +83,12 @@ it("returns to recent conversations when starting a chat from the archived drawe
   renderSidebar(true);
   fireEvent.click(screen.getByRole("button", { name: "Open conversation list" }));
   const drawer = within(await screen.findByRole("dialog", { name: "Conversations" }));
-  fireEvent.click(drawer.getByRole("button", { name: "Archived", exact: true }));
-  fireEvent.click(drawer.getByRole("button", { name: "New Chat", exact: true }));
+  fireEvent.click(drawer.getByRole("button", { name: "Archived" }));
+  fireEvent.click(drawer.getByRole("button", { name: "New Chat" }));
   expect(startNewChat).toHaveBeenCalledOnce();
   const sidebar = within(await screen.findByRole("complementary", { name: "Conversations" }));
-  expect(sidebar.getByRole("button", { name: "Conversations", exact: true })).toHaveAttribute("aria-pressed", "true");
-  expect(sidebar.getByRole("button", { name: "Supply notices", exact: true })).toBeVisible();
+  expect(sidebar.getByRole("button", { name: "Conversations" })).toHaveAttribute("aria-pressed", "true");
+  expect(sidebar.getByRole("button", { name: "Supply notices" })).toBeVisible();
 });
 
 async function selectAction(menu: HTMLElement, name: string) {

@@ -464,6 +464,81 @@ async function checkDemoChat(app, page, root, onDemoFailure) {
   assert.deepEqual(original, fs.readFileSync(notice));
   await attachment.getByRole("button", { name: "미리보기 닫기", exact: true }).click();
   await attachment.waitFor({ state: "hidden" });
+  await checkChatHistory(page);
+}
+
+async function checkChatHistory(page) {
+  const rooms = page.locator("#workspace-conversations");
+  const room = rooms.getByRole("button", { name: "문서 작업", exact: true });
+  const schedule = page.getByRole("heading", { name: "예약 작업" });
+  const heading = page.getByRole("region", { name: "에이전트 대화" }).getByRole("heading", { level: 1 });
+  const back = page.getByRole("button", { name: "뒤로 가기", exact: true });
+  const demoId = new URL(page.url()).searchParams.get("id");
+  const atRoom = (id) => page.waitForURL((url) => url.searchParams.get("id") === id);
+
+  assert.ok(demoId);
+  assert.ok(await back.isDisabled(), "saving a new conversation should not add an empty history entry");
+  await rooms.getByRole("button", { name: "예약", exact: true }).click();
+  await schedule.waitFor();
+  const roomFilter = page.getByRole("combobox", { name: "채팅방" });
+  const otherId = await roomFilter.locator("option").filter({ hasText: "문서 작업" }).getAttribute("value");
+  assert.ok(otherId && otherId !== demoId);
+  await roomFilter.selectOption(otherId);
+  await room.click();
+  await atRoom(otherId);
+  await heading.filter({ hasText: "문서 작업" }).waitFor();
+  await back.click();
+  await schedule.waitFor();
+  assert.equal(await roomFilter.inputValue(), otherId);
+  await page.keyboard.press("Escape");
+  await atRoom(demoId);
+  await heading.waitFor();
+  await waitUntil(() => heading.evaluate((element) => element === document.activeElement),
+    "going back from schedules should focus the restored room heading");
+  assert.ok(await back.isDisabled());
+
+  await room.click();
+  await atRoom(otherId);
+  let requestArrived;
+  let releaseRequest;
+  const arrived = new Promise((resolve) => { requestArrived = resolve; });
+  const release = new Promise((resolve) => { releaseRequest = resolve; });
+  const messages = `**/api/conversations/${demoId}/messages`;
+  await page.route(messages, async (route) => {
+    requestArrived();
+    await release;
+    await route.continue();
+  }, { times: 1 });
+  await back.click();
+  await arrived;
+  try {
+    await rooms.getByRole("button", { name: "예약", exact: true }).click();
+    await schedule.waitFor();
+    const response = page.waitForResponse(messages);
+    releaseRequest();
+    assert.equal((await response).status(), 200);
+    await back.click();
+    await heading.filter({ hasText: "문서 작업" }).waitFor();
+    await atRoom(otherId);
+  } finally {
+    releaseRequest();
+  }
+  await back.click();
+  await atRoom(demoId);
+  await waitUntil(() => back.isDisabled(), "the last Back should empty the chat history");
+
+  await room.click();
+  await atRoom(otherId);
+  await page.route(messages, (route) => route.fulfill({ status: 404, json: { detail: "Not found" } }), { times: 1 });
+  await back.click();
+  await waitUntil(() => back.isDisabled(), "Back should remove a room that no longer exists");
+  assert.equal(new URL(page.url()).searchParams.get("id"), otherId);
+
+  await rooms.locator("[data-workspace-new-chat]").click();
+  await heading.filter({ hasText: "새 대화" }).waitFor();
+  await back.click();
+  await atRoom(otherId);
+  await heading.filter({ hasText: "문서 작업" }).waitFor();
 }
 
 async function checkWorkspacePanels(app, page, artifact) {
