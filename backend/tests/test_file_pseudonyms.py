@@ -19,7 +19,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 import httpx
 import lxml.etree as etree
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, PngImagePlugin
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -1462,6 +1462,282 @@ def _assert_no_private_zip_text(archive: ZipFile, fragments: tuple[str, ...]) ->
     assert not archive.comment
 
 
+_XLSX_THUMB = "docProps/thumbnail.png"
+_XLSX_THUMB_REL = _PACKAGE_RELS + "/metadata/thumbnail"
+_XLSX_METADATA = "xl/metadata.xml"
+_XLSX_METADATA_REL = _OFFICE_RELS + "/sheetMetadata"
+_XLSX_METADATA_TYPE = (
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml"
+)
+_XLSX_LABEL = "docMetadata/LabelInfo.xml"
+_XLSX_LABEL_REL = "http://schemas.microsoft.com/office/2020/02/relationships/classificationlabels"
+_XLSX_LABEL_TYPE = "application/vnd.ms-office.classificationlabels+xml"
+_XLSX_LABEL_GUID = "{AAD1FA2A-8A3A-48E6-824F-83AE816E05ED}"
+_XLSX_SITE_GUID = "{9BCBFE29-8521-4AED-BC42-4F5B82BA11BB}"
+_XLSX_THUMB_MARKER = "synthetic thumbnail original pixels"
+_TYPES = "[Content_Types].xml"
+_ROOT_RELS = "_rels/.rels"
+_BOOK_RELS = "xl/_rels/workbook.xml.rels"
+_XLSX_CELL_METADATA = (
+    '<metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    ' xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray">'
+    '<metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000"'
+    ' copy="1" pasteAll="1" cellMeta="1"/></metadataTypes>'
+    '<futureMetadata name="XLDAPR" count="1"><bk><extLst>'
+    '<ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}">'
+    '<xda:dynamicArrayProperties fDynamic="0" fCollapsed="0"/>'
+    "</ext></extLst></bk></futureMetadata>"
+    '<cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata></metadata>'
+)
+
+
+def _xlsx_optional_sample(book: bytes, parts: tuple[str, ...], variant: str = "") -> bytes:
+    with ZipFile(io.BytesIO(book)) as archive:
+        roots = {
+            name: etree.fromstring(archive.read(name))
+            for name in (_TYPES, _ROOT_RELS, _BOOK_RELS, _SHEET, "xl/workbook.xml")
+        }
+    types = roots[_TYPES]
+    contents = {}
+    for part in parts:
+        if part == _XLSX_THUMB:
+            uri, mime, rels = _XLSX_THUMB_REL, "image/png", roots[_ROOT_RELS]
+            image = io.BytesIO()
+            metadata = PngImagePlugin.PngInfo()
+            metadata.add_text("Description", _XLSX_THUMB_MARKER)
+            Image.new("RGB", (8, 8), (4, 103, 197)).save(image, format="PNG", pnginfo=metadata)
+            contents[part] = image.getvalue()
+        elif part == _XLSX_METADATA:
+            uri, mime, rels = _XLSX_METADATA_REL, _XLSX_METADATA_TYPE, roots[_BOOK_RELS]
+            contents[part] = _XLSX_CELL_METADATA.encode()
+        else:
+            uri, mime, rels = _XLSX_LABEL_REL, _XLSX_LABEL_TYPE, roots[_ROOT_RELS]
+            contents[part] = (
+                '<labelList xmlns="http://schemas.microsoft.com/office/2020/mipLabelMetadata">'
+                f'<label id="{_XLSX_LABEL_GUID}" siteId="{_XLSX_SITE_GUID}"'
+                ' enabled="0" method="Privileged" removed="1"/></labelList>'
+            ).encode("utf-16")
+
+        rel = etree.SubElement(
+            rels,
+            f"{{{_PACKAGE_RELS}}}Relationship",
+            Type=uri,
+            Target=part.removeprefix("xl/"),
+            Id=f"rId{30 + len(contents)}",
+        )
+        if variant == "absolute":
+            rel.set("Target", "/" + part)
+        extension = part.rsplit(".", 1)[1]
+        type_ns = etree.QName(types).namespace
+        if part == _XLSX_THUMB and variant != "absolute":
+            declaration = etree.SubElement(
+                types, f"{{{type_ns}}}Default", Extension=extension, ContentType=mime
+            )
+        else:
+            declaration = etree.SubElement(
+                types, f"{{{type_ns}}}Override", PartName="/" + part, ContentType=mime
+            )
+        if variant == "external":
+            rel.set("TargetMode", "External")
+        if variant == "other-path":
+            contents["xl/" + part] = contents.pop(part)
+            rel.set("Target", "/xl/" + part)
+        if variant == "different-case":
+            contents[part.upper()] = contents.pop(part)
+            rel.set("Target", "/" + part.upper())
+        if variant == "wrong-type":
+            rel.set("Type", _OFFICE_RELS + "/image")
+        if variant == "bad-mime":
+            declaration.set("ContentType", "image/jpeg")
+        if variant in {"missing-part", "only-declaration"}:
+            del contents[part]
+        if variant in {"missing-rel", "only-declaration"}:
+            rels.remove(rel)
+        if variant == "missing-declaration":
+            types.remove(declaration)
+        if variant == "duplicate-id":
+            rel.set("Id", rels[0].attrib["Id"])
+        if variant == "wrong-source":
+            roots[_BOOK_RELS].append(rel)
+            rel.set("Target", "/" + part)
+        if variant == "shared-reference":
+            etree.SubElement(
+                roots[_BOOK_RELS],
+                f"{{{_PACKAGE_RELS}}}Relationship",
+                Type=_OFFICE_RELS + "/image",
+                Target="/" + part,
+                Id="rId60",
+            )
+        if variant == "explicit-reference":
+            roots["xl/workbook.xml"][0].set(f"{{{_OFFICE_RELS}}}id", rel.attrib["Id"])
+        if variant == "foreign-relationship":
+            rel.tag = "{urn:extension}Relationship"
+        if variant == "base-uri":
+            rels.set("{http://www.w3.org/XML/1998/namespace}base", "other/")
+
+    sheet = roots[_SHEET]
+    scalar = sheet.find(f".//{_X}c[@r='B4']")
+    formula = sheet.find(f".//{_X}c[@r='C4']")
+    assert scalar is not None and formula is not None
+    if variant in {"cm", "dynamic-cm", "bad-index", "orphan-cm", "rich-vm"}:
+        scalar.set("vm" if variant == "rich-vm" else "cm", "2" if variant == "bad-index" else "1")
+    if variant in {"dynamic-cm", "unreferenced-dynamic"}:
+        contents[_XLSX_METADATA] = contents[_XLSX_METADATA].replace(
+            b'fDynamic="0"', b'fDynamic="1"'
+        )
+    if variant == "formula-cm":
+        formula.set("cm", "1")
+    if variant == "foreign-cm":
+        scalar.tag = "{urn:extension}c"
+        scalar.set("cm", "1")
+    if variant == "rich-unreferenced":
+        contents[_XLSX_METADATA] = contents[_XLSX_METADATA].replace(b"XLDAPR", b"XLRICHVALUE")
+    if variant == "active-label":
+        contents[_XLSX_LABEL] = (
+            contents[_XLSX_LABEL]
+            .decode("utf-16")
+            .replace('enabled="0"', 'enabled="1"')
+            .replace('removed="1"', 'removed="0"')
+            .encode("utf-16")
+        )
+    if variant == "repeated-label":
+        sheet.find(f".//{_X}c[@r='A1']/{_X}v").text = _XLSX_SITE_GUID[1:-1].lower()
+    if variant == "legacy-label":
+        with ZipFile(io.BytesIO(book)) as archive:
+            root = etree.fromstring(archive.read("docProps/custom.xml"))
+        namespace = etree.QName(root).namespace
+        label = etree.SubElement(
+            root, f"{{{namespace}}}property", name="MSIP_Label_Synthetic_Enabled"
+        )
+        label.text = "true"
+        contents["docProps/custom.xml"] = etree.tostring(root)
+    if variant == "multiple-thumbnails":
+        contents["docProps/thumbnail.jpg"] = contents[_XLSX_THUMB]
+    if variant == "bad-image":
+        contents[_XLSX_THUMB] = b"not a preview image"
+    sheet.find(f".//{_X}c[@r='A4']/{_X}v").text = "문의 010-0000-9876"
+    return _with_office_parts(
+        book, {**{name: etree.tostring(root) for name, root in roots.items()}, **contents}
+    )
+
+
+@pytest.mark.parametrize(
+    ("parts", "variant"),
+    [
+        ((_XLSX_THUMB,), ""),
+        ((_XLSX_THUMB,), "absolute"),
+        ((_XLSX_METADATA,), ""),
+        ((_XLSX_METADATA,), "unreferenced-dynamic"),
+        ((_XLSX_LABEL,), ""),
+        ((_XLSX_THUMB, _XLSX_METADATA, _XLSX_LABEL), "cm"),
+    ],
+)
+def test_xlsx_optional_parts_are_removed_and_cells_roundtrip(
+    workbook_with_empty_core_authors: bytes, parts: tuple[str, ...], variant: str
+) -> None:
+    source = _xlsx_optional_sample(workbook_with_empty_core_authors, parts, variant)
+    vault = Vault()
+    with pytest.raises(FileProtectionError):
+        verify(source, ".xlsx", detect=lambda _: [], vault=vault)
+    copy, report = mask(source, ".xlsx", detect=_find, vault=vault)
+    assert set(report.removed_parts) == set(parts)
+    assert report.changed == 1
+    assert list(vault.entries.values()) == [_PHONE.decode()]
+    verify(copy, ".xlsx", detect=_find, vault=vault)
+    restored, recovery = restore(copy, ".xlsx", vault=vault)
+    assert recovery.changed == 1 and recovery.unresolved == 0 and not recovery.removed_parts
+    with ZipFile(io.BytesIO(source)) as original:
+        for output in (copy, restored):
+            with ZipFile(io.BytesIO(output)) as archive:
+                assert set(archive.namelist()) == set(original.namelist()) - set(parts)
+                _assert_no_private_zip_text(
+                    archive,
+                    (
+                        *parts,
+                        _XLSX_THUMB_REL,
+                        _XLSX_METADATA_REL,
+                        _XLSX_LABEL_REL,
+                        _XLSX_LABEL_GUID,
+                        _XLSX_SITE_GUID,
+                        _XLSX_THUMB_MARKER,
+                    ),
+                )
+                if _XLSX_THUMB in parts:
+                    assert all(
+                        original.read(_XLSX_THUMB) not in archive.read(n)
+                        for n in archive.namelist()
+                    )
+                    assert b'Extension="png"' not in archive.read(_TYPES)
+                raw = archive.read(_SHEET)
+                assert b" cm=" not in raw and b" vm=" not in raw
+                sheet = etree.fromstring(raw)
+                assert sheet.findtext(f".//{_X}c[@r='B4']/{_X}v") == "12000"
+                assert sheet.findtext(f".//{_X}c[@r='C4']/{_X}f") == "B4*1.1"
+                assert sheet.findtext(f".//{_X}c[@r='C4']/{_X}v") == "13200"
+                phone = sheet.findtext(f".//{_X}c[@r='A4']/{_X}v")
+                assert phone == "문의 " + (
+                    _PHONE.decode() if output == restored else next(iter(vault.entries))
+                )
+
+
+@pytest.mark.parametrize(
+    ("parts", "variant"),
+    [
+        *(
+            ((_XLSX_THUMB,), variant)
+            for variant in (
+                "external",
+                "other-path",
+                "different-case",
+                "wrong-type",
+                "bad-mime",
+                "missing-part",
+                "missing-rel",
+                "missing-declaration",
+                "only-declaration",
+                "duplicate-id",
+                "wrong-source",
+                "shared-reference",
+                "multiple-thumbnails",
+                "bad-image",
+                "foreign-relationship",
+                "base-uri",
+            )
+        ),
+        *(
+            ((_XLSX_METADATA,), variant)
+            for variant in (
+                "explicit-reference",
+                "dynamic-cm",
+                "formula-cm",
+                "foreign-cm",
+                "bad-index",
+                "rich-vm",
+                "rich-unreferenced",
+            )
+        ),
+        ((_XLSX_LABEL,), "active-label"),
+        ((_XLSX_LABEL,), "repeated-label"),
+        ((_XLSX_LABEL,), "legacy-label"),
+        ((), "orphan-cm"),
+    ],
+)
+def test_xlsx_optional_parts_reject_unproven_removal(
+    workbook_with_empty_core_authors: bytes, parts: tuple[str, ...], variant: str
+) -> None:
+    source = _xlsx_optional_sample(workbook_with_empty_core_authors, parts, variant)
+    vault = Vault()
+
+    def detector(text: str) -> list[tuple[int, int]]:
+        if text == _XLSX_SITE_GUID[1:-1].lower():
+            return [(0, len(text))]
+        return _find(text)
+
+    with pytest.raises(FileProtectionError):
+        mask(source, ".xlsx", detect=detector, vault=vault)
+    assert not vault.entries
+
+
 @pytest.mark.parametrize("variant", ["canonical", "absolute"])
 def test_word_people_part_is_removed_and_author_tokens_roundtrip(
     variant: str, office_detectors: tuple[Detector, Detector]
@@ -2836,15 +3112,25 @@ def _body(operation: str, data: bytes) -> dict[str, str]:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("suffix", ["docx", "hwpx"])
+@pytest.mark.parametrize(
+    ("suffix", "pinned"), [("docx", False), ("hwpx", False), ("xlsx", False), ("xlsx", True)]
+)
 async def test_editor_file_copy_leaves_stored_origin_and_approved_workbook_unchanged(
-    suffix: str, protected_room, sqlite_db_path, monkeypatch: pytest.MonkeyPatch
+    suffix: str,
+    pinned: bool,
+    protected_room,
+    sqlite_db_path,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
 ) -> None:
     client, room, *_ = protected_room
     room_url = f"/api/v1/conversations/{room.id}"
-    monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
-    monkeypatch.setattr(service, "ensure_ner_profile", lambda *_: None)
-    monkeypatch.setattr(service, "ner_spans", lambda _: [])
+    if pinned:
+        request.getfixturevalue("pinned_ner_manifest")
+    else:
+        monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
+        monkeypatch.setattr(service, "ensure_ner_profile", lambda *_: None)
+        monkeypatch.setattr(service, "ner_spans", lambda _: [])
     book = (_FIXTURES / "master.xlsx").read_bytes()
     uploaded = await client.post(
         "/api/v1/files/upload",
@@ -2874,21 +3160,22 @@ async def test_editor_file_copy_leaves_stored_origin_and_approved_workbook_uncha
     confirmed = await client.get(confirmed_url)
     assert confirmed.status_code == 200, confirmed.text
     assert sha256(confirmed.content).digest() != sha256(book).digest()
-    data = (
-        _word_people_sample()
-        if suffix == "docx"
-        else _hwpx_editor_sample(BOM_UTF16_LE + _hwpx_section_text().encode("utf-16-le"))
-    )
+    if suffix == "docx":
+        data = _word_people_sample()
+    elif suffix == "hwpx":
+        data = _hwpx_editor_sample(BOM_UTF16_LE + _hwpx_section_text().encode("utf-16-le"))
+    else:
+        data = _xlsx_optional_sample(book, (_XLSX_THUMB, _XLSX_METADATA, _XLSX_LABEL), "cm")
 
     async def skip_preview(*_: object) -> None:
         return None
 
     monkeypatch.setattr(FileUploadService, "parse_content", skip_preview)
-    mime = (
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        if suffix == "docx"
-        else "application/hwp+zip"
-    )
+    mime = {
+        "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "hwpx": "application/hwp+zip",
+        "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    }[suffix]
     attachment = await client.post(
         "/api/v1/files/upload", files={"file": (f"original.{suffix}", data, mime)}
     )
@@ -2914,6 +3201,8 @@ async def test_editor_file_copy_leaves_stored_origin_and_approved_workbook_uncha
     masked = await run_operation("mask", original.content)
     assert masked.status_code == 200, masked.text
     assert masked.json()["removed_parts"]
+    if suffix == "xlsx":
+        assert set(masked.json()["removed_parts"]) == {_XLSX_THUMB, _XLSX_METADATA, _XLSX_LABEL}
     copy = base64.b64decode(masked.json()["data"])
     verified = await run_operation("verify", copy)
     assert verified.status_code == 200, verified.text
