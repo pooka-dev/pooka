@@ -12,7 +12,8 @@ from cryptography.fernet import InvalidToken
 
 from app.core.crypto import decrypt_value, is_encrypted
 from app.core.exceptions import BadRequestError
-from pipeline.file_pseudonyms import TOKEN, XLSX_PATH_REFERENCE, Vault
+from pipeline.file_pseudonyms import OFFICE_SCOPE_REFERENCE, TOKEN, XLSX_PATH_REFERENCE, Vault
+from pipeline.file_pseudonyms.known_values import OfficeScope
 
 if os.environ.get("POOKA_BUNDLED_VEILKIT") == "1":
     from veilkit._keyset_crypto import _KEY_SALT_BYTES, _KeysetCipher
@@ -51,16 +52,44 @@ def _open(ciphertext: str, room: UUID, revision: int, secret: str) -> Vault:
     salt, payload = data[:_KEY_SALT_BYTES], data[_KEY_SALT_BYTES:]
     entries: dict[str, str] = {}
     paths: dict[str, str] = {}
+    scopes: dict[str, OfficeScope] = {}
     for _, original in _cipher(secret, salt).open(_keyset_id(room, revision), payload):
         match = TOKEN.match(original)
         if match is not None and match[0] not in entries:
             entries[match[0]] = original[match.end() :]
             continue
         reference = XLSX_PATH_REFERENCE.match(original)
-        if reference is None or reference[0] in paths:
+        if reference is not None and reference[0] not in paths:
+            paths[reference[0]] = original[reference.end() :]
+            continue
+        reference = OFFICE_SCOPE_REFERENCE.match(original)
+        if reference is None or reference[0] in scopes:
             raise ValueError
-        paths[reference[0]] = original[reference.end() :]
-    return Vault(entries, excel_paths=paths)
+        fields = json.loads(original[reference.end() :])
+        values, links, tokens = fields[:3]
+        generated_ids = fields[3] if len(fields) == 4 else {}
+        if (
+            not isinstance(fields, list)
+            or len(fields) not in {3, 4}
+            or not isinstance(values, list)
+            or not isinstance(links, dict)
+            or not isinstance(tokens, list)
+            or not all(isinstance(token, str) for token in tokens)
+            or any(
+                not isinstance(record, list)
+                or len(record) != 3
+                or not all(isinstance(value, str) and value for value in record)
+                for record in links.values()
+            )
+        ):
+            raise ValueError
+        scopes[reference[0]] = OfficeScope(
+            tuple(values),
+            {link: tuple(record) for link, record in links.items()},
+            frozenset(tokens),
+            generated_ids,
+        )
+    return Vault(entries, excel_paths=paths, office_scopes=scopes)
 
 
 def load_vault(ciphertext: str, *, room: UUID, revision: int, secret: str) -> Vault:
@@ -78,7 +107,20 @@ def load_vault(ciphertext: str, *, room: UUID, revision: int, secret: str) -> Va
 
 def seal_vault(vault: Vault, *, room: UUID, revision: int, secret: str) -> str:
     salt = secrets.token_bytes(_KEY_SALT_BYTES)
-    records = chain(vault.entries.items(), vault.excel_paths.items())
+    records = chain(
+        vault.entries.items(),
+        vault.excel_paths.items(),
+        (
+            (
+                key,
+                json.dumps(
+                    (scope.values, scope.links, sorted(scope.tokens), scope.generated_ids),
+                    ensure_ascii=False,
+                ),
+            )
+            for key, scope in vault.office_scopes.items()
+        ),
+    )
     entries = tuple((ordinal, key + value) for ordinal, (key, value) in enumerate(records, 1))
     try:
         payload = _cipher(secret, salt).seal(_keyset_id(room, revision), entries)

@@ -20,12 +20,14 @@ async def verify_tools(
     from app.services.kordoc import extract_hancom_text
     from app.services.pii.file_keysets import _KeysetCipher
     from app.services.protected_runtime.ner import ner_spans
+    from pipeline.file_pseudonyms.known_values import matcher_factory
     from pipeline.privacy.rules import detect_pii
 
     metadata = json.loads((bundle / "veilkit-bundle.json").read_text(encoding="utf8"))
     if (
         version("veilkit") != metadata["version"]
         or detect_pii.__module__ != "veilkit._detection"
+        or (matcher_factory(".docx") is not None) != (metadata.get("officeKnownValues") is True)
     ):
         raise RuntimeError(
             "The staged POOKA detector must run the pinned VeilKit wheel"

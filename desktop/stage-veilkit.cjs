@@ -28,9 +28,13 @@ module.exports = function stageVeilkit(stage, python, target, pin = resolveVeilk
     execFileSync("git", ["init", "--quiet", source]);
     const git = (...args) => execFileSync("git", ["-C", source, ...args], { encoding: "utf8" });
     git("fetch", "--quiet", "--depth=1", repository, pin.commit);
-    git("checkout", "--quiet", "--detach", "FETCH_HEAD");
+    git("-c", "core.autocrlf=false", "checkout", "--quiet", "--detach", "FETCH_HEAD");
     if (git("rev-parse", "HEAD").trim() !== pin.commit) throw Error("VeilKit source does not match its pin");
-    execFileSync("uv", ["build", "--wheel", "--python", python, "--out-dir", output,
+    const constraints = path.join(scratch, "build-constraints.txt");
+    if (pin.buildSetuptools) fs.writeFileSync(constraints, `setuptools==${pin.buildSetuptools}\n`);
+    execFileSync("uv", ["build", ...(pin.officeKnownValues ? ["--offline"] : []),
+      ...(pin.buildSetuptools ? ["--build-constraints", constraints] : []),
+      "--wheel", "--python", python, "--out-dir", output,
       path.join(source, "packages", "veilkit")], {
       stdio: "inherit",
       env: { ...process.env, SOURCE_DATE_EPOCH: git("show", "-s", "--format=%ct", "HEAD").trim() },
@@ -42,7 +46,8 @@ module.exports = function stageVeilkit(stage, python, target, pin = resolveVeilk
     if (expectedSha256 !== undefined && sha256 !== expectedSha256) {
       throw Error(`VeilKit wheel SHA-256 does not match the expected value: ${sha256}`);
     }
-    execFileSync("uv", ["pip", "install", "--python", python, "--target", target, "--no-deps", wheel], {
+    execFileSync("uv", ["pip", "install", ...(pin.officeKnownValues ? ["--offline"] : []),
+      "--python", python, "--target", target, "--no-deps", wheel], {
       stdio: "inherit",
     });
     const distInfo = `veilkit-${pin.version}.dist-info`;

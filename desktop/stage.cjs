@@ -136,6 +136,7 @@ run("uv", [
   requirements,
 ]);
 stageVeilkit(stage, interpreter, target, veilkitPin);
+const veilkitBuild = JSON.parse(fs.readFileSync(path.join(stage, "veilkit-bundle.json"), "utf8"));
 const git = (args) => execFileSync("git", args, {
   cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
 }).trim();
@@ -146,6 +147,8 @@ if (fs.existsSync(path.join(root, ".git")) && !git(["status", "--porcelain"])) {
 fs.writeFileSync(path.join(stage, "desktop-release.json"), JSON.stringify({
   app_version: desktopPackage.version,
   veilkit_version: veilkitPin.version,
+  veilkit_commit: veilkitBuild.commit,
+  veilkit_sha256: veilkitBuild.sha256,
   source_commit: sourceCommit,
 }) + "\n");
 fs.rmSync(path.join(stdlib, "ensurepip"), { recursive: true, force: true });

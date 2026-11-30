@@ -143,6 +143,7 @@ def rewrite_ids(
     transform: Callable,
     *,
     require_map: bool,
+    id_residue: Callable[[str], bool] | None = None,
 ) -> bytes:
     """Store only room tokens in the ZIP comment. Numeric XML keeps valid surrogate IDs."""
     legacy = comment.startswith(_LEGACY_ID_PREFIX)
@@ -191,7 +192,11 @@ def rewrite_ids(
     candidate = 1
     for node, key in fields:
         value = node.get(key)
-        if int(value) < 65536 and value not in marked:
+        if (
+            int(value) < 65536
+            and value not in marked
+            and not (id_residue is not None and (id_residue(value) or id_residue(str(int(value)))))
+        ):
             continue
         if value not in aliases:
             edits = transform(value, True, raw_spans=[(0, len(value))])
@@ -203,7 +208,13 @@ def rewrite_ids(
                 and end == len(value)
                 and bool(re.fullmatch(r"\[FILE_PII_[a-f0-9]{32}\]", token))
             )
-            while candidate in occupied:
+            while candidate < 100000 and (
+                candidate in occupied
+                or (
+                    id_residue is not None
+                    and (id_residue(f"{candidate:07d}") or id_residue(str(candidate)))
+                )
+            ):
                 candidate += 1
             require(candidate < 100000)
             aliases[value] = f"{candidate:07d}"
