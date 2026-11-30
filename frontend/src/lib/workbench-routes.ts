@@ -16,6 +16,7 @@ const allowed = {
     "storage",
     `runtime/doctor`,
     "runtime/local-model",
+    `${room}/workspace`,
     runs,
     `${room}/documents/workbooks/${uuid}`,
     `${room}/documents/hancom/${uuid}/page/[0-9]{1,3}`,

@@ -109,9 +109,11 @@ export function WorkbenchStatus({
 export interface RuntimeModel {
   id: string;
   label: string;
+  description?: string | null;
   efforts: import("@/lib/cli-chat-preferences").Effort[];
   default_effort: import("@/lib/cli-chat-preferences").Effort | null;
   default: boolean;
+  fast?: boolean;
 }
 
 export interface RuntimeInfo {

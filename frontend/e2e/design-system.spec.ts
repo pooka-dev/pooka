@@ -15,6 +15,7 @@ const doctor = {
 };
 
 async function openChat(page: Page, theme: "light" | "dark") {
+  await page.context().addCookies([{ name: "pooka_locale", value: "en", url: test.info().project.use.baseURL! }]);
   const credentials = {
     email: `design-${randomUUID()}@example.com`,
     password: randomUUID() + "Aa1!",
@@ -115,6 +116,13 @@ test("appearance settings keep the chat open and restore each group independentl
   const composerBounds = (await reading.boundingBox())!;
   expect(Math.abs(textBounds.x - composerBounds.x)).toBeLessThanOrEqual(1);
   expect(Math.abs(textBounds.width - composerBounds.width)).toBeLessThanOrEqual(1);
+  await viewport.focus();
+  await page.keyboard.press("PageDown");
+  await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => {
+    const root = document.scrollingElement!;
+    return [root.scrollTop, root.scrollHeight - root.clientHeight, root.scrollWidth - root.clientWidth];
+  })).toEqual([0, 0, 0]);
   await scrollFixture.evaluate((el) => el.parentNode?.removeChild(el));
   await button.click();
   await page.setViewportSize({ width: 720, height: 520 });

@@ -1769,6 +1769,7 @@ dependencies = [
     { name = "tqdm" },
     { name = "tzdata", marker = "sys_platform == 'win32'" },
     { name = "uvicorn", extra = ["standard"] },
+    { name = "veilkit" },
 ]
 
 [package.optional-dependencies]
@@ -1836,6 +1837,7 @@ requires-dist = [
     { name = "tqdm", specifier = ">=4.66.0" },
     { name = "tzdata", marker = "sys_platform == 'win32'", specifier = ">=2025.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.43.0" },
+    { name = "veilkit", git = "https://github.com/pooka-dev/veilkit-oss.git?subdirectory=packages%2Fveilkit&rev=806320c66a3bb8ad29d1ec5d0e52d99fc180e1fe" },
 ]
 provides-extras = ["image-ocr", "archify-mcp", "korean-ner"]
 
@@ -3110,6 +3112,11 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/f5/62/25dcaa6b7e7b48f82ce633854ce96597ab768f9650931f4f86c572de392c/uvloop-0.23.0-cp315-cp315t-musllinux_1_2_aarch64.whl", hash = "sha256:378188efbb1524f2219d05246a3e1e5907217848d2882144dff59585f1b81d55", size = 4421324, upload-time = "2026-10-01T03:16:40.488Z" },
     { url = "https://files.pythonhosted.org/packages/05/46/04628239b43dcef703af314202a3307d6060918e2d76aa86c5b1188f5551/uvloop-0.23.0-cp315-cp315t-musllinux_1_2_x86_64.whl", hash = "sha256:4b8e207c67d207a8608fec57e116511030af3495dc0109b8c333cf9cb412b16f", size = 4462501, upload-time = "2026-10-01T03:16:42.359Z" },
 ]
+
+[[package]]
+name = "veilkit"
+version = "0.1.1"
+source = { git = "https://github.com/pooka-dev/veilkit-oss.git?subdirectory=packages%2Fveilkit&rev=806320c66a3bb8ad29d1ec5d0e52d99fc180e1fe#806320c66a3bb8ad29d1ec5d0e52d99fc180e1fe" }
 
 [[package]]
 name = "virtualenv"

@@ -1,4 +1,4 @@
-"""Use the explicitly staged VeilKit Office qualification wheel."""
+"""Load the pinned VeilKit matcher shipped with the desktop runtime."""
 
 import json
 import logging
@@ -19,6 +19,8 @@ SCOPE_ERROR = "이 방에서 가명 사본의 검사 정보를 확인할 수 없
 RESIDUE_ERROR = "가명 사본에 이미 가린 원문이 남아 있습니다."
 _COMMIT = "8dd79a70986f6e15f5db8ddc2a92af869746e9ff"
 _WHEEL_SHA256 = "2c1c728bbd45803b9f0e5b859a5dad0c49b2e7d13b3c522b89f3e2838dbd6e3c"
+_RELEASE_COMMIT = "806320c66a3bb8ad29d1ec5d0e52d99fc180e1fe"
+_RELEASE_MODULE_SHA256 = "cc6a02cddcdeb5757469e513407f0122136926147c2cb6e92c1201811340b5a0"
 _logger = logging.getLogger(__name__)
 
 
@@ -79,13 +81,17 @@ def _load(manifest: str) -> MatcherFactory | None:
     path = Path(manifest).resolve()
     try:
         metadata = json.loads(path.read_text(encoding="utf-8"))
-        if (
-            metadata.get("commit") != _COMMIT
-            or metadata.get("sha256") != _WHEEL_SHA256
-            or metadata.get("officeKnownValues") is not True
-            or metadata.get("localOnly") is not True
-            or metadata.get("sourceKind") != "local-git"
-        ):
+        commit, digest = metadata.get("commit"), metadata.get("sha256")
+        release = (commit, metadata.get("moduleSha256")) == (
+            _RELEASE_COMMIT,
+            _RELEASE_MODULE_SHA256,
+        )
+        qualification = (
+            (commit, digest) == (_COMMIT, _WHEEL_SHA256)
+            and metadata.get("localOnly") is True
+            and metadata.get("sourceKind") == "local-git"
+        )
+        if metadata.get("officeKnownValues") is not True or not (release or qualification):
             raise ValueError
         module = import_module("veilkit")
         purelib = Path(sysconfig.get_path("purelib")).resolve()
@@ -99,7 +105,7 @@ def _load(manifest: str) -> MatcherFactory | None:
         raise FileProtectionError(
             "검증용 VeilKit 패키지의 출처 또는 기능을 확인할 수 없습니다."
         ) from None
-    _logger.info("Office file pseudonyms use VeilKit qualification %s (%s)", _COMMIT, _WHEEL_SHA256)
+    _logger.info("Office file pseudonyms use VeilKit %s (%s)", commit, digest)
     return cast(MatcherFactory, factory)
 
 

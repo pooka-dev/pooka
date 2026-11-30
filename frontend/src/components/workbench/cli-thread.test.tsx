@@ -46,6 +46,9 @@ let chat: ReadableStreamDefaultController<Uint8Array> | null;
 let posts: number;
 let sent: Record<string, unknown>[];
 let views: string[];
+let liveInput: boolean;
+let replies: Record<string, unknown>[];
+let acknowledge: (() => void) | undefined;
 let fetchSpy: { mockRestore: () => void };
 
 beforeEach(() => {
@@ -53,21 +56,35 @@ beforeEach(() => {
   posts = 0;
   sent = [];
   views = [];
+  liveInput = false;
+  replies = [];
+  acknowledge = undefined;
   vi.mocked(apiClient.put).mockClear();
   fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
+    if (url.endsWith("/cli-input-plan") && init?.method === "POST") {
+      return Response.json({ id: "selected", length: 12020, fragments: [
+        { start: 0, end: 12000, preview: "가명 미리보기" },
+        { start: 12000, end: 12020, preview: "나머지" },
+      ] });
+    }
     if (url.endsWith("/cli-chat") && init?.method === "POST") {
       posts += 1;
       sent.push(JSON.parse(String(init.body)));
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
           chat = controller;
-          controller.enqueue(line({ type: "start", text: "", run, engine: "claude" }));
+          controller.enqueue(line({ type: "start", text: "", run, engine: "claude", ...(liveInput ? { followup: "queued" } : {}) }));
           controller.enqueue(line({ type: "text", text: "납품 예정일은 " }));
         },
       });
       init.signal?.addEventListener("abort", () => chat?.error(new DOMException("", "AbortError")));
       return new Response(body, { headers: { "Content-Type": "application/x-ndjson" } });
+    }
+    if (url.endsWith(`/cli-runs/${run}/input`) && init?.method === "POST") {
+      replies.push(JSON.parse(String(init.body)));
+      await new Promise<void>((resolve) => { acknowledge = resolve; });
+      return Response.json({ queued: true, preview: "가명 처리한 추가 입력" });
     }
     if (url.includes("/cli-runs/")) {
       views.push(url);
@@ -99,6 +116,53 @@ beforeEach(() => {
     }
     throw new Error("unexpected " + url);
   });
+});
+
+it("queues a follow-up from the same composer and preserves text added while sending", async () => {
+  liveInput = true;
+  await send();
+  const input = screen.getByLabelText("CLI 입력");
+  const action = await screen.findByRole("button", { name: "추가 입력 보내기" });
+  expect(screen.queryByLabelText("실행에 입력 덧붙이기")).toBeNull();
+  fireEvent.change(input, { target: { value: "추가로 정리해 주세요" } });
+  fireEvent.keyDown(input, { key: "Enter", isComposing: true, keyCode: 229 });
+  expect(replies).toHaveLength(0);
+  fireEvent.click(action);
+  fireEvent.click(action);
+  await waitFor(() => expect(replies).toHaveLength(1));
+  expect(replies[0]).toEqual(expect.objectContaining({ text: "추가로 정리해 주세요" }));
+  expect(posts).toBe(1);
+  fireEvent.change(input, { target: { value: "추가로 정리해 주세요\n다음 초안" } });
+  await act(async () => acknowledge?.());
+  expect(input).toHaveValue("\n다음 초안");
+  expect(screen.getByText("추가 입력을 받았습니다 · 가명 본문")).toBeVisible();
+});
+
+it.each(["done", "error"])("keeps a split draft editable while the first part settles (%s)", async (status) => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CliThread initialRoom={room} createRoom={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  const input = await screen.findByLabelText("CLI 입력");
+  const fragment = "가".repeat(12000);
+  const remainder = "나".repeat(20);
+  fireEvent.change(input, { target: { value: fragment + remainder } });
+  fireEvent.click(screen.getByRole("button", { name: "Claude Code로 보내기" }));
+  fireEvent.click(await screen.findByRole("button", { name: "이 범위를 Claude Code로 보내기" }));
+  await waitFor(() => expect(input).toHaveValue(remainder));
+  const edited = remainder + "\n다음 문장";
+  fireEvent.change(input, { target: { value: edited } });
+  await act(async () => {
+    chat?.enqueue(line({ type: status, text: status === "error" ? "합성 전송 실패" : "", run }));
+    chat?.close();
+  });
+  expect(input).toHaveValue(edited);
+  if (status === "error") {
+    fireEvent.click(await screen.findByRole("button", { name: "초안으로 돌아가기" }));
+    expect(input).toHaveValue(fragment + "\n" + edited);
+    expect(screen.queryByRole("button", { name: "초안으로 돌아가기" })).toBeNull();
+  }
 });
 
 afterEach(() => {

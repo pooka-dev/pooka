@@ -4747,7 +4747,7 @@ async def test_pseudonym_http_export_restore_is_encrypted_and_room_scoped(
     assert masked.headers["cache-control"] == "private, no-store"
     result = masked.json()
     copy = base64.b64decode(result["data"])
-    assert b"FILE_PII_" in copy and phone not in copy
+    assert b"[[veilkit:" in copy and phone not in copy
     assert result["filename"] == "가명-사본.txt" and result["changed"] == 1
 
     with closing(sqlite3.connect(sqlite_db_path)) as connection:
@@ -4755,7 +4755,7 @@ async def test_pseudonym_http_export_restore_is_encrypted_and_room_scoped(
             "SELECT ciphertext FROM file_pseudonym_vaults"
         ).fetchone()
         assert ciphertext.startswith("enc:veilkit-v1:")
-        token = re.search(rb"\[FILE_PII_[0-9a-f]{32}\]", copy)
+        token = re.search(rb"\[\[veilkit:[0-9a-f]{32}:1\]\]", copy)
         assert token is not None and token[0].decode() not in ciphertext
         assert phone.decode() not in ciphertext
 
@@ -4805,6 +4805,30 @@ async def test_standalone_xlsx_verify_loads_path_terms_from_the_room_keyset(
     assert rejected.json()["error"]["code"] == "FILE_PROTECTION_REJECTED"
     wrong_room = await client.post(other_route, json={**_body("verify", copy), "format": "xlsx"})
     assert wrong_room.status_code == 400 and "absPath" in wrong_room.json()["error"]["message"]
+
+
+@pytest.mark.anyio
+async def test_txt_restore_accepts_owned_legacy_and_multiple_veilkit_keysets(
+    protected_room, monkeypatch
+) -> None:
+    client, room, *_ = protected_room
+    path = f"/api/v1/conversations/{room.id}/file-pseudonyms"
+    monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
+    monkeypatch.setattr(service, "ensure_ner_profile", lambda *_: None)
+    monkeypatch.setattr(service, "ner_spans", lambda _: [])
+    sources = (b"010-0000-9876", b"010-0000-1234", b"010-0000-7654")
+    copies = []
+    for enabled, data in zip((False, True, True), sources, strict=True):
+        monkeypatch.setattr(service.veilkit_text, "ENABLED", enabled)
+        result = await client.post(path, json=_body("mask", data))
+        assert result.status_code == 200, result.text
+        copies.append(base64.b64decode(result.json()["data"]))
+    edited = b" | ".join(copies)
+    result = await client.post(path, json=_body("restore", edited))
+    assert result.status_code == 200, result.text
+    output = result.json()
+    assert base64.b64decode(output["data"]) == b" | ".join(sources)
+    assert (output["changed"], output["unresolved"]) == (3, 0)
 
 
 @pytest.mark.anyio

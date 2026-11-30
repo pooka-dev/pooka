@@ -58,10 +58,16 @@ function Artifact({ roomId, file, workspace, invoker }: {
   const filename = workspace?.filename ?? file!.filename;
   const ext = extOf(filename);
   const kind = previewKind(file?.mime_type, ext);
-  const url = workspace ? workspacePreviewUrl(workspace.roomId, filename) : getFileUrl(file!.id);
   const original = workspace
     ? workspaceFileUrl(workspace.roomId, filename)
-    : url + "?disposition=attachment";
+    : getFileUrl(file!.id) + "?disposition=attachment";
+  const renderedWorkspace = workspace && ["docx", "pptx", "xlsx", "html"].includes(ext ?? "");
+  const textPreview = ["text", "markdown", "code", "csv", "json"].includes(kind);
+  const url = workspace
+    ? renderedWorkspace ? workspacePreviewUrl(workspace.roomId, filename)
+      : kind === "pdf" ? original + "?inline=pdf"
+        : textPreview ? original + "?preview=text" : original
+    : getFileUrl(file!.id);
   const download = draft && roomId ? draftDownload(roomId, draft) : original;
   const workbook = file?.id ?? localWorkbook;
   const canEdit = !!roomId && ext === "xlsx";
@@ -138,7 +144,7 @@ function Artifact({ roomId, file, workspace, invoker }: {
               headChanging={false} onDirtyChange={setDirty} onDraftChange={setDraft}
             />
           </div>
-        ) : workspace ? (
+        ) : renderedWorkspace ? (
           <iframe title={ui("Preview of {0}", [filename])} src={url} sandbox="allow-scripts"
             className="min-h-0 w-full flex-1 bg-white"
           />

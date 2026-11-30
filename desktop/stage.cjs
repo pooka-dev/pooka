@@ -7,8 +7,7 @@ const { writeBundledSkills } = require("./bundled-skills.cjs");
 const here = __dirname;
 const root = path.dirname(here);
 const veilkitPin = resolveVeilkitPin();
-const webkit = process.env.POOKA_STAGE_WEBKIT === "1";
-const stage = webkit ? path.join(here, "webkit", "out", "stage") : path.join(here, "stage");
+const stage = path.join(here, "stage");
 const build = path.join(here, ".release-cache");
 const win = process.platform === "win32";
 const run = (command, args, options = {}) =>
@@ -26,7 +25,7 @@ const web = path.join(root, "frontend");
 const pythonVersion = "3.12.12";
 const bundleArchify = process.env.POOKA_DESKTOP_BUNDLE_ARCHIFY === "1";
 const officeBinary = win ? "officecli.exe" : "officecli";
-const bundledNode = path.join(
+const nodeBin = path.join(
   here,
   "node_modules",
   "node",
@@ -34,10 +33,6 @@ const bundledNode = path.join(
   win ? "node.exe" : "node",
 );
 const desktopPackage = require("./package.json");
-const pinnedNode = desktopPackage.devDependencies.node;
-const nodeBin = webkit ? process.execPath : bundledNode;
-if (webkit && (process.platform !== "darwin" || process.arch !== "arm64" || process.versions.node !== pinnedNode))
-  throw Error("The WebKit bundle needs native Node " + pinnedNode + " on macOS Apple Silicon");
 if (!fs.existsSync(nodeBin)) throw Error("Run npm ci in desktop first");
 for (const file of [
   ".next/standalone/server.js",
@@ -107,6 +102,8 @@ run(
     "--frozen",
     "--no-dev",
     "--no-emit-project",
+    "--no-emit-package",
+    "veilkit",
     ...extras.flatMap((extra) => ["--extra", extra]),
     "--output-file",
     requirements,
@@ -186,11 +183,7 @@ copy(path.join(web, "public"), path.join(stage, "web/public"));
 copy(nodeBin, path.join(stage, win ? "node.exe" : "node"));
 for (const entry of ["THIRD_PARTY_NOTICES.md", "LICENSE"])
   copy(path.join(root, entry), path.join(stage, entry));
-for (const entry of [
-  "sidecar.py", "web.cjs",
-  ...(webkit ? ["webkit-web.cjs", "workspace-view.cjs", "workspace-view-values.cjs",
-    "workspace-view-options.json", "workspace-dark-themes.json"] : []),
-])
+for (const entry of ["sidecar.py", "web.cjs"])
   copy(path.join(here, entry), path.join(stage, entry));
 // The Windows Node binary package does not ship this notice.
 const nodeVersion = require("./package.json").devDependencies.node;

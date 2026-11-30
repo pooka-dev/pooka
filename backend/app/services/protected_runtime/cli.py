@@ -79,6 +79,7 @@ async def _stream_local_cli(
     effort: CliEffort,
     *,
     model: str | None = None,
+    fast: bool = False,
 ) -> AsyncGenerator[str]:
     try:
         output = stream_local_cli(
@@ -89,6 +90,7 @@ async def _stream_local_cli(
             model=model or CLI_MODELS[engine],
             effort=effort,
             on_status=run_signal,
+            fast=fast,
         )
         async with aclosing(output):
             async for chunk in output:
@@ -324,6 +326,7 @@ async def stream_cli(
                                 prompt,
                                 request.effort,
                                 **({"model": request.model} if request.model else {}),
+                                **({"fast": True} if request.fast else {}),
                             )
                             if live is None
                             else stream_claude_live(

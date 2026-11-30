@@ -13,7 +13,7 @@
 | 0007 | [다중 사용자 화면과 데모 에이전트 경로 유지](0007-keep-template-surfaces.md) | 채택 |
 | 0008 | [파일 가명 사본과 방 단위 대응표 저장](0008-file-pseudonym-copies.md) | 채택 · 구현 |
 | 0009 | [반복 체크리스트의 항목과 회차별 완료 상태](0009-scheduled-checklists.md) | 채택 |
-| 0010 | [macOS 시스템 WebKit 데스크톱 후보](0010-macos-system-webkit.md) | 시험 채택 |
+| 0010 | [macOS 시스템 WebKit 데스크톱 후보](0010-macos-system-webkit.md) | 종료 · Electron 통일 |
 | 0011 | [Mac 첫 공개 범위와 한 장부의 승인](0011-mac-release-scope.md) | 채택 · 공개 검증 대기 |
 | 0012 | [공식 빌드의 이미지 최적화와 다이어그램 런타임](0012-release-runtime-dependencies.md) | 채택 |
 | 0013 | [개인 기기의 XLSX 편집과 Mac·Windows 안정판 동시 공개](0013-local-xlsx-and-stable-release.md) | 채택 · 다음 버전 구현 예정 |

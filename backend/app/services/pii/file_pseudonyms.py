@@ -15,10 +15,11 @@ from app.core.exceptions import AlreadyExistsError, BadRequestError, NotFoundErr
 from app.repositories import file_pseudonym as repo
 from app.schemas.file_pseudonyms import FileProtectionInput, FileProtectionResult
 from app.services.conversation import ConversationService
+from app.services.pii import veilkit_text
 from app.services.pii.file_keysets import load_vault, seal_vault
 from app.services.protected_runtime import DocumentVault, room_dictionary
 from app.services.protected_runtime.ner import active_profile, ensure_ner_profile, ner_spans
-from app.services.protected_runtime.privacy import TOKEN
+from app.services.protected_runtime.privacy import TOKEN, ProtectionError
 from pipeline.file_pseudonyms import (
     MAX_BYTES,
     Detector,
@@ -78,7 +79,12 @@ def _operate(
     request: FileProtectionInput, data: bytes, vault: Vault, terms: dict[str, str]
 ) -> tuple[bytes | None, Report]:
     suffix = "." + request.format
+    new_text = suffix == ".txt" and veilkit_text.uses_text_keyset(data)
     if request.operation == "restore":
+        if new_text:
+            if not veilkit_text.ENABLED:
+                raise FileProtectionError("이 가명 사본을 복원하려면 새 VeilKit 버전이 필요합니다.")
+            return veilkit_text.restore_text(data, vault)
         return restore(data, suffix, vault=vault)
 
     profile = active_profile()
@@ -111,6 +117,9 @@ def _operate(
     guarded_detector: Detector = detect
     with DocumentVault(terms) as term_guard:
         if request.operation == "verify":
+            if new_text:
+                veilkit_text.verify_text(data, vault, guarded_detector)
+                return None, Report(0, 0)
             verify(
                 data,
                 suffix,
@@ -120,6 +129,12 @@ def _operate(
                 has_protected_term=term_guard.has_protected_term,
             )
             return None, Report(0, 0)
+        if (
+            suffix == ".txt"
+            and veilkit_text.ENABLED
+            and (veiled := veilkit_text.mask_text(data, vault, guarded_detector)) is not None
+        ):
+            return veiled
         return mask(
             data,
             suffix,
@@ -155,12 +170,13 @@ class FilePseudonymService:
         previous_entries = vault.entries
         previous_paths = vault.excel_paths
         previous_scopes = vault.office_scopes
+        previous_text_keysets = vault.text_keysets
 
         terms, _ = await room_dictionary(self.db, self.room)
         async with _DETECTION_SLOT:
             try:
                 output, report = await asyncio.to_thread(_operate, request, data, vault, terms)
-            except FileProtectionError as exc:
+            except (FileProtectionError, ProtectionError) as exc:
                 raise BadRequestError(message=str(exc), code="FILE_PROTECTION_REJECTED") from exc
         if output is not None and len(output) > _MAX_UPLOAD:
             raise BadRequestError(message="가명 처리한 파일이 저장 한도인 3 MiB를 넘습니다.")
@@ -168,6 +184,7 @@ class FilePseudonymService:
             vault.entries != previous_entries
             or vault.excel_paths != previous_paths
             or vault.office_scopes != previous_scopes
+            or vault.text_keysets != previous_text_keysets
         ):
             ciphertext = seal_vault(
                 vault, room=self.room, revision=(revision or 0) + 1, secret=settings.SECRET_KEY

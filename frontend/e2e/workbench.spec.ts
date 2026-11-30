@@ -488,7 +488,7 @@ test("file pseudonym controls either reject an unavailable detector or offer a m
     return;
   }
   const copy = Buffer.from((await response.json()).data, "base64").toString("utf-8");
-  expect(copy).toContain("FILE_PII_");
+  expect(copy).toMatch(/\[\[veilkit:[a-f0-9]{32}:1\]\]/);
   expect(copy).not.toContain("010-0000-9876");
   await expect(download).toBeVisible();
   const saved = page.waitForEvent("download");

@@ -26,7 +26,7 @@ from app.services.protected_runtime.executables import resolve_cli
 from app.services.protected_runtime.isolated_claude import supported_binary
 from app.services.protected_runtime.privacy import ProtectionError
 from pipeline.runtime import LocalCliError, cli_environment
-from pipeline.runtime.cli import codex_efforts, discover_cli_models
+from pipeline.runtime.cli import codex_efforts, codex_supports_fast, discover_cli_models
 
 _CATALOG = {
     "claude": ("Claude Code", "claude", "https://code.claude.com/docs/en/setup"),
@@ -38,15 +38,18 @@ _CATALOG = {
 class RuntimeModel(BaseModel):
     id: str
     label: str
+    description: str | None = None
     efforts: list[str]
     default_effort: str | None = None
     default: bool = False
+    fast: bool = False
 
 
 async def _model_catalog(engine: CliEngine, executable: str) -> list[RuntimeModel]:
     async with asyncio.timeout(8):
         rows = await discover_cli_models(engine, executable)
     models = []
+    seen = set()
     for row in rows:
         if engine == "codex":
             key = row.get("model")
@@ -54,7 +57,8 @@ async def _model_catalog(engine: CliEngine, executable: str) -> list[RuntimeMode
             default = row.get("isDefault") is True
             default_effort = row.get("defaultReasoningEffort")
         else:
-            key = row.get("value")
+            value = row.get("value")
+            key = row.get("resolvedModel", value) if value != "default" else value
             if key != "default" and not (isinstance(key, str) and key.startswith("claude-")):
                 continue
             efforts = row.get("supportedEffortLevels")
@@ -68,16 +72,20 @@ async def _model_catalog(engine: CliEngine, executable: str) -> list[RuntimeMode
             if isinstance(efforts, list)
             else []
         )
-        if not levels:
+        if not levels or key in seen:
             continue
+        seen.add(key)
         label = row.get("displayName")
+        description = row.get("description")
         models.append(
             RuntimeModel(
                 id=key,
                 label=label[:160] if isinstance(label, str) and label else key,
+                description=description[:400] if isinstance(description, str) else None,
                 efforts=levels,
                 default=default,
                 default_effort=default_effort if default_effort in levels else None,
+                fast=engine == "codex" and codex_supports_fast(row),
             )
         )
     if not models:
@@ -381,15 +389,20 @@ async def check_cli(request: CliRequest) -> str:
     state = await _cli(request.engine, executable=path, probe_catalog=False)
     if not state.available:
         raise ExternalServiceError(message=state.detail)
+    if request.fast and (request.engine != "codex" or request.model is None):
+        raise ExternalServiceError(message="Fast 속도를 지원하는 Codex 모델을 선택하세요.")
     if request.model is not None:
         try:
             models = await _model_catalog(request.engine, path)
         except (LocalCliError, OSError, TimeoutError, ValueError) as exc:
             raise ExternalServiceError(message="실행기의 모델 목록을 확인할 수 없습니다.") from exc
         if not any(
-            model.id == request.model and request.effort in model.efforts for model in models
+            model.id == request.model
+            and request.effort in model.efforts
+            and (not request.fast or model.fast)
+            for model in models
         ):
-            raise ExternalServiceError(message="모델 또는 노력 수준을 다시 선택하세요.")
+            raise ExternalServiceError(message="모델, 노력 수준 또는 속도를 다시 선택하세요.")
     if request.live_input and not state.live_input:
         raise ExternalServiceError(
             message="이 실행기와 플랫폼에서는 실행 중 입력을 사용할 수 없습니다."

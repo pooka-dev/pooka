@@ -422,8 +422,8 @@ async function checkDemoChat(app, page, root, onDemoFailure) {
   }
   await card.scrollIntoViewIfNeeded();
   await card.click();
-  const artifact = page.getByRole("complementary", { name: "거래처 공지 검토 보고서" })
-    .or(page.getByRole("dialog", { name: "거래처 공지 검토 보고서" }));
+  const artifact = page.getByRole("complementary", { name: "Q4 Business Review", exact: true })
+    .or(page.getByRole("dialog", { name: "Q4 Business Review", exact: true }));
   await artifact
     .frameLocator('iframe[title="report.docx 미리보기"]')
     .getByText("Highlights", { exact: true })
@@ -439,6 +439,14 @@ async function checkDemoChat(app, page, root, onDemoFailure) {
     report.includes("word/document.xml"),
     "download should contain an OOXML Word document",
   );
+
+  await artifact.getByRole("button", { name: "미리보기 닫기" }).click();
+  await page.getByRole("button", { name: "작업 파일", exact: true }).click();
+  await page.getByRole("button", { name: "report.docx", exact: true }).click();
+  await page.getByRole("complementary", { name: "report.docx", exact: true })
+    .or(page.getByRole("dialog", { name: "report.docx", exact: true }))
+    .frameLocator('iframe[title="report.docx 미리보기"]')
+    .getByText("Highlights", { exact: true }).waitFor();
 
   await page.getByRole("button", { name: /notice\.hwp/ }).click();
   const attachmentName = { name: "notice.hwp", exact: true };
@@ -531,10 +539,13 @@ async function checkChatControls(page) {
     const doctor = await response.json();
     return doctor.runtimes.find((row) => row.id === id);
   }, engine);
-  const model = page.getByRole("combobox", { name: "모델", exact: true });
-  assert.equal(await model.inputValue(), catalog.model);
   const selected = catalog.models.find((entry) => entry.id === catalog.model);
   assert.ok(selected?.efforts.length);
+  const search = page.getByRole("searchbox", { name: "모델 검색" });
+  await search.fill(selected.id);
+  const selectedRow = page.getByRole("button", { name: selected.label, pressed: true });
+  await selectedRow.waitFor();
+  if (selected.description) assert.ok((await selectedRow.textContent()).includes(selected.description));
   const effort = page.getByRole("combobox", { name: "노력 수준" });
   assert.equal(
     await effort.inputValue(),
@@ -545,6 +556,19 @@ async function checkChatControls(page) {
     selected.efforts,
   );
   await page.keyboard.press("Escape");
+}
+
+async function fileProtection(page, room, operation, data) {
+  const reply = await page.evaluate(async ({ room, operation, data }) => {
+    const response = await fetch(`/api/workbench/conversations/${room}/file-pseudonyms`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ format: "txt", operation, data }),
+    });
+    return { status: response.status, result: await response.json() };
+  }, { room, operation, data });
+  assert.equal(reply.status, 200, JSON.stringify(reply.result));
+  return reply.result;
 }
 
 async function checkRuntimeDiagnostics(app, page, root) {
@@ -659,7 +683,8 @@ test(
     const executablePath = source ? require("electron") : packagedExecutable();
     const fresh = path.join(root, "pooka");
     const previous = path.join(root, "Agent Kit");
-    let fileId, approved, userId, roomId, reminderId;
+    let fileId, approved, userId, roomId, reminderId, pseudonym;
+    const originalText = Buffer.from("가상 연락처 010-0000-9876\r\n", "utf8");
     for (let launch = 0; launch < 2; launch++) {
       const profile = launch === 0 ? fresh : previous;
       if (launch === 1) await makePreviousProfile(fresh, previous);
@@ -697,6 +722,7 @@ test(
           const selection = resolveVeilkitPin();
           assert.equal(metadata.commit, selection.commit);
           if (selection.sha256) assert.equal(metadata.sha256, selection.sha256);
+          if (selection.moduleSha256) assert.equal(metadata.moduleSha256, selection.moduleSha256);
         }
         const page = await app.firstWindow({ timeout: 60000 });
         await page.waitForURL(/\/chat\/?$/, { timeout: 60000 });
@@ -826,6 +852,20 @@ test(
           title: "문서 작업",
           owner: userId,
         });
+        if (!source && launch === 0 && resolveVeilkitPin().version === "0.1.1" &&
+            fs.existsSync(path.join(running.resources, "runtime", "korean-ner", "manifest.json"))) {
+          const masked = await fileProtection(page, roomId, "mask", originalText.toString("base64"));
+          pseudonym = masked.data;
+          const copy = Buffer.from(pseudonym, "base64").toString("utf8");
+          assert.match(copy, /\[\[veilkit:[a-f0-9]{32}:1\]\]/);
+          assert.ok(!copy.includes("010-0000-9876"));
+          const checked = await fileProtection(page, roomId, "verify", pseudonym);
+          assert.equal(checked.sha256, masked.sha256);
+        } else if (launch === 1 && pseudonym) {
+          const restored = await fileProtection(page, roomId, "restore", pseudonym);
+          assert.deepEqual(Buffer.from(restored.data, "base64"), originalText);
+          assert.equal(restored.unresolved, 0);
+        }
         const workbook = await page.evaluate(async (url) => {
           const response = await fetch(url);
           const bytes = new Uint8Array(await response.arrayBuffer());

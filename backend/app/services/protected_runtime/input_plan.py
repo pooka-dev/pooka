@@ -28,6 +28,7 @@ class CliDestination(BaseModel):
     engine: CliEngine
     model: CliModelId | None = None
     effort: CliEffort = "medium"
+    fast: bool = False
     include_recent: bool = False
     recent_limit: int = Field(default=3, ge=1, le=3)
 

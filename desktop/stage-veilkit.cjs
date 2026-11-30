@@ -5,6 +5,18 @@ const os = require("node:os");
 const path = require("node:path");
 const resolveVeilkitPin = require("./veilkit-pin.cjs");
 
+function moduleDigest(directory) {
+  const files = fs.readdirSync(directory, { recursive: true })
+    .filter((name) => name.endsWith(".py"))
+    .map((name) => name.split(path.sep).join("/"))
+    .sort();
+  const digest = createHash("sha256");
+  for (const name of files) {
+    digest.update(name + "\0").update(fs.readFileSync(path.join(directory, name))).update("\0");
+  }
+  return digest.digest("hex");
+}
+
 module.exports = function stageVeilkit(stage, python, target, pin = resolveVeilkitPin()) {
   const override = process.env.POOKA_VEILKIT_SOURCE;
   const localSource = override && fs.statSync(override, { throwIfNoEntry: false })?.isDirectory();
@@ -32,7 +44,7 @@ module.exports = function stageVeilkit(stage, python, target, pin = resolveVeilk
     if (git("rev-parse", "HEAD").trim() !== pin.commit) throw Error("VeilKit source does not match its pin");
     const constraints = path.join(scratch, "build-constraints.txt");
     if (pin.buildSetuptools) fs.writeFileSync(constraints, `setuptools==${pin.buildSetuptools}\n`);
-    execFileSync("uv", ["build", ...(pin.officeKnownValues ? ["--offline"] : []),
+    execFileSync("uv", ["build", ...(pin.localOnly && pin.officeKnownValues ? ["--offline"] : []),
       ...(pin.buildSetuptools ? ["--build-constraints", constraints] : []),
       "--wheel", "--python", python, "--out-dir", output,
       path.join(source, "packages", "veilkit")], {
@@ -46,10 +58,13 @@ module.exports = function stageVeilkit(stage, python, target, pin = resolveVeilk
     if (expectedSha256 !== undefined && sha256 !== expectedSha256) {
       throw Error(`VeilKit wheel SHA-256 does not match the expected value: ${sha256}`);
     }
-    execFileSync("uv", ["pip", "install", ...(pin.officeKnownValues ? ["--offline"] : []),
+    execFileSync("uv", ["pip", "install", ...(pin.localOnly && pin.officeKnownValues ? ["--offline"] : []),
       "--python", python, "--target", target, "--no-deps", wheel], {
       stdio: "inherit",
     });
+    if (pin.moduleSha256 && moduleDigest(path.join(target, "veilkit")) !== pin.moduleSha256) {
+      throw Error("VeilKit Python modules do not match the pinned SHA-256");
+    }
     const distInfo = `veilkit-${pin.version}.dist-info`;
     // uv records the temporary wheel URL. Keep the provenance in the bundle manifest instead.
     const directUrl = `${distInfo}/direct_url.json`;

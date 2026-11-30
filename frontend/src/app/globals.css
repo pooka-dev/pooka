@@ -294,6 +294,10 @@
     /* Disable iOS tap highlight — focus rings + active states do the job. */
     -webkit-tap-highlight-color: transparent;
   }
+  html:has([data-app-frame]), body:has([data-app-frame]) {
+    overflow: clip;
+    overscroll-behavior: none;
+  }
   /* Crafted default: tabular figures so numeric data/labels align cleanly. */
   .font-mono {
     font-variant-numeric: tabular-nums;

@@ -1,13 +1,16 @@
 import inputContract from "../../../../backend/tests/fixtures/schedule/desktop-inputs.json";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useRef, useState } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { apiClient, ApiError } from "@/lib/api-client";
-import { CliFollowup } from "./cli-followup";
+import { useCliFollowup } from "./cli-followup";
 import {
   isScheduleComposerCandidate,
   ScheduleDraft,
   useScheduleComposer,
+  useScheduleFallback,
+  ordinaryScheduleNotice,
 } from "./schedule-proposal";
 
 afterEach(() => vi.restoreAllMocks());
@@ -143,17 +146,29 @@ it.each([
 
 function FollowupHarness() {
   const schedule = useScheduleComposer();
+  const [text, setText] = useState("");
+  const draft = useRef("");
+  const fallback = useScheduleFallback(text);
+  const flow = useCliFollowup({
+    endpoint: "/unused",
+    enabled: true,
+    getText: () => draft.current,
+    setText: (value) => { draft.current = value; setText(value); },
+    onSchedule: (source, clear) => schedule.intercept(source, async () => "room", clear),
+  });
   return (
     <>
       {schedule.card}
-      <CliFollowup
-        engineLabel="Codex"
-        endpoint="/unused"
-        disabled={false}
-        finished={false}
-        onMoveDraft={vi.fn()}
-        onSchedule={(text, clear) => schedule.intercept(text, async () => "room", clear)}
-      />
+      <section aria-label="Codex 실행 중 입력">
+        <textarea aria-label="CLI 입력" value={text} onChange={(event) => {
+          draft.current = event.target.value; setText(draft.current);
+        }} />
+        <button type="button" disabled={flow.waiting}
+          onClick={() => void flow.send(fallback.onOrdinary(), fallback.ordinary ? text : undefined)}>
+          {fallback.ordinary ? "일반 추가 입력 보내기" : "예약 제안 보기"}
+        </button>
+        {fallback.ordinary && <p role="status">{ordinaryScheduleNotice}</p>}
+      </section>
     </>
   );
 }
@@ -175,7 +190,7 @@ it.each([
     </QueryClientProvider>,
   );
   const liveInput = screen.getByRole("region", { name: "Codex 실행 중 입력" });
-  const field = within(liveInput).getByLabelText("실행에 입력 덧붙이기");
+  const field = within(liveInput).getByLabelText("CLI 입력");
   fireEvent.change(field, { target: { value: text } });
   fireEvent.click(within(liveInput).getByRole("button", { name: "예약 제안 보기" }));
   expect(await screen.findByRole("status")).toHaveTextContent("일회성 예약은 등록되지 않았습니다.");
@@ -205,7 +220,7 @@ it.each(["confirmed", "edited", "cancelled", "failed"])(
         <FollowupHarness />
       </QueryClientProvider>,
     );
-    const input = screen.getByLabelText("실행에 입력 덧붙이기");
+    const input = screen.getByLabelText("CLI 입력");
     fireEvent.change(input, { target: { value: text } });
     fireEvent.click(screen.getByRole("button", { name: "예약 제안 보기" }));
     const title = await screen.findByLabelText("예약 이름");
@@ -250,7 +265,7 @@ it("requires a separate explicit follow-up after the backend declines the local 
       <FollowupHarness />
     </QueryClientProvider>,
   );
-  const input = screen.getByLabelText("실행에 입력 덧붙이기");
+  const input = screen.getByLabelText("CLI 입력");
   fireEvent.change(input, { target: { value: text } });
   const detect = () => fireEvent.click(screen.getByRole("button", { name: "예약 제안 보기" }));
   detect();

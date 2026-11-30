@@ -9,6 +9,7 @@ import {
   ComposerPrimitive,
   ExportedMessageRepository,
   ThreadPrimitive,
+  useAui,
   useAuiState,
   type ThreadHistoryAdapter,
 } from "@assistant-ui/react";
@@ -44,7 +45,7 @@ import {
   type InputDestination,
   type InitialInputPlan,
 } from "./cli-input-plan";
-import { CliFollowup } from "./cli-followup";
+import { useCliFollowup } from "./cli-followup";
 import { CliQuestion } from "./cli-question";
 import { isScheduleComposerCandidate, ordinaryScheduleNotice, useScheduleComposer, useScheduleFallback } from "./schedule-proposal";
 import {
@@ -100,7 +101,7 @@ interface CurrentRun {
   phase: ChatPhase;
   /** Local stop was requested but its result could not be read back. */
   unconfirmed?: boolean;
-  recovery?: { text: string; deliveryUnknown: boolean; detail?: string };
+  recovery?: { text: string; submitted: string; remainder?: string; deliveryUnknown: boolean; detail?: string };
   followup?: boolean;
   question?: CliQuestionData;
 }
@@ -204,6 +205,7 @@ function InteractiveThread({
   create.current = createRoom;
   const [preference, setPreference] = useState(initialPreference);
   const [includeRecent, setIncludeRecent] = useState(true);
+  const [preferFast, setPreferFast] = useState(false);
   const historyTurns = Math.min(
     RECENT_LIMIT,
     history.filter((message) => message.role === "assistant").length,
@@ -216,10 +218,13 @@ function InteractiveThread({
   const engine = preference?.engine ?? available[0]?.id ?? "";
   const runtimeChoice = available.find((item) => item.id === engine);
   const catalog = runtimeChoice?.models;
-  const model = preference?.model ?? (catalog?.length
-    ? (preference ? runtimeChoice?.legacy_model ?? runtimeChoice?.model : runtimeChoice?.model) ?? undefined
-    : undefined);
+  const defaultModel = catalog?.find((entry) => entry.id === runtimeChoice?.model);
+  const legacyModel = preference && defaultModel && !defaultModel.efforts.includes(preference.effort)
+    ? catalog?.find((entry) => entry.id === runtimeChoice?.legacy_model && entry.efforts.includes(preference.effort))
+    : undefined;
+  const model = preference?.model ?? legacyModel?.id ?? defaultModel?.id;
   const selectedModel = catalog?.find((item) => item.id === model);
+  const fast = engine === "codex" && selectedModel?.fast === true && preferFast;
   const effort = preference?.effort ?? selectedModel?.default_effort ??
     (selectedModel?.efforts.includes("medium") ? "medium" : selectedModel?.efforts[0]) ?? "medium";
   const ready = !checking && !doctorError && !!runtimeChoice &&
@@ -243,7 +248,7 @@ function InteractiveThread({
   const [current, setCurrent] = useState<CurrentRun | null>(null);
   const track = useRef<(change: (run: CurrentRun) => CurrentRun | null) => void>(() => {});
   track.current = (change) => setCurrent((run) => (run ? change(run) : run));
-  const draft = useRef<(text: string) => void>(() => {});
+  const draft = useRef<(text: string, remainder?: string) => boolean>(() => false);
   const runKey = useRef<string | null>(null);
   const agent = useMemo(
     () =>
@@ -264,7 +269,7 @@ function InteractiveThread({
           try {
             room = activeRoom.current ?? (await create.current(last.content.trim(), init.signal));
           } catch (reason) {
-            if (!init.signal?.aborted) draft.current(pick.original || last.content);
+            if (!init.signal?.aborted) draft.current(pick.original || last.content, pick.remainder);
             throw reason;
           }
           activeRoom.current = room;
@@ -280,7 +285,6 @@ function InteractiveThread({
           const recordSavedTurn = () => {
             if (counted || runKey.current !== attempt) return;
             counted = true;
-            if (pick.remainder) draft.current(pick.remainder);
             setRecentTurns((turns) => Math.min(RECENT_LIMIT, turns + 1));
           };
           // Updates apply only while this attempt is still the one on screen.
@@ -290,6 +294,8 @@ function InteractiveThread({
             );
           const recover = (deliveryUnknown: boolean, detail?: string) => ({
             text: pick.original || last.content,
+            submitted: pick.text,
+            remainder: pick.remainder,
             deliveryUnknown,
             detail,
           });
@@ -303,13 +309,13 @@ function InteractiveThread({
             // phase in time, say that it could not be confirmed instead of guessing.
             const settle = (phase: CliPhase | null) => {
               if (phase === "saved") recordSavedTurn();
-              else if (pick.original && runKey.current === attempt) draft.current(pick.original);
+              const needsRecovery = phase !== "saved" && pick.original && runKey.current === attempt &&
+                !draft.current(pick.original, pick.remainder);
               update((run) =>
                 run.phase !== "stopping"
                   ? run
-                  : phase
-                    ? { ...run, phase }
-                    : { ...run, phase: "stopped", unconfirmed: true },
+                  : { ...run, phase: phase ?? "stopped", unconfirmed: !phase,
+                    recovery: needsRecovery ? recover(true) : run.recovery },
               );
             };
             if (issued) void settledPhase(room, issued).then(settle);
@@ -322,7 +328,7 @@ function InteractiveThread({
             }
             if (status.type === "done") recordSavedTurn();
             if (status.type === "error" && pick.original && runKey.current === attempt)
-              draft.current(pick.original);
+              draft.current(pick.original, pick.remainder);
             update((run) => {
               if (run.phase === "stopping") return run;
               switch (status.type) {
@@ -370,7 +376,7 @@ function InteractiveThread({
           } catch (reason) {
             if (!init.signal?.aborted) {
               update((run) => ({ ...run, phase: "failed", recovery: recover(true) }));
-              if (pick.original && runKey.current === attempt) draft.current(pick.original);
+              if (pick.original && runKey.current === attempt) draft.current(pick.original, pick.remainder);
             }
             throw reason;
           }
@@ -384,7 +390,7 @@ function InteractiveThread({
                   : "CLI 연결에 실패했습니다.";
             const deliveryUnknown = res.ok || res.status === 502 || res.status === 504;
             update((run) => ({ ...run, phase: "failed", recovery: recover(deliveryUnknown, message) }));
-            if (runKey.current === attempt) draft.current(pick.original || last.content);
+            if (runKey.current === attempt) draft.current(pick.original || last.content, pick.remainder);
             throw new Error(message);
           }
           return new Response(cliEventStream(res.body, run.threadId, run.runId, onStatus), {
@@ -419,8 +425,12 @@ function InteractiveThread({
     return { adapters: { history: adapter }, historyTimes };
   });
   const runtime = useAgUiRuntime({ agent, adapters, onError: setError });
-  draft.current = (text) => {
-    if (!runtime.thread.composer.getState().text) runtime.thread.composer.setText(text);
+  draft.current = (text, remainder) => {
+    const composer = runtime.thread.composer;
+    const current = composer.getState().text;
+    if (current && current !== text && current !== remainder) return false;
+    composer.setText(text);
+    return true;
   };
 
   const schedule = useScheduleComposer();
@@ -449,6 +459,7 @@ function InteractiveThread({
       savePreference: !activeRoom.current || !preference || preferenceError,
     };
     composer.send();
+    if (remainder) draft.current(remainder);
   }
 
   async function prepareInput(onOrdinary: () => void, explicitMessage?: string) {
@@ -476,7 +487,7 @@ function InteractiveThread({
         return;
       }
       if (composer.getState().text !== source || !ready) return;
-      const destination = { engine, effort, model, recentLimit: includeRecent ? recentTurns : 0 };
+      const destination = { engine, effort, model, fast, recentLimit: includeRecent ? recentTurns : 0 };
       if (length <= CLI_TEXT_LIMIT) {
         send(source.trim(), destination, undefined, source);
         return;
@@ -501,6 +512,7 @@ function InteractiveThread({
       plan.engine !== engine ||
       plan.effort !== effort ||
       plan.model !== model ||
+      plan.fast !== fast ||
       plan.recentLimit !== (includeRecent ? recentTurns : 0)
     )
       return;
@@ -570,7 +582,7 @@ function InteractiveThread({
           aria-label={ui("채팅 메시지")}
           tabIndex={0}
           scrollToBottomOnRunStart={false}
-          className={`${layout.scrollGutter} focus-visible:outline-ring min-h-0 min-w-0 flex-1 overflow-y-auto py-4 focus-visible:outline-2 focus-visible:-outline-offset-2`}
+          className={`${layout.scrollGutter} focus-visible:outline-ring min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain py-4 focus-visible:outline-2 focus-visible:-outline-offset-2`}
         >
           <div data-reading-column="messages" className={`${layout.readingColumn} space-y-4`}>
             {children}
@@ -628,7 +640,7 @@ function InteractiveThread({
             memory={memory}
           />
         )}
-        <div ref={composerViewport} className={`${layout.scrollGutter} max-h-full shrink-0 overflow-y-auto`}>
+        <div ref={composerViewport} className={`${layout.scrollGutter} max-h-[65%] shrink-0 overflow-y-auto overscroll-contain`}>
           <div data-reading-column="composer" className={`${layout.readingColumn} mb-3 min-w-0 space-y-2`}>
             <ThreadPrimitive.ScrollToBottom
               asChild
@@ -674,8 +686,14 @@ function InteractiveThread({
                   <p>{ui("다시 보내기 전에 이 방에 저장된 응답과 마지막 실행 상태를 확인하세요.")}</p>
                 )}
                 <Button type="button" size="sm" variant="outline" onClick={() => {
-                  draft.current(current.recovery!.text);
-                  document.getElementById("cli-message-input")?.focus();
+                  const recovery = current.recovery!;
+                  if (!draft.current(recovery.text, recovery.remainder)) {
+                    const composer = runtime.thread.composer;
+                    const existing = composer.getState().text;
+                    composer.setText(recovery.submitted + "\n" + existing);
+                  }
+                  setCurrent((run) => run?.recovery === recovery ? { ...run, recovery: undefined } : run);
+                  document.getElementById("cli-message-input")?.focus({ preventScroll: true });
                 }}>{ui("초안으로 돌아가기")}</Button>
               </section>
             )}
@@ -744,34 +762,19 @@ function InteractiveThread({
                 }
               />
             )}
-            {current?.run && current.followup && (
-              <CliFollowup
-                engineLabel={runnerLabel(current.engine)}
-                key={current.run}
-                endpoint={`/api/workbench/runtime/rooms/${current.room}/cli-runs/${current.run}/input`}
-                onSchedule={(text, clearConfirmedInput) =>
-                  schedule.intercept(text, async () => current.room, clearConfirmedInput)
-                }
-                disabled={
-                  !!current.question ||
-                  (current.phase !== "running" && current.phase !== "connecting")
-                }
-                finished={!live}
-                onMoveDraft={(text) => {
-                  const composer = runtime.thread.composer;
-                  const existing = composer.getState().text;
-                  composer.setText([existing, text].filter(Boolean).join("\n"));
-                }}
-              />
-            )}
             <Composer
               engines={available}
               engine={engine}
               model={model}
               effort={effort}
+              fast={fast}
+              onFast={setPreferFast}
               ready={ready}
               checking={checking}
               busy={busy}
+              current={current}
+              onSchedule={(room, text, clearConfirmedInput) =>
+                schedule.intercept(text, async () => room, clearConfirmedInput)}
               recentTurns={recentTurns}
               includeRecent={includeRecent}
               onRecent={setIncludeRecent}
@@ -804,9 +807,13 @@ function Composer({
   engine,
   model,
   effort,
+  fast,
+  onFast,
   ready,
   checking,
   busy,
+  current,
+  onSchedule,
   recentTurns,
   includeRecent,
   onRecent,
@@ -823,9 +830,13 @@ function Composer({
   engine: string;
   model?: string;
   effort: Effort;
+  fast: boolean;
+  onFast: (enabled: boolean) => void;
   ready: boolean;
   checking: boolean;
   busy: boolean;
+  current: CurrentRun | null;
+  onSchedule: (room: string, text: string, clearConfirmedInput: () => void) => Promise<boolean>;
   recentTurns: number;
   includeRecent: boolean;
   onRecent: (yes: boolean) => void;
@@ -839,40 +850,55 @@ function Composer({
   onSubmit: (onOrdinary: () => void, explicitMessage?: string) => Promise<void>;
 }) {
   const ui = useWorkspaceText();
+  const aui = useAui();
   const running = useAuiState((s) => s.thread.isRunning);
   const text = useAuiState((s) => s.composer.text);
-  const canSend = useAuiState((s) => s.composer.canSend) && !!text.trim();
+  const composerCanSend = useAuiState((s) => s.composer.canSend);
+  const active = busy || running;
+  const followupEnabled = !!(current?.run && current.followup && !current.question &&
+    (current.phase === "running" || current.phase === "connecting"));
+  const followup = useCliFollowup({
+    endpoint: current?.run && current.followup
+      ? `/api/workbench/runtime/rooms/${current.room}/cli-runs/${current.run}/input`
+      : undefined,
+    enabled: followupEnabled,
+    getText: () => aui.composer.getState().text,
+    setText: (value) => aui.composer.setText(value),
+    onSchedule: (source, clear) => current ? onSchedule(current.room, source, clear) : Promise.resolve(false),
+  });
   const fallback = useScheduleFallback(text);
   const localSchedule = isScheduleComposerCandidate(text) && !fallback.ordinary;
-  const readyToSend = ready || localSchedule;
+  const readyToSend = active ? followupEnabled : composerCanSend && (ready || localSchedule);
+  const pending = preparing || followup.waiting;
+  const selectedEngine = engines.find((item) => item.id === engine);
   const review =
     plan?.source === text &&
     plan.engine === engine &&
     plan.effort === effort &&
     plan.model === model &&
+    plan.fast === fast &&
     plan.recentLimit === (includeRecent ? recentTurns : 0) &&
     ready &&
-    !busy
+    !active
       ? plan
       : null;
-  const label = engine ? runnerLabel(engine) : "";
-  const selectedEngine = engines.find((item) => item.id === engine);
+  const label = runnerLabel(active && current ? current.engine : engine);
+  const inputReview = followup.review ?? review;
+  const canSubmit = Boolean(text.trim() && readyToSend && !pending && !inputReview);
+
+  function submit(explicitMessage?: string) {
+    if (!canSubmit) return;
+    const onOrdinary = fallback.onOrdinary();
+    if (active) void followup.send(onOrdinary, explicitMessage);
+    else void onSubmit(onOrdinary, explicitMessage);
+  }
   return (
     <div className="grid gap-1">
       <ComposerPrimitive.Root
         className={`${layout.composer} rounded-dialog grid min-w-0 gap-1 border p-2`}
         onSubmit={(event) => {
           event.preventDefault();
-          if (
-            !fallback.ordinary &&
-            readyToSend &&
-            canSend &&
-            !running &&
-            !busy &&
-            !preparing &&
-            !review
-          )
-            void onSubmit(fallback.onOrdinary());
+          if (!fallback.ordinary) submit();
         }}
       >
         <ComposerPrimitive.Input
@@ -882,18 +908,21 @@ function Composer({
           aria-describedby="cli-composer-scope"
           cancelOnEscape={false}
           placeholder={ui("에이전트에게 보낼 메시지")}
-          submitMode={
-            !fallback.ordinary && readyToSend && !busy && !preparing && !review ? "enter" : "none"
-          }
-          disabled={running}
+          submitMode={!active && !fallback.ordinary && canSubmit ? "enter" : "none"}
+          onKeyDown={(event) => {
+            if (!active || !canSubmit || fallback.ordinary || event.key !== "Enter" ||
+              event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+            event.preventDefault();
+            submit();
+          }}
         />
-        {review && (
+        {inputReview && (
           <InputPlanReview
-            key={review.id}
-            plan={review}
+            key={inputReview.id}
+            plan={inputReview}
             label={label}
-            onClose={onClosePlan}
-            onConfirm={onConfirmFragment}
+            onClose={active ? followup.closeReview : onClosePlan}
+            onConfirm={active ? (fragment) => void followup.send(fallback.onOrdinary(), undefined, fragment) : onConfirmFragment}
           />
         )}
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-1 pb-1">
@@ -904,38 +933,36 @@ function Composer({
             model={model}
             onModelChange={onModel}
             effort={effort}
-            disabled={running || checking || preparing}
+            fast={fast}
+            onFastChange={onFast}
+            disabled={active || checking || pending}
             onEngineChange={onEngine}
             onEffortChange={onEffort}
             recent={recentTurns > 0 ? {
-              turns: recentTurns, included: includeRecent, disabled: running || preparing, onChange: onRecent,
+              turns: recentTurns, included: includeRecent, disabled: active || pending, onChange: onRecent,
             } : undefined}
           />
-          {running ? (
-            <ComposerPrimitive.Cancel asChild>
-              <Button size="decision" variant="outline">{ui("실행 중지")}
+          <div className="ml-auto flex items-center gap-1">
+            {running && (
+              <ComposerPrimitive.Cancel asChild>
+                <Button size="sm" variant="ghost">{ui("실행 중지")}</Button>
+              </ComposerPrimitive.Cancel>
+            )}
+            {!inputReview && (
+              <Button
+                type={fallback.ordinary ? "button" : "submit"}
+                onClick={fallback.ordinary ? () => submit(text) : undefined}
+                size="sm"
+                disabled={!canSubmit}
+              >
+                {pending ? ui("입력 확인 중…")
+                  : localSchedule ? ui("예약 제안 보기")
+                  : followupEnabled ? ui(fallback.ordinary ? "일반 추가 입력 보내기" : "추가 입력 보내기")
+                  : fallback.ordinary ? ui("{0}로 일반 메시지 보내기", [label || "CLI"])
+                  : label ? ui("{0}로 보내기", [label]) : ui("CLI에 보내기")}
               </Button>
-            </ComposerPrimitive.Cancel>
-          ) : !review ? (
-            <Button
-              type={fallback.ordinary ? "button" : "submit"}
-              onClick={
-                fallback.ordinary ? () => void onSubmit(fallback.onOrdinary(), text) : undefined
-              }
-              size="decision"
-              disabled={!readyToSend || !canSend || busy || preparing}
-            >
-              {preparing
-                ? ui("입력 확인 중…")
-                : fallback.ordinary
-                  ? ui("{0}로 일반 메시지 보내기", [label || "CLI"])
-                  : localSchedule
-                    ? ui("예약 제안 보기")
-                    : label
-                      ? ui("{0}로 보내기", [label])
-                      : ui("CLI에 보내기")}
-            </Button>
-          ) : null}
+            )}
+          </div>
         </div>
       </ComposerPrimitive.Root>
       {fallback.ordinary && (
@@ -943,11 +970,18 @@ function Composer({
           {ordinaryScheduleNotice}
         </p>
       )}
+      {followup.error && <p role="alert" className="text-meta text-status-danger px-2">{ui(followup.error)}</p>}
+      {followup.receipt && (
+        <details className="text-meta px-2">
+          <summary>{ui("추가 입력을 받았습니다 · 가명 본문")}</summary>
+          <p className="wrap-anywhere whitespace-pre-wrap">{followup.receipt}</p>
+        </details>
+      )}
       <p
         id="cli-composer-scope"
         className="text-meta text-muted-foreground px-2 pb-1 wrap-anywhere"
       >
-        {localSchedule ? (
+        {active && !followupEnabled ? ui("실행이 끝날 때까지 초안을 작성할 수 있습니다.") : localSchedule ? (
           ui("POOKA에서 예약 요청을 확인합니다.")
         ) : (
           <>

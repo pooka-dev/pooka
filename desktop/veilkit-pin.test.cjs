@@ -9,7 +9,7 @@ const stageVeilkit = require("./stage-veilkit.cjs");
 const release = require("./veilkit-lock.json");
 const candidate = resolvePin("na-qualification");
 
-test("the stable selector is independent of an equal-version qualification wheel", () => {
+test("the stable selector is independent of the qualification wheels", () => {
   const selection = process.env.POOKA_VEILKIT_PIN;
   delete process.env.POOKA_VEILKIT_PIN;
   try {
@@ -17,15 +17,16 @@ test("the stable selector is independent of an equal-version qualification wheel
   } finally {
     if (selection !== undefined) process.env.POOKA_VEILKIT_PIN = selection;
   }
-  assert.equal(candidate.version, release.version);
+  assert.equal(release.version, "0.1.1");
   assert.notEqual(candidate.commit, release.commit);
   assert.match(candidate.sha256, /^[a-f0-9]{64}$/);
   assert.equal(candidate.localOnly, true);
-  assert.equal(release.officeKnownValues, undefined);
+  assert.match(release.moduleSha256, /^[a-f0-9]{64}$/);
+  assert.equal(release.officeKnownValues, true);
   assert.equal(resolvePin("qualification").version, "0.1.1rc2");
 });
 
-test("staging rejects wheel substitutions and selects by commit even at the same version", {
+test("staging rejects wheel substitutions and selects by commit", {
   skip: !process.env.POOKA_VEILKIT_SOURCE || !process.env.POOKA_VEILKIT_TEST_PYTHON,
 }, () => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "pooka-veilkit-pin-"));

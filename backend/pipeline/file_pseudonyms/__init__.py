@@ -36,6 +36,7 @@ RESERVED = re.compile(r"\[\s*file[ _-]*pii", re.IGNORECASE)
 _XLSX_PATH_PREFIX = "pooka-xlsx-path-v1:"
 XLSX_PATH_REFERENCE = re.compile(_XLSX_PATH_PREFIX + r"[0-9a-f]{32}")
 OFFICE_SCOPE_REFERENCE = re.compile(SCOPE_PREFIX.decode("ascii") + r"[0-9a-f]{32}")
+TEXT_KEYSET_REFERENCE = re.compile(r"pooka-veilkit-text-v1:([0-9a-f]{32})")
 Detector = Callable[[str], Sequence[tuple[int, int]]]
 TermCheck = Callable[[str], bool]
 _MAX_VALUES = 8192
@@ -58,12 +59,22 @@ class Vault:
         *,
         excel_paths: dict[str, str] | None = None,
         office_scopes: dict[str, OfficeScope] | None = None,
+        text_keysets: dict[str, tuple[str, ...]] | None = None,
     ) -> None:
         self.entries = dict(entries or {})
         self.excel_paths = dict(excel_paths or {})
         self.office_scopes = dict(office_scopes or {})
+        self.text_keysets = dict(text_keysets or {})
+        self._text_keyset_size = sum(map(len, self.text_keysets.values()))
         if (
             self._size() > _MAX_VALUES
+            or any(
+                not re.fullmatch(r"[0-9a-f]{32}", key)
+                or not values
+                or not all(isinstance(value, str) and value for value in values)
+                or sum(map(len, values)) > _MAX_TEXT
+                for key, values in self.text_keysets.items()
+            )
             or any(
                 not TOKEN.fullmatch(token) or not value or len(value) > _MAX_TEXT
                 for token, value in self.entries.items()
@@ -117,6 +128,9 @@ class Vault:
             self._by_value[key] = token
         return token
 
+    def has_shared_token(self, value: str) -> bool:
+        return ("", value) in self._by_value
+
     def remember_excel_path(self, path: str) -> bytes:
         self._check_capacity()
         reference = _XLSX_PATH_PREFIX + uuid4().hex
@@ -128,7 +142,19 @@ class Vault:
             raise FileProtectionError("방의 파일 복원 한도에 도달했습니다.")
 
     def _size(self) -> int:
-        return len(self.entries) + len(self.excel_paths) + len(self.office_scopes)
+        return (
+            len(self.entries)
+            + len(self.excel_paths)
+            + len(self.office_scopes)
+            + self._text_keyset_size
+        )
+
+    def remember_text_keyset(self, key: str, values: tuple[str, ...]) -> None:
+        if values:
+            if key in self.text_keysets or self._size() + len(values) > _MAX_VALUES:
+                raise FileProtectionError("방의 파일 복원 한도에 도달했습니다.")
+            self.text_keysets = {**self.text_keysets, key: values}
+            self._text_keyset_size += len(values)
 
     def scoped_tokens(self) -> set[str]:
         return {token for scope in self.office_scopes.values() for token in scope.tokens}
@@ -320,7 +346,12 @@ def mask(
     scope: OfficeScope | None = None
     changed = 0
     inspected = 0
-    working = Vault(vault.entries, excel_paths=vault.excel_paths, office_scopes=vault.office_scopes)
+    working = Vault(
+        vault.entries,
+        excel_paths=vault.excel_paths,
+        office_scopes=vault.office_scopes,
+        text_keysets=vault.text_keysets,
+    )
     removed_parts: tuple[str, ...] = ()
     editor_terms: EditorTerms | None = None
     path_terms: ExcelPathTerms | None = None
@@ -625,7 +656,10 @@ def mask(
                 editor_terms.close()
                 editor_terms = None
             working = Vault(
-                vault.entries, excel_paths=vault.excel_paths, office_scopes=vault.office_scopes
+                vault.entries,
+                excel_paths=vault.excel_paths,
+                office_scopes=vault.office_scopes,
+                text_keysets=vault.text_keysets,
             )
             working._by_value.clear()
             changed = inspected = 0

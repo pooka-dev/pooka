@@ -12,14 +12,14 @@ import { Sidebar } from "./sidebar";
 export function DashboardFrame({ children }: { children: ReactNode }) {
   const chat = useActiveRoute()(ROUTES.CHAT);
   return (
-    <div className="flex h-dvh min-w-0 flex-col">
+    <div data-app-frame className="flex h-dvh min-h-0 min-w-0 flex-col overflow-clip">
       {!chat && <Sidebar><Header /></Sidebar>}
       <main
         id="main"
         tabIndex={-1}
         className={cn(
           "flex min-h-0 min-w-0 flex-1 flex-col",
-          chat ? "overflow-hidden" : "overflow-auto px-3 py-4 sm:px-6 sm:pt-8 lg:pb-8",
+          chat ? "overflow-clip" : "overflow-auto overscroll-contain px-3 py-4 sm:px-6 sm:pt-8 lg:pb-8",
         )}
       >
         <PageTransition>{children}</PageTransition>

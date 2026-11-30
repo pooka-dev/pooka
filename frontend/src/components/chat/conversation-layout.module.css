@@ -1,10 +1,10 @@
 .layout {
   container: pooka-chat / inline-size;
-  background: color-mix(in oklab, var(--color-background) 26%, var(--color-card));
+  background: var(--color-background);
 }
 
 .sidebarSurface {
-  background: var(--color-background);
+  background: color-mix(in oklab, var(--color-background), var(--color-muted) 32%);
 }
 
 .toolbar {

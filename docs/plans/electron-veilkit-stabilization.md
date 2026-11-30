@@ -2,7 +2,7 @@
 
 - 기준일 2026-11-30
 - 기준 코드 POOKA `develop`의 `fb8121c`
-- 상태 계획. 스크롤과 파일 처리의 실패 조건은 설치본에서 재현해 확정한다.
+- 상태 구현 완료. macOS 로컬 설치본 검증을 마쳤으며 Windows 실기기 검증이 남아 있다.
 
 사용자는 Electron 앱에서 응답을 받는 동안 하단 채팅 입력창에 내용을 덧붙인다. 긴 대화에서도 메시지 목록 안에서 스크롤하고, 같은 방의 문서 작업대에서 가명 사본을 만들어 저장한 뒤 앱을 다시 열어 원래 값을 복원한다.
 
@@ -32,12 +32,12 @@
 
 macOS의 병행 경로는 Swift AppKit과 시스템 `WKWebView` 후보로 구현돼 있다. 앱 실행·패키징·인수 경로를 기존 Electron으로 통일한다. Electron 창·트레이·서버·예약의 동작을 확인하고, WebKit 후보의 전용 빌드 타깃, 소스, 검증과 후보 전용 세션·스테이징 분기를 제거한다. 공용 루프백 인증, 서버·예약, 사용자 설정과 브라우저 호환성 테스트는 각 호출처로 확인한다. [후보 ADR](../adr/0010-macos-system-webkit.md) · [스테이징](../../desktop/stage.cjs) · [웹 서버](../../desktop/web.cjs) · [Python 사이드카](../../desktop/sidecar.py)
 
-- WebKit 후보는 별도 프로필을 사용한다. 정리 전에 이전이 필요한 후보 데이터가 있는지 확인한다. 필요한 경우 원래 프로필의 백업과 내보내기 범위를 먼저 정한다. Electron에서 이미 작성한 채팅·첨부·설정·복원 금고는 기존 앱 프로필로 다시 열어 확인한다. [후보 프로필 안내](../../desktop/webkit/README.md)
+- WebKit 후보는 별도 프로필을 사용한다. 정리 전에 이전이 필요한 후보 데이터가 있는지 확인한다. 필요한 경우 원래 프로필의 백업과 내보내기 범위를 먼저 정한다. Electron에서 이미 작성한 채팅·첨부·설정·복원 금고는 기존 앱 프로필로 다시 열어 확인한다. [후보 프로필 안내](../adr/0010-macos-system-webkit.md#2026-11-30-후보-종료)
 - **수용 기준**은 macOS arm64 DMG와 Windows x64 NSIS가 각각 Electron 경로로 빌드되고, 첫 실행·기존 프로필 재열기·창 닫기·트레이 복귀·화면 메모리 해제·예약 처리·종료가 동작하는 것이다. 같은 장비와 합성 업무로 Electron 변경 전후의 콜드 스타트, 유휴, 화면 해제, 문서 처리 피크를 기록한다. 후보 종료 결정과 측정 범위를 ADR에 남긴다. [설치·업데이트 절차](../desktop-release.md) · [메모리 측정](../testing.md#desktop-process-tree-memory)
 
 ## 4. VeilKit OSS 0.1.1로 파일 가명 처리와 복원 연결
 
-도입 기준은 VeilKit OSS 안정판 `v0.1.1`의 커밋 `806320c66a3bb8ad29d1ec5d0e52d99fc180e1fe`다. POOKA 설치본은 `0.1.0`의 정형 탐지와 키셋 암호화를 사용하며, 파일의 `mask`·`verify`·`restore`는 POOKA 파이프라인이 수행한다. `0.1.1`에는 텍스트와 형식별 공개 `veil`·`unveil` API가 있다. 확인 시점에 GitHub 릴리스 첨부 wheel이 없어 태그 소스로 빌드하는 경로를 기준으로 잡는다. [VeilKit v0.1.1 릴리스](https://github.com/pooka-dev/veilkit-oss/releases/tag/v0.1.1) · [upstream API](https://github.com/pooka-dev/veilkit-oss/blob/806320c66a3bb8ad29d1ec5d0e52d99fc180e1fe/README.md) · [현재 번들 잠금](../../desktop/veilkit-lock.json)
+도입 기준은 VeilKit OSS 안정판 `v0.1.1`의 커밋 `806320c66a3bb8ad29d1ec5d0e52d99fc180e1fe`다. 작업 전 POOKA 설치본은 `0.1.0`의 정형 탐지와 키셋 암호화를 사용하며, 파일의 `mask`·`verify`·`restore`는 POOKA 파이프라인이 수행한다. `0.1.1`에는 텍스트와 형식별 공개 `veil`·`unveil` API가 있다. 확인 시점에 GitHub 릴리스 첨부 wheel이 없어 태그 소스로 빌드하는 경로를 기준으로 잡는다. [VeilKit v0.1.1 릴리스](https://github.com/pooka-dev/veilkit-oss/releases/tag/v0.1.1) · [upstream API](https://github.com/pooka-dev/veilkit-oss/blob/806320c66a3bb8ad29d1ec5d0e52d99fc180e1fe/README.md) · [현재 번들 잠금](../../desktop/veilkit-lock.json)
 
 1. Electron 설치본과 소스 실행에서 같은 합성 TXT·DOCX·XLSX·HWPX로 실패를 재현한다. 파일 선택 → 가명 사본 생성 → 저장 → 사본 검사 → 앱 재시작 → 같은 방에서 복원 → 복원본 다운로드 순서로 확인한다. `FILE_NER_REQUIRED`와 형식 차단, 키셋 조회, 응답·다운로드 오류를 구분해 실패 지점을 기록한다. 현재 E2E는 탐지기 미설치 거절과 생성 성공을 모두 허용하므로 설치본에서 전체 성공 경로를 따로 검증한다. 일반 채팅의 발신 마스킹·응답 복원도 합성 CLI로 확인해 어느 경로에서 실패하는지 구분한다. [현재 E2E](../../frontend/e2e/workbench.spec.ts) · [재인수 절차](../desktop-office-reacceptance.md) · [채팅 마스킹 사양](../specs/protected-runtime.md#마스킹과-전송-전-확인)
 2. 태그에 고정한 VeilKit 소스에서 필요한 wheel을 빌드한다. MD·TXT·CSV·DOCX·XLSX·HWPX 각각에 필요한 공개 API와 Python 의존성, macOS arm64·Windows x64 네이티브 wheel 필요 여부를 확인한다. 플랫폼별 해시와 라이선스를 번들에 기록하고, 실제 설치본이 고정한 패키지를 가져오는지 확인한다. 형식과 앱 기능은 현재 지원 목록을 기준으로 검증한다. [현재 스테이징](../../desktop/stage-veilkit.cjs) · [번들 검사](../../desktop/verify_bundle.py)
@@ -50,3 +50,12 @@ macOS의 병행 경로는 Swift AppKit과 시스템 `WKWebView` 후보로 구현
 2. 파일 왕복 복구, 입력창 통합, 앱 외곽 스크롤 수정, WebKit 경로 정리를 각각 검토 가능한 변경으로 진행한다. 앱 루트 스크롤은 입력창 통합 뒤 다시 검사한다.
 3. 로컬에서 `make lint`, `make test`, 프런트엔드 `lint`·`type-check`·`test:run`과 Chromium 회귀, `npm --prefix desktop test`를 실행한다. 최종 Electron 설치본에서는 `npm --prefix desktop run test:smoke`와 VeilKit 파일 왕복을 실행한다. 증거에 앱 커밋, OS·아키텍처, 설치 파일과 wheel 해시, 형식별 결과를 남긴다. [검증 가이드](../testing.md)
 4. 검증된 동작을 데스크톱·보호 실행 사양에 반영하고, WebKit 후보 종료와 VeilKit 전환 결정을 ADR에 연결한다. 구현 PR에 로컬 검증 결과를 기록하고 독립 리뷰를 받는다. [ADR 목록](../adr/README.md) · [PR 양식](../../.github/pull_request_template.md)
+
+## 2026-12-01 검증 기록
+
+- macOS arm64의 Electron DMG를 읽기 전용으로 열고 임시 프로필에서 설치본 스모크를 두 번 기동했다. 생성한 Word 보고서를 채팅 카드와 **작업 파일**에서 각각 열었다. 트레이의 화면 메모리 해제·재열기, 예약, 기존 프로필, TXT 가명 사본 검사와 재시작 후 복원을 확인했다.
+- 번들 Python에서 합성 MD·TXT·CSV·DOCX·XLSX·HWPX를 각각 가명 처리하고 검사했다. 보호값의 잔류를 확인한 뒤 방 금고를 암호화하고 다시 읽어 복원했다. TXT는 VeilKit의 공개 토큰 API로 처리하고, Office는 고정 VeilKit 매처와 POOKA 구조 검사를 함께 사용했다.
+- 실제 설치된 CLI의 모델 목록으로 GPT-6.2-Sol, 제공 설명, 여섯 노력 수준과 Fast를 화면에서 확인했다. Codex App Server는 GPT-6.2-Sol의 `priority` 티어를 반환했다. 합성 CLI는 같은 작성란의 추가 입력 중복 방지, 한국어 조합 중 발신 방지, 분할 전송의 성공·실패 후 초안을 검증했다.
+- 브라우저 720×520 창에서 문서 시트를 열고 닫았다. 긴 메시지를 PageDown으로 이동했을 때 메시지 영역만 움직였고 앱 루트의 가로·세로 스크롤 범위는 0이었다.
+- 백엔드 전체 테스트, 고정 한국어 NER 파일 테스트, 프런트엔드 단위 테스트와 Chromium 회귀 2건, 데스크톱 단위·설치본 스모크를 통과했다. 플랫폼과 옵션에 따라 건너뛴 테스트는 각 러너가 보고한다.
+- 남은 인수는 Windows x64 NSIS 실기기, Office·한컴 편집기의 가명 사본 재저장, 같은 장비의 변경 전후 메모리 비교다. Office 재저장 시 ZIP 주석이 제거되면 사본 전용 검사와 링크·ID 복원 범위가 줄어든다. [파일 복원 사양](../specs/protected-runtime.md#파일-가명-사본과-복원)

@@ -1,5 +1,8 @@
 {
   "repository": "https://github.com/pooka-dev/veilkit-oss.git",
-  "commit": "7b319f1c8e42866a6da25e860f037b8df1818f21",
-  "version": "0.1.0"
+  "commit": "806320c66a3bb8ad29d1ec5d0e52d99fc180e1fe",
+  "version": "0.1.1",
+  "moduleSha256": "cc6a02cddcdeb5757469e513407f0122136926147c2cb6e92c1201811340b5a0",
+  "buildSetuptools": "84.2.1",
+  "officeKnownValues": true
 }

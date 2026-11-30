@@ -47,12 +47,11 @@ from app.db.models.user import User
 from app.db.session import get_db_context
 from app.main import app
 from sqlalchemy import select
-from starlette.responses import JSONResponse, PlainTextResponse
+from starlette.responses import PlainTextResponse
 
 
 async def main():
     token = os.environ.pop("AGENT_KIT_SESSION").encode()
-    native_key = os.environ.pop("POOKA_WEBKIT_SESSION_SECRET", "").encode()
     command.upgrade(Config("alembic.ini"), "head")
     async with get_db_context() as db:
         email = "desktop@pooka.example"
@@ -95,26 +94,6 @@ async def main():
                         scope, receive, send
                     )
                 return
-        if (
-            native_key
-            and scope["type"] == "http"
-            and scope["path"] == "/__pooka/desktop-session"
-        ):
-            presented_key = dict(scope["headers"]).get(b"x-pooka-native-key", b"")
-            if not secrets.compare_digest(presented_key, native_key):
-                await PlainTextResponse("Forbidden", status_code=403)(
-                    scope, receive, send
-                )
-                return
-            if scope["method"] != "POST":
-                await PlainTextResponse("Method Not Allowed", status_code=405)(
-                    scope, receive, send
-                )
-                return
-            await JSONResponse(issue_tokens(), headers={"Cache-Control": "no-store"})(
-                scope, receive, send
-            )
-            return
         if scope["type"] == "lifespan":
 
             async def report_ready(message):
@@ -125,7 +104,7 @@ async def main():
                         + json.dumps(
                             {
                                 "port": listener.getsockname()[1],
-                                **({} if native_key else issue_tokens()),
+                                **issue_tokens(),
                             }
                         ),
                         flush=True,
