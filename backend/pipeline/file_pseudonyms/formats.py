@@ -2339,22 +2339,20 @@ def _xml(
             inspect_structure(value.localname)
         else:
             inspect_name(value)
-        if value.localname in _UNSAFE_TAGS:
+        conditional_formula = excel is not None and excel_catalogue.is_conditional_formula(path)
+        if value.localname in _UNSAFE_TAGS and not conditional_formula:
             raise _unsupported(
                 name
                 if name == "xl/workbook.xml" and value.localname == "AlternateContent"
                 else None
             )
-        worksheet_formula = (
-            excel is not None
-            and node.tag == _X + "f"
-            and (formula_cell := node.getparent()) is not None
-            and excel_catalogue.is_worksheet_cell(
-                excel_catalogue.catalogue_path(name, formula_cell)
-            )
-        )
+        worksheet_formula = excel is not None and excel_catalogue.is_worksheet_formula(path)
         if node.tag == _X + "f" and (not worksheet_formula or len(node)):
             raise _unsupported()
+        if excel_catalogue.invalid_conditional_rule(path, node) or (
+            conditional_formula and (node.attrib or len(node) or not (node.text or "").strip())
+        ):
+            raise _unsupported(name)
         if nodes_to_group := _GROUPS.get(node.tag):
             nodes = [
                 child
@@ -2471,7 +2469,7 @@ def _xml(
                 edits = transform(val, editable)
                 if edits:
                     node.set(key, _apply(val, edits))
-        if worksheet_formula:
+        if worksheet_formula or conditional_formula:
             if node.text:
                 _inspect_formula(node.text, excel, transform, inspect_structure)
         elif (

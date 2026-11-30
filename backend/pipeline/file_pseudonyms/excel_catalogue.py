@@ -198,8 +198,52 @@ _DEFINED_NAME = _WORKBOOK + _qpath("definedNames", "definedName")
 _WORKBOOK_SHEET = _WORKBOOK + _qpath("sheets", "sheet")
 _STYLES = _qpath("styleSheet")
 _WORKSHEET = _qpath("worksheet")
+_SHEET_VIEW = _WORKSHEET + _qpath("sheetViews", "sheetView")
 _ROW = _WORKSHEET + _qpath("sheetData", "row")
 _CELL_PATH = (*_ROW, X + "c")
+_CELL_FORMULA = (*_CELL_PATH, X + "f")
+_MERGES = _WORKSHEET + _qpath("mergeCells")
+_CONDITIONAL = _WORKSHEET + _qpath("conditionalFormatting")
+_CONDITIONAL_RULE = (*_CONDITIONAL, X + "cfRule")
+_CONDITIONAL_FORMULA = (*_CONDITIONAL_RULE, X + "formula")
+_CONDITIONAL_OPERATORS = frozenset(
+    {
+        "between",
+        "notBetween",
+        "equal",
+        "notEqual",
+        "greaterThan",
+        "lessThan",
+        "greaterThanOrEqual",
+        "lessThanOrEqual",
+        "containsText",
+        "notContains",
+        "beginsWith",
+        "endsWith",
+    }
+)
+_CONDITIONAL_TYPES = frozenset(
+    {
+        "cellIs",
+        "expression",
+        "colorScale",
+        "dataBar",
+        "iconSet",
+        "top10",
+        "uniqueValues",
+        "duplicateValues",
+        "containsText",
+        "notContainsText",
+        "beginsWith",
+        "endsWith",
+        "containsBlanks",
+        "notContainsBlanks",
+        "containsErrors",
+        "notContainsErrors",
+        "timePeriod",
+        "aboveAverage",
+    }
+)
 _REVISION = (*_WORKBOOK, REVISION_TAG)
 _SLICER = _STYLES + _qpath("extLst", "ext", _X14 + "slicerStyles")
 _CALC_FEATURE = _WORKBOOK + _qpath(
@@ -211,8 +255,11 @@ _SHEET_PROTECTION = _WORKSHEET + _qpath("sheetProtection")
 _X14_VALIDATION = _WORKSHEET + _qpath(
     "extLst", "ext", _X14 + "dataValidations", _X14 + "dataValidation"
 )
-_SELECTION = _WORKSHEET + _qpath("sheetViews", "sheetView", "selection")
 _STYLE_INDEX = partial(_uint, maximum=65490)
+_OUTLINE = partial(_uint, maximum=7)
+_ZOOM = partial(_uint, minimum=10, maximum=400)
+_PANE = partial(_literal, frozenset({"bottomLeft", "bottomRight", "topLeft", "topRight"}))
+_NONNEGATIVE_DOUBLE = partial(_positive_decimal, maximum=_MAX_DOUBLE)
 
 _ATTRIBUTES: dict[ElementPath, AttributeRules] = {
     _WORKBOOK + _qpath("fileVersion"): {"rupBuild": partial(_pattern, _BUILD)},
@@ -263,23 +310,98 @@ _ATTRIBUTES: dict[ElementPath, AttributeRules] = {
         "max": _COLUMN,
         "width": partial(_positive_decimal, maximum=Decimal(255)),
         "customWidth": _BOOL,
+        "hidden": _BOOL,
+        "bestFit": _BOOL,
+        "phonetic": _BOOL,
+        "outlineLevel": _OUTLINE,
+        "collapsed": _BOOL,
         "style": _STYLE_INDEX,
     },
     _WORKSHEET + _qpath("sheetFormatPr"): {
         "baseColWidth": partial(_uint, maximum=255),
         "defaultColWidth": _default_column_width,
         "defaultRowHeight": partial(_positive_decimal, maximum=Decimal("409.5")),
+        "customHeight": _BOOL,
+        "zeroHeight": _BOOL,
+        "thickTop": _BOOL,
+        "thickBottom": _BOOL,
+        "outlineLevelRow": _OUTLINE,
+        "outlineLevelCol": _OUTLINE,
     },
-    _WORKSHEET + _qpath("sheetViews", "sheetView"): {
-        "tabSelected": _BOOL,
-        "zoomScale": partial(_uint, minimum=10, maximum=400),
+    _SHEET_VIEW: {
+        **dict.fromkeys(
+            (
+                "windowProtection",
+                "showFormulas",
+                "showGridLines",
+                "showRowColHeaders",
+                "showZeros",
+                "rightToLeft",
+                "tabSelected",
+                "showRuler",
+                "showOutlineSymbols",
+                "defaultGridColor",
+                "showWhiteSpace",
+            ),
+            _BOOL,
+        ),
+        **dict.fromkeys(
+            ("zoomScale", "zoomScaleNormal", "zoomScaleSheetLayoutView", "zoomScalePageLayoutView"),
+            _ZOOM,
+        ),
+        "workbookViewId": _U32,
+        "view": partial(_literal, frozenset({"normal", "pageBreakPreview", "pageLayout"})),
+        "topLeftCell": _cell_ref,
+        "colorId": partial(_uint, maximum=64),
     },
-    _SELECTION: {"activeCell": _cell_ref, "sqref": _ranges},
+    (*_SHEET_VIEW, X + "selection"): {
+        "activeCell": _cell_ref,
+        "sqref": _ranges,
+        "pane": _PANE,
+        "activeCellId": _U32,
+    },
+    _MERGES: {"count": _U32},
+    (*_MERGES, X + "mergeCell"): {"ref": _range_ref},
+    _WORKSHEET + _qpath("pageMargins"): dict.fromkeys(
+        ("left", "right", "top", "bottom", "header", "footer"), _NONNEGATIVE_DOUBLE
+    ),
+    _WORKSHEET + _qpath("pageSetup"): {
+        **dict.fromkeys(
+            (
+                "paperSize",
+                "firstPageNumber",
+                "fitToWidth",
+                "fitToHeight",
+                "horizontalDpi",
+                "verticalDpi",
+                "copies",
+            ),
+            _U32,
+        ),
+        **dict.fromkeys(
+            ("useFirstPageNumber", "blackAndWhite", "draft", "usePrinterDefaults"), _BOOL
+        ),
+        "scale": partial(_uint, minimum=10, maximum=400),
+        "orientation": partial(_literal, frozenset({"default", "portrait", "landscape"})),
+    },
     _ROW: {
         "ht": partial(_positive_decimal, maximum=Decimal("409.5")),
         "r": partial(_uint, minimum=1, maximum=_MAX_ROW),
         "s": _STYLE_INDEX,
         "spans": _spans,
+        "outlineLevel": _OUTLINE,
+        **dict.fromkeys(
+            (
+                "customFormat",
+                "hidden",
+                "customHeight",
+                "collapsed",
+                "thickTop",
+                "thickBot",
+                "ph",
+            ),
+            _BOOL,
+        ),
     },
     _SHEET_PROTECTION: {
         "hashValue": _hash_value,
@@ -291,6 +413,25 @@ _ATTRIBUTES: dict[ElementPath, AttributeRules] = {
         "r": _cell_ref,
         "s": _STYLE_INDEX,
         "t": partial(_literal, frozenset({"b", "d", "e", "inlineStr", "n", "s", "str"})),
+    },
+    _CELL_FORMULA: {
+        "ref": _range_ref,
+        "t": partial(_literal, frozenset({"normal", "array", "shared", "dataTable"})),
+        "si": _U32,
+        "aca": _BOOL,
+        "ca": _BOOL,
+        "bx": _BOOL,
+    },
+    _CONDITIONAL: {"sqref": _ranges, "pivot": _BOOL},
+    _CONDITIONAL_RULE: {
+        "type": partial(_literal, _CONDITIONAL_TYPES),
+        "operator": partial(_literal, _CONDITIONAL_OPERATORS),
+        "priority": partial(_uint, minimum=1, maximum=2**31 - 1),
+        "dxfId": _U32,
+        "rank": partial(_uint, minimum=1, maximum=_UINT32),
+        "stopIfTrue": _BOOL,
+        "percent": _BOOL,
+        "bottom": _BOOL,
     },
 }
 _BUILTIN_NAMES: dict[ElementPath, dict[str, frozenset[str]]] = {
@@ -326,7 +467,7 @@ _EXT_PATH = _qpath("extLst", "ext")
 _TAGS = (
     {path[-1] for path in (*_ATTRIBUTES, *_BUILTIN_NAMES)}
     | {tag for extensions in _EXTENSIONS.values() for tag in extensions.values()}
-    | {X + "ext", X + "name", X + "definedName"}
+    | {X + "ext", X + "name", X + "definedName", X + "formula"}
 )
 _PART_ROOT = {"xl/workbook.xml": _WORKBOOK[0], "xl/styles.xml": _STYLES[0]}
 
@@ -334,6 +475,7 @@ _PART_ROOT = {"xl/workbook.xml": _WORKBOOK[0], "xl/styles.xml": _STYLES[0]}
 class FormatReferences:
     def __init__(self, root: etree._Element | None) -> None:
         self.cell_formats = 0
+        self.differential_formats = 0
         self.fills = 0
         self.custom_formats: Counter[str] = Counter()
         self._format_codes: dict[str, str] = {}
@@ -341,6 +483,9 @@ class FormatReferences:
         self._base_xfs: tuple[etree._Element, ...] = ()
         if root is not None and root.tag == X + "styleSheet":
             self.fills = len(root.findall(f"{X}fills/{X}fill"))
+            dxfs = root.findall(X + "dxfs")
+            if len(dxfs) == 1 and all(child.tag == X + "dxf" for child in dxfs[0]):
+                self.differential_formats = len(dxfs[0])
             cell_formats = root.findall(X + "cellXfs")
             if len(cell_formats) == 1 and all(child.tag == X + "xf" for child in cell_formats[0]):
                 self.cell_formats = len(cell_formats[0])
@@ -381,6 +526,42 @@ def catalogue_path(part: str, node: etree._Element) -> ElementPath:
 
 def is_worksheet_cell(path: ElementPath) -> bool:
     return path == _CELL_PATH
+
+
+def is_worksheet_formula(path: ElementPath) -> bool:
+    return path == _CELL_FORMULA
+
+
+def is_conditional_formula(path: ElementPath) -> bool:
+    return path == _CONDITIONAL_FORMULA
+
+
+def invalid_conditional_rule(path: ElementPath, node: etree._Element) -> bool:
+    if path != _CONDITIONAL_RULE:
+        return False
+    kind = node.get("type")
+    operator = node.get("operator")
+    formulas = node.findall(X + "formula")
+    if kind not in {"expression", "cellIs", "top10"}:
+        return bool(formulas)
+    if "priority" not in node.attrib or _ranges(node.getparent().get("sqref", "")) is None:
+        return True
+    if kind == "top10":
+        return operator is not None or "rank" not in node.attrib or bool(len(node))
+    if kind == "expression":
+        if operator is not None:
+            return True
+        expected = 1
+    else:
+        if operator not in _CONDITIONAL_OPERATORS - {
+            "containsText",
+            "notContains",
+            "beginsWith",
+            "endsWith",
+        }:
+            return True
+        expected = 2 if operator in {"between", "notBetween"} else 1
+    return len(node) != expected or len(formulas) != expected
 
 
 def is_workbook_sheet(path: ElementPath) -> bool:
@@ -516,6 +697,19 @@ def typed_attribute(
             return ()
     if key == "fillId" and int(canonical) >= refs.fills:
         return ()
+    if path == _CONDITIONAL_RULE and key == "dxfId" and int(canonical) >= refs.differential_formats:
+        return ()
+    if path == _MERGES and int(canonical) != len(node.findall(X + "mergeCell")):
+        return ()
+    if path == _CELL_FORMULA:
+        kind = node.get("t", "normal")
+        if key == "si" and kind != "shared":
+            return ()
+        if key == "ref" and (
+            kind not in {"array", "shared", "dataTable"}
+            or canonical.partition(":")[0] != node.getparent().get("r")
+        ):
+            return ()
     if node.tag == X + "fonts" and int(canonical) != len(node.findall(X + "font")):
         return ()
     if (node.tag, key) in {(X + "row", "s"), (X + "col", "style")} and int(
