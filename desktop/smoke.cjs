@@ -422,12 +422,13 @@ async function checkDemoChat(app, page, root, onDemoFailure) {
   }
   await card.scrollIntoViewIfNeeded();
   await card.click();
-  const artifact = page.getByRole("complementary", { name: "Q4 Business Review", exact: true })
-    .or(page.getByRole("dialog", { name: "Q4 Business Review", exact: true }));
-  await artifact
-    .frameLocator('iframe[title="report.docx 미리보기"]')
-    .getByText("Highlights", { exact: true })
-    .waitFor({ timeout: 30000 });
+  const reportTitle = { name: "Q4 Business Review", exact: true };
+  const artifact = page.getByRole("complementary", reportTitle)
+    .or(page.getByRole("dialog", reportTitle));
+  const iframe = artifact.locator('iframe[title="report.docx 미리보기"]');
+  const preview = iframe.contentFrame();
+  await preview.getByText("Highlights", { exact: true }).waitFor({ timeout: 30000 });
+  await checkDemoLayout(app, page, artifact, iframe);
   const report = await download(
     app,
     page,
@@ -462,6 +463,57 @@ async function checkDemoChat(app, page, root, onDemoFailure) {
   assert.deepEqual(original, fs.readFileSync(notice));
   await attachment.getByRole("button", { name: "미리보기 닫기", exact: true }).click();
   await attachment.waitFor({ state: "hidden" });
+}
+
+async function checkDemoLayout(app, page, artifact, iframe) {
+  const attention = page.getByRole("button", { name: "확인 필요", exact: true });
+  assert.ok(await attention.isVisible(), "compact toolbar should retain its attention control");
+  assert.equal(await attention.getByText("확인 필요").isVisible(), false);
+  for (const name of ["Make slides", "Show how this works", "Done for now"]) {
+    const button = page.getByRole("button", { name, exact: true });
+    const lines = await button.evaluate((element) => {
+      const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      const tops = new Set();
+      for (let node = text.nextNode(); node; node = text.nextNode()) {
+        if (!node.textContent.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const rect of range.getClientRects()) tops.add(Math.round(rect.top));
+      }
+      return tops.size;
+    });
+    assert.equal(lines, 1, `${name} should fit on one line within its button`);
+  }
+
+  const frame = iframe.contentFrame();
+  const fits = () => frame.locator(".page").first().evaluate((sheet) => {
+    const viewport = document.documentElement;
+    const { left, right } = sheet.getBoundingClientRect();
+    return left >= 0 && right <= viewport.clientWidth + 1 &&
+      viewport.scrollWidth <= viewport.clientWidth + 1;
+  });
+  await waitUntil(fits, "the full Word page should fit when the preview first opens");
+  const initialWidth = (await iframe.boundingBox()).width;
+  const appWindow = await app.browserWindow(page);
+  const size = await appWindow.evaluate((window) => window.getSize());
+  try {
+    await appWindow.evaluate((window, width) => window.setSize(width, 520), size[0] - 64);
+    await waitUntil(async () => {
+      const box = await iframe.boundingBox();
+      return box && box.width < initialWidth && await fits();
+    }, "the Word page should fit again after the desktop window shrinks");
+    const heading = artifact.getByRole("heading", { name: "Q4 Business Review", exact: true });
+    const before = await heading.boundingBox();
+    const scrolled = await frame.locator("html").evaluate(() => {
+      window.scrollBy(0, 160);
+      return window.scrollY;
+    });
+    assert.ok(scrolled > 0, "the short window should scroll within the Word preview");
+    assert.deepEqual(await heading.boundingBox(), before);
+    assert.equal(await page.evaluate(() => window.scrollY), 0);
+  } finally {
+    await appWindow.evaluate((window, [width, height]) => window.setSize(width, height), size);
+  }
 }
 
 async function waitUntil(predicate, description) {

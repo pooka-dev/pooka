@@ -298,6 +298,15 @@
     overflow: clip;
     overscroll-behavior: none;
   }
+  .a2ui-host a2ui-basic-row:has(> a2ui-basic-button) {
+    flex-wrap: wrap;
+    --a2ui-row-gap: 0.5rem;
+    --a2ui-button-margin: 0;
+    --a2ui-button-padding: 0.375rem 0.75rem;
+  }
+  .a2ui-host a2ui-basic-row > a2ui-basic-button {
+    max-inline-size: 100%;
+  }
   /* Crafted default: tabular figures so numeric data/labels align cleanly. */
   .font-mono {
     font-variant-numeric: tabular-nums;

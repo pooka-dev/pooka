@@ -32,8 +32,10 @@ const labels = {
 };
 
 export function Attention({
+  labelClassName,
   onChoose,
 }: {
+  labelClassName?: string;
   onChoose: (item: AttentionItem, reopen: (message?: string) => void) => void;
 }) {
   const ui = useWorkspaceText();
@@ -79,7 +81,7 @@ export function Attention({
           title={ui("확인 필요")}
         >
           <ListChecks aria-hidden="true" />
-          <span className="hidden sm:inline">{ui("확인 필요")}</span>
+          <span className={labelClassName}>{ui("확인 필요")}</span>
         </Button>
       </DialogTrigger>
       <DialogContent

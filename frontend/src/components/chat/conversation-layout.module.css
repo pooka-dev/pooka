@@ -82,13 +82,18 @@
   }
 }
 
-@container pooka-chat (max-width: 29rem) {
+.toolbarLabel {
+  white-space: nowrap;
+}
+
+@container pooka-reading (max-width: 34rem) {
   .toolbarLabel {
     display: none;
   }
 }
 
 .readingRegion {
+  container: pooka-reading / inline-size;
   --reading-measure: var(--pooka-reading-width, 60rem);
 }
 

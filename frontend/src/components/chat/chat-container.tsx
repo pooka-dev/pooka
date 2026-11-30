@@ -328,8 +328,8 @@ export function ChatContainer({
                           {title || (currentConversationId ? ui("대화") : ui("새 대화"))}
                         </h1>
                       </div>
-                      <div className="flex min-w-0 shrink items-center justify-end gap-0.5 sm:gap-1">
-                        <Attention onChoose={openAttention} />
+                      <div className="flex shrink-0 items-center justify-end gap-0.5 sm:gap-1">
+                        <Attention labelClassName={styles.toolbarLabel} onChoose={openAttention} />
                         {currentConversationId && (
                         <Button
                           ref={headerWorkbenchButton}

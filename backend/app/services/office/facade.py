@@ -44,6 +44,21 @@ PREVIEW_CSP = "; ".join(
     ]
 )
 
+# OfficeCLI keeps each Word page at its original layout size and visually scales it.
+# Clip that unscaled footprint and run its resize handler even in screenshot mode.
+_WORD_PREVIEW_VIEWPORT = """
+<style>
+@media screen {
+    html { scrollbar-gutter: stable; }
+    body { padding: 12px !important; }
+    .page-wrapper { overflow: clip; overflow-clip-margin: 8px; }
+}
+</style>
+<script>
+window.addEventListener("load", () => window.dispatchEvent(new Event("resize")), { once: true });
+</script>
+"""
+
 _TEXT_EXTRACT_MAX_CHARS = 60_000
 _MAX_CONCURRENT_RENDERS = 2
 _MAX_CONCURRENT_EXTRACTS = 2
@@ -249,9 +264,12 @@ class OfficeService:
         if path.stat().st_size > self.max_file_bytes:
             raise OfficeArgumentError(message="Document is too large to preview.")
 
+        fit_word_pages = path.suffix.lower() == ".docx"
         cache = self.workspaces.preview_cache_path(workspace, name)
         if cache.exists():
-            return inject_csp(cache.read_text(encoding="utf-8", errors="replace"))
+            return inject_csp(
+                cache.read_text(encoding="utf-8", errors="replace"), fit_word_pages=fit_word_pages
+            )
 
         render_lock = self._render_locks.get(str(cache))
         if render_lock is None:
@@ -259,7 +277,10 @@ class OfficeService:
             self._render_locks[str(cache)] = render_lock
         async with render_lock:
             if cache.exists():  # rendered while we waited
-                return inject_csp(cache.read_text(encoding="utf-8", errors="replace"))
+                return inject_csp(
+                    cache.read_text(encoding="utf-8", errors="replace"),
+                    fit_word_pages=fit_word_pages,
+                )
             scratch = Path(tempfile.mkdtemp(prefix="render-", dir=cache.parent))
             try:
                 # Snapshot under the lock, then render outside it so edits can proceed.
@@ -282,7 +303,9 @@ class OfficeService:
                 self.workspaces.drop_stale_previews(workspace, name, keep=cache)
             finally:
                 shutil.rmtree(scratch, ignore_errors=True)
-        return inject_csp(cache.read_text(encoding="utf-8", errors="replace"))
+        return inject_csp(
+            cache.read_text(encoding="utf-8", errors="replace"), fit_word_pages=fit_word_pages
+        )
 
     async def extract_text(self, data: bytes, filename: str) -> str | None:
         """Plain-text view of an Office file (used to give uploads to the model)."""
@@ -310,17 +333,19 @@ class OfficeService:
         return text[:_TEXT_EXTRACT_MAX_CHARS] if text else None
 
 
-def inject_csp(html: str) -> str:
-    """Add the preview CSP as a <meta> tag too (defence in depth for srcdoc use)."""
+def inject_csp(html: str, *, fit_word_pages: bool = False) -> str:
+    """Apply the preview CSP and optional Word viewport settings."""
     meta_csp = PREVIEW_CSP.replace("sandbox allow-scripts; ", "").replace(
         "; frame-ancestors 'self'", ""
     )
-    meta = f'<meta http-equiv="Content-Security-Policy" content="{meta_csp}">'
+    head = f'<meta http-equiv="Content-Security-Policy" content="{meta_csp}">'
+    if fit_word_pages:
+        head += _WORD_PREVIEW_VIEWPORT
     lower = html[:2000].lower()
     idx = lower.find("<head>")
     if idx != -1:
-        return html[: idx + 6] + meta + html[idx + 6 :]
-    return meta + html
+        return html[: idx + 6] + head + html[idx + 6 :]
+    return head + html
 
 
 @lru_cache
