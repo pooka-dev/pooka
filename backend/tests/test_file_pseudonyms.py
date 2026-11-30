@@ -7,11 +7,12 @@ import json
 import os
 import re
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
 from uuid import uuid4
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import httpx
 import lxml.etree as etree
@@ -30,7 +31,16 @@ from app.services.pii import file_pseudonyms as service
 from app.services.protected_runtime import ProtectionError
 from app.services.protected_runtime.ner import active_profile, ner_spans
 from app.services.protected_runtime.ner_bundle import MANIFEST_SHA256
-from pipeline.file_pseudonyms import Detector, FileProtectionError, Vault, mask, restore, verify
+from pipeline.file_pseudonyms import (
+    TOKEN,
+    Detector,
+    FileProtectionError,
+    Vault,
+    mask,
+    restore,
+    validate,
+    verify,
+)
 from pipeline.privacy import detect
 
 _PHONE = b"010-0000-9876"
@@ -39,6 +49,9 @@ _FIXTURES = Path(__file__).parent / "fixtures" / "documents"
 _MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 _XR = "http://schemas.microsoft.com/office/spreadsheetml/2014/revision"
 _SEQUENCE_UID = b"{00000000-0001-0000-0000-000000000000}"
+_SHEET = "xl/worksheets/sheet1.xml"
+_X = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_HEADER_EMAIL = "excel-header@example.test"
 
 
 def _docx(
@@ -188,6 +201,207 @@ def _with_office_parts(data: bytes, parts: dict[str, bytes]) -> bytes:
         for name, value in parts.items():
             target.writestr(name, value)
     return output.getvalue()
+
+
+@pytest.fixture
+def workbook_with_header() -> Callable[[str, str], bytes]:
+    base, _ = restore((_FIXTURES / "master.xlsx").read_bytes(), ".xlsx", vault=Vault())
+
+    def build(tag: str, text: str) -> bytes:
+        output = io.BytesIO()
+        with ZipFile(io.BytesIO(base)) as source, ZipFile(output, "w") as target:
+            for name in source.namelist():
+                data = source.read(name)
+                if name == _SHEET:
+                    sheet = etree.fromstring(data)
+                    header_footer = etree.SubElement(
+                        sheet, _X + "headerFooter", differentOddEven="1", differentFirst="1"
+                    )
+                    etree.SubElement(header_footer, _X + tag).text = text
+                    data = etree.tostring(sheet, encoding="UTF-8", xml_declaration=True)
+                target.writestr(ZipInfo(name), data, ZIP_DEFLATED)
+        return output.getvalue()
+
+    return build
+
+
+def _header_text(data: bytes, tag: str) -> str:
+    with ZipFile(io.BytesIO(data)) as workbook:
+        return etree.fromstring(workbook.read(_SHEET)).findtext(f"{_X}headerFooter/{_X}{tag}")
+
+
+def _header_detector(text: str) -> list[tuple[int, int]]:
+    return [
+        match.span()
+        for match in re.finditer(
+            r"(?<=&)[LCRPNDTFABiUEXSY]|excel-header@example\.test|김민수|홍길동", text
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "tag", ["oddHeader", "evenHeader", "firstHeader", "oddFooter", "evenFooter", "firstFooter"]
+)
+def test_excel_header_control_codes_are_not_redacted(
+    tag: str, workbook_with_header: Callable[[str, str], bytes]
+) -> None:
+    source = workbook_with_header(tag, f"&C {_HEADER_EMAIL}")
+    vault = Vault()
+    copy, masked = mask(source, ".xlsx", detect=_header_detector, vault=vault)
+    assert masked.changed == 1
+    assert list(vault.entries.values()) == [_HEADER_EMAIL]
+    assert _header_text(copy, tag) == "&C " + next(iter(vault.entries))
+    _assert_header_roundtrip(source, copy, vault, _header_detector, "excel-header", "example.test")
+
+
+def _assert_header_roundtrip(
+    source: bytes,
+    copy: bytes,
+    vault: Vault,
+    detector: Detector,
+    *private_fragments: str,
+    structure_detector: Detector | None = None,
+) -> None:
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert all(
+            fragment.encode() not in archive.read(part)
+            for part in archive.namelist()
+            for fragment in private_fragments
+        )
+    verify(copy, ".xlsx", detect=detector, vault=vault, detect_structure=structure_detector)
+    restored, recovered = restore(copy, ".xlsx", vault=vault)
+    assert recovered.changed == len(vault.entries) and recovered.unresolved == 0
+    assert restored == source
+    with ZipFile(io.BytesIO(restored)) as archive:
+        assert all(b"FILE_PII" not in archive.read(part) for part in archive.namelist())
+
+
+def test_excel_header_masks_each_section_and_preserves_excel_syntax(
+    workbook_with_header: Callable[[str, str], bytes],
+) -> None:
+    tag = "oddHeader"
+    value = f'&L&A && &F&C"참조" {_HEADER_EMAIL}&R&"Arial,Bold"&12&P/&N &D &T'
+    source = workbook_with_header(tag, value)
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=_header_detector, vault=vault)
+    assert report.changed == 1
+    assert _header_text(copy, tag) == value.replace(_HEADER_EMAIL, next(iter(vault.entries)))
+    _assert_header_roundtrip(source, copy, vault, _header_detector, "excel-header", "example.test")
+
+
+@pytest.mark.parametrize(
+    "codes", ['&L&C&R&P&N&D&T&F&A&B&I&U&S&E&X&Y&"맑은 고딕,Bold Italic"&12&&', "&C&KFF0000"]
+)
+def test_excel_header_with_only_control_codes_preserves_canonical_bytes(
+    codes: str, workbook_with_header: Callable[[str, str], bytes]
+) -> None:
+    source = workbook_with_header("oddHeader", codes)
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=_header_detector, vault=vault)
+    assert report.changed == 0 and not vault.entries
+    assert copy == source
+    _assert_header_roundtrip(source, copy, vault, _header_detector)
+
+
+@pytest.mark.parametrize(
+    ("source_text", "template", "fragments"),
+    [
+        ("&C김&B민수", "&C{}&B{}", ("김", "민수")),
+        ('&C&"-,Bold"홍&"-,Regular"길동', '&C&"-,Bold"{}&"-,Regular"{}', ("홍", "길동")),
+        ("&L김&C공개&R날짜&L민수", "&L{}&C공개&R날짜&L{}", ("김", "민수")),
+    ],
+)
+def test_excel_header_masks_names_split_by_codes_in_same_section(
+    source_text: str,
+    template: str,
+    fragments: tuple[str, str],
+    workbook_with_header: Callable[[str, str], bytes],
+) -> None:
+    tag = "oddHeader"
+    source = workbook_with_header(tag, source_text)
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=_header_detector, vault=vault)
+    assert report.changed == 2
+    assert tuple(vault.entries.values()) == fragments
+    assert _header_text(copy, tag) == template.format(*vault.entries)
+    _assert_header_roundtrip(source, copy, vault, _header_detector, *fragments)
+
+
+def test_excel_header_detects_literal_ampersand_and_blocks_unsafe_edit(
+    workbook_with_header: Callable[[str, str], bytes],
+) -> None:
+    def detector(text: str) -> list[tuple[int, int]]:
+        return [match.span() for match in re.finditer(r"팀&담당", text)]
+
+    source = workbook_with_header("oddHeader", "&C팀&&담당")
+    vault = Vault()
+    with pytest.raises(FileProtectionError):
+        mask(source, ".xlsx", detect=detector, vault=vault)
+    assert not vault.entries
+    with pytest.raises(FileProtectionError):
+        verify(source, ".xlsx", detect=detector, vault=vault)
+
+
+@pytest.mark.parametrize("code", ["&Q", "&", '&"Arial,Bold', '&"Arial,",', "&K00G000", "&1234"])
+def test_excel_header_rejects_unknown_or_malformed_codes(
+    code: str, workbook_with_header: Callable[[str, str], bytes]
+) -> None:
+    source = workbook_with_header("oddHeader", code)
+    vault = Vault()
+    with pytest.raises(FileProtectionError):
+        validate(source, ".xlsx")
+    with pytest.raises(FileProtectionError):
+        mask(source, ".xlsx", detect=_find, vault=vault)
+    with pytest.raises(FileProtectionError):
+        verify(source, ".xlsx", detect=_find, vault=vault)
+    with pytest.raises(FileProtectionError):
+        restore(source, ".xlsx", vault=vault)
+    assert not vault.entries
+
+
+@pytest.mark.parametrize("value", ['&"excel-header@example.test,Bold"', '&"Arial,김민수"'])
+def test_excel_header_rejects_sensitive_font_arguments(
+    value: str, workbook_with_header: Callable[[str, str], bytes]
+) -> None:
+    source = workbook_with_header("oddHeader", value)
+    vault = Vault()
+    with pytest.raises(FileProtectionError):
+        mask(source, ".xlsx", detect=_header_detector, vault=vault)
+    with pytest.raises(FileProtectionError):
+        verify(source, ".xlsx", detect=_header_detector, vault=vault)
+    assert not vault.entries
+
+
+@pytest.mark.parametrize("boundary", ["&B", "&R공개&C"])
+def test_excel_header_rejects_tokens_split_by_codes(
+    boundary: str, workbook_with_header: Callable[[str, str], bytes]
+) -> None:
+    vault = Vault()
+    token = vault.put("김민수")
+    assert TOKEN.fullmatch(token)
+    source = workbook_with_header("oddHeader", f"&C{token[:5]}{boundary}{token[5:]}")
+    with pytest.raises(FileProtectionError):
+        verify(source, ".xlsx", detect=_find, vault=vault)
+    restored, report = restore(source, ".xlsx", vault=vault)
+    assert restored == source
+    assert report.changed == 0 and report.unresolved == 1
+
+
+def test_excel_header_masks_split_names_with_the_pinned_ner(
+    workbook_with_header: Callable[[str, str], bytes], pinned_ner_manifest: None
+) -> None:
+    def detector(text: str) -> list[tuple[int, int]]:
+        with service.DocumentVault() as terms:
+            return service._detected_spans(text, terms)
+
+    source = workbook_with_header("oddHeader", '&L김&B민수&R&"-,Bold"홍&"-,Regular"길동')
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=detector, vault=vault, detect_structure=_find)
+    assert report.changed == 4
+    assert tuple(vault.entries.values()) == ("김", "민수", "홍", "길동")
+    _assert_header_roundtrip(
+        source, copy, vault, detector, "김", "민수", "홍", "길동", structure_detector=_find
+    )
 
 
 def _office_sample_root(
