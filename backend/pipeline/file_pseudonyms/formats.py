@@ -347,11 +347,6 @@ _HEX_ID = re.compile(r"[0-9a-fA-F]{8}")
 _GUID = re.compile(r"\{[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\}")
 _LABEL_GUID = re.compile(r"(?=([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32}))")
 _EXCEL_SEQUENCE_UID = re.compile(r"\{00000000-([0-9a-fA-F]{4})-0000-0000-000000000000\}")
-_EXCEL_UID_ELEMENTS = {
-    "{" + _XL_REVISION + "}uid": {_X + local for local in ("worksheet", "sheet", "dataValidation")},
-    "{" + _XL_REVISION_2 + "}uid": {_X + "workbookView"},
-    "{" + _XL_REVISION_3 + "}uid": {_X + "definedName"},
-}
 _STANDARD_FONTS = {
     "Aptos",
     "Aptos Display",
@@ -585,6 +580,7 @@ class Transform(Protocol):
         raw_spans: Sequence[Span] = (),
         path_value: bool = True,
         number_token: bool = False,
+        whole_value_views: tuple[str, ...] | None = None,
     ) -> Edits: ...
 
 
@@ -1011,8 +1007,6 @@ def _structural_value(node: etree._Element, key: str, value: str) -> bool:
         return all(
             prefix in _PREFIXES.get(node.nsmap.get(prefix) or "", ()) for prefix in value.split()
         )
-    if tag in _EXCEL_UID_ELEMENTS.get(key, ()):
-        return _GUID.fullmatch(value) is not None
     if tag in {_X + "row", _X + "sheetFormatPr"} and key == "{" + _XL_AC + "}dyDescent":
         return re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,4})?", value) is not None
     if tag == _X + "fonts" and key == "{" + _XL_AC + "}knownFonts":
@@ -1197,6 +1191,14 @@ def _inspect_typed_value(
     inspect_structure(value, value=True, sensitive=identifier, exact=exact, path_value=True)
     for alternate in alternatives:
         inspect_structure(alternate, value=True, exact=exact, path_value=True)
+
+
+def _inspect_structural_guid(value: str, inspect_structure: InspectStructure) -> None:
+    views = [value, value[1:-1].replace("-", "")]
+    if sequence := _EXCEL_SEQUENCE_UID.fullmatch(value):
+        views.append(sequence[1])
+    for view in views:
+        inspect_structure(view, term_only=True, value=True, path_value=True)
 
 
 def _inspect_tint(value: str, inspect_structure: InspectStructure) -> None:
@@ -2435,10 +2437,10 @@ def _xml(
                     raise FileProtectionError(
                         f"검사할 수 없는 SpreadsheetML 구조 속성입니다. [{name}]"
                     )
-                if excel_catalogue.is_validation_uid(path, key) and (
-                    sequence := _EXCEL_SEQUENCE_UID.fullmatch(val)
+                if excel_catalogue.is_structural_uid(path, key) or (
+                    excel_theme.is_structural_guid(theme_path, key)
                 ):
-                    inspect_structure(val, sequence=sequence[1], value=True, path_value=True)
+                    _inspect_structural_guid(val, inspect_structure)
                 else:
                     for view in typed_views:
                         if key == "tint":
@@ -2449,7 +2451,7 @@ def _xml(
                     for view in excel_catalogue.protection_text_views(val):
                         inspect_structure(view, value=True, unrecognized=True, path_value=True)
             elif custom_view and key == "guid":
-                inspect_structure(val, term_only=True, value=True)
+                _inspect_structural_guid(val, inspect_structure)
             elif attribute == "TargetMode":
                 if val != "Internal":
                     raise _unsupported()
@@ -2474,19 +2476,21 @@ def _xml(
                 or _structural_value(node, key, val)
                 or _is_hwpx_preview_type(node, name, key, val)
             ):
-                if node.tag in _EXCEL_UID_ELEMENTS.get(key, ()) and (
-                    sequence := _EXCEL_SEQUENCE_UID.fullmatch(val)
-                ):
-                    # Excel pads local sequence IDs with zeros that trigger PII rules.
-                    inspect_structure(val, sequence=sequence[1], value=True)
-                else:
-                    inspect_structure(
-                        val, value=val not in _STYLE_ENUMS.get((node.tag, key), ()), exact=exact
-                    )
+                inspect_structure(
+                    val, value=val not in _STYLE_ENUMS.get((node.tag, key), ()), exact=exact
+                )
             elif exact and val.strip():
                 inspect_structure(val, unrecognized=True, exact=True, path_value=True)
+            elif excel_catalogue.is_cell_style_name(path, key):
+                decoded = excel_catalogue.decoded_style_name(val)
+                style_views = (decoded,) if decoded != val else ()
+                if edits := transform(val, True, whole_value_views=style_views):
+                    masked = _apply(val, edits)
+                    if len(masked) > 255:
+                        raise _unsupported(name)
+                    node.set(key, masked)
             elif val.strip():
-                editable = attribute in {"author", "initials", "descr", "title"}  # user metadata
+                editable = attribute in {"author", "initials", "descr", "title"}
                 edits = transform(val, editable)
                 if edits:
                     node.set(key, _apply(val, edits))

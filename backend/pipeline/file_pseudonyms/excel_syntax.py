@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from itertools import product
+from math import prod
 
 from .excel_catalogue import cell_column
 
@@ -16,6 +18,7 @@ _FORMAT_ITEM = re.compile(
     re.IGNORECASE,
 )
 _PLAIN_DECIMAL = re.compile(r"[#,]*0(?:\.[0#?]{1,15})?")
+_CURRENCY_DECIMAL = re.compile(r'(?:\[Red\])?(?:\\[€£¥￥₩$]|"[€£¥￥₩$]-?")#,##0(?:\.0{1,2})?')
 _DATE_CODE = re.compile(r"(?i)(?:AM/PM|A/P|[ymdhs]{1,5}|[/ :.\-]|\\[ :.\-/])+")
 _DEFAULT_SHEET = re.compile(
     r"(?:Sheet|시트|Feuil|Tabelle|Hoja|Foglio|Planilha|Blad|工作表|シート|Лист)[1-9][0-9]{0,3}"
@@ -177,6 +180,7 @@ _FORMULA_ITEM = re.compile(
     r"|(?P<space> +)",
     re.IGNORECASE,
 )
+_JOIN_FUNCTIONS = frozenset({"CONCAT", "CONCATENATE", "TEXTJOIN"})
 
 
 @dataclass(frozen=True)
@@ -219,6 +223,10 @@ def format_text(code: str) -> FormatText | None:
         bool(
             _PLAIN_DECIMAL.fullmatch(code)
             or (_DATE_CODE.fullmatch(code) and not literals and len(code) <= 32)
+            or (
+                not literals
+                and all(_CURRENCY_DECIMAL.fullmatch(section) for section in code.split(";"))
+            )
         ),
     )
 
@@ -294,6 +302,113 @@ def _formula_references(tokens: list[tuple[str, str]]) -> tuple[Reference, ...] 
     return tuple(dict.fromkeys(references))
 
 
+@dataclass
+class _LiteralScope:
+    function: str | None = None
+    arguments: list[tuple[str, ...]] = field(default_factory=list)
+    chain: list[tuple[str, ...]] = field(default_factory=list)
+    joins: bool = False
+    simple: bool = True
+
+    def finish_chain(self, views: list[str]) -> tuple[str, ...]:
+        parts = [values for values in self.chain if values]
+        joined = _join_options(parts) if self.joins or len(parts) == 1 else ()
+        if self.joins and len(parts) > 1:
+            views.extend(joined)
+        complete = len(parts) == len(self.chain)
+        self.chain.clear()
+        self.joins = False
+        return joined if complete else ()
+
+    def finish_argument(self, views: list[str]) -> None:
+        value = self.finish_chain(views)
+        self.arguments.append(value if self.simple else ())
+        self.simple = True
+
+    def finish(self, views: list[str]) -> tuple[str, ...]:
+        self.finish_argument(views)
+        if self.function is None:
+            return self.arguments[0] if len(self.arguments) == 1 else ()
+        if self.function in {"IF", "IFS", "IFERROR", "IFNA", "CHOOSE"}:
+            alternatives = {
+                "IF": slice(1, 3),
+                "IFS": slice(1, None, 2),
+                "IFERROR": slice(0, 2),
+                "IFNA": slice(0, 2),
+                "CHOOSE": slice(1, None),
+            }[self.function]
+            return tuple(
+                dict.fromkeys(value for arg in self.arguments[alternatives] for value in arg)
+            )
+        if self.function not in _JOIN_FUNCTIONS:
+            return ()
+        is_textjoin = self.function == "TEXTJOIN"
+        arguments = self.arguments[2:] if is_textjoin else self.arguments
+        delimiters = self.arguments[0] if is_textjoin else ("",)
+        parts = [values for values in arguments if values]
+        unseparated = _join_options(parts)
+        separated = _join_options(parts, delimiters)
+        if len(parts) > 1:
+            views.extend((*unseparated, *separated))
+        return separated if len(parts) == len(arguments) else ()
+
+
+class _LiteralViewLimit(ValueError):
+    pass
+
+
+def _join_options(
+    parts: list[tuple[str, ...]], delimiters: tuple[str, ...] = ("",)
+) -> tuple[str, ...]:
+    if not parts:
+        return ()
+    if len(delimiters) * prod(map(len, parts)) > 64:
+        raise _LiteralViewLimit
+    return tuple(
+        dict.fromkeys(
+            delimiter.join(values) for delimiter in delimiters for values in product(*parts)
+        )
+    )
+
+
+def _literal_join_views(tokens: list[tuple[str, str]]) -> list[str]:
+    scopes = [_LiteralScope()]
+    views: list[str] = []
+    for index, (kind, value) in enumerate(tokens):
+        scope = scopes[-1]
+        if kind == "op":
+            if value == "(":
+                previous_kind, previous = tokens[index - 1] if index else ("", "")
+                function = (
+                    previous.upper().removeprefix("_XLFN.") if previous_kind == "name" else None
+                )
+                scopes.append(_LiteralScope(function))
+            elif value == ")":
+                scopes.pop()
+                scopes[-1].chain.append(scope.finish(views))
+            elif value == "&":
+                scope.joins = True
+            elif value == ",":
+                scope.finish_argument(views)
+            elif value in {"+", "-"} and (
+                not index
+                or (tokens[index - 1][0] == "op" and tokens[index - 1][1] not in {")", "%"})
+            ):
+                # Numeric literals are inspected with and without separators or signs.
+                continue
+            else:
+                scope.finish_chain(views)
+                scope.simple = False
+        elif kind == "string":
+            scope.chain.append((value[1:-1].replace('""', '"'),))
+        elif kind == "number":
+            scope.chain.append((value,))
+        elif kind != "name" or tokens[index + 1 : index + 2] != [("op", "(")]:
+            scope.chain.append(())
+    scopes[0].finish(views)
+    return views
+
+
 def formula_text(
     text: str, sheets: set[str], names: set[str], *, allow_union: bool = False
 ) -> FormulaText | None:
@@ -318,6 +433,7 @@ def formula_text(
     parens: list[bool] = []
     operand = False
     qualified = False
+    joins_literals = False
     for index, (kind, value) in enumerate(tokens):
         following = tokens[index + 1] if index + 1 < len(tokens) else ("", "")
         if kind == "sheet":
@@ -337,10 +453,12 @@ def formula_text(
             function = value.upper().removeprefix("_XLFN.")
             if operand or qualified or function not in _FUNCTIONS:
                 return None
+            joins_literals |= function in _JOIN_FUNCTIONS
             continue
         if kind == "op":
             if qualified:
                 return None
+            joins_literals |= value == "&"
             if value == "(":
                 if operand or len(parens) >= 32:
                     return None
@@ -388,9 +506,12 @@ def formula_text(
         operand = True
     if not operand or qualified or parens:
         return None
-    if len(literals) > 1:
-        literals.append("".join(literals))
-    if "&" in text and len(numbers) > 1:
-        numbers.append("".join(numbers))
+    if joins_literals:
+        try:
+            literals.extend(_literal_join_views(tokens))
+        except _LiteralViewLimit:
+            return None
     direct = [kind for kind, _ in tokens] in (["cell"], ["sheet", "cell"])
-    return FormulaText(tuple(literals), tuple(numbers), _formula_references(tokens), direct)
+    return FormulaText(
+        tuple(dict.fromkeys(literals)), tuple(numbers), _formula_references(tokens), direct
+    )

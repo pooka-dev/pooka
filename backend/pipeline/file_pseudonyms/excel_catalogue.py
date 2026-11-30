@@ -19,6 +19,8 @@ CALC_FEATURES_NS = _MS + "2018/calcfeatures"
 _CALC_FEATURES = "{" + CALC_FEATURES_NS + "}"
 _XR = "{" + _MS + "2014/revision}"
 _UID = _XR + "uid"
+_XR2_UID = "{" + _MS + "2015/revision2}uid"
+_XR3_UID = "{" + _MS + "2016/revision3}uid"
 _XR6 = "{" + _MS + "2016/revision6}"
 _UID_LAST_SAVE = "{" + _MS + "2016/revision10}uidLastSave"
 _NIL_GUID = "{00000000-0000-0000-0000-000000000000}"
@@ -32,6 +34,7 @@ _SIGNED = re.compile(r"-?[0-9]{1,10}")
 _BUILD = re.compile(r"[0-9]{1,5}")
 _ARGB = re.compile(r"[0-9A-Fa-f]{8}")
 _GUID = re.compile(r"\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}")
+_XML_STRING_ESCAPE = re.compile(r"_x([0-9A-Fa-f]{4})_")
 _DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]{1,3})?")
 _CELL = re.compile(r"([A-Z]{1,3})([1-9][0-9]{0,6})")
 _MAX_DOUBLE = Decimal("1.7976931348623157e308")
@@ -120,6 +123,11 @@ def _rotation(value: str) -> str | None:
     return "255" if value == "255" else _uint(value, 180)
 
 
+def _page_scale(value: str) -> str | None:
+    scale = _uint(value, 400)
+    return scale if scale == "0" or (scale is not None and int(scale) >= 10) else None
+
+
 def _address(value: str) -> tuple[int, int] | None:
     if match := _CELL.fullmatch(value):
         column = 0
@@ -136,11 +144,15 @@ def _cell_ref(value: str) -> str | None:
 
 
 def _range_ref(value: str) -> str | None:
+    return value if _range_corners(value) is not None else None
+
+
+def _range_corners(value: str) -> tuple[tuple[int, int], tuple[int, int]] | None:
     first, separator, last = value.partition(":")
     start = _address(first)
     end = _address(last) if separator else start
     if start is not None and end is not None and start[0] <= end[0] and start[1] <= end[1]:
-        return value
+        return start, end
     return None
 
 
@@ -204,6 +216,42 @@ _STYLES = _qpath("styleSheet")
 _CELL_FORMAT = _STYLES + _qpath("cellXfs", "xf")
 _BASE_FORMAT = _STYLES + _qpath("cellStyleXfs", "xf")
 _STYLE_FORMAT = _STYLES + _qpath("cellStyles", "cellStyle")
+_BUILTIN_CELL_STYLES = {
+    "0": {"Normal", "표준", "常规", "一般", "標準"},
+    "3": {"Comma"},
+    "4": {"Currency"},
+    "5": {"Percent"},
+    "6": {"Comma [0]"},
+    "7": {"Currency [0]"},
+    "8": {"Hyperlink"},
+    "9": {"Followed Hyperlink"},
+    "10": {"Note"},
+    "11": {"Warning Text"},
+    "12": {"Emphasis 1"},
+    "13": {"Emphasis 2"},
+    "14": {"Emphasis 3"},
+    "15": {"Title"},
+    **{str(15 + level): {f"Heading {level}", f"Headline {level}"} for level in range(1, 5)},
+    "20": {"Input"},
+    "21": {"Output"},
+    "22": {"Calculation"},
+    "23": {"Check Cell"},
+    "24": {"Linked Cell"},
+    "25": {"Total"},
+    "26": {"Good"},
+    "27": {"Bad"},
+    "28": {"Neutral"},
+    **{str(25 + 4 * accent): {f"Accent{accent}"} for accent in range(1, 7)},
+    **{
+        str(25 + 4 * accent + level): {
+            f"{20 * level}% - Accent{accent}",
+            f"{20 * level} % - Accent{accent}",
+        }
+        for accent in range(1, 7)
+        for level in range(1, 4)
+    },
+    "53": {"Explanatory Text"},
+}
 _WORKSHEET = _qpath("worksheet")
 _SHEET_VIEW = _WORKSHEET + _qpath("sheetViews", "sheetView")
 _ROW = _WORKSHEET + _qpath("sheetData", "row")
@@ -262,6 +310,15 @@ _SHEET_PROTECTION = _WORKSHEET + _qpath("sheetProtection")
 _X14_VALIDATION = _WORKSHEET + _qpath(
     "extLst", "ext", _X14 + "dataValidations", _X14 + "dataValidation"
 )
+_STRUCTURAL_UIDS = {
+    _WORKSHEET: _UID,
+    _WORKBOOK_SHEET: _UID,
+    _WORKSHEET + _qpath("dataValidations", "dataValidation"): _UID,
+    _X14_VALIDATION: _UID,
+    _STYLE_FORMAT: _UID,
+    _WORKBOOK + _qpath("bookViews", "workbookView"): _XR2_UID,
+    _DEFINED_NAME: _XR3_UID,
+}
 _STYLE_INDEX = partial(_uint, maximum=65490)
 _OUTLINE = partial(_uint, maximum=7)
 _ZOOM = partial(_uint, minimum=10, maximum=400)
@@ -353,6 +410,8 @@ _ATTRIBUTES: dict[ElementPath, AttributeRules] = {
     **{path: {"count": _U32} for path in _STYLE_COUNTS},
     _STYLES + _qpath("fonts", "font", "color"): _COLOR,
     _STYLES + _qpath("dxfs", "dxf", "font", "color"): _COLOR,
+    _STYLES + _qpath("colors", "mruColors", "color"): _COLOR,
+    _STYLES + _qpath("colors", "indexedColors", "rgbColor"): {"rgb": partial(_pattern, _ARGB)},
     **{
         _STYLES + _qpath("borders", "border", edge): {"style": partial(_literal, _BORDER_STYLE)}
         for edge in ("left", "right", "top", "bottom")
@@ -444,7 +503,7 @@ _ATTRIBUTES: dict[ElementPath, AttributeRules] = {
         **dict.fromkeys(
             ("useFirstPageNumber", "blackAndWhite", "draft", "usePrinterDefaults"), _BOOL
         ),
-        "scale": partial(_uint, minimum=10, maximum=400),
+        "scale": _page_scale,
         "orientation": partial(_literal, frozenset({"default", "portrait", "landscape"})),
     },
     _ROW: {
@@ -471,7 +530,6 @@ _ATTRIBUTES: dict[ElementPath, AttributeRules] = {
         "saltValue": _salt_value,
         "spinCount": partial(_uint, maximum=10_000_000),
     },
-    _X14_VALIDATION: {_UID: partial(_pattern, _GUID)},
     _CELL_PATH: {
         "r": _cell_ref,
         "s": _STYLE_INDEX,
@@ -529,6 +587,7 @@ _EXTENSIONS = {
 _EXT_PATH = _qpath("extLst", "ext")
 _TAGS = (
     {path[-1] for path in (*_ATTRIBUTES, *_BUILTIN_NAMES)}
+    | {path[-1] for path in _STRUCTURAL_UIDS}
     | {tag for extensions in _EXTENSIONS.values() for tag in extensions.values()}
     | {X + "ext", X + "name", X + "definedName", X + "formula"}
 )
@@ -691,8 +750,19 @@ def is_protection_binary(path: ElementPath, key: str) -> bool:
     }
 
 
-def is_validation_uid(path: ElementPath, key: str) -> bool:
-    return path == _X14_VALIDATION and key == _UID
+def is_structural_uid(path: ElementPath, key: str) -> bool:
+    return _STRUCTURAL_UIDS.get(path) == key
+
+
+def is_cell_style_name(path: ElementPath, key: str) -> bool:
+    return path == _STYLE_FORMAT and key == "name"
+
+
+def decoded_style_name(value: str) -> str:
+    if "_x" not in value:
+        return value
+    decoded = _XML_STRING_ESCAPE.sub(lambda match: chr(int(match[1], 16)), value)
+    return decoded.encode("utf-16-le", errors="surrogatepass").decode("utf-16-le")
 
 
 def is_excel_aux_element(node: etree._Element) -> bool:
@@ -748,10 +818,29 @@ def revision_identifiers(node: etree._Element) -> tuple[str, ...] | None:
     return (document_id, identifier, identifier.replace("-", ""), first, last)
 
 
+def _formula_range_contains_owner(kind: str, value: str, node: etree._Element) -> bool:
+    owner = node.getparent().get("r", "")
+    if kind in {"array", "dataTable"}:
+        return value.partition(":")[0] == owner
+    if kind != "shared" or _U32(node.get("si", "")) is None:
+        return False
+    position = _address(owner)
+    corners = _range_corners(value)
+    if position is None or corners is None:
+        return False
+    start, end = corners
+    return start[0] <= position[0] <= end[0] and start[1] <= position[1] <= end[1]
+
+
 def typed_attribute(
     path: ElementPath, node: etree._Element, key: str, value: str, refs: FormatReferences
 ) -> tuple[str, ...] | None:
     """Return the inspection views, an empty tuple for invalid values, or None."""
+    if is_structural_uid(path, key):
+        return (value,) if _GUID.fullmatch(value) else ()
+    if is_cell_style_name(path, key):
+        builtin_id = _U32(node.get("builtinId", ""))
+        return (value,) if value in _BUILTIN_CELL_STYLES.get(builtin_id or "", ()) else None
     if value in _BUILTIN_NAMES.get(path, {}).get(key, ()):
         if path == _SLICER and node.getparent().get("uri", "").upper() != _SLICER_URI:
             return ()
@@ -783,10 +872,7 @@ def typed_attribute(
         kind = node.get("t", "normal")
         if key == "si" and kind != "shared":
             return ()
-        if key == "ref" and (
-            kind not in {"array", "shared", "dataTable"}
-            or canonical.partition(":")[0] != node.getparent().get("r")
-        ):
+        if key == "ref" and not _formula_range_contains_owner(kind, canonical, node):
             return ()
     if (
         key == "count"

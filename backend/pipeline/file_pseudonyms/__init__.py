@@ -144,6 +144,7 @@ def _skip_text(
     raw_spans: Sequence[Span] = (),
     path_value: bool = True,
     number_token: bool = False,
+    whole_value_views: tuple[str, ...] | None = None,
 ) -> Edits:
     return []
 
@@ -227,6 +228,7 @@ def mask(
         raw_spans: Sequence[Span] = (),
         path_value: bool = True,
         number_token: bool = False,
+        whole_value_views: tuple[str, ...] | None = None,
     ) -> Edits:
         nonlocal changed
         check_input(text)
@@ -241,6 +243,16 @@ def mask(
         )
         if value and editor_terms is not None:
             detected = _merge_spans([*detected, *editor_terms.spans(text)])
+        if whole_value_views is not None:
+            protected = bool(list(detected))
+            for view in whole_value_views:
+                check_input(view)
+                protected |= (
+                    any(_verified_spans(view, detector))
+                    or bool(editor_terms is not None and editor_terms.spans(view))
+                    or bool(path_terms is not None and path_terms.spans(view))
+                )
+            detected = [(0, len(text))] if protected else []
         for start, end in detected:
             if not mutable:
                 raise FileProtectionError("안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.")
@@ -422,6 +434,7 @@ def verify(
         raw_spans: Sequence[Span] = (),
         path_value: bool = True,
         number_token: bool = False,
+        whole_value_views: tuple[str, ...] | None = None,
     ) -> Edits:
         def inspect_gap(start: int, end: int) -> None:
             boundaries = tuple(offset - start for offset in run_boundaries if start < offset < end)
@@ -434,6 +447,8 @@ def verify(
                 path_value=path_value,
             )
 
+        for view in whole_value_views or ():
+            check_plain(view, detector, path_value=path_value)
         cursor = 0
         for match in TOKEN.finditer(text):
             if (
@@ -563,6 +578,7 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
         raw_spans: Sequence[Span] = (),
         path_value: bool = True,
         number_token: bool = False,
+        whole_value_views: tuple[str, ...] | None = None,
     ) -> Edits:
         nonlocal changed, unresolved
         unresolved += len(RESERVED.findall(TOKEN.sub("", text)))
