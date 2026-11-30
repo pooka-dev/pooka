@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from itertools import accumulate
 from pathlib import PurePosixPath
 from typing import NamedTuple, Protocol
+from unicodedata import normalize
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
 import lxml.etree as etree
@@ -33,6 +34,53 @@ _EXCEL_HEADER_CODE = re.compile(
     r"|[PNDTFZAGBIUSEXYOH])"
 )
 _EXCEL_HEADER_WHITESPACE = {"_x0009_": "\t", "_x000a_": "\n", "_x000d_": "\r"}
+_EXCEL_HEADER_FONTS = {
+    "-",
+    "calibri",
+    "cambria",
+    "aptos",
+    "arial",
+    "times new roman",
+    "verdana",
+    "georgia",
+    "tahoma",
+    "segoe ui",
+    "courier new",
+    "맑은 고딕",
+    "malgun gothic",
+    "굴림",
+    "gulim",
+    "굴림체",
+    "돋움",
+    "dotum",
+    "돋움체",
+    "바탕",
+    "batang",
+    "바탕체",
+    "궁서",
+    "gungsuh",
+    "나눔고딕",
+    "nanumgothic",
+    "나눔명조",
+    "noto sans kr",
+    "noto serif kr",
+    "함초롬바탕",
+    "함초롬돋움",
+}
+_EXCEL_HEADER_FONT_STYLES = {
+    "regular",
+    "bold",
+    "italic",
+    "bold italic",
+    "semibold",
+    "light",
+    "medium",
+    "black",
+    "보통",
+    "굵게",
+    "기울임꼴",
+    "굵은 기울임꼴",
+}
 _EXCEL_HEADER_MAX_CHARS = 255
 _INVALID_XML_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 _HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
@@ -406,7 +454,9 @@ class Transform(Protocol):
 
 
 class InspectStructure(Protocol):
-    def __call__(self, text: str, *, sequence: str | None = None) -> None: ...
+    def __call__(
+        self, text: str, *, sequence: str | None = None, term_only: bool = False
+    ) -> None: ...
 
 
 class FileProtectionError(ValueError):
@@ -764,7 +814,9 @@ def _excel_header_codes(text: str) -> Iterator[re.Match[str]]:
         cursor = code.end()
 
 
-def _inspect_header_font(font: str, transform: Transform) -> None:
+def _inspect_header_font(
+    font: str, transform: Transform, inspect_structure: InspectStructure
+) -> None:
     name, comma, style = font.partition(",")
     if (
         not name.strip()
@@ -772,9 +824,12 @@ def _inspect_header_font(font: str, transform: Transform) -> None:
         or _EXCEL_HEADER_MARKER.search(font)
     ):
         raise _unsupported()
-    transform(name, False)
-    if comma:
-        transform(style, False)
+    for value, allowed in ((name, _EXCEL_HEADER_FONTS), (style, _EXCEL_HEADER_FONT_STYLES)):
+        if value:
+            if normalize("NFKC", value).strip().casefold() in allowed:
+                inspect_structure(value)
+            else:
+                transform(value, False)
 
 
 def _apply_header_edits(
@@ -834,7 +889,7 @@ def _replace_excel_header(
             if code["section"]:
                 section = code["section"]
             if font := code["font"]:
-                _inspect_header_font(font, transform)
+                _inspect_header_font(font, transform, inspect_structure)
             elif number := code["number"] or code["offset"] or code["color"]:
                 inspect_structure(number)
             continue
@@ -875,6 +930,17 @@ def _is_sheet_header(node: etree._Element, root: etree._Element) -> bool:
         (_X + "headerFooter", _X + "worksheet"),
         (_X + "headerFooter", _X + "customSheetView", _X + "customSheetViews", _X + "worksheet"),
     }
+
+
+def _is_custom_sheet_view(node: etree._Element, root: etree._Element) -> bool:
+    parent = node.getparent()
+    return (
+        node.tag == _X + "customSheetView"
+        and root.tag == _X + "worksheet"
+        and parent is not None
+        and parent.tag == _X + "customSheetViews"
+        and parent.getparent() is root
+    )
 
 
 def _xml(
@@ -945,11 +1011,16 @@ def _xml(
             ]
             _replace_group(nodes, transform)
             handled.update(nodes)
+        custom_view = name.startswith("xl/worksheets/") and _is_custom_sheet_view(node, root)
+        if custom_view and _GUID.fullmatch(node.get("guid", "")) is None:
+            raise _unsupported()
         for key, val in node.attrib.items():
             qname = etree.QName(key)
             attribute = qname.localname
             inspect_name(qname)
-            if attribute == "TargetMode":
+            if custom_view and key == "guid":
+                inspect_structure(val, term_only=True)
+            elif attribute == "TargetMode":
                 if val != "Internal":
                     raise _unsupported()
             elif (
@@ -1006,11 +1077,12 @@ def rewrite(
             return _text(data, suffix, transform)
         if suffix in _PARTS:
 
-            def inspect(text: str, *, sequence: str | None = None) -> None:
+            def inspect(text: str, *, sequence: str | None = None, term_only: bool = False) -> None:
                 if inspect_structure is None:
-                    transform(text, False)
+                    if not term_only:
+                        transform(text, False)
                 else:
-                    inspect_structure(text, sequence=sequence)
+                    inspect_structure(text, sequence=sequence, term_only=term_only)
 
             def replace_header(text: str) -> str:
                 return _replace_excel_header(

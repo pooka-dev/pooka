@@ -148,11 +148,20 @@ def mask(
                 changed += 1
         return edits
 
-    def inspect_structure(text: str, *, sequence: str | None = None) -> None:
+    def inspect_structure(
+        text: str, *, sequence: str | None = None, term_only: bool = False
+    ) -> None:
         nonlocal inspected
+        if (
+            (term_only or sequence is not None)
+            and has_protected_term is not None
+            and has_protected_term(text)
+        ):
+            raise FileProtectionError("안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.")
+        if term_only:
+            check_input(text)
+            return
         if sequence is not None and has_protected_term is not None:
-            if has_protected_term(text):
-                raise FileProtectionError("안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.")
             inspected += len(text) - len(sequence)
             text = sequence
         transform(text, False, detect_structure or detect)
@@ -213,10 +222,18 @@ def verify(
         inspect_gap(cursor, len(text))
         return []
 
-    def inspect_structure(text: str, *, sequence: str | None = None) -> None:
+    def inspect_structure(
+        text: str, *, sequence: str | None = None, term_only: bool = False
+    ) -> None:
+        if (
+            (term_only or sequence is not None)
+            and has_protected_term is not None
+            and has_protected_term(text)
+        ):
+            raise FileProtectionError("가명 사본에 가려지지 않은 값이 남아 있습니다.")
+        if term_only:
+            return
         if sequence is not None and has_protected_term is not None:
-            if has_protected_term(text):
-                raise FileProtectionError("가명 사본에 가려지지 않은 값이 남아 있습니다.")
             text = sequence
         if TOKEN.search(text):
             raise FileProtectionError("검사할 수 없는 가명 표기가 있습니다.")
