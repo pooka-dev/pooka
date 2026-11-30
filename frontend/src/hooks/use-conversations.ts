@@ -8,6 +8,7 @@ import { qk } from "@/lib/query-keys";
 import { getErrorMessage, setUrlParam } from "@/lib/utils";
 import { useConversationStore, useChatStore } from "@/stores";
 import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
+import { useFilePreviewStore } from "@/stores/file-preview-store";
 import type { Conversation, ConversationMessage, ConversationListResponse } from "@/types";
 
 interface CreateConversationResponse {
@@ -27,7 +28,7 @@ interface MessagesResponse {
 const PAGE_SIZE = 30;
 let activeMessageRequest: AbortController | null = null;
 
-export function useConversations() {
+export function useConversations({ fetchList = true }: { fetchList?: boolean } = {}) {
   const queryClient = useQueryClient();
   const {
     currentConversationId,
@@ -43,6 +44,7 @@ export function useConversations() {
   const hasMoreRef = useRef(true);
   const { data: conversations = [], isLoading: listLoading } = useQuery({
     queryKey: qk.conversations.list(),
+    enabled: fetchList,
     queryFn: async () => {
       const response = await apiClient.get<ConversationListResponse>(
         `/conversations?limit=${PAGE_SIZE}&include_archived=true`,
@@ -125,6 +127,7 @@ export function useConversations() {
       if (
         activeMessageRequest !== controller ||
         useConversationStore.getState().currentConversationId !== prior ||
+        useFilePreviewStore.getState().dirty ||
         (!runningAtStart && useCliRunGuardStore.getState().busy)
       ) return false;
       clearMessages();

@@ -27,16 +27,18 @@ import { useChatSidebarStore, useCliRunGuardStore } from "@/stores";
 import {
   Archive,
   ArchiveRestore,
-  ChevronLeft,
-  ChevronRight,
   MessageSquare,
-  MoreVertical,
+  Ellipsis,
   Pencil,
   Share2,
   SquarePen,
   Trash2,
   X,
 } from "lucide-react";
+import { APP_NAME, ROUTES } from "@/lib/constants";
+import { GuardedLink } from "@/components/layout/guarded-link";
+import { WorkspaceUtilities } from "./workspace-utilities";
+import { RoomListToggle, useRoomListShortcut } from "./room-list-toggle";
 import type { Conversation } from "@/types";
 import { ShareDialog } from "./share-dialog";
 import { useWorkspaceViewStore } from "@/stores/workspace-view-store";
@@ -96,9 +98,10 @@ function ConversationItem({
     <div
       className={cn(
         styles.roomRow,
-        "group relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1 rounded-md pr-1",
-        isActive ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted",
+        "relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center rounded-md pr-0.5",
+        isActive ? "bg-accent text-accent-foreground" : "text-foreground hover:bg-muted",
       )}
+      data-selected={isActive || undefined}
     >
       {isEditing ? (
         <Input
@@ -130,7 +133,7 @@ function ConversationItem({
           )}
           onClick={onSelect}
         >
-          <MessageSquare className="size-4 shrink-0" aria-hidden="true" />
+          <MessageSquare className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
           <span className="truncate">{displayTitle}</span>
         </button>
       )}
@@ -144,7 +147,7 @@ function ConversationItem({
             aria-label={ko ? ui("{0} 채팅방 작업", [displayTitle]) : `Actions for ${displayTitle}`}
             className={cn(styles.rowMenu, "text-muted-foreground")}
           >
-            <MoreVertical aria-hidden="true" />
+            <Ellipsis aria-hidden="true" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
@@ -226,6 +229,9 @@ interface ConversationListProps {
   onNewChat: () => void;
   onNavigate?: () => void;
   onLoadMore?: () => void;
+  scheduleActive?: boolean;
+  onSchedule?: () => void;
+  onShowConversations?: () => void;
 }
 
 function ConversationList({
@@ -240,6 +246,9 @@ function ConversationList({
   onNewChat,
   onNavigate,
   onLoadMore,
+  scheduleActive,
+  onSchedule,
+  onShowConversations,
 }: ConversationListProps) {
   const t = useTranslations("chat");
   const [view, setView] = useState<ConversationView>("active");
@@ -264,8 +273,6 @@ function ConversationList({
   };
 
   const all = conversations ?? [];
-  const activeCount = all.filter((c) => !c.is_archived).length;
-  const archivedCount = all.filter((c) => c.is_archived).length;
   const visible = all.filter((c) => (view === "active" ? !c.is_archived : c.is_archived));
 
   const handleSelect = (id: string) => {
@@ -283,12 +290,12 @@ function ConversationList({
 
   return (
     <>
-      <div className="px-3 pt-3 pb-2">
+      <div className="px-3 pt-3 pb-3">
         <button
           ref={newChatButton}
           type="button"
           onClick={handleNewChat}
-          className="text-muted-foreground hover:text-foreground hover:bg-secondary h-control flex w-full items-center gap-2 rounded-md px-2 text-sm font-medium pointer-coarse:min-h-11"
+          className="focus-visible:outline-ring hover:bg-secondary flex min-h-control w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm font-medium focus-visible:outline-2 focus-visible:-outline-offset-2 pointer-coarse:min-h-11"
         >
           <SquarePen className="h-4 w-4 shrink-0" />
           {t("newChat")}
@@ -296,19 +303,23 @@ function ConversationList({
       </div>
 
       <div className="px-3 pb-2">
-        <div className="bg-secondary/50 flex rounded-lg p-0.5">
+        <div className="border-workspace-divider flex flex-wrap items-stretch gap-x-3 border-b px-2">
           <ViewTab
-            label={ui("Active")}
-            count={activeCount}
-            active={view === "active"}
-            onClick={() => setView("active")}
+            label={t("conversations")}
+            active={!scheduleActive && view === "active"}
+            onClick={() => { setView("active"); onShowConversations?.(); }}
           />
           <ViewTab
             label={ui("Archived")}
-            count={archivedCount}
-            active={view === "archived"}
-            onClick={() => setView("archived")}
+            active={!scheduleActive && view === "archived"}
+            onClick={() => { setView("archived"); onShowConversations?.(); }}
           />
+          {onSchedule && (
+            <ViewTab label={ui("예약")} active={!!scheduleActive} onClick={() => {
+              onSchedule();
+              onNavigate?.();
+            }} />
+          )}
         </div>
       </div>
 
@@ -328,26 +339,13 @@ function ConversationList({
             ))}
           </div>
         ) : visible.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-10 text-center">
-            <span
-              aria-hidden
-              className="bg-muted text-muted-foreground mb-4 flex h-12 w-12 items-center justify-center rounded-full"
-            >
-              {isArchivedView ? (
-                <Archive className="h-5 w-5" />
-              ) : (
-                <MessageSquare className="h-5 w-5" />
-              )}
-            </span>
-            <p className="text-foreground text-sm font-medium">
+          <div className="px-2 py-3">
+            <p className="text-meta text-muted-foreground">
               {isArchivedView ? ui("No archived conversations") : t("noConversations")}
-            </p>
-            <p className="text-muted-foreground mt-1 text-xs">
-              {isArchivedView ? "Conversations you archive will appear here." : t("startNewChat")}
             </p>
           </div>
         ) : (
-          <div className="space-y-1">
+          <div className="space-y-0.5">
             {visible.map((conversation) => (
               <ConversationItem
                 key={conversation.id}
@@ -383,16 +381,20 @@ function ConversationList({
 
 interface ConversationSidebarProps {
   className?: string;
+  scheduleActive?: boolean;
+  onSchedule?: () => void;
+  onShowConversations?: () => void;
 }
 
-export function ConversationSidebar({ className }: ConversationSidebarProps) {
+export function ConversationSidebar({ className, scheduleActive, onSchedule, onShowConversations }: ConversationSidebarProps) {
   const ui = useWorkspaceText();
   const t = useTranslations("chat");
   const roomWidth = useWorkspaceViewStore((state) => state.roomWidth);
   const density = useWorkspaceViewStore((state) => state.density);
-  const [isCollapsed, setIsCollapsed] = useState(false);
+  const isCollapsed = useWorkspaceViewStore((state) => state.sidebarCollapsed);
   const { isOpen, close } = useChatSidebarStore();
   const sidebarOpener = useRef<HTMLElement | null>(null);
+  useRoomListShortcut();
   const {
     conversations,
     currentConversationId,
@@ -410,97 +412,66 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
   useEffect(() => {
     fetchConversations();
   }, [fetchConversations]);
+  useEffect(() => () => useChatSidebarStore.getState().close(), []);
   // A running CLI attempt asks before the room changes (leaving stops it).
   const guard = useCliRunGuardStore((state) => state.guard);
-  const newChat = () => guard(startNewChat);
+  const newChat = () => guard(() => { onShowConversations?.(); startNewChat(); });
 
   const listProps = {
     conversations,
     currentConversationId,
     isLoading,
-    onSelect: (id: string) => guard(() => void selectConversation(id)),
+    onSelect: (id: string) => guard(() => { onShowConversations?.(); void selectConversation(id); }),
     onDelete: deleteConversation,
     onArchive: archiveConversation,
     onUnarchive: unarchiveConversation,
     onRename: renameConversation,
     onNewChat: newChat,
     onLoadMore: fetchMoreConversations,
+    scheduleActive,
+    onSchedule,
+    onShowConversations,
   };
 
   return (
     <>
-      {isCollapsed ? (
-        <div
-          className={cn(
-            styles.rail,
-            "bg-background border-workspace-divider w-12 shrink-0 flex-col items-center border-r",
-            className,
-          )}
-        >
-          <div className="workspace-toolbar flex w-full shrink-0 items-center justify-center">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="size-control p-0 pointer-coarse:size-11"
-              onClick={() => setIsCollapsed(false)}
-              aria-label={ui("Expand conversations sidebar")}
-            >
-              <ChevronRight className="h-4 w-4" aria-hidden />
-            </Button>
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="size-control mt-2 p-0 pointer-coarse:size-11"
-            onClick={newChat}
-            title={ui("New Chat")}
-            aria-label={ui("New chat")}
-          >
-            <SquarePen className="h-4 w-4" aria-hidden />
-          </Button>
+      <aside
+        id="workspace-conversations"
+        aria-label={t("conversations")}
+        data-room-width={roomWidth}
+        data-density={density}
+        data-collapsed={isCollapsed || undefined}
+        className={cn(
+          styles.roomList,
+          styles.sidebar,
+          styles.sidebarSurface,
+          "border-workspace-divider shrink-0 flex-col border-r",
+          className,
+        )}
+      >
+        <div data-workspace-toolbar="rooms" className={cn(styles.toolbar, "flex shrink-0 items-center justify-between gap-2 px-4")}>
+          <GuardedLink href={ROUTES.DASHBOARD} data-app-brand-link
+            className="focus-visible:outline-ring rounded-sm text-base font-semibold focus-visible:outline-2 focus-visible:outline-offset-2">
+            {APP_NAME}
+          </GuardedLink>
+          <RoomListToggle action="collapse" />
         </div>
-      ) : (
-        <aside
-          data-room-width={roomWidth}
-          data-density={density}
-          className={cn(
-            styles.roomList,
-            styles.sidebar,
-            "bg-background border-workspace-divider shrink-0 flex-col border-r",
-            className,
-          )}
-        >
-          <div className="workspace-toolbar flex shrink-0 items-center gap-1 px-2">
-            <h2
-              className="text-body min-w-0 flex-1 truncate font-semibold"
-              title={t("conversations")}
-            >
-              {t("conversations")}
-            </h2>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="size-control p-0 pointer-coarse:size-11"
-              onClick={() => setIsCollapsed(true)}
-              aria-label={ui("Collapse conversations sidebar")}
-            >
-              <ChevronLeft className="h-4 w-4" aria-hidden />
-            </Button>
-          </div>
-          <ConversationList {...listProps} />
-        </aside>
-      )}
+        <ConversationList {...listProps} />
+        <WorkspaceUtilities />
+      </aside>
 
       <DialogPrimitive.Root open={isOpen} onOpenChange={(open) => !open && close()}>
         <DialogPrimitive.Portal>
           <DialogOverlay />
           <DialogPrimitive.Content
             aria-describedby={undefined}
+            data-room-list-drawer
             data-room-width={roomWidth}
             data-density={density}
             className={cn(
               styles.roomList,
-              "bg-background border-workspace-divider fixed inset-y-0 left-0 z-50 flex flex-col border-r",
+              styles.sidebarSurface,
+              "border-workspace-divider fixed inset-y-0 left-0 z-50 flex flex-col border-r",
             )}
             onOpenAutoFocus={() => {
               sidebarOpener.current =
@@ -509,11 +480,12 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
             onCloseAutoFocus={(event) => {
               event.preventDefault();
               const opener = sidebarOpener.current;
-              const target =
-                opener?.isConnected && (opener.checkVisibility?.() ?? true)
-                  ? opener
-                  : document.querySelector<HTMLElement>("[data-chat-room-heading]");
-              target?.focus({ preventScroll: true });
+              if (opener?.isConnected) {
+                opener.focus({ preventScroll: true });
+                if (document.activeElement === opener) return;
+              }
+              Array.from(document.querySelectorAll<HTMLElement>("[data-chat-room-heading]"))
+                .find((heading) => heading.getClientRects().length > 0)?.focus({ preventScroll: true });
             }}
             onEscapeKeyDown={(event) => {
               // Radix handles Escape at document capture before the rename input.
@@ -527,7 +499,7 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
               }
             }}
           >
-            <div className="workspace-toolbar flex shrink-0 items-center gap-1 px-2">
+            <div data-workspace-toolbar="rooms" className={cn(styles.toolbar, "flex shrink-0 items-center gap-1 px-3")}>
               <DialogPrimitive.Title
                 className="text-body min-w-0 flex-1 truncate font-semibold"
                 title={t("conversations")}
@@ -547,6 +519,7 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
               </DialogPrimitive.Close>
             </div>
             <ConversationList {...listProps} onNavigate={close} />
+            <WorkspaceUtilities />
           </DialogPrimitive.Content>
         </DialogPrimitive.Portal>
       </DialogPrimitive.Root>
@@ -556,31 +529,29 @@ export function ConversationSidebar({ className }: ConversationSidebarProps) {
 
 function ViewTab({
   label,
-  count,
   active,
   onClick,
 }: {
   label: string;
-  count: number;
   active: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={(event) => {
+        event.currentTarget.focus({ preventScroll: true });
+        onClick();
+      }}
       aria-pressed={active}
       className={cn(
-        "min-h-control-compact text-meta focus-visible:outline-ring flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11",
+        "min-h-control text-meta focus-visible:outline-ring -mb-px min-w-0 border-b-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 pointer-coarse:min-h-11",
         active
-          ? "bg-card text-foreground shadow-raised"
-          : "text-muted-foreground hover:text-foreground",
+          ? "border-current text-foreground font-semibold"
+          : "text-muted-foreground hover:text-foreground border-transparent",
       )}
     >
       {label}
-      <span className={cn("tabular-nums", active ? "text-foreground" : "text-muted-foreground")}>
-        {count}
-      </span>
     </button>
   );
 }

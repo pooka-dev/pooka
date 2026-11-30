@@ -39,6 +39,7 @@ import { useActiveRoute } from "@/lib/active-route";
 import { APP_NAME, ROUTES } from "@/lib/constants";
 import { isAppAdmin } from "@/lib/utils";
 import { useAuthStore } from "@/stores";
+import { useFilePreviewStore } from "@/stores/file-preview-store";
 import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
 
 type NavLeaf = { labelKey: string; href: string; icon: LucideIcon };
@@ -114,7 +115,7 @@ function MainNavigation({ isAdmin }: { isAdmin: boolean }) {
   );
 }
 
-function AccountMenu() {
+export function AccountMenu({ workspace = false }: { workspace?: boolean }) {
   const { user, isAuthenticated, logout } = useAuth();
   const avatarVersion = useAuthStore((state) => state.avatarVersion);
   const t = useTranslations("nav");
@@ -135,7 +136,9 @@ function AccountMenu() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label={t("account")}>
+        <Button type="button" variant="ghost" size={workspace ? "icon-sm" : "icon"}
+          className={workspace ? "pointer-coarse:size-11" : undefined}
+          aria-label={t("account")} title={t("account")}>
           <Avatar className="size-6">
             {user?.avatar_url && (
               <AvatarImage src={`/api/users/avatar/${user.id}?v=${avatarVersion}`} alt="" />
@@ -146,7 +149,8 @@ function AccountMenu() {
           </Avatar>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56" onCloseAutoFocus={(event) => {
+      <DropdownMenuContent side={workspace ? "top" : undefined} align={workspace ? "start" : "end"}
+        className="w-56" onCloseAutoFocus={(event) => {
         if (navigationOnClose.complete()) event.preventDefault();
       }}>
         <DropdownMenuLabel className="flex flex-col">
@@ -158,6 +162,22 @@ function AccountMenu() {
           </span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        {workspace && (
+          <DropdownMenuItem asChild>
+            <GuardedLink href={ROUTES.DASHBOARD} deferWhileRunning={navigationOnClose.defer}>
+              <LayoutDashboard aria-hidden="true" />
+              {t("dashboard")}
+            </GuardedLink>
+          </DropdownMenuItem>
+        )}
+        {workspace && isAppAdmin(user) && (
+          <DropdownMenuItem asChild>
+            <GuardedLink href={ROUTES.ADMIN} deferWhileRunning={navigationOnClose.defer}>
+              <ShieldCheck aria-hidden="true" />
+              {t("admin")}
+            </GuardedLink>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem asChild>
           <GuardedLink href={ROUTES.PROFILE} deferWhileRunning={navigationOnClose.defer}>
             <UserCircle aria-hidden="true" />
@@ -174,7 +194,7 @@ function AccountMenu() {
         <DropdownMenuItem
           onSelect={() => {
             const guard = useCliRunGuardStore.getState();
-            if (guard.busy) navigationOnClose.defer(() => guard.guard(logout));
+            if (guard.busy || useFilePreviewStore.getState().dirty) navigationOnClose.defer(() => guard.guard(logout));
             else void logout();
           }}
           className="text-status-danger focus:text-status-danger"
@@ -197,13 +217,14 @@ export function Header() {
       <div className="workspace-toolbar flex flex-wrap items-center justify-between gap-x-2 px-3">
         <div className="flex min-w-0 items-center gap-1 sm:gap-2">
           <DialogTrigger asChild>
-            <Button variant="ghost" size="icon" className="lg:hidden" aria-label={t("toggleMenu")}>
+            <Button variant="ghost" size="icon" className="lg:hidden" aria-label={t("toggleMenu")}
+              onClick={(event) => event.currentTarget.focus({ preventScroll: true })}>
               <Menu aria-hidden="true" />
             </Button>
           </DialogTrigger>
 
           <Button variant="ghost" asChild>
-            <GuardedLink href={ROUTES.DASHBOARD} aria-label={APP_NAME} data-app-brand-link>
+            <GuardedLink href={ROUTES.DASHBOARD} aria-label={APP_NAME} tabIndex={0} data-app-brand-link>
               <span
                 aria-hidden="true"
                 className="bg-foreground text-background inline-flex size-6 items-center justify-center rounded-md"

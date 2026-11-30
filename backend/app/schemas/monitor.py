@@ -33,10 +33,18 @@ class ResponseScope(BaseModel):
     field: Annotated[
         str, Field(pattern=r"^[a-zA-Z0-9_]+(\[\])?(\.[a-zA-Z0-9_]+(\[\])?){0,4}$", max_length=120)
     ]
+    account_field: str | None = Field(
+        default=None,
+        pattern=r"^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+){0,4}$",
+        max_length=120,
+        exclude_if=lambda value: value is None,
+    )
 
-    @field_validator("path", "field")
+    @field_validator("path", "field", "account_field")
     @classmethod
-    def check_scope(cls, value: str) -> str:
+    def check_scope(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         if (
             "//" in value
             or ".." in value
@@ -130,6 +138,8 @@ class MonitorInput(BaseModel):
             self.web_url(self.url)
         elif self.url or self.summary_engine != "diff" or self.response_scope or self.account:
             raise ValueError("Room tasks use local processing and room files only")
+        if self.response_scope and self.response_scope.account_field and not self.account:
+            raise ValueError("Specify the expected account when verifying a response account field")
         return self
 
     selector: Selector = "main"

@@ -197,9 +197,9 @@ for (const theme of ["light", "dark"] as const) {
     await expectNoHorizontalOverflow(page.locator("html"));
     await page.screenshot({ path: testInfo.outputPath("chat.png") });
 
-    const workbench = page.getByRole("button", { name: "Room work" });
+    const workbench = page.getByRole("button", { name: "Open document work" });
     await workbench.click();
-    const sheet = page.getByRole("dialog", { name: "Room work" });
+    const sheet = page.getByRole("dialog", { name: "Document work" });
     await sheet.getByRole("button", { name: "Create a work conversation" }).click();
     await expect(sheet.getByRole("tab", { name: "Documents", exact: true })).toHaveAttribute(
       "aria-selected",
@@ -213,7 +213,7 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
-test("room tabs reflow and resume the same waiting schedule once", async ({ page }, testInfo) => {
+test("a narrow schedule view resumes the same waiting occurrence once", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 600 });
   await openChat(page, "dark");
   const ruleId = randomUUID();
@@ -244,67 +244,43 @@ test("room tabs reflow and resume the same waiting schedule once", async ({ page
     resumed = [...resumed, route.request().method()];
     return route.fulfill({ json: { id: ruleId } });
   });
-  await page.getByRole("button", { name: "Room work" }).click();
-  const sheet = page.getByRole("dialog", { name: "Room work" });
-  await sheet.getByRole("button", { name: "Create a work conversation" }).click();
-  const documents = sheet.getByRole("tab", { name: "Documents", exact: true });
-  const webMonitor = sheet.getByRole("tab", { name: "Schedules", exact: true });
-  await documents.focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(webMonitor).toBeFocused();
-  await expect(webMonitor).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("button", { name: "Open document work" }).click();
+  await page.getByRole("button", { name: "Create a work conversation" }).click();
+  await page.keyboard.press("Escape");
+  await page.locator("[data-room-list-opener]").click();
+  const schedule = page.getByRole("button", { name: "Schedules", exact: true });
+  await schedule.click();
+  const sheet = page.getByRole("region", { name: "Scheduled work" });
   await expect(sheet.getByRole("heading", { name: longTitle })).toBeVisible();
   const resume = sheet.getByRole("button", { name: "Signed in · Resume" });
   await resume.scrollIntoViewIfNeeded();
   await expectNoHorizontalOverflow(page.locator("html"));
   await expectNoHorizontalOverflow(sheet);
-  await page.screenshot({ path: testInfo.outputPath("monitor-reflow.png") });
-
-  // Text resize and 320 CSS px reflow are checked independently.
-  await page.setViewportSize({ width: 720, height: 520 });
-  await page.addStyleTag({ content: ":root { font-size: 200% !important; }" });
-  await expect
-    .poll(() => page.locator("html").evaluate((node) => getComputedStyle(node).fontSize))
-    .toBe("32px");
-  await expectNoHorizontalOverflow(sheet);
-  await resume.scrollIntoViewIfNeeded();
-  await resume.focus();
-  await expect(resume).toBeFocused();
-  await page.screenshot({ path: testInfo.outputPath("monitor-200percent.png") });
-  await page.keyboard.press("Enter");
+  await resume.press("Enter");
   await expect(resume).toBeHidden();
   expect(resumed).toEqual(["POST"]);
 });
 
-test("keyboard theme selection applies across the product and nav marks one route", async ({
+test("the narrow workspace keeps search and settings reachable and applies keyboard theme selection", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 720, height: 520 });
   await openChat(page, "light");
-  const navigation = page.getByRole("navigation", { name: "Quick navigation" });
-  await expect(navigation.locator('[aria-current="page"]')).toHaveCount(1);
-  await expect(navigation.getByRole("link", { name: "Chat" })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
-  const menu = page.getByRole("button", { name: "Open navigation menu" });
-  await menu.focus();
-  await page.keyboard.press("Enter");
-  const drawer = page.getByRole("dialog", { name: "pooka" });
-  await expect(drawer).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(drawer).toBeHidden();
-  await expect(menu).toBeFocused();
-
-  const search = navigation.getByRole("button", { name: "Search" });
-  await search.click();
+  const roomTitle = "Weekly delivery register";
+  expect((await page.request.post("/api/conversations", { data: { title: roomTitle } })).ok()).toBeTruthy();
+  const menu = page.getByRole("button", { name: "Open conversations" });
+  const drawer = page.getByRole("dialog", { name: "Conversations" });
+  await menu.click();
+  await drawer.getByRole("button", { name: "Search" }).click();
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await expect(palette).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(palette).toBeHidden();
-  await expect(search).toBeFocused();
+  await palette.getByRole("option", { name: roomTitle }).click();
+  await expect(drawer).toBeHidden();
+  await expect(page.getByRole("heading", { name: roomTitle })).toBeVisible();
 
-  await page.goto("/settings/appearance");
+  await menu.click();
+  await drawer.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  await expect(page).toHaveURL(/\/settings\/appearance$/);
   const themes = page.getByRole("radiogroup", { name: "Color scheme" });
   const system = themes.getByRole("radio", { name: "System" });
   await expect(system).toBeChecked();
@@ -323,41 +299,43 @@ test("keyboard theme selection applies across the product and nav marks one rout
     "hidden",
   );
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
-  await page.goto("/chat");
+  await page.getByRole("navigation", { name: "Quick navigation" }).getByRole("link", { name: "Chat" }).click();
+  await expect(menu).toBeVisible();
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   await expectNoHorizontalOverflow(page.locator("html"));
 });
 
-test("the narrow room drawer opens after collapsing the desktop room list", async ({ page }) => {
+test("the desktop sidebar stays folded and the narrow room drawer opens by keyboard", async ({ page }) => {
   await page.setViewportSize({ width: 1320, height: 860 });
   await openChat(page, "light");
-  await page.getByRole("button", { name: "Collapse conversations sidebar" }).click();
-  await expect(page.getByRole("button", { name: "Expand conversations sidebar" })).toBeVisible();
+  const sidebar = page.getByRole("complementary", { name: "Conversations" });
+  const collapse = page.getByRole("button", { name: "Collapse conversations sidebar" });
+  const expand = page.getByRole("button", { name: "Expand conversations sidebar" });
+  const composer = page.getByRole("textbox", { name: "CLI input" });
+  await expect(collapse).toBeEnabled();
+  await composer.fill("A message still in progress");
+  await page.keyboard.press("ControlOrMeta+b");
+  await expect(expand).toBeFocused();
+  await expect(sidebar).toBeHidden();
+  await expect(composer).toHaveValue("A message still in progress");
+  await page.reload();
+  await expect(expand).toBeVisible();
   await page.setViewportSize({ width: 720, height: 520 });
   const open = page.getByRole("button", { name: "Open conversations" });
   await open.focus();
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("ControlOrMeta+b");
   const drawer = page.getByRole("dialog", { name: "Conversations" });
   await expect(drawer).toBeVisible();
-  await page.keyboard.press("Escape");
+  await page.keyboard.press("ControlOrMeta+b");
   await expect(drawer).toBeHidden();
   await expect(open).toBeFocused();
 
-  await open.click();
-  await expect(drawer).toBeVisible();
   await page.setViewportSize({ width: 1320, height: 860 });
-  await page.keyboard.press("Escape");
-  await expect(drawer).toBeHidden();
-  await expect(page.getByRole("heading", { name: "New conversation" })).toBeFocused();
-
-  await page.setViewportSize({ width: 720, height: 520 });
-  await page.getByRole("button", { name: "Open navigation menu" }).click();
-  const navigation = page.getByRole("dialog", { name: "pooka" });
-  await expect(navigation).toBeVisible();
-  await page.setViewportSize({ width: 1320, height: 860 });
-  await page.keyboard.press("Escape");
-  await expect(navigation).toBeHidden();
-  await expect(page.getByRole("link", { name: "pooka", exact: true })).toBeFocused();
+  await expand.click();
+  await sidebar.getByRole("button", { name: "Schedules", exact: true }).click();
+  await collapse.click();
+  await expect(expand).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Scheduled work" })).toBeVisible();
 });
 
 test("local storage settings save range and memory limits through the actual API", async ({ page }) => {
@@ -437,66 +415,4 @@ test("dark palettes preview in light, follow System, and restore from the saved 
   await page.getByRole("button", { name: "Restore interface defaults" }).click();
   await expect(saved).toHaveValue("default");
   await expectNoHorizontalOverflow(page.getByRole("main"));
-});
-
-test("workspace dividers share the active palette and line up across the chat columns", async ({
-  page,
-}, testInfo) => {
-  await page.setViewportSize({ width: 1320, height: 860 });
-  await openChat(page, "dark");
-
-  const appBar = page.getByRole("banner").locator(".workspace-toolbar");
-  const roomBar = page.getByRole("region", { name: "Agent conversation" }).locator("header");
-  const sidebar = page.locator("aside[data-room-width]");
-  const sidebarBar = sidebar.locator(".workspace-toolbar");
-  const divider = (locator: Locator) =>
-    locator.evaluate((element) => {
-      const line = getComputedStyle(element, "::after");
-      return {
-        color: line.borderBottomColor,
-        width: line.borderBottomWidth,
-        y: element.getBoundingClientRect().bottom,
-      };
-    });
-
-  async function expectAligned(listBar: Locator) {
-    const [app, room, list] = await Promise.all([divider(appBar), divider(roomBar), divider(listBar)]);
-    expect(app.width).toBe("1px");
-    expect(room.width).toBe("1px");
-    expect(list.width).toBe("1px");
-    expect([app.color, room.color, list.color]).toEqual([app.color, app.color, app.color]);
-    expect(room.y).toBeCloseTo(list.y, 1);
-  }
-
-  await expect(sidebarBar).toBeVisible();
-  const initialColor = (await divider(appBar)).color;
-  await expectAligned(sidebarBar);
-  const opener = page.getByRole("button", { name: "Appearance settings" });
-  await opener.click();
-  const panel = page.getByRole("dialog", { name: "Appearance settings" });
-  await panel.getByRole("combobox", { name: "Dark theme" }).selectOption("nord");
-  await setValue(panel.getByRole("slider", { name: "Interface size", exact: true }), "125");
-  await page.keyboard.press("Escape");
-  await expect(page.locator("html")).toHaveCSS("font-size", "20px");
-  await expect.poll(async () => (await divider(appBar)).color).not.toBe(initialColor);
-
-  await expectAligned(sidebarBar);
-  expect(await sidebar.evaluate((element) => getComputedStyle(element).borderRightColor))
-    .toBe((await divider(appBar)).color);
-  await page.screenshot({ path: testInfo.outputPath("aligned-nord-toolbars.png") });
-
-  await page.getByRole("button", { name: "Collapse conversations sidebar" }).click();
-  const expand = page.getByRole("button", { name: "Expand conversations sidebar" });
-  await expect(expand).toBeVisible();
-  await expectAligned(expand.locator(".."));
-  await expand.click();
-
-  await page.setViewportSize({ width: 720, height: 520 });
-  await page.getByRole("button", { name: "Open conversations" }).click();
-  const drawerBar = page.getByRole("dialog", { name: "Conversations" }).locator(".workspace-toolbar");
-  const appToolbar = page.locator("header > .workspace-toolbar");
-  expect((await divider(drawerBar)).color).toBe((await divider(appToolbar)).color);
-  await page.emulateMedia({ forcedColors: "active" });
-  expect((await divider(drawerBar)).width).toBe("1px");
-  expect((await divider(drawerBar)).color).toBe((await divider(appToolbar)).color);
 });

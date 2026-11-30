@@ -2,14 +2,12 @@
 
 import { createContext, useContext, useEffect, useState, type RefObject } from "react";
 
-/** The chat row's right-hand detail slot. `wide` when chat (~480px) and panel (~360px) both fit. */
 export interface SessionDock {
-  node: HTMLElement | null;
   wide: boolean;
   availableWidth?: number;
 }
 
-export const SessionDockContext = createContext<SessionDock>({ node: null, wide: false });
+export const SessionDockContext = createContext<SessionDock>({ wide: false });
 
 export function useSessionDock() {
   return useContext(SessionDockContext);

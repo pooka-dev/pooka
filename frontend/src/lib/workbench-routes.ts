@@ -38,6 +38,7 @@ const allowed = {
     `${room}/file-pseudonyms`,
     `runtime/rooms/${uuid}/cli-chat`,
     runs,
+    `${room}/documents/workspace-workbook`,
     `${room}/documents/workbooks/${uuid}/edits`,
     `${runs}/${uuid}/(?:preview|propose|correct|approve|reject|execute|restore)`,
     monitors,

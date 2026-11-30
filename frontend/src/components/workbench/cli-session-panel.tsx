@@ -2,7 +2,6 @@
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { createPortal } from "react-dom";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Button } from "@/components/ui/button";
 import { DialogOverlay } from "@/components/ui/dialog";
@@ -18,7 +17,6 @@ import {
   type SessionState,
 } from "@/lib/cli-session";
 import { cn } from "@/lib/utils";
-import { useSessionDock } from "./session-dock";
 
 export interface SessionTarget {
   room: string;
@@ -67,7 +65,7 @@ export function useSessionFeed(target: SessionTarget | null, enabled: boolean) {
   return { state, error, reconnect: () => setAttempt((value) => value + 1) };
 }
 
-/** What the panel remembers across a dock ↔ dialog switch. */
+
 export interface PanelMemory {
   top: number;
   follow: boolean;
@@ -85,23 +83,7 @@ interface PanelProps {
   memory: RefObject<PanelMemory>;
 }
 
-/** Wide rooms dock the panel beside the chat; narrow ones open the same panel as a modal. */
 export function CliSessionView(props: PanelProps) {
-  const ui = useWorkspaceText();
-  const dock = useSessionDock();
-  const docked = dock.wide && !!dock.node;
-  if (docked && dock.node) {
-    return createPortal(
-      <aside
-        className="bg-background flex min-h-0 w-[clamp(360px,35vw,450px)] shrink-0 flex-col border-l"
-        style={{ maxWidth: dock.availableWidth }}
-        aria-label={ui("CLI 세션 출력")}
-      >
-        <SessionPanel {...props} mode="dock" />
-      </aside>,
-      dock.node,
-    );
-  }
   return (
     <DialogPrimitive.Root open onOpenChange={(open) => !open && props.onClose()}>
       <DialogPrimitive.Portal>
@@ -115,7 +97,7 @@ export function CliSessionView(props: PanelProps) {
             if (event.isComposing) event.preventDefault();
           }}
         >
-          <SessionPanel {...props} mode="dialog" />
+          <SessionPanel {...props} />
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
@@ -138,8 +120,7 @@ function SessionPanel({
   onReconnect,
   onClose,
   memory,
-  mode,
-}: PanelProps & { mode: "dock" | "dialog" }) {
+}: PanelProps) {
   const ui = useWorkspaceText();
   const clock = useMemo(() => getClock(ui.locale), [ui.locale]);
   const scroller = useRef<HTMLDivElement>(null);
@@ -150,7 +131,6 @@ function SessionPanel({
   const hasCli = state.rows.some((row) => row.kind === "event" && row.source === "cli");
   const waiting = !hasCli && active && state.phase !== "stopping" && !lost;
   const canReconnect = lost && (chatActive || active);
-  const titleId = "cli-session-title";
 
   // Restore the reading position and the focused control after mounting (also after resizing).
   useLayoutEffect(() => {
@@ -170,27 +150,15 @@ function SessionPanel({
     if (box && follow) box.scrollTop = box.scrollHeight;
   }, [state.rows, follow]);
 
-  // Remember the focused control across a dock/dialog switch; in the dock, Escape closes the
-  // panel only while focus is inside it and no IME composition or open menu takes the key.
   useEffect(() => {
     const section = root.current;
     if (!section) return;
     const focus = (event: FocusEvent) => {
       memory.current.focus = (event.target as HTMLElement).dataset.focus ?? null;
     };
-    const key = (event: KeyboardEvent) => {
-      if (mode !== "dock" || event.key !== "Escape" || event.isComposing) return;
-      if (event.defaultPrevented) return;
-      event.stopPropagation();
-      onClose();
-    };
     section.addEventListener("focusin", focus);
-    section.addEventListener("keydown", key);
-    return () => {
-      section.removeEventListener("focusin", focus);
-      section.removeEventListener("keydown", key);
-    };
-  }, [memory, mode, onClose]);
+    return () => section.removeEventListener("focusin", focus);
+  }, [memory]);
 
   const onScroll = () => {
     const box = scroller.current;
@@ -231,20 +199,13 @@ function SessionPanel({
     <section
       ref={root}
       id="cli-session-panel"
-      aria-labelledby={mode === "dock" ? titleId : undefined}
       className="flex min-h-0 flex-1 flex-col"
     >
       <header className="grid gap-1 border-b px-4 pt-4 pb-3">
         <div className="flex items-start justify-between gap-2">
-          {mode === "dialog" ? (
-            <DialogPrimitive.Title className="text-heading wrap-anywhere">
-              {ui("{0} 터미널 출력", [target.engine])}
-            </DialogPrimitive.Title>
-          ) : (
-            <h2 id={titleId} className="text-heading wrap-anywhere">
-              {ui("{0} 터미널 출력", [target.engine])}
-            </h2>
-          )}
+          <DialogPrimitive.Title className="text-heading wrap-anywhere">
+            {ui("{0} 터미널 출력", [target.engine])}
+          </DialogPrimitive.Title>
           <Button
             type="button"
             variant="ghost"
@@ -296,7 +257,7 @@ function SessionPanel({
       <footer className="flex min-h-12 flex-wrap items-center justify-between gap-2 px-4 py-2">
         <div className="text-meta text-muted-foreground">
           <p>{footer}</p>
-          {mode === "dialog" && active && state.phase !== "stopping" && (
+          {active && state.phase !== "stopping" && (
             <p>{ui("중지하려면 닫고 채팅에서 ‘실행 중지’를 누르세요.")}</p>
           )}
         </div>

@@ -6,6 +6,7 @@ import type { A2uiAction } from "@/lib/a2ui-protocol";
 export interface A2uiHostValue {
   /** Conversation whose workspace `OfficeDocument` reads files from. */
   conversationId: string | null;
+  officeInPanel?: boolean;
   /** Send a surface action back to the agent. Absent in read-only views (shared links). */
   onAction?: (action: A2uiAction) => void;
   /** True while the agent is busy — actions are disabled meanwhile. */

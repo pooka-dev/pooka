@@ -52,6 +52,12 @@ export interface RunChecklistItem {
 
 export type ScheduleAction = "run" | "resume" | "confirm" | "skip" | "cancel";
 
+export interface MonitorResponseScope {
+  path: string;
+  field: string;
+  account_field?: string;
+}
+
 /** GET /api/v1/conversations/{room}/monitors → MonitorView[] */
 export interface MonitorView {
   id: string;
@@ -64,7 +70,7 @@ export interface MonitorView {
   /** "HH:MM" in `timezone`; null for minute intervals. */
   at_time: string | null;
   weekday: Weekday | null;
-  response_scope: { path: string; field: string } | null;
+  response_scope: MonitorResponseScope | null;
   interval_minutes: number;
   /** IANA zone, backend default "UTC". */
   timezone: string;

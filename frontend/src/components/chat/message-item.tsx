@@ -146,12 +146,16 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
   const scheduled = message.origin === "local-schedule";
   const updateMessage = useChatStore((state) => state.updateMessage);
   const openPreview = (file: ChatMessageFile, invoker: HTMLButtonElement) => {
-    useSourcesPanelStore.getState().close();
-    useFilePreviewStore.getState().open(file, invoker);
+    useFilePreviewStore.getState().guard(() => {
+      useSourcesPanelStore.getState().close();
+      useFilePreviewStore.getState().open(file, invoker);
+    });
   };
   const openSources = (items: SourceItem[], index: number | null, invoker: HTMLButtonElement) => {
-    useFilePreviewStore.getState().close();
-    useSourcesPanelStore.getState().open(items, index, invoker);
+    useFilePreviewStore.getState().guard(() => {
+      useFilePreviewStore.getState().reset();
+      useSourcesPanelStore.getState().open(items, index, invoker);
+    });
   };
   const { user: authUser, avatarVersion } = useAuthStore();
   const isGrouped = groupPosition && groupPosition !== "single";

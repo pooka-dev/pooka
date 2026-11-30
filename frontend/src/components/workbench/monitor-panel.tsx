@@ -11,7 +11,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { apiClient } from "@/lib/api-client";
 import { RunChecklist } from "./run-checklist";
-import type { RunChecklistItem, ScheduleTaskKind } from "@/lib/schedule/contract";
+import type {
+  MonitorResponseScope,
+  RunChecklistItem,
+  ScheduleTaskKind,
+} from "@/lib/schedule/contract";
 import { describeScheduleStatus } from "@/lib/schedule/status";
 import { formatRunTime, monitorStatusGuidance, monitorStatusLabel } from "./monitor-status";
 import {
@@ -39,7 +43,8 @@ interface RuleForm {
   task?: { kind: ScheduleTaskKind; instruction: string; items?: string[] } | null;
   summary_engine?: string;
   allow_external?: boolean;
-  response_scope?: { path: string; field: string } | null;
+  account?: string | null;
+  response_scope?: MonitorResponseScope | null;
   interval_minutes: number;
   timezone: string;
 }
@@ -148,6 +153,9 @@ function MonitorForm({
         {form.response_scope && (
           <p className={hintClass}>
             {form.response_scope.path} · {form.response_scope.field}
+            {form.response_scope.account_field && (
+              <> · {form.response_scope.account_field} = {form.account}</>
+            )}
           </p>
         )}
         {form.allow_external && (
@@ -316,7 +324,11 @@ function MonitorForm({
                 ...form,
                 allow_external: false,
                 response_scope: e.target.value
-                  ? { path: e.target.value, field: form.response_scope?.field ?? "" }
+                  ? {
+                      ...form.response_scope,
+                      path: e.target.value,
+                      field: form.response_scope?.field ?? "",
+                    }
                   : null,
               })
             }
@@ -333,7 +345,7 @@ function MonitorForm({
                 setForm({
                   ...form,
                   allow_external: false,
-                  response_scope: { path: form.response_scope!.path, field: e.target.value },
+                  response_scope: { ...form.response_scope!, field: e.target.value },
                 })
               }
             />

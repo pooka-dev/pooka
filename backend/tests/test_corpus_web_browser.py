@@ -10,6 +10,7 @@ Node, playwright-core or Chromium is missing (see ``evals/browser_shim``).
 
 import asyncio
 import base64
+import json
 from pathlib import Path
 from uuid import uuid4
 
@@ -99,6 +100,38 @@ async def test_selected_canvas_returns_a_png_for_local_ocr(tmp_path: Path) -> No
 async def test_resume_reads_only_the_handed_off_space(tmp_path: Path, space: int, status: str):
     result = await capture(tmp_path, "<main>공통 제목</main>", space=space)
     assert result.status == status
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("account", "expected"),
+    [
+        ("account-a", Capture("COLLECTED", "18000")),
+        ("account-b", Capture("SCOPE_MISMATCH")),
+        (None, Capture("SCOPE_MISMATCH")),
+    ],
+)
+async def test_resume_checks_the_portal_account_before_releasing_notice_text(
+    tmp_path: Path, account: str | None, expected: Capture
+) -> None:
+    case = next(case for case in CAPTURE_CASES if case["case_id"] == "web.json_field")["input"]
+    body = {"notices": [{"amount": 18000}]}
+    if account is not None:
+        body["viewer"] = {"account": account}
+    incoming = {
+        **case,
+        "html": {"inline": "<main>포털 공지</main>"},
+        "space_id": 77,
+        "response_bodies": {"xhr1": {"inline": json.dumps(body)}},
+    }
+    fixture = browser_shim.fixture(incoming, lambda reference: reference["inline"].encode())
+    response_scope = {
+        **case["response_scope"],
+        "account_field": "viewer.account",
+        "expected_account": "account-a",
+    }
+    with browser_shim.ego_browser(fixture, tmp_path):
+        assert await browser.capture_page(uuid4(), URL, "main", 77, response_scope) == expected
 
 
 class _Datagrams(asyncio.DatagramProtocol):

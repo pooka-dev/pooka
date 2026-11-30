@@ -4,6 +4,16 @@ import { useWorkspaceText } from "@/lib/workspace-copy";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, FileSpreadsheet } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/api-client";
 import { getFileUrl } from "@/lib/file-api";
@@ -66,6 +76,129 @@ function DownloadFile({ id, children }: { id: string; children: React.ReactNode 
   );
 }
 
+function DocumentApprovalDialog({
+  run,
+  reviewDisabled,
+  approvalDisabled,
+  approve,
+  refresh,
+  focusAfterApproval,
+}: {
+  run: DocumentRun;
+  reviewDisabled: boolean;
+  approvalDisabled: boolean;
+  approve: (confirmUnverified: boolean) => Promise<void>;
+  refresh: () => Promise<unknown>;
+  focusAfterApproval: () => void;
+}) {
+  const ui = useWorkspaceText();
+  const action = useWorkbenchAction(refresh);
+  const [open, setOpen] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [confirmUnverified, setConfirmUnverified] = useState(false);
+  const approved = useRef(false);
+  const onReviewReady = useCallback(() => setReady(true), []);
+  const needsVerification = run.status === "REVIEW_REQUIRED";
+
+  async function refreshReview() {
+    setRefreshing(true);
+    try {
+      await refresh();
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  return (
+    <AlertDialog
+      open={open}
+      onOpenChange={(next) => {
+        if (action.isPending) return;
+        approved.current = false;
+        setConfirmUnverified(false);
+        action.reset();
+        setOpen(next);
+      }}
+    >
+      <AlertDialogTrigger asChild>
+        <Button type="button" size="decision" disabled={reviewDisabled}>{ui("변경안 검토")}</Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent
+        className="w-[calc(100%_-_2rem)] max-w-xl max-h-[calc(100dvh_-_2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden"
+        onEscapeKeyDown={(event) => {
+          if (action.isPending) event.preventDefault();
+        }}
+        onCloseAutoFocus={(event) => {
+          if (!approved.current) return;
+          event.preventDefault();
+          focusAfterApproval();
+        }}
+      >
+        <AlertDialogHeader className="min-w-0 text-left">
+          <AlertDialogTitle>{ui("변경 선택")}</AlertDialogTitle>
+          <AlertDialogDescription className="wrap-anywhere">
+            {ui("검토한 변경을 {0}의 현재 확정본으로 저장합니다.", [run.workbook_filename])}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <div className="min-h-0 min-w-0 space-y-3 overflow-y-auto overscroll-contain px-1">
+          {!ready && <p role="status">{ui("기록을 불러오고 있습니다…")}</p>}
+          <ReviewSurface run={run} onReady={onReviewReady} />
+          {needsVerification && (
+            <label className="text-body flex items-start gap-2">
+              <input
+                type="checkbox"
+                className={checkboxClass}
+                checked={confirmUnverified}
+                disabled={action.isPending}
+                onChange={(event) => setConfirmUnverified(event.target.checked)}
+              />
+              {ui("자동 검증되지 않은 변경 값을 원문에서 확인했습니다.")}
+            </label>
+          )}
+        </div>
+        <div className="min-w-0 space-y-2">
+          <Notice error={action.error} />
+          {action.error && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={refreshing}
+              onClick={() => void refreshReview()}
+            >
+              {ui("최신 상태 확인")}
+            </Button>
+          )}
+          <AlertDialogFooter className="flex-row justify-end gap-2 sm:space-x-0">
+            <AlertDialogCancel disabled={action.isPending} className="mt-0 max-sm:min-h-11">
+              {ui("Cancel")}
+            </AlertDialogCancel>
+            <Button
+              type="button"
+              size="decision"
+              className="max-sm:min-h-11"
+              disabled={
+                !ready || reviewDisabled || approvalDisabled || action.isPending || refreshing ||
+                (needsVerification && !confirmUnverified)
+              }
+              onClick={() =>
+                action.mutate(async () => {
+                  await approve(confirmUnverified);
+                  approved.current = true;
+                  setOpen(false);
+                })
+              }
+            >
+              {ui(action.isPending ? "확정 중…" : "확인")}
+            </Button>
+          </AlertDialogFooter>
+        </div>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
 function RunCard({
   run,
   path,
@@ -77,6 +210,7 @@ function RunCard({
   headChanging,
   setHeadChanging,
   onHeadChanged,
+  focusAfterApproval,
 }: {
   run: DocumentRun;
   path: string;
@@ -88,23 +222,23 @@ function RunCard({
   headChanging: boolean;
   setHeadChanging: (changing: boolean) => void;
   onHeadChanged: (workbook: string) => void;
+  focusAfterApproval: () => void;
 }) {
   const ui = useWorkspaceText();
   const action = useWorkbenchAction(refresh);
   const [confirm, setConfirm] = useState(false);
+  const [savingCorrection, setSavingCorrection] = useState(false);
   const blockStaleEdit = editorDirty;
   const readyToApprove = run.status === "REVIEW_REQUIRED" || run.status === "DRAFT_READY";
   const restore = run.status === "APPROVED" && !run.is_current && !!current?.draft_file_id;
-  function changeHead(apply: () => Promise<unknown>) {
+  async function changeHead(apply: () => Promise<unknown>) {
     setHeadChanging(true);
-    action.mutate(async () => {
-      try {
-        await apply();
-        onHeadChanged(run.workbook_id);
-      } finally {
-        setHeadChanging(false);
-      }
-    });
+    try {
+      await apply();
+      onHeadChanged(run.workbook_id);
+    } finally {
+      setHeadChanging(false);
+    }
   }
   return (
     <section className={sectionClass}>
@@ -139,8 +273,7 @@ function RunCard({
           </ul>
         </details>
       )}
-      {/* Without A2UI frames the surface falls back to the trusted rows and keeps run notices. */}
-      <ReviewSurface run={run} />
+      {!readyToApprove && <ReviewSurface run={run} />}
       {run.status === "READY" && blockStaleEdit && <p role="status">{ui("셀 수정이 끝나면 새 AI 요청을 준비하세요.")}</p>}
       {run.status === "READY" && !blockStaleEdit && (
         <DraftEditor run={run} roomId={roomId} path={path} refresh={refresh} />
@@ -148,33 +281,31 @@ function RunCard({
       {readyToApprove && (
         <div className="space-y-3">
           {run.changes.every((change) => change.evidence_refs.length > 0) &&
-            <ManualChange run={run} path={path} complete={selectNewRun} />}
+            <ManualChange
+              run={run}
+              path={path}
+              complete={selectNewRun}
+              disabled={savingCorrection || headChanging}
+              onSaving={setSavingCorrection}
+            />}
           {run.draft_file_id && <Button asChild variant="outline">
             <a href={draftDownload(roomId, run.id)} download>{ui("저장된 편집 사본 받기")}</a>
           </Button>}
-          {run.status === "REVIEW_REQUIRED" && (
-            <label className="text-body flex items-start gap-2">
-              <input
-                type="checkbox"
-                className={checkboxClass}
-                checked={confirm}
-                onChange={(e) => setConfirm(e.target.checked)}
-              />{ui("자동 검증되지 않은 변경 값을 원문에서 확인했습니다.")}
-            </label>
-          )}
-          <Button
-            size="decision"
-            disabled={blockStaleEdit || headChanging || action.isPending || (run.status === "REVIEW_REQUIRED" && !confirm)}
-            onClick={() =>
+          <DocumentApprovalDialog
+            run={run}
+            reviewDisabled={savingCorrection || headChanging || action.isPending}
+            approvalDisabled={blockStaleEdit}
+            refresh={refresh}
+            focusAfterApproval={focusAfterApproval}
+            approve={(confirmUnverified) =>
               changeHead(() =>
                 apiClient.post(path + "/approve", {
                   base_version_id: run.base_version_id,
-                  confirm_unverified: confirm,
+                  confirm_unverified: confirmUnverified,
                 }),
               )
             }
-          >{ui("검토한 초안 확정")}
-          </Button>
+          />
         </div>
       )}
       {restore && (
@@ -192,8 +323,10 @@ function RunCard({
             size="decision"
             disabled={blockStaleEdit || headChanging || !confirm || action.isPending}
             onClick={() =>
-              changeHead(() =>
-                apiClient.post(path + "/restore", { base_version_id: current?.draft_file_id }),
+              action.mutate(() =>
+                changeHead(() =>
+                  apiClient.post(path + "/restore", { base_version_id: current?.draft_file_id }),
+                ),
               )
             }
           >{ui("이 버전 복원")}
@@ -415,6 +548,7 @@ export function DocumentPanel({
             editorDirty={editorDirty && run.workbook_id === workbook}
             headChanging={Boolean(changingHead)}
             setHeadChanging={(changing) => setChangingHead(changing ? run.workbook_id : undefined)}
+            focusAfterApproval={() => detail.current?.focus()}
             onHeadChanged={(approved) => {
               if (approved === workbook && !editorDirty) {
                 setEditorRequest(undefined);

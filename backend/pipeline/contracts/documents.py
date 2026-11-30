@@ -53,6 +53,7 @@ class Evidence(Contract):
     text: str
     location: str
     exact: bool = True
+    web_snapshot_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     # The recognized header of the unit's column (or form row); privacy rules read it.
     column_header: str | None = None
     # Value of the user-approved identifier column (e.g. 거래처코드) in the same table row.

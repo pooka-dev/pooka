@@ -70,21 +70,17 @@ it("opens a titled read-only modal on narrow rooms and renders output as plain t
   expect(onClose).toHaveBeenCalled();
 });
 
-it("docks beside the chat when both fit and closes on Escape from inside", () => {
-  const node = document.createElement("div");
-  document.body.append(node);
+it("keeps the output in a dialog when the artifact panel could dock", () => {
   const onClose = vi.fn();
   render(
-    <SessionDockContext.Provider value={{ node, wide: true }}>
+    <SessionDockContext.Provider value={{ wide: true }}>
       <Panel value={state()} onClose={onClose} />
     </SessionDockContext.Provider>,
   );
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(node).toHaveTextContent("Claude Code 터미널 출력");
-  expect(node).not.toHaveTextContent("중지하려면 닫고");
+  const dialog = screen.getByRole("dialog", { name: "Claude Code 터미널 출력" });
+  expect(dialog).toHaveTextContent("납품 공지 확인 · 읽기 전용");
   fireEvent.keyDown(screen.getByRole("button", { name: "터미널 출력 닫기" }), { key: "Escape" });
   expect(onClose).toHaveBeenCalled();
-  node.remove();
 });
 
 it("separates a lost viewer connection from the run and offers to reconnect", async () => {

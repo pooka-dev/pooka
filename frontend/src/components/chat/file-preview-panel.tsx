@@ -2,112 +2,174 @@
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useState } from "react";
-import { Download, ExternalLink } from "lucide-react";
-
+import dynamic from "next/dynamic";
+import { Download, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { useSessionDock } from "@/components/workbench/session-dock";
+import { Notice } from "@/components/workbench/shared";
+import { draftDownload } from "@/api/document-editor";
+import { useWorkspaceWorkbook } from "@/domain/documents/editor";
 import { useFilePreviewStore } from "@/stores";
+import type { WorkspacePreview } from "@/stores/file-preview-store";
 import { getFileUrl } from "@/lib/file-api";
+import { workspaceFileUrl, workspacePreviewUrl } from "@/lib/a2ui-protocol";
+import type { ChatMessageFile } from "@/types";
 import { ChatDetailPanel } from "./chat-detail-panel";
 import { FilePreviewCard, extOf, previewKind } from "./file-preview-card";
 
-const DEFAULT_WIDTH = 480;
-const MIN_WIDTH = 360;
-const MAX_WIDTH = 1100;
-const STORAGE_KEY = "filePreviewPanelWidth";
+const WorkbookEditor = dynamic(() =>
+  import("@/components/workbench/workbook-editor").then((module) => module.WorkbookEditor),
+);
+const HancomPreview = dynamic(() =>
+  import("@/components/workbench/hancom-preview").then((module) => module.HancomPreview),
+);
 
-function clamp(n: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, n));
-}
-
-export function FilePreviewPanel() {
-  const ui = useWorkspaceText();
-  const file = useFilePreviewStore((s) => s.file);
-  const invoker = useFilePreviewStore((s) => s.invoker);
-  const close = useFilePreviewStore((s) => s.close);
-  const dock = useSessionDock();
-  const [preferredWidth, setPreferredWidth] = useState(DEFAULT_WIDTH);
-  const maxWidth = Math.min(MAX_WIDTH, dock.availableWidth ?? MAX_WIDTH);
-  const width = clamp(preferredWidth, MIN_WIDTH, Math.max(MIN_WIDTH, maxWidth));
-
-  useEffect(() => {
-    try {
-      const stored = Number.parseInt(localStorage.getItem(STORAGE_KEY) ?? "", 10);
-      if (Number.isFinite(stored)) setPreferredWidth(clamp(stored, MIN_WIDTH, MAX_WIDTH));
-    } catch {
-      // The panel still works when local preferences are unavailable.
-    }
-  }, []);
-
-  const storeWidth = (next: number) => {
-    const value = clamp(next, MIN_WIDTH, maxWidth);
-    setPreferredWidth(value);
-    try {
-      localStorage.setItem(STORAGE_KEY, String(value));
-    } catch {
-      // Keep the requested width for this session.
-    }
-  };
-
-  if (!file) return null;
-
-  const inlineUrl = getFileUrl(file.id);
-  const downloadUrl = `${inlineUrl}?disposition=attachment`;
-  const ext = extOf(file.filename);
-  const kind = previewKind(file.mime_type, ext);
-  const canResize = dock.wide && maxWidth > MIN_WIDTH;
-  const resize = canResize && (
-    <input
-      type="range"
-      aria-label={ui("미리보기 너비 조절")}
-      title={ui("미리보기 너비 조절")}
-      min={MIN_WIDTH}
-      max={maxWidth}
-      value={width}
-      onChange={(event) => storeWidth(event.currentTarget.valueAsNumber)}
-      className="accent-primary focus-visible:outline-ring h-control-compact w-16 cursor-col-resize focus-visible:outline-2 focus-visible:outline-offset-2"
+export function FilePreviewPanel({ roomId }: { roomId: string | null }) {
+  const file = useFilePreviewStore((state) => state.file);
+  const workspace = useFilePreviewStore((state) => state.workspace);
+  const invoker = useFilePreviewStore((state) => state.invoker);
+  if (!file && (!workspace || roomId !== workspace.roomId)) return null;
+  return (
+    <Artifact key={file?.id ?? [workspace?.roomId, workspace?.filename].join("/")}
+      roomId={roomId} file={file} workspace={workspace} invoker={invoker}
     />
   );
+}
+
+function Artifact({ roomId, file, workspace, invoker }: {
+  roomId: string | null;
+  file: ChatMessageFile | null;
+  workspace: WorkspacePreview | null;
+  invoker: HTMLElement | null;
+}) {
+  const ui = useWorkspaceText();
+  const dock = useSessionDock();
+  const dirty = useFilePreviewStore((state) => state.dirty);
+  const pending = useFilePreviewStore((state) => state.pending);
+  const generation = useFilePreviewStore((state) => state.editGeneration);
+  const setDirty = useFilePreviewStore((state) => state.setDirty);
+  const [editing, setEditing] = useState(false);
+  const [localWorkbook, setLocalWorkbook] = useState<string>();
+  const [draft, setDraft] = useState<string | null>(null);
+  const filename = workspace?.filename ?? file!.filename;
+  const ext = extOf(filename);
+  const kind = previewKind(file?.mime_type, ext);
+  const url = workspace ? workspacePreviewUrl(workspace.roomId, filename) : getFileUrl(file!.id);
+  const original = workspace
+    ? workspaceFileUrl(workspace.roomId, filename)
+    : url + "?disposition=attachment";
+  const download = draft && roomId ? draftDownload(roomId, draft) : original;
+  const workbook = file?.id ?? localWorkbook;
+  const canEdit = !!roomId && ext === "xlsx";
+  const importWorkbook = useWorkspaceWorkbook((id) => {
+    setLocalWorkbook(id);
+    setEditing(true);
+  });
+
+  useEffect(() => {
+    if (!dirty) return;
+    const preventClose = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", preventClose);
+    return () => window.removeEventListener("beforeunload", preventClose);
+  }, [dirty]);
+
+  function changeEdit() {
+    if (editing) {
+      useFilePreviewStore.getState().guard(() => setEditing(false));
+    } else if (workbook) {
+      setEditing(true);
+    } else if (workspace) {
+      importWorkbook.mutate({ room: workspace.roomId, filename });
+    }
+  }
+
+  function close() {
+    const state = useFilePreviewStore.getState();
+    if (!state.dirty) {
+      state.reset();
+      return true;
+    }
+    state.guard(() => {
+      state.reset();
+      requestAnimationFrame(() => {
+        const target = invoker?.isConnected
+          ? invoker
+          : document.querySelector<HTMLElement>("[data-chat-room-heading]");
+        target?.focus({ preventScroll: true });
+      });
+    });
+    return false;
+  }
 
   return (
-    <ChatDetailPanel
-      invoker={invoker}
-      title={file.filename}
-      subtitle={ext ?? file.mime_type ?? undefined}
-      width={width}
-      docked={dock.wide}
-      onClose={close}
-      closeLabel={ui("미리보기 닫기")}
-      resize={resize}
-      actions={
-        <>
-          <Button asChild variant="ghost" size="icon-sm">
-            <a
-              href={inlineUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={ui("새 창에서 열기")}
-            >
-              <ExternalLink aria-hidden="true" />
-            </a>
-          </Button>
-          <Button asChild variant="ghost" size="icon-sm">
-            <a href={downloadUrl} aria-label={ui("다운로드")}>
-              <Download aria-hidden="true" />
-            </a>
-          </Button>
-        </>
-      }
-    >
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <FilePreviewCard
-          kind={kind}
-          url={inlineUrl}
-          downloadUrl={downloadUrl}
-          filename={file.filename}
-          ext={ext}
-        />
-      </div>
-    </ChatDetailPanel>
+    <>
+      <ChatDetailPanel
+        invoker={invoker}
+        title={workspace?.title || filename}
+        subtitle={workspace?.title ? filename : undefined}
+        width={Math.max(360, Math.min(760, dock.availableWidth ?? 760))}
+        docked={dock.wide}
+        onClose={close}
+        closeLabel={ui("미리보기 닫기")}
+        actions={
+          <>
+            {canEdit && <Button type="button" variant="ghost" size="sm" aria-pressed={editing}
+              disabled={importWorkbook.isPending} onClick={changeEdit}>
+              <Pencil aria-hidden="true" />
+              {ui("편집")}
+            </Button>}
+            <Button asChild variant="ghost" size="sm">
+              <a href={download} download>
+                <Download aria-hidden="true" />
+                {ui(draft ? "편집 사본 다운로드" : "원본 다운로드")}
+              </a>
+            </Button>
+          </>
+        }
+      >
+        <Notice error={importWorkbook.error} />
+        {editing && roomId && workbook ? (
+          <div className="min-h-0 flex-1 overflow-auto p-3">
+            <WorkbookEditor key={generation} room={roomId} workbook={workbook} reload={generation}
+              headChanging={false} onDirtyChange={setDirty} onDraftChange={setDraft}
+            />
+          </div>
+        ) : workspace ? (
+          <iframe title={ui("Preview of {0}", [filename])} src={url} sandbox="allow-scripts"
+            className="min-h-0 w-full flex-1 bg-white"
+          />
+        ) : file && roomId && (ext === "hwp" || ext === "hwpx") ? (
+          <div className="min-h-0 flex-1 overflow-auto p-3">
+            <HancomPreview room={roomId} document={file.id} filename={filename} />
+          </div>
+        ) : (
+          <FilePreviewCard kind={kind} url={url} filename={filename} ext={ext} />
+        )}
+      </ChatDetailPanel>
+      <AlertDialog open={!!pending} onOpenChange={(open) => {
+        if (!open) useFilePreviewStore.getState().stay();
+      }}>
+        <AlertDialogContent onCloseAutoFocus={(event) => {
+          const target = useFilePreviewStore.getState().pendingFocus;
+          if (target?.isConnected && target.getClientRects().length) {
+            event.preventDefault();
+            target.focus({ preventScroll: true });
+          }
+        }}>
+          <AlertDialogTitle>{ui("저장하지 않은 입력이 있습니다.")}</AlertDialogTitle>
+          <AlertDialogDescription>{ui("지금 화면을 벗어나면 저장 전 셀 변경이 사라집니다.")}</AlertDialogDescription>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{ui("계속 수정")}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => useFilePreviewStore.getState().discard()}>
+              {ui("저장하지 않고 닫기")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }

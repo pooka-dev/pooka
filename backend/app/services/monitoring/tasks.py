@@ -120,7 +120,8 @@ async def _draft(
             source_id=task.source_id,
             sheet=change.sheet,
             cell=change.cell,
-        )
+        ),
+        check_web_freshness=False,
     )
     source, work = await service.sources(started.id)
     target = next(unit for unit in work.units if isinstance(unit, Target))

@@ -167,7 +167,7 @@ class DocumentService:
             raise NotFoundError(message="The file belongs to another room.")
         return await self.load(file_id)
 
-    async def start(self, request: RunCreate) -> RunRead:
+    async def start(self, request: RunCreate, *, check_web_freshness: bool = True) -> RunRead:
         book = await self.files.get_user_file(request.workbook_id, self.user)
         if book.file_type != "xlsx":
             raise BadRequestError(message="The base must be an XLSX workbook.")
@@ -192,6 +192,10 @@ class DocumentService:
         ):
             ir.source_kind = "web"
             ir.source_url = url
+            if check_web_freshness:
+                for unit in ir.units:
+                    if isinstance(unit, Evidence):
+                        unit.web_snapshot_id = source.id
         current = await repo.open_head(self.db, self.room, book.id)
         _, original = await self.load(current)
         data = original
@@ -752,6 +756,14 @@ class DocumentService:
         if run.status == "APPROVED":
             return await self.get(run_id)
         state = workflow.advance(run.status, "approved")
+        evidence_refs = {ref for change in run.changes for ref in change["evidence_refs"]}
+        snapshots = {
+            UUID(unit["web_snapshot_id"])
+            for unit in run.evidence_ir["units"]
+            if unit["evidence_ref"] in evidence_refs and unit.get("web_snapshot_id")
+        }
+        for snapshot in snapshots:
+            await repo.lock_current_snapshot(self.db, self.room, snapshot)
         base = await self._base(run)
         file_id, sha = run.draft_file_id, run.draft_sha256
         if run.status == "REVIEW_REQUIRED":
