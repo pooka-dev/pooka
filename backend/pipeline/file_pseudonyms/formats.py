@@ -581,6 +581,7 @@ class Transform(Protocol):
         /,
         *,
         run_boundaries: tuple[int, ...] = (),
+        view_boundaries: tuple[int, ...] = (),
         raw_spans: Sequence[Span] = (),
         path_value: bool = True,
         number_token: bool = False,
@@ -1984,6 +1985,10 @@ def _replace_group(nodes: list[etree._Element], transform: Transform) -> None:
     # VeilKit's Word adapter treats discretionary hyphens as zero-width, and
     # nonbreaking hyphens as literal hyphens in the logical text.
     runs = []
+    run_boundaries = []
+    view_boundaries = []
+    phonetic = False
+    offset = 0
     for node in nodes:
         if node.tag in _WORD_HYPHENS or node.tag in _WORD_BREAKS:
             if (
@@ -1993,11 +1998,27 @@ def _replace_group(nodes: list[etree._Element], transform: Transform) -> None:
                 or (node.tag in _WORD_HYPHENS and node.attrib)
             ):
                 raise _unsupported()
-            runs.append(_WORD_HYPHENS.get(node.tag, ""))
+            text = _WORD_HYPHENS.get(node.tag, "")
         else:
-            runs.append(node.text or "")
+            text = node.text or ""
+        is_phonetic = node.tag == _X + "t" and node.getparent().tag == _X + "rPh"
+        if offset and (phonetic or is_phonetic):
+            run_boundaries.append(offset)
+            if phonetic != is_phonetic:
+                view_boundaries.append(offset)
+        phonetic = is_phonetic
+        runs.append(text)
+        offset += len(text)
     original = "".join(runs)
-    if not original or not (edits := transform(original, True)):
+    # Phonetic text is a separate view of the base text. Scan both views as well as their join.
+    if not original or not (
+        edits := transform(
+            original,
+            True,
+            run_boundaries=tuple(dict.fromkeys(run_boundaries)),
+            view_boundaries=tuple(dict.fromkeys(view_boundaries)),
+        )
+    ):
         return
     # A replacement belongs to the first run it intersects. Untouched text keeps its
     # original run allocation; continuation runs only lose the matched characters.

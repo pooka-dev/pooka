@@ -116,6 +116,10 @@ def _default_column_width(value: str) -> str | None:
     return None if result == "65536" else result
 
 
+def _rotation(value: str) -> str | None:
+    return "255" if value == "255" else _uint(value, 180)
+
+
 def _address(value: str) -> tuple[int, int] | None:
     if match := _CELL.fullmatch(value):
         column = 0
@@ -197,6 +201,9 @@ _WORKBOOK = _qpath("workbook")
 _DEFINED_NAME = _WORKBOOK + _qpath("definedNames", "definedName")
 _WORKBOOK_SHEET = _WORKBOOK + _qpath("sheets", "sheet")
 _STYLES = _qpath("styleSheet")
+_CELL_FORMAT = _STYLES + _qpath("cellXfs", "xf")
+_BASE_FORMAT = _STYLES + _qpath("cellStyleXfs", "xf")
+_STYLE_FORMAT = _STYLES + _qpath("cellStyles", "cellStyle")
 _WORKSHEET = _qpath("worksheet")
 _SHEET_VIEW = _WORKSHEET + _qpath("sheetViews", "sheetView")
 _ROW = _WORKSHEET + _qpath("sheetData", "row")
@@ -260,6 +267,18 @@ _OUTLINE = partial(_uint, maximum=7)
 _ZOOM = partial(_uint, minimum=10, maximum=400)
 _PANE = partial(_literal, frozenset({"bottomLeft", "bottomRight", "topLeft", "topRight"}))
 _NONNEGATIVE_DOUBLE = partial(_positive_decimal, maximum=_MAX_DOUBLE)
+_STYLE_COUNTS = {
+    _STYLES + _qpath(group): X + child
+    for group, child in {
+        "fonts": "font",
+        "cellXfs": "xf",
+        "cellStyleXfs": "xf",
+        "fills": "fill",
+        "borders": "border",
+        "dxfs": "dxf",
+        "cellStyles": "cellStyle",
+    }.items()
+}
 
 _ATTRIBUTES: dict[ElementPath, AttributeRules] = {
     _WORKBOOK + _qpath("fileVersion"): {"rupBuild": partial(_pattern, _BUILD)},
@@ -291,16 +310,60 @@ _ATTRIBUTES: dict[ElementPath, AttributeRules] = {
         _UID_LAST_SAVE: partial(_literal, frozenset({_NIL_GUID})),
     },
     _STYLES + _qpath("numFmts", "numFmt"): {"numFmtId": _U32},
-    _STYLES + _qpath("cellXfs", "xf"): {"numFmtId": _U32, "fillId": _U32},
-    _STYLES + _qpath("cellStyleXfs", "xf"): {"numFmtId": _U32, "fillId": _U32},
-    _STYLES + _qpath("fonts"): {"count": _U32},
+    _CELL_FORMAT: dict.fromkeys(("numFmtId", "fillId", "fontId", "borderId", "xfId"), _U32),
+    _BASE_FORMAT: dict.fromkeys(("numFmtId", "fillId", "fontId", "borderId"), _U32),
+    _STYLE_FORMAT: {"xfId": _U32, "builtinId": _U32},
+    **{
+        (*base, X + "alignment"): {
+            "textRotation": _rotation,
+            "horizontal": partial(
+                _literal,
+                frozenset(
+                    {
+                        "general",
+                        "left",
+                        "center",
+                        "right",
+                        "fill",
+                        "justify",
+                        "centerContinuous",
+                        "distributed",
+                    }
+                ),
+            ),
+            "vertical": partial(
+                _literal,
+                frozenset(
+                    {
+                        "top",
+                        "center",
+                        "bottom",
+                        "justify",
+                        "distributed",
+                    }
+                ),
+            ),
+            "indent": _U32,
+            "relativeIndent": _int32,
+            "readingOrder": partial(_uint, maximum=2),
+            **dict.fromkeys(("wrapText", "justifyLastLine", "shrinkToFit"), _BOOL),
+        }
+        for base in (_CELL_FORMAT, _BASE_FORMAT, _STYLES + _qpath("dxfs", "dxf"))
+    },
+    **{path: {"count": _U32} for path in _STYLE_COUNTS},
     _STYLES + _qpath("fonts", "font", "color"): _COLOR,
+    _STYLES + _qpath("dxfs", "dxf", "font", "color"): _COLOR,
     **{
         _STYLES + _qpath("borders", "border", edge): {"style": partial(_literal, _BORDER_STYLE)}
         for edge in ("left", "right", "top", "bottom")
     },
     **{
-        _STYLES + _qpath("fills", "fill", "patternFill", name): _COLOR
+        _STYLES + _qpath("borders", "border", edge, "color"): _COLOR
+        for edge in ("left", "right", "top", "bottom", "diagonal", "vertical", "horizontal")
+    },
+    **{
+        base + _qpath("fill", "patternFill", name): _COLOR
+        for base in (_STYLES + _qpath("fills"), _STYLES + _qpath("dxfs", "dxf"))
         for name in ("fgColor", "bgColor")
     },
     _WORKSHEET + _qpath("sheetPr", "tabColor"): _COLOR,
@@ -477,12 +540,16 @@ class FormatReferences:
         self.cell_formats = 0
         self.differential_formats = 0
         self.fills = 0
+        self.fonts = 0
+        self.borders = 0
         self.custom_formats: Counter[str] = Counter()
         self._format_codes: dict[str, str] = {}
         self._cell_xfs: tuple[etree._Element, ...] = ()
         self._base_xfs: tuple[etree._Element, ...] = ()
         if root is not None and root.tag == X + "styleSheet":
             self.fills = len(root.findall(f"{X}fills/{X}fill"))
+            self.fonts = len(root.findall(f"{X}fonts/{X}font"))
+            self.borders = len(root.findall(f"{X}borders/{X}border"))
             dxfs = root.findall(X + "dxfs")
             if len(dxfs) == 1 and all(child.tag == X + "dxf" for child in dxfs[0]):
                 self.differential_formats = len(dxfs[0])
@@ -497,6 +564,15 @@ class FormatReferences:
                 if (canonical := _U32(node.get("numFmtId", ""))) is not None:
                     self.custom_formats[canonical] += 1
                     self._format_codes[canonical] = node.get("formatCode", "")
+
+    def valid_style_reference(self, key: str, value: str) -> bool:
+        limit = {
+            "fillId": self.fills,
+            "fontId": self.fonts,
+            "borderId": self.borders,
+            "xfId": len(self._base_xfs),
+        }.get(key)
+        return limit is None or int(value) < limit
 
     def display_codes(self, style_ids: tuple[str, ...]) -> tuple[str, ...]:
         codes: dict[str, None] = {}
@@ -695,7 +771,9 @@ def typed_attribute(
             or len(_base64_bytes(value) or ()) != _HASH_BYTES[algorithm]
         ):
             return ()
-    if key == "fillId" and int(canonical) >= refs.fills:
+    if path in {_CELL_FORMAT, _BASE_FORMAT, _STYLE_FORMAT} and not refs.valid_style_reference(
+        key, canonical
+    ):
         return ()
     if path == _CONDITIONAL_RULE and key == "dxfId" and int(canonical) >= refs.differential_formats:
         return ()
@@ -710,7 +788,11 @@ def typed_attribute(
             or canonical.partition(":")[0] != node.getparent().get("r")
         ):
             return ()
-    if node.tag == X + "fonts" and int(canonical) != len(node.findall(X + "font")):
+    if (
+        key == "count"
+        and (child_tag := _STYLE_COUNTS.get(path))
+        and (int(canonical) != len(node) or any(child.tag != child_tag for child in node))
+    ):
         return ()
     if (node.tag, key) in {(X + "row", "s"), (X + "col", "style")} and int(
         canonical

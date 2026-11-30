@@ -265,26 +265,39 @@ _THEME = _path("theme")
 _ELEMENTS = _THEME + _path("themeElements")
 _FONT = _ELEMENTS + _path("fontScheme")
 _FORMAT = _ELEMENTS + _path("fmtScheme")
+_OBJECT_DEFAULTS = tuple(_THEME + _path("objectDefaults", kind) for kind in ("spDef", "lnDef"))
 _EFFECT_STYLE = _FORMAT + _path("effectStyleLst", "effectStyle")
 _SHADOW = _EFFECT_STYLE + _path("effectLst", "outerShdw")
-_LINE = _FORMAT + _path("lnStyleLst", "ln")
+_LINES = (
+    _FORMAT + _path("lnStyleLst", "ln"),
+    *(base + _path("spPr", "ln") for base in _OBJECT_DEFAULTS),
+)
 _EXTENSION = _THEME + _path("extLst", "ext")
 _FAMILY = (*_EXTENSION, THEME_FAMILY)
 _GRADIENTS = tuple(
     base + _path("gradFill")
-    for base in (_FORMAT + _path("bgFillStyleLst"), _FORMAT + _path("fillStyleLst"), _LINE)
+    for base in (_FORMAT + _path("bgFillStyleLst"), _FORMAT + _path("fillStyleLst"), *_LINES)
 )
 _COLORS = (
     *(base + _path("gsLst", "gs") for base in _GRADIENTS),
     _FORMAT + _path("fillStyleLst", "solidFill"),
     _FORMAT + _path("bgFillStyleLst", "solidFill"),
-    _LINE + _path("solidFill"),
+    *(base + _path("solidFill") for base in _LINES),
     _SHADOW,
 )
 _ATTRS: dict[tuple[str, ...], dict[str, Callable[[str], str | None]]] = {
     _FAMILY: {"id": partial(_pattern, _GUID), "vid": partial(_pattern, _GUID)},
-    _LINE: {"algn": partial(_pick, {"ctr", "in"})},
-    _LINE + _path("miter"): {"lim": partial(_int, 0, 2**31 - 1)},
+    **{base: {"algn": partial(_pick, {"ctr", "in"})} for base in _LINES},
+    **{base + _path("miter"): {"lim": partial(_int, 0, 2**31 - 1)} for base in _LINES},
+    **{
+        base + _path("bodyPr"): {
+            **dict.fromkeys(("lIns", "tIns", "rIns", "bIns"), _POSITIVE),
+            "vertOverflow": partial(_pick, {"overflow", "ellipsis", "clip"}),
+            "wrap": partial(_pick, {"none", "square"}),
+            "upright": _BOOL,
+        }
+        for base in _OBJECT_DEFAULTS
+    },
     _SHADOW: {
         "blurRad": _POSITIVE,
         "dist": _POSITIVE,

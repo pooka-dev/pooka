@@ -104,16 +104,23 @@ def _verified_spans(text: str, detect: Detector) -> Iterable[tuple[int, int]]:
 
 
 def _spans_across_runs(
-    text: str, detect: Detector, run_boundaries: tuple[int, ...], raw_spans: Sequence[Span] = ()
+    text: str,
+    detect: Detector,
+    run_boundaries: tuple[int, ...],
+    raw_spans: Sequence[Span] = (),
+    *,
+    view_boundaries: tuple[int, ...] = (),
 ) -> Iterable[tuple[int, int]]:
-    if not run_boundaries and not raw_spans:
+    if not run_boundaries and not raw_spans and not view_boundaries:
         return _verified_spans(text, detect)
 
     candidates = [*raw_spans, *_verified_spans(text, detect)]
-    if run_boundaries:
+    for boundaries in (run_boundaries, view_boundaries):
+        if not boundaries:
+            continue
         offset = 0
         # Joining runs can hide a boundary used by a detector, for example digits after &P.
-        for limit in (*run_boundaries, len(text)):
+        for limit in (*boundaries, len(text)):
             candidates.extend(
                 (start + offset, end + offset)
                 for start, end in _verified_spans(text[offset:limit], detect)
@@ -133,6 +140,7 @@ def _skip_text(
     mutable: bool,
     *,
     run_boundaries: tuple[int, ...] = (),
+    view_boundaries: tuple[int, ...] = (),
     raw_spans: Sequence[Span] = (),
     path_value: bool = True,
     number_token: bool = False,
@@ -215,6 +223,7 @@ def mask(
         *,
         value: bool = True,
         run_boundaries: tuple[int, ...] = (),
+        view_boundaries: tuple[int, ...] = (),
         raw_spans: Sequence[Span] = (),
         path_value: bool = True,
         number_token: bool = False,
@@ -227,7 +236,9 @@ def mask(
             else:
                 raw_spans = (*raw_spans, *path_terms.spans(text))
         edits = []
-        detected = _spans_across_runs(text, detector, run_boundaries, raw_spans)
+        detected = _spans_across_runs(
+            text, detector, run_boundaries, raw_spans, view_boundaries=view_boundaries
+        )
         if value and editor_terms is not None:
             detected = _merge_spans([*detected, *editor_terms.spans(text)])
         for start, end in detected:
@@ -392,13 +403,14 @@ def verify(
         *,
         value: bool = True,
         run_boundaries: tuple[int, ...] = (),
+        view_boundaries: tuple[int, ...] = (),
         path_value: bool = True,
     ) -> None:
         if value and editor_terms is not None:
             editor_terms.reject_residue(text)
         if path_value and path_terms is not None:
             path_terms.reject_residue(text)
-        _inspect_plain(text, detector, run_boundaries)
+        _inspect_plain(text, detector, run_boundaries, view_boundaries=view_boundaries)
 
     def inspect(
         text: str,
@@ -406,13 +418,21 @@ def verify(
         detector: Detector = detect,
         *,
         run_boundaries: tuple[int, ...] = (),
+        view_boundaries: tuple[int, ...] = (),
         raw_spans: Sequence[Span] = (),
         path_value: bool = True,
         number_token: bool = False,
     ) -> Edits:
         def inspect_gap(start: int, end: int) -> None:
             boundaries = tuple(offset - start for offset in run_boundaries if start < offset < end)
-            check_plain(text[start:end], detector, run_boundaries=boundaries, path_value=path_value)
+            views = tuple(offset - start for offset in view_boundaries if start < offset < end)
+            check_plain(
+                text[start:end],
+                detector,
+                run_boundaries=boundaries,
+                view_boundaries=views,
+                path_value=path_value,
+            )
 
         cursor = 0
         for match in TOKEN.finditer(text):
@@ -508,8 +528,16 @@ def verify(
         raise FileProtectionError("검사한 형식의 가명 사본이 아닙니다. 새 가명 사본을 만드세요.")
 
 
-def _inspect_plain(text: str, detect: Detector, run_boundaries: tuple[int, ...] = ()) -> None:
-    if RESERVED.search(text) or any(_spans_across_runs(text, detect, run_boundaries)):
+def _inspect_plain(
+    text: str,
+    detect: Detector,
+    run_boundaries: tuple[int, ...] = (),
+    *,
+    view_boundaries: tuple[int, ...] = (),
+) -> None:
+    if RESERVED.search(text) or any(
+        _spans_across_runs(text, detect, run_boundaries, view_boundaries=view_boundaries)
+    ):
         raise FileProtectionError("가명 사본에 가려지지 않은 값이 남아 있습니다.")
 
 
@@ -531,6 +559,7 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
         mutable: bool,
         *,
         run_boundaries: tuple[int, ...] = (),
+        view_boundaries: tuple[int, ...] = (),
         raw_spans: Sequence[Span] = (),
         path_value: bool = True,
         number_token: bool = False,

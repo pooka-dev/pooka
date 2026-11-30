@@ -1410,6 +1410,28 @@ def test_excel_header_blocks_raw_identifiers_overlapping_code_payloads(
     assert not vault.entries
 
 
+@pytest.mark.parametrize("custom", [False, True])
+@pytest.mark.parametrize(
+    "position", ["oddHeader", "evenHeader", "firstHeader", "oddFooter", "evenFooter", "firstFooter"]
+)
+@pytest.mark.parametrize("value", ["&C&P-900101-1234567", "&C&010-1234-5678"])
+def test_excel_header_rejects_leak_matrix(
+    workbook_with_header: Callable[[str, str], bytes],
+    pinned_ner_manifest: None,
+    custom: bool,
+    position: str,
+    value: str,
+) -> None:
+    path = f"customSheetViews/customSheetView/headerFooter/{position}" if custom else position
+    source = workbook_with_header(path, value)
+    vault = Vault()
+    for operation in ("mask", "verify"):
+        request = FileProtectionInput(operation=operation, format="xlsx", data="")
+        with pytest.raises(FileProtectionError):
+            service._operate(request, source, vault, {})
+        assert not vault.entries and not vault.excel_paths
+
+
 def test_excel_header_masks_raw_detection_inside_editable_run(
     workbook_with_header: Callable[[str, str], bytes],
 ) -> None:
@@ -5646,6 +5668,9 @@ def test_xlsx_custom_numeric_display_applies_protection(
     [
         ("xl/workbook.xml", "sheets/sheet", "sheetId", "499"),
         ("xl/styles.xml", "borders/border/left", "style", "mediumDashDotDot"),
+        ("xl/styles.xml", "dxfs/dxf/fill/patternFill/bgColor", "rgb", "FFFFC7CE"),
+        ("xl/styles.xml", "borders/border/right/color", "tint", "-0.24994659260841701"),
+        ("xl/styles.xml", "cellXfs/xf/alignment", "textRotation", "255"),
         (_SHEET, "sheetData/row", "spans", "1:11"),
         (_SHEET, "sheetViews/sheetView", "zoomScale", "367"),
         (_SHEET, "sheetViews/sheetView/selection", "sqref", "B12:G30 C7"),
@@ -5686,6 +5711,67 @@ def test_xlsx_rejects_invalid_worksheet_layout_values(element: str, key: str, va
     for operation in (mask, verify):
         with pytest.raises(FileProtectionError, match="SpreadsheetML"):
             operation(source, ".xlsx", detect=lambda _: [], vault=Vault())
+
+
+@pytest.mark.parametrize(
+    ("kind", "ref", "accepted"),
+    [
+        ("array", "A1:A2", True),
+        ("array", "B1:B2", False),
+        ("array", "A1:A1048577", False),
+        ("normal", "A1:A2", False),
+    ],
+)
+def test_xlsx_cell_formula_ref_requires_a_valid_range_at_the_owner(
+    kind: str, ref: str, accepted: bool
+) -> None:
+    source = _xlsx_with_cells({1: [("A1", "n", "20", "10*2")]})
+    source = _edit_xlsx_part(source, _SHEET, b"<x:f>", f'<x:f t="{kind}" ref="{ref}">'.encode())
+
+    def general(text: str) -> list[tuple[int, int]]:
+        return [(0, len(text))] if text == ref else []
+
+    def empty(_text: str) -> list[tuple[int, int]]:
+        return []
+
+    if not accepted:
+        for operation in (mask, verify):
+            with pytest.raises(FileProtectionError, match="SpreadsheetML"):
+                operation(source, ".xlsx", detect=general, detect_structure=empty, vault=Vault())
+        return
+    vault = Vault()
+    copy, _ = mask(source, ".xlsx", detect=general, detect_structure=empty, vault=vault)
+    verify(copy, ".xlsx", detect=general, detect_structure=empty, vault=vault)
+    assert _xlsx_cell_value(restore(copy, ".xlsx", vault=vault)[0], "A1") == ("n", "20")
+
+
+def test_xlsx_inline_phonetics_scan_separately_and_with_base_text() -> None:
+    source = _xlsx_with_cells({1: [("A1", "str", "Public", "")]})
+    source = _edit_xlsx_part(
+        source,
+        _SHEET,
+        b'<x:c r="A1" t="str"><x:v>Public</x:v></x:c>',
+        b'<x:c r="A1" t="inlineStr"><x:is><x:t>base</x:t>'
+        b'<x:rPh sb="0" eb="2"><x:t>first</x:t></x:rPh>'
+        b'<x:rPh sb="2" eb="4"><x:t>second</x:t></x:rPh></x:is></x:c>',
+    )
+    seen = set()
+
+    def detect(text: str) -> list[tuple[int, int]]:
+        seen.add(text)
+        return [(0, len(text))] if text in {"base", "firstsecond"} else []
+
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=detect, vault=vault)
+    assert report.changed == 3
+    assert {"basefirstsecond", "firstsecond", "base"} <= seen
+    verify(copy, ".xlsx", detect=detect, vault=vault)
+    restored, recovery = restore(copy, ".xlsx", vault=vault)
+    assert recovery.unresolved == 0
+    with ZipFile(io.BytesIO(restored)) as archive:
+        root = etree.fromstring(archive.read(_SHEET))
+        values = [node.text for node in root.iter(_X + "t")]
+        assert values == ["base", "first", "second"]
 
 
 @pytest.mark.parametrize(
@@ -5769,7 +5855,7 @@ def test_xlsx_typed_views_check_forced_terms_in_mask_and_verify(location: str, k
         return output.getvalue()
 
     vault = Vault()
-    with pytest.raises(FileProtectionError, match="가려지지 않은 값|안전하게 바꿀 수 없는"):
+    with pytest.raises(FileProtectionError, match=r"가려지지 않은 값|안전하게 바꿀 수 없는"):
         mask(add_marker(source), ".xlsx", detect=lambda _: [], vault=vault)
     assert not vault.entries and not vault.excel_paths
     copy, _ = mask(source, ".xlsx", detect=lambda _: [], vault=vault)

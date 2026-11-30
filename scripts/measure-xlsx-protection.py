@@ -140,6 +140,29 @@ def _check_cells(
     return {"formulas": formulas, "cleared_formula_caches": cleared_caches}
 
 
+def _conditional_formulas(archive: ZipFile) -> dict:
+    x = _SPREADSHEET
+    result = {}
+    for name in archive.namelist():
+        if _WORKSHEET.fullmatch(name) is None:
+            continue
+        rules = []
+        for group in _read_xml(archive, name).findall(x + "conditionalFormatting"):
+            for rule in group.findall(x + "cfRule"):
+                formulas = rule.findall(x + "formula")
+                if formulas:
+                    rules.append(
+                        (
+                            dict(group.attrib),
+                            dict(rule.attrib),
+                            tuple(_xml_snapshot(formula) for formula in formulas),
+                        )
+                    )
+        if rules:
+            result[name] = rules
+    return result
+
+
 def _blocked_at(error: Exception) -> str:
     message = str(error)
     if part := _SAFE_PART.search(message):
@@ -203,6 +226,17 @@ def _check_roundtrip(
         ZipFile(io.BytesIO(restored)) as recovered,
     ):
         cell_counts = _check_cells(name, original, issued, recovered)
+        conditions = _conditional_formulas(original)
+        _require(
+            conditions
+            == _conditional_formulas(issued)
+            == _conditional_formulas(recovered),
+            name,
+            "conditional formatting formulas and rule attributes",
+        )
+        cell_counts["conditional_formulas"] = sum(
+            len(formulas) for rules in conditions.values() for _, _, formulas in rules
+        )
         discarded = {name for name in removed if name in original.namelist()}
         original_binaries = [
             raw
