@@ -716,14 +716,14 @@ async def test_product_blocks_residue_with_no_draft_or_head_change(
 
     # Even a fresh consent hash over altered bytes cannot substitute for a checked projection.
     (held,) = [item for item in preview._held.values() if item.identifier == shown["preview_id"]]
-    altered = engines.encode_body(_projected_residue(held.approved.body, value))
-    held.approved = replace(
-        held.approved, body=altered, consent=preview.consent_binding(shown["destination"], altered)
+    altered = engines.encode_body(_projected_residue(held.item.body, value))
+    held.item = replace(
+        held.item, body=altered, consent=preview.consent_binding(shown["destination"], altered)
     )
     consent = {**args, "preview_id": shown["preview_id"], "allow_external": True}
     failed = await client.post(run_url + "/execute", json=consent)
     assert failed.status_code == 422 and failed.json()["error"]["code"] == KnownValueError.code
-    assert value not in failed.text and held.approved.vault._closed
+    assert value not in failed.text and held.item.vault._closed
     retry = await client.post(run_url + "/execute", json=consent)
     assert retry.status_code in {409, 422}
 

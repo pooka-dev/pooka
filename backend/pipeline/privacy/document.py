@@ -456,17 +456,7 @@ class DocumentVault:
             _, s, e, kind, display = best
             if (s, e) != (start, end):
                 display = text[start:end]
-            ident = (kind, display)
-            token = self._tokens.get(ident)
-            if token is None:
-                self._counts[kind] += 1
-                index, code = self._counts[kind], kind_code(kind)
-                if index > 999999:
-                    raise self._protection_error(message="한 작업의 보호 토큰이 너무 많습니다.")
-                salt = self._scope[: _salt_length(display, code, index)]
-                token = f"[{code}{index}#{salt}]"
-                self._tokens[ident] = token
-                self._values[token] = display
+            token = self._issue_token(kind, display)
             if on_replacement is not None:
                 on_replacement(start, end, token)
             pieces.extend((text[cursor:start], token))
@@ -474,6 +464,20 @@ class DocumentVault:
         pieces.append(text[cursor:])
         self._check()
         return "".join(pieces)
+
+    def _issue_token(self, kind: str, display: str) -> str:
+        ident = (kind, display)
+        token = self._tokens.get(ident)
+        if token is None:
+            self._counts[kind] += 1
+            index, code = self._counts[kind], kind_code(kind)
+            if index > 999999:
+                raise self._protection_error(message="한 작업의 보호 토큰이 너무 많습니다.")
+            salt = self._scope[: _salt_length(display, code, index)]
+            token = f"[{code}{index}#{salt}]"
+            self._tokens[ident] = token
+            self._values[token] = display
+        return token
 
     def fork(self) -> Self:
         """Preview replacements without registering them in the live run."""

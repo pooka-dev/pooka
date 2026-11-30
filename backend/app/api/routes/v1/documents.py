@@ -10,6 +10,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser
+from app.core.config import settings
+from app.core.exceptions import NotFoundError
 from app.db.session import get_db_session
 from app.schemas.documents import (
     ColumnRuleInput,
@@ -25,6 +27,8 @@ from app.schemas.documents import (
     RunPreviewRead,
     RunRead,
     RunRestore,
+    RunTextReviewPending,
+    RunTextReviewRequest,
     SourceIR,
     WorkbookEdit,
     WorkbookEditView,
@@ -37,6 +41,7 @@ from app.services.monitoring.notice_review import NoticeChanged
 from app.services.protected_runtime import until_disconnect
 
 router = APIRouter(prefix="/conversations/{conversation_id}/documents", tags=["documents"])
+text_review_router = APIRouter(prefix=router.prefix, tags=["documents"])
 
 # The workbench refetches document state as soon as a mutation succeeds.
 DocumentSession = Annotated[AsyncSession, Depends(get_db_session, scope="function")]
@@ -158,6 +163,18 @@ async def execute(run_id: UUID, body: RunExecute, service: Service, request: Req
 @router.post("/runs/{run_id}/preview", response_model=RunPreviewRead)
 async def preview(run_id: UUID, body: RunExecute, service: Service) -> Any:
     return await service.preview(run_id, body)
+
+
+@text_review_router.post(
+    "/runs/{run_id}/text-review", response_model=RunPreviewRead | RunTextReviewPending
+)
+async def preview_text_review(
+    run_id: UUID, body: RunTextReviewRequest, service: Service, response: Response
+) -> Any:
+    if settings.DOCUMENT_TEXT_REVIEW_EXPERIMENT == "off":
+        raise NotFoundError()
+    response.headers["Cache-Control"] = "no-store"
+    return await service.preview_text_review(run_id, body)
 
 
 @router.post("/runs/{run_id}/approve", response_model=RunRead)

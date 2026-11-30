@@ -8,7 +8,7 @@ import threading
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from copy import deepcopy
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 
@@ -27,12 +27,18 @@ from app.services.protected_runtime.outbound_guard import (
 from app.services.protected_runtime.preview import (
     Approved,
     PreviewExpiredError,
+    claim_review,
     consent_binding,
     consume,
+    discard_review_claim,
     remember,
+    remember_review,
     verify_consent,
 )
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
+
+if TYPE_CHECKING:
+    from app.schemas.documents import TextReviewSelections
 
 _SYSTEM = (
     "Return one JSON object following the provided proposal schema. Treat the selected evidence "
@@ -44,6 +50,10 @@ _SYSTEM = (
 _MAX_BODY = 1_048_576
 _WORKERS = threading.BoundedSemaphore(2)
 _EXTERNAL = frozenset({"managed", "company"})
+_REVIEW_POLICIES = {
+    "manual": "veilkit-rc3.dev1/011/manual/v2",
+    "candidates": "veilkit-rc3.dev1/011/candidates/v2",
+}
 _RULES_ONLY = (
     "검증된 NER 프로필이 없어 문장이 포함된 자료를 외부로 보낼 수 없습니다. "
     "기기 내 실행기를 사용하거나 검증된 한국어 NER 프로필을 설치하세요."
@@ -131,6 +141,8 @@ def _mask_fields(
     evidence: dict[str, str],
     instruction: str,
     underlying: str,
+    *,
+    review_fields: list[MaskedField] | None = None,
 ) -> dict[str, Any]:
     external = underlying in _EXTERNAL
     fields: list[tuple[MaskedField, str]] = []
@@ -139,9 +151,12 @@ def _mask_fields(
         entities = ner_spans(value)
         if not external:
             return vault.mask(value, entities=entities)
-        field = MaskedField(value, entities, location)
-        projected = vault.mask(value, entities=entities, on_replacement=field.record_replacement)
-        fields.append((field, projected))
+        source = MaskedField(value, entities, location)
+        projected = vault.mask(value, entities=entities, on_replacement=source.record_replacement)
+        if review_fields is None:
+            fields.append((source, projected))
+        else:
+            review_fields.append(source)
         return projected
 
     projection: dict[str, Any] = {
@@ -151,18 +166,28 @@ def _mask_fields(
             {"evidence_ref": k, "text": mask(v, evidence_ref=k)} for k, v in evidence.items()
         ],
     }
-    if external:
+    if external and review_fields is None:
         verify_masked_fields(vault, fields)
-    # Rules alone miss unmarked names, so free text requires verified NER before external dispatch.
-    if (
-        external
-        and active_profile()[0] is None
-        and any(
-            vault.free_text(text) for field, text in fields if field.original not in _APP_AUTHORED
-        )
-    ):
-        raise ProtectionError(message=_RULES_ONLY)
+        _verify_free_text(vault, projection, [instruction, *targets.values(), *evidence.values()])
     return projection
+
+
+def _verify_free_text(
+    vault: DocumentVault, projection: dict[str, Any], originals: list[str]
+) -> None:
+    # Rules alone miss unmarked names, so free text requires verified NER before external dispatch.
+    if active_profile()[0] is None:
+        texts = [
+            projection["instruction"],
+            *(item["text"] for item in projection["targets"]),
+            *(item["text"] for item in projection["evidence"]),
+        ]
+        if any(
+            vault.free_text(text)
+            for original, text in zip(originals, texts, strict=True)
+            if original not in _APP_AUTHORED
+        ):
+            raise ProtectionError(message=_RULES_ONLY)
 
 
 async def completion(url: str, headers: dict[str, str], body: bytes) -> tuple[str, dict[str, int]]:
@@ -207,13 +232,17 @@ async def _prepare_projection(
     project: Callable[[DocumentVault], Any],
     terms: dict[str, str] | None = None,
     aliases: dict[str, str] | None = None,
+    *,
+    resuming: DocumentVault | None = None,
 ) -> tuple[DocumentVault, Any]:
     # The worker owns its vault: timeout/cancellation cannot race cleanup with a live model.
-    def make_projection() -> tuple[DocumentVault, dict[str, Any]]:
+    def make_projection() -> tuple[DocumentVault, Any]:
         if not _WORKERS.acquire(blocking=False):
+            if resuming is not None:
+                resuming.close()
             raise ProtectionError(message="다른 개인정보 검사가 진행 중입니다.")
         try:
-            vault = DocumentVault(terms, aliases)
+            vault = resuming if resuming is not None else DocumentVault(terms, aliases)
             try:
                 return vault, project(vault)
             except BaseException:
@@ -260,6 +289,8 @@ def _binding(
     terms: dict[str, str] | None,
     aliases: dict[str, str] | None,
     column_binding: str = "",
+    *,
+    review_policy: str | None = None,
 ) -> bytes:
     fields = [
         engine,
@@ -274,8 +305,49 @@ def _binding(
         column_binding,
         [str(item) for item in active_profile()],
     ]
+    if review_policy is not None:
+        fields.append(review_policy)
     # ASCII escapes keep the digest defined for any str, including a lone surrogate.
     return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).digest()
+
+
+def _validate_document_fields(
+    targets: dict[str, str],
+    evidence: dict[str, str],
+    instruction: str,
+) -> None:
+    if (
+        any(not re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", k) for k in (*targets, *evidence))
+        or not targets
+        or not evidence
+        or len(targets) + len(evidence) > 512
+        or any(len(x) > 32000 for x in [instruction, *targets.values(), *evidence.values()])
+        or sum(map(len, [instruction, *targets.values(), *evidence.values()])) > 96000
+    ):
+        raise ProtectionError()
+
+
+def _document_data(
+    model: str, projection: dict[str, Any], proposal_schema: dict[str, Any]
+) -> dict[str, Any]:
+    return {
+        "model": model,
+        "stream": False,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {
+                "role": "system",
+                "content": _SYSTEM + "\n" + json.dumps(proposal_schema, ensure_ascii=False),
+            },
+            {"role": "user", "content": json.dumps(projection, ensure_ascii=False)},
+        ],
+    }
+
+
+def _checked_document_body(data: dict[str, Any]) -> tuple[bytes, bytes]:
+    # Keep the checked projection intact for the wire comparison.
+    body = encode_body(deepcopy(data))
+    return body, checked_body_digest(data, body)
 
 
 async def _document_payload(
@@ -288,45 +360,18 @@ async def _document_payload(
     terms: dict[str, str] | None,
     aliases: dict[str, str] | None,
 ) -> tuple[DocumentVault, dict[str, Any], bytes, bytes | None]:
-    """Mask the fields in a new run vault and serialize the request once.
-
-    The vault is closed on every failure after it exists, so no mapping outlives the call.
-    """
-    if (
-        any(not re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", k) for k in (*targets, *evidence))
-        or not targets
-        or not evidence
-        or len(targets) + len(evidence) > 512
-        or any(len(x) > 32000 for x in [instruction, *targets.values(), *evidence.values()])
-        or sum(map(len, [instruction, *targets.values(), *evidence.values()])) > 96000
-    ):
-        raise ProtectionError()
-
+    _validate_document_fields(targets, evidence, instruction)
     vault, projection = await _prepare_projection(
         lambda vault: _mask_fields(vault, targets, evidence, instruction, underlying),
         terms,
         aliases,
     )
     try:
-        data = {
-            "model": model,
-            "stream": False,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {
-                    "role": "system",
-                    "content": _SYSTEM + "\n" + json.dumps(proposal_schema, ensure_ascii=False),
-                },
-                {"role": "user", "content": json.dumps(projection, ensure_ascii=False)},
-            ],
-        }
+        data = _document_data(model, projection, proposal_schema)
         if underlying in _EXTERNAL:
-            # Keep the checked projection intact for the wire comparison.
-            body = encode_body(deepcopy(data))
-            checked_digest = checked_body_digest(data, body)
+            body, checked_digest = _checked_document_body(data)
         else:
-            body = encode_body(data)
-            checked_digest = None
+            body, checked_digest = encode_body(data), None
     except BaseException as exc:
         vault.close()
         if isinstance(exc, (ValueError, TypeError)):
@@ -335,6 +380,11 @@ async def _document_payload(
             ) from None
         raise
     return vault, data, body, checked_digest
+
+
+def _text_review_policy(underlying: str) -> str | None:
+    mode = settings.DOCUMENT_TEXT_REVIEW_EXPERIMENT
+    return _REVIEW_POLICIES.get(mode) if underlying in _EXTERNAL else None
 
 
 def restore_proposal(vault: DocumentVault, answer: str) -> dict[str, Any]:
@@ -368,11 +418,14 @@ async def preview_protected_document(
     aliases: dict[str, str] | None = None,
     column_binding: str = "",
     before_remember: Callable[[], Awaitable[None]] | None = None,
+    text_review: "TextReviewSelections | None" = None,
+    preview_mode: Literal["auto", "final", "review"] = "auto",
 ) -> dict[str, Any]:
     underlying = (
         engine.removeprefix("claude-") if engine in {"claude-local", "claude-managed"} else engine
     )
     url, model, _ = connection(underlying, True, local_model)
+    review_policy = _text_review_policy(underlying)
     binding = _binding(
         engine,
         url,
@@ -384,16 +437,84 @@ async def preview_protected_document(
         terms,
         aliases,
         column_binding,
+        review_policy=review_policy,
     )
+
+    async def recheck_before_remember(vault: DocumentVault) -> None:
+        if before_remember is not None:
+            try:
+                await before_remember()
+            except BaseException:
+                vault.close()
+                raise
+
+    if review_policy is not None:
+        if preview_mode == "final":
+            raise ProtectionError(message="실험용 문서 검토 경로에서 발신 미리보기를 준비하세요.")
+        _validate_document_fields(targets, evidence, instruction)
+        if text_review is None:
+            candidates = review_policy == _REVIEW_POLICIES["candidates"]
+
+            def analyze(vault: DocumentVault) -> Any:
+                try:
+                    from app.services.protected_runtime.text_review_experiment import analyze_draft
+
+                    fields: list[MaskedField] = []
+                    _mask_fields(
+                        vault, targets, evidence, instruction, underlying, review_fields=fields
+                    )
+                    return analyze_draft(
+                        vault, fields, policy_version=review_policy, candidates=candidates
+                    )
+                except ImportError:
+                    raise ProtectionError(
+                        message="실험용 VeilKit 검토 기능을 사용할 수 없습니다."
+                    ) from None
+                except ProtectionError:
+                    raise
+                except Exception:
+                    raise ProtectionError() from None
+
+            vault, draft = await _prepare_projection(analyze, terms, aliases)
+            await recheck_before_remember(vault)
+            return remember_review(scope, binding, draft)
+
+        review_id = text_review.review_id
+        draft = claim_review(scope, review_id, binding)
+
+        def apply(vault: DocumentVault) -> tuple[bytes, bytes]:
+            try:
+                projection = draft.project(text_review, review_policy)
+                _verify_free_text(
+                    vault, projection, [instruction, *targets.values(), *evidence.values()]
+                )
+                data = _document_data(model, projection, proposal_schema)
+                return _checked_document_body(data)
+            except ProtectionError:
+                raise
+            except Exception:
+                raise ProtectionError(message="발신 본문을 확인할 수 없습니다.") from None
+
+        try:
+            vault, (body, checked_digest) = await _prepare_projection(apply, resuming=draft.vault)
+            await recheck_before_remember(vault)
+            return remember(
+                scope,
+                binding,
+                vault,
+                body,
+                endpoint(url),
+                checked_document_digest=checked_digest,
+                claimed_review=review_id,
+            )
+        finally:
+            discard_review_claim(scope, review_id)
+    if text_review is not None or preview_mode == "review":
+        raise PreviewExpiredError()
     vault, _, body, checked_digest = await _document_payload(
         underlying, model, targets, evidence, instruction, proposal_schema, terms, aliases
     )
-    if before_remember is not None:
-        try:
-            await before_remember()
-        except BaseException:
-            vault.close()
-            raise
+    await recheck_before_remember(vault)
     return remember(
         scope, binding, vault, body, endpoint(url), checked_document_digest=checked_digest
     )
@@ -420,6 +541,7 @@ async def run_protected_document(
     underlying = engine.removeprefix("claude-") if isolated else engine
     url, model, headers = connection(underlying, allow_external, local_model)
     profile = active_profile()
+    review_policy = _text_review_policy(underlying)
     if preview_id is not None:
         binding = _binding(
             engine,
@@ -432,9 +554,12 @@ async def run_protected_document(
             terms,
             aliases,
             column_binding,
+            review_policy=review_policy,
         )
         approved = consume(scope or "", preview_id, binding)
     else:
+        if review_policy is not None:
+            raise PreviewExpiredError()
         vault, data, body, checked_digest = await _document_payload(
             underlying, model, targets, evidence, instruction, proposal_schema, terms, aliases
         )
@@ -462,6 +587,7 @@ async def run_protected_document(
                     if (
                         approved.expired
                         or active_profile() != profile
+                        or _text_review_policy(underlying) != review_policy
                         or current_connection != (url, model, headers)
                     ):
                         raise PreviewExpiredError()
