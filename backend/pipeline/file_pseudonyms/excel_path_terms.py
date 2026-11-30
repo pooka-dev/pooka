@@ -1,13 +1,13 @@
-"""Force protection of path values learned from removed Excel editor metadata."""
+"""Protect repetitions of identities learned from removed Excel paths."""
 
 import re
-from unicodedata import category, normalize
+from collections.abc import Iterator
+from unicodedata import category, name, normalize
 from urllib.parse import unquote
 
 from pipeline.file_pseudonyms.errors import FileProtectionError
 from pipeline.file_pseudonyms.excel_parts import ABS_PATH_FIELD
 
-_COMPONENT = re.compile(r"[^\W_]+")
 _IGNORABLE = re.compile(
     r"[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]"
 )
@@ -29,32 +29,49 @@ def _residue() -> FileProtectionError:
     return FileProtectionError(f"가명 사본에 가려지지 않은 값이 남아 있습니다. [{ABS_PATH_FIELD}]")
 
 
+def _word_char(char: str) -> bool:
+    return char.isalnum() or category(char).startswith("M")
+
+
+def _boundary(text: str, offset: int) -> bool:
+    if offset in {0, len(text)}:
+        return True
+    left, right = text[offset - 1], text[offset]
+    if not _word_char(left) or not _word_char(right):
+        return True
+    scripts = {name(left, "").partition(" ")[0], name(right, "").partition(" ")[0]}
+    return scripts == {"LATIN", "HANGUL"}
+
+
 class ExcelPathTerms:
     def __init__(self, values: tuple[str, ...]) -> None:
-        shadows = tuple(_shadow(value)[0] for value in values)
-        if any(not key.strip() for key in shadows):
+        keys = {"".join(_shadow(value)[0].split()) for value in values}
+        if "" in keys:
             raise _residue()
-        keys = sorted(set(shadows), key=lambda key: (-len(key), key))
-        self._pattern = re.compile("|".join(map(re.escape, keys)))
-        self._compact = re.compile("|".join(map(re.escape, {"".join(key.split()) for key in keys})))
-        self._components: dict[tuple[int, str], set[str]] = {}
-        for component in set(_COMPONENT.findall(" ".join(shadows[2:]))):
-            widths = (3,) if component.isascii() else (2, 3)
-            for width in widths:
-                for start in range(len(component) - width + 1):
-                    self._components.setdefault(
-                        (width, component[start : start + width]), set()
-                    ).add(component)
+        ordered = sorted(keys, key=lambda key: (-len(key), key))
+        self._pattern = re.compile("|".join(map(re.escape, ordered)))
+        self._hangul_names = {
+            key for key in keys if re.fullmatch(r"[가-힣]{2,}", normalize("NFC", key))
+        }
+
+    def _matches(self, text: str) -> Iterator[tuple[int, int]]:
+        positions = [index for index, char in enumerate(text) if not char.isspace()]
+        compact = "".join(text[index] for index in positions)
+        cursor = 0
+        while match := self._pattern.search(compact, cursor):
+            start, end = positions[match.start()], positions[match.end() - 1] + 1
+            if match[0] not in self._hangul_names and not (
+                _boundary(text, start) and _boundary(text, end)
+            ):
+                cursor = match.start() + 1
+                continue
+            yield start, end
+            cursor = match.end()
 
     def spans(self, text: str) -> list[tuple[int, int]]:
         key, offsets = _shadow(text)
         result = []
-        for match in self._pattern.finditer(key):
-            start, end = match.span()
-            if (start and key[start - 1].isalnum() and key[start].isalnum()) or (
-                end < len(key) and key[end - 1].isalnum() and key[end].isalnum()
-            ):
-                raise _residue()
+        for start, end in self._matches(key):
             first, last = offsets[start], offsets[end - 1] + 1
             while last < len(text) and (
                 category(text[last]) == "Cf" or _IGNORABLE.fullmatch(text[last])
@@ -67,12 +84,5 @@ class ExcelPathTerms:
         decoded = unquote(text, errors="replace") if "%" in text else text
         for value in {text, decoded}:
             key, _ = _shadow(value)
-            if self._compact.search("".join(key.split())):
+            if next(self._matches(key), None) is not None:
                 raise _residue()
-            for component in _COMPONENT.findall(key):
-                width = 3 if component.isascii() else 2
-                if len(component) >= width and any(
-                    component in removed
-                    for removed in self._components.get((width, component[:width]), ())
-                ):
-                    raise _residue()

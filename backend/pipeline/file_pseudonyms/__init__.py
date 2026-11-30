@@ -95,6 +95,7 @@ def _skip_text(
     *,
     run_boundaries: tuple[int, ...] = (),
     raw_spans: Sequence[Span] = (),
+    editor_value: bool = True,
 ) -> Edits:
     return []
 
@@ -144,10 +145,11 @@ def mask(
         *,
         run_boundaries: tuple[int, ...] = (),
         raw_spans: Sequence[Span] = (),
+        editor_value: bool = True,
     ) -> Edits:
         nonlocal changed
         check_input(text)
-        if editor_terms is not None:
+        if editor_value and editor_terms is not None:
             if not mutable:
                 editor_terms.reject_residue(text)
             else:
@@ -169,8 +171,6 @@ def mask(
         text: str, *, sequence: str | None = None, term_only: bool = False
     ) -> None:
         nonlocal inspected
-        if editor_terms is not None and (term_only or sequence is not None):
-            editor_terms.reject_residue(text)
         if (
             (term_only or sequence is not None)
             and has_protected_term is not None
@@ -183,7 +183,7 @@ def mask(
         if sequence is not None and has_protected_term is not None:
             inspected += len(text) - len(sequence)
             text = sequence
-        transform(text, False, detect_structure or detect)
+        transform(text, False, detect_structure or detect, editor_value=False)
 
     def scan_header(text: str) -> Iterable[Span]:
         check_input(text)
@@ -229,8 +229,14 @@ def verify(
     """Reparse the exact candidate output and reject residual values and foreign tokens."""
     _check_size(data)
 
-    def check_text(text: str, detector: Detector, boundaries: tuple[int, ...] = ()) -> None:
-        if _editor_terms is not None:
+    def check_text(
+        text: str,
+        detector: Detector,
+        boundaries: tuple[int, ...] = (),
+        *,
+        editor_value: bool = True,
+    ) -> None:
+        if editor_value and _editor_terms is not None:
             _editor_terms.reject_residue(text)
         _inspect_plain(text, detector, boundaries)
 
@@ -240,10 +246,11 @@ def verify(
         *,
         run_boundaries: tuple[int, ...] = (),
         raw_spans: Sequence[Span] = (),
+        editor_value: bool = True,
     ) -> Edits:
         def inspect_gap(start: int, end: int) -> None:
             boundaries = tuple(offset - start for offset in run_boundaries if start < offset < end)
-            check_text(text[start:end], detect, boundaries)
+            check_text(text[start:end], detect, boundaries, editor_value=editor_value)
 
         cursor = 0
         for match in TOKEN.finditer(text):
@@ -261,8 +268,6 @@ def verify(
     def inspect_structure(
         text: str, *, sequence: str | None = None, term_only: bool = False
     ) -> None:
-        if _editor_terms is not None:
-            _editor_terms.reject_residue(text)
         if (
             (term_only or sequence is not None)
             and has_protected_term is not None
@@ -328,6 +333,7 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
         *,
         run_boundaries: tuple[int, ...] = (),
         raw_spans: Sequence[Span] = (),
+        editor_value: bool = True,
     ) -> Edits:
         nonlocal changed, unresolved
         unresolved += len(RESERVED.findall(TOKEN.sub("", text)))

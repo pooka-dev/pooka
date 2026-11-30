@@ -3,8 +3,9 @@
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from unicodedata import category
-from urllib.parse import unquote
+from itertools import pairwise
+from unicodedata import category, normalize
+from urllib.parse import unquote, urlsplit
 
 import lxml.etree as etree
 
@@ -18,6 +19,8 @@ _PR = "{" + _OOXML + "package/2006/relationships}"
 _CT = "{" + _OOXML + "package/2006/content-types}"
 _MC = "{" + _OOXML + "markup-compatibility/2006}"
 X15AC = "http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac"
+_X15 = "http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"
+_PATH_REQUIREMENTS = {"x15": _X15, "x15ac": X15AC}
 _ABS_PATH = "{" + X15AC + "}absPath"
 _WORKBOOK = "xl/workbook.xml"
 _WORKBOOK_RELS = "xl/_rels/workbook.xml.rels"
@@ -58,6 +61,36 @@ _PAGE_SETUP_ATTRS = {
     _R + "id",
 }
 _XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
+_SHAREPOINT = re.compile(r"([a-z0-9](?:[a-z0-9-]{0,59}[a-z0-9])?)\.sharepoint\.com")
+_NETWORK_DEFAULTS = {"fileserver", "server", "localhost", "share", "shared", "common", "public"}
+_SYSTEM_FOLDERS = {
+    "users",
+    "home",
+    "desktop",
+    "documents",
+    "downloads",
+    "onedrive",
+    "onedrive - personal",
+    "onedrive - 개인",
+    "library",
+    "appdata",
+    "mobile documents",
+    "com~apple~clouddocs",
+    "icloud drive",
+    "pictures",
+    "music",
+    "videos",
+    "public",
+    "default",
+    "바탕 화면",
+    "바탕화면",
+    "문서",
+    "다운로드",
+    "사진",
+    "음악",
+    "동영상",
+    "공용",
+}
 
 
 @dataclass
@@ -97,15 +130,55 @@ def _simple_namespaces(node: etree._Element, namespace: str) -> bool:
     return set(node.nsmap.values()) == {namespace[1:-1]}
 
 
-def _path_values(url: str) -> tuple[str, ...]:
-    if len(url) > 1024 or url != url.strip() or any(category(char).startswith("C") for char in url):
+def _path_components(body: str) -> list[str]:
+    components = body.removesuffix("/").split("/")
+    if any(
+        not any(char.isalnum() for char in part)
+        or part.strip() != part
+        or len(part) > 255
+        or any(char in '%:?#\\<>|*"' or category(char).startswith("C") for char in part)
+        for part in components
+    ):
         raise unsupported(ABS_PATH_FIELD)
+    return components
+
+
+def _uri_path(encoded: str) -> str:
+    if re.search(r"[\\?#]|%(?![0-9a-f]{2})|%2f|%5c", encoded, re.IGNORECASE):
+        raise unsupported(ABS_PATH_FIELD)
+    try:
+        return unquote(encoded, errors="strict")
+    except UnicodeError as error:
+        raise unsupported(ABS_PATH_FIELD) from error
+
+
+def _cloud_path(url: str) -> tuple[str, list[str]]:
+    try:
+        parsed = urlsplit(url)
+    except ValueError as error:
+        raise unsupported(ABS_PATH_FIELD) from error
+    if not parsed.path.startswith("/") or re.search(r"[?#]", url):
+        raise unsupported(ABS_PATH_FIELD)
+    path = _uri_path(parsed.path)
+    components = _path_components(path[1:])
+    host = parsed.netloc.casefold()
+    if host == "d.docs.live.net" and re.fullmatch(r"[0-9a-f]{16}", components[0], re.IGNORECASE):
+        identities = [components[0]]
+    elif (
+        (tenant := _SHAREPOINT.fullmatch(host))
+        and len(components) >= 2
+        and components[0] == "personal"
+    ):
+        identities = [tenant[1].removesuffix("-my"), components[1]]
+    else:
+        raise unsupported(ABS_PATH_FIELD)
+    return f"https://{host}{path}", identities
+
+
+def _local_path(url: str) -> tuple[str, list[str]]:
     path = url
-    if url.startswith("file://") and not re.search(r"[\\?#]|%(?![0-9a-fA-F]{2})", url):
-        try:
-            path = unquote(url[7:], errors="strict")
-        except UnicodeError as error:
-            raise unsupported(ABS_PATH_FIELD) from error
+    if url.startswith("file://"):
+        path = _uri_path(url[7:])
         if path and not path.startswith("/"):
             path = "//" + path
         if re.match(r"/[a-zA-Z]:/", path):
@@ -122,17 +195,34 @@ def _path_values(url: str) -> tuple[str, ...]:
         body = path[1:]
     else:
         raise unsupported(ABS_PATH_FIELD)
-    components = body.removesuffix("/").split("/")
-    if len(components) < 2 or any(
-        not part
-        or sum(char.isalnum() for char in part) < 2
-        or part.strip() != part
-        or len(part) > 255
-        or any(char in '%:?#\\<>|*"' or category(char).startswith("C") for char in part)
-        for part in components
-    ):
+    components = _path_components(body)
+    identities = [
+        account
+        for folder, account in pairwise(components)
+        if normalize("NFKC", folder).casefold() in {"users", "home"}
+    ]
+    if path.startswith("//"):
+        if len(components) < 2:
+            raise unsupported(ABS_PATH_FIELD)
+        identities.extend(
+            part
+            for part in components[:2]
+            if normalize("NFKC", part).casefold() not in _NETWORK_DEFAULTS
+            and any(char.isalpha() for char in part)
+        )
+    return path, identities
+
+
+def _path_values(url: str) -> tuple[str, ...]:
+    if len(url) > 1024 or url != url.strip() or any(category(char).startswith("C") for char in url):
         raise unsupported(ABS_PATH_FIELD)
-    return (url, path, *components)
+    path, identities = _cloud_path(url) if url.startswith("https://") else _local_path(url)
+    accounts = []
+    for identity in identities:
+        key = normalize("NFKC", identity).casefold()
+        if key not in _SYSTEM_FOLDERS and not key.isdecimal():
+            accounts.append(identity)
+    return (url, url.rstrip("/\\"), path, path.rstrip("/\\"), *accounts)
 
 
 def _remove_abs_path(root: etree._Element, result: ResaveParts) -> None:
@@ -148,11 +238,13 @@ def _remove_abs_path(root: etree._Element, result: ResaveParts) -> None:
     path = paths[0]
     choice = path.getparent()
     alternate = choice.getparent() if choice is not None else None
+    requires = choice.get("Requires", "") if choice is not None else ""
     if (
         choice is None
         or choice.tag != _MC + "Choice"
-        or dict(choice.attrib) != {"Requires": "x15ac"}
-        or choice.nsmap.get("x15ac") not in {None, X15AC}
+        or set(choice.attrib) != {"Requires"}
+        or requires not in _PATH_REQUIREMENTS
+        or choice.nsmap.get(requires) != _PATH_REQUIREMENTS[requires]
         or path.prefix != "x15ac"
         or list(choice) != [path]
         or alternate is None
@@ -169,7 +261,7 @@ def _remove_abs_path(root: etree._Element, result: ResaveParts) -> None:
         fallback = alternate[1]
         if fallback.tag != _MC + "Fallback" or fallback.attrib or len(fallback):
             raise unsupported(ABS_PATH_FIELD)
-    known_namespaces = {**root.nsmap, "mc": _MC[1:-1], "x15ac": X15AC}
+    known_namespaces = {**root.nsmap, "mc": _MC[1:-1], **_PATH_REQUIREMENTS}
     if any(
         _mixed_text(node)
         or (node.tail or "").strip()

@@ -469,6 +469,7 @@ class Transform(Protocol):
         *,
         run_boundaries: tuple[int, ...] = (),
         raw_spans: Sequence[Span] = (),
+        editor_value: bool = True,
     ) -> Edits: ...
 
 
@@ -1014,7 +1015,7 @@ def _xml(
         ):
             inspect_structure(qname.localname)
         else:
-            transform(qname.localname, False)
+            transform(qname.localname, False, editor_value=False)
         inspected_names.add(key)
 
     for node in root.iter():
@@ -1025,11 +1026,11 @@ def _xml(
                     if prefix in _PREFIXES.get(uri, ()):
                         inspect_structure(prefix)
                     else:
-                        transform(prefix, False)
+                        transform(prefix, False, editor_value=False)
                 if uri in _PREFIXES:
                     inspect_structure(uri)
                 else:
-                    transform(uri, False)
+                    transform(uri, False, editor_value=False)
         value = etree.QName(node)
         inspect_name(value)
         if name.startswith("xl/") and value.localname == "absPath":
@@ -1147,7 +1148,7 @@ def rewrite(
             def inspect(text: str, *, sequence: str | None = None, term_only: bool = False) -> None:
                 if inspect_structure is None:
                     if not term_only:
-                        transform(text, False)
+                        transform(text, False, editor_value=False)
                 else:
                     inspect_structure(text, sequence=sequence, term_only=term_only)
 
