@@ -12,6 +12,41 @@ _MAX_TERMS = 512
 _MAX_TERM_LENGTH = 256
 _MAX_TOTAL_LENGTH = 16_384
 _MAX_SPANS = 8192
+_COMPONENT_SUFFIXES = {
+    "HANGUL": (
+        "이",
+        "가",
+        "은",
+        "는",
+        "을",
+        "를",
+        "의",
+        "에",
+        "에게",
+        "께",
+        "께서",
+        "한테",
+        "와",
+        "과",
+        "도",
+        "만",
+        "로",
+        "으로",
+        "에서",
+        "님",
+        "씨",
+        "이가",
+        "이는",
+        "이를",
+        "이의",
+        "이에게",
+        "이한테",
+        "이와",
+        "이도",
+        "이만",
+    ),
+    "LATIN": ("s", "es", "ed", "ing", "'s"),
+}
 
 
 @lru_cache(maxsize=4096)
@@ -76,6 +111,12 @@ class EditorTerms:
             self._components.update(_name_components(key))
         if len(keys) > _MAX_TERMS or sum(map(len, keys)) > _MAX_TOTAL_LENGTH:
             raise self._unsupported()
+        self._substring_terms = {
+            key
+            for key in keys
+            if sum("가" <= char <= "힣" for char in key) >= 2
+            or sum(_script(char) == "LATIN" for char in key) >= 3
+        }
         try:
             self._vault = DocumentVault(dict.fromkeys(keys, "TERM"))
         except ProtectionError as error:
@@ -88,11 +129,11 @@ class EditorTerms:
     def _whole_spans(self, text: str) -> Iterator[tuple[int, int]]:
         positions = [index for index, char in enumerate(text) if not char.isspace()]
         compact = "".join(text[index] for index in positions)
-        for index, (start, end, _) in enumerate(self._vault.protected_term_spans(compact)):
+        for index, (start, end, term) in enumerate(self._vault.protected_term_spans(compact)):
             if index >= _MAX_SPANS:
                 raise self._unsupported()
             left, right = positions[start], positions[end - 1] + 1
-            if _boundary(text, left) and _boundary(text, right):
+            if term in self._substring_terms or (_boundary(text, left) and _boundary(text, right)):
                 yield left, right
 
     def spans(self, text: str) -> list[tuple[int, int]]:
@@ -103,10 +144,16 @@ class EditorTerms:
 
     def reject_residue(self, text: str) -> None:
         folded, _ = folded_term_view(text)
-        if next(self._whole_spans(folded), None) is not None or self._components.intersection(
-            _tokens(folded)
+        if next(self._whole_spans(folded), None) is not None or any(
+            self._matches_component(token) for token in _tokens(folded)
         ):
             raise FileProtectionError("가명 사본에 가려지지 않은 값이 남아 있습니다.")
+
+    def _matches_component(self, token: str) -> bool:
+        return token in self._components or any(
+            token.endswith(suffix) and token[: -len(suffix)] in self._components
+            for suffix in _COMPONENT_SUFFIXES.get(_script(token[0]), ())
+        )
 
     def close(self) -> None:
         self._vault.close()
