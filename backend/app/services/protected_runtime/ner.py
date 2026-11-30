@@ -39,6 +39,8 @@ def _bytes(path: Path, digest: str, limit: int) -> bytes:
 
 
 def _load(path: Path, digest: str) -> tuple[Any, Any, list[str]]:
+    # ONNX Runtime can write telemetry when the native library loads.
+    os.environ["ORT_DISABLE_TELEMETRY"] = "1"
     from onnxruntime import InferenceSession, SessionOptions, disable_telemetry_events
     from tokenizers import Tokenizer
 

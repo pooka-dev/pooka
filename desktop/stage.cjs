@@ -157,6 +157,11 @@ if (fs.existsSync(scripts)) {
       fs.rmSync(path.join(scripts, entry));
   }
 }
+for (const directory of [scripts, path.join(target, "bin"), path.join(target, "Scripts")]) {
+  for (const entry of ["onnxruntime_test", "onnxruntime_test.exe", "onnxruntime_test-script.py"]) {
+    fs.rmSync(path.join(directory, entry), { force: true });
+  }
+}
 for (const entry of [
   "app",
   "cli",

@@ -147,6 +147,10 @@ uv run --directory backend --extra korean-ner pooka cmd install-korean-ner
 
 NER은 원문을 검사한 다음 공용 금고와 같은 제외 문자 집합을 뺀 본문의 토큰 창 중 그 문자가 있던 위치를 포함하거나 맞닿은 창을 다시 검사한다. 모델 입력 배열이 동일한 창의 분류 결과는 발췌별로 최대 64개까지 재사용한다. 두 검사 결과를 원문 Unicode 코드 포인트 좌표로 합치고 실제 일치 범위 내부의 제외 문자도 함께 가린다. 범위 양끝 바깥의 제외 문자는 보존한다.
 
+번들 CPU NER와 RapidOCR의 ONNX Runtime 텔레메트리를 끄기 위해 데스크톱 사이드카와 OCR 작업자의 시작 환경에 `ORT_DISABLE_TELEMETRY=1`을 강제한다. Python 사이드카와 NER·OCR 진입점도 ONNX Runtime을 불러오기 전에 같은 값을 강제한다. macOS 소스에서 NER·OCR을 실행해 기기 식별자·이벤트 저장소 생성과 텔레메트리 발신 시도가 0건임을 확인했다. 새 설치본과 Windows의 동작은 출시 후보 인수에서 확인한다. [출시 인수](../desktop-release.md)
+
+CPU NER의 ONNX Runtime 로드는 `ner._load` 한 곳에 있다. Office의 프로필 사전 확인(`ensure_ner_profile`)과 본문 탐지(`ner_spans`)는 같은 로더를 사용한다. 제외 문자 제거 전후의 토큰 창도 같은 세션을 사용한다. RapidOCR는 검사기 부모가 만든 제한된 환경으로 작업자를 실행하고, 작업자는 ONNX Runtime 및 RapidOCR를 가져오기 전에 값을 다시 강제한다. OCR 사용 가능 여부의 `find_spec`는 모듈을 로드하지 않는다.
+
 고정 모델은 KoELECTRA-small-v3를 한국어 개인정보 탐지용으로 미세 조정한 INT8 그래프다. 모델 카드에 가중치 Apache-2.0 및 두 외부 학습 자료 CC BY 4.0가 기재돼 있다. 설치본에는 고정한 모델 카드와 토크나이저가 함께 들어간다. 학습 데이터와 가중치는 앱에 번들하지 않는다. [고정 모델 카드](https://huggingface.co/atonlee/koelectra-ko-pii-ner/blob/1e75c01e707232401883cf364151bbe2e560c708/README.md)
 
 ## 파일 가명 사본과 복원

@@ -176,6 +176,7 @@ final class Runtime: Sendable {
             "ARCHIFY_DIR": bin.appendingPathComponent("archify").path,
             "NODE_BIN": directory.appendingPathComponent("node").path,
             "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1", "PYTHONNOUSERSITE": "1",
+            "ORT_DISABLE_TELEMETRY": "1",
         ]) { _, value in value }
         return try Service(executable: directory.appendingPathComponent("python/bin/python3"),
                            script: directory.appendingPathComponent("sidecar.py"),

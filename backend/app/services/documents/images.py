@@ -56,7 +56,13 @@ async def recognize(image: bytes) -> list[dict]:
             k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "PATH", "LANG") if k in os.environ
         }
         env.update(
-            HOME=tmp, TMPDIR=tmp, TEMP=tmp, TMP=tmp, OMP_NUM_THREADS="2", OPENBLAS_NUM_THREADS="1"
+            HOME=tmp,
+            TMPDIR=tmp,
+            TEMP=tmp,
+            TMP=tmp,
+            OMP_NUM_THREADS="2",
+            OPENBLAS_NUM_THREADS="1",
+            ORT_DISABLE_TELEMETRY="1",
         )
         proc = await asyncio.create_subprocess_exec(
             sys.executable,

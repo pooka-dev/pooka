@@ -26,6 +26,7 @@ def pytest_configure(config: pytest.Config) -> None:
     config.add_cleanup(profile.cleanup)
     env = pytest.MonkeyPatch()
     config.add_cleanup(env.undo)
+    env.setenv("ORT_DISABLE_TELEMETRY", "1")
     env.setenv("MEDIA_DIR", profile.name)
     env.setenv("SQLITE_DB_PATH", str(Path(profile.name) / "pooka.sqlite3"))
 
