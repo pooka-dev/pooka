@@ -17,6 +17,8 @@ import time
 from pathlib import Path
 from zipfile import ZipFile
 
+from office_literal_audit import literal_hits
+
 _CORPUS_MANIFEST_BLOB = "8131db0b9695b1216ce8fa95f23dc967f45e1c5d"
 _NER_DIGEST = "61b55b92854ab1742bb3770ba47caf073ec20db1e2177020d09e9c809544a2c0"
 _EXTRA_SAMPLE = "issue_200.xlsx"
@@ -377,6 +379,7 @@ def _measure(scratch: Path, manifest: Path, corpus: Path, *, printer_policy: str
                 "issued": True,
                 "mask_seconds": mask_seconds,
                 "removed_parts": report.removed_parts,
+                "vault_literal_hits": literal_hits(copy, (set(vault.entries.values()),), vault.entries),
                 **cell_counts,
             }
         except FileProtectionError as error:

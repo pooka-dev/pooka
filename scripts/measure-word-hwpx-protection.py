@@ -15,6 +15,8 @@ import time
 from pathlib import Path
 from zipfile import ZipFile
 
+from office_literal_audit import literal_hits
+
 ROOT = Path(__file__).resolve().parents[1]
 DIGEST = "61b55b92854ab1742bb3770ba47caf073ec20db1e2177020d09e9c809544a2c0"
 
@@ -138,41 +140,6 @@ def with_probe(data, fmt):
     return output.getvalue()
 
 
-def residue(data, groups, vault):
-    with ZipFile(io.BytesIO(data)) as archive:
-        payloads = [archive.comment]
-        for info in archive.infolist():
-            payloads.extend(
-                (info.filename.encode(), info.extra, info.comment, archive.read(info))
-            )
-        encodings = ("utf-8", "utf-16-le", "utf-16-be")
-        # Random opaque tokens can coincidentally contain short source fragments.
-        token_pattern = b"|".join(
-            re.escape(token.encode(codec))
-            for token in vault.entries
-            for codec in encodings
-        )
-        pieces = payloads
-        if token_pattern:
-            pattern = re.compile(token_pattern)
-            pieces = [
-                piece
-                for payload in payloads
-                for piece in pattern.split(payload)
-                if piece
-            ]
-        counts = {}
-        for encoding in encodings:
-            counts[encoding] = [
-                sum(
-                    any(term.encode(encoding) in piece for piece in pieces)
-                    for term in group
-                )
-                for group in groups
-            ]
-        return counts
-
-
 def measure(args):
     from app.schemas.file_pseudonyms import FileProtectionInput
     from app.services.pii.file_pseudonyms import _operate
@@ -232,7 +199,7 @@ def measure(args):
                 for part in (value[:3], value[-3:])
             }
             metrics["vault_terms"] = [len(values), len(fragments)]
-            metrics["vault_literal_hits"] = residue(copy, (values, fragments), vault)
+            metrics["vault_literal_hits"] = literal_hits(copy, (values, fragments), vault.entries)
             probe = with_probe(data, file.suffix)
             room = Vault()
             try:
@@ -247,8 +214,8 @@ def measure(args):
                 assert report.unresolved == 0 and content_snapshot(
                     probe_restored
                 ) == content_snapshot(probe)
-                metrics["probe_residue"] = residue(
-                    probe_copy, (("김민수", "010-0000-9876"), ("민수", "0000-9876")), room
+                metrics["probe_residue"] = literal_hits(
+                    probe_copy, (("김민수", "010-0000-9876"), ("민수", "0000-9876")), room.entries
                 )
             status = "issued"
         assert hashlib.sha256(file.read_bytes()).hexdigest() == digest

@@ -32,7 +32,7 @@ module.exports = function stageVeilkit(stage, python, target, pin = resolveVeilk
     if (git("rev-parse", "HEAD").trim() !== pin.commit) throw Error("VeilKit source does not match its pin");
     const constraints = path.join(scratch, "build-constraints.txt");
     if (pin.buildSetuptools) fs.writeFileSync(constraints, `setuptools==${pin.buildSetuptools}\n`);
-    execFileSync("uv", ["build", ...(pin.localOnly ? ["--offline"] : []),
+    execFileSync("uv", ["build", ...(pin.officeKnownValues ? ["--offline"] : []),
       ...(pin.buildSetuptools ? ["--build-constraints", constraints] : []),
       "--wheel", "--python", python, "--out-dir", output,
       path.join(source, "packages", "veilkit")], {
@@ -46,7 +46,7 @@ module.exports = function stageVeilkit(stage, python, target, pin = resolveVeilk
     if (expectedSha256 !== undefined && sha256 !== expectedSha256) {
       throw Error(`VeilKit wheel SHA-256 does not match the expected value: ${sha256}`);
     }
-    execFileSync("uv", ["pip", "install", ...(pin.localOnly ? ["--offline"] : []),
+    execFileSync("uv", ["pip", "install", ...(pin.officeKnownValues ? ["--offline"] : []),
       "--python", python, "--target", target, "--no-deps", wheel], {
       stdio: "inherit",
     });
