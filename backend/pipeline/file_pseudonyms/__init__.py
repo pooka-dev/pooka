@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from uuid import uuid4
 
+from pipeline.file_pseudonyms import hwpx_resave
 from pipeline.file_pseudonyms.editor_terms import EditorTerms, forced_authors
 from pipeline.file_pseudonyms.errors import FileProtectionError, unsupported
 from pipeline.file_pseudonyms.excel_numbers import (
@@ -130,6 +131,31 @@ def _spans_across_runs(
     return _merge_spans(candidates)
 
 
+def _mask_plain_gaps(text: str, detected: Iterable[Span], detector: Detector) -> list[Span]:
+    """Verification scans each gap between tokens in its new context."""
+    protected = list(detected)
+    if not protected:
+        return protected
+    pending = [(0, len(text), protected.copy(), 0)]
+    while pending:
+        cursor, limit, spans, depth = pending.pop()
+        for start, end in [*spans, (limit, limit)]:
+            if cursor < start:
+                additional = [
+                    (cursor + left, cursor + right)
+                    for left, right in _verified_spans(text[cursor:start], detector)
+                ]
+                if additional:
+                    if depth == 7:
+                        # Bound repeated inference by protecting the entire remaining gap.
+                        protected.append((cursor, start))
+                    else:
+                        protected.extend(additional)
+                        pending.append((cursor, start, additional, depth + 1))
+            cursor = end
+    return sorted(protected)
+
+
 def _check_size(data: bytes) -> None:
     if not data or len(data) > MAX_BYTES:
         raise FileProtectionError("파일이 비어 있거나 보호 크기 한도를 초과했습니다.")
@@ -145,6 +171,8 @@ def _skip_text(
     path_value: bool = True,
     number_token: bool = False,
     whole_value_views: tuple[str, ...] | None = None,
+    force_token: bool = False,
+    hwpx_id: str = "",
 ) -> Edits:
     return []
 
@@ -194,8 +222,8 @@ def mask(
         )
         values.extend(value for value in metadata.account_ids if value)
         values.extend(metadata.revision_ids)
-        if values:
-            editor_terms = EditorTerms(values)
+        if values or metadata.company:
+            editor_terms = EditorTerms(values, company=metadata.company)
         if metadata.path_values is not None:
             path_terms = ExcelPathTerms(metadata.path_values)
             path_reference = working.remember_excel_path(metadata.path_values.paths[0])
@@ -229,6 +257,8 @@ def mask(
         path_value: bool = True,
         number_token: bool = False,
         whole_value_views: tuple[str, ...] | None = None,
+        force_token: bool = False,
+        hwpx_id: str = "",
     ) -> Edits:
         nonlocal changed
         check_input(text)
@@ -243,6 +273,8 @@ def mask(
         )
         if value and editor_terms is not None:
             detected = _merge_spans([*detected, *editor_terms.spans(text)])
+        if force_token:
+            detected = [(0, len(text))]
         if whole_value_views is not None:
             protected = bool(list(detected))
             for view in whole_value_views:
@@ -253,6 +285,8 @@ def mask(
                     or bool(path_terms is not None and path_terms.spans(view))
                 )
             detected = [(0, len(text))] if protected else []
+        if mutable and suffix.lower() in {".docx", ".hwpx"}:
+            detected = _mask_plain_gaps(text, detected, detector)
         for start, end in detected:
             if not mutable:
                 raise FileProtectionError("안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.")
@@ -440,6 +474,8 @@ def verify(
         path_value: bool = True,
         number_token: bool = False,
         whole_value_views: tuple[str, ...] | None = None,
+        force_token: bool = False,
+        hwpx_id: str = "",
     ) -> Edits:
         def inspect_gap(start: int, end: int) -> None:
             boundaries = tuple(offset - start for offset in run_boundaries if start < offset < end)
@@ -452,6 +488,16 @@ def verify(
                 path_value=path_value,
             )
 
+        if hwpx_id and not hwpx_resave.valid_id(
+            vault.entries.get(text, ""), table=hwpx_id == "table"
+        ):
+            raise FileProtectionError("한컴 식별자의 복원 값을 확인하지 못했습니다.")
+        if suffix.lower() == ".docx" and any(
+            TOKEN.fullmatch(text[start:end]) is None for start, end in raw_spans
+        ):
+            raise FileProtectionError("파일 이름 필드의 가명 표기를 확인하지 못했습니다.")
+        if force_token and TOKEN.fullmatch(text) is None:
+            raise FileProtectionError("가명 사본에 원본 스타일 식별자가 있습니다.")
         for view in whole_value_views or ():
             check_plain(view, detector, path_value=path_value)
         cursor = 0
@@ -534,6 +580,7 @@ def verify(
             inspect_structure=inspect_structure,
             scan_header=scan_header,
             observe_editor_metadata=recover_authors,
+            require_hwpx_id_map=True,
             inspect_preview=inspect_preview,
             xlsx_comment=read_xlsx_reference,
             omit_excel_revision=True,
@@ -584,6 +631,8 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
         path_value: bool = True,
         number_token: bool = False,
         whole_value_views: tuple[str, ...] | None = None,
+        force_token: bool = False,
+        hwpx_id: str = "",
     ) -> Edits:
         nonlocal changed, unresolved
         unresolved += len(RESERVED.findall(TOKEN.sub("", text)))
@@ -611,6 +660,7 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
         transform,
         skip_header_edit=skip_header_edit,
         observe_editor_metadata=record_removals,
+        require_hwpx_id_map=True,
     )
     _check_size(result)
     return result, Report(changed, unresolved, tuple(removed_parts))

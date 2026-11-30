@@ -7,6 +7,7 @@ from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError as SchemaError
 from sqlalchemy import select, update
@@ -22,13 +23,20 @@ from app.core.exceptions import (
 from app.db.models.conversation import Conversation
 from app.db.models.monitor import MonitorRule, MonitorRun
 from app.db.session import get_worker_db_context
-from app.schemas.monitor import MissedSchedule, MonitorEdit, MonitorInput
+from app.repositories.document import open_head
+from app.schemas.monitor import (
+    MissedSchedule,
+    MonitorEdit,
+    MonitorInput,
+    NoticeScope,
+    ScheduledTask,
+)
 from app.services.documents.images import Redaction, process_image
-from app.services.monitoring import consent, scope
+from app.services.monitoring import consent, notice_registry, scope
 from app.services.monitoring.browser import CAPTURE_TIMEOUT, Capture, capture_page
 from app.services.monitoring.power import read_power_state
 from app.services.monitoring.publication import publish as publish
-from app.services.monitoring.schedule import next_due, plan_occurrence
+from app.services.monitoring.schedule import at_date, next_due, plan_occurrence
 from app.services.monitoring.summary import (
     PUBLISH_MARGIN,
     SUMMARY_BOUND,
@@ -77,18 +85,27 @@ async def create(
     db: AsyncSession, room: UUID, body: MonitorInput, *, first_due: datetime | None = None
 ) -> MonitorRule:
     await validate_task(db, room, body.task)
+    if body.task and body.task.notice_scope:
+        await open_head(db, room, body.task.notice_scope.workbook_id)
     rule = MonitorRule(
         conversation_id=room,
         **body.model_dump(mode="json", exclude={"external_consent_destination"}),
         next_due=first_due
         or next_due(
-            datetime.now(UTC), body.interval_minutes, body.timezone, body.at_time, body.weekday
+            datetime.now(UTC),
+            body.interval_minutes,
+            body.timezone,
+            body.at_time,
+            body.weekday,
+            first_valid=bool(body.task and body.task.notice_scope),
         ),
     )
     if body.allow_external and body.external_consent_destination:
         consent.grant(rule, body.external_consent_destination)
     db.add(rule)
     await db.flush()
+    if body.task and body.task.notice_scope:
+        await notice_registry.apply(db, rule, body.task.notice_scope.source_ids, [], replace=False)
     return rule
 
 
@@ -161,6 +178,57 @@ async def grant_blocked_run_consent(
     return rule
 
 
+async def register_notices(
+    db: AsyncSession,
+    rule: MonitorRule,
+    source_ids: list[UUID],
+    *,
+    remove_ids: list[UUID] | None = None,
+    detach_ids: list[UUID] | None = None,
+) -> MonitorRule:
+    await _lock(db, rule)
+    await notice_registry.apply(
+        db,
+        rule,
+        source_ids,
+        remove_ids or [],
+        replace=remove_ids is not None,
+        detach_ids=detach_ids,
+    )
+    return rule
+
+
+async def convert_notice(
+    db: AsyncSession, rule: MonitorRule, scope: NoticeScope, *, confirm_target_change: bool = False
+) -> MonitorRule:
+    await _lock(db, rule)
+    task = ScheduledTask.model_validate(rule.task) if rule.task else None
+    if task and task.notice_scope == scope:
+        return rule
+    if not task or not task.change or task.kind != "modify" or rule.missed_count:
+        raise AlreadyExistsError("지난 회차를 처리한 뒤 기존 고정값 예약을 전환하세요.")
+    if task.change.workbook_id != scope.workbook_id:
+        raise BadRequestError("기존 장부를 유지하세요.")
+    if {(task.change.sheet, task.change.cell)} != {
+        (t.sheet, t.cell) for t in scope.targets
+    } and not confirm_target_change:
+        raise BadRequestError(
+            "전환으로 변경되는 대상 셀을 확인하세요.", code="TARGET_CONFIRMATION_REQUIRED"
+        )
+    updated = task.model_copy(update={"source_id": None, "change": None, "notice_scope": scope})
+    await validate_task(db, rule.conversation_id, updated)
+    await open_head(db, rule.conversation_id, scope.workbook_id)
+    if rule.at_time:
+        zone = ZoneInfo(rule.timezone)
+        day = rule.next_due.astimezone(zone).date()
+        if rule.next_due == at_date(day, rule.at_time, zone):
+            rule.next_due = at_date(day, rule.at_time, zone, first_valid=True)
+    rule.task = updated.model_dump(mode="json")
+    await notice_registry.apply(db, rule, scope.source_ids, [], replace=True)
+    await db.flush()
+    return rule
+
+
 async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> MonitorRule:
     fields = patch.model_dump(exclude_unset=True)
     await _lock(db, rule)
@@ -208,8 +276,10 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
             checked.timezone,
             checked.at_time,
             checked.weekday,
+            first_valid=bool(checked.task and checked.task.notice_scope),
         )
         rule.missed_count = 0
+        rule.first_missed_due = None
     if (
         changed_scope
         or rule.summary_engine != checked.summary_engine
@@ -229,7 +299,9 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
     return rule
 
 
-async def enqueue(db: AsyncSession, rule: MonitorRule, occurrence: str) -> None:
+async def enqueue(
+    db: AsyncSession, rule: MonitorRule, occurrence: str, *, scheduled_for: datetime | None = None
+) -> None:
     run_id = uuid4()
     # Use the scope read under the writer lock; the caller may hold an older revision.
     claim = (
@@ -253,6 +325,9 @@ async def enqueue(db: AsyncSession, rule: MonitorRule, occurrence: str) -> None:
                 id=run_id,
                 rule_id=rule.id,
                 occurrence=occurrence,
+                business_date=(scheduled_for or datetime.now(UTC))
+                .astimezone(ZoneInfo(rule.timezone))
+                .date(),
                 status="QUEUED",
                 source_url=claim.url,
                 account=claim.account,
@@ -320,12 +395,29 @@ async def act(
             rule.timezone,
             rule.at_time,
             rule.weekday,
+            first_valid=bool(rule.task and rule.task.get("notice_scope")),
             awaiting_confirmation=True,
         )
         if pending:
             count += pending.missed_count
             rule.next_due = pending.next_due
+        scheduled_for = rule.first_missed_due
+        rule.first_missed_due = None
         rule.missed_count = 0
+        if action == "confirm" and rule.task and rule.task.get("notice_scope"):
+            if not scheduled_for:
+                raise AlreadyExistsError("누락 회차의 원래 예정일을 확인할 수 없습니다.")
+            rule.missed_count = count - 1
+            if rule.missed_count:
+                rule.first_missed_due = next_due(
+                    scheduled_for,
+                    rule.interval_minutes,
+                    rule.timezone,
+                    rule.at_time,
+                    rule.weekday,
+                    first_valid=True,
+                )
+            count = 1
         occurrence = f"missed:{count}:{uuid4().hex}"
         if action == "skip":
             rule.last_status = "SKIPPED_MISSED"
@@ -341,11 +433,11 @@ async def act(
                 )
             )
         else:
-            await enqueue(db, rule, occurrence)
+            await enqueue(db, rule, occurrence, scheduled_for=scheduled_for)
     elif rule.missed_count:
         raise AlreadyExistsError("놓친 예약의 실행 여부를 먼저 확인하세요.")
     elif not rule.active_id:
-        await enqueue(db, rule, f"manual:{uuid4()}")
+        await enqueue(db, rule, f"manual:{uuid4()}", scheduled_for=clock() if clock else None)
     await db.flush()
     await db.refresh(rule)
     return rule
@@ -375,6 +467,7 @@ async def advance_due(
             rule.at_time,
             rule.weekday,
             recovered_at=recovered_at,
+            first_valid=bool(rule.task and rule.task.get("notice_scope")),
             awaiting_confirmation=rule.missed_count > 0,
             active=rule.active_id is not None,
         )
@@ -382,6 +475,8 @@ async def advance_due(
             continue
         values: dict[str, object] = {"next_due": plan.next_due}
         if plan.missed_count:
+            if not rule.missed_count:
+                values["first_missed_due"] = due
             values["missed_count"] = MonitorRule.missed_count + plan.missed_count
         claimed = await db.scalar(
             update(MonitorRule)
@@ -390,7 +485,7 @@ async def advance_due(
             .returning(MonitorRule.id)
         )
         if claimed and plan.occurrence is not None:
-            await enqueue(db, rule, plan.occurrence)
+            await enqueue(db, rule, plan.occurrence, scheduled_for=due)
     return len(rules)
 
 
@@ -473,6 +568,11 @@ async def recover_interrupted(db: AsyncSession, started_at: datetime) -> None:
         await _lock(db, rule)
         await db.refresh(run)
         if rule.active_id != run.id or run.status not in {"QUEUED", "RUNNING", "SUMMARIZING"}:
+            continue
+        if rule.enabled and run.task and run.task.get("notice_scope") and run.business_date:
+            # The local review, draft pointer and post commit together.
+            run.status = rule.last_status = "QUEUED"
+            run.lease_until = None
             continue
         # Reuse the same browser Space while the original authentication lease is live.
         if run.status == "QUEUED" and run.space_id is not None:

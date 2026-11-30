@@ -23,7 +23,23 @@ APP = "{http://www.hancom.co.kr/hwpml/2011/app}"
 OPF = "{http://www.idpf.org/2007/opf/}"
 Parser = Callable[[str], tuple[str, ...]]
 Path = tuple[str, ...]
-HWP_FONTS = {"HY견고딕", "함초롬돋움", "함초롬바탕", "맑은 고딕"}
+HWP_FONTS = {
+    "HY중고딕",
+    "명조",
+    "휴먼명조",
+    "HY견명조",
+    "한양신명조",
+    "KoPub돋움체 Light",
+    "HY헤드라인M",
+    "나눔고딕",
+    "한양중고딕",
+    "한컴바탕",
+    "한컴돋움",
+    "HY견고딕",
+    "함초롬돋움",
+    "함초롬바탕",
+    "맑은 고딕",
+}
 
 
 def enum(*values: str) -> Parser:
@@ -103,6 +119,13 @@ def hwp_rgb(value: str) -> tuple[str, ...]:
 @StructuralLiteral
 def hwp_color(value: str) -> tuple[str, ...]:
     return (value,) if value == "none" else hwp_rgb(value)
+
+
+@StructuralLiteral
+def hwp_brush_color(value: str) -> tuple[str, ...]:
+    if re.fullmatch(r"#[0-9a-fA-F]{8}", value):
+        return value, value[1:]
+    return hwp_color(value)
 
 
 # Border widths are the discrete Hancom line widths, expressed in millimetres.
@@ -323,6 +346,76 @@ def _rules():
         **{f: hex_value(8) for f in ("usb0", "usb1", "usb2", "usb3", "csb0", "csb1")},
     )
 
+    for side in ("top", "left", "bottom", "right", "between", "bar"):
+        word(
+            styles,
+            "styles/style/pPr/pBdr/" + side,
+            color=color,
+            themeColor=enum(*colors),
+            themeTint=hex_value(2),
+            themeShade=hex_value(2),
+        )
+    word(styles, "styles/style/rsid", val=revision_id)
+    for path in ("tblInd", *(f"tblCellMar/{side}" for side in ("top", "left", "bottom", "right"))):
+        word(styles, "styles/style/tblPr/" + path, type=enum("dxa", "nil", "pct", "auto"), w=twips)
+    word(
+        styles,
+        "styles/style/pPr/tabs/tab",
+        pos=integer(-31680, 31680),
+        val=enum("center", "right", "left", "decimal", "bar", "clear", "num"),
+    )
+    word(
+        styles,
+        "styles/style/rPr/color",
+        themeColor=enum(*colors, "text1", "text2", "background1", "background2"),
+        themeShade=hex_value(2),
+        themeTint=hex_value(2),
+    )
+    for setting in (
+        "hyphenationZone",
+        "drawingGridHorizontalSpacing",
+        "drawingGridVerticalSpacing",
+    ):
+        word(settings, "settings/" + setting, val=twips)
+    add(
+        settings,
+        (
+            W + "settings",
+            W + "shapeDefaults",
+            "{urn:schemas-microsoft-com:office:office}shapedefaults",
+        ),
+        spidmax=integer(0, 2**31 - 1),
+    )
+    word(numbering, "numbering/abstractNum/tmpl", val=hex_value(8))
+    word(numbering, "numbering/abstractNum/lvl", tplc=hex_value(8))
+    word(
+        numbering,
+        "numbering/abstractNum/multiLevelType",
+        val=enum("multilevel", "hybridMultilevel", "singleLevel"),
+    )
+    word(
+        numbering,
+        "numbering/abstractNum/lvl/numFmt",
+        val=enum(
+            "decimal",
+            "upperRoman",
+            "lowerRoman",
+            "upperLetter",
+            "lowerLetter",
+            "bullet",
+            "none",
+            "custom",
+        ),
+    )
+    word(fonts, "fonts/font/altName", val=_font)
+    for part, path in stories:
+        word(
+            part,
+            path + "/r/ptab",
+            relativeTo=enum("margin", "indent"),
+            alignment=enum("left", "center", "right"),
+            leader=enum("none", "dot", "hyphen", "underscore", "middleDot"),
+        )
     head = "Contents/header.xml"
     section = "Contents/section*.xml"
     ref = (H + "head", H + "refList")
@@ -390,10 +483,155 @@ def _rules():
         linear=enum("yes", "no"),
     )
     add("settings.xml", (APP + "HWPApplicationSetting", APP + "CaretPosition"), pos=unsigned)
+    add(
+        head,
+        (*ref, H + "numberings", H + "numbering", H + "paraHead"),
+        numFormat=enum(
+            "CIRCLED_HANGUL_SYLLABLE",
+            "DIGIT",
+            "ROMAN_SMALL",
+            "CIRCLED_DIGIT",
+            "HANGUL_JAMO",
+            "HANGUL_SYLLABLE",
+        ),
+    )
+    add(
+        head,
+        (*ref, H + "bullets", H + "bullet"),
+        char=enum("\u00ad", "※", "❍", "❏", "•", "●", "○", "■", "□", "◆", "◇", "▪", "▶", "▷"),
+    )
+    unit = enum("HWPUNIT")
+    core = "{http://www.hancom.co.kr/hwpml/2011/core}"
+    add(
+        head,
+        (*ref, H + "borderFills", H + "borderFill", core + "fillBrush", core + "winBrush"),
+        faceColor=hwp_brush_color,
+        hatchColor=hwp_brush_color,
+    )
+    version = "{http://www.hancom.co.kr/hwpml/2011/version}HCFVersion"
+    add(
+        "version.xml",
+        (version,),
+        application=enum("Hancom Office Hangul"),
+        appVersion=lambda v: (
+            (v,)
+            if re.fullmatch(
+                r"[0-9]{1,2}, [0-9]{1,2}, [0-9]{1,2}, [0-9]{1,5} WIN32LEWindows_[0-9]{1,2}", v
+            )
+            else ()
+        ),
+    )
+    add(
+        head,
+        (H + "head", H + "compatibleDocument"),
+        targetProgram=enum("HWP201X", "HWP200X", "HWP2018"),
+    )
+    add(
+        head,
+        (*ref, H + "fontfaces", H + "fontface", H + "font", H + "typeInfo"),
+        familyType=enum("FCAT_GOTHIC", "FCAT_MYUNGJO", "FCAT_UNKNOWN"),
+    )
+    add(
+        head,
+        (*char, H + "underline"),
+        type=enum("NONE", "BOTTOM", "CENTER", "TOP"),
+        shape=enum("SOLID"),
+        color=hwp_color,
+    )
+    add(head, (*char, H + "strikeout"), shape=enum("NONE", "3D", "SOLID"), color=hwp_color)
+    add(head, (*char, H + "outline"), type=enum("NONE"))
+    add(
+        head,
+        (*char, H + "shadow"),
+        type=enum("NONE"),
+        color=hwp_color,
+        offsetX=integer(-100, 100),
+        offsetY=integer(-100, 100),
+    )
+    add(
+        head,
+        (*para, H + "breakSetting"),
+        breakLatinWord=enum("KEEP_WORD", "BREAK_WORD"),
+        breakNonLatinWord=enum("KEEP_WORD", "BREAK_WORD"),
+        lineWrap=enum("BREAK", "SQUEEZE"),
+    )
+    switch = (*para, P + "switch")
+    add(
+        head,
+        (*switch, P + "case"),
+        **{
+            P + "required-namespace": enum(
+                "http://www.hancom.co.kr/hwpml/2016/HwpUnitChar",
+                "http://www.hancom.co.kr/hwpml/2016/paragraph",
+                "http://www.hancom.co.kr/hwpml/2021/metatag",
+            )
+        },
+    )
+    for path in (para, (*switch, P + "case"), (*switch, P + "default")):
+        for side in ("intent", "left", "right", "prev", "next"):
+            add(
+                head,
+                (*path, H + "margin", core + side),
+                value=integer(-283464, 283464),
+                unit=enum("HWPUNIT", "CHAR") if side == "intent" else unit,
+            )
+        add(
+            head,
+            (*path, H + "lineSpacing"),
+            value=unsigned,
+            unit=unit,
+            type=enum("PERCENT", "FIXED", "BETWEENLINES", "AT_LEAST"),
+        )
+    for path in (p, (*table, P + "tr", P + "tc", P + "subList", P + "p")):
+        add(section, path, id=generated_id)
+        note = (*path, P + "run", P + "ctrl", P + "footNote")
+        add(section, note, instId=generated_id)
+        add(section, (*note, P + "subList", P + "p"), id=generated_id)
+        add(
+            section,
+            (*path, P + "run", P + "ctrl", P + "autoNum", P + "autoNumFormat"),
+            prefixChar=enum("", "문"),
+        )
+    sides = dict.fromkeys(("left", "right", "top", "bottom"), integer(0, 283464))
+    add(section, (*p, P + "run", P + "secPr", P + "pageBorderFill", P + "offset"), **sides)
+    add(section, table, pageBreak=enum("CELL", "TABLE", "NONE"))
+    add(section, (*table, P + "tr", P + "tc", P + "cellMargin"), **sides)
+    equation = (*p, P + "run", P + "equation")
+    add(
+        section,
+        equation,
+        font=enum("HYhwpEQ"),
+        id=generated_id,
+        dropcapstyle=enum("None"),
+        version=enum("Equation Version 60"),
+        textColor=hwp_rgb,
+    )
+    add(section, (*p, P + "run", P + "t", P + "tab"), width=integer(0, 283464))
+    for obj in (table, equation):
+        add(section, (*obj, P + "outMargin"), **{**sides, "bottom": unsigned})
+        add(
+            section,
+            (*obj, P + "sz"),
+            width=integer(0, 283464),
+            height=integer(0, 283464),
+            widthRelTo=enum("ABSOLUTE"),
+            heightRelTo=enum("ABSOLUTE"),
+            protect=boolean,
+        )
+        add(
+            section,
+            (*obj, P + "pos"),
+            horzOffset=integer(-283464, 283464),
+            vertOffset=integer(-283464, 283464),
+            horzRelTo=enum("COLUMN", "PARA", "PAGE", "PAPER"),
+            vertRelTo=enum("PARA", "PAGE", "PAPER"),
+        )
     return rows
 
 
 def _font(value: str) -> tuple[str, ...]:
+    if value in {"Symbol", "Wingdings", "Courier New", "宋体"}:
+        return (value,)
     return (value,) if excel_theme.known_stock_font(value, excel_theme.STANDARD_FONTS) else ()
 
 
@@ -413,12 +651,18 @@ def table_id(value: str) -> tuple[str, ...]:
     return (value,) if value == canonical else (value, canonical)
 
 
+def generated_id(value: str) -> tuple[str, ...]:
+    return table_id(value)
+
+
 def num_reference(value: str) -> tuple[str, ...]:
     return integer(0, 2**31 - 1)(value)
 
 
 @dataclass
 class References:
+    numbering_bound: bool = False
+    styles: Counter[str] = field(default_factory=Counter)
     chars: Counter[str] = field(default_factory=Counter)
     nums: Counter[str] = field(default_factory=Counter)
     abstracts: Counter[str] = field(default_factory=Counter)
@@ -514,6 +758,19 @@ _LANG_ID = integer(0, 65535)
 _PARAGRAPH_IDS = {W14 + "paraId": paragraph_id, W14 + "textId": paragraph_id}
 
 
+_HWP_STYLE_PAIRS = {
+    ("바탕글", "Normal"),
+    ("본문", "Body"),
+    ("쪽 번호", "Page Number"),
+    ("머리말", "Header"),
+    ("각주", "Footnote"),
+    ("미주", "Endnote"),
+    ("메모", "Memo"),
+    ("차례 제목", "TOC Heading"),
+    ("캡션", "Caption"),
+    *((f"개요 {i}", f"Outline {i}") for i in range(1, 11)),
+    *((f"차례 {i}", f"TOC {i}") for i in range(1, 4)),
+}
 _ROWS = _rules()
 _PARTS = {part for part, _ in _ROWS}
 _TAGS = {path[-1] for _, path in _ROWS}
@@ -608,6 +865,21 @@ class Part:
             return {}
         path = (*reversed([p.tag for p in node.iterancestors()]), node.tag)
         rows = _ROWS.get((self.name, path), {})
+        if self.name == "version.xml" and node.get("application") != "Hancom Office Hangul":
+            return {}
+        if (
+            node.tag == H + "style"
+            and "langID" in rows
+            and (node.get("name"), node.get("engName")) in _HWP_STYLE_PAIRS
+        ):
+            rows = rows | {"name": enum(node.get("name")), "engName": enum(node.get("engName"))}
+        if H + "paraPr" in path and P + "case" in path and node.tag != P + "case":
+            case = next(i for i in node.iterancestors() if i.tag == P + "case")
+            if (
+                case.get(P + "required-namespace")
+                != "http://www.hancom.co.kr/hwpml/2016/HwpUnitChar"
+            ):
+                rows = {}
         if self.name.startswith("word/") and node.tag in _RSID_ATTRS:
             rows = rows | _RSID_ATTRS[node.tag]
         if node.tag == W + "p" and self.name in _WORD_STORIES:

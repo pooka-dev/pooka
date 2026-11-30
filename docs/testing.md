@@ -598,21 +598,29 @@ POOKA_SMOKE_EXECUTABLE='/path/to/pooka.app/Contents/MacOS/pooka' \
 
 번들 앱에서 합성 XLSX를 편집하고 `company` 모드로 문서 발신을 검토한다. 성공 시 미리보기 본문과 HTTPS 수신 바이트를 직접 대조하고 수신기의 인증 헤더에 합성 키가 쓰였는지 확인한다. 리비전 변경, 실제 동의 기한 경과, 손상된 NER 매니페스트에서 각각 요청 증가분이 0이고 확정본 해시가 유지되는지 확인한다. 임시 프로필의 Python 시작 설정은 자체 서명한 루프백 수신기의 인증서를 사용한다. Python 감사 훅은 사이드카의 소켓과 주소 조회를 해당 수신기로, 자식 프로세스 실행을 번들 OfficeCLI로 제한한다. NER 실패에는 별도 임시 프로필과 복사한 매니페스트를 사용한다. [설치본 스모크](../desktop/protected-document-smoke.cjs)
 
-### 유효 공지 예약 기준선
+### 유효 공지 예약
 
-`fbaebd6`에서 [합성 TXT 개정 공지](../backend/tests/fixtures/schedule/effective-notices/)와 [고정값 예약](../backend/tests/fixtures/schedule/effective-notice-fixed-schedule.json)을 재생한다. FastAPI의 첨부 업로드, 예약 제안·확정·조회, 문서 승인·다운로드와 예약 서비스의 회차 처리를 임시 SQLite와 파일로 실행한다. 테스트는 FastAPI의 사용자 인증과 DB 세션 의존성을 교체하고 제안 시각 `utc_now`를 고정한다. 방 첨부 연결은 DB에 직접 추가한다. 임시 DB 스키마는 `Base.metadata.create_all`로 생성하며 Alembic 업그레이드와 설치본 재시작은 별도 검증 항목이다.
+임시 HOME과 합성 자료를 사용하고 `ORT_DISABLE_TELEMETRY=1`로 실행합니다. 서버 시험은 SQLite와 ASGI를 사용합니다. 브라우저 시험은 임시 DB로 실행한 프런트와 백엔드에 연결합니다.
 
 ```sh
-uv run --directory backend pytest tests/test_effective_notice_schedule.py tests/test_schedule_product_e2e.py
+uv run --directory backend pytest tests/test_effective_notice_schedule.py tests/test_notice_resolution.py tests/test_schedule_product_e2e.py tests/test_migrations.py
+cd frontend
+npm run test:e2e -- --project=chromium e2e/workbench.spec.ts -g "the room registers a notice|a correction attached during review"
 ```
 
-| 검증 | 기준선 결과 |
+| 검증 | 확인하는 결과 |
 | --- | --- |
-| 지정 출처의 이전·현재·미래 개정과 다른 출처·거래처·항목 | `source_id` 하나를 받고 `source_ids`는 422 `extra_forbidden`으로 거절한다. 서울 12월 31일→1월 1일과 1월 31일→2월 1일 경계에서도 고정한 R1을 사용한다. 2월 1일 회차는 UTC로 1월 31일이다. 업무 기준일로 R2·R3를 고르는 경로는 미지원이다. |
-| 효력 또는 출처가 모호한 자료, 초안 뒤 새 정정 공지 첨부 | 각각 고정 근거로 만든 초안이 승인된다. 후보 개정을 재평가하고 같은 회차에서 확인하는 경로는 미지원이다. 고정 근거 파일의 바이트를 직접 바꾸면 409 `VERSION_CONFLICT`이며 확정본 전이는 0건이다. |
-| 기존 고정값 예약과 API 재조회 | 승인 전 원본 유지, 최초 수락 후 새 버전 1개, 같은 승인 요청의 재시도에서 추가 버전 0개다. 같은 프로세스에서 API로 재조회한 시간대·시각·근거·대상이 유지된다. 직전 확정본과 값이 같으면 `SKIPPED_NO_CHANGE`이며 수락 0회다. |
+| 날짜별 선택 | 서울 업무일의 12월 31일·1월 1일 및 1월 31일·2월 1일 경계, 게시일·철회일, 명시적 대체·승계, 기간 연장과 TXT·XLSX 근거를 비교합니다. |
+| 보류와 수락 | 후보가 없거나 효력이 불명확하면 원래 회차를 유지합니다. 등록·해제·분리·재등록과 승인 직전 정정을 재현하고, 확정본 포인터와 다운로드 바이트를 대조합니다. |
+| 설치 DB 업그레이드 | 실제 0046 스키마에 기존 고정값 예약·첨부·확정본을 넣은 뒤 Alembic을 적용합니다. 0047 시점에 등록된 자료는 업그레이드 당시의 원본 해시와 확인 대상 목록을 대조합니다. |
+| 프로세스 재시작 | 임시 설치 DB를 여러 독립 프로세스가 다시 엽니다. 고정 예약의 무변경, 명시 전환, 진행 중 회차의 동일 ID 복구, 보류 사유 복원, 수락 뒤 재열기 및 다음 R3의 기준 장부를 검사합니다. |
+| 방 화면 | 예약 작업에서 장부를 첨부하고 후보 0건으로 회차를 실행합니다. 같은 방에서 공지 등록 → 같은 회차 재준비 → 셀 근거 확인 → 한 번 수락 → 원래 회차 복귀 → 무변경을 확인합니다. |
 
-목표 테스트 두 건은 `xfail(strict=True)`로 표시한다. 서울 2월 1일에 출처명 띄어쓰기 변형과 `T-17 단가 17,000원`이 있는 R3를 선택하는 경우와, 같은 효력의 두 R2가 충돌할 때 승인을 보류하는 경우다. 현재 두 테스트는 제안 스키마의 알려진 422에서 멈춘다. 테스트에서 사용하는 제안 입력과 확인 상태명은 3B 계약 확정 때 맞춘다. [ADR 0011](adr/0011-mac-release-scope.md)의 인수에는 자동 선택·보류·승인 직전 재검증과 같은 서명 Mac 후보에서의 방 화면·재시작 확인이 남아 있다.
+서명 Mac 후보가 준비되면 저장소 루트에서 아래 설치본 스모크를 실행합니다. 후보의 DMG 해시와 함께 결과 JSON 및 화면을 출시 인수 기록 001에 연결합니다. 스모크는 임시 프로필을 사용하고 앱을 다시 열어 동일 회차·선택 근거·확정 파일을 조회합니다. [설치본 스모크](../desktop/effective-notice-smoke.cjs)
+
+```sh
+node desktop/effective-notice-smoke.cjs "$POOKA_SMOKE_EXECUTABLE" "$EVIDENCE_DIR"
+```
 
 ## CI와 품질 평가
 

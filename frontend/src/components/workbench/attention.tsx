@@ -15,7 +15,7 @@ import {
 import { Notice, useWorkbenchData } from "./shared";
 
 export type AttentionItem = {
-  kind: "login" | "consent" | "document";
+  kind: "login" | "consent" | "document" | "notice";
   room_id: string;
   room_title: string | null;
   run_id: string;
@@ -25,6 +25,7 @@ export type AttentionItem = {
 };
 
 const labels = {
+  notice: "공지 확인",
   login: "포털 로그인",
   consent: "외부 전송 확인",
   document: "문서 검토",
@@ -97,7 +98,7 @@ export function Attention({
       >
         <DialogHeader>
           <DialogTitle>{ui("확인 필요")}</DialogTitle>
-          <DialogDescription>{ui("로그인, 발신 동의, 문서 검토가 필요한 방을 엽니다.")}</DialogDescription>
+          <DialogDescription>{ui("로그인, 발신 동의, 공지 확인, 문서 검토가 필요한 방을 엽니다.")}</DialogDescription>
         </DialogHeader>
         <Notice error={query.error} />
         {selectionError && (

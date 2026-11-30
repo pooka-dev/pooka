@@ -6,9 +6,11 @@ import json
 import re
 import shutil
 import subprocess
+import zlib
+from io import BytesIO
 from pathlib import Path
 from xml.etree import ElementTree
-from zipfile import BadZipFile, ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, is_zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BODY = "acceptance-body@example.test"
@@ -22,6 +24,10 @@ PACKAGE_PARTS = {
 }
 TEXT_ENCODINGS = ("utf-8", "utf-16-le", "utf-16-be")
 OFFICE_TEXT_RUNS = {"t", "delText"}
+MAX_NESTED_ARCHIVES = 2
+MAX_ARCHIVE_BYTES = 16 * 1024**2
+MAX_EXPANDED_BYTES = 64 * 1024**2
+MAX_ARCHIVE_MEMBERS = 4096
 
 
 def sha256(path):
@@ -76,7 +82,9 @@ def edited_workbook(file, officecli):
 def marker_locations(path, marker, part, *, normalize=None):
     values = {marker, normalize(marker)} if normalize else {marker}
     encoded = [
-        value.encode(encoding) for value in values if value
+        value.encode(encoding)
+        for value in values
+        if value
         for encoding in TEXT_ENCODINGS
     ]
 
@@ -84,7 +92,10 @@ def marker_locations(path, marker, part, *, normalize=None):
         return any(value in data for value in encoded)
 
     def text_contains(text):
-        return marker in text if normalize is None else any(value in normalize(text) for value in values if value)
+        if normalize is None:
+            return marker in text
+        normalized = normalize(text)
+        return any(value in normalized for value in values if value)
 
     suffix = path.suffix.lower()
     if suffix in {".txt", ".md", ".csv"} and part is None:
@@ -93,37 +104,96 @@ def marker_locations(path, marker, part, *, normalize=None):
             raise ValueError(f"{path}: expected a nonempty file")
         return [path.name] if contains(data) else []
     if suffix not in PACKAGE_PARTS:
-        raise ValueError("Expected a DOCX, HWPX or XLSX archive, or a TXT, MD or CSV file")
+        raise ValueError(
+            "Expected a DOCX, HWPX or XLSX archive, or a TXT, MD or CSV file"
+        )
+
+    def member_contains(member, data):
+        if (
+            contains(data)
+            or contains(member.extra)
+            or contains(member.comment)
+            or text_contains(member.filename)
+        ):
+            return True
+        if member.filename.endswith((".xml", ".rels", ".hpf")):
+            xml = ElementTree.fromstring(data)
+            return (
+                text_contains("".join(xml.itertext()))
+                or text_contains(
+                    "".join(
+                        node.text or ""
+                        for node in xml.iter()
+                        if node.tag.rsplit("}", 1)[-1] in OFFICE_TEXT_RUNS
+                    )
+                )
+                or any(
+                    text_contains(value)
+                    for node in xml.iter()
+                    for value in node.attrib.values()
+                )
+            )
+        return normalize is not None and any(
+            text_contains(data.decode(encoding, errors="replace"))
+            for encoding in TEXT_ENCODINGS
+        )
 
     matches = []
-    with path.open("rb") as source, ZipFile(source) as archive:
-        archive.getinfo(PACKAGE_PARTS[suffix])
-        members = [archive.getinfo(part)] if part else archive.infolist()
-        if part is None and contains(archive.comment):
-            matches.append("ZIP comment")
-        for member in members:
-            data = archive.read(member)
-            if contains(data) or contains(member.extra) or contains(member.comment) or text_contains(member.filename):
-                matches.append(member.filename)
-                continue
-            if member.filename.endswith((".xml", ".rels", ".hpf")):
-                xml = ElementTree.fromstring(data)
-                if text_contains("".join(xml.itertext())) or text_contains("".join(
-                    node.text or "" for node in xml.iter()
-                    if node.tag.rsplit("}", 1)[-1] in OFFICE_TEXT_RUNS
-                )) or any(
-                    text_contains(value) for node in xml.iter() for value in node.attrib.values()
+    remaining_bytes = MAX_EXPANDED_BYTES
+    remaining_members = MAX_ARCHIVE_MEMBERS
+
+    def scan_archive(raw, prefix, depth, selected=None):
+        nonlocal remaining_bytes, remaining_members
+        if depth > MAX_NESTED_ARCHIVES:
+            raise ValueError(f"{prefix}: ZIP nesting limit exceeded")
+        if len(raw) > MAX_ARCHIVE_BYTES:
+            raise ValueError(f"{prefix or path.name}: ZIP size limit exceeded")
+
+        with ZipFile(BytesIO(raw)) as archive:
+            if depth == 0:
+                archive.getinfo(PACKAGE_PARTS[suffix])
+            remaining_members -= len(archive.infolist())
+            members = (
+                [archive.getinfo(selected)]
+                if selected is not None
+                else archive.infolist()
+            )
+            # Count intermediate archives and all siblings against one expansion budget.
+            remaining_bytes -= sum(member.file_size for member in members)
+            if remaining_members < 0 or remaining_bytes < 0:
+                raise ValueError(f"{prefix or path.name}: ZIP scan budget exceeded")
+            start = len(matches)
+            if selected is None and contains(archive.comment):
+                matches.append(prefix + "ZIP comment")
+            for member in members:
+                location = prefix + member.filename
+                if member.compress_type not in (ZIP_STORED, ZIP_DEFLATED):
+                    raise ValueError(f"{location}: unsupported ZIP compression")
+                with archive.open(member) as stream:
+                    data = stream.read(member.file_size + 1)
+                if len(data) != member.file_size:
+                    raise ValueError(f"{location}: incomplete ZIP member")
+                if member_contains(member, data):
+                    matches.append(location)
+                extension = Path(member.filename).suffix.lower()
+                named_archive = not member.is_dir() and (
+                    extension in PACKAGE_PARTS or extension == ".zip"
+                )
+                if (
+                    named_archive
+                    or data.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"))
+                    or is_zipfile(BytesIO(data))
                 ):
-                    matches.append(member.filename)
-            elif normalize and any(
-                text_contains(data.decode(encoding, errors="replace")) for encoding in TEXT_ENCODINGS
-            ):
-                matches.append(member.filename)
-        if part is None and not matches:
-            # ZIP readers expose central directory metadata, which can differ from local headers.
-            source.seek(0)
-            if contains(source.read()):
-                matches.append("ZIP archive bytes")
+                    scan_archive(data, location + "!/", depth + 1)
+            # Local ZIP headers can contain marker bytes missing from the central directory.
+            if selected is None and len(matches) == start and contains(raw):
+                matches.append(prefix + "ZIP archive bytes")
+
+    with path.open("rb") as source:
+        try:
+            scan_archive(source.read(MAX_ARCHIVE_BYTES + 1), "", 0, part)
+        except (RuntimeError, zlib.error) as error:
+            raise ValueError(f"{path.name}: unreadable ZIP member: {error}") from error
     return matches
 
 

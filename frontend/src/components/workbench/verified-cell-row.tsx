@@ -1,3 +1,4 @@
+import { getFileUrl } from "@/lib/file-api";
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import {
   disclosureClass,
@@ -90,7 +91,7 @@ export function VerifiedCellRow({ run, targetRef }: { run: DocumentRun; targetRe
             {change.origin && (
               <>
                 <dt className="text-muted-foreground">{ui("제안 출처")}</dt>
-                <dd>{change.origin === "user" ? ui("사용자 직접 수정") : ui("실행기 제안")}</dd>
+                <dd>{change.origin === "notice" ? ui("예약 공지") : change.origin === "user" ? ui("사용자 직접 수정") : ui("실행기 제안")}</dd>
               </>
             )}
           </>
@@ -107,6 +108,7 @@ export function VerifiedCellRow({ run, targetRef }: { run: DocumentRun; targetRe
                 <p className="text-meta font-semibold">
                   {e?.location ?? ui("원문을 찾을 수 없습니다")}
                 </p>
+                {e?.notice_source && <p>{e.notice_source.origin} · {e.notice_source.vendor} · {e.notice_source.item} · {e.notice_source.revision} · <a href={getFileUrl(e.notice_source.id)+"?disposition=attachment"} download className="text-link underline">{ui("원본 다운로드")}</a></p>}
                 <p className="wrap-anywhere whitespace-pre-wrap">{e?.text}</p>
               </blockquote>
             );

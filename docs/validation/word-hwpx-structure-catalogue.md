@@ -1,6 +1,6 @@
 # Word·한컴 재저장 문서의 제품 경로 측정
 
-가명 사본 발급은 DOCX **0/10**, HWPX **0/10**으로 각각 목표 8/10에 미달했습니다. 두 형식에서 각각 발급을 예상한 8건이 차단됐고 보호 차단 대조 2건씩은 계속 차단됐습니다. Word에서 `cols@space` 구조 오탐 3건을 해소한 뒤 스타일 관련 값의 후속 차단을 확인했습니다. 한컴 10건의 첫 차단은 ZIP 부품 검사였습니다. 뒤이어 만나는 구조 속성·본문·미리보기의 차단 위치는 아래 독립 진단에 기록했습니다. 공개 표본의 기존 성공 회귀는 0건이며 기준선 성공 분모도 0건입니다.
+1단계까지의 가명 사본 발급은 DOCX **0/10**, HWPX **0/10**으로 각각 목표 8/10에 미달했습니다. 두 형식에서 각각 발급을 예상한 8건이 차단됐고 보호 차단 대조 2건씩은 계속 차단됐습니다. Word에서 `cols@space` 구조 오탐 3건을 해소한 뒤 스타일 관련 값의 후속 차단을 확인했습니다. 한컴 10건의 첫 차단은 ZIP 부품 검사였습니다. 뒤이어 만나는 구조 속성·본문·미리보기의 차단 위치는 아래 독립 진단에 기록했습니다. 공개 표본의 기존 성공 회귀는 0건이며 기준선 성공 분모도 0건입니다.
 
 ## 자료와 실행 조건
 
@@ -145,3 +145,124 @@ P3-c 독립 리뷰는 같은 20개 입력과 고정 NER로 `3a07104`의 결과�
 python scripts/measure-word-hwpx-protection.py \
   --backend "$REVISION_BACKEND" --corpus "$CORPUS_ROOT" --ner-manifest "$NER_MANIFEST"
 ```
+
+## 2단계 중간 측정
+
+기준 커밋은 `1b25cbc`입니다. 입력 20개의 SHA-256을 모두 대조했습니다. 발급한 문서는 같은 방에서 다시 검증하고 복원했습니다. 측정 스크립트가 본문·표·머리말·바닥말의 지정 요소 경로·속성·텍스트와 미해결 토큰 수를 대조합니다. 편집기를 직접 실행한 시험과 전체·부분 보호값의 인코딩별 잔존 측정은 이 표의 범위 밖입니다.
+
+| 적용 단계 | DOCX | HWPX | XLSX | 기존 발급에서 차단으로 변경 |
+| --- | ---: | ---: | ---: | ---: |
+| 토큰 사이 재탐지 `a1df03d` | 0/10 | 0/10 | 16/32 | 0 |
+| 한컴 패키지·구조·스크립트·수식 | 0/10 | 8/10 | 16/32 | 0 |
+| Word 구조·스타일·작성자 메타데이터 | 3/10 | 8/10 | 16/32 | 0 |
+
+| 입력 | 재탐지 적용 | 한컴 경로 적용 | Word 경로 적용 |
+| --- | --- | --- | --- |
+| `EmptyDocumentWithHeaderFooter.docx` | `word/header3.xml / pStyle@val` | `word/header3.xml / pStyle@val` | 발급 |
+| `DiffFirstPageHeadFoot.docx` | `word/footer2.xml / pStyle@val` | `word/footer2.xml / pStyle@val` | `word/footer1.xml / p` |
+| `ComplexNumberedLists.docx` | `word/stylesWithEffects.xml` | `word/stylesWithEffects.xml` | `word/stylesWithEffects.xml` |
+| `NoHeadFoot.docx` | `word/styles.xml / lsdException@name` | `word/styles.xml / lsdException@name` | 발급 |
+| `WithTabs.docx` | `word/stylesWithEffects.xml` | `word/stylesWithEffects.xml` | `word/stylesWithEffects.xml` |
+| `Numbering.docx` | `word/document.xml / bookmarkStart@name` | `word/document.xml / bookmarkStart@name` | `word/numbering.xml / AlternateContent` |
+| `Styles.docx` | `word/document.xml / pStyle@val` | `word/document.xml / pStyle@val` | 발급 |
+| `FldSimple.docx` | `word/stylesWithEffects.xml` | `word/stylesWithEffects.xml` | `word/stylesWithEffects.xml` |
+| `VariousPictures.docx` | `word/media/image1.wmf` | `word/media/image1.wmf` | `word/media/image1.wmf` |
+| `EmbeddedDocument.docx` | `word/embeddings/Microsoft_Office_Excel_97-2003_Worksheet1.xls` | `word/embeddings/Microsoft_Office_Excel_97-2003_Worksheet1.xls` | `word/embeddings/Microsoft_Office_Excel_97-2003_Worksheet1.xls` |
+| `blank_hwpx.hwpx` | `META-INF/container.rdf` | 발급 | 발급 |
+| `basic-table-01.hwpx` | `META-INF/container.rdf` | 발급 | 발급 |
+| `footnote-01.hwpx` | `META-INF/container.rdf` | 발급 | 발급 |
+| `para-001.hwpx` | `META-INF/container.rdf` | 발급 | 발급 |
+| `para-unit-01.hwpx` | `META-INF/container.rdf` | 발급 | 발급 |
+| `landscape-001.hwpx` | `META-INF/container.rdf` | 발급 | 발급 |
+| `table-text.hwpx` | `Scripts/headerScripts.js` | 발급 | 발급 |
+| `eq-002.hwpx` | `META-INF/container.rdf` | 발급 | 발급 |
+| `tb-img-03.hwpx` | `BinData/image1.png` | `BinData/image1.png` | `BinData/image1.png` |
+| `ta-pic-001-r.hwpx` | `BinData/image1.bmp` | `BinData/image1.bmp` | `BinData/image1.bmp` |
+
+
+## 2단계 후속 발급과 가림 범위
+
+모델 매니페스트 SHA-256은 `61b55b92854ab1742bb3770ba47caf073ec20db1e2177020d09e9c809544a2c0`입니다. 고정 NER와 네트워크가 차단된 임시 HOME에서 POI·rhwp 원본 20건의 SHA-256을 처리 전후 대조했습니다. 아래 발급 건은 원본에서 만든 가명 사본의 검증과 같은 방 복원을 통과했습니다. 미해결 토큰은 0개이며 측정 대상 본문·표·머리말·바닥말 요소의 위치, 속성, 텍스트가 원본과 일치했습니다.
+
+| 적용 단계 | DOCX | HWPX |
+| --- | ---: | ---: |
+| ① 재탐지 `a1df03d` | 0/10 | 0/10 |
+| ② 한컴 재저장 `78bd2b0` | 0/10 | 8/10 |
+| ③ Word 구조·스타일 `663499c` | 3/10 | 8/10 |
+| 회사명과 변경 이력 스타일 `063be20` | 3/10 | 8/10 |
+| ④ Word 선택 부품·필드·위치 탭 `86d84fd` | 8/10 | 8/10 |
+| ⑤ 한컴 표 ID·ZIP 복원 오류와 최종 후보 `77e34df` | **8/10** | **8/10** |
+
+아래의 ‘최초 발급’부터 최종 후보까지 해당 파일의 가린 글자 수가 같았습니다. 분모는 선택한 이야기 부품의 `w:t`·`hp:t` 원문 글자 수이며, 분자는 그 위치에 삽입한 토큰들이 복원하는 원문 길이의 합입니다. 스타일 속성, ZIP 주석, 한컴 미리보기와 추가 표식을 넣은 별도 입력은 이 비율에서 제외했습니다. ①~③의 파일별 첫 차단은 위 중간 측정 표와 같았으며 회사명 수정 단계에서도 같았습니다.
+
+| 파일 | 최초 발급 | 가린 글자 / 전체 | 가린 비율 | 최종 첫 차단 부품 |
+| --- | --- | ---: | ---: | --- |
+| `EmptyDocumentWithHeaderFooter.docx` | ③ | 0 / 12 | 0.0% | — |
+| `DiffFirstPageHeadFoot.docx` | ④ | 31 / 413 | 7.5% | — |
+| `ComplexNumberedLists.docx` | ④ | 61 / 226 | 27.0% | — |
+| `NoHeadFoot.docx` | ③ | 0 / 169 | 0.0% | — |
+| `WithTabs.docx` | ④ | 0 / 2 | 0.0% | — |
+| `Numbering.docx` | ④ | 0 / 95 | 0.0% | — |
+| `Styles.docx` | ③ | 0 / 32 | 0.0% | — |
+| `FldSimple.docx` | ④ | 14 / 14 | 100.0% | — |
+| `VariousPictures.docx` | — | — | — | `word/media/image1.wmf` |
+| `EmbeddedDocument.docx` | — | — | — | `word/embeddings/Microsoft_Office_Excel_97-2003_Worksheet1.xls` |
+| `blank_hwpx.hwpx` | ② | 0 / 0 | 본문 없음 | — |
+| `basic-table-01.hwpx` | ② | 0 / 15 | 0.0% | — |
+| `footnote-01.hwpx` | ② | 15 / 1,854 | 0.8% | — |
+| `para-001.hwpx` | ② | 404 / 3,950 | 10.2% | — |
+| `para-unit-01.hwpx` | ② | 1,472 / 1,472 | 100.0% | — |
+| `landscape-001.hwpx` | ② | 2 / 153 | 1.3% | — |
+| `table-text.hwpx` | ② | 43 / 150 | 28.7% | — |
+| `eq-002.hwpx` | ② | 0 / 32 | 0.0% | — |
+| `tb-img-03.hwpx` | — | — | — | `BinData/image1.png` |
+| `ta-pic-001-r.hwpx` | — | — | — | `BinData/image1.bmp` |
+
+
+`para-unit-01`은 반복 문자열 전체를 NER가 가려 사본에서 본문을 읽을 수 없습니다. `FldSimple`의 본문 14자는 저장된 파일명 필드 결과이며 전부 가렸습니다. 두 파일 모두 같은 방에서 원문을 복원했습니다.
+
+### 발급본의 문자열 잔존
+
+발급한 원본 16건 각각에서 첫 문단에 이름과 전화번호를 삽입한 별도 입력을 메모리에서 만들었습니다. 고정 NER로 이 16건을 발급·검증·복원하고 원래 문단을 대조했습니다. 사본의 압축을 푼 부품, 엔트리 이름·추가 필드·주석, 아카이브 주석에서 이름·전화번호 전체 2개와 부분 표식 2개를 각각 찾아보았습니다.
+
+| 인코딩 | 전체 표식이 남은 파일·표식 쌍 | 부분 표식이 남은 파일·표식 쌍 |
+| --- | ---: | ---: |
+| UTF-8 | 0/32 | 0/32 |
+| UTF-16 LE | 0/32 | 0/32 |
+| UTF-16 BE | 0/32 | 0/32 |
+
+추가 표식을 넣기 전 원본 16건에서는 가명 금고에 실제로 들어간 문자열 전체와, 네 글자 이상인 값의 앞뒤 세 글자를 위와 같은 위치에서 바이트로 대조했습니다. 파일마다 같은 검색어를 한 번 집계했고 발급된 가명 토큰 바이트는 검색 대상에서 제외했습니다. 분자는 한 곳 이상 일치한 파일·검색어 쌍, 분모는 검색한 쌍입니다.
+
+| 형식 | 인코딩 | 전체값 일치 | 세 글자 부분 일치 |
+| --- | --- | ---: | ---: |
+| DOCX | UTF-8 | 13/87 | 49/121 |
+| DOCX | UTF-16 LE | 0/87 | 0/121 |
+| DOCX | UTF-16 BE | 0/87 | 0/121 |
+| HWPX | UTF-8 | 67/256 | 17/104 |
+| HWPX | UTF-16 LE | 1/256 | 0/104 |
+| HWPX | UTF-16 BE | 2/256 | 0/104 |
+
+
+이 집계에는 DOCX 테마의 숫자열 안에 있는 `12`, 속성 이름 `Characters`의 `Char`, 본문과 스타일에 함께 쓰인 `Standard`, 한컴 본문·미리보기에 다시 나온 ‘정부’, ‘가로되’ 등이 들어 있습니다. 결과는 문맥에 따라 같은 문자열의 다른 출현 위치가 평문으로 남을 수 있음을 보여줍니다. 이 공개 자료에는 모든 개인정보 위치에 대한 정답 주석이 없어 일치 건수만으로 개인정보 누출률이나 탐지 재현율을 산출할 수 없습니다.
+
+### 대조 및 회귀
+
+- 고정한 umya XLSX 32건을 기준 `663499c`와 최종 후보에서 각각 검사했습니다. 양쪽 모두 16/32 발급했고 새 차단·새 발급은 각각 0건입니다.
+- 한컴 기본 스크립트 SHA-256 검사 제거(Z3), 사용자 스타일 ID 검증의 토큰 강제 제거(Z5) 변이는 각각 해당 시험 한 건에서 검출됐습니다. 원래 회사명의 전체·구성 단어, 법인 표지어, 회사 기본값, 변경 이력 스타일 참조, 비어 있지 않은 참고문헌, 잘못된 번호 폴백, ID 주석 유실·용량 초과도 회귀 시험에 포함했습니다.
+- Word 수정 ID 재생성은 적용하지 않았습니다. 호환 부품이나 편집 필드를 실제 Word·한컴에서 열고 재저장할 때의 동작은 실기기 인수 대상입니다.
+- 최종 런타임 `77e34df`에서 파일 가명 사본·문서 워크플로·파이프라인 계약·Office 가드·Office 에이전트 5개 묶음은 1,385건 통과, 13건 건너뜀입니다. RapidOCR 2건, 네이티브 Claude와 리스닝 소켓 1건, 번들 kordoc 1건, OfficeCLI 9건은 실행 조건을 충족하지 않았습니다. 이후 추가한 기본 스타일 유무 대조 2건도 통과했습니다. 변경 파일의 Ruff 검사·포맷을 통과했고 런타임 모듈의 ty 검사는 기존 설정의 규칙 이름 변경 경고 4건을 표시했습니다.
+
+## 3라운드 필드 검사와 알려진 한계
+
+런타임 `0eff492`에서 고정 NER·임시 HOME·네트워크 차단 조건을 유지해 재측정했습니다. DOCX **8/10**, HWPX **8/10**을 발급·검증·복원했습니다. 20개 파일 각각의 발급 여부, 첫 차단 위치, 본문 가림 글자 수와 분모가 위 표와 같았습니다. XLSX는 `b67fc77`과 후보 모두 **16/32**였고 파일별 발급 변화는 0건입니다.
+
+| 고정 NER 재현 | 결과 |
+| --- | --- |
+| Word 쪽번호 명령 `PAGE`, `NUMPAGES`, `PAGE \* MERGEFORMAT` | 세 경우 모두 발급됐고 저장된 명령이 유지됐습니다. 변경 전에는 같은 세 시험이 모두 차단됐습니다. |
+| DOCX 두 문단, HWPX 본문·UTF-16 LE 미리보기, XLSX 두 셀 | ‘담당자 정하늘에게 연락하세요.’에서 이름이 금고에 등록됐고, ‘결재 정하늘’의 같은 이름은 평문으로 남았습니다. 세 형식 모두 사본 검증과 같은 방 복원을 통과했습니다. |
+
+두 번째 행은 현재 제품의 개인정보 보호 한계입니다. 문서 전체의 일관 치환과 금고 원문 잔존 검증은 VeilKit으로 이관했습니다. POOKA는 세 재현 시험을 `xfail(strict=True)`로 유지합니다. 재현된 이름 잔존만 기대 실패로 분류하므로 다른 발급·검증·복원 오류는 시험 실패로 드러납니다.
+
+공개 발급본 16건에서 별도로 삽입한 이름·전화번호의 전체·부분 표식은 UTF-8, UTF-16 LE·BE 각각 0/32였습니다. 이 표식 시험은 위의 문맥 의존 사례와 입력이 다릅니다. 실제 금고 문자열의 바이트 일치는 DOCX UTF-8 전체 13/75·부분 31/97, UTF-16 LE·BE 각각 전체 0/75·부분 0/97이었습니다. `TableNormal`·`NoList`는 내장 ID로 유지하며 금고 항목에서도 빠졌습니다. HWPX의 인코딩별 금고 문자열 일치 수와 분모는 앞 표와 같았습니다.
+
+같은 조건에서 파일 가명 사본·문서 워크플로·파이프라인 계약·Office 가드·Office 에이전트 회귀 **1,394건 통과, 13건 환경 조건으로 건너뜀, 3건 기대 실패**였습니다. 기대 실패는 위의 세 형식에 각각 한 건입니다.

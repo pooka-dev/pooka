@@ -14,6 +14,8 @@ import {
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ChatMessageFile } from "@/types";
+import type {AttentionItem} from "./attention";
+import {NoticeNavigation} from "./notice-run";
 import { DocumentPanel } from "./document-panel";
 import { RuntimePanel } from "./runtime-panel";
 import { Notice, hintClass } from "./shared";
@@ -64,7 +66,7 @@ export function DocumentDialog({
   busy,
   open,
   onOpenChange,
-  onCloseAutoFocus,
+  onCloseAutoFocus, onOpenNotice,
 }: {
   target?: DocumentTarget;
   files: ChatMessageFile[];
@@ -72,6 +74,7 @@ export function DocumentDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCloseAutoFocus: (event: Event) => void;
+  onOpenNotice?: (target:AttentionItem)=>void;
 }) {
   const ui = useWorkspaceText();
   const [dirty, setDirty] = useState(false);
@@ -99,7 +102,7 @@ export function DocumentDialog({
     },
   });
   return (
-    <Dialog open={open} onOpenChange={changeOpen}>
+    <NoticeNavigation.Provider value={dirty?undefined:onOpenNotice}><Dialog open={open} onOpenChange={changeOpen}>
       <DialogContent
         onCloseAutoFocus={onCloseAutoFocus}
         className={`max-h-[calc(100dvh_-_1.5rem)] w-[calc(100%_-_1.5rem)] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 ${expanded ? "h-[min(88dvh,56rem)] sm:max-w-6xl" : "h-[min(82dvh,48rem)] sm:max-w-2xl"}`}
@@ -133,6 +136,6 @@ export function DocumentDialog({
           </div>
         )}
       </DialogContent>
-    </Dialog>
+    </Dialog></NoticeNavigation.Provider>
   );
 }

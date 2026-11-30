@@ -56,6 +56,17 @@
           "title": "Location",
           "type": "string"
         },
+        "notice_source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NoticeSource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "record_ref": {
           "anyOf": [
             {
@@ -124,6 +135,46 @@
         "location"
       ],
       "title": "Evidence",
+      "type": "object"
+    },
+    "NoticeSource": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
+        "item": {
+          "title": "Item",
+          "type": "string"
+        },
+        "origin": {
+          "title": "Origin",
+          "type": "string"
+        },
+        "revision": {
+          "title": "Revision",
+          "type": "string"
+        },
+        "sha256": {
+          "title": "Sha256",
+          "type": "string"
+        },
+        "vendor": {
+          "title": "Vendor",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "sha256",
+        "revision",
+        "origin",
+        "vendor",
+        "item"
+      ],
+      "title": "NoticeSource",
       "type": "object"
     },
     "Target": {

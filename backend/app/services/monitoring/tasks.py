@@ -1,6 +1,7 @@
 """Execute bounded room-local schedule tasks through the document approval workflow."""
 
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID
 
 from sqlalchemy import func, select, update
@@ -10,13 +11,37 @@ from app.core.exceptions import AppException, BadRequestError, NotFoundError
 from app.db.models.chat_file import ChatFile
 from app.db.models.conversation import Conversation, Message
 from app.db.models.monitor import MonitorRule, MonitorRun
-from app.repositories.monitor import lock_rule_for_run
+from app.repositories.conversation import create_message
+from app.repositories.monitor import lock_rule_for_run, room_file
 from app.schemas.documents import CellChange, Evidence, Proposal, RunCreate, Target
 from app.schemas.monitor import ScheduledTask, ScheduleSource
 from app.services.documents import DocumentService
 from app.services.file_storage import get_file_storage
+from app.services.file_upload import FileUploadService
+from app.services.monitoring import notice_review
 
 _TEXT_TYPES = frozenset({"text", "hwp", "hwpx", "docx", "csv", "pdf", "markdown"})
+
+
+async def attach_source(
+    db: AsyncSession, room: UUID, owner: UUID, filename: str, content_type: str | None, data: bytes
+) -> ChatFile:
+    files = FileUploadService(db)
+    suffix = Path(filename).suffix.lower()
+    if (suffix, files.classify_file(content_type or "", filename)) not in {
+        (".txt", "text"),
+        (".xlsx", "xlsx"),
+    }:
+        raise BadRequestError(message="예약 자료에는 TXT 또는 XLSX 파일을 첨부하세요.")
+    row = await files.upload(
+        user_id=owner, filename=filename, content_type=content_type, file_data=data
+    )
+    message = await create_message(
+        db, conversation_id=room, role="user", content="예약 자료를 첨부했습니다."
+    )
+    row.message_id = message.id
+    await db.flush()
+    return row
 
 
 async def sources(db: AsyncSession, room: UUID) -> list[ScheduleSource]:
@@ -80,31 +105,26 @@ async def set_checklist_item(
         raise NotFoundError("이 방의 체크리스트 항목을 찾을 수 없습니다.")
 
 
-async def _room_file(db: AsyncSession, room: UUID, file_id: UUID) -> ChatFile:
-    file = await db.scalar(
-        select(ChatFile)
-        .join(Message, ChatFile.message_id == Message.id)
-        .join(Conversation, Message.conversation_id == Conversation.id)
-        .where(
-            Conversation.id == room,
-            ChatFile.id == file_id,
-            ChatFile.user_id == Conversation.user_id,
-        )
-    )
-    if file is None:
-        raise BadRequestError("이 방에 첨부한 자료를 선택하세요.", code="TASK_SOURCE_UNAVAILABLE")
-    return file
-
-
 async def validate_task(db: AsyncSession, room: UUID, task: ScheduledTask | None) -> None:
+    if task and task.notice_scope:
+        scope = task.notice_scope
+        if (await room_file(db, room, scope.workbook_id)).file_type != "xlsx":
+            raise BadRequestError("이 방에서 수정할 XLSX 장부를 선택하세요.")
+        for file_id in scope.source_ids:
+            file = await room_file(db, room, file_id)
+            if file.file_type not in {"text", "xlsx"} or not file.filename.lower().endswith(
+                (".txt", ".xlsx")
+            ):
+                raise BadRequestError("이 방의 구조화된 TXT 또는 XLSX 공지를 선택하세요.")
+        return
     if task is None or task.source_id is None:
         return
-    source = await _room_file(db, room, task.source_id)
+    source = await room_file(db, room, task.source_id)
     if source.file_type not in _TEXT_TYPES or not source.parsed_content:
         raise BadRequestError(
             "텍스트를 읽을 수 있는 자료를 선택하세요.", code="TASK_SOURCE_UNAVAILABLE"
         )
-    if task.change and (await _room_file(db, room, task.change.workbook_id)).file_type != "xlsx":
+    if task.change and (await room_file(db, room, task.change.workbook_id)).file_type != "xlsx":
         raise BadRequestError("수정할 XLSX 파일을 선택하세요.", code="TASK_SOURCE_UNAVAILABLE")
 
 
@@ -191,8 +211,13 @@ async def process(db: AsyncSession, run_id: UUID) -> None:
         file_key = None
         try:
             async with db.begin_nested():
-                await validate_task(db, rule.conversation_id, task)
-                if task.kind == "modify":
+                if not task.notice_scope:
+                    await validate_task(db, rule.conversation_id, task)
+                if task.notice_scope:
+                    status, summary = await notice_review.prepare(
+                        DocumentService(db, rule.conversation_id, owner), rule, run, {}
+                    )
+                elif task.kind == "modify":
                     status, summary, file_key = await _draft(
                         db, rule.conversation_id, owner, task, run
                     )
@@ -206,7 +231,7 @@ async def process(db: AsyncSession, run_id: UUID) -> None:
                     status, summary = "REMINDER_POSTED", task.instruction
                 else:
                     assert task.source_id
-                    source = await _room_file(db, rule.conversation_id, task.source_id)
+                    source = await room_file(db, rule.conversation_id, task.source_id)
                     assert source.parsed_content
                     content = source.parsed_content[:48_000]
                     lines = [line.strip() for line in content.splitlines() if line.strip()]

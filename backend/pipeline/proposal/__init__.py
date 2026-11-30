@@ -28,6 +28,11 @@ _REVIEW_ROW_ISSUES = {
 }
 
 
+def won_amount(text: str) -> int | None:
+    match = re.fullmatch(r"(0|[1-9][0-9]{0,11}|[1-9][0-9]{0,2}(?:,[0-9]{3}){1,3})(?:\s*원)?", text)
+    return int(match[1].replace(",", "")) if match else None
+
+
 def _value_units(value: Scalar, evidence: list[Evidence]) -> list[Evidence]:
     """The cited units that carry the proposed value. Other cited units only anchor the row."""
     if type(value) in {int, float}:
@@ -39,10 +44,20 @@ def _value_units(value: Scalar, evidence: list[Evidence]) -> list[Evidence]:
             and NUMBER.fullmatch(item.text.strip())
         ]
     if isinstance(value, str) and value:
+        amount = won_amount(value)
         return [
             item
             for item in evidence
-            if item.exact and (value == item.text.strip() or value in item.text.split("|"))
+            if item.exact
+            and (
+                value == item.text.strip()
+                or value in item.text.split("|")
+                or (
+                    item.notice_source is not None
+                    and amount is not None
+                    and amount == won_amount(item.text.strip())
+                )
+            )
         ]
     return []
 

@@ -1,16 +1,23 @@
 """Regression checks for the Office evidence harness, independent of Electron."""
 
+import hashlib
 import json
 import plistlib
 import runpy
+import subprocess
+import sys
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
-HARNESS = runpy.run_path(str(Path(__file__).with_name("office-reacceptance.py")))
+HERE = Path(__file__).resolve().parent
+CLI = HERE / "acceptance-evidence.py"
+MARKER = "sample-evidence@example.test"
+HARNESS = runpy.run_path(str(HERE / "office-reacceptance.py"))
 AUDIT = HARNESS["AUDIT"]
 RESAVE = HARNESS["RESAVE"]
 RUNTIME = HARNESS["RUNTIME"]
@@ -428,6 +435,176 @@ class OfficeEvidenceTests(unittest.TestCase):
                 HARNESS["storage_entries"](home),
                 [str(Path("AppData") / ".ONNXRuntime")],
             )
+
+
+def package(members):
+    buffer = BytesIO()
+    with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+        for name, data in members:
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+class AcceptanceEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.folder = Path(self.directory.name)
+        self.document = self.folder / "fixture.docx"
+
+    def cli(self, *arguments, error=None):
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", CLI, *arguments],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if error is not None:
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(error, result.stderr)
+            return
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_identity_requires_version_commit_and_veilkit(self):
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=HERE, text=True).strip()
+
+        commit = git("rev-parse", "HEAD")
+        identity = {
+            "app_version": json.loads(git("show", f"{commit}:desktop/package.json"))[
+                "version"
+            ],
+            "source_commit": commit,
+            "veilkit_version": json.loads(
+                git("show", f"{commit}:desktop/veilkit-lock.json")
+            )["version"],
+        }
+        manifest = self.folder / "manifest.json"
+        manifest.write_text(json.dumps(identity), encoding="utf-8")
+        self.assertEqual(
+            self.cli("identity", manifest, "--ref", commit)["source_commit"], commit
+        )
+        for field in identity:
+            with self.subTest(field=field):
+                manifest.write_text(
+                    json.dumps({k: v for k, v in identity.items() if k != field})
+                )
+                self.cli("identity", manifest, "--ref", commit, error=field)
+
+    def test_recorded_digest_must_match_download(self):
+        path = self.folder / "sample.txt"
+        path.write_bytes(b"synthetic download")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.assertEqual(self.cli("sha256", path), {str(path): digest})
+        self.assertEqual(self.cli("unchanged", digest, path), {str(path): digest})
+        path.write_bytes(b"synthetic edit")
+        self.cli("unchanged", digest, path, error="expected")
+
+    def test_positive_control_can_select_a_part_but_absence_requires_all_parts(self):
+        self.document.write_bytes(
+            package(
+                [
+                    ("word/document.xml", "<doc/>"),
+                    ("docProps/core.xml", f"<author>{MARKER}</author>"),
+                ]
+            )
+        )
+        args = ["present", MARKER, self.document, "--part"]
+        self.assertEqual(
+            self.cli("marker", *args, "docProps/core.xml")["matches"],
+            ["docProps/core.xml"],
+        )
+        self.cli("marker", *args, "word/document.xml", error="expected marker present")
+        self.cli(
+            "marker",
+            "absent",
+            MARKER,
+            self.document,
+            "--part",
+            "word/document.xml",
+            error="Scan all parts",
+        )
+
+    def test_marker_in_one_and_two_embedded_packages(self):
+        leaf = "xl/worksheets/sheet1.xml"
+        workbook = package([("xl/workbook.xml", "<book/>"), (leaf, f"<t>{MARKER}</t>")])
+        attachment = "xl/embeddings/payload.bin"
+        for embedded, location in (
+            (workbook, leaf),
+            (
+                package([("xl/workbook.xml", "<book/>"), (attachment, workbook)]),
+                attachment + "!/" + leaf,
+            ),
+        ):
+            with self.subTest(location=location):
+                part = "word/embeddings/workbook.xlsx"
+                self.document.write_bytes(
+                    package([("word/document.xml", "<doc/>"), (part, embedded)])
+                )
+                expected = part + "!/" + location
+                self.assertIn(
+                    expected,
+                    self.cli("marker", "present", MARKER, self.document)["matches"],
+                )
+                self.cli("marker", "absent", MARKER, self.document, error=expected)
+                self.assertEqual(
+                    self.cli("marker", "absent", "separate-control", self.document)[
+                        "matches"
+                    ],
+                    [],
+                )
+
+    def test_office_normalized_text_runs_inside_embedding(self):
+        member = "xl/sharedStrings.xml"
+        embedded = package(
+            [(member, "<text><t>fixture</t><t>&#8203;marker</t></text>")]
+        )
+        self.document.write_bytes(
+            package([("word/document.xml", "<doc/>"), ("object.bin", embedded)])
+        )
+        self.assertEqual(
+            HARNESS["marker_locations"](self.document, "fixturemarker", variants=True),
+            ["object.bin!/" + member],
+        )
+
+    def test_depth_limit_and_unreadable_embedded_archive_fail_absence(self):
+        embedded = package([("control.txt", "clean")])
+        for _ in range(2):
+            embedded = package([("child.zip", embedded)])
+        for payload, reason in (
+            (embedded, "nesting limit"),
+            (b"unreadable", "not a zip file"),
+        ):
+            with self.subTest(reason=reason):
+                self.document.write_bytes(
+                    package([("word/document.xml", "<doc/>"), ("child.zip", payload)])
+                )
+                self.cli("marker", "absent", MARKER, self.document, error=reason)
+
+    def test_archive_limits_count_sibling_packages_together(self):
+        leaf = b"small synthetic input"
+        embedded = package([("control.txt", leaf)])
+        raw = package(
+            [("word/document.xml", "<doc/>"), ("a.zip", embedded), ("b.zip", embedded)]
+        )
+        self.document.write_bytes(raw)
+        expanded = len(b"<doc/>") + 2 * (len(embedded) + len(leaf))
+        limits = {
+            "MAX_ARCHIVE_BYTES": len(raw),
+            "MAX_EXPANDED_BYTES": expanded,
+            "MAX_ARCHIVE_MEMBERS": 5,
+        }
+        find = HARNESS["EVIDENCE"]["marker_locations"]
+        with patch.dict(find.__globals__, limits):
+            self.assertEqual(find(self.document, MARKER, None), [])
+            for name, maximum in limits.items():
+                with (
+                    self.subTest(name=name),
+                    patch.dict(find.__globals__, {name: maximum - 1}),
+                    self.assertRaisesRegex(ValueError, "limit|budget"),
+                ):
+                    find(self.document, MARKER, None)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,8 @@
 /** Labels and guidance for the run statuses the room monitor records. */
 
 const labels: Record<string, string> = {
+  NOTICE_CONFIRMATION_REQUIRED: "공지 확인 필요",
+  NOTICE_SUPERSEDED: "최근 회차에서 확정됨",
   CHECKLIST_POSTED: "체크리스트 게시",
   REMINDER_POSTED: "알림 게시",
   ROOM_REVIEW_READY: "검토 자료 준비",

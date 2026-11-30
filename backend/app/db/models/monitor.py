@@ -1,6 +1,6 @@
 """Room schedules and durable, occurrence-scoped execution checkpoints."""
 
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import JSON, ForeignKey, UniqueConstraint
@@ -30,6 +30,10 @@ class MonitorRule(Base):
     timezone: Mapped[str]
     enabled: Mapped[bool] = mapped_column(default=True)
     next_due: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
+    pending_notice_pins: Mapped[list | None] = mapped_column(JSON)
+    dismissed_notice_hashes: Mapped[dict | None] = mapped_column(JSON)
+    notice_pins: Mapped[dict | None] = mapped_column(JSON)
+    first_missed_due: Mapped[datetime | None] = mapped_column(UTCDateTime())
     missed_count: Mapped[int] = mapped_column(default=0)
     last_status: Mapped[str] = mapped_column(default="READY")
     active_id: Mapped[UUID | None]
@@ -49,6 +53,8 @@ class MonitorRun(Base):
     rule_id: Mapped[UUID] = mapped_column(
         ForeignKey("monitor_rules.id", ondelete="CASCADE"), index=True
     )
+    business_date: Mapped[date | None]
+    notice_review: Mapped[dict | None] = mapped_column(JSON)
     occurrence: Mapped[str]
     status: Mapped[str]
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
@@ -95,3 +101,17 @@ class SavedPage(Base):
     url: Mapped[str]
     selector: Mapped[str]
     position: Mapped[int] = mapped_column(default=0)
+
+
+class NoticeRegistrationEvent(Base):
+    __tablename__ = "notice_registration_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    rule_id: Mapped[UUID] = mapped_column(
+        ForeignKey("monitor_rules.id", ondelete="CASCADE"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+    before: Mapped[dict] = mapped_column(JSON)
+    after: Mapped[dict] = mapped_column(JSON)
+    removed: Mapped[list] = mapped_column(JSON)
+    dismissed: Mapped[dict] = mapped_column(JSON)
+    detached: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")

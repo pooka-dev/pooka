@@ -1,14 +1,15 @@
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Path, Response
+from fastapi import APIRouter, Path, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.api.deps import CurrentUser, DBSession, DBWriteSession
-from app.core.exceptions import BadRequestError
+from app.core.exceptions import BadRequestError, NotFoundError
 from app.db.models.conversation import Message
 from app.db.models.monitor import MonitorRule, MonitorRun
+from app.schemas.file import FileUploadResponse
 from app.schemas.monitor import (
     ChecklistUpdate,
     LegacyMonitorInput,
@@ -16,6 +17,11 @@ from app.schemas.monitor import (
     MonitorEdit,
     MonitorInput,
     MonitorView,
+    NoticeConversion,
+    NoticeRecheck,
+    NoticeRegistration,
+    NoticeRegistryEdit,
+    NoticeRegistryEventRead,
     RunView,
     ScheduleDetection,
     ScheduleIntentInput,
@@ -24,11 +30,13 @@ from app.schemas.monitor import (
     ScheduleProposalRead,
     ScheduleSource,
 )
-from app.services.monitoring import consent, proposals, service
+from app.services.documents import DocumentService
+from app.services.file_storage import MAX_UPLOAD_SIZE
+from app.services.monitoring import consent, notice_registry, notice_review, proposals, service
 from app.services.monitoring.attention import AttentionItem, pending_attention
 from app.services.monitoring.definition import YamlInput, detect_intent, preview, preview_intent
 from app.services.monitoring.search import PublicResult, SearchHandoff, SearchRequest, public_search
-from app.services.monitoring.tasks import set_checklist_item, sources
+from app.services.monitoring.tasks import attach_source, set_checklist_item, sources
 from app.services.protected_runtime import room_dictionary
 
 router = APIRouter(tags=["monitoring"])
@@ -126,6 +134,21 @@ async def task_sources(room: UUID, db: DBSession, user: CurrentUser) -> Any:
     return await sources(db, room)
 
 
+@room_router.post("/task-sources", response_model=FileUploadResponse, status_code=201)
+async def attach_task_source(
+    room: UUID, file: UploadFile, db: DBWriteSession, user: CurrentUser
+) -> Any:
+    await service.check_room(db, room, user.id)
+    return await attach_source(
+        db,
+        room,
+        user.id,
+        file.filename or "",
+        file.content_type,
+        await file.read(MAX_UPLOAD_SIZE + 1),
+    )
+
+
 @room_router.post("/proposals", response_model=ScheduleProposalRead, status_code=201)
 async def create_proposal(
     room: UUID, body: MonitorInput, db: DBWriteSession, user: CurrentUser
@@ -149,6 +172,62 @@ async def cancel_proposal(
     await service.check_room(db, room, user.id)
     await proposals.cancel(db, room, user.id, proposal_id)
     return Response(status_code=204)
+
+
+@room_router.post("/{rule_id}/runs/{run_id}/notice-review", response_model=RunView)
+async def recheck_notice(
+    room: UUID,
+    rule_id: UUID,
+    run_id: UUID,
+    body: NoticeRecheck,
+    db: DBWriteSession,
+    user: CurrentUser,
+) -> Any:
+    await service.check_room(db, room, user.id)
+    return await notice_review.recheck(DocumentService(db, room, user.id), rule_id, run_id, body)
+
+
+@room_router.post("/{rule_id}/notices", response_model=MonitorView)
+async def register_notices(
+    room: UUID, rule_id: UUID, body: NoticeRegistration, db: DBWriteSession, user: CurrentUser
+) -> Any:
+    await service.check_room(db, room, user.id)
+    return await service.register_notices(
+        db, await service.get_rule(db, room, rule_id), body.source_ids
+    )
+
+
+@room_router.get("/{rule_id}/notices/history", response_model=list[NoticeRegistryEventRead])
+async def notice_history(room: UUID, rule_id: UUID, db: DBSession, user: CurrentUser) -> Any:
+    await service.check_room(db, room, user.id)
+    return await notice_registry.history(db, await service.get_rule(db, room, rule_id))
+
+
+@room_router.patch("/{rule_id}/notices", response_model=MonitorView)
+async def amend_notices(
+    room: UUID, rule_id: UUID, body: NoticeRegistryEdit, db: DBWriteSession, user: CurrentUser
+) -> Any:
+    await service.check_room(db, room, user.id)
+    return await service.register_notices(
+        db,
+        await service.get_rule(db, room, rule_id),
+        body.register_ids,
+        remove_ids=body.remove_ids,
+        detach_ids=body.detach_ids,
+    )
+
+
+@room_router.post("/{rule_id}/convert-notice", response_model=MonitorView)
+async def convert_notice(
+    room: UUID, rule_id: UUID, body: NoticeConversion, db: DBWriteSession, user: CurrentUser
+) -> Any:
+    await service.check_room(db, room, user.id)
+    return await service.convert_notice(
+        db,
+        await service.get_rule(db, room, rule_id),
+        body.notice_scope,
+        confirm_target_change=body.confirm_target_change,
+    )
 
 
 @room_router.patch("/{rule_id}", response_model=MonitorView)
@@ -178,6 +257,19 @@ async def update_checklist_item(
 ) -> Response:
     await set_checklist_item(db, room, user.id, rule_id, run_id, index, body.checked)
     return Response(status_code=204)
+
+
+@room_router.get("/runs/{run_id}", response_model=RunView)
+async def read_occurrence(room: UUID, run_id: UUID, db: DBSession, user: CurrentUser) -> Any:
+    await service.check_room(db, room, user.id)
+    run = await db.scalar(
+        select(MonitorRun)
+        .join(MonitorRule)
+        .where(MonitorRun.id == run_id, MonitorRule.conversation_id == room)
+    )
+    if run is None:
+        raise NotFoundError("이 방의 예약 회차를 찾을 수 없습니다.")
+    return run
 
 
 @room_router.get("/{rule_id}/history", response_model=list[RunView])

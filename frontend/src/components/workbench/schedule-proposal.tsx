@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { apiClient } from "@/lib/api-client";
+import { emptyNoticeScope, NoticeUpload, NoticeScopeFields, NoticeScopeSummary } from "./notice-scope";
 import { formatRunTime } from "./monitor-status";
 import type { ScheduleTaskKind } from "@/lib/schedule/contract";
 import {
@@ -26,7 +27,7 @@ type Recurrence = {
   weekday: number | null;
 };
 type Source = { id: string; filename: string; format: "text" | "workbook" };
-type Proposal = { id: string; deadline: string; next_due: string };
+type Proposal = { notice_pins?:Record<string,string>; id: string; deadline: string; next_due: string };
 type Intent = {
   status: "ordinary" | "needs_time" | "proposal" | "unsupported_once";
   recurrence: Recurrence | null;
@@ -186,6 +187,9 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
   const [day, setDay] = useState(recurrence?.weekday?.toString() ?? "");
   const [source, setSource] = useState("");
   const [book, setBook] = useState("");
+  const [selection, setSelection] = useState("fixed");
+  const [scope, setScope] = useState(emptyNoticeScope);
+  const effective = kind === "modify" && selection === "notice";
   const [sheet, setSheet] = useState("");
   const [cell, setCell] = useState("");
   const [valueType, setValueType] = useState("text");
@@ -237,7 +241,7 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
         if (items.some((item) => Array.from(item).length > 160))
           throw new Error("각 체크리스트 항목을 160자 이내로 입력하세요.");
       }
-      if (kind === "modify" && valueType === "number") {
+      if (kind === "modify" && !effective && valueType === "number") {
         parsed = Number(value);
         if (!value.trim() || !Number.isFinite(parsed)) throw new Error("유효한 숫자를 입력하세요.");
       } else if (valueType === "boolean") {
@@ -257,10 +261,11 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
             kind,
             instruction: kind === "checklist" ? name.trim() : instruction.trim(),
             ...(kind === "checklist" && { items }),
-            source_id: needsSource ? source : null,
+            ...(effective && {notice_scope:scope}),
+            source_id: needsSource && !effective ? source : null,
             operation: extractive ? "leading_lines" : null,
             change:
-              kind === "modify"
+              kind === "modify" && !effective
                 ? { workbook_id: book, sheet, cell: cell.trim().toUpperCase(), value: parsed }
                 : null,
           },
@@ -298,6 +303,8 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
               <time dateTime={proposal.next_due}>{formatRunTime(proposal.next_due, timezone, ui.locale)}</time>
             </p>
           )}
+          {effective && proposal.notice_pins && <details><summary>{ui("검토한 공지의 SHA-256")}</summary>{Object.entries(proposal.notice_pins).map(([id,hash])=><p key={id} className="wrap-anywhere">{choices.data?.find(f=>f.id===id)?.filename??id} · {hash}</p>)}</details>}
+          {effective && <NoticeScopeSummary scope={scope} files={choices.data ?? []} timezone={timezone}/>}
           {kind === "checklist" ? (
             <ul aria-label={ui("게시할 체크리스트")} className="text-body list-disc space-y-1 pl-5">
               {items.map((item, index) => (
@@ -312,12 +319,12 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
           {extractive && <p className="text-body">{extraction} {ui("결과는 이 방에 남습니다.")}</p>}
           {kind === "web" && <p className={hintClass}>{url}</p>}
           {kind === "web" && <p className={hintClass}>{ui("포털 접근과 로그인은 실행 시 확인합니다. 기본 비교는 기기에서 처리합니다.")}</p>}
-          {needsSource && (
+          {needsSource && !effective && (
             <p className={hintClass}>
               {choices.data?.find((file) => file.id === source)?.filename}
             </p>
           )}
-          {kind === "modify" && (
+          {kind === "modify" && !effective && (
             <p className={hintClass}>
               {choices.data?.find((file) => file.id === book)?.filename} · {sheet}!
               {cell.toUpperCase()} · {valueType === "empty" ? ui("빈 셀") : value}
@@ -414,8 +421,14 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
               />
             </label>
           )}
+          {kind === "modify" && <label className={fieldClass}>{ui("값 선택 방식")}
+            <select className={selectClass} value={selection} onChange={e=>setSelection(e.target.value)}>
+              <option value="fixed">{ui("고정값")}</option><option value="notice">{ui("유효 공지 자동 선택")}</option>
+            </select></label>}
+          {effective && <NoticeUpload room={room} refresh={choices.refetch}/>}
+          {effective && <NoticeScopeFields scope={scope} change={setScope} files={choices.data ?? []}/>}
           {extractive && <p className={hintClass}>{extraction} {ui("결과는 이 방에 남습니다.")}</p>}
-          {needsSource && (
+          {needsSource && !effective && (
             <label className={fieldClass}>{ui("자료")}
               <select
                 value={source}
@@ -434,7 +447,7 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
               </select>
             </label>
           )}
-          {kind === "modify" && (
+          {kind === "modify" && !effective && (
             <fieldset className="space-y-2 rounded-md border p-3">
               <legend className="text-body px-1">{ui("수정할 기존 문서")}</legend>
               <label className={fieldClass}>{ui("대상 XLSX")}

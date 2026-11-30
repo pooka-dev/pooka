@@ -4,6 +4,7 @@
 
 ## 준비와 자동 검증
 
+- 저장소에서 `npm --prefix desktop test`를 실행하면 데스크톱 단위 시험과 001·002 인수 판정기의 합성 시험을 함께 검사한다. Python 시험은 uv가 기기에 설치된 Python 3.11 이상을 오프라인으로 실행한다.
 - 태그의 전체 커밋은 `git rev-parse "<태그>^{commit}"`으로 확인한다. 설치본 파일명은 `pooka-<버전>-macos-arm64.dmg`와 `pooka-<버전>-windows-x64.exe`를 사용한다.
 - OS와 빌드를 기록한다. Mac은 `sw_vers`, Windows는 PowerShell에서 `Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' | Select-Object DisplayVersion, CurrentBuild, UBR`을 쓴다. 인수 기록의 `osBuild`에는 Windows 업데이트 리비전까지 포함한다.
 - 설치 전 파일 SHA-256을 기록한다. 다음 명령의 경로를 실제 절대 경로로 바꾼다. 검증 호스트에는 Git, Python 3.11 이상, Node 24와 `npm ci --prefix frontend`로 설치한 Playwright가 필요하다. Windows에서 Python을 `py -3`으로 부를 수 있다.
@@ -84,7 +85,7 @@ python3 desktop/acceptance-evidence.py marker present acceptance-docx-author@exa
 python3 desktop/acceptance-evidence.py marker absent acceptance-docx-author@example.test "<생성한 가명 사본>.docx"
 ```
 
-ZIP 파일을 열 수 없거나 원문 표식이 남으면 검증 명령이 실패한다. 사본 검사에서는 압축을 푼 항목과 함께 ZIP 로컬 헤더에 남은 원문 표식도 확인한다. 결과, 종료 코드와 사본 해시를 함께 보관한다.
+사본 검사는 압축을 푼 항목, ZIP 로컬 헤더와 삽입된 ZIP의 내부 항목까지 확인한다. 바깥 Office 파일에서 두 단계까지 열며, 각 ZIP은 최대 16 MiB, 전체 계층에서 읽는 항목은 합계 4,096개·압축 해제 후 64 MiB까지다. 중첩 ZIP 자체와 내부 항목은 모두 이 합계에 포함된다. 표식이 남거나 ZIP을 읽을 수 없거나 한도에 걸리면 명령이 실패한다. ZIP 압축 방식은 저장(stored)과 Deflate를 지원한다. 결과, 종료 코드와 사본 해시를 함께 보관한다.
 
 ### Word 산출물과 예약
 

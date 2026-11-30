@@ -1,7 +1,7 @@
 """User-controlled read scope and recurrence for a single room."""
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -94,8 +94,67 @@ class ScheduledCellChange(CellAddress):
     value: Scalar
 
 
+class NoticeTarget(CellAddress):
+    item: Name
+
+
+class NoticeScope(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    origin: Name
+    vendor: Name
+    workbook_id: UUID
+    targets: list[NoticeTarget] = Field(min_length=1, max_length=32)
+    source_ids: list[UUID] = Field(max_length=64)
+    business_date_policy: Literal["occurrence_local_date"] = "occurrence_local_date"
+
+    @model_validator(mode="after")
+    def unique_scope(self) -> Self:
+        if self.workbook_id in self.source_ids or len(set(self.source_ids)) != len(self.source_ids):
+            raise ValueError("Select distinct notice files separately from the workbook")
+        if len({(t.sheet, t.cell) for t in self.targets}) != len(self.targets):
+            raise ValueError("Select each target cell once")
+        return self
+
+
+class NoticeRecheck(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: str = Field(pattern=r"^[a-f0-9]{64}$")
+    choices: dict[Name, UUID] = Field(default_factory=dict, max_length=32)
+
+
+class NoticeRegistration(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_ids: list[UUID] = Field(min_length=1, max_length=64)
+
+
+class NoticeRegistryEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirmed: Literal[True]
+    register_ids: list[UUID] = Field(default_factory=list, max_length=64)
+    remove_ids: list[UUID] = Field(default_factory=list, max_length=64)
+    detach_ids: list[UUID] = Field(default_factory=list, max_length=64)
+
+
+class NoticeRegistryEventRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    created_at: datetime
+    before: dict[str, str]
+    after: dict[str, str]
+    removed: list[UUID]
+    dismissed: dict[str, str]
+    detached: list[UUID]
+
+
+class NoticeConversion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirmed: Literal[True]
+    confirm_target_change: StrictBool = False
+    notice_scope: NoticeScope
+
+
 class ScheduledTask(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    notice_scope: NoticeScope | None = Field(default=None, exclude_if=lambda v: v is None)
     kind: Literal["web", "reminder", "checklist", "review", "summary", "modify"]
     instruction: Annotated[str, Field(min_length=1, max_length=2048)]
     source_id: UUID | None = None
@@ -107,6 +166,18 @@ class ScheduledTask(BaseModel):
 
     @model_validator(mode="after")
     def check_targets(self) -> Self:
+        if self.notice_scope:
+            if (
+                self.kind != "modify"
+                or self.source_id
+                or self.change
+                or self.operation
+                or self.items
+            ):
+                raise ValueError(
+                    "Effective notice schedules require only the confirmed notice scope"
+                )
+            return self
         if (self.kind == "checklist") != bool(self.items):
             raise ValueError("Provide checklist items only for a checklist")
         if (self.kind in {"review", "summary", "modify"}) != (self.source_id is not None):
@@ -205,6 +276,7 @@ class MonitorView(MonitorInput):
 
 
 class ScheduleProposalRead(BaseModel):
+    notice_pins: dict[str, str] = Field(default_factory=dict, exclude_if=lambda v: not v)
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     deadline: datetime
@@ -251,6 +323,7 @@ class ChecklistUpdate(BaseModel):
 
 
 class RunView(BaseModel):
+    rule_id: UUID
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     status: str
@@ -260,4 +333,6 @@ class RunView(BaseModel):
     source_file_id: UUID | None
     checkpoint: str | None
     document_run_id: UUID | None
+    business_date: date | None = None
+    notice_review: dict | None = None
     checklist: list[ChecklistItem]

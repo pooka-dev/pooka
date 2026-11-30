@@ -4,16 +4,33 @@ Supports local filesystem storage.
 Files are organized per-user: {storage_root}/{user_id}/{uuid}_{filename}
 """
 
+import hashlib
 import logging
+import os
 import re
 import uuid
 from abc import ABC, abstractmethod
 from pathlib import Path
 
 from app.core.config import settings
+from app.db.models.chat_file import FileFingerprint
 from app.services.storage_budget import reserve_bytes
 
 logger = logging.getLogger(__name__)
+
+
+def file_signature(stat: os.stat_result) -> list[int]:
+    return [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+
+
+def fingerprint(path: Path) -> FileFingerprint:
+    with path.open("rb") as stream:
+        before = file_signature(os.fstat(stream.fileno()))
+        sha = hashlib.file_digest(stream, "sha256").hexdigest()
+    if file_signature(path.stat()) != before:
+        raise OSError("Attachment changed while hashing")
+    return {"signature": before, "sha256": sha}
+
 
 ALLOWED_MIME_TYPES = {
     "image/jpeg",

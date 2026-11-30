@@ -92,6 +92,86 @@ def content_snapshot(data):
     return result
 
 
+def story_masking(masked, original, vault):
+    from pipeline.file_pseudonyms import TOKEN
+
+    total = 0
+    protected = 0
+    for name, nodes in original.items():
+        for (path, _, before), (_, _, after) in zip(nodes, masked[name], strict=True):
+            if path.endswith("}t") or re.search(r"}t\[\d+\]$", path):
+                total += len(before or "")
+                protected += sum(
+                    len(vault.entries[m[0]]) for m in TOKEN.finditer(after or "")
+                )
+    return [protected, total]
+
+
+def with_probe(data, fmt):
+    from lxml import etree
+
+    word = fmt == ".docx"
+    part = "word/document.xml" if word else "Contents/section0.xml"
+    ns = (
+        "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        if word
+        else "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
+    )
+    output = io.BytesIO()
+    with ZipFile(io.BytesIO(data)) as source, ZipFile(output, "w") as target:
+        for info in source.infolist():
+            raw = source.read(info)
+            if info.filename == part:
+                root = etree.fromstring(raw)
+                paragraph = next(root.iter(ns + "p"))
+                run = etree.SubElement(paragraph, ns + ("r" if word else "run"))
+                if not word:
+                    run.set("charPrIDRef", "0")
+                field = etree.SubElement(run, ns + "t")
+                if word:
+                    field.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+                field.text = " 담당자 김민수에게 연락하세요. 010-0000-9876"
+                raw = etree.tostring(root, encoding="utf-8")
+            target.writestr(info, raw)
+        target.comment = source.comment
+    return output.getvalue()
+
+
+def residue(data, groups, vault):
+    with ZipFile(io.BytesIO(data)) as archive:
+        payloads = [archive.comment]
+        for info in archive.infolist():
+            payloads.extend(
+                (info.filename.encode(), info.extra, info.comment, archive.read(info))
+            )
+        encodings = ("utf-8", "utf-16-le", "utf-16-be")
+        # Random opaque tokens can coincidentally contain short source fragments.
+        token_pattern = b"|".join(
+            re.escape(token.encode(codec))
+            for token in vault.entries
+            for codec in encodings
+        )
+        pieces = payloads
+        if token_pattern:
+            pattern = re.compile(token_pattern)
+            pieces = [
+                piece
+                for payload in payloads
+                for piece in pattern.split(payload)
+                if piece
+            ]
+        counts = {}
+        for encoding in encodings:
+            counts[encoding] = [
+                sum(
+                    any(term.encode(encoding) in piece for piece in pieces)
+                    for term in group
+                )
+                for group in groups
+            ]
+        return counts
+
+
 def measure(args):
     from app.schemas.file_pseudonyms import FileProtectionInput
     from app.services.pii.file_pseudonyms import _operate
@@ -112,6 +192,7 @@ def measure(args):
             request = FileProtectionInput(operation=action, format=fmt, data="")
             return _operate(request, content, room, {})
 
+        metrics = {}
         try:
             copy, _ = operate("mask", data)
         except FileProtectionError as error:
@@ -129,11 +210,32 @@ def measure(args):
             for part, nodes in original.items():
                 assert [p for p, _, _ in nodes] == [p for p, _, _ in masked[part]]
             issued[file.suffix[1:]].append(name)
+            metrics["masked_characters"] = story_masking(masked, original, vault)
+            values = set(vault.entries.values())
+            fragments = {
+                part
+                for value in values
+                if len(value) > 3
+                for part in (value[:3], value[-3:])
+            }
+            metrics["vault_terms"] = [len(values), len(fragments)]
+            metrics["vault_literal_hits"] = residue(copy, (values, fragments), vault)
+            probe = with_probe(data, file.suffix)
+            room = Vault()
+            probe_copy, _ = operate("mask", probe, room=room)
+            operate("verify", probe_copy, room=room)
+            probe_restored, report = operate("restore", probe_copy, room=room)
+            assert report.unresolved == 0 and content_snapshot(
+                probe_restored
+            ) == content_snapshot(probe)
+            metrics["probe_residue"] = residue(
+                probe_copy, (("김민수", "010-0000-9876"), ("민수", "0000-9876")), room
+            )
             status = "issued"
         assert hashlib.sha256(file.read_bytes()).hexdigest() == digest
         if (status == "issued") != (entry["expect"] == "issued"):
             unexpected.append(name)
-        print(json.dumps([name, status], ensure_ascii=False), flush=True)
+        print(json.dumps([name, status, metrics], ensure_ascii=False), flush=True)
     print(
         json.dumps(
             {

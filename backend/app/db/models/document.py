@@ -1,11 +1,12 @@
 """Immutable workbook versions are ChatFiles. Each room owns its current-version pointer."""
 
+from datetime import date, datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import JSON, ForeignKey, String, true
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, TimestampMixin
+from app.db.base import Base, TimestampMixin, UTCDateTime
 
 
 class WorkbookHead(Base):
@@ -29,6 +30,9 @@ class DocumentRun(Base, TimestampMixin):
     workbook_id: Mapped[UUID] = mapped_column(ForeignKey("chat_files.id", ondelete="CASCADE"))
     source_id: Mapped[UUID] = mapped_column(ForeignKey("chat_files.id", ondelete="CASCADE"))
     base_version_id: Mapped[UUID] = mapped_column(ForeignKey("chat_files.id"))
+    notice_business_date: Mapped[date | None]
+    notice_created_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    notice_run_id: Mapped[UUID | None]
     edit_revision_id: Mapped[UUID | None] = mapped_column()
     base_sha256: Mapped[str] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(32))
