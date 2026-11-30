@@ -5677,6 +5677,7 @@ def test_xlsx_custom_numeric_display_applies_protection(
         (_SHEET, "mergeCells/mergeCell", "ref", "C24:C77"),
         (_SHEET, "pageMargins", "left", "0.39370078740157483"),
         (_SHEET, "pageSetup", "horizontalDpi", "300"),
+        (_SHEET, "pageSetup", "scale", "0000"),
         (_SHEET, "sheetViews/sheetView", "zoomScaleNormal", "115"),
         (_SHEET, "cols/col", "bestFit", "false"),
         (_SHEET, "sheetData/row", "outlineLevel", "7"),
@@ -5701,6 +5702,7 @@ def test_xlsx_catalogue_r1_additions_use_only_structured_checks(
         ("mergeCells", "count", "99"),
         ("pageMargins", "left", "-0.5"),
         ("pageSetup", "scale", "401"),
+        ("pageSetup", "scale", "9"),
         ("sheetViews/sheetView", "zoomScaleNormal", "401"),
         ("cols/col", "bestFit", "yes"),
         ("sheetData/row", "outlineLevel", "8"),
@@ -5714,19 +5716,25 @@ def test_xlsx_rejects_invalid_worksheet_layout_values(element: str, key: str, va
 
 
 @pytest.mark.parametrize(
-    ("kind", "ref", "accepted"),
+    ("kind", "owner", "ref", "shared_index", "accepted"),
     [
-        ("array", "A1:A2", True),
-        ("array", "B1:B2", False),
-        ("array", "A1:A1048577", False),
-        ("normal", "A1:A2", False),
+        ("array", "A1", "A1:A2", "", True),
+        ("array", "A1", "B1:B2", "", False),
+        ("array", "A1", "A1:A1048577", "", False),
+        ("normal", "A1", "A1:A2", "", False),
+        ("shared", "D17", "C17:N19", ' si="0"', True),
+        ("shared", "D17", "C18:N19", ' si="0"', False),
+        ("shared", "D17", "C17:N19", "", False),
     ],
 )
 def test_xlsx_cell_formula_ref_requires_a_valid_range_at_the_owner(
-    kind: str, ref: str, accepted: bool
+    kind: str, owner: str, ref: str, shared_index: str, accepted: bool
 ) -> None:
-    source = _xlsx_with_cells({1: [("A1", "n", "20", "10*2")]})
-    source = _edit_xlsx_part(source, _SHEET, b"<x:f>", f'<x:f t="{kind}" ref="{ref}">'.encode())
+    row = int(owner[1:])
+    source = _xlsx_with_cells({row: [(owner, "n", "20", "10*2")]})
+    source = _edit_xlsx_part(
+        source, _SHEET, b"<x:f>", f'<x:f t="{kind}" ref="{ref}"{shared_index}>'.encode()
+    )
 
     def general(text: str) -> list[tuple[int, int]]:
         return [(0, len(text))] if text == ref else []
@@ -5742,7 +5750,7 @@ def test_xlsx_cell_formula_ref_requires_a_valid_range_at_the_owner(
     vault = Vault()
     copy, _ = mask(source, ".xlsx", detect=general, detect_structure=empty, vault=vault)
     verify(copy, ".xlsx", detect=general, detect_structure=empty, vault=vault)
-    assert _xlsx_cell_value(restore(copy, ".xlsx", vault=vault)[0], "A1") == ("n", "20")
+    assert _xlsx_cell_value(restore(copy, ".xlsx", vault=vault)[0], owner) == ("n", "20")
 
 
 def test_xlsx_inline_phonetics_scan_separately_and_with_base_text() -> None:
@@ -6018,7 +6026,21 @@ def test_xlsx_numeric_rules_use_account_context_and_clear_derived_cache(
 
 @pytest.mark.parametrize(
     "formula",
-    ['CONCAT("010","1234","5678")', "WEBSERVICE(A1)", "SUM('[other.xlsx]Sheet1'!A1)"],
+    [
+        'CONCAT("010","1234","5678")',
+        'CONCATENATE("010-",1234,"-5678")',
+        'TEXTJOIN("-",TRUE,"010","1234","5678")',
+        'TEXTJOIN("",TRUE,"010",1234,5678)',
+        'CONCAT("010","1234")&"5678"',
+        'IF(A1>0,"010-","")&"1234-5678"',
+        'CONCAT(IF(A1>0,"010",""),1234,5678)',
+        'IF(A1>0,"010-1234-5678","NG")',
+        '"010-"&1234&"-5678"',
+        "900101&1234567",
+        "10123&-45678",
+        "WEBSERVICE(A1)",
+        "SUM('[other.xlsx]Sheet1'!A1)",
+    ],
 )
 def test_formula_parser_rejects_private_literals_and_external_sources(
     formula: str, pinned_ner_manifest: None
@@ -6032,3 +6054,121 @@ def test_formula_parser_rejects_private_literals_and_external_sources(
         service._operate(
             FileProtectionInput(operation="mask", format="xlsx", data=""), source, Vault(), {}
         )
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        'IF(A2>0,"OK","NG")',
+        'IF(A2>0,"OK","NG")&"!"',
+        'IF(A2>0,CONCAT("O","K"),"NG")',
+        'IF(A2>0,"OK","NG")="&"',
+    ],
+)
+def test_xlsx_formula_keeps_conditional_literals_in_their_branches(formula: str) -> None:
+    source = _xlsx_with_cells({1: [("A1", "n", "1", formula)]})
+
+    def detector(text: str) -> list[tuple[int, int]]:
+        return [match.span() for match in re.finditer("OKNG", text)]
+
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=detector, vault=vault)
+    verify(copy, ".xlsx", detect=detector, vault=vault)
+    assert report.changed == 0
+
+
+@pytest.mark.parametrize(
+    ("builtin_id", "name", "protected", "masked"),
+    [
+        ("27", "Bad", "Bad", False),
+        ("0", "常规", "常规", False),
+        ("0", "Bad", "Bad", True),
+        (None, "Team: contact@example.test", "contact@example.test", True),
+        (None, "Team: contact_x0040_example.test", "contact@example.test", True),
+    ],
+)
+def test_xlsx_style_names_use_exact_builtin_pairs_or_restore_as_user_text(
+    builtin_id: str | None, name: str, protected: str, masked: bool
+) -> None:
+    part = "xl/styles.xml"
+    source = _xlsx_catalogue_sample(part, "cellStyles/cellStyle", "name", name)
+    with ZipFile(io.BytesIO(source)) as archive:
+        styles = etree.fromstring(archive.read(part))
+    style = styles.find(f"{_X}cellStyles/{_X}cellStyle")
+    style.attrib.pop("builtinId", None)
+    if builtin_id is not None:
+        style.set("builtinId", builtin_id)
+    source = _with_office_parts(source, {part: etree.tostring(styles)})
+
+    def detector(text: str) -> list[tuple[int, int]]:
+        return [match.span() for match in re.finditer(re.escape(protected), text)]
+
+    vault = Vault()
+    copy, report = mask(
+        source, ".xlsx", detect=detector, detect_structure=lambda _: [], vault=vault
+    )
+    verify(copy, ".xlsx", detect=detector, detect_structure=lambda _: [], vault=vault)
+    assert report.changed == int(masked)
+    with ZipFile(io.BytesIO(copy)) as archive:
+        issued = etree.fromstring(archive.read(part)).find(f"{_X}cellStyles/{_X}cellStyle")
+        assert issued.get("xfId") == style.get("xfId")
+        assert issued.get("name") == (next(iter(vault.entries)) if masked else name)
+    restored, recovery = restore(copy, ".xlsx", vault=vault)
+    assert recovery.unresolved == 0 and recovery.changed == report.changed
+    with ZipFile(io.BytesIO(restored)) as archive:
+        recovered = etree.fromstring(archive.read(part)).find(f"{_X}cellStyles/{_X}cellStyle")
+        assert dict(recovered.attrib) == dict(style.attrib)
+
+
+@pytest.mark.parametrize(
+    "guid",
+    [
+        "{AA00ABCD-4E34-4843-9043-6044ABCDEF00}",
+        "{00000000-4242-0000-0000-000000000000}",
+    ],
+)
+def test_xlsx_registered_style_guid_skips_number_rules_but_checks_room_terms(guid: str) -> None:
+    source = _xlsx_catalogue_sample("xl/styles.xml", "cellStyles/cellStyle", f"{{{_XR}}}uid", guid)
+
+    def rule_detector(text: str) -> list[tuple[int, int]]:
+        return [(0, len(text))] if text == guid else []
+
+    vault = Vault()
+    copy, _ = mask(source, ".xlsx", detect=rule_detector, vault=vault)
+    verify(copy, ".xlsx", detect=rule_detector, vault=vault)
+    compact = guid.strip("{}").replace("-", "")
+    for operation, data in ((mask, source), (verify, copy)):
+        with pytest.raises(FileProtectionError, match=r"가려지지 않은 값|안전하게 바꿀 수 없는"):
+            operation(
+                data,
+                ".xlsx",
+                detect=rule_detector,
+                vault=vault,
+                has_protected_term=lambda text: text == compact,
+            )
+
+
+@pytest.mark.parametrize("uid", ["1234567890123", "{AA00ABCD-4E34-4843-9043-6044ABCDEF00} "])
+def test_xlsx_registered_style_guid_rejects_invalid_syntax(uid: str) -> None:
+    source = _xlsx_catalogue_sample("xl/styles.xml", "cellStyles/cellStyle", f"{{{_XR}}}uid", uid)
+    for operation in (mask, verify):
+        with pytest.raises(FileProtectionError, match="SpreadsheetML"):
+            operation(source, ".xlsx", detect=lambda _: [], vault=Vault())
+
+
+def test_xlsx_currency_symbol_format_keeps_a_public_formula_cache() -> None:
+    part = "xl/styles.xml"
+    source = (_FIXTURES / "master.xlsx").read_bytes()
+    with ZipFile(io.BytesIO(source)) as archive:
+        styles = etree.fromstring(archive.read(part))
+    formats = styles.find(_X + "numFmts")
+    etree.SubElement(
+        formats, _X + "numFmt", numFmtId="164", formatCode=r'\￥#,##0.00;"￥-"#,##0.00'
+    )
+    styles.find(f"{_X}cellXfs/{_X}xf[3]").set("numFmtId", "164")
+    source = _with_office_parts(source, {part: etree.tostring(styles)})
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=_header_rules, vault=vault)
+    verify(copy, ".xlsx", detect=_header_rules, vault=vault)
+    assert report.changed == 0
+    assert _xlsx_cell_value(copy, "C4") == (None, "13200")

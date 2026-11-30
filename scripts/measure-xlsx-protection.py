@@ -163,6 +163,14 @@ def _conditional_formulas(archive: ZipFile) -> dict:
     return result
 
 
+def _cell_style_records(archive: ZipFile) -> tuple:
+    if "xl/styles.xml" not in archive.namelist():
+        return ()
+    root = _read_xml(archive, "xl/styles.xml")
+    path = f"{_SPREADSHEET}cellStyles/{_SPREADSHEET}cellStyle"
+    return tuple(dict(style.attrib) for style in root.iterfind(path))
+
+
 def _blocked_at(error: Exception) -> str:
     message = str(error)
     if part := _SAFE_PART.search(message):
@@ -236,6 +244,11 @@ def _check_roundtrip(
         )
         cell_counts["conditional_formulas"] = sum(
             len(formulas) for rules in conditions.values() for _, _, formulas in rules
+        )
+        _require(
+            _cell_style_records(original) == _cell_style_records(recovered),
+            name,
+            "restored cell style labels and references",
         )
         discarded = {name for name in removed if name in original.namelist()}
         original_binaries = [
