@@ -1,10 +1,10 @@
 "use client";
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
-import { ArrowRight } from "lucide-react";
+import { ChevronRight, FileSpreadsheet } from "lucide-react";
 import type { MouseEventHandler } from "react";
 import { Button } from "@/components/ui/button";
-import { APP_NAME } from "@/lib/constants";
+import styles from "./conversation-layout.module.css";
 
 export function ChatEmptyState({
   onOpenWorkbench,
@@ -13,23 +13,25 @@ export function ChatEmptyState({
 }) {
   const ui = useWorkspaceText();
   return (
-    <div className="mx-auto w-full max-w-xl px-4 py-8 text-center sm:py-12">
-      <p className="font-display inline-flex items-center gap-2 text-base font-bold tracking-tight">
-        <span aria-hidden="true" className="bg-brand size-2 rounded-full" />
-        {APP_NAME}
-      </p>
-      <h2 className="font-display text-foreground mt-4 text-2xl font-semibold tracking-tight break-keep md:text-3xl">{ui("한글 공지로 Excel 현황표를 갱신하세요")}
-      </h2>
-      <p className="text-muted-foreground mx-auto mt-3 max-w-sm text-sm leading-relaxed break-keep sm:text-base">{ui("HWP·HWPX에서 원문 근거를 고르고 Excel 셀 변경안을 검토한 뒤 확정하세요.")}
-      </p>
+    <div className="pt-3 sm:pt-6">
       <Button
         type="button"
-        size="lg"
+        variant="ghost"
+        size="sm"
+        aria-label={ui("문서 작업 열기")}
+        aria-describedby="draft-document-formats"
         aria-haspopup="dialog"
         onClick={onOpenWorkbench}
-        className="mt-6 min-h-11"
-      >{ui("문서 작업 열기")}
-        <ArrowRight aria-hidden="true" />
+        className={`${styles.documentRow} border-workspace-divider w-full justify-start gap-3 rounded-md border px-3 text-left`}
+      >
+        <FileSpreadsheet aria-hidden="true" className="text-muted-foreground" />
+        <span className="grid min-w-0 flex-1 gap-0.5">
+          <span>{ui("문서 작업 열기")}</span>
+          <span id="draft-document-formats" className="text-meta text-muted-foreground font-normal">
+            HWP · HWPX → XLSX
+          </span>
+        </span>
+        <ChevronRight aria-hidden="true" className="text-muted-foreground" />
       </Button>
     </div>
   );

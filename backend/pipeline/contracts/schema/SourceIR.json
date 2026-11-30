@@ -103,6 +103,19 @@
         "text": {
           "title": "Text",
           "type": "string"
+        },
+        "web_snapshot_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Web Snapshot Id"
         }
       },
       "required": [

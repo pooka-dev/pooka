@@ -2,7 +2,7 @@
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useState } from "react";
-import { AlertCircle, Download, FileAudio, FileCode, FileImage, FileText, FileVideo, Loader2 } from "lucide-react";
+import { AlertCircle, FileAudio, FileCode, FileImage, FileText, FileVideo, Loader2 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { MarkdownContent } from "./markdown-content";
@@ -128,12 +128,11 @@ export function iconFor(kind: PreviewKind) {
 interface FilePreviewCardProps {
   kind: PreviewKind;
   url: string;
-  downloadUrl: string;
   filename: string;
   ext: string | null;
 }
 
-export function FilePreviewCard({ kind, url, downloadUrl, filename, ext }: FilePreviewCardProps) {
+export function FilePreviewCard({ kind, url, filename, ext }: FilePreviewCardProps) {
   switch (kind) {
     case "image":
       return <ImageViewer url={url} alt={filename} />;
@@ -156,7 +155,7 @@ export function FilePreviewCard({ kind, url, downloadUrl, filename, ext }: FileP
     case "text":
       return <TextViewer url={url} mode="text" />;
     case "binary":
-      return <BinaryFallback url={downloadUrl} filename={filename} />;
+      return <BinaryFallback filename={filename} />;
   }
 }
 
@@ -429,7 +428,7 @@ function TextViewer({ url, mode, lang }: TextViewerProps) {
   );
 }
 
-function BinaryFallback({ url, filename }: { url: string; filename: string }) {
+function BinaryFallback({ filename }: { filename: string }) {
   const ui = useWorkspaceText();
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
@@ -440,13 +439,6 @@ function BinaryFallback({ url, filename }: { url: string; filename: string }) {
         <p className="text-foreground text-sm font-medium">{filename}</p>
         <p className="text-foreground/55 mt-1 text-xs">{ui("No inline preview for this file type.")}</p>
       </div>
-      <a
-        href={url}
-        className="border-foreground/15 hover:border-foreground/40 hover:bg-foreground/5 mt-2 inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 font-mono text-[11px] tracking-wider uppercase transition-colors"
-      >
-        <Download className="h-3.5 w-3.5" />
-        {ui("Download")}
-      </a>
     </div>
   );
 }

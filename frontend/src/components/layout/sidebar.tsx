@@ -44,11 +44,11 @@ export function Sidebar({ children }: { children: React.ReactNode }) {
             event.preventDefault();
             if (navigationOnClose.complete()) return;
             const trigger = opener.current;
-            const target =
-              trigger?.isConnected && (trigger.checkVisibility?.() ?? true)
-                ? trigger
-                : document.querySelector<HTMLElement>("[data-app-brand-link]");
-            target?.focus({ preventScroll: true });
+            if (trigger?.isConnected && trigger.getClientRects().length > 0) {
+              trigger.focus({ preventScroll: true });
+              if (document.activeElement === trigger) return;
+            }
+            document.querySelector<HTMLElement>("[data-app-brand-link]")?.focus({ preventScroll: true });
           }}
         >
           <div className="min-h-bar flex shrink-0 items-center justify-between gap-2 border-b px-3">

@@ -51,9 +51,11 @@ async def create(
     storage_path: str,
     file_type: str,
     parsed_content: str | None = None,
+    file_id: UUID | None = None,
 ) -> ChatFile:
     """Create a new chat file record."""
     chat_file = ChatFile(
+        id=file_id,
         user_id=user_id,
         filename=filename,
         mime_type=mime_type,

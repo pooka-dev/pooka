@@ -1,5 +1,42 @@
 .layout {
   container: pooka-chat / inline-size;
+  background: color-mix(in oklab, var(--color-background) 26%, var(--color-card));
+}
+
+.sidebarSurface {
+  background: var(--color-background);
+}
+
+.toolbar {
+  min-block-size: 3rem;
+  border-block-end: 1px solid var(--workspace-divider);
+}
+
+.rowMenu {
+  opacity: 0;
+}
+
+.roomRow:hover .rowMenu,
+.roomRow:focus-within .rowMenu,
+.roomRow[data-selected] .rowMenu,
+.rowMenu[data-state="open"] {
+  opacity: 1;
+}
+
+@media (hover: none), (forced-colors: active) {
+  .rowMenu {
+    opacity: 1;
+  }
+}
+
+.documentRow {
+  min-block-size: 3.5rem;
+  max-inline-size: 26rem;
+}
+
+.composer {
+  background: var(--color-card);
+  border-color: var(--color-border);
 }
 
 .roomList {
@@ -18,15 +55,17 @@
 }
 
 .sidebar,
-.rail {
+.listRestore {
   display: none;
 }
 
 /* Reserve a 30rem reading column beside the widest (18rem) room list. */
 @container pooka-chat (min-width: 48rem) {
-  .sidebar,
-  .rail {
+  .sidebar:not([data-collapsed]) {
     display: flex;
+  }
+  .listRestore {
+    display: inline-flex;
   }
   .listOpener {
     display: none;
@@ -40,6 +79,12 @@
   }
   .rowMenu {
     min-width: 2.75rem;
+  }
+}
+
+@container pooka-chat (max-width: 29rem) {
+  .toolbarLabel {
+    display: none;
   }
 }
 

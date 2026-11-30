@@ -20,9 +20,10 @@ interface ChatDetailPanelProps {
   subtitle?: string;
   width?: number;
   docked: boolean;
+  centered?: boolean;
   closeLabel: string;
   invoker?: HTMLElement | null;
-  onClose: () => void;
+  onClose: () => void | boolean;
   actions?: ReactNode;
   resize?: ReactNode;
   children: ReactNode;
@@ -33,6 +34,7 @@ export function ChatDetailPanel({
   subtitle,
   width = 360,
   docked,
+  centered,
   closeLabel,
   invoker,
   onClose,
@@ -45,6 +47,7 @@ export function ChatDetailPanel({
   const sidebar = useRef<HTMLElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const openerCaptured = useRef(false);
+  const isDocked = useRef(docked);
   const { host, parking, attachBody, bodyFocus } = useReadingBody();
 
   const focusReader = useCallback(() => {
@@ -58,6 +61,7 @@ export function ChatDetailPanel({
   }, [bodyFocus, host]);
 
   useLayoutEffect(() => {
+    isDocked.current = docked;
     if (!openerCaptured.current) {
       openerCaptured.current = true;
       opener.current =
@@ -68,7 +72,7 @@ export function ChatDetailPanel({
   }, [docked, focusReader, invoker]);
 
   const close = useCallback(() => {
-    onClose();
+    if (onClose() === false) return;
     requestAnimationFrame(() => {
       const trigger = opener.current?.isConnected
         ? opener.current
@@ -142,12 +146,16 @@ export function ChatDetailPanel({
           {content}
         </aside>
       ) : (
-        <DialogPrimitive.Root open onOpenChange={(open) => !open && close()}>
+        <DialogPrimitive.Root open onOpenChange={(open) => {
+          if (!open && !isDocked.current) close();
+        }}>
           <DialogPrimitive.Portal>
             <DialogOverlay />
             <DialogPrimitive.Content
               aria-describedby={undefined}
-              className="bg-background fixed inset-y-0 right-0 z-50 flex w-full max-w-lg flex-col border-l"
+              className={centered
+                ? "bg-background shadow-dialog rounded-dialog fixed inset-0 z-50 m-auto flex h-[min(82dvh,44rem)] w-[calc(100%_-_1.5rem)] max-w-lg flex-col border"
+                : "bg-background fixed inset-y-0 right-0 z-50 flex w-full max-w-lg flex-col border-l"}
               onOpenAutoFocus={(event) => {
                 event.preventDefault();
                 focusReader();

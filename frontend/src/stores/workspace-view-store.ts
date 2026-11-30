@@ -10,6 +10,7 @@ export type WorkspaceView = {
   locale: Locale;
   density: number;
   roomWidth: number;
+  sidebarCollapsed: boolean;
   readingWidth: number;
   readingFullWidth: boolean;
   theme: "light" | "dark" | "system";

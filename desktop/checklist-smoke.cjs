@@ -74,9 +74,8 @@ test(
       }, endpoint);
     }
     async function openHistory(page) {
-      await page.getByRole("button", { name: "방 작업", exact: true }).click();
-      const work = page.getByRole("dialog", { name: "방 작업" });
-      await work.getByRole("tab", { name: "예약", exact: true }).click();
+      await page.getByRole("button", { name: "예약", exact: true }).click();
+      const work = page.getByRole("region", { name: "예약 작업" });
       const rule = work
         .locator("section")
         .filter({ has: page.getByRole("heading", { name: title }) });
@@ -137,7 +136,7 @@ test(
       assert.equal((await patched).status(), 204);
       await expect(firstBox).toBeChecked();
       await page.keyboard.press("Escape");
-      await expect(page.getByRole("dialog", { name: "방 작업" })).toHaveCount(0);
+      await expect(page.getByRole("region", { name: "예약 작업" })).toHaveCount(0);
       await expect(page.getByLabel("채팅 메시지").getByText(title, { exact: true })).toHaveCount(
         1,
         { timeout: 20000 },

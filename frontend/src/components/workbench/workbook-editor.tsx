@@ -15,16 +15,17 @@ const Grid = dynamic(() => import("./workbook-grid"), { ssr: false });
 
 export type EditorRequest = EditorSelection & { edit_id: string; book: { id: string; filename: string } };
 
-export function WorkbookEditor({ room, workbook, reload, headChanging, onSaved, onAsk, onClose, onDirtyChange, onDiscard }: {
+export function WorkbookEditor({ room, workbook, reload, headChanging, onSaved, onAsk, onClose, onDirtyChange, onDiscard, onDraftChange }: {
   room: string;
   workbook: string;
   reload: number;
   headChanging: boolean;
-  onSaved: (run: DocumentRun) => void;
-  onAsk: (request: EditorRequest) => void;
-  onClose: () => void;
+  onSaved?: (run: DocumentRun) => void;
+  onAsk?: (request: EditorRequest) => void;
+  onClose?: () => void;
   onDirtyChange: (dirty: boolean) => void;
-  onDiscard: () => void;
+  onDiscard?: () => void;
+  onDraftChange?: (id: string | null) => void;
 }) {
   const ui = useWorkspaceText();
   const query = useEditor(room, workbook, reload);
@@ -59,7 +60,7 @@ export function WorkbookEditor({ room, workbook, reload, headChanging, onSaved, 
         if (!changes.length) {
           if (revision) {
             await discard.mutateAsync({ version: data.version, revision });
-            onDiscard();
+            onDiscard?.();
           }
           revision = null;
         } else {
@@ -67,12 +68,12 @@ export function WorkbookEditor({ room, workbook, reload, headChanging, onSaved, 
             changes, base_version_id: data.version, expected_edit_id: draft ?? null,
           });
           revision = run.id;
-          onSaved(run);
+          onSaved?.(run);
         }
         setSaved(revision);
         setDirty(false);
       }
-      if (target && revision) onAsk({ ...target, edit_id: revision, book: { id: workbook, filename: data.filename } });
+      if (target && revision) onAsk?.({ ...target, edit_id: revision, book: { id: workbook, filename: data.filename } });
     } catch (failure) {
       setError(failure);
     } finally {
@@ -84,19 +85,22 @@ export function WorkbookEditor({ room, workbook, reload, headChanging, onSaved, 
     onDirtyChange(editing || unapplied || dirty);
   }, [editing, unapplied, dirty, onDirtyChange]);
   useEffect(() => {
+    if (data) onDraftChange?.(draft ?? null);
+  }, [data, draft, onDraftChange]);
+  useEffect(() => {
     if (!dirty || editing || unapplied) return;
     timer.current = setTimeout(() => commitLatest.current(), 1200);
     return () => clearTimeout(timer.current);
   }, [changeNumber, dirty, editing, unapplied]);
   return (
     <section className={sectionClass}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {onAsk && <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-heading font-semibold">{data?.filename ?? ui("장부 편집")}</h3>
         <Button type="button" variant="ghost" disabled={busy} onClick={() => {
           if (dirty || editing || unapplied) setClosing(true);
-          else onClose();
+          else onClose?.();
         }}>{ui("닫기")}</Button>
-      </div>
+      </div>}
       {closing && <div role="alert" className="flex flex-wrap items-center gap-2">
         <span>{ui("저장하지 않은 입력이 있습니다.")}</span>
         <Button type="button" variant="outline" onClick={() => setClosing(false)}>{ui("계속 수정")}</Button>
@@ -113,15 +117,17 @@ export function WorkbookEditor({ room, workbook, reload, headChanging, onSaved, 
         <WorkbookCellForm workbook={data} grid={grid.current} disabled={busy} onError={setError} onUnappliedChange={setUnapplied} />
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <Button asChild variant="outline">
+        {onAsk && <Button asChild variant="outline">
           <a href={getFileUrl(workbook) + "?disposition=attachment"} download>{ui("업로드 원본 받기")}</a>
+        </Button>}
+        <Button disabled={!ready || busy || editing || unapplied || !dirty} onClick={() => void commit()}>
+          {ui(onAsk ? "초안 저장 및 검토" : "편집 사본 저장")}
         </Button>
-        <Button disabled={!ready || busy || editing || unapplied || !dirty} onClick={() => void commit()}>{ui("초안 저장 및 검토")}</Button>
-        {draft && <Button asChild variant="outline">
+        {onAsk && draft && <Button asChild variant="outline">
           <a href={draftDownload(room, draft)} download>{ui("저장된 편집 사본 받기")}</a>
         </Button>}
-        <Button disabled={!ready || busy || editing || unapplied || (!draft && !dirty)}
-          variant="outline" onClick={() => void commit(true)}>{ui("선택한 셀을 AI에 요청")}</Button>
+        {onAsk && <Button disabled={!ready || busy || editing || unapplied || (!draft && !dirty)}
+          variant="outline" onClick={() => void commit(true)}>{ui("선택한 셀을 AI에 요청")}</Button>}
       </div>
       {draft && !dirty && <p role="status">{ui("초안 저장됨")}</p>}
     </section>

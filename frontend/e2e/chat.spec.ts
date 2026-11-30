@@ -71,10 +71,6 @@ test("the destination button and Enter each send a single CLI message", async ({
   await expect(input).toHaveValue("");
   release();
   await expect(page.getByText("실행 결과 1", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "최근 대화 최대 1턴 포함" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
   await input.fill("두 번째 질문");
   await send.click();
   await expect(page.getByText("실행 결과 2", { exact: true })).toBeVisible();
@@ -98,7 +94,7 @@ test("an unavailable installation can still open local room tools", async ({ pag
   await page.reload();
   await expect(page.getByRole("button", { name: /실행기 설정 실행기 선택/ })).toBeDisabled();
   await expect(page.getByRole("button", { name: "CLI에 보내기" })).toBeDisabled();
-  await page.getByRole("button", { name: "방 작업" }).click();
+  await page.getByRole("button", { name: "문서 작업 열기" }).click();
   await expect(page.getByRole("button", { name: "작업용 채팅방 만들기" })).toBeVisible();
 });
 
@@ -171,15 +167,20 @@ test("narrow navigation asks before leaving an active CLI, and staying keeps it 
   });
   const input = page.getByRole("textbox", { name: "CLI 입력" });
   await input.fill("진행 중인 합성 요청");
+  const started = page.waitForRequest((request) => request.url().endsWith("/cli-chat") && request.method() === "POST");
   await input.press("Enter");
+  await started;
+  await expect(page.getByText("Claude Code · 요청을 보내는 중", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "실행 중지" })).toBeVisible();
   try {
-    await page.getByRole("button", { name: "탐색 메뉴 열기" }).click();
-    await page.getByRole("dialog", { name: "pooka", exact: false }).getByRole("link", { name: "프로필" }).click();
+    await page.getByRole("button", { name: "채팅방 목록 열기" }).click();
+    await page.getByRole("button", { name: "계정" }).click();
+    await page.getByRole("menuitem", { name: "프로필" }).click();
     const stay = page.getByRole("button", { name: "이 방에 머물기" });
     await expect(stay).toBeFocused();
     await stay.click();
     await expect(page).toHaveURL(/\/chat(?:\?|$)/);
+    await page.getByRole("button", { name: "대화 사이드바 닫기" }).click();
     await expect(page.getByRole("button", { name: "실행 중지" })).toBeVisible();
   } finally {
     unblock();

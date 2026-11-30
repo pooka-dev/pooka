@@ -22,6 +22,12 @@ interface Props {
   onEngineChange: (engine: string) => void;
   onEffortChange: (effort: Effort) => void;
   disabled: boolean;
+  recent?: {
+    turns: number;
+    included: boolean;
+    disabled: boolean;
+    onChange: (included: boolean) => void;
+  };
 }
 
 export function ChatControls({
@@ -34,6 +40,7 @@ export function ChatControls({
   disabled,
   onEngineChange,
   onEffortChange,
+  recent,
 }: Props) {
   const ui = useWorkspaceText();
   const catalog = engines.find((item) => item.id === engine)?.models ?? [];
@@ -46,11 +53,13 @@ export function ChatControls({
         <Button
           type="button"
           size="compact"
-          variant="outline"
-          disabled={disabled || !engines.length}
+          variant="ghost"
+          className="max-w-full min-w-0 whitespace-normal text-left pointer-coarse:min-h-11"
+          disabled={(disabled || !engines.length) && (!recent || recent.disabled)}
         >
           <span className="sr-only">{ui("실행기 설정")}</span>
           {engineLabel ? `${engineLabel} · ${ui(EFFORT_LABEL[effort] ?? effort)}` : ui("실행기 선택")}
+          {recent?.included && <span className="text-muted-foreground">{ui("· 최근 대화 포함")}</span>}
           <ChevronDown aria-hidden="true" />
         </Button>
       </PopoverTrigger>
@@ -104,6 +113,14 @@ export function ChatControls({
             ))}
           </select>
         </label>
+        {recent && (
+          <label className="text-body flex min-w-0 items-center gap-2 pointer-coarse:min-h-11">
+            <input type="checkbox" className="accent-primary focus-visible:outline-ring size-4 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2"
+              checked={recent.included} disabled={recent.disabled}
+              onChange={(event) => recent.onChange(event.currentTarget.checked)} />
+            {ui("최근 대화 최대 {0}턴 포함", [recent.turns])}
+          </label>
+        )}
         <UsageGuidance />
       </PopoverContent>
     </Popover>

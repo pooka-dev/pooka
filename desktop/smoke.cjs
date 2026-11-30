@@ -121,9 +121,8 @@ async function expectMissedAndStart(page, roomId, ruleId) {
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
   assert.equal(await count(), 1);
-  await page.getByRole("button", { name: "방 작업", exact: true }).click();
-  const workbench = page.getByRole("dialog", { name: "방 작업" });
-  await workbench.getByRole("tab", { name: "예약", exact: true }).click();
+  await page.getByRole("button", { name: "예약", exact: true }).click();
+  const workbench = page.getByRole("region", { name: "예약 작업" });
   await workbench.getByRole("button", { name: "실행 기록", exact: true }).click();
   await workbench.getByText("설치본 확인이 필요합니다.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
@@ -152,6 +151,8 @@ async function approveWorkbook(app, page, root) {
   await page.getByLabel("자료형").selectOption("number");
   await page.getByLabel("새 값").fill("15000");
   await page.getByRole("button", { name: "로컬 초안 생성" }).click();
+  await page.getByRole("button", { name: "변경안 검토" }).click();
+  const changeDialog = page.getByRole("alertdialog", { name: "변경 선택" });
   const [approval] = await Promise.all([
     page.waitForResponse(
       (response) =>
@@ -160,7 +161,7 @@ async function approveWorkbook(app, page, root) {
           new URL(response.url()).pathname,
         ),
     ),
-    page.getByRole("button", { name: "검토한 초안 확정" }).click(),
+    changeDialog.getByRole("button", { name: "확인", exact: true }).click(),
   ]);
   assert.equal(approval.status(), 200, "workbook approval should return HTTP 200");
   const approved = await approval.json();
@@ -419,14 +420,17 @@ async function checkDemoChat(app, page, root, onDemoFailure) {
     throw error;
   }
   await card.scrollIntoViewIfNeeded();
-  await card
+  await card.click();
+  const artifact = page.getByRole("complementary", { name: "거래처 공지 검토 보고서" })
+    .or(page.getByRole("dialog", { name: "거래처 공지 검토 보고서" }));
+  await artifact
     .frameLocator('iframe[title="report.docx 미리보기"]')
     .getByText("Highlights", { exact: true })
     .waitFor({ timeout: 30000 });
   const report = await download(
     app,
     page,
-    card.getByRole("link", { name: "다운로드" }),
+    artifact.getByRole("link", { name: "원본 다운로드" }),
     path.join(root, "report.docx"),
   );
   assert.equal(report.subarray(0, 2).toString(), "PK");
@@ -443,7 +447,7 @@ async function checkDemoChat(app, page, root, onDemoFailure) {
   const original = await download(
     app,
     page,
-    attachment.getByLabel("다운로드", { exact: true }),
+    attachment.getByRole("link", { name: "원본 다운로드", exact: true }),
     path.join(root, "notice.hwp"),
   );
   assert.deepEqual(original, fs.readFileSync(notice));
@@ -612,7 +616,7 @@ async function checkMemoryRelease(app, page, profileInfo, approved) {
   await selectTray(app, "open-chat");
   const restored = await reopened;
   await restored.waitForURL(/\/chat\/?$/, { timeout: 30000 });
-  await restored.getByRole("button", { name: "방 작업" }).first().waitFor();
+  await restored.getByRole("button", { name: "문서 작업 열기" }).first().waitFor();
   const result = await restored.evaluate(
     async (path) => ({
       file: (await fetch(path)).ok,
@@ -724,7 +728,7 @@ test(
           assert.deepEqual(viewSettings, workspaceView);
         }
         await page.locator('html[lang="ko"]').waitFor();
-        await page.getByRole("button", { name: "방 작업" }).first().waitFor();
+        await page.getByRole("button", { name: "문서 작업 열기" }).first().waitFor();
         if (launch === 0 && !source) await checkRuntimeDiagnostics(app, page, root);
         await checkChatControls(page);
         const profileInfo = await page.evaluate(async () => {

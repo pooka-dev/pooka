@@ -1,7 +1,7 @@
 // Only the serialized rule comes from the host. Page content is always data.
 const MONITOR_PROFILE_INDEX = 1; // One-based position in the ego-lite profile list.
 
-function selectedValues(document, field) {
+function valuesAt(document, field) {
   let values = [document];
   for (const part of field.split(".")) {
     const many = part.endsWith("[]");
@@ -19,8 +19,13 @@ function selectedValues(document, field) {
     }
     values = next;
   }
+  return values;
+}
+
+function selectedValues(document, field) {
+  const values = valuesAt(document, field);
   if (
-    !values.length ||
+    !values?.length ||
     values.some((v) => !["string", "number", "boolean"].includes(typeof v))
   )
     return null;
@@ -146,7 +151,16 @@ async function responseField(page, scope) {
         )
       : body;
     if (json.length > 200000) return { error: true };
-    return { text: selectedValues(JSON.parse(json), scope.field) };
+    const data = JSON.parse(json);
+    if (scope.account_field) {
+      const account = valuesAt(data, scope.account_field)?.[0];
+      if (
+        typeof scope.expected_account !== "string" ||
+        typeof account !== "string" ||
+        account.trim() !== scope.expected_account
+      ) return { scopeMismatch: true };
+    }
+    return { text: selectedValues(data, scope.field) };
   } finally {
     await page.cdp("Network.disable");
   }
@@ -196,7 +210,9 @@ try {
     console.log(
       "POOKA_RESULT " +
         JSON.stringify(
-          result.text
+          result.scopeMismatch
+            ? { status: "SCOPE_MISMATCH" }
+            : result.text
             ? { status: "COLLECTED", text: result.text }
             : result.png
               ? { status: "CANVAS_READY", png: result.png }

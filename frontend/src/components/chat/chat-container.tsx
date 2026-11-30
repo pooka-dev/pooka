@@ -2,9 +2,9 @@
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { MouseEvent, ReactNode } from "react";
+import type { MouseEvent } from "react";
 import dynamic from "next/dynamic";
-import { FileSpreadsheet, FolderOpen, PanelLeft } from "lucide-react";
+import { FileSpreadsheet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useConversations } from "@/hooks";
 import { useSavedRoomMessages } from "./saved-room-messages";
@@ -23,23 +23,30 @@ import { SessionDockContext, useDetailWidth } from "@/components/workbench/sessi
 import { FilePreviewPanel } from "./file-preview-panel";
 import { SourcesPanel } from "./sources-panel";
 import { ChatEmptyState } from "./chat-empty-state";
+import { ConversationSidebar } from "./conversation-sidebar";
+import { RoomListOpener } from "./room-list-toggle";
+import { AppearanceSettingsButton } from "@/components/settings/appearance-settings-button";
+import { APP_NAME } from "@/lib/constants";
+import { WorkspaceUtilities } from "./workspace-utilities";
 import styles from "./conversation-layout.module.css";
 import { useWorkspaceViewStore } from "@/stores/workspace-view-store";
 import { Attention, type AttentionItem } from "@/components/workbench/attention";
 import { roomPath, useWorkbenchData, type DocumentRun } from "@/components/workbench/shared";
+import type { DocumentTarget } from "@/components/workbench/document-dialog";
 
-const RoomWorkbench = dynamic(() =>
-  import("@/components/workbench/room-workbench").then((mod) => mod.RoomWorkbench),
+const DocumentDialog = dynamic(() =>
+  import("@/components/workbench/document-dialog").then((mod) => mod.DocumentDialog),
+);
+const ScheduleView = dynamic(() =>
+  import("@/components/workbench/schedule-view").then((mod) => mod.ScheduleView),
 );
 const ScriptedDemoThread = dynamic(() =>
   import("./scripted-demo-thread").then((mod) => mod.ScriptedDemoThread),
 );
 
 export function ChatContainer({
-  sidebar,
   scriptedDemo = false,
 }: {
-  sidebar: ReactNode;
   scriptedDemo?: boolean;
 }) {
   const ui = useWorkspaceText();
@@ -73,8 +80,12 @@ export function ChatContainer({
   const chatHeading = useRef<HTMLHeadingElement>(null);
   const showedStartupReview = useRef(false);
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
-  const [attentionTarget, setAttentionTarget] = useState<AttentionItem>();
-  const [approvedTarget, setApprovedTarget] = useState<string>();
+  const [documentTarget, setDocumentTarget] = useState<DocumentTarget>();
+  const scheduleOpen = useChatSidebarStore((state) => state.scheduleOpen);
+  const setScheduleOpen = useChatSidebarStore((state) => state.setScheduleOpen);
+  const [scheduleRoom, setScheduleRoom] = useState<string>();
+  const [scheduleTarget, setScheduleTarget] = useState<AttentionItem>();
+  const [scheduleError, setScheduleError] = useState("");
   const workbenchOpener = useRef<HTMLButtonElement>(null);
   const headerWorkbenchButton = useRef<HTMLButtonElement>(null);
   const approved = useWorkbenchData<DocumentRun[]>(
@@ -85,24 +96,42 @@ export function ChatContainer({
 
   function openWorkbench(event: MouseEvent<HTMLButtonElement>) {
     workbenchOpener.current = event.currentTarget;
-    setAttentionTarget(undefined);
-    setApprovedTarget(undefined);
+    setDocumentTarget(undefined);
     setWorkbenchOpen(true);
   }
 
-  function openAttention(item: AttentionItem, stay: (message?: string) => void) {
+  function openDocument(target: DocumentTarget, stay: (message?: string) => void) {
     const open = async () => {
-      if (item.room_id !== currentConversationId && !(await openConversationAfterLoad(item.room_id))) {
-        stay("이 채팅방을 더 이상 열 수 없습니다.");
+      if (target.roomId !== currentConversationId && !(await openConversationAfterLoad(target.roomId))) {
+        const artifact = useFilePreviewStore.getState();
+        if (artifact.dirty) artifact.guard(() => void open(), stay);
+        else stay("이 채팅방을 더 이상 열 수 없습니다.");
         return;
       }
-      workbenchOpener.current = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
-      setApprovedTarget(undefined);
-      setAttentionTarget(item);
+      workbenchOpener.current = scheduleOpen ? null :
+        document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+      setScheduleOpen(false);
+      setDocumentTarget(target);
       setWorkbenchOpen(true);
     };
-    if (item.room_id === currentConversationId) void open();
+    if (target.roomId === currentConversationId) void open();
     else useCliRunGuardStore.getState().guard(() => void open(), stay);
+  }
+
+  function showSchedules(target?: AttentionItem, stay?: () => void) {
+    useFilePreviewStore.getState().guard(() => {
+      useFilePreviewStore.getState().reset();
+      useSourcesPanelStore.getState().close();
+      setScheduleTarget(target);
+      setScheduleRoom(target?.room_id ?? currentConversationId ?? undefined);
+      setScheduleError("");
+      setScheduleOpen(true);
+    }, stay);
+  }
+
+  function openAttention(item: AttentionItem, stay: (message?: string) => void) {
+    if (item.kind === "document") openDocument({ roomId: item.room_id, runId: item.run_id }, stay);
+    else showSchedules(item, stay);
   }
 
   function restoreWorkbenchFocus(event: Event) {
@@ -134,14 +163,24 @@ export function ChatContainer({
     setDismissedRules(missed.data?.map(({ rule_id }) => rule_id) ?? []);
     setStartupFinished(true);
   }
+  const scheduleControls = (
+    <>
+      {missed.isError && (
+        <Button size="sm" variant="ghost" onClick={() => void missed.refetch()}>{ui("예약 조회 다시 하기")}</Button>
+      )}
+      {!!missed.data?.length && (
+        <Button size="sm" variant="ghost" onClick={() => setDismissedRules([])}>{ui("놓친 예약")}</Button>
+      )}
+    </>
+  );
 
-  const openRoomList = useChatSidebarStore((state) => state.open);
-  const detailOpen = useFilePreviewStore((state) => !!state.file);
+  const detailOpen = useFilePreviewStore((state) => !!(state.file || state.workspace));
   const sourcesOpen = useSourcesPanelStore((state) => state.isOpen);
   useLayoutEffect(() => {
-    useFilePreviewStore.getState().close();
+    useFilePreviewStore.getState().reset();
     useSourcesPanelStore.getState().close();
   }, [key]);
+  useEffect(() => () => useChatSidebarStore.getState().setScheduleOpen(false), []);
 
   const createRoom = useCallback(
     async (prompt: string, signal?: AbortSignal | null) => {
@@ -170,46 +209,54 @@ export function ChatContainer({
   const documentEntry = !currentConversationId ? (
     <ChatEmptyState onOpenWorkbench={openWorkbench} />
   ) : latestApproved && (
-    <div className="bg-card rounded-card flex min-w-0 flex-wrap items-center gap-2 border p-3">
-      <FileSpreadsheet className="size-4 shrink-0" aria-hidden="true" />
+    <div className="border-workspace-divider flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b py-2">
+      <FileSpreadsheet className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
       <p className="text-body min-w-0 flex-1 wrap-anywhere">
         {ui("{0} · 확정본 {1}", [latestApproved.workbook_filename, latestApproved.id.slice(0, 8)])}
       </p>
-      <Button type="button" variant="outline" size="sm" aria-haspopup="dialog"
+      <Button type="button" variant="ghost" size="sm" aria-haspopup="dialog"
         onClick={(event) => {
           workbenchOpener.current = event.currentTarget;
-          setAttentionTarget(undefined);
-          setApprovedTarget(latestApproved.id);
+          setDocumentTarget({ roomId: currentConversationId, runId: latestApproved.id });
           setWorkbenchOpen(true);
         }}>{ui("채팅의 확정본 보기")}
       </Button>
     </div>
   );
   const title = conversations.find((c) => c.id === currentConversationId)?.title;
-  // The CLI session view docks here when the chat and the panel both fit.
   const row = useRef<HTMLDivElement>(null);
   const { width, wide } = useDetailWidth(row);
-  const [dock, setDock] = useState<HTMLDivElement | null>(null);
-  const dockValue = useMemo(
-    () => ({ node: dock, wide, availableWidth: width }),
-    [dock, wide, width],
-  );
+  const dockValue = useMemo(() => ({ wide, availableWidth: width }), [wide, width]);
+  const restoreViewFocus = useCallback(() => {
+    row.current?.querySelector<HTMLElement>(
+      scheduleOpen ? "[data-schedule-heading]" : "[data-chat-room-heading]",
+    )?.focus({ preventScroll: true });
+  }, [scheduleOpen]);
   return (
     <>
-      {!startupReview && !checkingSchedules && sidebar}
-      <div className="min-w-0 flex-1">
-        <A2uiHostProvider value={{ conversationId: currentConversationId }}>
+      {!startupReview && !checkingSchedules && (
+        <ConversationSidebar scheduleActive={scheduleOpen} onSchedule={() => showSchedules()}
+          onShowConversations={() => setScheduleOpen(false)} />
+      )}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {(startupReview || checkingSchedules) && (
+          <header className={`${styles.toolbar} flex shrink-0 items-center justify-between gap-2 px-3 sm:px-4`}>
+            <span className="text-base font-semibold">{APP_NAME}</span>
+            <WorkspaceUtilities placement="toolbar" />
+          </header>
+        )}
+        <A2uiHostProvider value={{ conversationId: currentConversationId, officeInPanel: true }}>
           <SessionDockContext.Provider value={dockValue}>
-            <div ref={row} className="flex h-full min-h-0">
+            <div ref={row} className="flex min-h-0 flex-1">
               <MissedSchedules
                 missed={missed}
                 startup={startupReview}
                 open={showReviewDialog}
                 onDismiss={dismissMissedSchedules}
                 onOpenRoom={(roomId) =>
-                  useCliRunGuardStore.getState().guard(() => void selectConversation(roomId))
+                  useCliRunGuardStore.getState().guard(() => { setScheduleOpen(false); void selectConversation(roomId); })
                 }
-                onRestoreFocus={() => chatHeading.current?.focus()}
+                onRestoreFocus={restoreViewFocus}
               />
               {checkingSchedules && (
                 <div role="status" className="text-body space-y-3 p-4">
@@ -228,61 +275,64 @@ export function ChatContainer({
               )}
               {!startupReview && !checkingSchedules && (
                 <>
+                  {scheduleOpen && (
+                    <ScheduleView
+                      rooms={conversations}
+                      roomId={scheduleRoom ?? currentConversationId ?? conversations[0]?.id ?? ""}
+                      target={scheduleTarget}
+                      onRoomChange={(roomId) => {
+                        setScheduleTarget(undefined);
+                        setScheduleError("");
+                        setScheduleRoom(roomId);
+                      }}
+                      onOpenDocument={(target) => openDocument(target, (message) => {
+                        if (message) setScheduleError(message);
+                      })}
+                      controls={scheduleControls}
+                      error={scheduleError}
+                      onBack={() => {
+                        setScheduleOpen(false);
+                        requestAnimationFrame(() => chatHeading.current?.focus());
+                      }}
+                    />
+                  )}
                   <section
                     aria-label={ui("에이전트 대화")}
                     data-reading-width={readingWidth}
-                    className={`${styles.readingRegion} flex min-h-0 min-w-0 flex-1 flex-col`}
+                    className={`${styles.readingRegion} ${scheduleOpen ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 flex-col`}
                   >
-                    <header className="workspace-toolbar flex shrink-0 items-center justify-between gap-2 px-4">
+                    <header data-workspace-toolbar="chat" className={`${styles.toolbar} flex shrink-0 items-center justify-between gap-2 px-3 sm:px-4`}>
                       <div className="flex min-w-0 items-center gap-2">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          className={`${styles.listOpener} shrink-0 pointer-coarse:size-11`}
-                          data-room-list-opener
-                          aria-label={ui("채팅방 목록 열기")}
-                          aria-haspopup="dialog"
-                          onClick={openRoomList}
-                        >
-                          <PanelLeft aria-hidden="true" />
-                        </Button>
+                        <RoomListOpener />
                         <h1
                           data-chat-room-heading
                           ref={chatHeading}
                           tabIndex={-1}
-                          className="text-title min-w-0 truncate"
+                          className="text-foreground min-w-0 truncate text-sm font-semibold"
                           title={title}
                         >
                           {title || (currentConversationId ? ui("대화") : ui("새 대화"))}
                         </h1>
                       </div>
-                      <div className="flex shrink-0 items-center gap-2">
+                      <div className="flex min-w-0 shrink items-center justify-end gap-0.5 sm:gap-1">
                         <Attention onChoose={openAttention} />
-                        {missed.isError && (
-                          <Button type="button" size="sm" variant="ghost" onClick={() => void missed.refetch()}>{ui("예약 조회 다시 하기")}
-                          </Button>
-                        )}
-                        {!!missed.data?.length && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => setDismissedRules([])}
-                          >{ui("놓친 예약")}
-                          </Button>
-                        )}
+                        {currentConversationId && (
                         <Button
                           ref={headerWorkbenchButton}
                           type="button"
-                          variant="outline"
+                          variant="ghost"
                           size="sm"
-                          className="shrink-0"
+                          className="shrink-0 px-2 pointer-coarse:min-h-11"
+                          aria-label={ui("문서 작업 열기")}
+                          title={ui("문서 작업 열기")}
                           aria-haspopup="dialog"
                           onClick={openWorkbench}
                         >
-                          <FolderOpen aria-hidden="true" />{ui("방 작업")}
+                          <FileSpreadsheet aria-hidden="true" />
+                          <span className={styles.toolbarLabel}>{ui("문서 작업")}</span>
                         </Button>
+                        )}
+                        <AppearanceSettingsButton />
                       </div>
                     </header>
                     {scriptedDemo ? (
@@ -300,9 +350,8 @@ export function ChatContainer({
                       </CliThread>
                     )}
                   </section>
-                  <RoomWorkbench
-                    target={attentionTarget}
-                    approvedRunId={approvedTarget}
+                  <DocumentDialog
+                    target={documentTarget}
                     busy={isLoading}
                     files={workbenchMessages.flatMap((message) => message.files ?? [])}
                     open={workbenchOpen}
@@ -312,8 +361,7 @@ export function ChatContainer({
                     }}
                     onCloseAutoFocus={restoreWorkbenchFocus}
                   />
-                  <div ref={setDock} className="contents" />
-                  <FilePreviewPanel />
+                  <FilePreviewPanel roomId={currentConversationId} />
                   <SourcesPanel />
                 </>
               )}

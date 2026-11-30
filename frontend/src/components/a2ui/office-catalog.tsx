@@ -25,7 +25,8 @@ import {
   Workflow,
 } from "lucide-react";
 import { OFFICE_CATALOG_ID, workspaceFileUrl, workspacePreviewUrl } from "@/lib/a2ui-protocol";
-import { useConversationStore } from "@/stores";
+import { useConversationStore, useFilePreviewStore } from "@/stores";
+import { useSourcesPanelStore } from "@/stores/sources-panel-store";
 import { useA2uiHost } from "./a2ui-context";
 
 export const OfficeDocumentApi = {
@@ -71,6 +72,27 @@ export function OfficeDocumentCard({
 
   const previewUrl = workspacePreviewUrl(conversationId, file);
   const downloadUrl = workspaceFileUrl(conversationId, file);
+
+  if (host.officeInPanel) {
+    return (
+      <button type="button" data-testid="office-document"
+        className="bg-card hover:bg-muted focus-visible:outline-ring flex w-full min-w-0 items-center gap-3 rounded-lg border px-3 py-2.5 text-left focus-visible:outline-2"
+        onClick={(event) => {
+          const invoker = event.currentTarget;
+          useFilePreviewStore.getState().guard(() => {
+            useSourcesPanelStore.getState().close();
+            useFilePreviewStore.getState().openWorkspace({ roomId: conversationId, filename: file, title }, invoker);
+          });
+        }}
+      >
+        <Icon className="text-muted-foreground size-5 shrink-0" aria-hidden="true" />
+        <span className="grid min-w-0 gap-0.5">
+          <span className="truncate text-sm font-medium">{title || file}</span>
+          <span className="text-meta text-muted-foreground truncate">{title ? file : ext}</span>
+        </span>
+      </button>
+    );
+  }
 
   return (
     <div className="bg-card overflow-hidden rounded-xl border" data-testid="office-document">

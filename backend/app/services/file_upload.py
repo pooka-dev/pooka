@@ -3,6 +3,7 @@
 import io
 import logging
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -170,6 +171,7 @@ class FileUploadService:
         mime_type: str,
         file_type: str,
         parsed_content: str | None = None,
+        file_id: UUID | None = None,
     ) -> ChatFile:
         storage = get_file_storage()
         key = await storage.save(str(user_id), filename, data)
@@ -182,6 +184,7 @@ class FileUploadService:
                 mime_type=mime_type,
                 file_type=file_type,
                 parsed_content=parsed_content,
+                file_id=file_id,
             )
             path = storage.get_full_path(key)
             if path is not None:
@@ -217,6 +220,7 @@ class FileUploadService:
         storage_path: str,
         file_type: str,
         parsed_content: str | None = None,
+        file_id: UUID | None = None,
     ) -> ChatFile:
         """Create a chat file record in the database."""
         return await chat_file_repo.create(
@@ -228,4 +232,5 @@ class FileUploadService:
             storage_path=storage_path,
             file_type=file_type,
             parsed_content=parsed_content,
+            file_id=file_id,
         )

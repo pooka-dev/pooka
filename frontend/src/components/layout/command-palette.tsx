@@ -24,11 +24,14 @@ import {
 import type { LucideIcon } from "lucide-react";
 
 import { DialogOverlay } from "@/components/ui/dialog";
-import { useAuth } from "@/hooks";
+import { useAuth, useConversations } from "@/hooks";
 import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
+import { useChatSidebarStore } from "@/stores/chat-sidebar-store";
+import { useFilePreviewStore } from "@/stores/file-preview-store";
 import { useNavigationOnClose } from "./guarded-link";
 import { apiClient } from "@/lib/api-client";
 import { ROUTES } from "@/lib/constants";
+import { useActiveRoute } from "@/lib/active-route";
 import { isAppAdmin } from "@/lib/utils";
 
 interface ConversationItem {
@@ -39,9 +42,16 @@ interface ConversationItem {
 
 export function CommandPalette() {
   const router = useRouter();
+  const inChat = useActiveRoute()(ROUTES.CHAT);
   const t = useTranslations("nav");
   const paletteText = useTranslations("commandPalette");
   const { user, logout } = useAuth();
+  const {
+    conversations: savedConversations,
+    fetchConversations,
+    selectConversation,
+    startNewChat,
+  } = useConversations({ fetchList: false });
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
@@ -88,10 +98,31 @@ export function CommandPalette() {
   const closeAnd = (action: () => void) => {
     setOpen(false);
     const guard = useCliRunGuardStore.getState();
-    if (guard.busy) navigationOnClose.defer(() => guard.guard(action));
+    if (guard.busy || useFilePreviewStore.getState().dirty) navigationOnClose.defer(() => guard.guard(action));
     else action();
   };
-  const go = (href: string) => closeAnd(() => router.push(href));
+  const go = (href: string) => closeAnd(() => {
+    useChatSidebarStore.getState().close();
+    router.push(href);
+  });
+  const openConversation = (id?: string) => {
+    if (!inChat) {
+      go(id ? `${ROUTES.CHAT}?id=${id}` : ROUTES.CHAT);
+      return;
+    }
+    closeAnd(() => {
+      useChatSidebarStore.getState().close();
+      useChatSidebarStore.getState().setScheduleOpen(false);
+      if (id) {
+        void selectConversation(id);
+        if (!savedConversations.some((conversation) => conversation.id === id)) {
+          void fetchConversations();
+        }
+      } else {
+        void startNewChat();
+      }
+    });
+  };
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
@@ -137,7 +168,7 @@ export function CommandPalette() {
                 <PaletteItem
                   icon={Plus}
                   label={paletteText("newChat")}
-                  onSelect={() => go(ROUTES.CHAT)}
+                  onSelect={() => openConversation()}
                 />
               </Group>
 
@@ -148,7 +179,7 @@ export function CommandPalette() {
                       key={c.id}
                       icon={MessageSquare}
                       label={c.title?.trim() || paletteText("untitled")}
-                      onSelect={() => go(`${ROUTES.CHAT}?id=${c.id}`)}
+                      onSelect={() => openConversation(c.id)}
                     />
                   ))}
                 </Group>

@@ -13,6 +13,7 @@ const { renameConversation, fetchConversations, fetchShares } = vi.hoisted(() =>
 }));
 
 vi.mock("@/hooks", () => ({
+  useAuth: () => ({ isAuthenticated: true, user: { email: "local@example.com" }, logout: vi.fn() }),
   useConversationShares: () => ({ shares: [], isLoading: false, fetchShares }),
   useConversations: () => ({
     conversations: [
@@ -39,7 +40,7 @@ function renderSidebar(withDrawerOpener = false) {
     <NextIntlClientProvider
       locale="en"
       timeZone="UTC"
-      messages={{ chat: messages.chat, appearance: messages.appearance }}
+      messages={{ chat: messages.chat, appearance: messages.appearance, nav: messages.nav }}
     >
       {withDrawerOpener && (
         <button type="button" onClick={useChatSidebarStore.getState().open}>

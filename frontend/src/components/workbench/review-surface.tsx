@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useMemo } from "react";
+import { createContext, useContext, useEffect, useMemo } from "react";
 import { z } from "zod";
 import {
   A2uiSurface,
@@ -48,8 +48,9 @@ const update = z
   })
   .strict();
 
-export function ReviewSurface({ run }: { run: DocumentRun }) {
+export function ReviewSurface({ run, onReady }: { run: DocumentRun; onReady?: () => void }) {
   const ui = useWorkspaceText();
+  useEffect(() => { onReady?.(); }, [onReady]);
   const surfaces = useMemo(() => {
     const frames = run.a2ui ?? [];
     if (frames.length !== run.changes.length * 2) return null;
