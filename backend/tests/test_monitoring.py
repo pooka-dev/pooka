@@ -223,14 +223,15 @@ async def test_capture_worker_gates_new_runs_by_available_memory(database, monke
     factory, room, rule = database
     async with factory.begin() as db:
         rules = [await service.get_rule(db, room.id, rule.id)]
-        for name in ("second", "third"):
+        for name in ("second", "third", "fourth"):
             rules.append(await service.create(db, room.id, MonitorInput(name=name, url=rule.url)))
         for current in rules:
             await service.enqueue(db, current, "synthetic", allow_parallel=True)
     starts = asyncio.Queue()
     attempts = asyncio.Queue()
     release = asyncio.Event()
-    available = service.MIN_AVAILABLE_MEMORY - 1
+    per_capture = service.AVAILABLE_MEMORY_PER_CAPTURE
+    available = per_capture - 1
     claim = service._claim_next_job
 
     def virtual_memory():
@@ -252,18 +253,18 @@ async def test_capture_worker_gates_new_runs_by_available_memory(database, monke
     worker = asyncio.create_task(service.capture_loop())
     try:
         assert await asyncio.wait_for(attempts.get(), timeout=5) == (False, False)
-        available = service.MIN_AVAILABLE_MEMORY
+        available = per_capture
         assert await asyncio.wait_for(attempts.get(), timeout=5) == (True, True)
         first = await asyncio.wait_for(starts.get(), timeout=5)
         assert first == rules[0].active_id
         assert await asyncio.wait_for(attempts.get(), timeout=5) == (False, False)
-        available = service.PARALLEL_AVAILABLE_MEMORY
-        assert await asyncio.wait_for(attempts.get(), timeout=5) == (True, True)
-        second = await asyncio.wait_for(starts.get(), timeout=5)
-        assert second == rules[1].active_id
+        available = 3 * per_capture
+        for current in rules[1:3]:
+            assert await asyncio.wait_for(attempts.get(), timeout=5) == (True, True)
+            assert await asyncio.wait_for(starts.get(), timeout=5) == current.active_id
         assert await asyncio.wait_for(attempts.get(), timeout=5) == (False, False)
         release.set()
-        assert await asyncio.wait_for(starts.get(), timeout=5) == rules[2].active_id
+        assert await asyncio.wait_for(starts.get(), timeout=5) == rules[3].active_id
     finally:
         worker.cancel()
         with pytest.raises(asyncio.CancelledError):

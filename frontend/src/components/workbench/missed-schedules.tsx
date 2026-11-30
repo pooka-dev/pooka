@@ -169,7 +169,7 @@ export function MissedSchedules({
               {ui("모두 동시 실행")}
             </Button>
           </div>
-          <p className={hintClass}>{ui("동시 실행은 여유 메모리에 따라 최대 2건씩 시작합니다.")}</p>
+          <p className={hintClass}>{ui("동시 실행은 시스템의 여유 메모리에 맞춰 시작합니다.")}</p>
         </div>
       )}
       <Notice error={action.error} />

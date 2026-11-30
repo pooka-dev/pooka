@@ -61,8 +61,7 @@ Sessions = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 Job = tuple[UUID, str, str, int | None, dict | None]
 Redactor = Callable[[bytes, dict[str, str], dict[str, str]], Awaitable[Redaction]]
 _OCR_BOUND = timedelta(seconds=50)
-MIN_AVAILABLE_MEMORY = 512 * 1024**2
-PARALLEL_AVAILABLE_MEMORY = 1024**3
+AVAILABLE_MEMORY_PER_CAPTURE = 512 * 1024**2
 # Budget the full run so a valid external summary can still be published.
 RUN_LEASE = (
     timedelta(seconds=CAPTURE_TIMEOUT)
@@ -731,10 +730,7 @@ async def run_job(
 
 
 def _capture_capacity() -> int:
-    available = psutil.virtual_memory().available
-    if available < MIN_AVAILABLE_MEMORY:
-        return 0
-    return 2 if available >= PARALLEL_AVAILABLE_MEMORY else 1
+    return psutil.virtual_memory().available // AVAILABLE_MEMORY_PER_CAPTURE
 
 
 async def _run_claimed_job(job: Job) -> None:
