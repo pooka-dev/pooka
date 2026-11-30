@@ -34,6 +34,7 @@ from pipeline.file_pseudonyms.excel_parts import (
     prepare_xlsx,
     validate_sheet_metadata_cell,
 )
+from pipeline.file_pseudonyms.office_links import LinkTransform
 
 from . import (
     excel_catalogue,
@@ -694,10 +695,17 @@ def _parts(
     require_hwpx_id_map: bool,
     omit_excel_revision: bool,
     transform_number: excel_numbers.NumberTransform | None,
+    read_office_comment: Callable[[bytes], bytes] | None,
+    write_office_comment: Callable[[bytes], bytes] | None,
+    remove_hwpx_preview_text: bool,
+    transform_link: LinkTransform | None,
 ) -> bytes:
     required, part_pattern = _PARTS[suffix]
     output = io.BytesIO()
     with ZipFile(io.BytesIO(data)) as source, ZipFile(output, "w") as target:
+        comment = (
+            source.comment if read_office_comment is None else read_office_comment(source.comment)
+        )
 
         def read_part(name: str) -> bytes:
             try:
@@ -763,7 +771,7 @@ def _parts(
         updated: dict[str, bytes | None] = {}
         path_values = None
         revision_ids: tuple[str, ...] = ()
-        preview_id = None
+        preview_ids: set[str] = set()
         xlsx_optional = _XlsxOptionalParts()
         xlsx_removed = xlsx_parts - {SHEET_METADATA}
         if xlsx_parts:
@@ -780,7 +788,11 @@ def _parts(
                 return read_part(name) if root is None else etree.tostring(root, encoding="UTF-8")
 
             resave = prepare_xlsx(
-                read_xlsx_part, names, _ID, remove_printers=remove_xlsx_printer_settings
+                read_xlsx_part,
+                names,
+                _ID,
+                remove_printers=remove_xlsx_printer_settings,
+                allow_external_hyperlinks=transform_link is not None,
             )
             updated = resave.updated
             # Resave edits take precedence over cached XML used by the optional-part checks.
@@ -846,8 +858,20 @@ def _parts(
             removed_parts.extend(removed)
             removed_authors.extend(value for values in removed.values() for value in values)
             if discarded is not None:
-                preview_id = _remove_hwpx_preview_image(source, names, roots)
+                if not read_part(discarded).startswith(b"\x89PNG\r\n\x1a\n"):
+                    raise _unsupported()
+                preview_id = _remove_hwpx_preview(source, names, roots, discarded, {"image/png"})
+                if preview_id is not None:
+                    preview_ids.add(preview_id)
                 removed_parts.append(discarded)
+            if remove_hwpx_preview_text and _HWPX_PREVIEW_TEXT in names:
+                preview_id = _remove_hwpx_preview(
+                    source, names, roots, _HWPX_PREVIEW_TEXT, {"text/plain"}
+                )
+                if preview_id is not None:
+                    preview_ids.add(preview_id)
+                names.remove(_HWPX_PREVIEW_TEXT)
+                removed_parts.append(_HWPX_PREVIEW_TEXT)
         if discarded is not None:
             names.remove(discarded)
         company = ""
@@ -892,7 +916,7 @@ def _parts(
                 )
             )
         if suffix == ".xlsx" and xlsx_comment is not None:
-            target.comment = xlsx_comment(source.comment)
+            target.comment = xlsx_comment(comment)
 
         styles_root = None
         if suffix == ".xlsx" and "xl/styles.xml" in names:
@@ -939,7 +963,7 @@ def _parts(
                     for value in values:
                         inspect_structure(value, term_only=True, value=True, path_value=True)
             target.comment = hwpx_resave.rewrite_ids(
-                generated_fields, source.comment, transform, require_map=require_hwpx_id_map
+                generated_fields, comment, transform, require_map=require_hwpx_id_map
             )
             references.tables.clear()
             for story in sections:
@@ -973,6 +997,8 @@ def _parts(
                 bom, encoding, preview = _decode_preview(raw)
                 if inspect_preview is not None:
                     _inspect_preview_views(raw, bom, preview, inspect_preview)
+                    if not raw:
+                        inspect_preview("")
                 changed = bom + _apply(preview, transform(preview, True)).encode(encoding)
                 target.writestr(ZipInfo(name), changed, ZIP_DEFLATED)
                 continue
@@ -988,10 +1014,7 @@ def _parts(
                 root = _parse_xml(updated.get(name) or read_part(name), name)
             if suffix == ".hwpx" and any(
                 value.strip().rsplit("/", 1)[-1] == "PrvImage.png"
-                or (
-                    preview_id is not None
-                    and any(ref.lstrip("#") == preview_id for ref in value.split())
-                )
+                or (preview_ids and any(ref.lstrip("#") in preview_ids for ref in value.split()))
                 for node in root.iter()
                 for value in node.attrib.values()
             ):
@@ -1013,6 +1036,11 @@ def _parts(
                         inspect_structure(value, value=True)
                 excel_parts[name] = root
                 continue
+            links = (
+                _external_links(name, root, names, root_for)
+                if transform_link is not None and name.endswith(".rels")
+                else set()
+            )
             changed = _xml(
                 root,
                 name,
@@ -1027,6 +1055,8 @@ def _parts(
                 inspect_target_mode=suffix != ".xlsx",
                 transform_number=transform_number,
                 excel=excel,
+                links=links,
+                transform_link=transform_link,
             )
             if excel is None:
                 target.writestr(ZipInfo(name), changed, ZIP_DEFLATED)
@@ -1038,6 +1068,10 @@ def _parts(
                 changed = _serialize_xml(root)
                 xlsx_optional.check_label_ids(changed, root)
                 target.writestr(ZipInfo(name), changed, ZIP_DEFLATED)
+        if write_office_comment is not None:
+            target.comment = write_office_comment(target.comment)
+            if len(target.comment) > 65535:
+                raise FileProtectionError("가명 사본의 ZIP 주석 한도를 초과했습니다.")
     return output.getvalue()
 
 
@@ -2210,9 +2244,16 @@ def _remove_hwpx_author_metadata(package: etree._Element) -> dict[str, tuple[str
 
 
 def _remove_hwpx_preview_reference(
-    root: etree._Element, path: str, path_key: str, mime_key: str, *, manifest_item: bool = False
+    root: etree._Element,
+    path: str,
+    path_key: str,
+    mime_key: str,
+    preview: str,
+    mime_types: set[str],
+    *,
+    manifest_item: bool = False,
 ) -> str | None:
-    entries = [node for node in root.findall(path) if node.get(path_key) == _HWPX_PREVIEW_IMAGE]
+    entries = [node for node in root.findall(path) if node.get(path_key) == preview]
     if not entries:
         return None
     if len(entries) != 1:
@@ -2228,21 +2269,25 @@ def _remove_hwpx_preview_reference(
         ) not in {None, "0", "1", "true", "false"}:
             raise _unsupported()
     _require_metadata_leaf(entry, attributes)
-    if entry.get(mime_key) != "image/png":
+    if entry.get(mime_key) not in mime_types:
         raise _unsupported()
     entry.getparent().remove(entry)
     return item_id
 
 
-def _remove_hwpx_preview_image(
-    source: ZipFile, names: set[str], roots: dict[str, etree._Element]
+def _remove_hwpx_preview(
+    source: ZipFile,
+    names: set[str],
+    roots: dict[str, etree._Element],
+    preview: str,
+    mime_types: set[str],
 ) -> str | None:
-    if not source.read(_HWPX_PREVIEW_IMAGE).startswith(b"\x89PNG\r\n\x1a\n"):
-        raise _unsupported()
     opf = "{" + _OPF + "}"
     ocf = "{" + _OCF + "}"
     odf = _ODF_MANIFEST
-    container = _parse_xml(source.read(_HWPX_CONTAINER), _HWPX_CONTAINER)
+    container = roots.get(_HWPX_CONTAINER)
+    if container is None:
+        container = _parse_xml(source.read(_HWPX_CONTAINER), _HWPX_CONTAINER)
     rootfiles = container.findall(ocf + "rootfiles")
     rootfile_path = f"{ocf}rootfiles/{ocf}rootfile"
     if (
@@ -2255,21 +2300,31 @@ def _remove_hwpx_preview_image(
         != 1
     ):
         raise _unsupported()
-    _remove_hwpx_preview_reference(container, rootfile_path, "full-path", "media-type")
+    _remove_hwpx_preview_reference(
+        container, rootfile_path, "full-path", "media-type", preview, mime_types
+    )
     roots[_HWPX_CONTAINER] = container
     if _HWPX_MANIFEST in names:
-        manifest = _parse_xml(source.read(_HWPX_MANIFEST), _HWPX_MANIFEST)
+        manifest = roots.get(_HWPX_MANIFEST)
+        if manifest is None:
+            manifest = _parse_xml(source.read(_HWPX_MANIFEST), _HWPX_MANIFEST)
         if manifest.tag != odf + "manifest":
             raise _unsupported()
         _remove_hwpx_preview_reference(
-            manifest, odf + "file-entry", odf + "full-path", odf + "media-type"
+            manifest, odf + "file-entry", odf + "full-path", odf + "media-type", preview, mime_types
         )
         roots[_HWPX_MANIFEST] = manifest
     package = roots[_HWPX_PACKAGE]
     if len(package.findall(opf + "manifest")) != 1:
         raise _unsupported()
     return _remove_hwpx_preview_reference(
-        package, f"{opf}manifest/{opf}item", "href", "media-type", manifest_item=True
+        package,
+        f"{opf}manifest/{opf}item",
+        "href",
+        "media-type",
+        preview,
+        mime_types,
+        manifest_item=True,
     )
 
 
@@ -2588,6 +2643,51 @@ def _exact_editor_attribute(node: etree._Element, part: str, key: str) -> bool:
     )
 
 
+def _external_links(
+    name: str,
+    root: etree._Element,
+    names: set[str],
+    root_for: Callable[[str], etree._Element],
+) -> set[etree._Element]:
+    links = {node for node in root if node.get("TargetMode") == "External"}
+    if not links:
+        return links
+    relation = "{" + _PACKAGE_REL + "}Relationship"
+    word = name.startswith("word/_rels/")
+    if not (word or SHEET_RELS.fullmatch(name)):
+        raise _unsupported(name)
+    source_part = name.replace("/_rels/", "/").removesuffix(".rels")
+    if (
+        source_part not in names
+        or root.tag != "{" + _PACKAGE_REL + "}Relationships"
+        or root.attrib
+        or (root.text or "").strip()
+    ):
+        raise _unsupported(name)
+    ids = [node.get("Id", "") for node in root]
+    if len(set(ids)) != len(ids):
+        raise _unsupported(name)
+    uses: dict[str, set[str]] = {}
+    if word:
+        for node in root_for(source_part).iter():
+            if ident := node.get("{" + _OFFICE_REL + "}id"):
+                uses.setdefault(ident, set()).add(node.tag)
+    for node in links:
+        ident = node.get("Id", "")
+        if (
+            node.tag != relation
+            or set(node.attrib) != {"Id", "Target", "Type", "TargetMode"}
+            or not _ID.fullmatch(ident)
+            or node.get("Type") != HYPERLINK_REL
+            or len(node)
+            or (node.text or "").strip()
+            or (node.tail or "").strip()
+            or (word and uses.get(ident) != {_W + "hyperlink"})
+        ):
+            raise _unsupported(name)
+    return links
+
+
 def _xml(
     root: etree._Element,
     name: str,
@@ -2603,6 +2703,8 @@ def _xml(
     inspect_target_mode: bool,
     transform_number: excel_numbers.NumberTransform | None,
     excel: _ExcelPackage | None,
+    links: set[etree._Element],
+    transform_link: LinkTransform | None,
 ) -> bytes:
     check_worksheet_without_relationships(root, name, names)
     handled = set()
@@ -2917,6 +3019,10 @@ def _xml(
                         inspect_structure(view, value=True, unrecognized=True, path_value=True)
             elif custom_view and key == "guid":
                 inspect_structure(val, term_only=True, value=True)
+            elif node in links and key == "Target" and transform_link is not None:
+                node.set(key, transform_link(name, node.attrib["Id"], val))
+            elif node in links and key in {"Type", "TargetMode"}:
+                inspect_structure(val, exact=True)
             elif attribute == "TargetMode":
                 if val != "Internal":
                     raise _unsupported()
@@ -3184,6 +3290,10 @@ def rewrite(
     require_hwpx_id_map: bool = False,
     omit_excel_revision: bool = False,
     transform_number: excel_numbers.NumberTransform | None = None,
+    read_office_comment: Callable[[bytes], bytes] | None = None,
+    write_office_comment: Callable[[bytes], bytes] | None = None,
+    remove_hwpx_preview_text: bool = False,
+    transform_link: LinkTransform | None = None,
 ) -> bytes:
     suffix = suffix.lower()
     try:
@@ -3235,6 +3345,10 @@ def rewrite(
                 require_hwpx_id_map=require_hwpx_id_map,
                 omit_excel_revision=omit_excel_revision,
                 transform_number=transform_number,
+                read_office_comment=read_office_comment,
+                write_office_comment=write_office_comment,
+                remove_hwpx_preview_text=remove_hwpx_preview_text,
+                transform_link=transform_link,
             )
     except (
         UnicodeError,

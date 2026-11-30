@@ -34,6 +34,7 @@ from app.main import app
 from app.schemas.file_pseudonyms import FileProtectionInput
 from app.services.file_upload import FileUploadService
 from app.services.pii import file_pseudonyms as service
+from app.services.pii.file_keysets import load_vault, seal_vault
 from app.services.protected_runtime import ProtectionError
 from app.services.protected_runtime.ner import active_profile, ner_spans
 from app.services.protected_runtime.ner_bundle import MANIFEST_SHA256
@@ -52,6 +53,7 @@ from pipeline.file_pseudonyms import (
     formats as file_formats,
 )
 from pipeline.file_pseudonyms.editor_terms import EditorTerms
+from pipeline.file_pseudonyms.known_values import RESIDUE_ERROR, SCOPE_ERROR, matcher_factory
 from pipeline.privacy import detect
 
 _PHONE = b"010-0000-9876"
@@ -7226,13 +7228,28 @@ class _ContextDependentNameResidue(AssertionError):
     pass
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=_ContextDependentNameResidue,
-    reason="VeilKit 이관: 문맥 의존 탐지의 일관 치환·잔존 검증",
+@pytest.mark.parametrize(
+    "policy",
+    [
+        pytest.param(
+            "release",
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=_ContextDependentNameResidue,
+                reason="안정판 VeilKit에는 문맥 의존 원문 전파가 적용되지 않음",
+            ),
+        ),
+        "qualification",
+    ],
 )
 @pytest.mark.parametrize("fmt", ["docx", "hwpx", "xlsx"])
-def test_package_consistently_masks_context_dependent_names(fmt, pinned_ner_manifest):
+def test_package_consistently_masks_context_dependent_names(
+    fmt, policy, pinned_ner_manifest, monkeypatch
+):
+    if policy == "release":
+        monkeypatch.delenv("POOKA_FILE_PSEUDONYMS_VEILKIT_MANIFEST", raising=False)
+    else:
+        _require_office_qualification()
     name = "정하늘"
     first, second = "결재 정하늘", "담당자 정하늘에게 연락하세요."
     assert not any(name in first[a:b] for a, b, _ in ner_spans(first))
@@ -7277,6 +7294,9 @@ def test_package_consistently_masks_context_dependent_names(fmt, pinned_ner_mani
         remaining = []
         for part in parts:
             if part == _PREVIEW:
+                if policy == "qualification":
+                    assert part not in masked.namelist() and part not in restored.namelist()
+                    continue
                 text = masked.read(part).decode("utf-16")
                 assert restored.read(part) == orig.read(part)
             else:
@@ -7288,6 +7308,121 @@ def test_package_consistently_masks_context_dependent_names(fmt, pinned_ner_mani
                 remaining.append(part)
         if remaining:
             raise _ContextDependentNameResidue(", ".join(remaining))
+
+
+def _require_office_qualification() -> None:
+    if matcher_factory(".docx") is None:
+        pytest.skip("stage the VeilKit Office qualification wheel")
+
+
+def _replace_qualified_part(data: bytes, part: str, old: bytes, new: bytes) -> bytes:
+    output = io.BytesIO()
+    with ZipFile(io.BytesIO(data)) as source, ZipFile(output, "w") as target:
+        target.comment = source.comment
+        for name in source.namelist():
+            raw = source.read(name)
+            if name == part:
+                assert old in raw
+                raw = raw.replace(old, new)
+            target.writestr(ZipInfo(name), raw, ZIP_DEFLATED)
+    return output.getvalue()
+
+
+def test_qualification_verifies_same_copy_originals_and_preserves_old_copies(monkeypatch) -> None:
+    _require_office_qualification()
+    name = "정하늘"
+    part = "word/document.xml"
+    source = _docx(
+        "<w:p><w:r><w:t>public-control</w:t></w:r></w:p>"
+        f"<w:p><w:r><w:t>담당자 {name}</w:t></w:r></w:p>"
+    )
+
+    def detect_name(text: str) -> list[tuple[int, int]]:
+        return [match.span(1) for match in re.finditer(f"담당자 ({name})", text)]
+
+    vault = Vault()
+    with monkeypatch.context() as baseline:
+        baseline.delenv("POOKA_FILE_PSEUDONYMS_VEILKIT_MANIFEST")
+        old, _ = mask(source, ".docx", detect=detect_name, vault=vault)
+    qualified, _ = mask(source, ".docx", detect=detect_name, vault=vault)
+    room = uuid4()
+    sealed = seal_vault(vault, room=room, revision=1, secret="test-secret")
+    vault = load_vault(sealed, room=room, revision=1, secret="test-secret")
+    verify(old, ".docx", detect=detect_name, vault=vault)
+    verify(qualified, ".docx", detect=detect_name, vault=vault)
+    with pytest.raises(FileProtectionError, match=SCOPE_ERROR):
+        verify(qualified, ".docx", detect=detect_name, vault=Vault())
+    tampered = _replace_qualified_part(qualified, part, b"public-control", name.encode())
+    with pytest.raises(FileProtectionError, match=RESIDUE_ERROR):
+        verify(tampered, ".docx", detect=detect_name, vault=vault)
+    stripped = _replace_qualified_part(qualified, part, b"public-control", b"public-control")
+    with ZipFile(io.BytesIO(stripped)) as archive:
+        assert archive.comment
+    stripped = stripped[: -(len(archive.comment) + 2)] + b"\x00\x00"
+    with pytest.raises(FileProtectionError, match=SCOPE_ERROR):
+        verify(stripped, ".docx", detect=detect_name, vault=vault)
+
+
+def test_qualification_masks_korean_compounds_but_keeps_unrelated_latin_substrings() -> None:
+    _require_office_qualification()
+    texts = ("seed 김구 Ann", "담당자김구에게", "김구Jr", "Joanna Annual", "Ann")
+    source = _docx("".join(f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>" for text in texts))
+    vault = Vault()
+
+    def seed(text: str) -> list[tuple[int, int]]:
+        return [(5, 7), (8, 11)] if text == texts[0] else []
+
+    issued, _ = mask(source, ".docx", detect=seed, vault=vault)
+    with ZipFile(io.BytesIO(issued)) as archive:
+        assert b"Joanna Annual" in archive.read("word/document.xml")
+        assert "김구".encode() not in archive.read("word/document.xml")
+    recovered, report = restore(issued, ".docx", vault=vault)
+    with ZipFile(io.BytesIO(recovered)) as archive:
+        assert [
+            "".join(node.itertext())
+            for node in etree.fromstring(archive.read("word/document.xml")).iter(_WORD + "t")
+        ] == list(texts)
+    assert report.unresolved == 0
+
+
+@pytest.mark.parametrize("fmt", ["docx", "xlsx"])
+def test_qualification_suspends_external_link_and_restores_exact_target(fmt) -> None:
+    _require_office_qualification()
+    target = "https://example.test/contact?q=John+Sm%2569th"
+    if fmt == "docx":
+        part = "word/_rels/document.xml.rels"
+        source = _docx(
+            f'<w:p xmlns:r="{_OFFICE_RELS}"><w:hyperlink r:id="rId2">'
+            "<w:r><w:t>Contact</w:t></w:r></w:hyperlink></w:p>"
+        )
+        source = _with_office_parts(
+            source,
+            {
+                part: (
+                    f'<Relationships xmlns="{_PACKAGE_RELS}"><Relationship Id="rId2" '
+                    f'Type="{_OFFICE_RELS}/hyperlink" Target="{target}" TargetMode="External"/>'
+                    "</Relationships>"
+                ).encode()
+            },
+        )
+    else:
+        part = _SHEET_RELS
+        source = _editor_workbook(hyperlink=target, external=True)
+    vault = Vault()
+    issued, _ = mask(source, "." + fmt, detect=_find, vault=vault)
+    with ZipFile(io.BytesIO(issued)) as archive:
+        rel = etree.fromstring(archive.read(part)).find(f"{_PR}Relationship")
+        placeholder = rel.attrib["Target"]
+        assert placeholder.startswith("about:blank#pooka-link-")
+    tampered = _replace_qualified_part(issued, part, placeholder.encode(), target.encode())
+    with pytest.raises(FileProtectionError, match="외부 링크"):
+        verify(tampered, "." + fmt, detect=_find, vault=vault)
+    recovered, report = restore(issued, "." + fmt, vault=vault)
+    assert report.unresolved == 0
+    with ZipFile(io.BytesIO(recovered)) as archive:
+        assert (
+            etree.fromstring(archive.read(part)).find(f"{_PR}Relationship").get("Target") == target
+        )
 
 
 @pytest.mark.parametrize("field", ["PAGE", "NUMPAGES", "PAGE \\* MERGEFORMAT"])

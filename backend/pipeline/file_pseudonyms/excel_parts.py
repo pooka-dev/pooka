@@ -360,7 +360,12 @@ def _remove_abs_path(root: etree._Element, result: ResaveParts) -> None:
 
 
 def _relationships(
-    root: etree._Element, name: str, valid_id: re.Pattern[str], *, strict_namespaces: bool = False
+    root: etree._Element,
+    name: str,
+    valid_id: re.Pattern[str],
+    *,
+    strict_namespaces: bool = False,
+    allow_external_hyperlinks: bool = False,
 ) -> dict[str, etree._Element]:
     result = {}
     if (
@@ -373,7 +378,14 @@ def _relationships(
         if (
             node.tag != _PR + "Relationship"
             or set(node.attrib) - {"Id", "Type", "Target", "TargetMode"}
-            or node.get("TargetMode", "Internal") != "Internal"
+            or (
+                node.get("TargetMode", "Internal") != "Internal"
+                and not (
+                    allow_external_hyperlinks
+                    and node.get("TargetMode") == "External"
+                    and node.get("Type") == HYPERLINK_REL
+                )
+            )
             or not all(node.get(key) for key in ("Id", "Type", "Target"))
             or len(node)
             or _mixed_text(node)
@@ -621,9 +633,16 @@ def _worksheet_relationships(
     valid_id: re.Pattern[str],
     unclaimed_printers: set[str],
     result: ResaveParts,
+    allow_external_hyperlinks: bool,
 ) -> None:
     root = _open_part(read, name, _PR + "Relationships")
-    rels = _relationships(root, name, valid_id, strict_namespaces=True)
+    rels = _relationships(
+        root,
+        name,
+        valid_id,
+        strict_namespaces=True,
+        allow_external_hyperlinks=allow_external_hyperlinks,
+    )
     sheet = _open_part(read, sheet_name, _X + "worksheet")
     ids = _worksheet_ids(sheet, sheet_name)
     if set(ids) != set(rels):
@@ -634,7 +653,8 @@ def _worksheet_relationships(
         node = ids[ident]
         parent = node.getparent()
         if kind == HYPERLINK_REL and _internal_hyperlink(node, sheet):
-            _target(value, "xl/worksheets/", _SHEET, workbook_sheets, name)
+            if entry.get("TargetMode") != "External":
+                _target(value, "xl/worksheets/", _SHEET, workbook_sheets, name)
         elif (
             kind == _PRINTER_REL
             and node.tag == _X + "pageSetup"
@@ -755,6 +775,7 @@ def prepare_xlsx(
     valid_id: re.Pattern[str],
     *,
     remove_printers: bool,
+    allow_external_hyperlinks: bool = False,
 ) -> ResaveParts:
     result = ResaveParts()
     printers = {name for name in names if PRINTER.fullmatch(name)}
@@ -807,7 +828,14 @@ def prepare_xlsx(
         if sheet_name not in workbook_sheets:
             raise unsupported(name)
         _worksheet_relationships(
-            read, name, sheet_name, workbook_sheets, valid_id, unclaimed, result
+            read,
+            name,
+            sheet_name,
+            workbook_sheets,
+            valid_id,
+            unclaimed,
+            result,
+            allow_external_hyperlinks,
         )
     if unclaimed:
         raise unsupported(min(unclaimed))
