@@ -325,7 +325,7 @@ def _assert_public_editor_cells(data: bytes) -> None:
 
 
 def test_excel_resave_verifies_calculation_chain() -> None:
-    chain = '<c r="C4" i="1" l="0" s="true" a="1"/>'
+    chain = '<c r="C4" i="1" l="0" s="true" a="0"/>'
     source = _editor_workbook(chain=chain)
     vault = Vault()
     copy, _ = mask(source, ".xlsx", detect=_find, vault=vault)
@@ -436,6 +436,72 @@ def test_excel_resave_rejects_unresolved_path_residue(private: str) -> None:
 def test_excel_resave_rejects_invalid_calc_chain(cell: str) -> None:
     with pytest.raises(FileProtectionError, match=r"\[xl/calcChain\.xml\]"):
         mask(_editor_workbook(chain=cell), ".xlsx", detect=_find, vault=Vault())
+
+
+def _array_editor_workbook(chain: str, ref: str = "C4:D4") -> bytes:
+    source = _editor_workbook(chain=chain)
+    source = _edit_xlsx_part(
+        source, _SHEET, b"<x:f>B4*1.1</x:f>", f'<x:f t="array" ref="{ref}">B4*1.1</x:f>'.encode()
+    )
+    return _edit_xlsx_part(
+        source,
+        _SHEET,
+        b"</x:row></x:sheetData>",
+        b'<x:c r="D4"><x:v>12600</x:v></x:c></x:row></x:sheetData>',
+    )
+
+
+def test_excel_resave_preserves_array_chain_master_child_and_cached_member() -> None:
+    chain = '<c r="C4" i="1" a="1"/><c r="C4" s="true"/><c r="D4"/>'
+    source = _array_editor_workbook(chain)
+    vault = Vault()
+    copy, _ = mask(source, ".xlsx", detect=_find, vault=vault)
+    verify(copy, ".xlsx", detect=_find, vault=vault)
+    restored, _ = restore(copy, ".xlsx", vault=vault)
+    for data in (copy, restored):
+        _assert_public_editor_cells(data)
+        with ZipFile(io.BytesIO(data)) as archive:
+            assert chain.encode() in archive.read(_CALC_CHAIN)
+            sheet = etree.fromstring(archive.read(_SHEET))
+            assert sheet.find(f'.//{_X}c[@r="C4"]/{_X}f').attrib == {"t": "array", "ref": "C4:D4"}
+            assert sheet.find(f'.//{_X}c[@r="D4"]/{_X}f') is None
+            assert sheet.findtext(f'.//{_X}c[@r="D4"]/{_X}v') == "12600"
+
+
+@pytest.mark.parametrize(
+    "chain, ref",
+    [
+        ('<c r="C4" i="1" a="1"/><c r="C4" a="true"/>', "C4:D4"),
+        ('<c r="C4" i="1" a="1"/><c r="C4" s="1"/><c r="C4"/>', "C4:D4"),
+        ('<c r="C4" i="1" a="1"/><c r="C4" s="1"/>', "B4:D4"),
+        ('<c r="C4" i="1" a="1"/><c r="C4" s="1"/>', "C4:XFE1048576"),
+        ('<c r="C4" i="1" a="1"/><c r="D4"/>', "C4:C5"),
+        ('<c r="C4" i="1" a="1"/><c r="E4"/>', "C4:E4"),
+        ('<c r="C4" i="1" a="1"/><c r="D4" a="1"/>', "C4:D4"),
+        ('<c r="C4" i="1" a="1"/><c r="D4"/>', "C4:D4,PRIVATE"),
+    ],
+)
+def test_excel_resave_rejects_ambiguous_array_chain_entries(chain: str, ref: str) -> None:
+    with pytest.raises(FileProtectionError, match=r"\[xl/calcChain\.xml\]"):
+        mask(_array_editor_workbook(chain, ref), ".xlsx", detect=_find, vault=Vault())
+
+
+def test_excel_resave_rejects_array_chain_marks_on_an_ordinary_duplicate_cell() -> None:
+    source = _editor_workbook(chain='<c r="C4" i="1" a="1"/><c r="C4" s="1"/>')
+    with pytest.raises(FileProtectionError, match=r"\[xl/calcChain\.xml\]"):
+        mask(source, ".xlsx", detect=_find, vault=Vault())
+
+
+def test_excel_resave_rejects_a_cached_member_in_overlapping_array_ranges() -> None:
+    source = _array_editor_workbook('<c r="C4" i="1" a="1"/><c r="D4"/>')
+    source = _edit_xlsx_part(
+        source,
+        _SHEET,
+        b'<x:c r="B4" s="2"><x:v>',
+        b'<x:c r="B4" s="2"><x:f t="array" ref="B4:D4">1+2</x:f><x:v>',
+    )
+    with pytest.raises(FileProtectionError, match=r"\[xl/calcChain\.xml\]"):
+        mask(source, ".xlsx", detect=_find, vault=Vault())
 
 
 @pytest.mark.parametrize(
@@ -567,9 +633,9 @@ def test_excel_resave_masks_identifiers_with_boundary_normalization(
         ] == list(repeats)
 
 
-def test_excel_resave_does_not_treat_latin_substrings_as_identity_tokens() -> None:
+def test_excel_resave_applies_token_boundaries_to_account_components() -> None:
     source = _native_path_workbook(
-        "/Users/minsu/Downloads/", repeats=("min", "adminsupport", "minsu")
+        "/Users/qzadmin_minsu/Downloads/", repeats=("min", "adminsupport", "minsu")
     )
     vault = Vault()
     copy, report = mask(source, ".xlsx", detect=lambda _: [], vault=vault)
@@ -578,6 +644,78 @@ def test_excel_resave_does_not_treat_latin_substrings_as_identity_tokens() -> No
         sheet = etree.fromstring(archive.read(_SHEET))
         assert sheet.findtext(f'.//{_X}c[@r="D4"]/{_X}v') == "min"
         assert sheet.findtext(f'.//{_X}c[@r="E4"]/{_X}v') == "adminsupport"
+
+
+@pytest.mark.parametrize(
+    "path, repeats",
+    [
+        (_MAC_SAVE_PATH, ("qzsyntheticacct1", "q\u0301zsyntheticacct", "preqzsyntheticacctpost")),
+        ("/Users/가나/Desktop/", ("가나님", "가나이므로")),
+        ("C:\\Users\\2023001\\2026\\", ("사번2023001A", "2023001")),
+        (r"\\fileserver\home$\kimminsu", ("kimminsu2026",)),
+        (r"\\corp-fs\profiles\kimminsu", ("kimminsu2",)),
+        ("file://fileserver/share/kim%20minsu/", ("kim minsu2026",)),
+        ("/home/x/문서/", ("x", "excel")),
+        (r"C:\Documents and Settings\kimminsu\Desktop", ("kimminsu",)),
+        ("/Volumes/KimMinsu/Projects/", ("KimMinsu",)),
+        ("/가상계정/자료/", ("가상계정님",)),
+        (r"D:\가상인명\업무", ("가상인명씨",)),
+        (r"E:\가상인명_인사기록", ("가상인명_인사기록2026",)),
+        ("/Users/Shared/보고서/", ("/Users/Shared/보고서/", "/Users/Shared/보고서")),
+    ],
+)
+def test_excel_resave_protects_complete_path_identities_attached_to_other_text(
+    path: str, repeats: tuple[str, ...]
+) -> None:
+    source = _native_path_workbook(path, repeats=repeats)
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=lambda _: [], vault=vault)
+    expected = len(repeats) - repeats.count("excel")
+    assert report.changed == expected
+    with ZipFile(io.BytesIO(copy)) as archive:
+        sheet = etree.fromstring(archive.read(_SHEET))
+        for col, original in zip("DEF", repeats, strict=False):
+            result = sheet.findtext(f'.//{_X}c[@r="{col}4"]/{_X}v')
+            assert (result == original) is (original == "excel")
+    restored, recovery = restore(copy, ".xlsx", vault=vault)
+    assert recovery.changed == expected and not recovery.unresolved
+    with ZipFile(io.BytesIO(restored)) as archive:
+        sheet = etree.fromstring(archive.read(_SHEET))
+        for col, original in zip("DEF", repeats, strict=False):
+            assert sheet.findtext(f'.//{_X}c[@r="{col}4"]/{_X}v') == original
+
+
+@pytest.mark.parametrize(
+    "path, public",
+    [
+        ("/Users/Shared/보고서/", "Shared"),
+        ("/Users/Desktop/2026/", "Desktop"),
+        ("/Users/qzsyntheticacct/2026/보고서/", "2026"),
+        (r"D:\2026\Downloads", "2026"),
+        ("D:\\Downloads\\", "Downloads"),
+    ],
+)
+def test_excel_resave_excludes_system_folders_and_unassigned_years(path: str, public: str) -> None:
+    source = _native_path_workbook(path, repeats=(public,))
+    copy, report = mask(source, ".xlsx", detect=lambda _: [], vault=Vault())
+    assert report.changed == 0
+    with ZipFile(io.BytesIO(copy)) as archive:
+        sheet = etree.fromstring(archive.read(_SHEET))
+        assert sheet.findtext(f'.//{_X}c[@r="D4"]/{_X}v') == public
+
+
+@pytest.mark.parametrize(
+    "private", ["qzsyntheticacct1", "q\u0301zsyntheticacct", "qzsynthetic%61cct1"]
+)
+def test_excel_resave_blocks_embedded_identities_in_immutable_values(private: str) -> None:
+    source = _edit_xlsx_part(
+        _native_path_workbook(_MAC_SAVE_PATH),
+        _WORKBOOK,
+        b'name="Sheet1"',
+        f'name="{private}"'.encode(),
+    )
+    with pytest.raises(FileProtectionError, match=r"\[xl/workbook\.xml#absPath\]"):
+        mask(source, ".xlsx", detect=lambda _: [], vault=Vault())
 
 
 def test_excel_resave_keeps_validated_package_structure_outside_path_residue_checks() -> None:
