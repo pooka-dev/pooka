@@ -7332,9 +7332,8 @@ def _replace_qualified_part(data: bytes, part: str, old: bytes, new: bytes) -> b
     ("fmt", "attribute", "public_value", "detected_value", "invalid_value"),
     [
         ("docx", "w:val", "Footer", "Footer", "Footer Outside"),
-        ("hwpx", "xmlVersion", "5.1", ".", "5.1 ."),
-        ("hwpx", "buildNumber", "9", "9", "9 Outside"),
-        ("xlsx", "Id", "rId7", "7", "rId7 7"),
+        ("hwpx", "xmlVersion", "1.4", "1.4", "1.4 Outside"),
+        ("hwpx", "buildNumber", "1", "1", "1 Outside"),
     ],
 )
 def test_qualification_validates_structural_values_before_skipping_repeats(
@@ -7392,13 +7391,6 @@ def test_qualification_validates_structural_values_before_skipping_repeats(
                 ).encode(),
             },
         )
-    else:
-        part = "_rels/.rels"
-        source = _xlsx_with_cells({1: [("A1", "str", seed, "")]})
-        with ZipFile(io.BytesIO(source)) as archive:
-            relationships = etree.fromstring(archive.read(part))
-        relationships.find(f"{_PR}Relationship").set("Id", public_value)
-        source = _with_office_parts(source, {part: etree.tostring(relationships)})
 
     def detect_seed(text: str) -> list[tuple[int, int]]:
         return [(5, len(seed))] if text == seed else []
@@ -7426,6 +7418,252 @@ def test_qualification_validates_structural_values_before_skipping_repeats(
         mask(source, suffix, detect=detect_field, detect_structure=detect_field, vault=Vault())
     with pytest.raises(FileProtectionError):
         verify(issued, suffix, detect=detect_field, detect_structure=detect_field, vault=vault)
+
+
+@pytest.mark.parametrize(
+    ("control", "name", "before"),
+    [
+        ("<w:tab/>", "John Smith", True),
+        ("<w:br/>", "John Smith", True),
+        ('<w:ptab w:alignment="right" w:relativeTo="margin" w:leader="none"/>', "Right", True),
+        ("<w:tab/>", "Kim", True),
+        ("<w:tab/>", "jsmith@example.test", True),
+        ("<w:tab/>", "John Smith", False),
+        ("<w:cr/>", "John Smith", False),
+        ('<w:sym w:font="Symbol" w:char="F0B7"/>', "John Smith", True),
+    ],
+)
+def test_qualification_matches_word_originals_at_controls(
+    control: str, name: str, before: bool
+) -> None:
+    _require_office_qualification()
+    seed = "seed " + name
+    left, right = ("Manager", name) if before else (name, "Manager")
+    source = _docx(
+        f"<w:p><w:r><w:t>{seed}</w:t></w:r></w:p>"
+        f"<w:p><w:r><w:t>{left}</w:t>{control}<w:t>{right}</w:t></w:r></w:p>"
+    )
+    vault = Vault()
+
+    def detect(text: str) -> list[tuple[int, int]]:
+        return [(5, len(seed))] if text == seed else []
+
+    issued, _ = mask(source, ".docx", detect=detect, vault=vault)
+    verify(issued, ".docx", detect=detect, vault=vault)
+    with ZipFile(io.BytesIO(issued)) as archive:
+        xml = archive.read("word/document.xml")
+        token = re.findall(rb"\[FILE_PII_[a-f0-9]{32}\]", xml)[-1]
+        assert name.encode() not in xml
+        assert control.encode().split()[0].removesuffix(b"/>") in xml
+    edited = _replace_qualified_part(issued, "word/document.xml", token, name.encode())
+    with pytest.raises(FileProtectionError, match=RESIDUE_ERROR):
+        verify(edited, ".docx", detect=detect, vault=vault)
+
+
+@pytest.mark.parametrize("name", ["John Smith", "JohnSmith"])
+def test_qualification_rejects_word_match_crossing_control(name: str) -> None:
+    _require_office_qualification()
+    seed = "seed " + name
+    source = _docx(
+        f"<w:p><w:r><w:t>{seed}</w:t></w:r></w:p>"
+        "<w:p><w:r><w:t>John</w:t><w:br/><w:t>Smith</w:t></w:r></w:p>"
+    )
+
+    def detect(text: str) -> list[tuple[int, int]]:
+        return [(5, len(seed))] if text == seed else []
+
+    with pytest.raises(FileProtectionError):
+        mask(source, ".docx", detect=detect, vault=Vault())
+
+
+@pytest.mark.parametrize("marker", ["_x0009_", "&#10;", "&amp;P"])
+def test_qualification_checks_excel_header_control_views(marker: str) -> None:
+    _require_office_qualification()
+    seed = "seed John Smith"
+    source = _xlsx_with_cells({1: [("A1", "str", seed, "")]})
+    with ZipFile(io.BytesIO(source)) as archive:
+        sheet = archive.read(_SHEET).replace(
+            b"</worksheet>",
+            f"<headerFooter><oddHeader>Manager{marker}John Smith</oddHeader></headerFooter>"
+            "</worksheet>".encode(),
+        )
+    source = _with_office_parts(source, {_SHEET: sheet})
+
+    def detect(text: str) -> list[tuple[int, int]]:
+        return [(5, len(seed))] if text == seed else []
+
+    vault = Vault()
+    issued, _ = mask(source, ".xlsx", detect=detect, vault=vault)
+    verify(issued, ".xlsx", detect=detect, vault=vault)
+    with ZipFile(io.BytesIO(issued)) as archive:
+        assert b"John Smith" not in archive.read(_SHEET)
+
+
+@pytest.mark.parametrize("control", ["tab", "lineBreak", "fieldBegin", "fieldEnd"])
+def test_qualification_rejects_hwpx_original_after_inline_control(control: str) -> None:
+    _require_office_qualification()
+    part = "Contents/section0.xml"
+    seed = "seed John Smith"
+    source = _hwpx_sample()
+    with ZipFile(io.BytesIO(source)) as archive:
+        section = etree.fromstring(archive.read(part))
+    text = section.find(".//{*}t")
+    text.text = seed
+    namespace = "{" + etree.QName(text).namespace + "}"
+    paragraph = etree.SubElement(section, namespace + "p")
+    run = etree.SubElement(paragraph, namespace + "run")
+    mixed = etree.SubElement(run, namespace + "t")
+    mixed.text = "Manager"
+    etree.SubElement(mixed, namespace + control).tail = "John Smith"
+    source = _with_office_parts(source, {part: etree.tostring(section)})
+
+    def detect(value: str) -> list[tuple[int, int]]:
+        return [(5, len(seed))] if value == seed else []
+
+    with pytest.raises(FileProtectionError, match=RESIDUE_ERROR):
+        mask(source, ".hwpx", detect=detect, vault=Vault())
+
+
+def test_qualification_rejects_payload_after_copy_reference() -> None:
+    _require_office_qualification()
+    vault = Vault()
+    issued, _ = mask(_docx(), ".docx", detect=_find, vault=vault)
+    modified = io.BytesIO(issued)
+    with ZipFile(modified, "a") as archive:
+        archive.comment += _PHONE
+    with pytest.raises(FileProtectionError):
+        verify(modified.getvalue(), ".docx", detect=_find, vault=vault)
+
+
+@pytest.mark.parametrize(
+    ("kind", "identifier", "original"),
+    [
+        ("paraId", "0ABCDEF1", "0ABCDEF1"),
+        ("paraId", "12345678", "12345678"),
+        ("textId", "12345678", "12345678"),
+        ("rsid", "12345678", "12345678"),
+        ("docx", "R4111111111111111", "4111111111111111"),
+        ("xlsx", "rId1234", "1234"),
+        ("xlsx", "R4111111111111111", "4111111111111111"),
+    ],
+)
+def test_qualification_regenerates_colliding_ids_and_rejects_reinsertion(
+    kind: str, identifier: str, original: str
+) -> None:
+    _require_office_qualification()
+    seed = "seed " + original
+    linked = None
+    if kind in {"paraId", "textId", "rsid"}:
+        suffix = ".docx"
+        part = "word/document.xml"
+        if kind == "rsid":
+            attrs = f'w:rsidR="{identifier}"'
+            linked = "word/settings.xml"
+        else:
+            w14 = "http://schemas.microsoft.com/office/word/2010/wordml"
+            attrs = f'xmlns:w14="{w14}" w14:{kind}="{identifier}"'
+        source = _docx(f"<w:p {attrs}><w:r><w:t>{seed}</w:t></w:r></w:p>")
+        if linked:
+            source = _with_office_parts(
+                source,
+                {
+                    linked: (
+                        f'<w:settings xmlns:w="{_WORD[1:-1]}"><w:rsids>'
+                        f'<w:rsid w:val="{identifier}"/></w:rsids></w:settings>'
+                    ).encode()
+                },
+            )
+    elif kind == "docx":
+        suffix = ".docx"
+        part = "_rels/.rels"
+        source = _docx(f"<w:p><w:r><w:t>{seed}</w:t></w:r></w:p>")
+        source = _replace_qualified_part(source, part, b'Id="r1"', f'Id="{identifier}"'.encode())
+    else:
+        suffix = ".xlsx"
+        part = "_rels/.rels"
+        source = _xlsx_with_cells({1: [("A1", "str", seed, "")]})
+        with ZipFile(io.BytesIO(source)) as archive:
+            relationships = etree.fromstring(archive.read(part))
+        relationships.find(f"{_PR}Relationship").set("Id", identifier)
+        source = _with_office_parts(source, {part: etree.tostring(relationships)})
+
+    def detect(value: str) -> list[tuple[int, int]]:
+        return [(5, len(seed))] if value == seed else []
+
+    vault = Vault()
+    issued, _ = mask(source, suffix, detect=detect, vault=vault)
+    verify(issued, suffix, detect=detect, vault=vault)
+    (scope,) = vault.office_scopes.values()
+    (aliases,) = scope.generated_ids.values()
+    (alias,) = aliases
+    assert aliases[alias] == identifier
+    with ZipFile(io.BytesIO(issued)) as archive:
+        assert identifier.encode() not in archive.read(part)
+        if linked:
+            assert alias.encode() in archive.read(linked)
+
+    tampered = _replace_qualified_part(issued, part, alias.encode(), identifier.encode())
+    with pytest.raises(FileProtectionError, match=RESIDUE_ERROR):
+        verify(tampered, suffix, detect=detect, vault=vault)
+    if kind == "docx":
+
+        def detect_card(text: str) -> list[tuple[int, int]]:
+            return [match.span() for match in re.finditer(original, text)]
+
+        with pytest.raises(FileProtectionError):
+            mask(source, suffix, detect=detect_card, vault=Vault())
+
+    room = uuid4()
+    sealed = seal_vault(vault, room=room, revision=1, secret="test-secret")
+    reloaded = load_vault(sealed, room=room, revision=1, secret="test-secret")
+    recovered, report = restore(issued, suffix, vault=reloaded)
+    assert report.unresolved == 0
+    with ZipFile(io.BytesIO(recovered)) as archive:
+        assert identifier.encode() in archive.read(part)
+        if linked:
+            assert identifier.encode() in archive.read(linked)
+
+
+@pytest.mark.parametrize(
+    ("attribute", "original"), [("buildNumber", "4242"), ("xmlVersion", "42.42")]
+)
+def test_qualification_rejects_original_in_unlisted_hwpx_version(
+    attribute: str, original: str
+) -> None:
+    _require_office_qualification()
+    seed = "seed " + original
+    source = _hwpx_sample()
+    part = "Contents/section0.xml"
+    with ZipFile(io.BytesIO(source)) as archive:
+        section = etree.fromstring(archive.read(part))
+    section.find(".//{*}t").text = seed
+    version = (
+        '<hv:HCFVersion xmlns:hv="http://www.hancom.co.kr/hwpml/2011/version" '
+        f'application="Hancom Office Hangul" {attribute}="1"/>'
+    ).encode()
+    source = _with_office_parts(source, {part: etree.tostring(section), "version.xml": version})
+    old = f'{attribute}="1"'.encode()
+    new = f'{attribute}="{original}"'.encode()
+
+    def detect(value: str) -> list[tuple[int, int]]:
+        return [(5, len(seed))] if value == seed else []
+
+    vault = Vault()
+    issued, _ = mask(source, ".hwpx", detect=detect, vault=vault)
+    with pytest.raises(FileProtectionError, match=RESIDUE_ERROR):
+        mask(
+            _replace_qualified_part(source, "version.xml", old, new),
+            ".hwpx",
+            detect=detect,
+            vault=Vault(),
+        )
+    with pytest.raises(FileProtectionError, match=RESIDUE_ERROR):
+        verify(
+            _replace_qualified_part(issued, "version.xml", old, new),
+            ".hwpx",
+            detect=detect,
+            vault=vault,
+        )
 
 
 def test_qualification_verifies_same_copy_originals_and_preserves_old_copies(monkeypatch) -> None:
@@ -7525,7 +7763,10 @@ def test_qualification_masks_korean_compounds_but_keeps_unrelated_latin_substrin
 
 
 @pytest.mark.parametrize("fmt", ["docx", "xlsx"])
-def test_qualification_suspends_external_link_and_restores_exact_target(fmt) -> None:
+@pytest.mark.parametrize("colliding_id", [False, True])
+def test_qualification_suspends_external_link_and_restores_exact_target(
+    fmt: str, colliding_id: bool
+) -> None:
     _require_office_qualification()
     target = "https://example.test/contact?q=John+Sm%2569th"
     if fmt == "docx":
@@ -7546,21 +7787,48 @@ def test_qualification_suspends_external_link_and_restores_exact_target(fmt) -> 
         )
     else:
         part = _SHEET_RELS
-        source = _editor_workbook(hyperlink=target, external=True)
+        source = _editor_workbook(
+            hyperlink=target, external=True, repeats=("seed rId2",) if colliding_id else ()
+        )
+    source_part = "word/document.xml" if fmt == "docx" else _SHEET
+    with ZipFile(io.BytesIO(source)) as archive:
+        relation = etree.fromstring(archive.read(part)).find(f"{_PR}Relationship")
+        original_id = relation.attrib["Id"]
+        text = etree.fromstring(archive.read(source_part))
+    if colliding_id and fmt == "docx":
+        text.find(".//{*}t").text = "seed " + original_id
+        source = _with_office_parts(source, {source_part: etree.tostring(text)})
+
+    def detect(text: str) -> list[tuple[int, int]]:
+        return [(5, len(text))] if colliding_id and text == "seed " + original_id else _find(text)
+
     vault = Vault()
-    issued, _ = mask(source, "." + fmt, detect=_find, vault=vault)
+    issued, _ = mask(source, "." + fmt, detect=detect, vault=vault)
+    verify(issued, "." + fmt, detect=detect, vault=vault)
     with ZipFile(io.BytesIO(issued)) as archive:
         rel = etree.fromstring(archive.read(part)).find(f"{_PR}Relationship")
         placeholder = rel.attrib["Target"]
         assert placeholder.startswith("about:blank#pooka-link-")
+        assert (rel.attrib["Id"] != original_id) is colliding_id
+        assert (
+            etree.fromstring(archive.read(source_part))
+            .find(".//{*}hyperlink")
+            .get("{" + _OFFICE_RELS + "}id")
+            == rel.attrib["Id"]
+        )
     tampered = _replace_qualified_part(issued, part, placeholder.encode(), target.encode())
     with pytest.raises(FileProtectionError, match="외부 링크"):
         verify(tampered, "." + fmt, detect=_find, vault=vault)
     recovered, report = restore(issued, "." + fmt, vault=vault)
     assert report.unresolved == 0
     with ZipFile(io.BytesIO(recovered)) as archive:
+        rel = etree.fromstring(archive.read(part)).find(f"{_PR}Relationship")
+        assert rel.get("Target") == target and rel.get("Id") == original_id
         assert (
-            etree.fromstring(archive.read(part)).find(f"{_PR}Relationship").get("Target") == target
+            etree.fromstring(archive.read(source_part))
+            .find(".//{*}hyperlink")
+            .get("{" + _OFFICE_RELS + "}id")
+            == original_id
         )
 
 

@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import sysconfig
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib import import_module
@@ -27,6 +27,40 @@ class Matcher(Protocol):
 
 
 MatcherFactory = Callable[[Iterable[str]], Matcher]
+Separators = tuple[tuple[int, int], ...]
+
+
+def separator_views(
+    text: str, separators: Separators
+) -> Iterator[tuple[str, list[tuple[int, int]]]]:
+    """Yield visible and compact text with a map back to XML text offsets."""
+    for replacement in (" ", ""):
+        pieces = []
+        offsets = []
+        cursor = 0
+        for start, end in separators:
+            if start < cursor:
+                continue
+            pieces.extend((text[cursor:start], replacement))
+            offsets.extend((index, index + 1) for index in range(cursor, start))
+            if replacement:
+                offsets.append((start, end))
+            cursor = end
+        pieces.append(text[cursor:])
+        offsets.extend((index, index + 1) for index in range(cursor, len(text)))
+        yield "".join(pieces), offsets
+
+
+def separated_spans(
+    text: str, separators: Separators, scan: Callable[[str], Iterable[tuple[int, int]]]
+) -> Iterable[tuple[int, int]]:
+    if separators:
+        for view, offsets in separator_views(text, separators):
+            if view != text:
+                for start, end in scan(view):
+                    left, right = offsets[start][0], offsets[end - 1][1]
+                    if left < right:
+                        yield left, right
 
 
 @dataclass
@@ -34,6 +68,7 @@ class OfficeScope:
     values: tuple[str, ...]
     links: dict[str, tuple[str, str, str]] = field(default_factory=dict)
     tokens: frozenset[str] = frozenset()
+    generated_ids: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 @lru_cache(maxsize=2)

@@ -34,6 +34,7 @@ from pipeline.file_pseudonyms.excel_parts import (
     prepare_xlsx,
     validate_sheet_metadata_cell,
 )
+from pipeline.file_pseudonyms.known_values import Separators
 from pipeline.file_pseudonyms.office_links import LinkTransform
 
 from . import (
@@ -69,6 +70,17 @@ _EXCEL_HEADER_CODE = re.compile(
     r"|[PNDTFZAGBIUSEXYOH])"
 )
 _EXCEL_HEADER_WHITESPACE = {"_x0009_": "\t", "_x000a_": "\n", "_x000d_": "\r"}
+_EXCEL_TEXT_CONTROL = re.compile(r"_[xX][0-9a-fA-F]{4}_|[\r\n\t]")
+
+
+def _excel_text_separators(text: str) -> Separators:
+    return tuple(
+        match.span()
+        for match in _EXCEL_TEXT_CONTROL.finditer(text)
+        if match[0] in "\r\n\t" or match[0].lower() in _EXCEL_HEADER_WHITESPACE
+    )
+
+
 _EXCEL_HEADER_FONTS = {
     "-",
     "calibri",
@@ -547,6 +559,7 @@ class EditorMetadata(NamedTuple):
 
 
 ObserveEditorMetadata = Callable[[EditorMetadata], None]
+RewriteIds = Callable[[str, set[str]], dict[str, str]]
 
 
 class Transform(Protocol):
@@ -562,13 +575,14 @@ class Transform(Protocol):
         path_value: bool = True,
         number_token: bool = False,
         whole_value_views: tuple[str, ...] | None = None,
+        separators: Separators = (),
+        residue_only: bool = False,
         force_token: bool = False,
         hwpx_id: str = "",
     ) -> Edits: ...
 
 
 class InspectStructure(Protocol):
-    # A successful structural check may omit only the comparison with propagated originals.
     def __call__(
         self,
         text: str,
@@ -580,7 +594,7 @@ class InspectStructure(Protocol):
         exact: bool = False,
         path_value: bool = False,
         sensitive: bool = False,
-        check_known: bool = True,
+        fixed_value: bool = False,
     ) -> None: ...
 
 
@@ -701,6 +715,8 @@ def _parts(
     write_office_comment: Callable[[bytes], bytes] | None,
     remove_hwpx_preview_text: bool,
     transform_link: LinkTransform | None,
+    rewrite_ids: RewriteIds | None,
+    id_residue: Callable[[str], bool] | None,
 ) -> bytes:
     required, part_pattern = _PARTS[suffix]
     output = io.BytesIO()
@@ -809,7 +825,9 @@ def _parts(
 
         def root_for(part_name: str) -> etree._Element:
             if part_name not in roots:
-                roots[part_name] = _parse_xml(read_part(part_name), part_name)
+                roots[part_name] = _parse_xml(
+                    updated.get(part_name) or read_part(part_name), part_name
+                )
             return roots[part_name]
 
         if suffix == ".docx":
@@ -957,21 +975,20 @@ def _parts(
                             ) and key in node.attrib:
                                 generated_fields.append((node, key))
         if suffix == ".hwpx":
-            for table, key in generated_fields:
-                if table.tag == _HP + "tbl":
-                    values = word_catalogue.table_id(table.get(key))
-                    if not values or not references.valid(word_catalogue.table_id, values[-1]):
-                        raise FileProtectionError("검사할 수 없는 문서 구조 속성입니다.")
-                    for value in values:
-                        inspect_structure(
-                            value, term_only=True, value=True, path_value=True, check_known=False
-                        )
+            if id_residue is None:
+                _inspect_hwpx_table_ids(generated_fields, references, inspect_structure)
             target.comment = hwpx_resave.rewrite_ids(
-                generated_fields, comment, transform, require_map=require_hwpx_id_map
+                generated_fields,
+                comment,
+                transform,
+                require_map=require_hwpx_id_map,
+                id_residue=id_residue,
             )
             references.tables.clear()
             for story in sections:
                 references.load_tables(story)
+            if id_residue is not None:
+                _inspect_hwpx_table_ids(generated_fields, references, inspect_structure)
         if (
             suffix == ".hwpx"
             and "Contents/header.xml" in names
@@ -987,6 +1004,8 @@ def _parts(
         ):
             references.numbering_bound = True
             references.load(root_for("word/numbering.xml"))
+        if rewrite_ids is not None and suffix in {".docx", ".xlsx"}:
+            _rewrite_ooxml_ids(suffix, names, root_for, references, rewrite_ids)
         excel_parts = {}
         for part in checked_items:
             name = part.filename
@@ -1077,6 +1096,84 @@ def _parts(
             if len(target.comment) > 65535:
                 raise FileProtectionError("가명 사본의 ZIP 주석 한도를 초과했습니다.")
     return output.getvalue()
+
+
+def _inspect_hwpx_table_ids(
+    fields: list[tuple[etree._Element, str]],
+    references: word_catalogue.References,
+    inspect: InspectStructure,
+) -> None:
+    for node, key in fields:
+        if node.tag == _HP + "tbl":
+            views = word_catalogue.table_id(node.get(key))
+            if not views or not references.valid(word_catalogue.table_id, views[-1]):
+                raise FileProtectionError("검사할 수 없는 문서 구조 속성입니다.")
+            for value in views:
+                inspect(value, term_only=True, value=True, path_value=True)
+
+
+def _rewrite_ooxml_ids(
+    suffix: str,
+    names: set[str],
+    root_for: Callable[[str], etree._Element],
+    references: word_catalogue.References,
+    rewrite_ids: RewriteIds,
+) -> None:
+    relationship = "{" + _PACKAGE_REL + "}Relationship"
+    relationship_attribute = "{" + _OFFICE_REL + "}"
+    for name in sorted(part for part in names if part.endswith(".rels")):
+        root = root_for(name)
+        if root.tag != "{" + _PACKAGE_REL + "}Relationships":
+            continue
+        fields = [
+            node for node in root if node.tag == relationship and _ID.fullmatch(node.get("Id", ""))
+        ]
+        ids = {node.attrib["Id"] for node in fields}
+        replacements = rewrite_ids(name, ids)
+        if not replacements:
+            continue
+        if len(fields) != len(root) or len(ids) != len(fields):
+            raise _unsupported(name)
+        if name != "_rels/.rels":
+            part = name.replace("/_rels/", "/").removesuffix(".rels")
+            if part == name or part not in names:
+                raise _unsupported(name)
+            for node in root_for(part).iter():
+                for key, value in node.attrib.items():
+                    if value in replacements:
+                        if not key.startswith(relationship_attribute):
+                            raise _unsupported(name)
+                        node.set(key, replacements[value])
+                    elif key.startswith(relationship_attribute) and value in replacements.values():
+                        # Do not bind a previously dangling reference to a newly generated ID.
+                        raise _unsupported(name)
+        for node in fields:
+            if node.attrib["Id"] in replacements:
+                node.set("Id", replacements[node.attrib["Id"]])
+
+    if suffix != ".docx":
+        return
+    fields_by_kind: dict[str, list[tuple[etree._Element, str, str]]] = {}
+    for name in sorted(
+        part for part in names if part.startswith("word/") and part.endswith(".xml")
+    ):
+        catalogue = word_catalogue.Part.for_xml(name, references)
+        if catalogue is None:
+            continue
+        for node in root_for(name).iter():
+            for key, parser in catalogue.attributes(node).items():
+                if key in node.attrib and (kind := word_catalogue.generated_word_id(parser, key)):
+                    value = node.attrib[key]
+                    catalogue.views(parser, value)
+                    fields_by_kind.setdefault(kind, []).append((node, key, value))
+    for kind, fields in fields_by_kind.items():
+        ids = {value for _, _, value in fields}
+        replacements = rewrite_ids(kind, ids)
+        if replacements and len(ids) != len({value.upper() for value in ids}):
+            raise _unsupported()
+        for node, key, value in fields:
+            if value in replacements:
+                node.set(key, replacements[value])
 
 
 def _reference(value: str, attribute: str, name: str, names: set[str]) -> bool:
@@ -1199,7 +1296,7 @@ def _inspect_cell_value(
         transform(f"{int(text):,}", False)
     else:
         editable = cell_type == "str" and parent.find(_X + "f") is None
-        if edits := transform(text, editable):
+        if edits := transform(text, editable, separators=_excel_text_separators(text)):
             node.text = _apply(text, edits)
     return True
 
@@ -1328,21 +1425,11 @@ def _inspect_typed_value(
     *,
     exact: bool = False,
     labels: excel_numbers.IdentifierLabel = excel_numbers.IdentifierLabel.NONE,
-    check_known: bool = True,
 ) -> None:
     alternatives, identifier = excel_numbers.identifier_views(value, labels=labels)
-    inspect_structure(
-        value,
-        value=True,
-        sensitive=identifier,
-        exact=exact,
-        path_value=True,
-        check_known=check_known,
-    )
+    inspect_structure(value, value=True, sensitive=identifier, exact=exact, path_value=True)
     for alternate in alternatives:
-        inspect_structure(
-            alternate, value=True, exact=exact, path_value=True, check_known=check_known
-        )
+        inspect_structure(alternate, value=True, exact=exact, path_value=True)
 
 
 def _inspect_word_value(
@@ -1351,10 +1438,8 @@ def _inspect_word_value(
     value: str,
     inspect_structure: InspectStructure,
     labels: excel_numbers.IdentifierLabel,
-    *,
-    check_known: bool = True,
 ) -> None:
-    _inspect_typed_value(value, inspect_structure, labels=labels, check_known=check_known)
+    _inspect_typed_value(value, inspect_structure, labels=labels)
     digits = value.removeprefix("-")
     if not digits.isascii() or not digits.isdecimal():
         return
@@ -2365,6 +2450,28 @@ def _grouped_integer_styles(root: etree._Element) -> set[str]:
     }
 
 
+_HWP_CONTROLS = frozenset(_HP + name for name in ("tab", "lineBreak", "fieldBegin", "fieldEnd"))
+
+
+def _inspect_hwpx_control_text(paragraph: etree._Element, transform: Transform) -> None:
+    chunks = []
+    separators = []
+    offset = 0
+    for node in paragraph.iterdescendants(_HP + "t", *_HWP_CONTROLS):
+        if next(node.iterancestors(_HP + "p"), None) is not paragraph:
+            continue
+        if node.tag in _HWP_CONTROLS:
+            separators.append((offset, offset))
+            text = node.tail if node.getparent().tag == _HP + "t" else None
+        else:
+            text = node.text
+        if text:
+            chunks.append(text)
+            offset += len(text)
+    if separators:
+        transform("".join(chunks), False, separators=tuple(separators), residue_only=True)
+
+
 def _replace_group(nodes: list[etree._Element], transform: Transform) -> None:
     # VeilKit's Word adapter treats discretionary hyphens as zero-width, and
     # nonbreaking hyphens as literal hyphens in the logical text.
@@ -2372,10 +2479,19 @@ def _replace_group(nodes: list[etree._Element], transform: Transform) -> None:
     run_boundaries = []
     view_boundaries = []
     previous_run = None
+    field = None
+    separators = []
     filename_spans = []
     phonetic = False
     offset = 0
     for node in nodes:
+        if node.tag in _WORD_BREAKS:
+            separators.append((offset, offset))
+        elif node.tag in {_W + "t", _W + "delText"}:
+            current_field = next(node.iterancestors(_W + "fldSimple"), None)
+            if current_field is not field:
+                separators.append((offset, offset))
+                field = current_field
         if node.tag in _WORD_HYPHENS or node.tag in _WORD_BREAKS:
             if (
                 len(node)
@@ -2392,6 +2508,7 @@ def _replace_group(nodes: list[etree._Element], transform: Transform) -> None:
             run_boundaries.append(offset)
             if phonetic != is_phonetic:
                 view_boundaries.append(offset)
+                separators.append((offset, offset))
         if node.tag == _W + "t":
             run = node.getparent()
             if (
@@ -2418,6 +2535,8 @@ def _replace_group(nodes: list[etree._Element], transform: Transform) -> None:
         offset += len(text)
     original = "".join(runs)
     # Phonetic text is a separate view of the base text. Scan both views as well as their join.
+    if nodes and nodes[0].tag == _X + "t":
+        separators.extend(_excel_text_separators(original))
     if not original or not (
         edits := transform(
             original,
@@ -2425,6 +2544,7 @@ def _replace_group(nodes: list[etree._Element], transform: Transform) -> None:
             raw_spans=filename_spans,
             run_boundaries=tuple(sorted({b for b in run_boundaries if 0 < b < offset})),
             view_boundaries=tuple(dict.fromkeys(view_boundaries)),
+            separators=tuple(sorted(set(separators))),
         )
     ):
         return
@@ -2559,6 +2679,7 @@ def _replace_excel_header(
         raise FileProtectionError("머리말 또는 바닥말 코드에 안전하게 가릴 수 없는 값이 있습니다.")
 
     sections: dict[str, list[_HeaderRun]] = {}
+    field_offsets: dict[str, list[int]] = {}
     section = "C"
     cursor = 0
     for code in codes:
@@ -2572,6 +2693,8 @@ def _replace_excel_header(
         else:
             if code["section"]:
                 section = code["section"]
+            elif code[0] in {"&P", "&N", "&D", "&T", "&F", "&Z", "&A", "&G"}:
+                field_offsets.setdefault(section, []).append(code.start())
             if font := code["font"]:
                 _inspect_header_font(font, transform, inspect_structure)
             elif number := code["number"] or code["offset"] or code["color"]:
@@ -2582,7 +2705,7 @@ def _replace_excel_header(
         sections.setdefault(section, []).append(_HeaderRun(text[cursor:], cursor))
 
     edits = []
-    for runs in sections.values():
+    for section, runs in sections.items():
         logical = "".join(run.text for run in runs)
         run_ends = tuple(accumulate(len(run.text) for run in runs))
         offsets = [
@@ -2594,8 +2717,17 @@ def _replace_excel_header(
             for start, end in raw_spans
             if run.start <= start < run.start + len(run.text)
         ]
+        field_positions = [
+            sum(len(run.text) for run in runs if run.start < start)
+            for start in field_offsets.get(section, [])
+        ]
+        separators = (*_excel_text_separators(logical), *((pos, pos) for pos in field_positions))
         for start, end, replacement in transform(
-            logical, True, run_boundaries=run_ends[:-1], raw_spans=logical_raw_spans
+            logical,
+            True,
+            run_boundaries=run_ends[:-1],
+            raw_spans=logical_raw_spans,
+            separators=tuple(sorted(set(separators))),
         ):
             index = bisect_right(run_ends, start)
             if end > run_ends[index]:
@@ -2856,6 +2988,8 @@ def _xml(
             conditional_formula and (node.attrib or len(node) or not (node.text or "").strip())
         ):
             raise _unsupported(name)
+        if node.tag == _HP + "p":
+            _inspect_hwpx_control_text(node, transform)
         if nodes_to_group := _GROUPS.get(node.tag):
             nodes = [
                 child
@@ -2920,7 +3054,7 @@ def _xml(
                     else word_styles.builtin_name(val)
                 )
                 if known:
-                    inspect_structure(val, value=True, check_known=False)
+                    inspect_structure(val, value=True, fixed_value=True)
                 elif edits := transform(val, True, force_token=is_id):
                     node.set(key, _apply(val, edits))
                 continue
@@ -2938,17 +3072,15 @@ def _xml(
                 parser = word_attributes[key]
                 for view in word_part.views(parser, val):
                     if isinstance(parser, word_catalogue.StructuralLiteral):
-                        inspect_structure(
-                            view, term_only=True, value=True, path_value=True, check_known=False
-                        )
+                        inspect_structure(view, term_only=True, value=True, path_value=True)
+                    elif word_catalogue.fixed_font(parser) or node.tag == _W + "ptab":
+                        inspect_structure(view, value=True, path_value=True, fixed_value=True)
                     else:
-                        _inspect_word_value(
-                            node, key, view, inspect_structure, word_labels, check_known=False
-                        )
+                        _inspect_word_value(node, key, view, inspect_structure, word_labels)
                 continue
-            if word_catalogue.validated_version_component(name, node, key, val):
+            if word_catalogue.fixed_hcf_component(name, node, key, val):
                 inspect_structure(
-                    val, value=True, unrecognized=True, path_value=True, check_known=False
+                    val, value=True, unrecognized=True, path_value=True, fixed_value=True
                 )
                 continue
             if name == hwpx_resave.RDF_PART:
@@ -3021,7 +3153,6 @@ def _xml(
                         if is_word_theme
                         else f"검사할 수 없는 SpreadsheetML 구조 속성입니다. [{name}]"
                     )
-                protection_binary = excel_catalogue.is_protection_binary(path, key)
                 if excel_catalogue.is_cell_style_uid(path, key):
                     _inspect_structural_guid(val, inspect_structure)
                 elif (
@@ -3033,18 +3164,14 @@ def _xml(
                 elif excel_catalogue.is_validation_uid(path, key) and (
                     sequence := _EXCEL_SEQUENCE_UID.fullmatch(val)
                 ):
-                    inspect_structure(
-                        val, sequence=sequence[1], value=True, path_value=True, check_known=False
-                    )
+                    inspect_structure(val, sequence=sequence[1], value=True, path_value=True)
                 else:
                     for view in typed_views:
                         if key == "tint":
                             _inspect_tint(view, inspect_structure)
                         else:
-                            _inspect_typed_value(
-                                view, inspect_structure, exact=exact, check_known=protection_binary
-                            )
-                if protection_binary:
+                            _inspect_typed_value(view, inspect_structure, exact=exact)
+                if excel_catalogue.is_protection_binary(path, key):
                     for view in excel_catalogue.protection_text_views(val):
                         inspect_structure(view, value=True, unrecognized=True, path_value=True)
             elif custom_view and key == "guid":
@@ -3094,22 +3221,10 @@ def _xml(
                     sequence := _EXCEL_SEQUENCE_UID.fullmatch(val)
                 ):
                     # Excel pads local sequence IDs with zeros that trigger PII rules.
-                    inspect_structure(val, sequence=sequence[1], value=True, check_known=False)
+                    inspect_structure(val, sequence=sequence[1], value=True)
                 else:
-                    misplaced_relationship_id = (
-                        key == "Id"
-                        and node.tag == "{" + _PACKAGE_REL + "}Relationship"
-                        and not (
-                            name.endswith(".rels")
-                            and root.tag == "{" + _PACKAGE_REL + "}Relationships"
-                            and node.getparent() is root
-                        )
-                    )
                     inspect_structure(
-                        val,
-                        value=val not in _STYLE_ENUMS.get((node.tag, key), ()),
-                        exact=exact,
-                        check_known=misplaced_relationship_id,
+                        val, value=val not in _STYLE_ENUMS.get((node.tag, key), ()), exact=exact
                     )
             elif exact and val.strip():
                 inspect_structure(val, unrecognized=True, exact=True, path_value=True)
@@ -3299,7 +3414,8 @@ def _xml(
                 or node.tag in _CONTENT
                 or (name.startswith("docProps/") and value.localname in _TEXT_NAMES)
             )
-            if edits := transform(node.text, editable_node):
+            edits = transform(node.text, editable_node)
+            if edits:
                 node.text = _apply(node.text, edits)
         if node.tail and node.tail.strip():
             transform(node.tail, False)
@@ -3335,6 +3451,8 @@ def rewrite(
     write_office_comment: Callable[[bytes], bytes] | None = None,
     remove_hwpx_preview_text: bool = False,
     transform_link: LinkTransform | None = None,
+    rewrite_ids: RewriteIds | None = None,
+    id_residue: Callable[[str], bool] | None = None,
 ) -> bytes:
     suffix = suffix.lower()
     try:
@@ -3352,7 +3470,7 @@ def rewrite(
                 exact: bool = False,
                 path_value: bool = False,
                 sensitive: bool = False,
-                check_known: bool = True,
+                fixed_value: bool = False,
             ) -> None:
                 if inspect_structure is None:
                     if not term_only:
@@ -3367,7 +3485,7 @@ def rewrite(
                         exact=exact,
                         path_value=path_value,
                         sensitive=sensitive,
-                        check_known=check_known,
+                        fixed_value=fixed_value,
                     )
 
             def replace_header(text: str) -> str:
@@ -3392,6 +3510,8 @@ def rewrite(
                 write_office_comment=write_office_comment,
                 remove_hwpx_preview_text=remove_hwpx_preview_text,
                 transform_link=transform_link,
+                rewrite_ids=rewrite_ids,
+                id_residue=id_residue,
             )
     except (
         UnicodeError,

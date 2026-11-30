@@ -65,9 +65,13 @@ def _open(ciphertext: str, room: UUID, revision: int, secret: str) -> Vault:
         reference = OFFICE_SCOPE_REFERENCE.match(original)
         if reference is None or reference[0] in scopes:
             raise ValueError
-        values, links, tokens = json.loads(original[reference.end() :])
+        fields = json.loads(original[reference.end() :])
+        values, links, tokens = fields[:3]
+        generated_ids = fields[3] if len(fields) == 4 else {}
         if (
-            not isinstance(values, list)
+            not isinstance(fields, list)
+            or len(fields) not in {3, 4}
+            or not isinstance(values, list)
             or not isinstance(links, dict)
             or not isinstance(tokens, list)
             or not all(isinstance(token, str) for token in tokens)
@@ -83,6 +87,7 @@ def _open(ciphertext: str, room: UUID, revision: int, secret: str) -> Vault:
             tuple(values),
             {link: tuple(record) for link, record in links.items()},
             frozenset(tokens),
+            generated_ids,
         )
     return Vault(entries, excel_paths=paths, office_scopes=scopes)
 
@@ -106,7 +111,13 @@ def seal_vault(vault: Vault, *, room: UUID, revision: int, secret: str) -> str:
         vault.entries.items(),
         vault.excel_paths.items(),
         (
-            (key, json.dumps((scope.values, scope.links, sorted(scope.tokens)), ensure_ascii=False))
+            (
+                key,
+                json.dumps(
+                    (scope.values, scope.links, sorted(scope.tokens), scope.generated_ids),
+                    ensure_ascii=False,
+                ),
+            )
             for key, scope in vault.office_scopes.items()
         ),
     )

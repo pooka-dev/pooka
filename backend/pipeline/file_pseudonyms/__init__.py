@@ -1,6 +1,7 @@
 """Byte-in, byte-out file pseudonyms. Trust in the supplied detector belongs to the caller."""
 
 import re
+import secrets
 from bisect import bisect_right
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -24,7 +25,9 @@ from pipeline.file_pseudonyms.known_values import (
     SCOPE_PREFIX,
     Matcher,
     OfficeScope,
+    Separators,
     matcher_factory,
+    separated_spans,
 )
 from pipeline.file_pseudonyms.office_links import LINK_ERROR, PLACEHOLDER, validate_target
 
@@ -79,6 +82,19 @@ class Vault:
                 > _MAX_TEXT
                 or any(PLACEHOLDER.fullmatch(link) is None for link in scope.links)
                 or any(token not in self.entries for token in scope.tokens)
+                or not isinstance(scope.generated_ids, dict)
+                or any(
+                    not isinstance(kind, str)
+                    or not isinstance(aliases, dict)
+                    or any(
+                        not isinstance(alias, str)
+                        or not isinstance(original, str)
+                        or not (1 <= len(alias) <= 17 and 1 <= len(original) <= 17)
+                        for alias, original in aliases.items()
+                    )
+                    for kind, aliases in scope.generated_ids.items()
+                )
+                or sum(map(len, scope.generated_ids.values())) > _MAX_VALUES
                 for reference, scope in self.office_scopes.items()
             )
         ):
@@ -153,6 +169,45 @@ def _verified_spans(text: str, detect: Detector) -> Iterable[tuple[int, int]]:
         yield start, end
 
 
+def _office_forced_spans(
+    text: str,
+    editor_terms: EditorTerms | None,
+    path_terms: ExcelPathTerms | None,
+    has_protected_term: TermCheck | None,
+    detect_structure: Detector | None,
+) -> Iterable[Span]:
+    if editor_terms is not None:
+        yield from editor_terms.spans(text)
+    if path_terms is not None:
+        yield from path_terms.spans(text)
+    if has_protected_term is not None and has_protected_term(text):
+        if detect_structure is None:
+            raise FileProtectionError(RESIDUE_ERROR)
+        spans = list(_verified_spans(text, detect_structure))
+        if not spans:
+            raise FileProtectionError(RESIDUE_ERROR)
+        yield from spans
+
+
+def _office_value_spans(
+    text: str,
+    separators: Separators,
+    known: Matcher,
+    editor_terms: EditorTerms | None,
+    path_terms: ExcelPathTerms | None,
+    has_protected_term: TermCheck | None,
+    detect_structure: Detector | None,
+) -> Iterable[Span]:
+    def scan_view(view: str) -> Iterable[Span]:
+        yield from known.residues(view)
+        yield from _office_forced_spans(
+            view, editor_terms, path_terms, has_protected_term, detect_structure
+        )
+
+    yield from known.residues(text)
+    yield from separated_spans(text, separators, scan_view)
+
+
 def _spans_across_runs(
     text: str,
     detect: Detector,
@@ -220,6 +275,8 @@ def _skip_text(
     path_value: bool = True,
     number_token: bool = False,
     whole_value_views: tuple[str, ...] | None = None,
+    separators: Separators = (),
+    residue_only: bool = False,
     force_token: bool = False,
     hwpx_id: str = "",
 ) -> Edits:
@@ -323,11 +380,31 @@ def mask(
         path_value: bool = True,
         number_token: bool = False,
         whole_value_views: tuple[str, ...] | None = None,
+        separators: Separators = (),
+        residue_only: bool = False,
         force_token: bool = False,
         hwpx_id: str = "",
     ) -> Edits:
         nonlocal changed
-        check_input(text)
+        if not residue_only or known is not None:
+            check_input(text)
+        repeated = []
+        if known is not None and value and check_known:
+            repeated.extend(
+                _office_value_spans(
+                    text,
+                    separators,
+                    known,
+                    editor_terms,
+                    path_terms if path_value else None,
+                    has_protected_term,
+                    detect_structure,
+                )
+            )
+        if repeated and not mutable:
+            raise FileProtectionError(RESIDUE_ERROR)
+        if residue_only:
+            return []
         if path_value and path_terms is not None:
             if not mutable:
                 path_terms.reject_residue(text)
@@ -339,9 +416,6 @@ def mask(
         )
         if collecting and mutable and not raw_spans:
             remember(text, direct)
-        repeated = known.residues(text) if known is not None and value and check_known else ()
-        if repeated and not mutable:
-            raise FileProtectionError(RESIDUE_ERROR)
         detected = _merge_spans([*direct, *raw_spans, *repeated])
         if value and editor_terms is not None:
             detected = _merge_spans([*detected, *editor_terms.spans(text)])
@@ -389,7 +463,7 @@ def mask(
         exact: bool = False,
         path_value: bool = False,
         sensitive: bool = False,
-        check_known: bool = True,
+        fixed_value: bool = False,
     ) -> None:
         nonlocal inspected
         if (
@@ -407,11 +481,11 @@ def mask(
             path_terms.reject_residue(text)
         if term_only:
             check_input(text)
-            if check_known and value and known is not None and known.residues(text):
+            if not fixed_value and value and known is not None and known.residues(text):
                 raise FileProtectionError(RESIDUE_ERROR)
             return
         if sequence is not None and has_protected_term is not None:
-            if check_known and value and known is not None and known.residues(text):
+            if not fixed_value and value and known is not None and known.residues(text):
                 raise FileProtectionError(RESIDUE_ERROR)
             inspected += len(text) - len(sequence)
             text = sequence
@@ -422,9 +496,9 @@ def mask(
             False,
             detector,
             value=value and not exact,
-            check_known=check_known,
             path_value=path_value,
             raw_spans=spans,
+            check_known=not fixed_value,
         )
 
     def number_protected(number: NumericCell) -> bool:
@@ -488,6 +562,41 @@ def mask(
         changed += 1
         return placeholder
 
+    def id_residue(value: str) -> bool:
+        return known is not None and bool(known.residues(value))
+
+    def allocate_ids(kind: str, ids: set[str]) -> dict[str, str]:
+        nonlocal changed
+        if scope is None:
+            return {}
+        relationship = kind.endswith(".rels")
+        occupied = {value.upper() for value in ids}
+        replacements = {}
+        for original in sorted(ids):
+            if not id_residue(original):
+                continue
+            for _ in range(64):
+                if relationship:
+                    alias = "R" + "".join(secrets.choice("ABCDEF") for _ in range(16))
+                else:
+                    alias = "7" + "".join(secrets.choice("ABCDEF") for _ in range(7))
+                if (
+                    alias not in occupied
+                    and not id_residue(alias)
+                    and not (has_protected_term is not None and has_protected_term(alias))
+                    and not (editor_terms is not None and editor_terms.spans(alias))
+                    and not (path_terms is not None and path_terms.spans(alias))
+                ):
+                    break
+            else:
+                raise FileProtectionError(RESIDUE_ERROR)
+            replacements[original] = alias
+            occupied.add(alias)
+        if replacements:
+            scope.generated_ids[kind] = {alias: old for old, alias in replacements.items()}
+            changed += len(replacements)
+        return replacements
+
     def render(reference: bytes = b"") -> bytes:
         return rewrite(
             data,
@@ -505,6 +614,8 @@ def mask(
             else None,
             remove_hwpx_preview_text=factory is not None,
             transform_link=suspend_link if factory is not None else None,
+            rewrite_ids=allocate_ids if known is not None else None,
+            id_residue=id_residue if known is not None else None,
         )
 
     try:
@@ -619,18 +730,36 @@ def verify(
         detector: Detector,
         *,
         value: bool = True,
-        check_known: bool = True,
         run_boundaries: tuple[int, ...] = (),
         view_boundaries: tuple[int, ...] = (),
         path_value: bool = True,
+        separators: Separators = (),
+        check_known: bool = True,
+        residue_only: bool = False,
     ) -> None:
-        if check_known and value and known is not None and known.residues(text):
+        if (
+            check_known
+            and value
+            and known is not None
+            and any(
+                _office_value_spans(
+                    text,
+                    separators,
+                    known,
+                    editor_terms,
+                    path_terms if path_value else None,
+                    has_protected_term,
+                    detect_structure,
+                )
+            )
+        ):
             raise FileProtectionError(RESIDUE_ERROR)
         if value and editor_terms is not None:
             editor_terms.reject_residue(text)
         if path_value and path_terms is not None:
             path_terms.reject_residue(text)
-        _inspect_plain(text, detector, run_boundaries, view_boundaries=view_boundaries)
+        if not residue_only:
+            _inspect_plain(text, detector, run_boundaries, view_boundaries=view_boundaries)
 
     def inspect(
         text: str,
@@ -643,9 +772,14 @@ def verify(
         path_value: bool = True,
         number_token: bool = False,
         whole_value_views: tuple[str, ...] | None = None,
+        separators: Separators = (),
+        residue_only: bool = False,
         force_token: bool = False,
         hwpx_id: str = "",
     ) -> Edits:
+        if residue_only and known is None:
+            return []
+
         def inspect_gap(start: int, end: int) -> None:
             boundaries = tuple(offset - start for offset in run_boundaries if start < offset < end)
             views = tuple(offset - start for offset in view_boundaries if start < offset < end)
@@ -655,6 +789,12 @@ def verify(
                 run_boundaries=boundaries,
                 view_boundaries=views,
                 path_value=path_value,
+                residue_only=residue_only,
+                separators=tuple(
+                    (left - start, right - start)
+                    for left, right in separators
+                    if start <= left <= right <= end
+                ),
             )
 
         if hwpx_id and not hwpx_resave.valid_id(
@@ -697,7 +837,7 @@ def verify(
         exact: bool = False,
         path_value: bool = False,
         sensitive: bool = False,
-        check_known: bool = True,
+        fixed_value: bool = False,
     ) -> None:
         if (
             (term_only or sequence is not None)
@@ -713,11 +853,11 @@ def verify(
         if path_value and (term_only or sequence is not None) and path_terms is not None:
             path_terms.reject_residue(text)
         if term_only:
-            if check_known and value and known is not None and known.residues(text):
+            if not fixed_value and value and known is not None and known.residues(text):
                 raise FileProtectionError(RESIDUE_ERROR)
             return
         if sequence is not None and has_protected_term is not None:
-            if check_known and value and known is not None and known.residues(text):
+            if not fixed_value and value and known is not None and known.residues(text):
                 raise FileProtectionError(RESIDUE_ERROR)
             text = sequence
         if TOKEN.search(text):
@@ -725,7 +865,12 @@ def verify(
         if sensitive:
             raise FileProtectionError("가명 사본에 가려지지 않은 값이 남아 있습니다.")
         detector = detect if unrecognized else detect_structure or detect
-        if check_known and (value or unrecognized) and known is not None and known.residues(text):
+        if (
+            not fixed_value
+            and (value or unrecognized)
+            and known is not None
+            and known.residues(text)
+        ):
             raise FileProtectionError(RESIDUE_ERROR)
         check_plain(
             text, detector, value=value and not exact, path_value=path_value, check_known=False
@@ -819,10 +964,14 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
         path_value: bool = True,
         number_token: bool = False,
         whole_value_views: tuple[str, ...] | None = None,
+        separators: Separators = (),
+        residue_only: bool = False,
         force_token: bool = False,
         hwpx_id: str = "",
     ) -> Edits:
         nonlocal changed, unresolved
+        if residue_only:
+            return []
         unresolved += len(RESERVED.findall(TOKEN.sub("", text)))
         edits = []
         for match in TOKEN.finditer(text):
@@ -852,13 +1001,28 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
         nonlocal changed, unresolved
         if not PLACEHOLDER.fullmatch(target):
             raise FileProtectionError(LINK_ERROR)
-        record = scope.links.get(target) if scope is not None else None
-        if record is None or record[:2] != (part, ident):
+        if scope is None or (record := scope.links.get(target)) is None:
+            unresolved += 1
+            return target
+        original_id = scope.generated_ids.get(part, {}).get(record[1], record[1])
+        if (record[0], original_id) != (part, ident):
             unresolved += 1
             return target
         validate_target(record[2])
         changed += 1
         return record[2]
+
+    def restore_ids(kind: str, ids: set[str]) -> dict[str, str]:
+        nonlocal changed
+        if scope is None:
+            return {}
+        mappings = scope.generated_ids.get(kind, {})
+        replacements = {alias: mappings[alias] for alias in ids if alias in mappings}
+        occupied = {value.upper() for value in ids - replacements.keys()}
+        if any(original.upper() in occupied for original in replacements.values()):
+            raise FileProtectionError("재생성한 문서 식별자를 복원할 수 없습니다.")
+        changed += len(replacements)
+        return replacements
 
     result = rewrite(
         data,
@@ -869,6 +1033,7 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
         require_hwpx_id_map=True,
         read_office_comment=read_scope,
         transform_link=restore_link if matcher_factory(suffix) is not None else None,
+        rewrite_ids=restore_ids if matcher_factory(suffix) is not None else None,
     )
     _check_size(result)
     return result, Report(changed, unresolved, tuple(removed_parts))
