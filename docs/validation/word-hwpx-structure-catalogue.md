@@ -1,6 +1,6 @@
 # Word·한컴 재저장 문서의 제품 경로 측정
 
-가명 사본 발급은 DOCX **0/10**, HWPX **0/10**으로 각각 목표 8/10에 미달했습니다. 두 형식에서 각각 발급을 예상한 8건이 차단됐고 보호 차단 대조 2건씩은 계속 차단됐습니다. Word에서 `cols@space` 구조 오탐 3건을 해소한 뒤 스타일 관련 값의 후속 차단을 확인했습니다. 한컴 10건은 모두 속성 검사 전에 ZIP 부품 정책에서 차단됐습니다. 공개 표본의 기존 성공 회귀는 0건이며 기준선 성공 분모도 0건입니다.
+가명 사본 발급은 DOCX **0/10**, HWPX **0/10**으로 각각 목표 8/10에 미달했습니다. 두 형식에서 각각 발급을 예상한 8건이 차단됐고 보호 차단 대조 2건씩은 계속 차단됐습니다. Word에서 `cols@space` 구조 오탐 3건을 해소한 뒤 스타일 관련 값의 후속 차단을 확인했습니다. 한컴 10건의 첫 차단은 ZIP 부품 검사였습니다. 뒤이어 만나는 구조 속성·본문·미리보기의 차단 위치는 아래 독립 진단에 기록했습니다. 공개 표본의 기존 성공 회귀는 0건이며 기준선 성공 분모도 0건입니다.
 
 ## 자료와 실행 조건
 
@@ -36,13 +36,84 @@
 
 머리말·바닥말의 `pStyle@val`은 이름으로 연결하는 스타일 참조이며, `lsdException@name`과 책갈피명도 사용자가 바꿀 수 있습니다. DOCX에 추가된 스타일 부품과 HWPX의 RDF·스크립트·이미지에 새 허용이나 제거 동작을 도입하지 않았습니다. 이 결과로 공개 저장본의 본문·표 복원이나 사본의 잔존을 측정할 수 없습니다.
 
+## 파일별 전체 차단 사슬과 본문 검사
+
+P3-c 독립 리뷰는 같은 20개 입력과 고정 NER로 `3a07104`의 결과를 재현했습니다. 아래 표는 별도의 진단 사본에서 부품·속성·노드의 차단을 기록한 뒤 계속 진행해 확인한 경로입니다. 단계별 수치는 해당 범주를 임시로 통과시킨 실험의 발급 수입니다. 제품 경로에서 측정한 발급 수는 첫 표의 0/10씩입니다.
+
+- P-1. `docProps/app.xml`의 Company에 작성자 이름의 일부가 겹치면 검증 단계의 구성요소 검사에서 막힙니다. 마스킹 단계에서는 이 중복을 처리하지 못했습니다.
+- P-2. 검증 때 가명 토큰 사이의 조각에 NER을 다시 적용하면서 원문을 통째로 검사할 때와 결과가 달라집니다. 조사, 숫자 접두부, 단일 영문 글자에서 재현됐습니다.
+- P-3. Word 바닥말의 NER 스팬이 위치 탭 `w:ptab`을 가로지르면 문단 치환이 중단됩니다.
+
+### DOCX
+
+| 파일 | 기대 | 차단 사슬 (순서는 대략적인 처리 순) | 남는 원인 |
+| --- | --- | --- | --- |
+| EmptyDocumentWithHeaderFooter | 발급 | header/footer `pStyle@val`(독일어 ID `Kopfzeile`/`Fuzeile`) → theme `theme/clrScheme/fontScheme/fmtScheme@name=Larissa(-Design)` → settings `hyphenationZone` → styles `lsdException@name`, `style@styleId`, `w:name@val`(`Kopfzeile Zchn`), `basedOn`/`link`, `rsid@val`, `tblInd\|top\|left\|bottom\|right@type=dxa`, `tab@pos` → **app `Company` 작성자 구성요소 잔존(P-1)** | W1+W2+WC에서 발급 |
+| DiffFirstPageHeadFoot | 발급 | footer `pStyle@val=Footer` → `ptab@relativeTo` → **footer1 본문 NER 스팬의 ptab 횡단(P-3)** → settings `drawingGridHorizontalSpacing`, `spidmax` → styles 계열 → app `Characters`/`CharactersWithSpaces` | P-3 수정 후 발급 예상 |
+| ComplexNumberedLists | 발급 | 부품 `stylesWithEffects.xml`(+Override·관계) → `bookmarkStart@name=_GoBack` → `spidmax` → styles 계열 → numbering `tmpl`/`lvl@tplc`/`numFmt@val` → app `CharactersWithSpaces` → **본문 `J` 잔존(P-2)** | P-2 수정 후 발급 예상 |
+| NoHeadFoot | 발급 | styles `lsdException@name`, `rsid`, `color@themeShade`, `dxa`, `w:name`(`Heading 1 Char`), `basedOn` | W1+W2에서 발급 |
+| WithTabs | 발급 | `stylesWithEffects.xml` + `customXml/item1.xml`·`itemProps1.xml`·rels(빈 참고문헌 Sources) → `_GoBack` → theme `srgbClr`의 `mc`·`a14` 네임스페이스 → settings·styles 계열 | W1+W2+W3에서 발급 |
+| Numbering | 발급 | `_GoBack` → theme 이름 → settings → styles → numbering `tmpl`/`tplc`/`rFonts=Symbol`/`numFmt`/`mc:AlternateContent(Requires=w14, numFmt format="α, β, γ, ...")` → fontTable `font@name`·`altName` → app `AppVersion=15.0000` → **app Company(P-1)** | W1+W2+WC+W4에서 발급 |
+| Styles | 발급 | document `pStyle@val=berschrift1`(독일어) → theme 이름 → settings → styles → **app Company(P-1)** | W1+W2+WC에서 발급 |
+| FldSimple | 발급 | `stylesWithEffects.xml` → `fldSimple`(instr ` FILENAME \* MERGEFORMAT `) → `_GoBack` → theme `mc`/`a14` → settings·styles | W1+W2+W3+W4에서 발급 |
+| VariousPictures | 차단 | `word/media/*.wmf\|png\|jpeg\|emf` → `w:drawing`/`pic`, 개체 EMU 치수 → **app Company** | 계속 차단(대조) |
+| EmbeddedDocument | 차단 | `embeddings/*.xls`, `media/image1.emf` → VML `shapetype`·`OLEObject` | 계속 차단(대조) |
+
+### HWPX
+
+| 파일 | 기대 | 차단 사슬 | 남는 원인 |
+| --- | --- | --- | --- |
+| blank_hwpx | 발급 | `META-INF/container.rdf`(rdf·pkg# 네임스페이스, `about`/`resource`) → `container.xml rootfile@media-type=application/rdf+xml` → `content.hpf opf:language=ko` → `version.xml HCFVersion@application/appVersion` → header `style@name/engName`, `typeInfo@familyType`, `hc:intent\|left\|prev\|next@value`, `lineSpacing@value`(switch 안), `underline\|strikeout\|outline\|shadow@type/shape`, `shadow@color`, `compatibleDocument@targetProgram=HWP201X`, `font@face=한컴바탕` → section `lineseg@*`, `p@id`, `pagePr` 하위 `offset@*` | H1에서 발급 |
+| basic-table-01 | 발급 | blank 사슬 + `cellMargin`/`outMargin`, `tbl@pageBreak`, `sz@*`, `pos@*` | H1에서 발급 |
+| eq-002 | 발급 | blank 사슬 + `hp:equation@font/id/dropcapstyle` + `hp:script` 수식 텍스트(위험 태그) + `tab@width` | H1+H3에서 발급 |
+| footnote-01 | 발급 | blank 사슬 + `footNote@instId`, `autoNumFormat@prefixChar` → **본문 `이란` 재탐지(P-2)** | P-2 |
+| landscape-001 | 발급 | blank 사슬 + 가로 용지 → **본문 `(△37…` 주변 재탐지(P-2)** | P-2 |
+| para-001 | 발급 | blank 사슬 → **본문 고전 문장 재탐지(P-2)** | P-2 |
+| para-unit-01 | 발급 | blank 사슬 + `opf:title`(사용자 제목, 반복 한글) → **PrvText 재탐지(P-2)** | P-2(+제목 마스킹·제거) |
+| table-text | 발급 | `Scripts/headerScripts.js`·`sourceScripts.js`(기본 템플릿 스텁) + `content.hpf item@href/media-type` → blank 사슬 → **본문 `87,804,` 재탐지(P-2)** | H2+P-2 |
+| tb-img-03 | 차단 | `BinData/image1.png` → `hp:pic`, 행렬·클립 치수, `shapeComment`(원본 그림 파일명) | 계속 차단(대조) |
+| ta-pic-001-r | 차단 | `BinData/image1.bmp`·`image2.bmp` → 위와 같음 | 계속 차단(대조) |
+
+### 단계별 측정 발급 수 (고정 NER, 대조 차단 유지)
+
+| 단계 | DOCX | HWPX |
+| --- | ---: | ---: |
+| 리뷰 기준 3a07104 | 0 | 0 |
+| W1 Word 구조 값(설정·표 여백 형식·탭·테마 이름·번호·글꼴·app 통계·`_GoBack`·테마 mc/a14) | 0 | – |
+| W1+W2 스타일 이름·ID·참조 | 1 | – |
+| W1+W2+WC 회사명 처리(P-1) | 3 | – |
+| W1+W2+WC+W3 `stylesWithEffects`·customXml 제거 | 4 | – |
+| W1+W2+WC+W4 `fldSimple`·번호 `AlternateContent` | 4 | – |
+| W1~W4+WC | **6** | – |
+| + P-2·P-3 본문 스팬 수정 | **8 (예상, 미측정)** | – |
+| H1 container.rdf 문법, rdf media-type, 약 65개 속성 쌍(switch 경로 포함), language/title | – | 3 |
+| H1+H3 수식 스크립트·`tab@width` | – | 3 |
+| H1+H2+H3 Scripts 제거와 매니페스트 정리 | – | 3 |
+| + P-2 본문·PrvText 재탐지 수정 | – | **8 (예상, 미측정)** |
+
+본문과 미리보기의 P-2, 위치 탭의 P-3를 처리했을 때의 8/10은 예상치입니다. 이미지·임베딩 대조는 계속 차단 대상으로 둡니다.
+
 ## 합성 대조와 회귀
 
 - `test_file_pseudonyms.py` **987개 통과**. 새 Word·한컴 제품 왕복 2건은 문맥 안의 NER 인명과 정형 전화번호를 가리고, 발급·검증·같은 방 복원을 통과했습니다. 사본의 ZIP 엔트리명·바이트와 디코딩한 본문에서 정해 둔 전체·부분 표식 잔존은 **0건**이었습니다. UTF-8, UTF-16 LE·BE로 대조하고 Word 문단과 한컴 표가 들어 있는 섹션의 복원 XML, 한컴 미리보기의 복원 바이트를 비교했습니다. 기존 P2 시험은 주석 위치, 강제 작성자 용어, 다른 방과 변조 토큰도 확인합니다.
 - 8자리 16진수 문법 안의 달력 날짜·국내 전화 후보, 잘못된 rsid·paraId, 숫자 치수에 넣은 전화·주민번호·카드, 계좌 라벨, 글꼴명 안의 인명, 누락·중복 참조에 대한 차단을 확인했습니다. `cols@space`의 부품 안 위치·속성 URI·미등록 속성 대조는 일반 탐지가 유지되는지 검사합니다.
 - 같은 고정 NER 조건에서 공개 XLSX 32개를 제품 경로로 다시 측정했습니다. 기준 `e226f69`와 후보 `21f3eb1`은 모두 **16/32**, 신규 차단과 신규 발급은 각각 0건입니다. [XLSX 측정 도구](../../scripts/measure-xlsx-protection.py)
 - 변경 파일의 Ruff 검사와 포맷 검사를 통과했습니다. 런타임 모듈의 ty 검사에는 기존 설정 규칙 이름 변경 경고 4개가 있었습니다. 오프라인 wheel의 구조 목록·형식 처리·테마 모듈 바이트가 후보 소스와 일치했습니다.
-- 서명 설치본의 Word·한컴 버전별 열기·재저장, 복구 경고, 실제 편집 결과와 독립 리뷰는 인수 대기입니다.
+- 서명 설치본의 Word·한컴 버전별 열기·재저장, 복구 경고, 실제 편집 결과는 인수 대기입니다.
+
+## 통합 후속 보호 회귀
+
+통합 기준 `f7df660`에 포함된 P3-c 변경의 독립 리뷰에서 한컴 본문에 계좌 라벨을 두고 헤더 줄 간격에 10자리 값을 넣자 24건 중 15건이 발급됐습니다. 후속 시험은 리뷰에 공개된 값 3개와 별도로 고정한 값 21개를 사용합니다.
+
+| 후속 시험 | 결과 |
+| --- | --- |
+| 고정 NER 발급 경로, 본문 Account + 한컴 헤더 줄 간격 / Word 스타일 문단 간격 | 형식별 24건 모두 차단. 같은 라벨과 간격 160은 두 형식 모두 발급 |
+| 정형 탐지 대조, 리뷰 값 3개 × 2개 형식 | 본문이 ‘문서’이면 발급·검증, ‘계좌번호’이면 발급 차단. 이미 발급한 사본의 본문만 ‘계좌번호’로 변경해도 검증 차단 |
+| 라벨 수집을 끈 변이 | 정형 탐지 대조 6건 모두 실패. 고정 NER는 라벨이 없어도 이 값 3개를 검출하므로 라벨 검사는 정형 경로에서도 독립적으로 확인 |
+| Word 저장 ID·수정 ID | 설정에서 두 docId 제거, 본문에 반복한 값 가림, 설정에 ID를 다시 넣은 사본 검증 거절. 표 행·콘텐츠 컨트롤 안 문단의 정상 rsid 발급, 잘못된 8자리 문법 차단 |
+| XLSX 숫자 대체 검사의 세 변이 | 대체값 보호 검사 생략, 저장값 1 확인 생략, 같은 시트 SUM 위치 확인 생략 시 각각 해당 하위 경로 시험 1건 실패 |
+
+네트워크를 차단한 임시 HOME에서 고정 NER와 함께 파일 가명 사본·문서 워크플로·파이프라인 계약·Office 가드·Office 에이전트 시험을 실행해 1,323건이 통과했습니다. RapidOCR 2건, 네이티브 Claude와 리스닝 소켓 1건, 번들 kordoc 1건, OfficeCLI 9건은 실행 조건을 충족하지 않아 건너뛰었습니다. 이 단계에서는 공개 저장본 20건의 발급률을 다시 측정하지 않았습니다. 위의 전체 차단 사슬은 P3-c 독립 리뷰 기준입니다.
 
 ## 재현
 

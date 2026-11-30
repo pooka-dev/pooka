@@ -343,7 +343,6 @@ _ID = re.compile(r"(?:r(?:Id)?[0-9]{1,8}|R[0-9a-fA-F]{16})")
 _INTEGER = re.compile(r"-?[0-9]{1,10}")
 _EXCEL_INTEGER = re.compile(r"-?(?:0|[1-9][0-9]{0,14})")
 _HEX_COLOR = re.compile(r"[0-9a-fA-F]{6}")
-_HEX_ID = re.compile(r"[0-9a-fA-F]{8}")
 _GUID = re.compile(r"\{[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\}")
 _LABEL_GUID = re.compile(r"(?=([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32}))")
 _EXCEL_SEQUENCE_UID = re.compile(r"\{00000000-([0-9a-fA-F]{4})-0000-0000-000000000000\}")
@@ -782,6 +781,12 @@ def _parts(
             roots, removed_authors, account_ids = _remove_word_people(source, names)
             removed_parts.append(discarded)
         excel = None
+        if suffix == ".docx" and "word/settings.xml" in names:
+            name = "word/settings.xml"
+            settings = roots[name] = _parse_xml(read_part(name), name)
+            revision_ids = _remove_word_document_ids(settings, inspect_structure)
+            if revision_ids:
+                removed_parts.append("word/settings.xml#docId")
         if suffix == ".xlsx":
             workbook = roots[required] = _parse_xml(
                 updated.get(required) or read_part(required), required
@@ -857,6 +862,10 @@ def _parts(
                 roots[part_name] = _parse_xml(read_part(part_name), part_name)
             return roots[part_name]
 
+        labels = excel_numbers.IdentifierLabel.NONE
+        for name in names:
+            if word_catalogue.is_story(name):
+                labels |= word_catalogue.story_labels(root_for(name))
         if (
             suffix == ".hwpx"
             and "Contents/header.xml" in names
@@ -934,6 +943,7 @@ def _parts(
                 grouped_styles,
                 format_refs,
                 references,
+                labels,
                 replace_header=replace_header,
                 inspect_target_mode=suffix != ".xlsx",
                 transform_number=transform_number,
@@ -1009,14 +1019,7 @@ def _structural_value(node: etree._Element, key: str, value: str) -> bool:
         return re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,4})?", value) is not None
     if tag == _X + "fonts" and key == "{" + _XL_AC + "}knownFonts":
         return value in {"0", "1", "false", "true"}
-    if tag == _W + "p" and key in {"{" + _WORD_2010 + "}paraId", "{" + _WORD_2010 + "}textId"}:
-        return _HEX_ID.fullmatch(value) is not None
     parent = node.getparent()
-    if parent is not None and parent.tag == _W + "settings":
-        if (tag, key) == ("{" + _WORD_2010 + "}docId", "{" + _WORD_2010 + "}val"):
-            return _HEX_ID.fullmatch(value) is not None and 0 < int(value, 16) < 0x80000000
-        if (tag, key) == ("{" + _WORD_2012 + "}docId", "{" + _WORD_2012 + "}val"):
-            return _GUID.fullmatch(value) is not None
     if key == "{" + _XSI + "}type" and tag in {
         "{" + _DC_TERMS + "}created",
         "{" + _DC_TERMS + "}modified",
@@ -1051,8 +1054,6 @@ def _structural_value(node: etree._Element, key: str, value: str) -> bool:
         attribute = key[len(_W) :]
         if attribute in _WORD_DIMENSIONS.get(tag, ()):
             return _INTEGER.fullmatch(value) is not None
-        if tag == _W + "r" and attribute in {"rsidR", "rsidRPr", "rsidDel"}:
-            return _HEX_ID.fullmatch(value) is not None
         if (tag, attribute) == (_W + "compatSetting", "uri"):
             return value == "http://schemas.microsoft.com/office/word"
         if tag in {_W + "themeFontLang", _W + "lang"} and attribute in {"val", "eastAsia", "bidi"}:
@@ -1215,6 +1216,24 @@ def _inspect_typed_value(
     inspect_structure(value, value=True, sensitive=identifier, exact=exact, path_value=True)
     for alternate in alternatives:
         inspect_structure(alternate, value=True, exact=exact, path_value=True)
+
+
+def _inspect_word_value(
+    node: etree._Element,
+    key: str,
+    value: str,
+    inspect_structure: InspectStructure,
+    labels: excel_numbers.IdentifierLabel,
+) -> None:
+    _inspect_typed_value(value, inspect_structure, labels=labels)
+    digits = value.removeprefix("-")
+    if not digits.isascii() or not digits.isdecimal():
+        return
+    limit = word_catalogue.measurement_limit(node, key)
+    if limit is not None and word_catalogue.calendar_date(value):
+        raise FileProtectionError("문서 구조 속성에 날짜 형태의 값이 있습니다.")
+    if len(digits) >= 9 or (limit is not None and int(digits) > limit):
+        inspect_structure(value, unrecognized=True, value=True, path_value=True)
 
 
 def _inspect_structural_guid(value: str, inspect_structure: InspectStructure) -> None:
@@ -1428,6 +1447,44 @@ def _worksheet_column_styles(root: etree._Element) -> dict[int, str]:
             raise FileProtectionError("검사할 수 없는 SpreadsheetML 열 스타일입니다.")
         result.update(dict.fromkeys(columns, style))
     return result
+
+
+def _remove_word_document_ids(
+    settings: etree._Element, inspect_structure: InspectStructure
+) -> tuple[str, ...]:
+    ids = []
+    for uri in (word_catalogue.W14, word_catalogue.W15):
+        nodes = list(settings.iter(uri + "docId"))
+        if not nodes:
+            continue
+        node = nodes[0]
+        value = node.get(uri + "val", "")
+        views = (
+            word_catalogue.guid(value)
+            if uri == word_catalogue.W15
+            else word_catalogue.paragraph_id(value)
+        )
+        if (
+            len(nodes) != 1
+            or settings.tag != _W + "settings"
+            or node.getparent() is not settings
+            or len(node)
+            or len(node.attrib) != 1
+            or (node.text or "").strip()
+            or (node.tail or "").strip()
+            or not views
+            or (uri == word_catalogue.W14 and int(value, 16) == 0)
+        ):
+            raise _unsupported("word/settings.xml")
+        for view in views:
+            _inspect_typed_value(view, inspect_structure)
+        ids.append(value)
+        if uri == word_catalogue.W15:
+            guid = value[1:-1]
+            first, *_, last = guid.split("-")
+            ids.extend((guid, guid.replace("-", ""), first, last))
+        settings.remove(node)
+    return tuple(ids)
 
 
 def _remove_excel_revision(
@@ -2289,6 +2346,7 @@ def _xml(
     grouped_styles: set[str],
     format_refs: excel_catalogue.FormatReferences,
     references: word_catalogue.References,
+    word_labels: excel_numbers.IdentifierLabel,
     *,
     replace_header: Callable[[str], str],
     inspect_target_mode: bool,
@@ -2303,7 +2361,7 @@ def _xml(
     is_app_properties = name == _APP_PART and root.tag == _EXTENDED_PROPS + "Properties"
     is_sheet_rels = SHEET_RELS.fullmatch(name) is not None
     is_xlsx = "xl/workbook.xml" in names
-    word_part = word_catalogue.Part.for_xml(name, root, references)
+    word_part = word_catalogue.Part.for_xml(name, references)
     is_word_theme = re.fullmatch(r"word/theme/theme[0-9]+\.xml", name) is not None
     is_theme = (is_xlsx and excel_theme.is_theme(name)) or is_word_theme
     part_namespaces = {}
@@ -2398,6 +2456,8 @@ def _xml(
         else:
             inspect_name(value)
         conditional_formula = excel is not None and excel_catalogue.is_conditional_formula(path)
+        if node.tag in {word_catalogue.W14 + "docId", word_catalogue.W15 + "docId"}:
+            raise _unsupported(name)
         if value.localname in _UNSAFE_TAGS and not conditional_formula:
             raise _unsupported(
                 name
@@ -2439,7 +2499,7 @@ def _xml(
             exact = _exact_editor_attribute(node, name, key)
             if key in word_attributes and word_part:
                 for view in word_part.views(word_attributes[key], val):
-                    _inspect_typed_value(view, inspect_structure, labels=word_part.labels)
+                    _inspect_word_value(node, key, view, inspect_structure, word_labels)
                 continue
             typed_views = excel_catalogue.typed_attribute(path, node, key, val, format_refs)
             if typed_views is None and theme_path:
@@ -2528,6 +2588,16 @@ def _xml(
                 )
                 or _is_hwpx_preview_type(node, name, key, val)
             ):
+                if (
+                    word_part
+                    and _INTEGER.fullmatch(val)
+                    and (
+                        word_catalogue.measurement_limit(node, key) is not None
+                        or (node.tag, key) == (_HP + "noteLine", "length")
+                    )
+                ):
+                    _inspect_word_value(node, key, val, inspect_structure, word_labels)
+                    continue
                 if node.tag in _EXCEL_UID_ELEMENTS.get(key, ()) and (
                     sequence := _EXCEL_SEQUENCE_UID.fullmatch(val)
                 ):
@@ -2548,6 +2618,8 @@ def _xml(
                         raise _unsupported(name)
                     node.set(key, masked)
             elif val.strip():
+                if word_part and word_catalogue.measurement_limit(node, key) is not None:
+                    _inspect_typed_value(val, inspect_structure, labels=word_labels)
                 editable = attribute in {"author", "initials", "descr", "title"}
                 edits = transform(val, editable)
                 if edits:

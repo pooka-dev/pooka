@@ -33,7 +33,12 @@ def enum(*values: str) -> Parser:
 
 def integer(low: int, high: int) -> Parser:
     def parse(value: str) -> tuple[str, ...]:
-        if re.fullmatch(r"-?[0-9]{1,11}", value) and low <= int(value) <= high:
+        if (
+            re.fullmatch(r"-?[0-9]{1,11}", value)
+            and low <= int(value) <= high
+            and not calendar_date(value)
+            and not calendar_date(str(int(value)))
+        ):
             return tuple(dict.fromkeys((value, str(int(value)))))
         return ()
 
@@ -45,17 +50,25 @@ def hex_value(length: int) -> Parser:
     return lambda value: (value,) if pattern.fullmatch(value) else ()
 
 
+def calendar_date(value: str) -> bool:
+    digits = value.removeprefix("-")
+    if re.fullmatch(r"[0-9]{6}", digits):
+        digits = "20" + digits
+    if not re.fullmatch(r"(?:19|20)[0-9]{6}", digits):
+        return False
+    try:
+        date.fromisoformat(digits)
+    except ValueError:
+        return False
+    return True
+
+
 def revision_id(value: str) -> tuple[str, ...]:
-    if not re.fullmatch(r"[0-9A-Fa-f]{8}", value):
-        return ()
-    if re.fullmatch(r"(?:19|20)[0-9]{6}", value):
-        try:
-            date.fromisoformat(value)
-        except ValueError:
-            pass
-        else:
-            return ()
-    return (value,)
+    return (value,) if re.fullmatch(r"[0-9A-Fa-f]{8}", value) and not calendar_date(value) else ()
+
+
+def paragraph_id(value: str) -> tuple[str, ...]:
+    return (value,) if revision_id(value) and int(value, 16) < 0x80000000 else ()
 
 
 def guid(value: str) -> tuple[str, ...]:
@@ -129,7 +142,6 @@ def _rules():
     numbering = "word/numbering.xml"
     fonts = "word/fontTable.xml"
     for path in ("document/body/sectPr", "document/body/p/pPr/sectPr"):
-        word(doc, path, rsidR=revision_id, rsidRPr=revision_id, rsidSect=revision_id)
         word(doc, path + "/cols", space=twips, equalWidth=on_off, sep=on_off, num=integer(1, 45))
         word(doc, path + "/docGrid", linePitch=integer(1, 31680))
         word(doc, path + "/pgSz", w=twips, h=twips, orient=enum("portrait", "landscape"))
@@ -154,13 +166,8 @@ def _rules():
         ("word/endnotes.xml", "endnotes/endnote/p"),
     )
     for part, path in stories:
-        word(
-            part,
-            path,
-            **dict.fromkeys(("rsidR", "rsidP", "rsidRPr", "rsidRDefault", "rsidDel"), revision_id),
-        )
         p = tuple(W + name for name in path.split("/"))
-        add(part, p, **{W14 + "paraId": revision_id, W14 + "textId": revision_id})
+        add(part, p, **{W14 + "paraId": paragraph_id, W14 + "textId": paragraph_id})
         add(part, (*p, W + "r", W16SE + "symEx"), **{W16SE + "font": _font})
     for part, base in [
         *((part, path + "/r/rPr") for part, path in stories),
@@ -286,12 +293,6 @@ def _rules():
     )
     word(settings, "settings/defaultTabStop", val=twips)
     word(settings, "settings/zoom", percent=integer(10, 500))
-    add(
-        settings,
-        (W + "settings", W14 + "docId"),
-        **{W14 + "val": lambda v: (v,) if hex_value(8)(v) and 0 < int(v, 16) < 0x80000000 else ()},
-    )
-    add(settings, (W + "settings", W15 + "docId"), **{W15 + "val": guid})
     add(settings, (W + "settings", W14 + "defaultImageDpi"), **{W14 + "val": integer(0, 65535)})
     for prop in ("optimizeForBrowser", "allowPNG", "relyOnVML"):
         word("word/webSettings.xml", "webSettings/" + prop, val=on_off)
@@ -484,32 +485,87 @@ def registered_pair(tag: str, key: str) -> bool:
     return (tag, key) in _REGISTERED_PAIRS
 
 
+_STORY = re.compile(
+    r"word/(?:document|header[0-9]+|footer[0-9]+|comments|footnotes|endnotes)\.xml|Contents/section[0-9]+\.xml"
+)
+
+
+def is_story(name: str) -> bool:
+    return _STORY.fullmatch(name) is not None
+
+
+def story_labels(root: etree._Element) -> excel_numbers.IdentifierLabel:
+    runs = [node.text or "" for node in root.iter(W + "t", W + "delText", P + "t")]
+    return excel_numbers.identifier_labels("".join(runs)) | excel_numbers.identifier_labels(
+        " ".join(runs)
+    )
+
+
+# Values outside these ordinary layout bounds also receive full text detection.
+_MEASUREMENT_LIMITS = {
+    (element, prefix + key): limit
+    for prefix, element, keys, limit in (
+        (W, W + "pgMar", "top bottom left right header footer gutter", 31680),
+        (W, W + "pgSz", "w h", 31680),
+        (W, W + "spacing", "before after line", 31680),
+        (W, W + "ind", "left right start end hanging firstLine", 31680),
+        ("", H + "charPr", "height", 409600),
+        ("", P + "pagePr", "width height", 283464),
+        ("", P + "sz", "width height", 283464),
+        ("", P + "cellSz", "width height", 283464),
+        ("", P + "margin", "top bottom left right header footer gutter", 283464),
+        ("", P + "outMargin", "top bottom left right", 283464),
+        ("", P + "inMargin", "top bottom left right", 283464),
+        ("", P + "secPr", "spaceColumns", 283464),
+        ("", P + "noteSpacing", "betweenNotes belowLine aboveLine", 283464),
+    )
+    for key in keys.split()
+}
+
+
+def measurement_limit(node: etree._Element, key: str) -> int | None:
+    if node.tag == H + "lineSpacing" and key == "value":
+        return 158400 if node.get("type") in {"FIXED", "BETWEENLINES", "AT_LEAST"} else 500
+    return _MEASUREMENT_LIMITS.get((node.tag, key))
+
+
+_RSID_ATTRS = {
+    W + element: {W + key: revision_id for key in keys}
+    for element, keys in {
+        "p": ("rsidR", "rsidRPr", "rsidDel", "rsidP", "rsidRDefault"),
+        "r": ("rsidR", "rsidRPr", "rsidDel"),
+        "tr": ("rsidR", "rsidRPr", "rsidDel", "rsidTr"),
+        "sectPr": ("rsidR", "rsidRPr", "rsidDel", "rsidSect"),
+    }.items()
+}
+
+
 @dataclass
 class Part:
     name: str
-    labels: excel_numbers.IdentifierLabel
     references: References
 
     @classmethod
-    def for_xml(cls, name: str, root: etree._Element, references: References):
+    def for_xml(cls, name: str, references: References):
         if re.fullmatch(r"Contents/section[0-9]+\.xml", name):
             name = "Contents/section*.xml"
         elif match := re.fullmatch(r"word/(header|footer)[0-9]+\.xml", name):
             name = f"word/{match[1]}*.xml"
         if name not in _PARTS:
             return None
-        # Inspect labels before the paragraph transformer replaces user text in place.
-        runs = [node.text or "" for node in root.iter(W + "t", P + "t")]
-        labels = excel_numbers.identifier_labels("".join(runs)) | excel_numbers.identifier_labels(
-            " ".join(runs)
-        )
-        return cls(name, labels, references)
+        return cls(name, references)
 
     def attributes(self, node: etree._Element):
-        if node.tag not in _TAGS:
+        if node.tag not in _TAGS and node.tag not in _RSID_ATTRS:
             return {}
         path = (*reversed([p.tag for p in node.iterancestors()]), node.tag)
         rows = _ROWS.get((self.name, path), {})
+        if self.name.startswith("word/") and node.tag in _RSID_ATTRS:
+            rows = rows | _RSID_ATTRS[node.tag]
+        if node.tag == W + "p":
+            for key in (W14 + "paraId", W14 + "textId"):
+                if key not in rows and key in node.attrib and not paragraph_id(node.attrib[key]):
+                    raise FileProtectionError(f"검사할 수 없는 문단 식별자입니다. [{self.name}]")
         if W + "count" in rows and (count := node.get(W + "count")) is not None:
             parsed = rows[W + "count"](count)
             if not parsed or len(node.findall(W + "lsdException")) > int(parsed[-1]):
