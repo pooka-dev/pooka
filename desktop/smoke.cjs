@@ -805,6 +805,75 @@ async function checkChatControls(page) {
   await page.keyboard.press("Escape");
 }
 
+async function checkCliQueue(page) {
+  const url = page.url();
+  const doctor = "**/api/workbench/runtime/doctor";
+  await page.route(doctor, (route) => route.fulfill({ json: {
+    runtimes: [{ id: "claude", label: "Claude Code", available: true, live_input: true }],
+    priorities: { chat: ["claude"], document: [], web: [] },
+  } }));
+  try {
+    await page.reload();
+    await page.evaluate(() => {
+      const network = window.fetch;
+      const encode = new TextEncoder();
+      const run = "1ebdd5ff-d059-4eb4-a64c-25acded5c385";
+      const fixture = window.pookaQueueSmoke = { turns: [], live: [], finish: null };
+      window.fetch = (input, init) => {
+        const target = String(input);
+        if (init?.method === "POST" && target.endsWith("/cli-chat")) {
+          fixture.turns.push(JSON.parse(init.body).text);
+          const body = new ReadableStream({ start(controller) {
+            const send = (event) => controller.enqueue(encode.encode(JSON.stringify(event) + "\n"));
+            send({ type: "start", text: "", run, engine: "claude", followup: "queued" });
+            send({ type: "text", text: "합성 실행 중" });
+            fixture.finish = () => { send({ type: "done", text: "", run }); controller.close(); };
+          } });
+          return Promise.resolve(new Response(body, { headers: { "Content-Type": "application/x-ndjson" } }));
+        }
+        if (init?.method === "POST" && target.endsWith(`/cli-runs/${run}/input`)) {
+          fixture.live.push(JSON.parse(init.body).text);
+          return Promise.resolve(Response.json({ queued: true, preview: "합성 가명 입력", available: true }));
+        }
+        return network(input, init);
+      };
+    });
+    const input = page.getByRole("textbox", { name: "CLI 입력" });
+    await input.waitFor();
+    const cookies = page.getByRole("button", { name: "선택 쿠키 거부" });
+    if (await cookies.isVisible()) await cookies.click();
+    await input.fill("첫 합성 요청");
+    await page.getByRole("button", { name: "Claude Code로 보내기" }).click();
+    await page.getByText("합성 실행 중", { exact: true }).waitFor();
+    await input.fill("지금 전달할 추가 메시지");
+    await input.press("Enter");
+    const queue = page.getByRole("region", { name: "대기 중", exact: true });
+    const now = queue.getByRole("button", { name: "지금 보내기" });
+    await now.waitFor();
+    assert.ok((await queue.boundingBox()).y < (await input.boundingBox()).y);
+    const fold = queue.getByRole("button", { name: "대기 중", exact: true });
+    await fold.press("Space");
+    assert.equal(await now.isVisible(), false);
+    await fold.press("Space");
+    await input.fill("작성 중인 별도 초안");
+    await now.click();
+    await queue.waitFor({ state: "hidden" });
+    assert.equal(await input.inputValue(), "작성 중인 별도 초안");
+    await input.fill("응답 저장 후 보낼 메시지");
+    await page.getByRole("button", { name: "대기열에 추가" }).click();
+    await page.evaluate(() => window.pookaQueueSmoke.finish());
+    await waitUntil(async () => (await page.evaluate(() => window.pookaQueueSmoke.turns)).length === 2,
+      "the queued CLI turn should start after the active reply is saved");
+    assert.deepEqual(await page.evaluate(() => ({
+      turns: window.pookaQueueSmoke.turns, live: window.pookaQueueSmoke.live,
+    })), { turns: ["첫 합성 요청", "응답 저장 후 보낼 메시지"], live: ["지금 전달할 추가 메시지"] });
+    await page.evaluate(() => window.pookaQueueSmoke.finish());
+  } finally {
+    await page.unroute(doctor);
+    await page.goto(url);
+  }
+}
+
 async function fileProtection(page, room, operation, data) {
   const reply = await page.evaluate(async ({ room, operation, data }) => {
     const response = await fetch(`/api/workbench/conversations/${room}/file-pseudonyms`, {
@@ -1025,6 +1094,7 @@ test(
         await page.getByRole("button", { name: "문서 작업 열기" }).first().waitFor();
         if (launch === 0 && !source) await checkRuntimeDiagnostics(app, page, root);
         await checkChatControls(page);
+        if (launch === 0) await checkCliQueue(page);
         const profileInfo = await page.evaluate(async () => {
           const r = await fetch("/api/auth/me");
           const user = await r.json();

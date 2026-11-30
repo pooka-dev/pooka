@@ -4,13 +4,10 @@ import { useRef, useState } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { apiClient, ApiError } from "@/lib/api-client";
-import { useCliFollowup } from "./cli-followup";
 import {
   isScheduleComposerCandidate,
   ScheduleDraft,
   useScheduleComposer,
-  useScheduleFallback,
-  ordinaryScheduleNotice,
 } from "./schedule-proposal";
 
 afterEach(() => vi.restoreAllMocks());
@@ -144,18 +141,10 @@ it.each([
   expect(post).not.toHaveBeenCalled();
 });
 
-function FollowupHarness() {
+function ScheduleInputHarness() {
   const schedule = useScheduleComposer();
   const [text, setText] = useState("");
   const draft = useRef("");
-  const fallback = useScheduleFallback(text);
-  const flow = useCliFollowup({
-    endpoint: "/unused",
-    enabled: true,
-    getText: () => draft.current,
-    setText: (value) => { draft.current = value; setText(value); },
-    onSchedule: (source, clear) => schedule.intercept(source, async () => "room", clear),
-  });
   return (
     <>
       {schedule.card}
@@ -163,11 +152,14 @@ function FollowupHarness() {
         <textarea aria-label="CLI 입력" value={text} onChange={(event) => {
           draft.current = event.target.value; setText(draft.current);
         }} />
-        <button type="button" disabled={flow.waiting}
-          onClick={() => void flow.send(fallback.onOrdinary(), fallback.ordinary ? text : undefined)}>
-          {fallback.ordinary ? "일반 추가 입력 보내기" : "예약 제안 보기"}
+        <button type="button" onClick={() => {
+          const source = draft.current;
+          void schedule.intercept(source, async () => "room", () => {
+            if (draft.current === source) { draft.current = ""; setText(""); }
+          });
+        }}>
+          예약 제안 보기
         </button>
-        {fallback.ordinary && <p role="status">{ordinaryScheduleNotice}</p>}
       </section>
     </>
   );
@@ -186,7 +178,7 @@ it.each([
   const send = vi.spyOn(globalThis, "fetch");
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <FollowupHarness />
+      <ScheduleInputHarness />
     </QueryClientProvider>,
   );
   const liveInput = screen.getByRole("region", { name: "Codex 실행 중 입력" });
@@ -217,7 +209,7 @@ it.each(["confirmed", "edited", "cancelled", "failed"])(
     });
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <FollowupHarness />
+        <ScheduleInputHarness />
       </QueryClientProvider>,
     );
     const input = screen.getByLabelText("CLI 입력");
@@ -251,37 +243,6 @@ it.each(inputContract)(
     expect(screen.getByLabelText(/^업무/u)).toHaveValue(kind);
   },
 );
-
-it("requires a separate explicit follow-up after the backend declines the local suggestion", async () => {
-  const text = "매일 오전 9시에 알려줘";
-  const post = vi
-    .spyOn(apiClient, "post")
-    .mockResolvedValue({ status: "ordinary", recurrence: null });
-  const send = vi
-    .spyOn(globalThis, "fetch")
-    .mockResolvedValue(new Response(JSON.stringify({ queued: true, preview: text })));
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <FollowupHarness />
-    </QueryClientProvider>,
-  );
-  const input = screen.getByLabelText("CLI 입력");
-  fireEvent.change(input, { target: { value: text } });
-  const detect = () => fireEvent.click(screen.getByRole("button", { name: "예약 제안 보기" }));
-  detect();
-  await screen.findByText("예약 요청으로 해석하지 못했습니다.");
-  expect(send).not.toHaveBeenCalled();
-  expect(input).toHaveValue(text);
-  fireEvent.change(input, { target: { value: "새 입력" } });
-  expect(screen.queryByText("예약 요청으로 해석하지 못했습니다.")).toBeNull();
-  fireEvent.change(input, { target: { value: text } });
-  expect(screen.queryByRole("button", { name: "일반 추가 입력 보내기" })).toBeNull();
-  detect();
-  fireEvent.click(await screen.findByRole("button", { name: "일반 추가 입력 보내기" }));
-  await waitFor(() => expect(input).toHaveValue(""));
-  expect(send).toHaveBeenCalledTimes(1);
-  expect(post).toHaveBeenCalledTimes(2);
-});
 
 it("keeps the original input and obtains a fresh preview when the first occurrence has passed", async () => {
   const earlier = "2027-01-01T00:00:00Z",

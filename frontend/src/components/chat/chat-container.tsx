@@ -1,7 +1,7 @@
 "use client";
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import dynamic from "next/dynamic";
 import { FileSpreadsheet, PanelRight } from "lucide-react";
@@ -11,6 +11,7 @@ import { useConversations } from "@/hooks";
 import { useSavedRoomMessages } from "./saved-room-messages";
 import {
   useChatSidebarStore,
+  useAuthStore,
   useChatStore,
   useCliRunGuardStore,
   useConversationStore,
@@ -19,6 +20,7 @@ import {
 import { useSourcesPanelStore } from "@/stores/sources-panel-store";
 import { A2uiHostProvider } from "@/components/a2ui";
 import { CliThread } from "@/components/workbench/cli-thread";
+import { createCliQueueMemory } from "@/components/workbench/cli-message-queue";
 import { MissedSchedules, useMissedSchedules } from "@/components/workbench/missed-schedules";
 import { FilePreviewPanel } from "./file-preview-panel";
 import { WorkspaceFiles } from "./workspace-files";
@@ -55,6 +57,8 @@ export function ChatContainer({
   scriptedDemo?: boolean;
 }) {
   const ui = useWorkspaceText();
+  const owner = useAuthStore((state) => state.user?.id);
+  const { queues: queueMemory } = useMemo(() => ({ owner, queues: createCliQueueMemory() }), [owner]);
   const {
     currentConversationId,
     currentMessages,
@@ -412,9 +416,10 @@ export function ChatContainer({
                       <ScriptedDemoThread>{documentEntry}</ScriptedDemoThread>
                     ) : (
                       <CliThread
-                        key={key}
+                        key={`${owner ?? ""}:${key}`}
                         initialRoom={currentConversationId}
                         createRoom={createRoom}
+                        queueMemory={queueMemory}
                         roomTitle={title || (currentConversationId ? ui("대화") : ui("새 대화"))}
                         toolbar={cliToolbar}
                         detailOpen={detailOpen || sourcesOpen || workspaceFilesOpen}

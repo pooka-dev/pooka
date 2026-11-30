@@ -38,6 +38,7 @@ class FollowupPlanRequest(BaseModel):
 class FollowupReceipt(BaseModel):
     queued: bool
     preview: str
+    available: bool | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class AnswerChoice(BaseModel):
@@ -119,9 +120,17 @@ class LiveInput:
             if replay := self.sent.get(body.attempt):
                 if replay[0] != body.text:
                     raise BadRequestError(message="이미 전송을 요청한 입력입니다.")
-                return FollowupReceipt(queued=True, preview=replay[1])
-            if not self.channel.available or not body.text.strip():
-                raise BadRequestError(message="실행 연결 또는 추가 입력 한도를 확인하세요.")
+                return FollowupReceipt(
+                    queued=True, preview=replay[1], available=self.channel.has_capacity
+                )
+            if not self.channel.available:
+                raise BadRequestError(
+                    message="실행 연결 또는 추가 입력 한도를 확인하세요.",
+                    code="CLI_FOLLOWUP_NOT_ACCEPTED",
+                    details={"available": self.channel.has_capacity},
+                )
+            if not body.text.strip():
+                raise BadRequestError(message="추가 입력을 작성하세요.")
             if body.selection is None:
                 masked = await self.mask(body.text)
             else:
@@ -137,7 +146,7 @@ class LiveInput:
             self.sent[body.attempt] = (body.text, masked)
             self.history.append(body.text)
             self.advance()
-            return FollowupReceipt(queued=True, preview=masked)
+            return FollowupReceipt(queued=True, preview=masked, available=self.channel.has_capacity)
 
     async def answer(self, body: AnswerInput) -> FollowupReceipt:
         async with self.lock:

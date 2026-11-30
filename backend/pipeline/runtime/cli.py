@@ -437,8 +437,12 @@ class ClaudeContinuation:
         self.question: ClaudeQuestion | None = None
 
     @property
+    def has_capacity(self) -> bool:
+        return self._proc is not None and self._sent < 3
+
+    @property
     def available(self) -> bool:
-        return self._proc is not None and self._sent < 3 and self.question is None
+        return self.has_capacity and self.question is None
 
     def attach(self, proc: asyncio.subprocess.Process) -> None:
         self._proc = proc

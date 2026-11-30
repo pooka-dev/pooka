@@ -5,6 +5,7 @@ import { apiClient } from "@/lib/api-client";
 import { readCliChat, saveCliChatPreference } from "@/lib/cli-chat-preferences";
 import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
 import { CliThread } from "./cli-thread";
+import { createCliQueueMemory } from "./cli-message-queue";
 
 const room = "ded1c777-dfe9-44c8-9198-90d437ef4189";
 const run = "0f1e2d3c-4b5a-4968-8776-655443322110";
@@ -48,8 +49,11 @@ let posts: number;
 let sent: Record<string, unknown>[];
 let views: string[];
 let liveInput: boolean;
+let connecting: boolean;
 let replies: Record<string, unknown>[];
 let acknowledge: (() => void) | undefined;
+let followupResponse: Response | undefined;
+let stopResult: "stopped" | undefined;
 let fetchSpy: { mockRestore: () => void };
 
 beforeEach(() => {
@@ -58,9 +62,13 @@ beforeEach(() => {
   sent = [];
   views = [];
   liveInput = false;
+  connecting = false;
   replies = [];
   acknowledge = undefined;
+  followupResponse = undefined;
+  stopResult = undefined;
   vi.mocked(apiClient.put).mockClear();
+  vi.mocked(apiClient.post).mockReset();
   fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
     if (url.endsWith("/cli-input-plan") && init?.method === "POST") {
@@ -77,7 +85,7 @@ beforeEach(() => {
           chat = controller;
           controller.enqueue(line({ type: "start", text: "", run, engine: "claude",
             prepared_input: preparedInput, ...(liveInput ? { followup: "queued" } : {}) }));
-          controller.enqueue(line({ type: "text", text: "납품 예정일은 " }));
+          if (!connecting) controller.enqueue(line({ type: "text", text: "납품 예정일은 " }));
         },
       });
       init.signal?.addEventListener("abort", () => chat?.error(new DOMException("", "AbortError")));
@@ -86,10 +94,16 @@ beforeEach(() => {
     if (url.endsWith(`/cli-runs/${run}/input`) && init?.method === "POST") {
       replies.push(JSON.parse(String(init.body)));
       await new Promise<void>((resolve) => { acknowledge = resolve; });
-      return Response.json({ queued: true, preview: "가명 처리한 추가 입력" });
+      return followupResponse ?? Response.json({ queued: true, preview: "가명 처리한 추가 입력" });
     }
     if (url.includes("/cli-runs/")) {
       views.push(url);
+      if (stopResult) {
+        return new Response([
+          { type: "hello", engine: "claude", phase: stopResult, first: 1, last: 1 },
+          { type: "end", phase: stopResult },
+        ].map((event) => JSON.stringify(event)).join("\n") + "\n");
+      }
       return new Response(
         [
           { type: "hello", engine: "claude", phase: "running", first: 1, last: 3 },
@@ -120,29 +134,204 @@ beforeEach(() => {
   });
 });
 
-it("queues a follow-up from the same composer and preserves text added while sending", async () => {
+it("sends a pending message into the current run only on Send now and keeps the typed draft", async () => {
   liveInput = true;
   await send(document.createElement("div"));
   const input = screen.getByLabelText("CLI 입력");
-  const action = await screen.findByRole("button", { name: "추가 입력 보내기" });
+  const action = await screen.findByRole("button", { name: "대기열에 추가" });
   expect(screen.queryByLabelText("실행에 입력 덧붙이기")).toBeNull();
   fireEvent.change(input, { target: { value: "추가로 정리해 주세요" } });
   fireEvent.keyDown(input, { key: "Enter", isComposing: true, keyCode: 229 });
+  expect(screen.queryByRole("region", { name: "대기 중" })).toBeNull();
   expect(replies).toHaveLength(0);
   fireEvent.click(action);
-  fireEvent.click(action);
+  expect(input).toHaveValue("");
+  const queued = within(screen.getByRole("region", { name: "대기 중" }));
+  expect(queued.getByText("추가로 정리해 주세요")).toBeVisible();
+  expect(replies).toHaveLength(0);
+  const now = queued.getByRole("button", { name: "지금 보내기" });
+  fireEvent.click(now);
+  fireEvent.click(now);
   await waitFor(() => expect(replies).toHaveLength(1));
   expect(replies[0]).toEqual(expect.objectContaining({ text: "추가로 정리해 주세요" }));
   expect(posts).toBe(1);
-  fireEvent.change(input, { target: { value: "추가로 정리해 주세요\n다음 초안" } });
+  fireEvent.change(input, { target: { value: "다음 초안" } });
   await act(async () => acknowledge?.());
-  expect(input).toHaveValue("\n다음 초안");
+  expect(input).toHaveValue("다음 초안");
+  expect(screen.queryByRole("region", { name: "대기 중" })).toBeNull();
   expect(screen.getByText("추가 입력을 받았습니다 · 가명 본문")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "전송 내용 확인" }));
   const comparison = within(await screen.findByRole("dialog", { name: "전송 내용" }));
   expect(comparison.getByRole("region", { name: "가명 전송값" }).textContent).toBe("가명 처리한 추가 입력");
   fireEvent.click(comparison.getByRole("button", { name: "원문" }));
   expect(comparison.getByRole("region", { name: "원문" }).textContent).toBe("추가로 정리해 주세요");
+});
+
+function queueMessage(text: string) {
+  fireEvent.change(screen.getByLabelText("CLI 입력"), { target: { value: text } });
+  fireEvent.click(screen.getByRole("button", { name: "대기열에 추가" }));
+}
+
+async function finishReply() {
+  const reply = chat;
+  await act(async () => {
+    reply?.enqueue(line({ type: "saving", text: "", run }));
+    reply?.enqueue(line({ type: "done", text: "", run }));
+    reply?.close();
+  });
+}
+
+it("starts each pending message in order after the prior reply saves without clearing an in-progress draft", async () => {
+  await send();
+  queueMessage("첫 번째 대기 메시지");
+  queueMessage("두 번째 대기 메시지");
+  fireEvent.change(screen.getByLabelText("CLI 입력"), { target: { value: "계속 작성 중" } });
+  expect(posts).toBe(1);
+  await finishReply();
+  await waitFor(() => expect(posts).toBe(2));
+  expect(sent[1]?.text).toBe("첫 번째 대기 메시지");
+  expect(screen.getByLabelText("CLI 입력")).toHaveValue("계속 작성 중");
+  await finishReply();
+  await waitFor(() => expect(posts).toBe(3));
+  expect(sent[2]?.text).toBe("두 번째 대기 메시지");
+  expect(screen.getByLabelText("CLI 입력")).toHaveValue("계속 작성 중");
+});
+
+it("checks local schedule intent during a run and only queues after a separate explicit action", async () => {
+  await send();
+  const text = "매일 오전 9시에 알려줘";
+  const detect = vi.mocked(apiClient.post).mockResolvedValue({ status: "ordinary", recurrence: null });
+  const input = screen.getByLabelText("CLI 입력");
+  fireEvent.change(input, { target: { value: text } });
+  const check = () => fireEvent.click(screen.getByRole("button", { name: "예약 제안 보기" }));
+  check();
+  await screen.findByText("예약 요청으로 해석하지 못했습니다.");
+  expect(screen.queryByRole("region", { name: "대기 중" })).toBeNull();
+  expect(input).toHaveValue(text);
+  fireEvent.change(input, { target: { value: "새 입력" } });
+  expect(screen.queryByText("예약 요청으로 해석하지 못했습니다.")).toBeNull();
+  fireEvent.change(input, { target: { value: text } });
+  expect(screen.queryByRole("button", { name: "대기열에 추가" })).toBeNull();
+  check();
+  fireEvent.click(await screen.findByRole("button", { name: "대기열에 추가" }));
+  expect(input).toHaveValue("");
+  expect(screen.getByRole("region", { name: "대기 중" })).toHaveTextContent(text);
+  expect(detect).toHaveBeenCalledTimes(2);
+  expect(posts).toBe(1);
+  expect(replies).toHaveLength(0);
+});
+
+it("asks before interrupting a runner without live input and sends the chosen message after stopping", async () => {
+  stopResult = "stopped";
+  await send();
+  queueMessage("순서상 먼저 대기");
+  queueMessage("지금 보내려는 메시지");
+  const row = screen.getByText("지금 보내려는 메시지").closest("li")!;
+  const now = within(row).getByRole("button", { name: "지금 보내기" });
+  now.focus();
+  fireEvent.click(now);
+  let dialog = await screen.findByRole("alertdialog", { name: "현재 실행을 중단하고 보낼까요?" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "대기 유지" }));
+  await waitFor(() => expect(now).toHaveFocus());
+  expect(posts).toBe(1);
+  fireEvent.click(within(row).getByRole("button", { name: "지금 보내기" }));
+  dialog = await screen.findByRole("alertdialog", { name: "현재 실행을 중단하고 보낼까요?" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "중단하고 보내기" }));
+  await waitFor(() => expect(posts).toBe(2));
+  expect(sent[1]?.text).toBe("지금 보내려는 메시지");
+  expect(screen.getByText("순서상 먼저 대기")).toBeVisible();
+});
+
+it("requires explicit range confirmation for a long pending message", async () => {
+  await send();
+  const part = "가".repeat(12_000);
+  const rest = "나".repeat(20);
+  queueMessage(part + rest);
+  await finishReply();
+  expect(posts).toBe(1);
+  fireEvent.click(screen.getByRole("button", { name: "지금 보내기" }));
+  fireEvent.click(await screen.findByRole("button", { name: "이 범위를 Claude Code로 보내기" }));
+  await waitFor(() => expect(posts).toBe(2));
+  expect(sent[1]).toMatchObject({ text: part, selection: { id: "selected", fragment: 0 } });
+  await finishReply();
+  expect(posts).toBe(2);
+  expect(screen.getByText(rest)).toBeVisible();
+});
+
+it("keeps an uncertain live input tied to the original attempt and does not start it as a new turn", async () => {
+  liveInput = true;
+  await send();
+  queueMessage("전달 확인이 필요한 입력");
+  const now = () => screen.getByRole("button", { name: "지금 보내기" });
+  fireEvent.click(now());
+  await waitFor(() => expect(replies).toHaveLength(1));
+  followupResponse = Response.json({ error: { message: "추가 입력의 전달을 확인하지 못했습니다." } }, { status: 400 });
+  await act(async () => acknowledge?.());
+  expect(screen.getByRole("alert")).toHaveTextContent("전달을 확인하지 못했습니다");
+  fireEvent.click(now());
+  await waitFor(() => expect(replies).toHaveLength(2));
+  expect(replies[1]).toEqual(replies[0]);
+  followupResponse = Response.json({ error: { code: "CLI_FOLLOWUP_NOT_ACCEPTED", details: { available: false } } }, { status: 400 });
+  await act(async () => acknowledge?.());
+  await finishReply();
+  expect(posts).toBe(1);
+  expect(now()).toBeDisabled();
+});
+
+it("reconciles a live receipt after leaving and returning to the room", async () => {
+  liveInput = true;
+  const memory = createCliQueueMemory();
+  const renderRoom = () => render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CliThread initialRoom={room} createRoom={vi.fn()} queueMemory={memory} />
+    </QueryClientProvider>,
+  );
+  const first = renderRoom();
+  fireEvent.change(await screen.findByLabelText("CLI 입력"), { target: { value: "첫 요청" } });
+  fireEvent.click(screen.getByRole("button", { name: "Claude Code로 보내기" }));
+  await screen.findByText(/납품 예정일은/);
+  queueMessage("늦게 수신을 확인한 입력");
+  fireEvent.click(screen.getByRole("button", { name: "지금 보내기" }));
+  await waitFor(() => expect(replies).toHaveLength(1));
+  first.unmount();
+  renderRoom();
+  expect(await screen.findByText("늦게 수신을 확인한 입력")).toBeVisible();
+  await act(async () => acknowledge?.());
+  expect(screen.queryByText("늦게 수신을 확인한 입력")).toBeNull();
+  expect(posts).toBe(1);
+});
+
+it("offers the confirmed interrupt path once a live runner reports that its input channel is full", async () => {
+  liveInput = true;
+  await send();
+  queueMessage("현재 실행의 마지막 추가 입력");
+  queueMessage("새 턴으로 보낼 입력");
+  fireEvent.click(screen.getAllByRole("button", { name: "지금 보내기" })[0]!);
+  await waitFor(() => expect(replies).toHaveLength(1));
+  followupResponse = Response.json({ queued: true, preview: "가명 본문", available: false });
+  await act(async () => acknowledge?.());
+  fireEvent.click(screen.getByRole("button", { name: "지금 보내기" }));
+  expect(await screen.findByRole("alertdialog", { name: "현재 실행을 중단하고 보낼까요?" })).toBeVisible();
+  expect(replies).toHaveLength(1);
+});
+
+it("can retry a pending message after the live input channel finishes connecting", async () => {
+  liveInput = true;
+  connecting = true;
+  await send();
+  queueMessage("연결을 기다리는 메시지");
+  const now = () => screen.getByRole("button", { name: "지금 보내기" });
+  fireEvent.click(now());
+  await waitFor(() => expect(replies).toHaveLength(1));
+  followupResponse = Response.json({ error: { code: "CLI_FOLLOWUP_NOT_ACCEPTED", details: { available: false } } }, { status: 400 });
+  await act(async () => acknowledge?.());
+  await act(async () => chat?.enqueue(line({ type: "text", text: "납품 예정일은 " })));
+  fireEvent.click(now());
+  await waitFor(() => expect(replies).toHaveLength(2));
+  expect(replies[1]?.attempt).not.toBe(replies[0]?.attempt);
+  followupResponse = undefined;
+  await act(async () => acknowledge?.());
+  expect(screen.queryByRole("region", { name: "대기 중" })).toBeNull();
 });
 
 it.each(["done", "error"])("keeps a split draft editable while the first part settles (%s)", async (status) => {

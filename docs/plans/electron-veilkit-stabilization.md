@@ -8,7 +8,7 @@
 
 ## 1. 실행 중 추가 입력을 채팅 입력창에 통합
 
-현재 `CliFollowup`이 별도 **Add input to execution** 입력란과 초안을 갖고 있고, 주 입력창은 실행 중 비활성화된다. `CliFollowup`의 실행별 발신과 초안 처리 상태를 주 입력창으로 옮긴다. [현재 입력 코드](../../frontend/src/components/workbench/cli-followup.tsx) · [채팅 스레드](../../frontend/src/components/workbench/cli-thread.tsx) · [CLI 계약](../specs/protected-runtime.md#채팅방의-실행기)
+초기 구현은 별도 **Add input to execution** 입력란과 초안을 두고 실행 중 주 입력창을 비활성화했다. 실행별 발신과 초안 처리 상태를 주 입력창으로 옮겼다. [채팅 스레드](../../frontend/src/components/workbench/cli-thread.tsx) · [CLI 계약](../specs/protected-runtime.md#채팅방의-실행기)
 
 | 상태 | 하단 입력창에서 할 수 있는 일 |
 | --- | --- |
@@ -43,6 +43,12 @@ macOS의 병행 경로는 Swift AppKit과 시스템 `WKWebView` 후보로 구현
 2. 태그에 고정한 VeilKit 소스에서 필요한 wheel을 빌드한다. MD·TXT·CSV·DOCX·XLSX·HWPX 각각에 필요한 공개 API와 Python 의존성, macOS arm64·Windows x64 네이티브 wheel 필요 여부를 확인한다. 플랫폼별 해시와 라이선스를 번들에 기록하고, 실제 설치본이 고정한 패키지를 가져오는지 확인한다. 형식과 앱 기능은 현재 지원 목록을 기준으로 검증한다. [현재 스테이징](../../desktop/stage-veilkit.cjs) · [번들 검사](../../desktop/verify_bundle.py)
 3. POOKA 파일 서비스에서 검증한 형식별 `veil`·`unveil`을 호출하도록 연결한다. 편집한 사본을 되돌릴 수 있는 `token_mode="key"`를 기준으로 한다. `unveil`에는 `keyset_id`를 따로 넘겨야 하므로 편집·재저장한 사본을 다시 선택했을 때 방과 사본에 맞는 키셋을 식별하는 규칙을 형식별로 검증한다. VeilKit의 `keyset_id`와 값을 POOKA의 방별 암호화 SQLite 트랜잭션에 연결하고, 기존 POOKA 토큰과 새 VeilKit 토큰을 구분해 예전 Fernet·VeilKit AES 금고도 계속 읽는다. 방 사전·탐지 프로필·파일 구조 및 크기 검사·잔여 원문 검증을 형식별로 대조하고, 기존 보호 조건을 충족한 형식부터 전환한다. 대응표 저장에 실패하면 해당 사본도 반환하지 않는다. [파일 서비스](../../backend/app/services/pii/file_pseudonyms.py) · [기존 금고 계약](../adr/0008-file-pseudonym-copies.md)
 4. **수용 기준**은 현재 지원하는 여섯 형식에서 원문 보호값이 사본에 남지 않고, 재시작 후 같은 방에서 정확히 복원되는 것이다. 외부에서 사본을 편집한 경우 지원 범위의 수정은 유지하고 유효한 토큰을 복원한다. Office 표본은 텍스트·셀 값과 수식·서식·관계를 형식별 허용 변경 범위와 비교한다. 기존 사본도 복원하며, 다른 방·손상된 토큰·금고 저장 실패에서 원문이나 다운로드가 잘못 반환되지 않는지 확인한다. [현재 보호 사양](../specs/protected-runtime.md#파일-가명-사본과-복원) · [파일 회귀 테스트](../../backend/tests/test_file_pseudonyms.py)
+
+## 실행 중 메시지 대기열
+
+실행 중 입력을 제출하면 작성란 위에 접을 수 있는 **대기 중** 목록을 표시한다. 기본 전송은 실행 결과를 저장한 뒤 입력 순서대로 이어진다. **지금 보내기**에서는 현재 실행에 입력할 수 있을 때 같은 실행으로 보낸다. 새 턴을 열려면 기존 실행의 중단을 확인한다. 대기 목록은 작업공간이 열린 동안 방마다 유지한다. [현재 동작](../specs/protected-runtime.md#채팅방의-실행기)
+
+검증은 답변 저장을 기다리는 순차 전송, 선택 항목의 즉시 전송, 중단 확인의 취소와 승인, 새 초안 보존, 긴 입력의 범위 확인, 전달 여부를 알 수 없는 입력의 재시도를 포함한다. 화면에서는 목록 펼치기와 접기, 키보드로 대기열을 조작한 뒤 작성란으로 돌아오는 흐름을 확인한다. [채팅 검증](../../frontend/src/components/workbench/cli-thread.test.tsx)
 
 ## 채팅 우측 상단에서 가명 전송값 확인
 

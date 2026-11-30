@@ -129,6 +129,7 @@ async def test_live_text_and_question_use_one_run_and_vault(tmp_path, monkeypatc
                 )
                 first = await live.append(extra)
                 assert first.preview == fragment.preview
+                assert first.available is True
                 assert await live.append(extra) == first
                 earlier = json.loads(await await_question)
                 cancelled = json.loads(await anext(events))
@@ -140,6 +141,10 @@ async def test_live_text_and_question_use_one_run_and_vault(tmp_path, monkeypatc
             assert event["question"]["id"] != "fixture-question"
             assert "010-0000-1234" in event["question"]["items"][0]["prompt"]
             assert event["question"]["items"][0]["choices"][0] == name
+            with pytest.raises(BadRequestError) as pending_question:
+                await live.append(FollowupInput(attempt=uuid4(), text="질문 답변 전에 온 입력"))
+            assert pending_question.value.code == "CLI_FOLLOWUP_NOT_ACCEPTED"
+            assert pending_question.value.details == {"available": True}
             answer = AnswerInput(
                 question=event["question"]["id"],
                 answers=[
@@ -151,6 +156,7 @@ async def test_live_text_and_question_use_one_run_and_vault(tmp_path, monkeypatc
                 await live.answer(answer.model_copy(update={"question": cancelled["id"]}))
             receipt = await live.answer(answer)
             assert "010-0000-" not in receipt.preview
+            assert "available" not in receipt.model_dump()
             with pytest.raises(BadRequestError):
                 await live.answer(answer)
             remaining = [json.loads(line) async for line in events]
