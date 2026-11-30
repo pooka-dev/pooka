@@ -188,6 +188,8 @@ def test_pinned_ner_protects_name_in_verified_file_copy(
 def office_detectors(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Detector, Detector]:
+    if request.param == "off":
+        return (lambda _: []), (lambda _: [])
     if request.param == "rules":
         monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST", None)
         monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST_SHA256", "")
@@ -1091,7 +1093,7 @@ def test_core_author_matching_officecli_application_can_roundtrip() -> None:
         ("Apache POI", "Apache POI"),
         ("OfficeCLI", "OfficeCLI/1.0.163"),
         ("Microsoft Office User", "Microsoft Macintosh Excel"),
-        ("\uff26abrikam\u3000 Studio", "fabrikam STUDIO/4.2"),
+        ("\uff2ffficeCLI", "officecli/4.2"),
     ],
 )
 def test_core_author_generator_values_keep_xlsx_structure_and_text(
@@ -1108,6 +1110,112 @@ def test_core_author_generator_values_keep_xlsx_structure_and_text(
     copy, report = mask(data, ".xlsx", detect=lambda _: [], vault=vault)
     assert report.changed == 0 and not vault.entries
     verify(copy, ".xlsx", detect=lambda _: [], vault=vault)
+
+
+def _with_author_cell(workbook: bytes, text: str) -> bytes:
+    with ZipFile(io.BytesIO(workbook)) as archive:
+        sheet = etree.fromstring(archive.read(_SHEET))
+    row = etree.SubElement(sheet.find(_X + "sheetData"), _X + "row", r="9")
+    cell = etree.SubElement(row, _X + "c", r="A9", t="inlineStr")
+    etree.SubElement(etree.SubElement(cell, _X + "is"), _X + "t").text = text
+    return _with_office_parts(workbook, {_SHEET: etree.tostring(sheet, encoding="UTF-8")})
+
+
+@pytest.mark.parametrize("office_detectors", ["off", "korean-ner"], indirect=True)
+@pytest.mark.parametrize("location", ["cell", "header", "people"])
+@pytest.mark.parametrize(
+    ("author", "application", "repeated"),
+    [
+        ("가상희령", "가상희령", "가상희령이"),
+        ("가상희령", "가상희령/1.0", "가상희령이"),
+        ("qzravel", "qzravel", "qzravels"),
+        ("qzravel", "qzravel/1.0", "qzravels"),
+    ],
+)
+def test_unknown_application_cannot_disable_author_masking(
+    author: str,
+    application: str,
+    repeated: str,
+    location: str,
+    workbook_with_empty_core_authors: bytes,
+    workbook_with_header: Callable[[str, str], bytes],
+    office_detectors: tuple[Detector, Detector],
+) -> None:
+    changes = {"docProps/app.xml": _extended_properties(application)}
+    sentence = f"{repeated} 작성"
+    if location == "people":
+        source = _word_people_sample()
+        with ZipFile(io.BytesIO(source)) as archive:
+            changes["word/people.xml"] = (
+                archive.read("word/people.xml")
+                .replace(_WORD_AUTHOR.encode(), author.encode())
+                .replace(_WORD_ACCOUNT.encode(), b"")
+            )
+            changes["word/document.xml"] = (
+                archive.read("word/document.xml")
+                .replace(_WORD_AUTHOR.encode(), b"")
+                .replace(_WORD_PUBLISHED.encode(), sentence.encode())
+            )
+            changes["word/comments.xml"] = archive.read("word/comments.xml").replace(
+                _WORD_AUTHOR.encode(), b""
+            )
+        suffix, part = ".docx", "word/document.xml"
+    else:
+        source = (
+            workbook_with_header("oddHeader", f"&C{repeated}")
+            if location == "header"
+            else _with_author_cell(workbook_with_empty_core_authors, sentence)
+        )
+        changes[_CORE] = _core_properties(creator=author)
+        suffix, part = ".xlsx", _SHEET
+
+    detector, structure = office_detectors
+    vault = Vault()
+    try:
+        copy, report = mask(
+            _with_office_parts(source, changes),
+            suffix,
+            detect=detector,
+            detect_structure=structure,
+            vault=vault,
+        )
+    except FileProtectionError as error:
+        assert re.search(r"가릴 값|가려지지 않은 값", str(error))
+        assert not vault.entries
+        return
+
+    assert report.changed > 0
+    if location == "people":
+        assert report.removed_parts == ("word/people.xml",)
+    with ZipFile(io.BytesIO(copy)) as archive:
+        xml = etree.fromstring(archive.read(part))
+        if location == "people":
+            visible = "".join(xml.itertext())
+        elif location == "header":
+            visible = xml.findtext(f".//{_X}oddHeader")
+        else:
+            visible = xml.findtext(f".//{_X}c[@r='A9']/{_X}is/{_X}t")
+        assert TOKEN.search(visible)
+        assert author.casefold() not in visible.casefold()
+    verify(copy, suffix, detect=detector, detect_structure=structure, vault=vault)
+
+
+def test_unknown_application_cannot_disable_restored_author_check(
+    workbook_with_empty_core_authors: bytes,
+) -> None:
+    author = "가상희령"
+    source = _with_office_parts(
+        workbook_with_empty_core_authors, {_CORE: _core_properties(creator=author)}
+    )
+    vault = Vault()
+    copy, _ = mask(source, ".xlsx", detect=lambda _: [], vault=vault)
+    replaced = _with_office_parts(
+        _with_author_cell(copy, f"{author}이 작성"),
+        {"docProps/app.xml": _extended_properties(f"{author}/1.0")},
+    )
+    canonical, _ = restore(replaced, ".xlsx", vault=Vault())
+    with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+        verify(canonical, ".xlsx", detect=lambda _: [], vault=vault)
 
 
 def test_core_author_mac_excel_application_passes_product_detector(

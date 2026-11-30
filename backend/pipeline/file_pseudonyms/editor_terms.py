@@ -4,7 +4,11 @@ from collections.abc import Iterator
 from functools import lru_cache
 from unicodedata import category, name
 
-from pipeline.file_pseudonyms.formats import OFFICE_GENERATORS, FileProtectionError
+from pipeline.file_pseudonyms.formats import (
+    OFFICE_GENERATORS,
+    FileProtectionError,
+    _standard_application,
+)
 from pipeline.privacy import detect
 from pipeline.privacy.document import DocumentVault, ProtectionError
 from pipeline.privacy.normalization import folded_term_view
@@ -144,7 +148,7 @@ def _normalized_value(text: str) -> str:
 def forced_authors(values: list[str], application: str) -> list[str]:
     product = ""
     product_text = application.partition("/")[0].partition("\uff0f")[0]
-    if len(product_text) <= _MAX_TERM_LENGTH:
+    if len(product_text) <= _MAX_TERM_LENGTH and _standard_application(application):
         product = _normalized_value(product_text)
     defaults = _DEFAULT_AUTHORS | ({product} if product else set())
     return [

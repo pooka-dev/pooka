@@ -166,7 +166,7 @@ XLSX의 홀수·짝수·첫 페이지 머리말과 바닥말은 워크시트와 
 
 핵심 속성의 작성자·마지막 수정자, 제거하는 DOCX 작성자·사용자 ID, HWPX 작성자·마지막 저장자는 현재 파일에 한해 강제 가림 용어로 씁니다. 핵심 속성에서 비어 있거나 공백뿐인 값은 건너뜁니다. 글자나 숫자가 두 개 미만인 비어 있지 않은 값은 차단합니다. 너비, 대소문자, 공백, U+FEFF 같은 기본 무시 문자를 정규화합니다. 한글 두 음절 이상 또는 라틴 문자 세 자 이상이 든 전체 값은 다른 문자에 붙어 있어도 가립니다. 나머지 전체 값은 양쪽 토큰 경계에서 확인합니다. 생성한 사본에서 전체 값이 남아 있는지 같은 방식으로 다시 검사합니다.
 
-작성자 값이 정규화 후 생성기 이름 또는 기본 작성자 이름에 정확히 일치하면 강제 가림 용어에서 제외합니다. 생성기 이름은 `docProps/app.xml`의 표준 `Application` 값에서 첫 `/` 앞의 제품명으로 확인합니다. 핵심 속성과 문서에 남은 텍스트에는 일반 탐지기를 적용합니다. DOCX 작성자 목록의 사용자 ID에는 가림 용어 기준을 그대로 적용합니다.
+작성자 값이 정규화 후 생성기 이름 또는 기본 작성자 이름에 정확히 일치하면 강제 가림 용어에서 제외합니다. `docProps/app.xml`의 `Application`은 값 전체가 알려진 생성기 이름 또는 해당 이름에 `/`와 숫자 버전을 붙인 형식일 때만 제외 근거로 사용합니다. 핵심 속성과 문서에 남은 텍스트에는 일반 탐지기를 적용합니다. DOCX 작성자 목록의 사용자 ID에는 가림 용어 기준을 그대로 적용합니다.
 
 - 고정 목록은 Microsoft Office User, Microsoft Office, Microsoft Excel, Microsoft Word, Microsoft PowerPoint, Microsoft Macintosh Excel, Microsoft Macintosh Word, Microsoft Macintosh PowerPoint, OfficeCLI, Apache POI, openpyxl, XlsxWriter, python-docx, LibreOffice, NPOI, EPPlus, ClosedXML, Aspose, Hancom Office, 한컴오피스, Administrator, admin, user, owner, 사용자, 작성자입니다.
 - 이메일에서는 전체 주소와 3자 이상인 로컬 부분을 가림 용어로 씁니다. 로컬 부분을 구분자로 나눈 이름 조각에는 아래 구성 토큰 규칙을 적용합니다. 도메인과 최상위 도메인은 이메일 주소 전체가 반복될 때 함께 가립니다.
@@ -204,6 +204,8 @@ Word 작성자 목록의 `mc:Ignorable`은 `w14`, `w15`, `w16`, `w16se`, `w16cid
 ### 파일 가명 사본의 알려진 한계
 
 가림 용어와 편집할 수 없는 구조 속성의 전체 값이 일치하면 사본 발급을 중단합니다. 사용자 텍스트의 구성 토큰과 조사·굴절이 붙은 이름에도 잔존 검사를 적용합니다. [표본 결과](../validation/office-editor-parts.md#핵심-속성-작성자)
+
+테마 이름, Word의 `compatSetting` URI, 앱의 `Application` 값에 작성자 용어가 부분적으로 들어 있으면 일반 탐지기가 놓칠 때 해당 구조 값이 사본에 남을 수 있습니다. 합성 표본의 예는 `가상희령 테마`, `urn:qzravel:compat`입니다.
 
 지정된 Excel 순번형 UID 속성에서는 전체 GUID를 방 사전과 문서 작성자 용어로 검사하고, 정형 규칙은 두 번째 그룹의 4자리 16진수에 적용합니다. 이 검사에서 일치하지 않는 짧은 값은 사본에 남을 수 있습니다. 합성 GUID의 두 번째 그룹에 넣은 `9876`이 사본에 남는 것을 확인했습니다.
 
