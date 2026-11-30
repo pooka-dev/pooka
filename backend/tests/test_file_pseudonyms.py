@@ -35,6 +35,7 @@ from app.services.protected_runtime import ProtectionError
 from app.services.protected_runtime.ner import active_profile, ner_spans
 from app.services.protected_runtime.ner_bundle import MANIFEST_SHA256
 from pipeline.file_pseudonyms import Detector, FileProtectionError, Vault, mask, restore, verify
+from pipeline.file_pseudonyms.editor_terms import EditorTerms
 from pipeline.privacy import detect
 
 _PHONE = b"010-0000-9876"
@@ -517,15 +518,17 @@ def test_word_people_rejects_unusable_forced_values(value: str) -> None:
         )
 
 
-@pytest.mark.parametrize("term", ["", "review"])
-def test_word_people_empty_values_and_embedded_public_words(term: str) -> None:
+@pytest.mark.parametrize(("term", "changed"), [("", 0), ("pc", 0), ("review", 1)])
+def test_word_people_applies_substring_matching_only_to_full_size_terms(
+    term: str, changed: int
+) -> None:
     source = _word_people_sample()
     with ZipFile(io.BytesIO(source)) as archive:
         people = archive.read("word/people.xml").replace(_WORD_AUTHOR.encode(), term.encode())
         document = (
             archive.read("word/document.xml")
             .replace(_WORD_AUTHOR.encode(), b"")
-            .replace(_WORD_PUBLISHED.encode(), b"Public reviews note")
+            .replace(_WORD_PUBLISHED.encode(), b"Public reviews pcase note")
         )
         comments = archive.read("word/comments.xml").replace(_WORD_AUTHOR.encode(), b"")
     data = _with_office_parts(
@@ -533,9 +536,11 @@ def test_word_people_empty_values_and_embedded_public_words(term: str) -> None:
         {"word/people.xml": people, "word/document.xml": document, "word/comments.xml": comments},
     )
     copy, report = mask(data, ".docx", detect=lambda _: [], vault=Vault())
-    assert report.removed_parts == ("word/people.xml",) and report.changed == 0
+    assert report.removed_parts == ("word/people.xml",) and report.changed == changed
     with ZipFile(io.BytesIO(copy)) as archive:
-        assert b"Public reviews note" in archive.read("word/document.xml")
+        document = archive.read("word/document.xml")
+        assert b"pcase note" in document
+        assert (b"Public reviews" in document) is (not changed)
 
 
 @pytest.mark.parametrize("mutation", ["schema", "retained-relationship"])
@@ -715,6 +720,136 @@ def test_hwpx_removed_author_protects_body_and_utf16_preview(preview_value: str)
     with ZipFile(io.BytesIO(copy)) as archive:
         _assert_no_private_zip_text(archive, (name, "지원", preview_value))
         assert _PREVIEW_PUBLIC in archive.read(_PREVIEW).decode("utf-16")
+
+
+def _editor_repetition_sample(part: str, term: str, text: str) -> tuple[str, bytes, str, str]:
+    if part in {"section", "preview-le", "preview-be"}:
+        preview_encoding = "utf-16-be" if part == "preview-be" else "utf-16-le"
+        bom = BOM_UTF16_BE if part == "preview-be" else BOM_UTF16_LE
+        preview_text = text if part != "section" else _PREVIEW_PUBLIC
+        source = _hwpx_editor_sample(bom + preview_text.encode(preview_encoding))
+        with ZipFile(io.BytesIO(source)) as archive:
+            package = archive.read(_HWPX_PACKAGE).replace(_HWPX_AUTHOR.encode(), term.encode())
+            package = package.replace(_HWPX_SAVER.encode(), term.encode())
+            section_path = "Contents/section0.xml"
+            section = etree.fromstring(archive.read(section_path))
+            if part == "section":
+                first = section.find(".//{http://www.hancom.co.kr/hwpml/2011/paragraph}t")
+                assert first is not None
+                first.text = text
+            data = _with_office_parts(
+                source,
+                {
+                    _HWPX_PACKAGE: package,
+                    section_path: etree.tostring(section, encoding="UTF-8"),
+                },
+            )
+        if part == "section":
+            return ".hwpx", data, section_path, "utf-8"
+        return ".hwpx", data, _PREVIEW, preview_encoding
+
+    source = _word_people_sample()
+    with ZipFile(io.BytesIO(source)) as archive:
+        changes = {
+            "word/people.xml": archive.read("word/people.xml").replace(
+                _WORD_AUTHOR.encode(), term.encode()
+            ),
+            "word/document.xml": archive.read("word/document.xml").replace(
+                _WORD_AUTHOR.encode(), b""
+            ),
+            "word/comments.xml": archive.read("word/comments.xml").replace(
+                _WORD_AUTHOR.encode(), b""
+            ),
+        }
+        if part == "comments":
+            path = "word/comments.xml"
+            changes[path] = changes[path].replace(b"Public comment", text.encode())
+        elif part == "core":
+            path = "docProps/core.xml"
+            core_ns = _PACKAGE_RELS.rsplit("/", 1)[0] + "/metadata/core-properties"
+            changes[path] = (
+                f'<cp:coreProperties xmlns:cp="{core_ns}"><cp:lastModifiedBy>{text}</cp:lastModifiedBy></cp:coreProperties>'.encode()
+            )
+        else:
+            path = "word/header1.xml"
+            changes[path] = (
+                f'<w:hdr xmlns:w="{_WORD[1:-1]}"><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:hdr>'.encode()
+            )
+            rels = "word/_rels/document.xml.rels"
+            relationship = (
+                f'<Relationship Id="rId3" Type="{_OFFICE_RELS}/header" Target="header1.xml"/>'
+            )
+            changes[rels] = archive.read(rels).replace(
+                b"</Relationships>", relationship.encode() + b"</Relationships>"
+            )
+            content_types = "[Content_Types].xml"
+            declaration = b'<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>'
+            changes[content_types] = archive.read(content_types).replace(
+                b"</Types>", declaration + b"</Types>"
+            )
+    return ".docx", _with_office_parts(source, changes), path, "utf-8"
+
+
+@pytest.mark.parametrize(
+    "part", ["section", "preview-le", "preview-be", "comments", "core", "header"]
+)
+@pytest.mark.parametrize(
+    ("term", "prefix", "private", "suffix", "block"),
+    [
+        ("가상희령", "앞", "가상희령", "에게", False),
+        ("qzravel", "pre", "QZRAVEL", "ing", False),
+        ("가상희령", "", "희령", "씨", True),
+        ("Fictional Qzravel", "", "qzravel", "s", True),
+    ],
+)
+def test_editor_repetitions_with_suffixes_without_detector(
+    part: str, term: str, prefix: str, private: str, suffix: str, block: bool
+) -> None:
+    original = f"공개 {prefix}{private}{suffix} 공지"
+    file_type, source, path, encoding = _editor_repetition_sample(part, term, original)
+    vault = Vault()
+    if block:
+        with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+            mask(source, file_type, detect=lambda _: [], vault=vault)
+        assert not vault.entries
+        return
+    copy, report = mask(source, file_type, detect=lambda _: [], vault=vault)
+    assert report.changed == 1 and list(vault.entries.values()) == [private]
+    token = next(iter(vault.entries))
+    restored, _ = restore(copy, file_type, vault=vault)
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert f"공개 {prefix}{token}{suffix} 공지".encode(encoding) in archive.read(path)
+    with ZipFile(io.BytesIO(restored)) as archive:
+        assert original.encode(encoding) in archive.read(path)
+
+
+def test_editor_residue_checks_full_value_without_boundaries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    kind, source, _, _ = _editor_repetition_sample("preview-le", "가상희령", "앞가상희령에게 전달")
+    monkeypatch.setattr(EditorTerms, "spans", lambda *_: [])
+    vault = Vault()
+    with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+        mask(source, kind, detect=lambda _: [], vault=vault)
+    assert not vault.entries
+
+
+@pytest.mark.parametrize(
+    ("term", "part", "suffix"),
+    [
+        *(("가상희령", "희령", suffix) for suffix in ("이", "에게", "께서", "이가", "님", "씨")),
+        *(("Fictional Qzravel", "qzravel", suffix) for suffix in ("s", "es", "ed", "ing", "'s")),
+    ],
+)
+def test_editor_component_suffix_requires_left_boundary(term: str, part: str, suffix: str) -> None:
+    terms = EditorTerms([term])
+    try:
+        with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+            terms.reject_residue(f"({part}{suffix})")
+        prefix = "pre" if term.isascii() else "앞"
+        terms.reject_residue(f"({prefix}{part}{suffix})")
+    finally:
+        terms.close()
 
 
 @pytest.mark.parametrize(
