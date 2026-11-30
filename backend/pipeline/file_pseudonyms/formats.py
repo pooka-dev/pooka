@@ -14,7 +14,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
 import lxml.etree as etree
 
-from . import excel_catalogue
+from . import excel_catalogue, excel_numbers
 
 MAX_BYTES = 4 * 1024 * 1024
 _MAX_EXPANDED = 16 * 1024 * 1024
@@ -468,6 +468,7 @@ class Transform(Protocol):
         *,
         run_boundaries: tuple[int, ...] = (),
         raw_spans: Sequence[Span] = (),
+        number_token: bool = False,
     ) -> Edits: ...
 
 
@@ -480,6 +481,7 @@ class InspectStructure(Protocol):
         term_only: bool = False,
         value: bool = False,
         unrecognized: bool = False,
+        sensitive: bool = False,
     ) -> None: ...
 
 
@@ -600,6 +602,7 @@ def _parts(
     observe_removals: ObserveRemovals | None,
     inspect_preview: Callable[[str], None] | None,
     omit_excel_revision: bool,
+    transform_number: excel_numbers.NumberTransform | None,
 ) -> bytes:
     required, part_pattern = _PARTS[suffix]
     output = io.BytesIO()
@@ -718,6 +721,7 @@ def _parts(
                 format_refs,
                 replace_header=replace_header,
                 inspect_target_mode=suffix != ".xlsx",
+                transform_number=transform_number,
             )
             target.writestr(ZipInfo(name), changed, ZIP_DEFLATED)
     return output.getvalue()
@@ -848,9 +852,10 @@ def _inspect_cell_value(
 
 def _inspect_numeric_cell(
     node: etree._Element,
-    transform: Transform,
-    inspect_structure: InspectStructure,
     grouped_styles: set[str],
+    format_refs: excel_catalogue.FormatReferences,
+    transform_number: excel_numbers.NumberTransform | None,
+    column_style: str | None,
 ) -> None:
     parent = node.getparent()
     if len(node) or len(parent.findall(_X + "v")) != 1 or parent.find(_X + "is") is not None:
@@ -858,17 +863,70 @@ def _inspect_numeric_cell(
     if node.text is None:
         return
     canonical = excel_catalogue.exact_decimal(node.text)
-    if canonical is None:
+    if canonical is None or node.attrib:
         raise FileProtectionError("검사할 수 없는 SpreadsheetML 숫자 셀입니다.")
-    inspect_structure(node.text, value=True)
-    if canonical != node.text:
-        inspect_structure(canonical, value=True)
-    if parent.get("s") in grouped_styles:
-        if _EXCEL_INTEGER.fullmatch(canonical):
-            grouped = f"{int(canonical):,}"
-            inspect_structure(grouped, value=True)
-        if _EXCEL_INTEGER.fullmatch(node.text):
-            transform(f"{int(node.text):,}", False)
+    if transform_number is None:
+        return
+    style = parent.get("s")
+    styles = (
+        (style,)
+        if style is not None
+        else ("0", parent.getparent().get("s", "0"), column_style or "0")
+    )
+    number = excel_numbers.cell_views(
+        node.text,
+        canonical,
+        format_refs.display_codes(styles),
+        grouped=style in grouped_styles,
+        editable=_standalone_cell_value(node, parent),
+        explicit="t" in parent.attrib,
+    )
+    if token := transform_number(number):
+        parent.set("t", "str")
+        node.text = token
+
+
+def _standalone_cell_value(node: etree._Element, cell: etree._Element) -> bool:
+    return (
+        not node.attrib
+        and len(node) == 0
+        and all(child is node or child.tag == _X + "extLst" for child in cell)
+    )
+
+
+def _inspect_number_token(
+    node: etree._Element, cell: etree._Element, transform: Transform, explicit: bool
+) -> None:
+    if not _standalone_cell_value(node, cell):
+        raise FileProtectionError("검사할 수 없는 SpreadsheetML 숫자 가명 표기입니다.")
+    if edits := transform(node.text, True, number_token=True):
+        value = _apply(node.text, edits)
+        if excel_catalogue.exact_decimal(value) is None:
+            raise FileProtectionError("검사할 수 없는 SpreadsheetML 숫자 복원 값입니다.")
+        node.text = value
+        if explicit:
+            cell.set("t", "n")
+        else:
+            del cell.attrib["t"]
+
+
+def _inspect_typed_value(value: str, inspect_structure: InspectStructure) -> None:
+    alternatives, phone = excel_numbers.identifier_views(value)
+    inspect_structure(value, value=True, sensitive=phone)
+    for alternate in alternatives:
+        inspect_structure(alternate, value=True)
+
+
+def _worksheet_column_styles(root: etree._Element) -> dict[int, str]:
+    result: dict[int, str] = {}
+    for col in root.iterfind(f"{_X}cols/{_X}col"):
+        if (style := col.get("style")) is None:
+            continue
+        columns = excel_catalogue.column_style_range(col)
+        if columns is None or any(column in result for column in columns):
+            raise FileProtectionError("검사할 수 없는 SpreadsheetML 열 스타일입니다.")
+        result.update(dict.fromkeys(columns, style))
+    return result
 
 
 def _remove_excel_revision(
@@ -890,7 +948,10 @@ def _remove_excel_revision(
         if not views:
             raise FileProtectionError("검사할 수 없는 SpreadsheetML 저장 식별자입니다.")
         for view in views:
-            inspect_structure(view, term_only=excel_catalogue.is_revision_attribute_name(path, key))
+            if excel_catalogue.is_revision_attribute_name(path, key):
+                inspect_structure(view, term_only=True)
+            else:
+                _inspect_typed_value(view, inspect_structure)
     # MS-XLSX §2.4.72 requires non-Excel writers to omit this runtime metadata.
     workbook.remove(revision)
     return identifiers
@@ -1370,11 +1431,19 @@ def _xml(
     *,
     replace_header: Callable[[str], str],
     inspect_target_mode: bool,
+    transform_number: excel_numbers.NumberTransform | None,
 ) -> bytes:
     handled = set()
     inspected_namespaces = set()
     inspected_names: set[tuple[str | None, str]] = set()
     is_hwpx_manifest = name == _HWPX_MANIFEST
+    column_styles = (
+        _worksheet_column_styles(root)
+        if name.startswith("xl/worksheets/") and root.tag == _X + "worksheet"
+        else {}
+    )
+    cell_row = None
+    column = 0
 
     def inspect_name(qname: etree.QName) -> None:
         key = (qname.namespace, qname.localname)
@@ -1418,6 +1487,11 @@ def _xml(
                     inspect_structure(uri, unrecognized=True)
         value = etree.QName(node)
         path = excel_catalogue.catalogue_path(name, node)
+        if column_styles and excel_catalogue.is_worksheet_cell(path):
+            row = node.getparent()
+            if row is not cell_row:
+                cell_row, column = row, 0
+            column = excel_catalogue.cell_column(node.get("r", "")) or column + 1
         if excel_catalogue.is_extension_element(path):
             inspect_structure(value.localname)
         else:
@@ -1461,7 +1535,11 @@ def _xml(
             else:
                 inspect_name(qname)
             typed_views = excel_catalogue.typed_attribute(path, node, key, val, format_refs)
-            if registered_extension and key == "uri":
+            if (registered_extension and key == "uri") or (
+                key == "formatCode"
+                and excel_catalogue.is_number_format(path)
+                and (excel_numbers.integer_placeholders(val) is not None)
+            ):
                 inspect_structure(val, value=True)
             elif typed_views is not None:
                 if not typed_views:
@@ -1469,7 +1547,7 @@ def _xml(
                         f"검사할 수 없는 SpreadsheetML 구조 속성입니다. [{name}]"
                     )
                 for view in typed_views:
-                    inspect_structure(view, value=True)
+                    _inspect_typed_value(view, inspect_structure)
             elif custom_view and key == "guid":
                 inspect_structure(val, term_only=True)
             elif attribute == "TargetMode":
@@ -1502,9 +1580,18 @@ def _xml(
         elif (
             node.tag == _X + "v"
             and (cell := node.getparent()) is not None
-            and excel_catalogue.is_numeric_cell(excel_catalogue.catalogue_path(name, cell), cell)
+            and excel_catalogue.is_worksheet_cell(excel_catalogue.catalogue_path(name, cell))
         ):
-            _inspect_numeric_cell(node, transform, inspect_structure, grouped_styles)
+            if cell.get("t", "n") == "n":
+                _inspect_numeric_cell(
+                    node, grouped_styles, format_refs, transform_number, column_styles.get(column)
+                )
+            elif cell.get("t") == "str" and (
+                token := excel_numbers.NUMBER_TOKEN.fullmatch(node.text or "")
+            ):
+                _inspect_number_token(node, cell, transform, explicit=token[1] == "N")
+            elif node.text and node.text.strip():
+                _inspect_cell_value(node, node.text, transform, inspect_structure, grouped_styles)
         elif (
             node not in handled
             and node.text
@@ -1535,6 +1622,7 @@ def rewrite(
     observe_removals: ObserveRemovals | None = None,
     inspect_preview: Callable[[str], None] | None = None,
     omit_excel_revision: bool = False,
+    transform_number: excel_numbers.NumberTransform | None = None,
 ) -> bytes:
     suffix = suffix.lower()
     try:
@@ -1549,6 +1637,7 @@ def rewrite(
                 term_only: bool = False,
                 value: bool = False,
                 unrecognized: bool = False,
+                sensitive: bool = False,
             ) -> None:
                 if inspect_structure is None:
                     if not term_only:
@@ -1560,6 +1649,7 @@ def rewrite(
                         term_only=term_only,
                         value=value,
                         unrecognized=unrecognized,
+                        sensitive=sensitive,
                     )
 
             def replace_header(text: str) -> str:
@@ -1576,6 +1666,7 @@ def rewrite(
                 observe_removals=observe_removals,
                 inspect_preview=inspect_preview,
                 omit_excel_revision=omit_excel_revision,
+                transform_number=transform_number,
             )
     except (
         UnicodeError,

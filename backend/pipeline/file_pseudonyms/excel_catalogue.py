@@ -224,15 +224,35 @@ class FormatReferences:
     def __init__(self, root: etree._Element | None) -> None:
         self.cell_formats = 0
         self.custom_formats: Counter[str] = Counter()
+        self._format_codes: dict[str, str] = {}
+        self._cell_xfs: tuple[etree._Element, ...] = ()
+        self._base_xfs: tuple[etree._Element, ...] = ()
         if root is not None and root.tag == X + "styleSheet":
             cell_formats = root.findall(X + "cellXfs")
             if len(cell_formats) == 1 and all(child.tag == X + "xf" for child in cell_formats[0]):
                 self.cell_formats = len(cell_formats[0])
-            self.custom_formats.update(
-                canonical
-                for node in root.iterfind(f"{X}numFmts/{X}numFmt")
-                if (canonical := _U32(node.get("numFmtId", ""))) is not None
-            )
+                self._cell_xfs = tuple(cell_formats[0])
+            base_formats = root.findall(X + "cellStyleXfs")
+            if len(base_formats) == 1 and all(child.tag == X + "xf" for child in base_formats[0]):
+                self._base_xfs = tuple(base_formats[0])
+            for node in root.iterfind(f"{X}numFmts/{X}numFmt"):
+                if (canonical := _U32(node.get("numFmtId", ""))) is not None:
+                    self.custom_formats[canonical] += 1
+                    self._format_codes[canonical] = node.get("formatCode", "")
+
+    def display_codes(self, style_ids: tuple[str, ...]) -> tuple[str, ...]:
+        codes: dict[str, None] = {}
+        for style in style_ids:
+            index = _uint(style, len(self._cell_xfs) - 1)
+            if index is None:
+                continue
+            xf = self._cell_xfs[int(index)]
+            base = _uint(xf.get("xfId", ""), len(self._base_xfs) - 1)
+            formats = (xf,) if base is None else (xf, self._base_xfs[int(base)])
+            for fmt in formats:
+                if (key := _U32(fmt.get("numFmtId", ""))) is not None and key in self._format_codes:
+                    codes[self._format_codes[key]] = None
+        return tuple(codes)
 
 
 def catalogue_path(part: str, node: etree._Element) -> ElementPath:
@@ -246,8 +266,24 @@ def catalogue_path(part: str, node: etree._Element) -> ElementPath:
     return path if path[0] == root_tag else ()
 
 
-def is_numeric_cell(path: ElementPath, cell: etree._Element) -> bool:
-    return path == _CELL_PATH and cell.get("t", "n") == "n"
+def is_worksheet_cell(path: ElementPath) -> bool:
+    return path == _CELL_PATH
+
+
+def cell_column(address: str) -> int | None:
+    return parsed[0] if (parsed := _address(address)) is not None else None
+
+
+def column_style_range(node: etree._Element) -> range | None:
+    start = _COLUMN(node.get("min", ""))
+    end = _COLUMN(node.get("max", ""))
+    if start is None or end is None or int(start) > int(end):
+        return None
+    return range(int(start), int(end) + 1)
+
+
+def is_number_format(path: ElementPath) -> bool:
+    return path == _STYLES + _qpath("numFmts", "numFmt")
 
 
 def is_revision_attribute_name(path: ElementPath, key: str) -> bool:
