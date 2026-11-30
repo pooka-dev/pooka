@@ -114,8 +114,11 @@ jobs:
         working-directory: frontend
 
       - name: Run unit tests and report coverage
+        # Check source paths again after remapping to exclude Vite's virtual modules.
         run: >-
           npm run test:coverage --
+          --coverage.include='src/**' --coverage.include='phase-mocks/**'
+          --coverage.include='instrumentation.ts' --coverage.excludeAfterRemap
           --coverage.thresholds.statements=0 --coverage.thresholds.branches=0
           --coverage.thresholds.functions=0 --coverage.thresholds.lines=0
         working-directory: frontend
