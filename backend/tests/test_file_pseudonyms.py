@@ -3039,6 +3039,8 @@ def test_xlsx_catalogue_scopes_extension_ids_to_the_declared_child(child_uri: st
         "212345678",
         "315551234",
         "7012345678",
+        "821012345678",
+        "4111111111111111",
         "123456789012",
         "20231234",
         "900101.1234567",
@@ -3111,8 +3113,8 @@ def test_xlsx_custom_numeric_display_applies_protection(
     vault = Vault()
     request = FileProtectionInput(operation="mask", format="xlsx", data="")
     if unsupported:
-        with pytest.raises(FileProtectionError):
-            service._operate(request, source, vault, {})
+        with pytest.raises(FileProtectionError, match="표시 서식"):
+            mask(source, ".xlsx", detect=_find, detect_structure=_find, vault=vault)
         return
     copy, report = service._operate(request, source, vault, {})
     assert copy and report.changed == 1

@@ -14,7 +14,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
 import lxml.etree as etree
 
-from . import excel_catalogue, excel_numbers
+from . import excel_catalogue, excel_numbers, excel_theme
 
 MAX_BYTES = 4 * 1024 * 1024
 _MAX_EXPANDED = 16 * 1024 * 1024
@@ -107,6 +107,8 @@ _XL_AC = _MS_OFFICE + "spreadsheetml/2009/9/ac"
 _XL_REVISION = _MS_OFFICE + "spreadsheetml/2014/revision"
 _XL_REVISION_2 = _MS_OFFICE + "spreadsheetml/2015/revision2"
 _XL_REVISION_3 = _MS_OFFICE + "spreadsheetml/2016/revision3"
+_EXCEL_AUX_NS = _MS_OFFICE + "excel/2006/main"
+_DCMI_TYPE_NS = "http://purl.org/dc/dcmitype/"
 _DRAW = "{" + _OOXML + "drawingml/2006/main}"
 _OPF = "http://www.idpf.org/2007/opf/"
 _OCF = "urn:oasis:names:tc:opendocument:xmlns:container"
@@ -1437,6 +1439,15 @@ def _xml(
     inspected_namespaces = set()
     inspected_names: set[tuple[str | None, str]] = set()
     is_hwpx_manifest = name == _HWPX_MANIFEST
+    is_xlsx = "xl/workbook.xml" in names
+    is_theme = is_xlsx and excel_theme.is_theme(name)
+    known_xlsx_namespaces = {}
+    if is_theme:
+        known_xlsx_namespaces[excel_theme.THEME_NS] = "thm15"
+    elif is_xlsx and name == "docProps/core.xml":
+        known_xlsx_namespaces[_DCMI_TYPE_NS] = "dcmitype"
+    elif is_xlsx and name.startswith("xl/worksheets/"):
+        known_xlsx_namespaces[_EXCEL_AUX_NS] = "xm"
     column_styles = (
         _worksheet_column_styles(root)
         if name.startswith("xl/worksheets/") and root.tag == _X + "worksheet"
@@ -1477,22 +1488,39 @@ def _xml(
                         prefix in _PREFIXES.get(uri, ())
                         or (known_manifest_ns and prefix in {"odf", "manifest"})
                         or (known_calc_ns and prefix == "xcalcf")
+                        or prefix == known_xlsx_namespaces.get(uri)
                     ):
                         inspect_structure(prefix)
                     else:
                         inspect_structure(prefix, unrecognized=True)
-                if uri in _PREFIXES or known_manifest_ns or known_calc_ns:
+                if (
+                    uri in _PREFIXES
+                    or known_manifest_ns
+                    or known_calc_ns
+                    or uri in known_xlsx_namespaces
+                ):
                     inspect_structure(uri)
                 else:
                     inspect_structure(uri, unrecognized=True)
         value = etree.QName(node)
         path = excel_catalogue.catalogue_path(name, node)
+        theme_path = excel_theme.theme_path(node) if is_theme else ()
+        if excel_theme.invalid_theme_extension(theme_path, node):
+            raise FileProtectionError(f"검사할 수 없는 DrawingML 확장입니다. [{name}]")
         if column_styles and excel_catalogue.is_worksheet_cell(path):
             row = node.getparent()
             if row is not cell_row:
                 cell_row, column = row, 0
             column = excel_catalogue.cell_column(node.get("r", "")) or column + 1
-        if excel_catalogue.is_extension_element(path):
+        if (
+            excel_catalogue.is_extension_element(path)
+            or excel_theme.known_theme_name(theme_path)
+            or (
+                value.namespace == _EXCEL_AUX_NS
+                and name.startswith("xl/worksheets/")
+                and excel_catalogue.is_excel_aux_element(node)
+            )
+        ):
             inspect_structure(value.localname)
         else:
             inspect_name(value)
@@ -1535,10 +1563,22 @@ def _xml(
             else:
                 inspect_name(qname)
             typed_views = excel_catalogue.typed_attribute(path, node, key, val, format_refs)
-            if (registered_extension and key == "uri") or (
-                key == "formatCode"
-                and excel_catalogue.is_number_format(path)
-                and (excel_numbers.integer_placeholders(val) is not None)
+            if typed_views is None and theme_path:
+                typed_views = excel_theme.typed_theme_attribute(
+                    theme_path, key, val, _STANDARD_FONTS
+                )
+            if (
+                (registered_extension and key == "uri")
+                or (
+                    key == "formatCode"
+                    and excel_catalogue.is_number_format(path)
+                    and (excel_numbers.integer_placeholders(val) is not None)
+                )
+                or (
+                    key == "val"
+                    and excel_catalogue.is_style_font_name(path)
+                    and excel_theme.known_stock_font(val, _STANDARD_FONTS)
+                )
             ):
                 inspect_structure(val, value=True)
             elif typed_views is not None:
@@ -1546,8 +1586,16 @@ def _xml(
                     raise FileProtectionError(
                         f"검사할 수 없는 SpreadsheetML 구조 속성입니다. [{name}]"
                     )
-                for view in typed_views:
-                    _inspect_typed_value(view, inspect_structure)
+                if excel_catalogue.is_validation_uid(path, key) and (
+                    sequence := _EXCEL_SEQUENCE_UID.fullmatch(val)
+                ):
+                    inspect_structure(val, sequence=sequence[1], value=True)
+                else:
+                    for view in typed_views:
+                        _inspect_typed_value(view, inspect_structure)
+                if excel_catalogue.is_protection_binary(path, key):
+                    for view in excel_catalogue.protection_text_views(val):
+                        inspect_structure(view, value=True, unrecognized=True)
             elif custom_view and key == "guid":
                 inspect_structure(val, term_only=True)
             elif attribute == "TargetMode":
@@ -1577,6 +1625,8 @@ def _xml(
                 raise _unsupported()
             if node.text:
                 node.text = replace_header(node.text)
+        elif is_xlsx and name == "docProps/app.xml" and excel_theme.known_app_text(node):
+            inspect_structure(node.text, value=True)
         elif (
             node.tag == _X + "v"
             and (cell := node.getparent()) is not None

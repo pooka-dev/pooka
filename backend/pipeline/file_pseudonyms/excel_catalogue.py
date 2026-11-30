@@ -1,5 +1,7 @@
 """Typed structure inspected in Transitional SpreadsheetML packages."""
 
+import base64
+import binascii
 import re
 from collections import Counter
 from collections.abc import Callable
@@ -12,9 +14,11 @@ X = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _MS = "http://schemas.microsoft.com/office/spreadsheetml/"
 _X14 = "{" + _MS + "2009/9/main}"
 _X15 = "{" + _MS + "2010/11/main}"
+_XM = "{http://schemas.microsoft.com/office/excel/2006/main}"
 CALC_FEATURES_NS = _MS + "2018/calcfeatures"
 _CALC_FEATURES = "{" + CALC_FEATURES_NS + "}"
 _XR = "{" + _MS + "2014/revision}"
+_UID = _XR + "uid"
 _XR6 = "{" + _MS + "2016/revision6}"
 _UID_LAST_SAVE = "{" + _MS + "2016/revision10}uidLastSave"
 _NIL_GUID = "{00000000-0000-0000-0000-000000000000}"
@@ -27,6 +31,7 @@ _DIGITS = re.compile(r"[0-9]{1,20}")
 _SIGNED = re.compile(r"-?[0-9]{1,10}")
 _BUILD = re.compile(r"[0-9]{1,5}")
 _ARGB = re.compile(r"[0-9A-Fa-f]{8}")
+_GUID = re.compile(r"\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}")
 _DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]{1,3})?")
 _CELL = re.compile(r"([A-Z]{1,3})([1-9][0-9]{0,6})")
 _MAX_DOUBLE = Decimal("1.7976931348623157e308")
@@ -35,6 +40,25 @@ _UINT32 = 2**32 - 1
 _MAX_ROW = 1048576
 _MAX_COLUMN = 16384
 _BOOLEAN = frozenset({"0", "1", "true", "false"})
+_HASH_BYTES = {"SHA-1": 20, "SHA-256": 32, "SHA-384": 48, "SHA-512": 64}
+_BORDER_STYLE = frozenset(
+    {
+        "none",
+        "thin",
+        "medium",
+        "dashed",
+        "dotted",
+        "thick",
+        "double",
+        "hair",
+        "mediumDashed",
+        "dashDot",
+        "mediumDashDot",
+        "dashDotDot",
+        "mediumDashDotDot",
+        "slantDashDot",
+    }
+)
 _SLICER_URI = "{EB79DEF2-80B8-43E5-95BD-54CBDDF9020C}"
 _SLICER_STYLES = frozenset(
     f"SlicerStyle{family}{index}"
@@ -116,6 +140,45 @@ def _range_ref(value: str) -> str | None:
     return None
 
 
+def _ranges(value: str) -> str | None:
+    if 0 < len(value) <= 65536 and all(_range_ref(item) is not None for item in value.split(" ")):
+        return value
+    return None
+
+
+def _spans(value: str) -> str | None:
+    if len(value) > 512:
+        return None
+    for item in value.split(" "):
+        first, separator, last = item.partition(":")
+        low, high = _COLUMN(first), _COLUMN(last)
+        if not separator or low is None or high is None or int(low) > int(high):
+            return None
+    return value
+
+
+def _base64_bytes(value: str) -> bytes | None:
+    if not value or len(value) > 172:
+        return None
+    try:
+        decoded = base64.b64decode(value, validate=True)
+    except (ValueError, binascii.Error):
+        return None
+    return decoded if base64.b64encode(decoded).decode() == value else None
+
+
+def _hash_value(value: str) -> str | None:
+    return (
+        value
+        if (decoded := _base64_bytes(value)) and len(decoded) in _HASH_BYTES.values()
+        else None
+    )
+
+
+def _salt_value(value: str) -> str | None:
+    return value if (decoded := _base64_bytes(value)) and 8 <= len(decoded) <= 64 else None
+
+
 def _qpath(*tags: str) -> ElementPath:
     return tuple(tag if tag.startswith("{") else X + tag for tag in tags)
 
@@ -140,6 +203,14 @@ _SLICER = _STYLES + _qpath("extLst", "ext", _X14 + "slicerStyles")
 _CALC_FEATURE = _WORKBOOK + _qpath(
     "extLst", "ext", _CALC_FEATURES + "calcFeatures", _CALC_FEATURES + "feature"
 )
+_X15_WORKBOOK_PR = _WORKBOOK + _qpath("extLst", "ext", _X15 + "workbookPr")
+_WORKBOOK_PROTECTION = _WORKBOOK + _qpath("workbookProtection")
+_SHEET_PROTECTION = _WORKSHEET + _qpath("sheetProtection")
+_X14_VALIDATION = _WORKSHEET + _qpath(
+    "extLst", "ext", _X14 + "dataValidations", _X14 + "dataValidation"
+)
+_SELECTION = _WORKSHEET + _qpath("sheetViews", "sheetView", "selection")
+_STYLE_INDEX = partial(_uint, maximum=65490)
 
 _ATTRIBUTES: dict[ElementPath, AttributeRules] = {
     _WORKBOOK + _qpath("fileVersion"): {"rupBuild": partial(_pattern, _BUILD)},
@@ -157,6 +228,13 @@ _ATTRIBUTES: dict[ElementPath, AttributeRules] = {
         "refMode": partial(_literal, frozenset({"A1", "R1C1"})),
         "fullCalcOnLoad": _BOOL,
     },
+    _WORKBOOK + _qpath("sheets", "sheet"): {"sheetId": partial(_uint, minimum=1, maximum=_UINT32)},
+    _X15_WORKBOOK_PR: {"chartTrackingRefBase": _BOOL},
+    _WORKBOOK_PROTECTION: {
+        "workbookHashValue": _hash_value,
+        "workbookSaltValue": _salt_value,
+        "workbookSpinCount": partial(_uint, maximum=10_000_000),
+    },
     _REVISION: {
         "revIDLastSave": partial(_uint, maximum=2**64 - 1),
         _XR6 + "coauthVersionLast": _U32,
@@ -164,9 +242,14 @@ _ATTRIBUTES: dict[ElementPath, AttributeRules] = {
         _UID_LAST_SAVE: partial(_literal, frozenset({_NIL_GUID})),
     },
     _STYLES + _qpath("numFmts", "numFmt"): {"numFmtId": _U32},
-    _STYLES + _qpath("cellXfs", "xf"): {"numFmtId": _U32},
-    _STYLES + _qpath("cellStyleXfs", "xf"): {"numFmtId": _U32},
+    _STYLES + _qpath("cellXfs", "xf"): {"numFmtId": _U32, "fillId": _U32},
+    _STYLES + _qpath("cellStyleXfs", "xf"): {"numFmtId": _U32, "fillId": _U32},
+    _STYLES + _qpath("fonts"): {"count": _U32},
     _STYLES + _qpath("fonts", "font", "color"): _COLOR,
+    **{
+        _STYLES + _qpath("borders", "border", edge): {"style": partial(_literal, _BORDER_STYLE)}
+        for edge in ("left", "right", "top", "bottom")
+    },
     **{
         _STYLES + _qpath("fills", "fill", "patternFill", name): _COLOR
         for name in ("fgColor", "bgColor")
@@ -177,17 +260,34 @@ _ATTRIBUTES: dict[ElementPath, AttributeRules] = {
         "min": _COLUMN,
         "max": _COLUMN,
         "width": partial(_positive_decimal, maximum=Decimal(255)),
+        "customWidth": _BOOL,
+        "style": _STYLE_INDEX,
     },
     _WORKSHEET + _qpath("sheetFormatPr"): {
         "baseColWidth": partial(_uint, maximum=255),
         "defaultColWidth": _default_column_width,
         "defaultRowHeight": partial(_positive_decimal, maximum=Decimal("409.5")),
     },
-    _WORKSHEET + _qpath("sheetViews", "sheetView", "selection"): {"activeCell": _cell_ref},
-    _ROW: {"ht": partial(_positive_decimal, maximum=Decimal("409.5"))},
+    _WORKSHEET + _qpath("sheetViews", "sheetView"): {
+        "tabSelected": _BOOL,
+        "zoomScale": partial(_uint, minimum=10, maximum=400),
+    },
+    _SELECTION: {"activeCell": _cell_ref, "sqref": _ranges},
+    _ROW: {
+        "ht": partial(_positive_decimal, maximum=Decimal("409.5")),
+        "r": partial(_uint, minimum=1, maximum=_MAX_ROW),
+        "s": _STYLE_INDEX,
+        "spans": _spans,
+    },
+    _SHEET_PROTECTION: {
+        "hashValue": _hash_value,
+        "saltValue": _salt_value,
+        "spinCount": partial(_uint, maximum=10_000_000),
+    },
+    _X14_VALIDATION: {_UID: partial(_pattern, _GUID)},
     _CELL_PATH: {
         "r": _cell_ref,
-        "s": partial(_uint, maximum=65490),
+        "s": _STYLE_INDEX,
         "t": partial(_literal, frozenset({"b", "d", "e", "inlineStr", "n", "s", "str"})),
     },
 }
@@ -196,7 +296,16 @@ _BUILTIN_NAMES: dict[ElementPath, dict[str, frozenset[str]]] = {
     _SLICER: {"defaultSlicerStyle": _SLICER_STYLES},
     _CALC_FEATURE: {
         "name": frozenset(
-            {"microsoft.com:RD", "microsoft.com:FV", "microsoft.com:Single", "Microsoft.com:LET_WF"}
+            {
+                "microsoft.com:RD",
+                "microsoft.com:FV",
+                "microsoft.com:Single",
+                "Microsoft.com:LET_WF",
+                "microsoft.com:LET_WF",
+                "microsoft.com:CNMTM",
+                "microsoft.com:LAMBDA_WF",
+                "microsoft.com:ARRAYTEXT_WF",
+            }
         ),
     },
 }
@@ -215,7 +324,7 @@ _EXT_PATH = _qpath("extLst", "ext")
 _TAGS = (
     {path[-1] for path in (*_ATTRIBUTES, *_BUILTIN_NAMES)}
     | {tag for extensions in _EXTENSIONS.values() for tag in extensions.values()}
-    | {X + "ext"}
+    | {X + "ext", X + "name"}
 )
 _PART_ROOT = {"xl/workbook.xml": _WORKBOOK[0], "xl/styles.xml": _STYLES[0]}
 
@@ -223,11 +332,13 @@ _PART_ROOT = {"xl/workbook.xml": _WORKBOOK[0], "xl/styles.xml": _STYLES[0]}
 class FormatReferences:
     def __init__(self, root: etree._Element | None) -> None:
         self.cell_formats = 0
+        self.fills = 0
         self.custom_formats: Counter[str] = Counter()
         self._format_codes: dict[str, str] = {}
         self._cell_xfs: tuple[etree._Element, ...] = ()
         self._base_xfs: tuple[etree._Element, ...] = ()
         if root is not None and root.tag == X + "styleSheet":
+            self.fills = len(root.findall(f"{X}fills/{X}fill"))
             cell_formats = root.findall(X + "cellXfs")
             if len(cell_formats) == 1 and all(child.tag == X + "xf" for child in cell_formats[0]):
                 self.cell_formats = len(cell_formats[0])
@@ -286,6 +397,10 @@ def is_number_format(path: ElementPath) -> bool:
     return path == _STYLES + _qpath("numFmts", "numFmt")
 
 
+def is_style_font_name(path: ElementPath) -> bool:
+    return path == _STYLES + _qpath("fonts", "font", "name")
+
+
 def is_revision_attribute_name(path: ElementPath, key: str) -> bool:
     return path == _REVISION and key == _UID_LAST_SAVE
 
@@ -294,6 +409,44 @@ def is_extension_element(path: ElementPath) -> bool:
     return path == _CALC_FEATURE or (
         len(path) == 4 and path[1:3] == _EXT_PATH and path[-1] in _EXTENSIONS[path[:1]].values()
     )
+
+
+def is_protection_binary(path: ElementPath, key: str) -> bool:
+    return path in {_WORKBOOK_PROTECTION, _SHEET_PROTECTION} and key in {
+        "workbookHashValue",
+        "workbookSaltValue",
+        "hashValue",
+        "saltValue",
+    }
+
+
+def is_validation_uid(path: ElementPath, key: str) -> bool:
+    return path == _X14_VALIDATION and key == _UID
+
+
+def is_excel_aux_element(node: etree._Element) -> bool:
+    path = (*reversed([parent.tag for parent in node.iterancestors()]), node.tag)
+    return path == (*_X14_VALIDATION, _XM + "sqref") or path in {
+        (*_X14_VALIDATION, _X14 + "formula1", _XM + "f"),
+        (*_X14_VALIDATION, _X14 + "formula2", _XM + "f"),
+    }
+
+
+def protection_text_views(value: str) -> list[str]:
+    decoded = _base64_bytes(value)
+    if decoded is None:
+        return []
+    views = [item.decode() for item in re.findall(rb"[\x20-\x7e]{8,}", decoded)]
+    for encoding in ("utf-8", "utf-16-le", "utf-16-be"):
+        try:
+            payload = decoded.decode(encoding)
+        except UnicodeError:
+            continue
+        if payload.isprintable() and (
+            encoding == "utf-8" or b"\0" in decoded or re.search(r"[가-힣]{2,}", payload)
+        ):
+            views.append(payload)
+    return list(dict.fromkeys(views))
 
 
 def extension_shape(path: ElementPath, node: etree._Element) -> bool | None:
@@ -337,6 +490,23 @@ def typed_attribute(
         return None
     canonical = validator(value)
     if canonical is None:
+        return ()
+    if is_protection_binary(path, key) and key.lower().endswith("hashvalue"):
+        algorithm = node.get(
+            "workbookAlgorithmName" if path == _WORKBOOK_PROTECTION else "algorithmName"
+        )
+        if (
+            algorithm not in _HASH_BYTES
+            or len(_base64_bytes(value) or ()) != _HASH_BYTES[algorithm]
+        ):
+            return ()
+    if key == "fillId" and int(canonical) >= refs.fills:
+        return ()
+    if node.tag == X + "fonts" and int(canonical) != len(node.findall(X + "font")):
+        return ()
+    if (node.tag, key) in {(X + "row", "s"), (X + "col", "style")} and int(
+        canonical
+    ) >= refs.cell_formats:
         return ()
     if key == "numFmtId":
         if node.tag == X + "numFmt":
