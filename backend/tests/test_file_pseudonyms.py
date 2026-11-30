@@ -29,6 +29,7 @@ from app.db.models import Conversation, User
 from app.db.session import create_sqlite_engine
 from app.main import app
 from app.schemas.file_pseudonyms import FileProtectionInput
+from app.services.file_upload import FileUploadService
 from app.services.pii import file_pseudonyms as service
 from app.services.protected_runtime import ProtectionError
 from app.services.protected_runtime.ner import active_profile, ner_spans
@@ -48,7 +49,7 @@ _PACKAGE_RELS = "http://schemas.openxmlformats.org/package/2006/relationships"
 _WORD_PEOPLE_NS = "http://schemas.microsoft.com/office/word/2012/wordml"
 _WORD_PEOPLE_REL = "http://schemas.microsoft.com/office/2011/relationships/people"
 _WORD_PEOPLE_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.people+xml"
-_WORD_AUTHOR = "reviewer-fiction@example.test"
+_WORD_AUTHOR = "zorvani-fiction@example.test"
 _WORD_ACCOUNT = "presence-fiction@example.test"
 _WORD_PUBLISHED = "Public review note"
 _HWPX_AUTHOR = "first-fiction@example.test"
@@ -187,7 +188,11 @@ def test_office_roundtrip_with_product_detector(
 ) -> None:
     detector, structure_detector = office_detectors
     suffix = Path(filename).suffix
-    data = _docx() if suffix == ".docx" else (_FIXTURES / filename).read_bytes()
+    data = (
+        (_FIXTURES / filename).read_bytes()
+        if suffix == ".xlsx"
+        else (_hwpx_sample() if suffix == ".hwpx" else _docx())
+    )
     vault = Vault()
     copy, report = mask(
         data, suffix, detect=detector, vault=vault, detect_structure=structure_detector
@@ -210,6 +215,12 @@ def _with_office_parts(data: bytes, parts: dict[str, bytes]) -> bytes:
         for name, value in parts.items():
             target.writestr(name, value)
     return output.getvalue()
+
+
+def _hwpx_sample() -> bytes:
+    data = (_FIXTURES / "notice.hwpx").read_bytes()
+    with ZipFile(io.BytesIO(data)) as archive:
+        return _with_office_parts(data, {_PREVIEW: BOM_UTF8 + archive.read(_PREVIEW)})
 
 
 def _word_people_sample(variant: str = "canonical") -> bytes:
@@ -360,7 +371,7 @@ def test_word_people_part_is_removed_and_author_tokens_roundtrip(
     assert list(vault.entries.values()) == [_WORD_AUTHOR]
     with ZipFile(io.BytesIO(copy)) as masked, ZipFile(io.BytesIO(restored)) as result:
         _assert_no_private_zip_text(
-            masked, (_WORD_AUTHOR, _WORD_ACCOUNT, "reviewer-fiction", "presence-fiction")
+            masked, (_WORD_AUTHOR, _WORD_ACCOUNT, "zorvani-fiction", "presence-fiction")
         )
         for archive in (masked, result):
             assert "word/people.xml" not in archive.namelist()
@@ -402,14 +413,252 @@ def test_word_people_rejects_unsupported_relationship_shapes(variant: str) -> No
     assert not vault.entries
 
 
+@pytest.mark.parametrize("mode", ["declared", "unknown", "undeclared"])
+def test_word_people_ignorable_namespaces(mode: str) -> None:
+    source = _word_people_sample()
+    with ZipFile(io.BytesIO(source)) as archive:
+        people = archive.read("word/people.xml")
+    namespace = ' xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"'
+    if mode == "unknown":
+        namespace = ' xmlns:w14="urn:example:unlisted"'
+    if mode == "undeclared":
+        namespace = ""
+    data = _with_office_parts(
+        source,
+        {
+            "word/people.xml": people.replace(
+                b"<w15:people ",
+                f'<w15:people xmlns:mc="{_MC}"{namespace} mc:Ignorable="w14 w15" '.encode(),
+                1,
+            )
+        },
+    )
+    if mode != "declared":
+        with pytest.raises(FileProtectionError, match="검사할 수 없는"):
+            mask(data, ".docx", detect=lambda _: [], vault=Vault())
+        return
+    _, report = mask(data, ".docx", detect=lambda _: [], vault=Vault())
+    assert report.removed_parts == ("word/people.xml",)
+
+
+def test_word_people_values_force_masking_when_detector_misses_them() -> None:
+    source = _word_people_sample()
+    name, account, provider = "Fictional Zorvani", "Quorin Account", "Vireli Provider"
+    with ZipFile(io.BytesIO(source)) as archive:
+        data = _with_office_parts(
+            source,
+            {
+                "word/people.xml": archive.read("word/people.xml")
+                .replace(_WORD_AUTHOR.encode(), name.encode())
+                .replace(_WORD_ACCOUNT.encode(), account.encode())
+                .replace(b'"None"', f'"{provider}"'.encode()),
+                "word/document.xml": archive.read("word/document.xml")
+                .replace(_WORD_AUTHOR.encode(), name.encode())
+                .replace(_WORD_PUBLISHED.encode(), f"{_WORD_PUBLISHED} {name} {provider}".encode()),
+                "word/comments.xml": archive.read("word/comments.xml")
+                .replace(_WORD_AUTHOR.encode(), name.encode())
+                .replace(b"Public comment", f"Public comment {account}".encode()),
+                "docProps/core.xml": (
+                    f'<cp:coreProperties xmlns:cp="{_PACKAGE_RELS.rsplit("/", 1)[0]}/metadata/core-properties">'
+                    f"<cp:lastModifiedBy>{name}</cp:lastModifiedBy></cp:coreProperties>"
+                ).encode(),
+            },
+        )
+    vault = Vault()
+    copy, report = mask(data, ".docx", detect=lambda _: [], vault=vault)
+    assert report.changed == 6 and set(vault.entries.values()) == {name, account, provider}
+    with ZipFile(io.BytesIO(copy)) as archive:
+        _assert_no_private_zip_text(
+            archive, (name, account, provider, "Zorvani", "Quorin", "Vireli")
+        )
+        assert _WORD_PUBLISHED.encode() in archive.read("word/document.xml")
+
+
+@pytest.mark.parametrize(
+    "fragment", ["ZORVANI", "Zorva", "Zor", "Fictional Zorvani", "Fictional\u200bZorvani"]
+)
+def test_word_people_residue_blocks_structural_values(fragment: str) -> None:
+    source = _word_people_sample()
+    with ZipFile(io.BytesIO(source)) as archive:
+        data = _with_office_parts(
+            source,
+            {
+                "word/people.xml": archive.read("word/people.xml").replace(
+                    _WORD_AUTHOR.encode(), b"Fictional Zorvani"
+                ),
+                "word/document.xml": archive.read("word/document.xml").replace(
+                    _WORD_AUTHOR.encode(), b"Independent Writer"
+                ),
+                "word/comments.xml": archive.read("word/comments.xml").replace(
+                    _WORD_AUTHOR.encode(), b"Independent Writer"
+                ),
+                "word/settings.xml": f'<w:settings xmlns:w="{_WORD[1:-1]}" note="{fragment}"/>'.encode(),
+            },
+        )
+    vault = Vault()
+    with pytest.raises(FileProtectionError, match=r"가릴 값|가려지지 않은 값"):
+        mask(data, ".docx", detect=lambda _: [], vault=vault)
+    assert not vault.entries
+
+
+@pytest.mark.parametrize("value", ["X", "\ufb03", "--", " ", "\ufeff"])
+def test_word_people_rejects_unusable_forced_values(value: str) -> None:
+    source = _word_people_sample()
+    with ZipFile(io.BytesIO(source)) as archive:
+        people = archive.read("word/people.xml").replace(_WORD_AUTHOR.encode(), value.encode())
+    with pytest.raises(FileProtectionError, match="메타데이터"):
+        mask(
+            _with_office_parts(source, {"word/people.xml": people}),
+            ".docx",
+            detect=lambda _: [],
+            vault=Vault(),
+        )
+
+
+@pytest.mark.parametrize("term", ["", "review"])
+def test_word_people_empty_values_and_ambiguous_public_matches(term: str) -> None:
+    source = _word_people_sample()
+    with ZipFile(io.BytesIO(source)) as archive:
+        people = archive.read("word/people.xml").replace(_WORD_AUTHOR.encode(), term.encode())
+        document = (
+            archive.read("word/document.xml")
+            .replace(_WORD_AUTHOR.encode(), b"")
+            .replace(_WORD_PUBLISHED.encode(), b"Public reviews note")
+        )
+        comments = archive.read("word/comments.xml").replace(_WORD_AUTHOR.encode(), b"")
+    data = _with_office_parts(
+        source,
+        {"word/people.xml": people, "word/document.xml": document, "word/comments.xml": comments},
+    )
+    if term == "review":
+        with pytest.raises(FileProtectionError, match="안전하게 가릴 수 없"):
+            mask(data, ".docx", detect=lambda _: [], vault=Vault())
+    else:
+        _, report = mask(data, ".docx", detect=lambda _: [], vault=Vault())
+        assert report.removed_parts == ("word/people.xml",)
+
+
+@pytest.mark.parametrize("mutation", ["schema", "retained-relationship"])
+def test_word_people_rejects_unknown_schema_and_retained_declarations(mutation: str) -> None:
+    source = _word_people_sample()
+    with ZipFile(io.BytesIO(source)) as archive:
+        parts = (
+            {
+                "word/people.xml": archive.read("word/people.xml").replace(
+                    b"w15:person", b"w15:unknown"
+                )
+            }
+            if mutation == "schema"
+            else {
+                "word/_rels/comments.xml.rels": (
+                    f'<Relationships xmlns="{_PACKAGE_RELS}"><Relationship Id="rId1" Type="{_WORD_PEOPLE_REL}" '
+                    'Target="document.xml"/></Relationships>'
+                ).encode()
+            }
+        )
+    with pytest.raises(FileProtectionError, match="검사할 수 없는"):
+        mask(_with_office_parts(source, parts), ".docx", detect=lambda _: [], vault=Vault())
+
+
+def test_word_people_values_are_checked_in_fixed_relationship_fields() -> None:
+    source = _word_people_sample()
+    with ZipFile(io.BytesIO(source)) as archive:
+        data = _with_office_parts(
+            source,
+            {
+                "word/people.xml": archive.read("word/people.xml").replace(
+                    b'"None"', b'"Internal"'
+                ),
+                "_rels/.rels": archive.read("_rels/.rels").replace(
+                    b"<Relationship Target=", b'<Relationship TargetMode="Internal" Target='
+                ),
+            },
+        )
+    with pytest.raises(FileProtectionError, match="가릴 값"):
+        mask(data, ".docx", detect=lambda _: [], vault=Vault())
+
+
+@pytest.mark.parametrize("preview_value", ["Fictional\ufeffZorvani", "Zorva"])
+def test_hwpx_removed_author_protects_body_and_utf16_preview(preview_value: str) -> None:
+    name = "FictionalZorvani"
+    source = _hwpx_editor_sample(
+        BOM_UTF16_LE + (f"{_PREVIEW_PUBLIC} {preview_value}").encode("utf-16-le")
+    )
+    with ZipFile(io.BytesIO(source)) as archive:
+        data = _with_office_parts(
+            source,
+            {
+                _HWPX_PACKAGE: archive.read(_HWPX_PACKAGE).replace(
+                    _HWPX_AUTHOR.encode(), name.encode()
+                ),
+                "Contents/section0.xml": archive.read("Contents/section0.xml").replace(
+                    _PREVIEW_NAME.encode(), name.encode()
+                ),
+            },
+        )
+    vault = Vault()
+    if preview_value == "Zorva":
+        with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+            mask(data, ".hwpx", detect=lambda _: [], vault=vault)
+        assert not vault.entries
+        return
+    copy, report = mask(data, ".hwpx", detect=lambda _: [], vault=vault)
+    assert set(report.removed_parts) == {
+        f"{_HWPX_PACKAGE}:creator",
+        f"{_HWPX_PACKAGE}:lastsaveby",
+        _PREVIEW_IMAGE,
+    }
+    with ZipFile(io.BytesIO(copy)) as archive:
+        _assert_no_private_zip_text(archive, (name, "Zorvani", preview_value))
+        assert _PREVIEW_PUBLIC in archive.read(_PREVIEW).decode("utf-16")
+
+
+@pytest.mark.parametrize(
+    "variation", ["png-signature", "xml-base", "double-metadata", "isEmbeded", "bad-isEmbeded"]
+)
+def test_hwpx_preview_editor_declarations_fail_closed(variation: str) -> None:
+    source = _hwpx_editor_sample(b"Public notice")
+    with ZipFile(io.BytesIO(source)) as archive:
+        package = archive.read(_HWPX_PACKAGE)
+    changes = {
+        "png-signature": {_PREVIEW_IMAGE: b"not a png"},
+        "xml-base": {
+            _HWPX_PACKAGE: package.replace(b"<opf:manifest>", b'<opf:manifest xml:base="path/">')
+        },
+        "double-metadata": {
+            _HWPX_PACKAGE: package.replace(b"</opf:metadata>", b"</opf:metadata><opf:metadata/>")
+        },
+        "isEmbeded": {
+            _HWPX_PACKAGE: package.replace(
+                b'media-type="image/png"', b'media-type="image/png" isEmbeded="1"'
+            )
+        },
+        "bad-isEmbeded": {
+            _HWPX_PACKAGE: package.replace(
+                b'media-type="image/png"', b'media-type="image/png" isEmbeded="owner"'
+            )
+        },
+    }
+    data = _with_office_parts(source, changes[variation])
+    if variation == "isEmbeded":
+        copy, _ = mask(data, ".hwpx", detect=lambda _: [], vault=Vault())
+        with ZipFile(io.BytesIO(copy)) as archive:
+            assert _PREVIEW_IMAGE not in archive.namelist() and b"isEmbeded" not in archive.read(
+                _HWPX_PACKAGE
+            )
+        return
+    with pytest.raises(FileProtectionError, match="검사할 수 없는"):
+        mask(data, ".hwpx", detect=lambda _: [], vault=Vault())
+
+
 @pytest.mark.parametrize(
     ("encoding", "bom", "variant"),
     [
         ("utf-16-le", BOM_UTF16_LE, "canonical"),
         ("utf-16-be", BOM_UTF16_BE, "canonical"),
         ("utf-8", BOM_UTF8, "canonical"),
-        ("utf-8", b"", "standalone-image"),
-        ("utf-8", b"", "author-metadata"),
+        ("utf-8", BOM_UTF8, "standalone-image"),
+        ("utf-8", BOM_UTF8, "author-metadata"),
     ],
 )
 def test_hwpx_editor_metadata_and_preview_are_protected(
@@ -420,6 +669,7 @@ def test_hwpx_editor_metadata_and_preview_are_protected(
     source = _hwpx_editor_sample(preview, variant)
     _, structure = office_detectors
 
+    @lru_cache(maxsize=1024)
     def detector(text: str) -> list[tuple[int, int]]:
         with service.DocumentVault({"가상성명": "PER", _PREVIEW_ADDRESS: "ADDR"}) as terms:
             return service._detected_spans(text, terms, use_ner=active_profile()[0] is not None)
@@ -497,10 +747,10 @@ def test_hwpx_rejects_invalid_editor_metadata_or_preview_references(variant: str
     [
         BOM_UTF16_LE + b"\x00",
         BOM_UTF16_BE + b"\xd8\x00",
-        BOM_UTF32_LE + "Public".encode("utf-32-le"),
+        BOM_UTF16_LE + BOM_UTF8 + b"A",
+        BOM_UTF16_LE + "Public\x01".encode("utf-16-le"),
         "Public \uac00".encode("utf-16-le"),
         "Public \uac00".encode("utf-16-be"),
-        b"\xff\xfe\x00\x00",
         b"\xff\x00\xff",
         BOM_UTF16_BE + b"\xff\xfe",
     ],
@@ -513,6 +763,31 @@ def test_hwpx_rejects_unknown_or_invalid_preview_encodings(preview: bytes) -> No
             _with_office_parts(data, {_PREVIEW: preview}), ".hwpx", detect=lambda _: [], vault=vault
         )
     assert not vault.entries
+
+
+@pytest.mark.parametrize(
+    ("preview", "reason"),
+    [
+        (BOM_UTF32_LE + "Public".encode("utf-32-le"), "UTF-32"),
+        ("곂냕볈".encode("utf-16-le"), "BOM"),
+    ],
+)
+def test_hwpx_preview_requires_unambiguous_supported_encoding(preview: bytes, reason: str) -> None:
+    data = (_FIXTURES / "notice.hwpx").read_bytes()
+    with pytest.raises(FileProtectionError, match=reason):
+        mask(
+            _with_office_parts(data, {_PREVIEW: preview}),
+            ".hwpx",
+            detect=lambda _: [],
+            vault=Vault(),
+        )
+
+
+def test_hwpx_accepts_an_unambiguous_bomless_utf8_preview() -> None:
+    data = _with_office_parts(_hwpx_sample(), {_PREVIEW: b"Public notice"})
+    copy, _ = mask(data, ".hwpx", detect=lambda _: [], vault=Vault())
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert archive.read(_PREVIEW) == b"Public notice"
 
 
 def _office_sample_root(
@@ -639,7 +914,7 @@ def modern_office_sample(request: pytest.FixtureRequest) -> tuple[str, bytes, di
             {part: b"w16cid=", "word/theme/theme1.xml": b'typeface="Arial Unicode MS"'},
         )
     part = "Contents/header.xml"
-    data = (_FIXTURES / "notice.hwpx").read_bytes()
+    data = _hwpx_sample()
     with ZipFile(io.BytesIO(data)) as source:
         head = _office_sample_root(
             source.read(part),
@@ -887,7 +1162,7 @@ def test_workbook_grouped_numeric_cell_still_blocks_a_structured_identifier(
 def test_hwpx_blocks_private_values_from_uneditable_metadata(
     office_detectors: tuple[Detector, Detector],
 ) -> None:
-    data = (_FIXTURES / "notice.hwpx").read_bytes()
+    data = _hwpx_sample()
     part = "Contents/content.hpf"
     with ZipFile(io.BytesIO(data)) as source:
         package = source.read(part)
@@ -1001,7 +1276,7 @@ def test_veilkit_rejects_a_replacement_that_crosses_a_word_text_boundary(control
         (".csv", b'\xef\xbb\xbflabel,phone\r\n"Team, A",010-0000-9876\r\n'),
         (".docx", _docx()),
         (".xlsx", (_FIXTURES / "master.xlsx").read_bytes()),
-        (".hwpx", (_FIXTURES / "notice.hwpx").read_bytes()),
+        (".hwpx", _hwpx_sample()),
     ],
 )
 def test_same_format_pseudonyms_roundtrip(suffix: str, data: bytes) -> None:
@@ -1087,8 +1362,8 @@ def _body(operation: str, data: bytes) -> dict[str, str]:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("suffix", ["docx", "hwpx"])
-async def test_editor_file_copy_leaves_local_origin_and_approved_workbook_unchanged(
-    suffix: str, protected_room, sqlite_db_path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def test_editor_file_copy_leaves_stored_origin_and_approved_workbook_unchanged(
+    suffix: str, protected_room, sqlite_db_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client, room, *_ = protected_room
     room_url = f"/api/v1/conversations/{room.id}"
@@ -1124,27 +1399,57 @@ async def test_editor_file_copy_leaves_local_origin_and_approved_workbook_unchan
     confirmed = await client.get(confirmed_url)
     assert confirmed.status_code == 200, confirmed.text
     assert sha256(confirmed.content).digest() != sha256(book).digest()
-    original = tmp_path / f"original.{suffix}"
     data = (
         _word_people_sample()
         if suffix == "docx"
         else _hwpx_editor_sample(BOM_UTF16_LE + _hwpx_section_text().encode("utf-16-le"))
     )
-    original.write_bytes(data)
+
+    async def skip_preview(*_: object) -> None:
+        return None
+
+    monkeypatch.setattr(FileUploadService, "parse_content", skip_preview)
+    mime = (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        if suffix == "docx"
+        else "application/hwp+zip"
+    )
+    attachment = await client.post(
+        "/api/v1/files/upload", files={"file": (f"original.{suffix}", data, mime)}
+    )
+    assert attachment.status_code == 201, attachment.text
+    attachment_id = attachment.json()["id"]
+    attachment_url = f"/api/v1/files/{attachment_id}?disposition=attachment"
+    original = await client.get(attachment_url)
+    assert original.status_code == 200 and original.content == data
+    with closing(sqlite3.connect(sqlite_db_path)) as connection:
+        keys = dict(connection.execute("SELECT id, storage_path FROM chat_files"))
+    paths = [
+        settings.MEDIA_DIR / keys[file_id.replace("-", "")]
+        for file_id in (attachment_id, run["draft_file_id"])
+    ]
+    hashes = [sha256(path.read_bytes()).digest() for path in paths]
+    assert hashes == [sha256(data).digest(), sha256(confirmed.content).digest()]
 
     async def run_operation(operation: str, content: bytes) -> httpx.Response:
         return await client.post(
             f"{room_url}/file-pseudonyms", json={**_body(operation, content), "format": suffix}
         )
 
-    masked = await run_operation("mask", original.read_bytes())
+    masked = await run_operation("mask", original.content)
     assert masked.status_code == 200, masked.text
+    assert masked.json()["removed_parts"]
     copy = base64.b64decode(masked.json()["data"])
     verified = await run_operation("verify", copy)
     assert verified.status_code == 200, verified.text
     restored = await run_operation("restore", copy)
     assert restored.status_code == 200 and restored.json()["unresolved"] == 0, restored.text
-    assert sha256(original.read_bytes()).digest() == sha256(data).digest()
+    attachment_after = await client.get(attachment_url)
+    assert (
+        attachment_after.status_code == 200
+        and sha256(attachment_after.content).digest() == hashes[0]
+    )
+    assert [sha256(path.read_bytes()).digest() for path in paths] == hashes
     uploaded_after = await client.get(f"/api/v1/files/{workbook}?disposition=attachment")
     assert uploaded_after.status_code == 200, uploaded_after.text
     assert sha256(uploaded_after.content).digest() == sha256(book).digest()
