@@ -90,3 +90,9 @@ BOM 없는 미리보기는 NUL 없는 엄격한 UTF-8을 우선하고, UTF-16은
 워크시트의 사용자 지정 보기는 일반 머리말·바닥말과 동일하게 처리한다. 글꼴 크기는 1~3자리 정수로 된 1~409포인트를 허용한다. 색상은 6자리 RGB 또는 두 자리 테마 ID와 부호가 붙은 색조를 지원한다. Open XML의 두 자리 색조와 Excel VBA가 문서화한 세 자리 백분율을 처리한다. [사용자 지정 보기](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.customsheetview?view=openxml-3.0.1) · [Open XML 서식 코드](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.evenheader?view=openxml-3.0.1) · [VBA 서식 코드](https://learn.microsoft.com/en-us/office/vba/excel/concepts/workbooks-and-worksheets/formatting-and-vba-codes-for-headers-and-footers) · [Excel 글꼴 크기](https://support.microsoft.com/en-us/office/fonts/change-the-font-size)
 
 두 번째 리뷰에서 고정 NER이 Calibri·나눔고딕과 사용자 지정 보기의 GUID를 보호값으로 분류해 정상 머리말을 차단하는 것을 확인했다. 정규화 후 허용목록에 정확히 일치하는 글꼴명과 스타일명은 정형 규칙과 방 사전을 적용한다. 그 밖의 글꼴 인수는 각각 전체 검사를 받는다. 지정한 XML 위치에서 GUID 형식과 일치하는 사용자 지정 보기 식별자는 방 사전으로 확인하고 형식이 잘못된 값은 차단한다. [허용목록과 위치](../specs/protected-runtime.md#파일-가명-사본과-복원)
+
+## 2026-11-30 Excel 구조 속성의 타입 확인
+
+고정 한국어 NER이 공개 Excel 저장본 15개에서 `fileVersion@rupBuild`를 처음 가릴 값으로 분류했다. 정확한 부품과 QName 경로에 등록된 값의 문법·범위·참조를 확인하고 정형 규칙과 방 사전을 적용한다. 숫자 셀에는 원문과 무손실 정규 표현을 검사하고 기본 천 단위 정수 표시의 기존 NER을 적용한다. 사용자 정의 서식과 통합 문서의 자유 입력 위치는 전체 검사를 받는다. [등록 목록](../specs/xlsx-structure-catalogue.md)
+
+Excel 저장 식별자를 가명 사본에 보존하면 다른 곳의 동일 문서와 연결할 수 있다. Excel 외 작성기가 이 런타임 요소를 제외하도록 명시한 MS-XLSX에 따라, 검증한 `xr:revisionPtr`를 사본에서 제거하고 사본의 반복 식별자를 검사한다. Excel 지원 범위는 같은 입력의 제품 발급률과 실편집기 재저장 인수 결과로 결정한다. [MS-XLSX §2.4.72](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/5082e3cf-b020-4599-b656-3b4207f0470d) · [고정 표본 결과](../validation/xlsx-structure-catalogue.md)
