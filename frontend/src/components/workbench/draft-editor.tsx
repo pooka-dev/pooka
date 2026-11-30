@@ -77,6 +77,9 @@ export function DraftEditor({
   const doctor = useWorkbenchData<Doctor>("runtime/doctor");
   const localAction = useWorkbenchAction(refresh);
   const externalAction = useWorkbenchAction(refresh);
+  const refreshAfterExecutionError = () => {
+    void refresh();
+  };
   const executing = localAction.isPending || externalAction.isPending;
   const ordered = doctor.data?.priorities.document ?? [];
   const eligible =
@@ -274,7 +277,11 @@ export function DraftEditor({
               setRechecking(true);
               return reviewAdapter.prepare(path, scope);
             }}
-            execute={(approval) => externalAction.mutateAsync(() => reviewAdapter.execute(path, scope, approval))}
+            execute={(approval) =>
+              externalAction.mutateAsync(() => reviewAdapter.execute(path, scope, approval), {
+                onError: refreshAfterExecutionError,
+              })
+            }
           />
         ) : (
           <>
@@ -282,7 +289,10 @@ export function DraftEditor({
               size="sm"
               disabled={blocked}
               onClick={() =>
-                localAction.mutate(() => apiClient.post(path + "/execute", { ...scope, allow_external: false }))
+                localAction.mutate(
+                  () => apiClient.post(path + "/execute", { ...scope, allow_external: false }),
+                  { onError: refreshAfterExecutionError },
+                )
               }
             >
               {localAction.isPending ? ui("처리 중…") : ui("실행기로 변경안 생성")}

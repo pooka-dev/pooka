@@ -286,7 +286,7 @@ function renderDraft(options: {
     await waitFor(() => expect(button).toBeEnabled());
     await act(async () => { fireEvent.click(button); });
   };
-  return { clickPreview, updateRun: (document: DocumentRun) => rerender(editor(document)) };
+  return { clickPreview, refresh, updateRun: (document: DocumentRun) => rerender(editor(document)) };
 }
 
 it("returns to terms and evidence with focus, preserves manual edits and only previews the reduced scope", async () => {
@@ -343,7 +343,7 @@ it("chooses a local runner explicitly and offers the same-room manual editor on 
     if (endpoint.endsWith("/execute")) throw new Error("Synthetic local failure");
     return run as T;
   });
-  const { clickPreview } = renderDraft();
+  const { clickPreview, refresh } = renderDraft();
   const first = screen.getByLabelText(/합성상호 납품 완료/);
   fireEvent.click(first);
   await clickPreview();
@@ -356,6 +356,7 @@ it("chooses a local runner explicitly and offers the same-room manual editor on 
   expect(post).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole("button", { name: "실행기로 변경안 생성" }));
   expect(await screen.findByText(/기기 내 실행에 실패했습니다/)).toBeVisible();
+  expect(refresh).toHaveBeenCalledTimes(1);
   expect(post).toHaveBeenLastCalledWith("/unit/execute", {
     engine: "local",
     evidence_refs: ["e1"],
@@ -433,4 +434,17 @@ it("sends only the preview identifier and reviewed scope through the current exe
     }),
   );
   expect(post).toHaveBeenCalledTimes(2);
+});
+
+it("refreshes the run after an external execution fails", async () => {
+  mockDoctor([runtime]);
+  const prepare = vi.fn().mockResolvedValue(adaptOutboundPreview(preview));
+  const execute = vi.fn().mockRejectedValue(new Error("Synthetic external failure"));
+  const { clickPreview, refresh } = renderDraft({ reviewAdapter: { prepare, execute } });
+  fireEvent.click(screen.getByLabelText(/합성상호 납품 완료/));
+  await clickPreview();
+  fireEvent.click(await screen.findByRole("checkbox", { name: /전송하는 데 동의/ }));
+  fireEvent.click(screen.getByRole("button", { name: "승인한 내용으로 실행" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Synthetic external failure");
+  expect(refresh).toHaveBeenCalledTimes(1);
 });
