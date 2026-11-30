@@ -82,7 +82,9 @@
 
 인증된 방 소유자는 `READY` 작업의 `GET /runs/{run_id}/column-rules`에서 최신 보호 열 설정과 `revision`을 읽습니다. `PUT /runs/{run_id}/column-rules/{target_ref}`는 저장할 때 읽어 둔 `expected_revision`을 비교합니다. 처음 저장할 때는 `null`, 해제한 열을 다시 설정할 때는 해제 후의 리비전을 보냅니다.
 
-`DELETE /runs/{run_id}/column-rules/{target_ref}`는 JSON 본문 `{"confirm":false,"expected_revision":"<revision>"}`으로 영향 범위를 조회하고, 같은 리비전에 `confirm:true`를 보내면 규칙을 해제합니다. 영향 조회는 현재 규칙과 미리보기를 보존합니다. 확인 값이나 리비전이 없으면 HTTP 422 `COLUMN_RULE_CONFIRMATION_REQUIRED`입니다. 저장 또는 해제 요청의 리비전이 달라졌거나 해제 대상이 이미 비활성이면 HTTP 409 `COLUMN_RULE_CHANGED`를 반환하며 설정을 다시 읽어야 합니다.
+`DELETE /runs/{run_id}/column-rules/{target_ref}`는 JSON 본문 `{"confirm":false,"expected_revision":"<revision>"}`으로 영향 범위를 조회합니다. 서버는 현재 규칙과 미리보기를 보존하고 `impact_token`을 발급합니다. 해제하려면 `confirm:true`와 같은 리비전, 발급된 `impact_token`을 함께 보냅니다. 토큰은 요청한 방 소유자·작업·대상 셀·리비전과 해당 열을 선택한 준비 작업에 묶이며 최대 60초간 유효합니다. 해제가 완료되면 응답의 토큰은 `null`입니다.
+
+확인 값, 리비전 또는 해제 확정 시 토큰이 없으면 HTTP 422 `COLUMN_RULE_CONFIRMATION_REQUIRED`입니다. 저장·영향 조회·해제 요청의 리비전이 달라졌거나 해제 대상이 이미 비활성이면 HTTP 409 `COLUMN_RULE_CHANGED`를 반환합니다. 준비 작업 집합이 바뀌거나 토큰이 일치하지 않거나 만료되면 HTTP 409 `COLUMN_RULE_IMPACT_EXPIRED`와 다시 조회할 안내를 반환합니다.
 
 성공 응답의 `rules`는 현재 열 설정입니다. `impact`는 `conversation_id`, `workbook_id`, `sheet`, `column`, 이번 작업에서 해당 열에 속한 `target_refs`, 같은 열을 선택한 현재 `READY` 작업 수인 `ready_run_count`, `subsequent_runs: "SAME_WORKBOOK_COLUMN"`과 `may_leave_values_unmasked: true`를 포함합니다. 해제는 같은 방·장부 계보·시트·열을 선택하는 후속 작업에 적용되며, 해당 규칙에만 의존하던 값은 새 본문에 남을 수 있습니다.
 
