@@ -19,13 +19,28 @@
 | `styleSheet/cellXfs/xf`, `styleSheet/cellStyleXfs/xf`, `styleSheet/fonts`, `styleSheet/borders/border/{left,right,top,bottom}` | `fillId`는 실제 채우기 인덱스, `count`는 실제 글꼴 수를 대조합니다. 테두리 `style`은 표준 열거에 한합니다. | Part 1 §18.8.4·§18.8.23·§18.8.45·§18.18.3 |
 | `workbook/workbookProtection`, `worksheet/sheetProtection` | 해시와 솔트는 정규 base64로 검사하고 해시 길이는 선언된 SHA 알고리즘과 대조합니다. `spinCount` 계열은 상한을 둔 부호 없는 정수입니다. 디코딩 결과의 읽을 수 있는 문자열에도 탐지를 적용합니다. | Part 1 §18.2.29·§18.3.1.85 |
 
-테마는 `xl/theme/themeN.xml`의 정해진 DrawingML 요소 경로에서 색 변환 비율, 각도·위치·거리, 정렬, 불리언, PANOSE를 확인합니다. 테마 이름과 스타일·테마의 글꼴명은 등록한 Excel 기본 이름과 P1에서 확인한 표준 글꼴에 한합니다. Microsoft 테마 패밀리 확장은 지정된 `uri`와 자식 QName, 해당 GUID와 알려진 접두사를 확인합니다. 패키지 `docProps/app.xml`에서는 알려진 Excel 응용 프로그램 이름과 올바른 `HeadingPairs` 안의 정해진 분류 머리글에 정형 규칙과 방 사전을 적용합니다. 사용자가 지정한 실제 제목과 시트 이름은 전체 탐지를 받습니다. [ECMA-376 Part 1 §20.1, §22.2](https://ecma-international.org/publications-and-standards/standards/ecma-376/)
+테마는 `xl/theme/themeN.xml`의 정해진 DrawingML 요소 경로에서 색 변환 비율, 각도·위치·거리, 정렬, 불리언, PANOSE를 확인합니다. 테마 이름과 스타일·테마의 글꼴명은 등록한 Excel 기본 이름과 P1에서 확인한 표준 글꼴에 한합니다. Microsoft 테마 패밀리 확장은 지정된 `uri`와 자식 QName, 해당 GUID와 알려진 접두사를 확인합니다. 패키지 `docProps/app.xml`에서는 알려진 Excel 응용 프로그램 이름, 올바른 `HeadingPairs` 안의 분류 머리글, 실제 시트와 일치하는 기본 시트 제목에 정형 규칙과 방 사전을 적용합니다. 사용자가 지정한 제목과 시트 이름은 전체 탐지를 받습니다. [ECMA-376 Part 1 §20.1, §22.2](https://ecma-international.org/publications-and-standards/standards/ecma-376/)
 
 ### 숫자 셀과 표시 서식
 
-숫자 셀은 `worksheet/sheetData/row/c/v`에서 `t="n"` 또는 타입이 생략된 경우입니다. 원시 문자열과 유한한 무손실 정규 표현을 검사합니다. 숫자 셀과 등록된 숫자 속성에 앞자리 0 또는 `+82`가 생략된 국내 전화 패턴과 주민번호·카드·계좌 후보 규칙을 적용합니다. 숫자 셀은 큰 정수에 기존 NER도 적용하며, 기본 천 단위 정수 표시의 NER을 유지합니다. [Part 1 §18.3.1.4·§18.3.1.96](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.cellvalue)
+숫자 셀은 `worksheet/sheetData/row/c/v`에서 `t="n"` 또는 타입이 생략된 경우입니다. 저장 문자열과 유한한 무손실 정규 표현, 지원하는 표시 문자열에 정형 규칙과 방 사전을 적용합니다. 앞자리 0이 생략된 국내 전화번호, 국가번호 변형, 주민번호, Luhn 검사를 통과하는 카드 후보를 확인합니다. 계좌는 계좌·입금·account 등 열 머리글과 가까운 라벨이 있는 경우에 10~14자리 후보를 검사합니다. 등록된 숫자 속성에는 전화·주민번호 등 각 값의 구조 규칙과 방 사전을 적용합니다. 색조의 긴 소수 표기는 정수부, 명시적 전화·주민번호 형태 및 전체 방 사전 일치를 검사합니다. [Part 1 §18.3.1.4·§18.3.1.96](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.cellvalue)
 
-자리표시자 `0`·`#`와 제한된 고정 구분자로 이루어진 사용자 지정 정수 서식은 표시 문자열을 계산해 검사합니다. 그 외의 수치 서식에서는 원시 형태를 검사하며, 표시가 식별자와 비슷할 수 있는데 계산할 수 없으면 파일을 차단합니다. 탐지된 일반 숫자 셀은 전체 값을 문자열 토큰으로 바꿉니다. 복원에서 같은 방의 토큰을 찾으면 저장 숫자 문자열과 명시적·생략 숫자 타입을 복원합니다. 보호값이 들어 있는 수식 캐시와 불변 구조 값은 차단합니다. 가명 사본에서 해당 셀을 참조하는 수식의 재계산 결과는 바뀔 수 있습니다. [Part 1 §18.8.30](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/17d11129-219b-4e2c-88db-45844d21e528)
+자리표시자 `0`·`#`와 제한된 구분자로 이루어진 사용자 지정 정수 서식은 표시 문자열을 계산합니다. 그 외의 수치 서식은 원시값을 검사하며, 식별자와 비슷한 표시를 만들 수 있는데 해석할 수 없으면 차단합니다. 서식 코드에서는 자리표시자·날짜·시간 문법과 인용·이스케이프된 리터럴을 분리하고, 리터럴에 전체 탐지를 적용합니다. [Part 1 §18.8.30](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/17d11129-219b-4e2c-88db-45844d21e528)
+
+탐지된 일반 숫자 셀은 전체 값을 문자열 토큰으로 바꿉니다. 같은 방에서 생성 위치가 유지된 토큰은 저장 숫자 문자열과 명시적·생략 숫자 타입으로 복원합니다. 공유 문자열·인라인 문자열로 재저장되거나 MD·TXT·CSV로 옮겨진 토큰도 같은 방에서 텍스트로 복원할 수 있습니다. 가명 사본 검증은 숫자 토큰의 원래 위치를 요구합니다. 보호값이 들어 있는 불변 속성은 차단합니다.
+
+수식 캐시에 보호값이 있거나 숫자 셀을 가렸으면, 파생 값이 사본에 섞이지 않도록 통합 문서의 수식 캐시를 제거하고 `calcPr@fullCalcOnLoad="1"`을 지정합니다. 원래 수식은 유지합니다. 가명 사본의 재계산 결과는 가린 셀에 따라 바뀔 수 있으며, 제거한 캐시는 복원 대상에서 제외됩니다.
+
+수식은 확인된 내부 시트·셀 참조, 연산자와 허용된 함수 및 해당 함수의 `_xlfn.` 형식을 받습니다. 수식의 문자열 리터럴에는 전체 탐지를, 숫자 리터럴에는 정형 규칙과 방 사전을 적용합니다. 외부 통합 문서 참조나 허용되지 않은 함수 및 안전하게 바꿀 수 없는 리터럴은 차단합니다. `Sheet1`·`시트1`·`Feuil1` 같은 기본 이름과 정확한 `_xlnm.` 내장 이름 목록은 정형 검사 대상으로 봅니다. 사용자 정의 이름의 속성과 본문은 기존 전체 검사를 받습니다. [ECMA-376 Part 1 §18.17, §18.2.5~§18.2.6](https://ecma-international.org/publications-and-standards/standards/ecma-376/)
+
+### 등록 값의 근거
+
+| 등록 범위 | 규격과 고정 표본 |
+| --- | --- |
+| `calcFeatures` | MS-XLSX §2.6.199의 RD·FV·Single·LET_WF와 `issue_178.xlsx`, `wb_with_shared_strings.xlsx`에서 관측한 CNMTM·소문자 LET_WF·LAMBDA_WF·ARRAYTEXT_WF |
+| 테마와 글꼴 | ECMA-376 Part 1 §20.1의 형식과 P1 표준 글꼴. Office 2007–2010과 후속 Office 기본 이름, 테마 패밀리, CJK·라틴 글꼴의 실제 철자는 `aaa_theme.xlsx`, `book_lock.xlsx`, `issue_178.xlsx`와 고정 자료군의 다른 표본에서 대조 |
+| 응용 프로그램과 분류 머리글 | ECMA-376 Part 1 §22.2의 위치. Microsoft Excel, Microsoft Macintosh Excel, Worksheets와 ワークシート의 철자는 `aaa_theme.xlsx`, `issue_178.xlsx`, `sheet_lock.xlsx` 등에서 대조 |
+| 지역별 기본 시트 이름과 서식 | ECMA-376 Part 1 §18.2.19와 §18.8.30의 위치. `issue_225.xlsx`의 `Feuil1`과 `issue_181_2.xlsx`의 날짜 서식을 대조 |
 
 문자열 셀, 공유 문자열, 시트명, 정의된 이름, 머리말, 사용자 지정 서식의 자유 문구 및 미등록 속성에는 기존 검사를 적용합니다. OPC 관계 `Id`와 `r:id`는 기존 관계 정책에서 다룹니다. [OPC 관계 ID](https://learn.microsoft.com/en-us/windows/win32/api/msopc/nn-msopc-iopcrelationship)
 
