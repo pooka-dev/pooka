@@ -13,7 +13,7 @@ import { hintClass, selectClass } from "./shared";
 import styles from "../chat/conversation-layout.module.css";
 
 export function ScheduleView({
-  rooms, roomId, target, onRoomChange, onOpenDocument, controls, error, onBack,
+  rooms, roomId, target, onRoomChange, onOpenDocument, controls, error, onBack, reserveWindowControls,
 }: {
   rooms: Conversation[];
   roomId: string;
@@ -23,6 +23,7 @@ export function ScheduleView({
   controls?: ReactNode;
   error?: string;
   onBack: () => void;
+  reserveWindowControls?: boolean;
 }) {
   const ui = useWorkspaceText();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -39,7 +40,8 @@ export function ScheduleView({
         }
       }}
     >
-      <header className={`${styles.toolbar} flex shrink-0 items-center gap-2 px-3 sm:px-4`}>
+      <header data-workspace-toolbar="schedule" data-native-primary-toolbar={reserveWindowControls || undefined}
+        className={`${styles.toolbar} flex shrink-0 items-center gap-2 px-3`}>
         <RoomListOpener />
         <h1 ref={heading} data-chat-room-heading data-schedule-heading tabIndex={-1} className="text-sm font-semibold">
           {ui("예약 작업")}

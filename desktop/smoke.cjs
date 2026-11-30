@@ -441,6 +441,7 @@ async function checkDemoChat(app, page, root, onDemoFailure) {
     "download should contain an OOXML Word document",
   );
 
+  await checkWorkspacePanels(app, page, artifact);
   await artifact.getByRole("button", { name: "미리보기 닫기" }).click();
   await page.getByRole("button", { name: "작업 파일", exact: true }).click();
   await page.getByRole("button", { name: "report.docx", exact: true }).click();
@@ -465,6 +466,114 @@ async function checkDemoChat(app, page, root, onDemoFailure) {
   await attachment.waitFor({ state: "hidden" });
 }
 
+async function checkWorkspacePanels(app, page, artifact) {
+  const window = await app.browserWindow(page);
+  const size = await window.evaluate((view) => view.getSize());
+  const header = page.locator('[data-workspace-toolbar="chat"]');
+  const filesButton = header.getByRole("button", { name: "작업 파일", exact: true });
+  const files = page.locator("#workspace-files");
+  const divider = (name) => page.getByRole("separator", { name, exact: true });
+  const widths = () => page.evaluate(() => [
+    "#workspace-conversations", '[aria-label="에이전트 대화"]',
+    "#workspace-file-preview", "#workspace-files",
+  ].map((selector) => Math.round(document.querySelector(selector).getBoundingClientRect().width)));
+  const drag = async (separator, distance) => {
+    const bounds = await separator.boundingBox();
+    const x = bounds.x + bounds.width / 2;
+    const y = bounds.y + bounds.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + distance, y, { steps: 6 });
+    await page.mouse.up();
+  };
+
+  try {
+    await window.evaluate((view) => view.setSize(1800, 920));
+    await filesButton.click();
+    await files.waitFor();
+    const fileRow = files.getByRole("button", { name: "report.docx", exact: true });
+    assert.equal(await fileRow.getAttribute("aria-current"), "true");
+    const bars = await page.locator('[data-workspace-toolbar]').evaluateAll((headers) =>
+      headers.filter((header) => header.getClientRects().length).map((header) => {
+        const { y, height } = header.getBoundingClientRect();
+        return [y, height];
+      }),
+    );
+    assert.equal(bars.length, 4);
+    assert.ok(bars.every(([y, height]) => y === bars[0][0] && height === bars[0][1]));
+    if (process.platform === "darwin") {
+      assert.deepEqual(await window.evaluate((view) => [
+        view.getBounds().y, view.getContentBounds().y,
+      ]).then(([windowY, contentY]) => contentY - windowY), 0);
+      assert.equal(await page.locator("[data-native-titlebar]").count(), 1);
+      assert.ok((await page.locator("#workspace-conversations [data-workspace-new-chat]").boundingBox()).x >= 80,
+        "room controls should clear the macOS window buttons");
+    }
+
+    const rooms = divider("대화 목록 너비 조절");
+    const viewer = divider("미리보기 너비 조절");
+    const explorer = divider("작업 파일 너비 조절");
+    const original = await widths();
+    await drag(rooms, -22);
+    await waitUntil(async () => (await widths())[0] < original[0], "dragging should narrow the room list");
+    const roomChanged = await widths();
+    assert.ok(roomChanged[0] < original[0] && roomChanged[1] > original[1]);
+    assert.deepEqual(roomChanged.slice(2), original.slice(2));
+    await viewer.focus();
+    await viewer.press("ArrowLeft");
+    await waitUntil(async () => (await widths())[2] > roomChanged[2], "the keyboard should widen the preview");
+    const viewerChanged = await widths();
+    assert.ok(viewerChanged[1] < roomChanged[1] && viewerChanged[2] > roomChanged[2]);
+    assert.equal(viewerChanged[0], roomChanged[0]);
+    assert.equal(viewerChanged[3], roomChanged[3]);
+    await drag(explorer, -22);
+    await waitUntil(async () => (await widths())[3] > viewerChanged[3], "dragging should widen the far-right file list");
+    const filesChanged = await widths();
+    assert.deepEqual(filesChanged.slice(0, 2), viewerChanged.slice(0, 2));
+    assert.ok(filesChanged[2] < viewerChanged[2] && filesChanged[3] > viewerChanged[3]);
+    const readView = () => page.evaluate(() => window.agentKitDesktop.getWorkspaceView());
+    await waitUntil(async () => (await readView()).filesWidth !== workspaceView.filesWidth,
+      "the renderer should persist the file-list width");
+    const saved = await readView();
+    for (const key of ["roomWidth", "previewWidth", "filesWidth"]) {
+      assert.notEqual(saved[key], workspaceView[key]);
+      workspaceView[key] = saved[key];
+    }
+
+    await window.evaluate((view) => view.setSize(720, 520));
+    const sheet = page.getByRole("dialog", { name: "Q4 Business Review", exact: true });
+    await sheet.getByRole("button", { name: "작업 파일", exact: true }).click();
+    await page.getByRole("dialog", { name: "작업 파일", exact: true })
+      .getByRole("button", { name: "report.docx", exact: true }).click();
+    const narrowPreview = sheet.frameLocator("iframe");
+    await narrowPreview.getByText("Highlights", { exact: true }).waitFor();
+    await waitUntil(() => wordPageFits(narrowPreview), "the Word file should refit on the narrow sheet");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+
+    await window.evaluate((view) => view.setSize(1180, 750));
+    await page.locator("#workspace-file-preview").waitFor();
+    const composer = page.getByPlaceholder("메시지를 입력하세요…");
+    await composer.focus();
+    await window.evaluate((view) => view.setSize(1800, 920));
+    await files.waitFor();
+    assert.ok(await composer.evaluate((input) => document.activeElement === input),
+      "restoring the file column should leave the composer focused");
+    await files.getByRole("button", { name: "작업 파일 닫기" }).click();
+    await artifact.getByRole("heading", { name: "Q4 Business Review", exact: true }).waitFor();
+  } finally {
+    await window.evaluate((view, [width, height]) => view.setSize(width, height), size);
+  }
+}
+
+function wordPageFits(frame) {
+  return frame.locator(".page").first().evaluate((sheet) => {
+    const viewport = document.documentElement;
+    const { left, right } = sheet.getBoundingClientRect();
+    return left >= 0 && right <= viewport.clientWidth + 1 &&
+      viewport.scrollWidth <= viewport.clientWidth + 1;
+  });
+}
+
 async function checkDemoLayout(app, page, artifact, iframe) {
   const attention = page.getByRole("button", { name: "확인 필요", exact: true });
   assert.ok(await attention.isVisible(), "compact toolbar should retain its attention control");
@@ -486,12 +595,7 @@ async function checkDemoLayout(app, page, artifact, iframe) {
   }
 
   const frame = iframe.contentFrame();
-  const fits = () => frame.locator(".page").first().evaluate((sheet) => {
-    const viewport = document.documentElement;
-    const { left, right } = sheet.getBoundingClientRect();
-    return left >= 0 && right <= viewport.clientWidth + 1 &&
-      viewport.scrollWidth <= viewport.clientWidth + 1;
-  });
+  const fits = () => wordPageFits(frame);
   await waitUntil(fits, "the full Word page should fit when the preview first opens");
   const initialWidth = (await iframe.boundingBox()).width;
   const appWindow = await app.browserWindow(page);

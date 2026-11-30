@@ -51,7 +51,7 @@ _WORD_PREVIEW_VIEWPORT = """
 @media screen {
     html { scrollbar-gutter: stable; }
     body { padding: 12px !important; }
-    .page-wrapper { overflow: clip; overflow-clip-margin: 8px; }
+    .page-wrapper { max-inline-size: 100%; overflow: clip; overflow-clip-margin: 8px; }
 }
 </style>
 <script>

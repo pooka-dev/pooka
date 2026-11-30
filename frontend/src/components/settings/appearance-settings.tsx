@@ -29,7 +29,10 @@ const chatDefaults = {
   readingWidth: defaults.readingWidth,
   readingFullWidth: defaults.readingFullWidth,
 };
-const listDefaults = { roomWidth: defaults.roomWidth, density: defaults.density };
+const listDefaults = {
+  roomWidth: defaults.roomWidth, density: defaults.density,
+  previewWidth: defaults.previewWidth, filesWidth: defaults.filesWidth,
+};
 
 export function AppearanceSettings() {
   const t = useTranslations("appearance");

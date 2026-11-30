@@ -1,7 +1,7 @@
 "use client";
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import dynamic from "next/dynamic";
 import { FileSpreadsheet, PanelRight } from "lucide-react";
@@ -19,12 +19,13 @@ import { useSourcesPanelStore } from "@/stores/sources-panel-store";
 import { A2uiHostProvider } from "@/components/a2ui";
 import { CliThread } from "@/components/workbench/cli-thread";
 import { MissedSchedules, useMissedSchedules } from "@/components/workbench/missed-schedules";
-import { SessionDockContext, useDetailWidth } from "@/components/workbench/session-dock";
 import { FilePreviewPanel } from "./file-preview-panel";
 import { WorkspaceFiles } from "./workspace-files";
 import { SourcesPanel } from "./sources-panel";
 import { ChatEmptyState } from "./chat-empty-state";
 import { ConversationSidebar } from "./conversation-sidebar";
+import { PaneDivider } from "./pane-divider";
+import { useWorkspacePanels, type WorkspacePane } from "./workspace-panels";
 import { RoomListOpener } from "./room-list-toggle";
 import { AppearanceSettingsButton } from "@/components/settings/appearance-settings-button";
 import { APP_NAME } from "@/lib/constants";
@@ -92,6 +93,7 @@ export function ChatContainer({
   const headerWorkbenchButton = useRef<HTMLButtonElement>(null);
   const workspaceFilesButton = useRef<HTMLButtonElement>(null);
   const [workspaceFilesRoom, setWorkspaceFilesRoom] = useState<string | null>(null);
+  const [filesSheetOpen, setFilesSheetOpen] = useState(false);
   const approved = useWorkbenchData<DocumentRun[]>(
     roomPath(currentConversationId ?? "") + "/documents/runs?current_only=true&limit=100",
     false,
@@ -179,13 +181,16 @@ export function ChatContainer({
     </>
   );
 
-  const detailOpen = useFilePreviewStore((state) => !!(state.file || state.workspace));
+  const selectedFile = useFilePreviewStore((state) => state.workspace?.roomId === currentConversationId
+    ? state.workspace?.filename : undefined);
+  const detailOpen = useFilePreviewStore((state) => !!state.file) || !!selectedFile;
   const sourcesOpen = useSourcesPanelStore((state) => state.isOpen);
-  const workspaceFilesOpen = Boolean(currentConversationId && workspaceFilesRoom === currentConversationId && !detailOpen && !sourcesOpen);
+  const workspaceFilesOpen = Boolean(currentConversationId && workspaceFilesRoom === currentConversationId);
   useLayoutEffect(() => {
     useFilePreviewStore.getState().reset();
     useSourcesPanelStore.getState().close();
     setWorkspaceFilesRoom(null);
+    setFilesSheetOpen(false);
   }, [key]);
   useEffect(() => () => useChatSidebarStore.getState().setScheduleOpen(false), []);
 
@@ -232,15 +237,24 @@ export function ChatContainer({
   );
   const title = conversations.find((c) => c.id === currentConversationId)?.title;
   const row = useRef<HTMLDivElement>(null);
-  const { width, wide } = useDetailWidth(row);
-  const dockValue = useMemo(() => ({ wide, availableWidth: width }), [wide, width]);
+  const workspace = useRef<HTMLDivElement>(null);
+  const showRooms = !startupReview && !checkingSchedules;
+  const panels = useWorkspacePanels(workspace, {
+    rooms: showRooms, preview: detailOpen && !scheduleOpen, files: workspaceFilesOpen && !scheduleOpen,
+  });
+  const filesParked = !panels.files && (sourcesOpen || (detailOpen && !filesSheetOpen));
+  const previewParked = !panels.preview && (sourcesOpen || (workspaceFilesOpen && !panels.files && filesSheetOpen));
+  useEffect(() => { if (panels.files) setFilesSheetOpen(false); }, [panels.files]);
+
   function toggleWorkspaceFiles() {
-    const artifact = useFilePreviewStore.getState();
-    artifact.guard(() => {
-      artifact.reset();
-      useSourcesPanelStore.getState().close();
-      setWorkspaceFilesRoom(workspaceFilesOpen ? null : currentConversationId);
-    });
+    const open = workspaceFilesOpen && !filesParked;
+    useSourcesPanelStore.getState().close();
+    setWorkspaceFilesRoom(open ? null : currentConversationId);
+    setFilesSheetOpen(!open && !panels.files);
+  }
+
+  function edge(pane: WorkspacePane, label: string, controls: string) {
+    return <PaneDivider key={pane} label={ui(label)} controls={controls} {...panels.divider(pane)} />;
   }
   const restoreViewFocus = useCallback(() => {
     row.current?.querySelector<HTMLElement>(
@@ -248,20 +262,22 @@ export function ChatContainer({
     )?.focus({ preventScroll: true });
   }, [scheduleOpen]);
   return (
-    <>
-      {!startupReview && !checkingSchedules && (
-        <ConversationSidebar scheduleActive={scheduleOpen} onSchedule={() => showSchedules()}
+    <div ref={workspace} className="flex min-h-0 min-w-0 flex-1">
+      {showRooms && (
+        <ConversationSidebar width={panels.rooms ? panels.widths.roomWidth : undefined}
+          scheduleActive={scheduleOpen} onSchedule={() => showSchedules()}
           onShowConversations={() => setScheduleOpen(false)} />
       )}
+      {panels.rooms && edge("roomWidth", "대화 목록 너비 조절", "workspace-conversations")}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip">
         {(startupReview || checkingSchedules) && (
-          <header className={`${styles.toolbar} flex shrink-0 items-center justify-between gap-2 px-3 sm:px-4`}>
+          <header data-workspace-toolbar="chat" data-native-primary-toolbar
+            className={`${styles.toolbar} flex shrink-0 items-center justify-between gap-2 px-3`}>
             <span className="text-base font-semibold">{APP_NAME}</span>
             <WorkspaceUtilities placement="toolbar" />
           </header>
         )}
         <A2uiHostProvider value={{ conversationId: currentConversationId, officeInPanel: true }}>
-          <SessionDockContext.Provider value={dockValue}>
             <div ref={row} className="flex min-h-0 min-w-0 flex-1">
               <MissedSchedules
                 missed={missed}
@@ -292,6 +308,7 @@ export function ChatContainer({
                 <>
                   {scheduleOpen && (
                     <ScheduleView
+                      reserveWindowControls={!panels.rooms}
                       rooms={conversations}
                       roomId={scheduleRoom ?? currentConversationId ?? conversations[0]?.id ?? ""}
                       target={scheduleTarget}
@@ -313,10 +330,11 @@ export function ChatContainer({
                   )}
                   <section
                     aria-label={ui("에이전트 대화")}
+                    data-native-chat-header-area={panels.rooms ? undefined : ""}
                     data-reading-width={readingWidth}
                     className={`${styles.readingRegion} ${scheduleOpen ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 flex-col`}
                   >
-                    <header data-workspace-toolbar="chat" className={`${styles.toolbar} flex shrink-0 items-center justify-between gap-2 px-3 sm:px-4`}>
+                    <header data-workspace-toolbar="chat" className={`${styles.toolbar} ${styles.chatToolbar} flex shrink-0 items-center justify-between gap-2 px-3`}>
                       <div className="flex min-w-0 items-center gap-2">
                         <RoomListOpener />
                         <h1
@@ -351,7 +369,7 @@ export function ChatContainer({
                         <AppearanceSettingsButton />
                         {currentConversationId && <Button type="button" size="icon-sm" variant="ghost"
                           ref={workspaceFilesButton} aria-label={ui("작업 파일")} title={ui("작업 파일")}
-                          aria-expanded={workspaceFilesOpen || detailOpen} onClick={toggleWorkspaceFiles}>
+                          aria-expanded={workspaceFilesOpen && !filesParked} onClick={toggleWorkspaceFiles}>
                           <PanelRight aria-hidden="true" />
                         </Button>}
                       </div>
@@ -384,21 +402,42 @@ export function ChatContainer({
                     onOpenNotice={item=>{setWorkbenchOpen(false);showSchedules(item);}}
                     onCloseAutoFocus={restoreWorkbenchFocus}
                   />
-                  <FilePreviewPanel roomId={currentConversationId} />
+                  {panels.preview && edge("previewWidth", "미리보기 너비 조절", "workspace-file-preview")}
+                  <FilePreviewPanel roomId={currentConversationId} docked={panels.preview}
+                    width={panels.widths.previewWidth} parked={previewParked}
+                    onShowFiles={!panels.preview && currentConversationId ? () => {
+                      setWorkspaceFilesRoom(currentConversationId);
+                      setFilesSheetOpen(true);
+                    } : undefined} />
+                  {panels.files && edge("filesWidth", "작업 파일 너비 조절", "workspace-files")}
                   {workspaceFilesOpen && currentConversationId && <WorkspaceFiles room={currentConversationId}
-                    invoker={workspaceFilesButton.current} onClose={() => setWorkspaceFilesRoom(null)}
-                    onSelect={(filename) => {
-                      if (!workspaceFilesButton.current) return;
+                    docked={panels.files} width={panels.widths.filesWidth} parked={filesParked}
+                    selected={selectedFile} invoker={workspaceFilesButton.current}
+                    onClose={() => {
                       setWorkspaceFilesRoom(null);
-                      useFilePreviewStore.getState().openWorkspace({ roomId: currentConversationId, filename }, workspaceFilesButton.current);
+                      setFilesSheetOpen(false);
+                    }}
+                    onSelect={(filename, invoker) => {
+                      if (filename === selectedFile) {
+                        setFilesSheetOpen(false);
+                        if (!panels.files && panels.preview) requestAnimationFrame(() => {
+                          document.querySelector<HTMLElement>("#workspace-file-preview h2")
+                            ?.focus({ preventScroll: true });
+                        });
+                        return;
+                      }
+                      const artifact = useFilePreviewStore.getState();
+                      artifact.guard(() => {
+                        artifact.openWorkspace({ roomId: currentConversationId, filename }, invoker);
+                        setFilesSheetOpen(false);
+                      });
                     }} />}
                   <SourcesPanel />
                 </>
               )}
             </div>
-          </SessionDockContext.Provider>
         </A2uiHostProvider>
       </div>
-    </>
+    </div>
   );
 }

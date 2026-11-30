@@ -5,6 +5,7 @@ const port = process.argv
 if (process.isMainFrame && /^[0-9]{1,5}$/.test(port || "")) {
   contextBridge.exposeInMainWorld("agentKitDesktop", {
     apiPort: Number(port),
+    nativeTitlebar: process.platform === "darwin",
     getWorkspaceView: () => ipcRenderer.invoke("pooka:get-workspace-view"),
     setWorkspaceView: (view) => ipcRenderer.invoke("pooka:set-workspace-view", view),
     saveApprovedDocument: (room, run, filename) =>

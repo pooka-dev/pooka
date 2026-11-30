@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from "react-dom";
 import { HttpAgent, type Message } from "@ag-ui/client";
 import { skipToken, useQuery } from "@tanstack/react-query";
+import { ArrowUp, LoaderCircle, Square, Terminal } from "lucide-react";
 import {
   AssistantRuntimeProvider,
   ComposerPrimitive,
@@ -541,7 +542,7 @@ function InteractiveThread({
   const [viewing, setViewing] = useState(false);
   const memory = useRef<PanelMemory>({ top: 0, follow: true, focus: null });
   const opener = useRef<HTMLButtonElement>(null);
-  const title = useRef<HTMLHeadingElement>(null);
+  const title = useRef<HTMLParagraphElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const composerViewport = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -591,6 +592,35 @@ function InteractiveThread({
     setCurrent((current) => current?.run === run ? { ...current, comparison } : current);
   }
 
+  const runStatus = current && (
+    <div className="text-meta text-muted-foreground ml-auto flex min-w-0 items-center gap-2">
+      <p ref={title} tabIndex={-1} className="min-w-0 truncate" title={ui(chatLabel(current))}>
+        {ui(chatLabel(current))}
+      </p>
+      {canOpen && (
+        <Button
+          ref={opener}
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={ui("{0} 세션 보기", [runnerLabel(current.engine)])}
+          title={ui("{0} 세션 보기", [runnerLabel(current.engine)])}
+          aria-controls="cli-session-panel"
+          aria-expanded={viewing}
+          onClick={() => {
+            useFilePreviewStore.getState().guard(() => {
+              useFilePreviewStore.getState().reset();
+              useSourcesPanelStore.getState().close();
+              setViewing(true);
+            });
+          }}
+        >
+          <Terminal aria-hidden="true" />
+        </Button>
+      )}
+    </div>
+  );
+
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       {toolbar && createPortal(
@@ -614,42 +644,6 @@ function InteractiveThread({
           <div data-reading-column="messages" className={`${layout.readingColumn} space-y-4`}>
             {children}
             <RoomTimeline saved={savedMessages} historyTimes={historyTimes} />
-            {current && (
-              <section aria-labelledby="cli-response-title" className="max-w-prose space-y-2 px-1">
-                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <h2
-                    id="cli-response-title"
-                    ref={title}
-                    tabIndex={-1}
-                    className="text-body font-medium"
-                  >
-                    {runnerLabel(current.engine)}
-                  </h2>
-                  <p className="text-meta text-muted-foreground wrap-anywhere">
-                    {ui(chatLabel(current))}
-                  </p>
-                </div>
-                {canOpen && (
-                  <Button
-                    ref={opener}
-                    type="button"
-                    variant="outline"
-                    size="compact"
-                    aria-controls="cli-session-panel"
-                    aria-expanded={viewing}
-                    onClick={() => {
-                      useFilePreviewStore.getState().guard(() => {
-                        useFilePreviewStore.getState().reset();
-                        useSourcesPanelStore.getState().close();
-                        setViewing(true);
-                      });
-                    }}
-                  >
-                    {ui("{0} 세션 보기", [runnerLabel(current.engine)])}
-                  </Button>
-                )}
-              </section>
-            )}
           </div>
         </ThreadPrimitive.Viewport>
         <p className="sr-only" role="status" aria-atomic="true">
@@ -667,8 +661,9 @@ function InteractiveThread({
             memory={memory}
           />
         )}
-        <div ref={composerViewport} className={`${layout.scrollGutter} max-h-[65%] shrink-0 overflow-y-auto overscroll-contain`}>
-          <div data-reading-column="composer" className={`${layout.readingColumn} mb-3 min-w-0 space-y-2`}>
+        <footer ref={composerViewport} data-workspace-footer="chat"
+          className={`${layout.chatFooter} ${layout.scrollGutter} max-h-[65%] shrink-0 overflow-y-auto overscroll-contain`}>
+          <div data-reading-column="composer" className={`${layout.readingColumn} min-w-0 space-y-2 py-2`}>
             <ThreadPrimitive.ScrollToBottom
               asChild
               behavior="instant"
@@ -822,9 +817,10 @@ function InteractiveThread({
               onConfirmFragment={confirmFragment}
               onSubmit={prepareInput}
               onQueued={showQueuedInput}
+              runStatus={runStatus}
             />
           </div>
-        </div>
+        </footer>
       </ThreadPrimitive.Root>
     </AssistantRuntimeProvider>
   );
@@ -854,6 +850,7 @@ function Composer({
   onConfirmFragment,
   onSubmit,
   onQueued,
+  runStatus,
 }: {
   engines: RuntimeInfo[];
   engine: string;
@@ -878,6 +875,7 @@ function Composer({
   onConfirmFragment: (index: number) => void;
   onSubmit: (onOrdinary: () => void, explicitMessage?: string) => Promise<void>;
   onQueued: (run: string, comparison: CliInputComparison) => void;
+  runStatus: ReactNode;
 }) {
   const ui = useWorkspaceText();
   const aui = useAui();
@@ -918,6 +916,14 @@ function Composer({
   const label = runnerLabel(active && current ? current.engine : engine);
   const inputReview = followup.review ?? review;
   const canSubmit = Boolean(text.trim() && readyToSend && !pending && !inputReview);
+  const sendLabel = pending ? ui("입력 확인 중…")
+    : localSchedule ? ui("예약 제안 보기")
+    : followupEnabled ? ui(fallback.ordinary ? "일반 추가 입력 보내기" : "추가 입력 보내기")
+    : fallback.ordinary ? ui("{0}로 일반 메시지 보내기", [label || "CLI"])
+    : label ? ui("{0}로 보내기", [label]) : ui("CLI에 보내기");
+  const scope = active && !followupEnabled ? ui("실행이 끝날 때까지 초안을 작성할 수 있습니다.")
+    : localSchedule ? ui("POOKA에서 예약 요청을 확인합니다.")
+    : selectedEngine?.location === "external" ? ui("외부 추론 · 탐지한 개인정보는 기기에서 가명처리") : "";
 
   function submit(explicitMessage?: string) {
     if (!canSubmit) return;
@@ -928,7 +934,7 @@ function Composer({
   return (
     <div className="grid gap-1">
       <ComposerPrimitive.Root
-        className={`${layout.composer} rounded-dialog grid min-w-0 gap-1 border p-2`}
+        className={`${layout.composer} grid min-w-0 gap-1 rounded-lg border p-2`}
         onSubmit={(event) => {
           event.preventDefault();
           if (!fallback.ordinary) submit();
@@ -938,7 +944,7 @@ function Composer({
           id="cli-message-input"
           className="text-chat-content focus-visible:outline-ring min-h-10 max-h-36 w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2"
           aria-label={ui("CLI 입력")}
-          aria-describedby="cli-composer-scope"
+          aria-describedby={scope ? "cli-composer-scope" : undefined}
           cancelOnEscape={false}
           placeholder={ui("에이전트에게 보낼 메시지")}
           submitMode={!active && !fallback.ordinary && canSubmit ? "enter" : "none"}
@@ -978,21 +984,23 @@ function Composer({
           <div className="ml-auto flex items-center gap-1">
             {running && (
               <ComposerPrimitive.Cancel asChild>
-                <Button size="sm" variant="ghost">{ui("실행 중지")}</Button>
+                <Button size="icon" variant="ghost" aria-label={ui("실행 중지")} title={ui("실행 중지")}>
+                  <Square aria-hidden="true" />
+                </Button>
               </ComposerPrimitive.Cancel>
             )}
             {!inputReview && (
               <Button
                 type={fallback.ordinary ? "button" : "submit"}
                 onClick={fallback.ordinary ? () => submit(text) : undefined}
-                size="sm"
+                size={localSchedule ? "sm" : "icon"}
                 disabled={!canSubmit}
+                aria-label={sendLabel}
+                title={sendLabel}
               >
-                {pending ? ui("입력 확인 중…")
-                  : localSchedule ? ui("예약 제안 보기")
-                  : followupEnabled ? ui(fallback.ordinary ? "일반 추가 입력 보내기" : "추가 입력 보내기")
-                  : fallback.ordinary ? ui("{0}로 일반 메시지 보내기", [label || "CLI"])
-                  : label ? ui("{0}로 보내기", [label]) : ui("CLI에 보내기")}
+                {localSchedule ? sendLabel : pending
+                  ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" />
+                  : <ArrowUp aria-hidden="true" />}
               </Button>
             )}
           </div>
@@ -1010,19 +1018,14 @@ function Composer({
           <p className="wrap-anywhere whitespace-pre-wrap">{followup.receipt}</p>
         </details>
       )}
-      <p
-        id="cli-composer-scope"
-        className="text-meta text-muted-foreground px-2 pb-1 wrap-anywhere"
-      >
-        {active && !followupEnabled ? ui("실행이 끝날 때까지 초안을 작성할 수 있습니다.") : localSchedule ? (
-          ui("POOKA에서 예약 요청을 확인합니다.")
-        ) : (
-          <>
-            {selectedEngine?.location === "external" &&
-              ui("외부 추론{0} · 탐지한 개인정보를 이 기기에서 가명으로 바꿔 보냅니다.", [model ?? selectedEngine.model ? ` · ${model ?? selectedEngine.model}` : ""])}
-          </>
-        )}
-      </p>
+      {(scope || runStatus) && (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 px-2">
+          <p id="cli-composer-scope" className="text-meta text-muted-foreground min-w-0 wrap-anywhere empty:hidden">
+            {scope}
+          </p>
+          {runStatus}
+        </div>
+      )}
     </div>
   );
 }

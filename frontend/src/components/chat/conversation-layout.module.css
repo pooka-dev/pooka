@@ -8,8 +8,49 @@
 }
 
 .toolbar {
-  min-block-size: 3rem;
+  min-block-size: var(--native-titlebar-height, var(--spacing-bar));
   border-block-end: 1px solid var(--workspace-divider);
+}
+
+.chatFooter {
+  border-block-start: 1px solid var(--workspace-divider);
+  background: var(--color-background);
+}
+
+.divider {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 1px;
+  background: var(--workspace-divider);
+  outline: none;
+}
+
+.divider > span {
+  position: absolute;
+  inset: 0 -4.5px;
+  cursor: col-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+
+.divider[aria-disabled] > span {
+  cursor: default;
+}
+
+.divider:not([aria-disabled]):hover,
+.divider:focus-visible {
+  background: var(--color-ring);
+  box-shadow: 0 0 0 1px var(--color-ring);
+}
+
+.roomDrawer,
+.rightSheet {
+  inset-block-start: var(--native-titlebar-height, 0px);
+}
+
+:global([data-native-titlebar]) .toolbar:global([data-native-primary-toolbar]),
+:global([data-native-titlebar]) :global([data-native-chat-header-area]) > .chatToolbar {
+  padding-inline-start: var(--native-titlebar-leading);
 }
 
 .rowMenu {
@@ -59,7 +100,6 @@
   display: none;
 }
 
-/* Reserve a 30rem reading column beside the widest (18rem) room list. */
 @container pooka-chat (min-width: 48rem) {
   .sidebar:not([data-collapsed]) {
     display: flex;

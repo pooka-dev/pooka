@@ -10,6 +10,8 @@ export type WorkspaceView = {
   locale: Locale;
   density: number;
   roomWidth: number;
+  previewWidth: number;
+  filesWidth: number;
   sidebarCollapsed: boolean;
   readingWidth: number;
   readingFullWidth: boolean;

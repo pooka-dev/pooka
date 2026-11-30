@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useActiveRoute } from "@/lib/active-route";
 import { ROUTES } from "@/lib/constants";
 import { cn } from "@/lib/utils";
@@ -11,8 +11,16 @@ import { Sidebar } from "./sidebar";
 
 export function DashboardFrame({ children }: { children: ReactNode }) {
   const chat = useActiveRoute()(ROUTES.CHAT);
+  const [nativeTitlebar, setNativeTitlebar] = useState(false);
+  useEffect(() => {
+    setNativeTitlebar((window as Window & {
+      agentKitDesktop?: { nativeTitlebar?: boolean };
+    }).agentKitDesktop?.nativeTitlebar === true);
+  }, []);
   return (
-    <div data-app-frame className="flex h-dvh min-h-0 min-w-0 flex-col overflow-clip">
+    <div data-app-frame data-native-titlebar={nativeTitlebar || undefined}
+      className="flex h-dvh min-h-0 min-w-0 flex-col overflow-clip">
+      {nativeTitlebar && !chat && <div aria-hidden="true" className="native-window-strip" />}
       {!chat && <Sidebar><Header /></Sidebar>}
       <main
         id="main"

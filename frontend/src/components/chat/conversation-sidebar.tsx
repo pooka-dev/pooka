@@ -226,7 +226,6 @@ interface ConversationListProps {
   onArchive: (id: string) => void;
   onUnarchive: (id: string) => void;
   onRename: (id: string, title: string) => void;
-  onNewChat: () => void;
   onNavigate?: () => void;
   onLoadMore?: () => void;
   scheduleActive?: boolean;
@@ -243,7 +242,6 @@ function ConversationList({
   onArchive,
   onUnarchive,
   onRename,
-  onNewChat,
   onNavigate,
   onLoadMore,
   scheduleActive,
@@ -254,7 +252,6 @@ function ConversationList({
   const [view, setView] = useState<ConversationView>("active");
   const [shareConversationId, setShareConversationId] = useState<string | null>(null);
   const shareOpener = useRef<HTMLButtonElement | null>(null);
-  const newChatButton = useRef<HTMLButtonElement>(null);
 
   const restoreShareFocus = () => {
     const opener = shareOpener.current;
@@ -262,7 +259,7 @@ function ConversationList({
     requestAnimationFrame(() => {
       for (const target of [
         opener,
-        newChatButton.current,
+        ...document.querySelectorAll<HTMLButtonElement>("[data-workspace-new-chat]"),
         document.querySelector<HTMLElement>("[data-chat-room-heading]"),
       ]) {
         if (!target?.isConnected) continue;
@@ -280,29 +277,12 @@ function ConversationList({
     onNavigate?.();
   };
 
-  const handleNewChat = () => {
-    onNewChat();
-    onNavigate?.();
-  };
-
   const isArchivedView = view === "archived";
   const ui = useWorkspaceText();
 
   return (
     <>
-      <div className="px-3 pt-3 pb-3">
-        <button
-          ref={newChatButton}
-          type="button"
-          onClick={handleNewChat}
-          className="focus-visible:outline-ring hover:bg-secondary flex min-h-control w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm font-medium focus-visible:outline-2 focus-visible:-outline-offset-2 pointer-coarse:min-h-11"
-        >
-          <SquarePen className="h-4 w-4 shrink-0" />
-          {t("newChat")}
-        </button>
-      </div>
-
-      <div className="px-3 pb-2">
+      <div className="px-2 pt-1 pb-1.5">
         <div className="border-workspace-divider flex flex-wrap items-stretch gap-x-3 border-b px-2">
           <ViewTab
             label={t("conversations")}
@@ -381,12 +361,13 @@ function ConversationList({
 
 interface ConversationSidebarProps {
   className?: string;
+  width?: number;
   scheduleActive?: boolean;
   onSchedule?: () => void;
   onShowConversations?: () => void;
 }
 
-export function ConversationSidebar({ className, scheduleActive, onSchedule, onShowConversations }: ConversationSidebarProps) {
+export function ConversationSidebar({ className, width, scheduleActive, onSchedule, onShowConversations }: ConversationSidebarProps) {
   const ui = useWorkspaceText();
   const t = useTranslations("chat");
   const roomWidth = useWorkspaceViewStore((state) => state.roomWidth);
@@ -426,12 +407,18 @@ export function ConversationSidebar({ className, scheduleActive, onSchedule, onS
     onArchive: archiveConversation,
     onUnarchive: unarchiveConversation,
     onRename: renameConversation,
-    onNewChat: newChat,
     onLoadMore: fetchMoreConversations,
     scheduleActive,
     onSchedule,
     onShowConversations,
   };
+  const newChatControl = (onClick: () => void) => (
+    <Button data-workspace-new-chat type="button" size="icon-sm" variant="ghost"
+      className="shrink-0 pointer-coarse:size-11" title={t("newChat")} aria-label={t("newChat")}
+      onClick={onClick}>
+      <SquarePen aria-hidden="true" />
+    </Button>
+  );
 
   return (
     <>
@@ -441,20 +428,25 @@ export function ConversationSidebar({ className, scheduleActive, onSchedule, onS
         data-room-width={roomWidth}
         data-density={density}
         data-collapsed={isCollapsed || undefined}
+        style={{ width }}
         className={cn(
           styles.roomList,
           styles.sidebar,
           styles.sidebarSurface,
-          "border-workspace-divider shrink-0 flex-col border-r",
+          "shrink-0 flex-col",
           className,
         )}
       >
-        <div data-workspace-toolbar="rooms" className={cn(styles.toolbar, "flex shrink-0 items-center justify-between gap-2 px-4")}>
+        <div data-native-primary-toolbar data-workspace-toolbar="rooms"
+          className={cn(styles.toolbar, "flex shrink-0 items-center gap-1 px-2")}>
           <GuardedLink href={ROUTES.DASHBOARD} data-app-brand-link
-            className="focus-visible:outline-ring rounded-sm text-base font-semibold focus-visible:outline-2 focus-visible:outline-offset-2">
+            className="focus-visible:outline-ring min-w-0 flex-1 truncate rounded-sm text-sm font-semibold focus-visible:outline-2">
             {APP_NAME}
           </GuardedLink>
-          <RoomListToggle action="collapse" />
+          <div data-room-titlebar-actions className="ml-auto flex shrink-0 items-center gap-1">
+            {newChatControl(newChat)}
+            <RoomListToggle action="collapse" />
+          </div>
         </div>
         <ConversationList {...listProps} />
         <WorkspaceUtilities />
@@ -471,6 +463,7 @@ export function ConversationSidebar({ className, scheduleActive, onSchedule, onS
             className={cn(
               styles.roomList,
               styles.sidebarSurface,
+              styles.roomDrawer,
               "border-workspace-divider fixed inset-y-0 left-0 z-50 flex flex-col border-r",
             )}
             onOpenAutoFocus={() => {
@@ -506,6 +499,7 @@ export function ConversationSidebar({ className, scheduleActive, onSchedule, onS
               >
                 {t("conversations")}
               </DialogPrimitive.Title>
+              {newChatControl(() => { newChat(); close(); })}
               <DialogPrimitive.Close asChild>
                 <Button
                   type="button"
