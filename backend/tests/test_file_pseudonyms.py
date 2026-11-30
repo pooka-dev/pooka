@@ -2748,3 +2748,261 @@ def test_document_rejects_protected_values_in_immutable_structure(place: str) ->
 
     with pytest.raises(FileProtectionError):
         mask(data.getvalue(), ".docx", detect=detector, vault=Vault())
+
+
+def _xlsx_catalogue_sample(part: str, element_path: str, key: str, value: str) -> bytes:
+    data = (_FIXTURES / "master.xlsx").read_bytes()
+    with ZipFile(io.BytesIO(data)) as source:
+        root = etree.fromstring(source.read(part))
+    node = root
+    for element in element_path.split("/"):
+        tag = element if element.startswith("{") else _X + element
+        child = node.find(tag)
+        node = child if child is not None else etree.SubElement(node, tag)
+    if key == "#text":
+        node.getparent().set("t", "n")
+        node.text = value
+    else:
+        node.set(key, value)
+        if key == "t" and value == "n":
+            node.find(_X + "v").text = "42"
+    return _with_office_parts(data, {part: etree.tostring(root)})
+
+
+@pytest.mark.parametrize(
+    ("part", "element", "key", "value"),
+    [
+        ("xl/workbook.xml", "fileVersion", "rupBuild", "27928"),
+        ("xl/workbook.xml", "workbookPr", "defaultThemeVersion", "166925"),
+        ("xl/workbook.xml", "bookViews/workbookView", "windowWidth", "40960"),
+        ("xl/workbook.xml", "bookViews/workbookView", "windowHeight", "25600"),
+        ("xl/workbook.xml", "bookViews/workbookView", "tabRatio", "378"),
+        ("xl/workbook.xml", "bookViews/workbookView", "xWindow", "-483"),
+        ("xl/workbook.xml", "calcPr", "calcId", "191029"),
+        ("xl/workbook.xml", "calcPr", "fullCalcOnLoad", "true"),
+        ("xl/workbook.xml", "calcPr", "calcMode", "autoNoTable"),
+        ("xl/styles.xml", "fonts/font/color", "rgb", "FFC0C0C0"),
+        ("xl/styles.xml", "fonts/font/color", "theme", "10"),
+        ("xl/styles.xml", "fonts/font/color", "indexed", "63"),
+        ("xl/styles.xml", "fills/fill/patternFill/fgColor", "tint", "-0.198437871"),
+        ("xl/styles.xml", "tableStyles", "defaultPivotStyle", "PivotStyleLight16"),
+        (_SHEET, "dimension", "ref", "A1:XFD1048576"),
+        (_SHEET, "sheetPr/tabColor", "rgb", "FFC0C0C0"),
+        (_SHEET, "cols/col", "width", "8.7109375"),
+        (_SHEET, "cols/col", "max", "16384"),
+        (_SHEET, "sheetFormatPr", "defaultColWidth", "9.283589"),
+        (_SHEET, "sheetFormatPr", "defaultRowHeight", "13.55"),
+        (_SHEET, "sheetData/row", "ht", "14.25"),
+        (_SHEET, "sheetViews/sheetView/selection", "activeCell", "AA928"),
+        (_SHEET, "sheetData/row/c", "t", "n"),
+        (_SHEET, "sheetData/row/c/v", "#text", "27.999999999999996"),
+    ],
+)
+def test_xlsx_catalogue_values_use_the_rules_detector(
+    part: str, element: str, key: str, value: str
+) -> None:
+    source = _xlsx_catalogue_sample(part, element, key, value)
+    observed = []
+
+    def general_ner(text: str) -> list[tuple[int, int]]:
+        return [(0, len(text))] if text == value else []
+
+    def structured_rules(text: str) -> list[tuple[int, int]]:
+        observed.append(text)
+        return []
+
+    vault = Vault()
+    data, _ = mask(
+        source, ".xlsx", detect=general_ner, detect_structure=structured_rules, vault=vault
+    )
+    verify(data, ".xlsx", detect=general_ner, detect_structure=structured_rules, vault=vault)
+    assert value in observed
+    assert not vault.entries
+
+
+@pytest.mark.parametrize(
+    ("part", "element", "key", "value"),
+    [
+        ("xl/workbook.xml", "fileVersion", "rupBuild", ""),
+        ("xl/workbook.xml", "fileVersion", "rupBuild", "\uff12\uff17\uff19\uff12\uff18"),
+        ("xl/workbook.xml", "fileVersion", "rupBuild", "27928 "),
+        ("xl/workbook.xml", "bookViews/workbookView", "windowWidth", "2147483648"),
+        ("xl/workbook.xml", "bookViews/workbookView", "tabRatio", "1001"),
+        ("xl/workbook.xml", "bookViews/workbookView", "yWindow", "-2147483649"),
+        ("xl/workbook.xml", "calcPr", "calcMode", "AUTO"),
+        ("xl/workbook.xml", "calcPr", "fullCalcOnLoad", "on"),
+        ("xl/styles.xml", "fonts/font/color", "rgb", "FFC0C0C"),
+        ("xl/styles.xml", "fonts/font/color", "theme", "12"),
+        ("xl/styles.xml", "fonts/font/color", "indexed", "66"),
+        ("xl/styles.xml", "cellXfs/xf", "numFmtId", "164"),
+        (_SHEET, "dimension", "ref", "XFE1"),
+        (_SHEET, "dimension", "ref", "A1:XFD1048577"),
+        (_SHEET, "dimension", "ref", "XFD1:A1"),
+        (_SHEET, "dimension", "ref", "Other!A1:A2"),
+        (_SHEET, "cols/col", "min", "16385"),
+        (_SHEET, "cols/col", "width", "256"),
+        (_SHEET, "cols/col", "width", "NaN"),
+        (_SHEET, "sheetFormatPr", "defaultColWidth", "65536"),
+        (_SHEET, "sheetFormatPr", "defaultRowHeight", "-1"),
+        (_SHEET, "sheetData/row/c", "s", "65490"),
+        (_SHEET, "sheetData/row/c", "r", "A1048576"),
+        (_SHEET, "sheetData/row/c", "t", "text"),
+        (_SHEET, "sheetData/row/c/v", "#text", "INF"),
+    ],
+)
+def test_xlsx_catalogue_rejects_invalid_values_in_mask_and_verify(
+    part: str, element: str, key: str, value: str
+) -> None:
+    source = _xlsx_catalogue_sample(part, element, key, value)
+    for operation in (mask, verify):
+        with pytest.raises(FileProtectionError, match="SpreadsheetML"):
+            operation(source, ".xlsx", detect=_find, vault=Vault())
+
+
+@pytest.mark.parametrize(
+    ("part", "element", "key"),
+    [
+        ("xl/workbook.xml", "workbookPr/fileVersion", "rupBuild"),
+        ("xl/workbook.xml", "fileVersion", "{urn:example:untrusted}rupBuild"),
+        ("xl/workbook.xml", "definedNames/definedName", "name"),
+        ("xl/workbook.xml", "sheets/sheet", "name"),
+    ],
+)
+def test_xlsx_catalogue_never_reclassifies_unlisted_values(
+    part: str, element: str, key: str
+) -> None:
+    marker = "27928"
+    source = _xlsx_catalogue_sample(part, element, key, marker)
+
+    def general_ner(text: str) -> list[tuple[int, int]]:
+        return [(0, len(text))] if text == marker else []
+
+    with pytest.raises(FileProtectionError, match="안전하게 바꿀 수 없는"):
+        mask(source, ".xlsx", detect=general_ner, detect_structure=_find, vault=Vault())
+
+
+@pytest.mark.parametrize(
+    ("part", "element", "key", "value", "term"),
+    [
+        ("xl/workbook.xml", "fileVersion", "rupBuild", "92792", "92792"),
+        ("xl/workbook.xml", "bookViews/workbookView", "windowWidth", "01000009876", None),
+        (_SHEET, "sheetData/row/c/v", "#text", "01000009876", None),
+        (_SHEET, "sheetData/row/c/v", "#text", "9001011234567", None),
+        (_SHEET, "sheetData/row/c/v", "#text", "9.001011234567E12", None),
+        (_SHEET, "sheetData/row/c/v", "#text", "+000123456", "123456"),
+    ],
+)
+def test_xlsx_catalogue_keeps_product_rules_and_room_terms(
+    part: str, element: str, key: str, value: str, term: str | None, pinned_ner_manifest: None
+) -> None:
+    source = _xlsx_catalogue_sample(part, element, key, value)
+    vault = Vault()
+    terms = {term: "TERM"} if term is not None else {}
+    with pytest.raises(FileProtectionError, match="안전하게 바꿀 수 없는"):
+        service._operate(
+            FileProtectionInput(operation="mask", format="xlsx", data=""), source, vault, terms
+        )
+    with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+        service._operate(
+            FileProtectionInput(operation="verify", format="xlsx", data=""), source, vault, terms
+        )
+    assert not vault.entries
+
+
+def _workbook_revision_sample(*, revision_id: str = "1", document_id: str | None = None) -> bytes:
+    revision = "http://schemas.microsoft.com/office/spreadsheetml/2014/revision"
+    revision10 = "http://schemas.microsoft.com/office/spreadsheetml/2016/revision10"
+    source = (_FIXTURES / "master.xlsx").read_bytes()
+    with ZipFile(io.BytesIO(source)) as archive:
+        root = _office_sample_root(
+            archive.read("xl/workbook.xml"), {"xr": revision, "xr10": revision10}
+        )
+    node = etree.SubElement(root, f"{{{revision}}}revisionPtr")
+    node.set("revIDLastSave", revision_id)
+    node.set("documentId", document_id or "8_{ABFEFDDA-BFBA-4AAE-BAEE-EEBDDAFEAACE}")
+    node.set(f"{{{revision10}}}uidLastSave", "{00000000-0000-0000-0000-000000000000}")
+    return _with_office_parts(source, {"xl/workbook.xml": etree.tostring(root)})
+
+
+def test_xlsx_catalogue_discards_the_known_non_excel_revision_record(
+    pinned_ner_manifest: None,
+) -> None:
+    source = _workbook_revision_sample()
+    vault = Vault()
+    copy, report = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, vault, {}
+    )
+    assert copy
+    assert report.removed_parts == ("xl/workbook.xml#revisionPtr",)
+    service._operate(
+        FileProtectionInput(operation="verify", format="xlsx", data=""), copy, vault, {}
+    )
+    restored, _ = service._operate(
+        FileProtectionInput(operation="restore", format="xlsx", data=""), copy, vault, {}
+    )
+    assert restored
+    assert not vault.entries
+    for data in (copy, restored):
+        with ZipFile(io.BytesIO(data)) as archive:
+            _assert_no_private_zip_text(archive, ("revisionPtr", "ABFEFDDA", "EEBDDAFEAACE"))
+
+
+@pytest.mark.parametrize(
+    "repeated", ["ABFEFDDA", "EEBDDAFEAACE", "ABFEFDDABFBA4AAEBAEEEEBDDAFEAACE"]
+)
+def test_xlsx_catalogue_blocks_repeated_revision_markers_in_immutable_metadata(
+    repeated: str,
+) -> None:
+    source = _workbook_revision_sample()
+    with ZipFile(io.BytesIO(source)) as archive:
+        root = etree.fromstring(archive.read("xl/workbook.xml"))
+        root.find(f"{_X}sheets/{_X}sheet").set("name", repeated)
+    source = _with_office_parts(source, {"xl/workbook.xml": etree.tostring(root)})
+    with pytest.raises(FileProtectionError):
+        mask(source, ".xlsx", detect=_find, detect_structure=_find, vault=Vault())
+
+
+@pytest.mark.parametrize("revision_id", ["9001011234567", "01000009876"])
+def test_xlsx_catalogue_blocks_telephone_and_resident_numbers_in_unsigned_long(
+    revision_id: str, pinned_ner_manifest: None
+) -> None:
+    source = _workbook_revision_sample(revision_id=revision_id)
+    with pytest.raises(FileProtectionError, match="안전하게 바꿀 수 없는"):
+        service._operate(
+            FileProtectionInput(operation="mask", format="xlsx", data=""), source, Vault(), {}
+        )
+
+
+@pytest.mark.parametrize("identifier", ["author@example.test", "8_{ABFEFDDA}"])
+def test_xlsx_catalogue_rejects_unsupported_revision_shape(identifier: str) -> None:
+    source = _workbook_revision_sample(document_id=identifier)
+    with pytest.raises(FileProtectionError, match="SpreadsheetML"):
+        mask(source, ".xlsx", detect=_find, detect_structure=_find, vault=Vault())
+
+
+@pytest.mark.parametrize(
+    "child_uri", ["http://schemas.microsoft.com/office/spreadsheetml/2009/9/main", "urn:wrong"]
+)
+def test_xlsx_catalogue_scopes_extension_ids_to_the_declared_child(child_uri: str) -> None:
+    part = "xl/styles.xml"
+    source = (_FIXTURES / "master.xlsx").read_bytes()
+    with ZipFile(io.BytesIO(source)) as archive:
+        root = etree.fromstring(archive.read(part))
+    ext_list = etree.SubElement(root, _X + "extLst")
+    ext = etree.SubElement(ext_list, _X + "ext")
+    uri = "{EB79DEF2-80B8-43e5-95BD-54CBDDF9020C}"
+    ext.set("uri", uri)
+    etree.SubElement(ext, f"{{{child_uri}}}slicerStyles").set(
+        "defaultSlicerStyle", "SlicerStyleLight1"
+    )
+    source = _with_office_parts(source, {part: etree.tostring(root)})
+
+    def general_ner(text: str) -> list[tuple[int, int]]:
+        return [(0, len(text))] if text == uri else []
+
+    if child_uri == "urn:wrong":
+        with pytest.raises(FileProtectionError, match="SpreadsheetML"):
+            mask(source, ".xlsx", detect=general_ner, detect_structure=_find, vault=Vault())
+    else:
+        data, _ = mask(source, ".xlsx", detect=general_ner, detect_structure=_find, vault=Vault())
+        verify(data, ".xlsx", detect=general_ner, detect_structure=_find, vault=Vault())
