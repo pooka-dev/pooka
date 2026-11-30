@@ -90,3 +90,9 @@ BOM 없는 미리보기는 NUL 없는 엄격한 UTF-8을 우선하고, UTF-16은
 워크시트의 사용자 지정 보기는 일반 머리말·바닥말과 동일하게 처리한다. 글꼴 크기는 1~3자리 정수로 된 1~409포인트를 허용한다. 색상은 6자리 RGB 또는 두 자리 테마 ID와 부호가 붙은 색조를 지원한다. Open XML의 두 자리 색조와 Excel VBA가 문서화한 세 자리 백분율을 처리한다. [사용자 지정 보기](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.customsheetview?view=openxml-3.0.1) · [Open XML 서식 코드](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.evenheader?view=openxml-3.0.1) · [VBA 서식 코드](https://learn.microsoft.com/en-us/office/vba/excel/concepts/workbooks-and-worksheets/formatting-and-vba-codes-for-headers-and-footers) · [Excel 글꼴 크기](https://support.microsoft.com/en-us/office/fonts/change-the-font-size)
 
 두 번째 리뷰에서 고정 NER이 Calibri·나눔고딕과 사용자 지정 보기의 GUID를 보호값으로 분류해 정상 머리말을 차단하는 것을 확인했다. 정규화 후 허용목록에 정확히 일치하는 글꼴명과 스타일명은 정형 규칙과 방 사전을 적용한다. 그 밖의 글꼴 인수는 각각 전체 검사를 받는다. 지정한 XML 위치에서 GUID 형식과 일치하는 사용자 지정 보기 식별자는 방 사전으로 확인하고 형식이 잘못된 값은 차단한다. [허용목록과 위치](../specs/protected-runtime.md#파일-가명-사본과-복원)
+
+## 2026-11-30 핵심 속성 작성자의 반복 값
+
+XLSX와 DOCX의 `docProps/core.xml`에서 확인한 작성자와 마지막 수정자를 현재 패키지의 강제 가림 용어에 넣는다. ZIP 항목 순서에 관계없이 작업을 시작할 때 두 값을 읽는다. 작성자 속성은 가리고 같은 방의 일반 토큰으로 복원한다. 생성 직후에는 원래 작성자 값으로 검사하고, 사본의 별도 검증에서는 사본의 핵심 속성과 같은 방의 대응표로 잔존을 검사한다.
+
+값이 XLSX 머리말의 편집 가능한 런에 나뉘어 있으면 런마다 토큰을 발급한다. 원시 값에서 탐지 구간이 코드와 겹치거나, 가릴 수 없는 글꼴 또는 앱 식별자에도 해당 값이 있으면 발급을 중단한다. 작성자에 `OfficeCLI`가 설정된 합성 통합 문서에서 `Application` 속성의 `OfficeCLI/1.0.163`이 이 조건에 해당했다. [사양](../specs/protected-runtime.md#편집기가-저장한-개인정보-메타데이터) · [표본 재검증](../validation/office-editor-parts.md#핵심-속성-작성자)
