@@ -16,6 +16,7 @@ from pipeline.contracts.workbook import WorkbookError, WorkbookReader, WorkbookS
 from pipeline.workbook import FIELD_LABELS as FIELD_LABELS
 from pipeline.workbook import MAIN as MAIN
 from pipeline.workbook import digest as digest
+from pipeline.workbook import same_value as same_value
 
 
 @contextmanager
@@ -154,6 +155,11 @@ class WorkbookAdapter:
 DEFAULT_WORKBOOK = WorkbookAdapter(workbook)
 inspect_targets = DEFAULT_WORKBOOK.inspect_targets
 patch_many = DEFAULT_WORKBOOK.patch_many
+
+
+def read_cell_values(data: bytes, addresses: list[tuple[str, str]]) -> list[Scalar]:
+    with _document_errors():
+        return workbook.read_cell_values(data, addresses)
 
 
 @contextmanager

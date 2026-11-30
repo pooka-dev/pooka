@@ -41,6 +41,9 @@ __all__ = [
     "ColumnKind",
     "ColumnRuleInput",
     "ColumnRuleRead",
+    "ColumnRuleRemovalImpact",
+    "ColumnRuleRemovalInput",
+    "ColumnRuleRemovalRead",
     "Contract",
     "EntityBinding",
     "Evidence",
@@ -49,6 +52,8 @@ __all__ = [
     "ModelChange",
     "ModelProposal",
     "Proposal",
+    "ProtectedCellBlockDetails",
+    "ProtectedCellLocation",
     "RedactionInput",
     "RedactionResult",
     "Reference",
@@ -156,6 +161,20 @@ class RunExecute(Contract):
     evidence_refs: list[Reference] = Field(min_length=1, max_length=32)
 
 
+class ProtectedCellLocation(Contract):
+    field: Literal["target"] = "target"
+    target_ref: Reference
+    row: int = Field(ge=1, le=1048576)
+    column: str = Field(pattern=r"^[A-Z]{1,3}$")
+
+
+class ProtectedCellBlockDetails(Contract):
+    reason: Literal["SHORT_PROTECTED_CELL_RESIDUAL", "UNSUPPORTED_PROTECTED_CELL_CONTROL"]
+    locations: list[ProtectedCellLocation]
+    location_count: int
+    guidance: str = "표시된 셀의 값을 수정하거나 실제로 비운 뒤 새 미리보기를 만드세요."
+
+
 class RunPreviewRead(Contract):
     preview_id: str
     expires_in_seconds: int
@@ -165,6 +184,9 @@ class RunPreviewRead(Contract):
     body: str
     body_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     body_bytes: int = Field(ge=1)
+    skipped_protected_cells: list[ProtectedCellLocation] = Field(
+        default_factory=list, max_length=32
+    )
 
 
 ColumnKind = Literal["ORG", "PER", "ADDR", "TEL", "EMAIL", "ACCOUNT", "AMT", "TERM"]
@@ -173,6 +195,7 @@ ColumnKind = Literal["ORG", "PER", "ADDR", "TEL", "EMAIL", "ACCOUNT", "AMT", "TE
 class ColumnRuleInput(Contract):
     kind: ColumnKind
     header_row: int | None = Field(default=None, ge=1, le=3)
+    expected_revision: UUID | None = None
 
 
 class ColumnRuleRead(Contract):
@@ -182,6 +205,30 @@ class ColumnRuleRead(Contract):
     header_label: str | None
     kind: ColumnKind | None
     state: Literal["UNSET", "ACTIVE", "CHANGED", "UNAVAILABLE"]
+    revision: UUID | None = None
+
+
+class ColumnRuleRemovalInput(Contract):
+    confirm: StrictBool | None = None
+    expected_revision: UUID | None = None
+    impact_token: str | None = Field(default=None, pattern=r"^[0-9]{1,20}\.[0-9a-f]{64}$")
+
+
+class ColumnRuleRemovalImpact(Contract):
+    conversation_id: UUID
+    workbook_id: UUID
+    sheet: str
+    column: str
+    target_refs: list[Reference]
+    ready_run_count: int = Field(ge=0)
+    subsequent_runs: Literal["SAME_WORKBOOK_COLUMN"] = "SAME_WORKBOOK_COLUMN"
+    may_leave_values_unmasked: Literal[True] = True
+
+
+class ColumnRuleRemovalRead(Contract):
+    rules: list[ColumnRuleRead]
+    impact: ColumnRuleRemovalImpact
+    impact_token: str | None = None
 
 
 class RunRestore(Contract):

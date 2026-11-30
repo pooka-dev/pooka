@@ -1,9 +1,10 @@
 """Local document workflow with immutable input versions and explicit publication."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict
 from uuid import UUID, uuid4
 
 from pydantic import ValidationError as SchemaError
@@ -20,12 +21,16 @@ from app.schemas.documents import (
     CellChange,
     ColumnRuleInput,
     ColumnRuleRead,
+    ColumnRuleRemovalImpact,
+    ColumnRuleRemovalInput,
+    ColumnRuleRemovalRead,
     EntityBinding,
     Evidence,
     Grounding,
     GroundingIssue,
     ModelProposal,
     Proposal,
+    ProtectedCellLocation,
     RedactionResult,
     ReviewedChange,
     RunApprove,
@@ -39,6 +44,7 @@ from app.schemas.documents import (
 )
 from app.services.conversation import ConversationService
 from app.services.documents import columns, workflow
+from app.services.documents.cleanup import after_column_changed
 from app.services.documents.entities import identifier_key, label_key
 from app.services.documents.ooxml import (
     DEFAULT_WORKBOOK,
@@ -51,7 +57,9 @@ from app.services.file_storage import get_file_storage
 from app.services.file_upload import FileUploadService
 from app.services.kordoc import hwp_table_source
 from app.services.protected_runtime.connection import LocalModelConfig
+from app.services.protected_runtime.privacy import EmptyProtectionTermError
 from app.services.protected_runtime.privacy import token_shaped as token_shaped
+from pipeline.privacy.normalization import is_ignorable_gap
 from pipeline.proposal import ProposalError
 from pipeline.proposal import grounding as _grounding
 from pipeline.proposal import supported as supported
@@ -64,10 +72,12 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 # Reviewed fields are app-owned and do not change the original proposal's identity.
 _supported = supported
 _APP_FIELDS = {"origin", "row_key", "grounding", "grounding_issues"}
+_MAX_EMPTY_TERM_LOCATIONS = 32
 
 
 class _ExecutionContext(TypedDict):
     scope: str
+    column_binding: str
     engine: str
     local_model: LocalModelConfig
     terms: dict[str, str]
@@ -82,11 +92,35 @@ class _ExecutionContext(TypedDict):
 class _SelectedExecution:
     context: _ExecutionContext
     dictionary: tuple[dict[str, str], dict[str, str]]
-    column_binding: str
+    empty_term_locations: list[dict[str, str | int]]
+    skipped_protected_cells: list[ProtectedCellLocation]
 
 
 _DocumentStages = DocumentStages[_SelectedExecution, RunState, dict[str, Any], Proposal, RunRead]
 _WorkflowRunner = Callable[[_DocumentStages], Awaitable[RunRead]]
+
+
+@contextmanager
+def _explain_empty_terms(
+    locations: list[dict[str, str | int]], *, execution_failed: bool = False
+) -> Generator[None, None, None]:
+    try:
+        yield
+    except EmptyProtectionTermError as exc:
+        if locations:
+            next_step = (
+                "새 작업으로 다시 준비하세요." if execution_failed else "새 미리보기를 만드세요."
+            )
+            exc.details = {
+                "reason": "EMPTY_PROTECTION_TERM",
+                "locations": locations[:_MAX_EMPTY_TERM_LOCATIONS],
+                "location_count": len(locations),
+                "guidance": (
+                    "오류 위치에 따라 셀, 방 사전 또는 가림 표현을 수정하거나 근거 자료를 교체하세요. "
+                    + next_step
+                ),
+            }
+        raise
 
 
 def _bind_rows(
@@ -337,21 +371,101 @@ class DocumentService:
         run = await repo.get(self.db, self.room, run_id)
         return [SourceIR.model_validate(ir) for ir in (run.evidence_ir, run.workbook_ir)]
 
-    async def column_rules(
-        self, run_id: UUID, target_ref: str | None = None, choice: ColumnRuleInput | None = None
-    ) -> list[ColumnRuleRead]:
+    async def _column_settings(
+        self, run_id: UUID
+    ) -> tuple[DocumentRun, bytes, list[columns.Selection]]:
         run = await repo.get(self.db, self.room, run_id)
         if run.status != "READY":
             raise repo.conflict()
         data = await self._base(run)
         items = await columns.selections(self.db, run, data, workbook=self.workbook)
-        if target_ref is not None:
-            from app.services.protected_runtime.preview import revoke_previews
+        return run, data, items
 
-            await columns.store(self.db, run, items, target_ref, choice)
-            revoke_previews(f"{self.user}:{self.room}:{run.workbook_id}:")
+    def _preview_scope(self, workbook_id: UUID, run_id: UUID) -> str:
+        return f"{self.user}:{self.room}:{workbook_id}:{run_id}"
+
+    async def column_rules(
+        self, run_id: UUID, target_ref: str | None = None, choice: ColumnRuleInput | None = None
+    ) -> list[ColumnRuleRead]:
+        run, data, items = await self._column_settings(run_id)
+        if target_ref is not None and choice is not None:
+            item = columns.select_target(items, target_ref)
+            await columns.store(self.db, run, item, choice)
+            affected = await repo.runs_selecting_column(
+                self.db, self.room, run.workbook_id, item.target.sheet, item.column
+            )
+            after_column_changed(
+                self.db,
+                [self._preview_scope(run.workbook_id, affected_id) for affected_id, _ in affected],
+            )
             items = await columns.selections(self.db, run, data, workbook=self.workbook)
         return [i.read() for i in items]
+
+    async def remove_column_rule(
+        self,
+        run_id: UUID,
+        target_ref: str,
+        choice: ColumnRuleRemovalInput,
+    ) -> ColumnRuleRemovalRead:
+        if (
+            choice.confirm is None
+            or choice.expected_revision is None
+            or (choice.confirm and choice.impact_token is None)
+        ):
+            raise ValidationError(
+                message="보호 열 해제 범위와 최신 규칙을 확인하세요.",
+                code="COLUMN_RULE_CONFIRMATION_REQUIRED",
+            )
+        if not choice.confirm:
+            await self.db.execute(text("BEGIN"))
+        run, data, items = await self._column_settings(run_id)
+        item = columns.select_target(items, target_ref)
+        rule = item.active_rule
+        if rule is None or rule.revision != choice.expected_revision:
+            raise columns.changed_rule()
+        if choice.confirm:
+            # Keep the checked impact and the write in the same SQLite writer transaction.
+            await self.db.execute(text("BEGIN IMMEDIATE"))
+        affected = await repo.runs_selecting_column(
+            self.db, self.room, run.workbook_id, item.target.sheet, item.column
+        )
+        ready_ids = [affected_id for affected_id, status in affected if status == "READY"]
+        impact = ColumnRuleRemovalImpact(
+            conversation_id=run.conversation_id,
+            workbook_id=run.workbook_id,
+            sheet=item.target.sheet,
+            column=item.column,
+            target_refs=[
+                i.target.target_ref
+                for i in items
+                if (i.target.sheet, i.column) == (item.target.sheet, item.column)
+            ],
+            ready_run_count=len(ready_ids),
+        )
+        binding = columns.bind_removal(
+            self._preview_scope(run.workbook_id, run.id),
+            target_ref,
+            rule.revision,
+            impact,
+            ready_ids,
+        )
+        token = None
+        if choice.confirm:
+            assert choice.impact_token is not None
+            columns.check_impact_token(choice.impact_token, binding)
+            await columns.remove(self.db, run, item, choice.expected_revision)
+            after_column_changed(
+                self.db,
+                [self._preview_scope(run.workbook_id, affected_id) for affected_id, _ in affected],
+            )
+            items = await columns.selections(self.db, run, data, workbook=self.workbook)
+        else:
+            token = columns.issue_impact_token(binding)
+        return ColumnRuleRemovalRead(
+            rules=[i.read() for i in items],
+            impact=impact,
+            impact_token=token,
+        )
 
     async def _base(self, run: DocumentRun) -> bytes:
         if await repo.head(self.db, self.room, run.workbook_id) != run.base_version_id:
@@ -599,36 +713,68 @@ class DocumentService:
             raise ValidationError(message="Invalid evidence selection.", code="INVALID_EVIDENCE")
         dictionary = await room_dictionary(self.db, self.room)
         terms, aliases = (part.copy() for part in dictionary)
-        for term in request.additional_terms:
+        empty_locations: list[dict[str, str | int]] = []
+        for index, term in enumerate(request.additional_terms):
             terms.setdefault(term, "TERM")
-        for entry in request.additional_aliases:
+            if is_ignorable_gap(term):
+                empty_locations.append({"field": "additional_terms", "index": index})
+        alias_indices = {}
+        for index, entry in enumerate(request.additional_aliases):
             aliases[entry.alias] = entry.canonical
             terms[entry.alias] = entry.kind
+            alias_indices[entry.alias] = index
+        room_parts = set()
+        for alias, canonical in aliases.items():
+            for part, term in (("alias", alias), ("canonical", canonical)):
+                if not is_ignorable_gap(term):
+                    continue
+                if alias in alias_indices:
+                    empty_locations.append(
+                        {"field": "additional_aliases", "index": alias_indices[alias], "part": part}
+                    )
+                if alias in dictionary[1] and (
+                    part == "alias" or dictionary[1][alias] == canonical
+                ):
+                    room_parts.add(part)
+        empty_locations.extend(
+            {"field": "room_dictionary", "part": part} for part in sorted(room_parts)
+        )
         for unit in run.evidence_ir["units"]:
             header = unit.get("column_header")
             if header and (kind := HEADERS.get(canonical_key(header, ""))):
                 terms.setdefault(unit["text"], kind)
+                if is_ignorable_gap(unit["text"]):
+                    empty_locations.append(
+                        {"field": "evidence", "evidence_ref": unit["evidence_ref"]}
+                    )
         saved = await columns.selections(
             self.db, run, data, workbook=self.workbook, saved_only=True
         )
-        rule_binding = columns.protect(saved, terms)
+        protection = await asyncio.to_thread(columns.protect, saved, data, terms)
+        skipped = {location.target_ref for location in protection.skipped}
+        empty_targets = {
+            location.target_ref: location.model_dump() for location in protection.empty_terms
+        }
         target_text = {
             t["target_ref"]: t.get("field_hint") or DEFAULT_TARGET_TEXT
             for t in run.workbook_ir["units"]
         }
         if run.edit_revision_id and run.edit_revision_id != run.id:
             for unit in run.workbook_ir["units"]:
+                key = unit["target_ref"]
                 value = unit["expected_value"]
-                if value is None:
+                if value is None or key in skipped:
                     continue
                 value_text = str(value)
                 header = unit.get("column_header")
                 if header and (kind := HEADERS.get(canonical_key(header, ""))):
                     terms.setdefault(value_text, kind)
-                key = unit["target_ref"]
+                    if is_ignorable_gap(value_text):
+                        empty_targets.setdefault(key, {"field": "target", "target_ref": key})
                 target_text[key] = f"{target_text[key]} · 현재 값: {value_text}"
         context: _ExecutionContext = {
-            "scope": f"{self.user}:{self.room}:{run.workbook_id}:{run.id}:{rule_binding}",
+            "scope": self._preview_scope(run.workbook_id, run.id),
+            "column_binding": protection.binding,
             "engine": request.engine,
             "local_model": await read_local_model(self.db, self.user),
             "terms": terms,
@@ -638,13 +784,66 @@ class DocumentService:
             "instruction": DOCUMENT_INSTRUCTION,
             "proposal_schema": ModelProposal.model_json_schema(),
         }
-        return _SelectedExecution(context, dictionary, rule_binding)
+        empty_locations.extend(empty_targets.values())
+        return _SelectedExecution(context, dictionary, empty_locations, protection.skipped)
+
+    async def _check_prepared(
+        self, run_id: UUID, selected: _SelectedExecution, *, status: Literal["READY", "EXECUTING"]
+    ) -> None:
+        from app.services.protected_runtime import (
+            PreviewExpiredError,
+            read_local_model,
+            room_dictionary,
+        )
+
+        sessions = async_sessionmaker(self.db.bind, expire_on_commit=False)
+        async with sessions() as checking:
+            async with checking.begin():
+                # SQLite does not open a transaction for its first SELECT in legacy mode.
+                await checking.execute(text("BEGIN"))
+                active = await repo.get(checking, self.room, run_id)
+                if (
+                    active.status != status
+                    or await repo.head(checking, self.room, active.workbook_id)
+                    != active.base_version_id
+                ):
+                    raise repo.conflict()
+                if (
+                    active.edit_revision_id
+                    and await repo.edit_revision(checking, self.room, active.workbook_id)
+                    != active.edit_revision_id
+                ):
+                    raise PreviewExpiredError()
+                if await room_dictionary(checking, self.room) != selected.dictionary:
+                    raise PreviewExpiredError()
+                if (
+                    selected.context["engine"] in {"local", "claude-local"}
+                    and await read_local_model(checking, self.user)
+                    != selected.context["local_model"]
+                ):
+                    raise PreviewExpiredError()
+            # A rule change that committed during the previous reads is outside their snapshot.
+            if (
+                await columns.current_binding(checking, active)
+                != selected.context["column_binding"]
+            ):
+                raise PreviewExpiredError()
 
     async def preview(self, run_id: UUID, request: RunExecute) -> dict[str, Any]:
         from app.services.protected_runtime import preview_protected_document
 
         selected = await self._execution_context(run_id, request)
-        return await preview_protected_document(**selected.context)
+
+        async def before_remember() -> None:
+            await self._check_prepared(run_id, selected, status="READY")
+
+        with _explain_empty_terms(selected.empty_term_locations):
+            return {
+                **await preview_protected_document(
+                    **selected.context, before_remember=before_remember
+                ),
+                "skipped_protected_cells": selected.skipped_protected_cells,
+            }
 
     async def execute(
         self,
@@ -656,8 +855,6 @@ class DocumentService:
         from app.services.protected_runtime import (
             PreviewExpiredError,
             ProtectionError,
-            read_local_model,
-            room_dictionary,
             run_protected_document,
         )
 
@@ -679,47 +876,19 @@ class DocumentService:
                 await repo.transition(claiming, run, state)
             return state
 
-        async def check_current(selected: _SelectedExecution) -> None:
-            async with sessions() as checking:
-                # SQLite does not open a transaction for its first SELECT in legacy mode.
-                await checking.execute(text("BEGIN"))
-                active = await repo.get(checking, self.room, run_id)
-                if (
-                    active.status != "EXECUTING"
-                    or await repo.head(checking, self.room, active.workbook_id)
-                    != active.base_version_id
-                ):
-                    raise repo.conflict()
-                if (
-                    active.edit_revision_id
-                    and await repo.edit_revision(checking, self.room, active.workbook_id)
-                    != active.edit_revision_id
-                ):
-                    raise PreviewExpiredError()
-                if (
-                    await room_dictionary(checking, self.room) != selected.dictionary
-                    or await columns.current_binding(checking, active) != selected.column_binding
-                ):
-                    raise PreviewExpiredError()
-                if (
-                    request.engine in {"local", "claude-local"}
-                    and await read_local_model(checking, self.user)
-                    != selected.context["local_model"]
-                ):
-                    raise PreviewExpiredError()
-
         async def dispatch(selected: _SelectedExecution, state: RunState) -> dict[str, Any]:
             workflow.advance(state, "start")
 
             async def before_send() -> None:
-                await check_current(selected)
+                await self._check_prepared(run_id, selected, status="EXECUTING")
 
-            return await run_protected_document(
-                **selected.context,
-                allow_external=request.allow_external,
-                preview_id=request.preview_id,
-                before_send=before_send,
-            )
+            with _explain_empty_terms(selected.empty_term_locations, execution_failed=True):
+                return await run_protected_document(
+                    **selected.context,
+                    allow_external=request.allow_external,
+                    preview_id=request.preview_id,
+                    before_send=before_send,
+                )
 
         def decode(raw: dict[str, Any]) -> Proposal:
             try:

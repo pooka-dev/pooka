@@ -13,6 +13,8 @@ from app.db.session import get_db_session
 from app.schemas.documents import (
     ColumnRuleInput,
     ColumnRuleRead,
+    ColumnRuleRemovalInput,
+    ColumnRuleRemovalRead,
     Proposal,
     RedactionInput,
     RedactionResult,
@@ -188,9 +190,14 @@ async def set_column_rule(
     return await service.column_rules(run_id, target_ref, body)
 
 
-@router.delete("/runs/{run_id}/column-rules/{target_ref}", response_model=list[ColumnRuleRead])
-async def forget_column_rule(run_id: UUID, target_ref: str, service: Service) -> Any:
-    return await service.column_rules(run_id, target_ref)
+@router.delete("/runs/{run_id}/column-rules/{target_ref}", response_model=ColumnRuleRemovalRead)
+async def forget_column_rule(
+    run_id: UUID,
+    target_ref: str,
+    service: Service,
+    body: ColumnRuleRemovalInput | None = None,
+) -> Any:
+    return await service.remove_column_rule(run_id, target_ref, body or ColumnRuleRemovalInput())
 
 
 @router.post("/image-redactions", response_model=RedactionResult, status_code=201)

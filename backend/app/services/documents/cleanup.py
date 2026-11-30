@@ -12,27 +12,46 @@ from app.services.office import get_office_service
 
 logger = logging.getLogger(__name__)
 _KEY = "deleted_document_rooms"
+_PREVIEW_KEY = "changed_protected_columns"
 
 
 def after_room_deleted(db: AsyncSession, room: UUID, storage_paths: list[str]) -> None:
+    _queue(db, _KEY, [(room, storage_paths)])
+
+
+def after_column_changed(db: AsyncSession, scopes: list[str]) -> None:
+    _queue(db, _PREVIEW_KEY, scopes)
+
+
+def _queue(db: AsyncSession, key: str, changes: list) -> None:
     session = db.sync_session
     tx = session.get_nested_transaction() or session.get_transaction()
     if tx is None:
-        raise RuntimeError("Room deletion requires an active transaction.")
-    session.info.setdefault(_KEY, {}).setdefault(tx, []).append((room, storage_paths))
+        raise RuntimeError("Document cleanup requires an active transaction.")
+    session.info.setdefault(key, {}).setdefault(tx, []).extend(changes)
 
 
-@event.listens_for(Session, "after_commit")
-def _reclaim(session: Session) -> None:
-    pending = session.info.get(_KEY)
+def _committed(session: Session, key: str) -> list:
+    pending = session.info.get(key)
     if not pending:
-        return
+        return []
     tx = session.get_nested_transaction() or session.get_transaction()
     changes = pending.pop(tx, [])
     if tx and tx.parent:
         pending.setdefault(tx.parent, []).extend(changes)
-        return
-    for room, keys in changes:
+        return []
+    return changes
+
+
+@event.listens_for(Session, "after_commit")
+def _reclaim(session: Session) -> None:
+    scopes = _committed(session, _PREVIEW_KEY)
+    if scopes:
+        from app.services.protected_runtime.preview import revoke_previews
+
+        for scope in scopes:
+            revoke_previews(scope)
+    for room, keys in _committed(session, _KEY):
         from app.services.protected_runtime.cli import forget_room_workdir
         from app.services.protected_runtime.session_view import forget_room
 
@@ -51,7 +70,8 @@ def _reclaim(session: Session) -> None:
 
 @event.listens_for(Session, "after_transaction_end")
 def _cancel(session: Session, tx: SessionTransaction) -> None:
-    pending = session.info.get(_KEY, {})
-    pending.pop(tx, None)
-    if not pending:
-        session.info.pop(_KEY, None)
+    for key in (_KEY, _PREVIEW_KEY):
+        pending = session.info.get(key, {})
+        pending.pop(tx, None)
+        if not pending:
+            session.info.pop(key, None)

@@ -259,6 +259,7 @@ def _binding(
     schema: dict[str, Any],
     terms: dict[str, str] | None,
     aliases: dict[str, str] | None,
+    column_binding: str = "",
 ) -> bytes:
     fields = [
         engine,
@@ -270,6 +271,7 @@ def _binding(
         schema,
         terms or {},
         aliases or {},
+        column_binding,
         [str(item) for item in active_profile()],
     ]
     # ASCII escapes keep the digest defined for any str, including a lone surrogate.
@@ -364,17 +366,34 @@ async def preview_protected_document(
     proposal_schema: dict[str, Any],
     terms: dict[str, str] | None = None,
     aliases: dict[str, str] | None = None,
+    column_binding: str = "",
+    before_remember: Callable[[], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     underlying = (
         engine.removeprefix("claude-") if engine in {"claude-local", "claude-managed"} else engine
     )
     url, model, _ = connection(underlying, True, local_model)
     binding = _binding(
-        engine, url, model, targets, evidence, instruction, proposal_schema, terms, aliases
+        engine,
+        url,
+        model,
+        targets,
+        evidence,
+        instruction,
+        proposal_schema,
+        terms,
+        aliases,
+        column_binding,
     )
     vault, _, body, checked_digest = await _document_payload(
         underlying, model, targets, evidence, instruction, proposal_schema, terms, aliases
     )
+    if before_remember is not None:
+        try:
+            await before_remember()
+        except BaseException:
+            vault.close()
+            raise
     return remember(
         scope, binding, vault, body, endpoint(url), checked_document_digest=checked_digest
     )
@@ -393,6 +412,7 @@ async def run_protected_document(
     preview_id: str | None = None,
     terms: dict[str, str] | None = None,
     aliases: dict[str, str] | None = None,
+    column_binding: str = "",
     before_send: Callable[[], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Refs and schema must come from the authenticated document service, never the external model."""
@@ -402,7 +422,16 @@ async def run_protected_document(
     profile = active_profile()
     if preview_id is not None:
         binding = _binding(
-            engine, url, model, targets, evidence, instruction, proposal_schema, terms, aliases
+            engine,
+            url,
+            model,
+            targets,
+            evidence,
+            instruction,
+            proposal_schema,
+            terms,
+            aliases,
+            column_binding,
         )
         approved = consume(scope or "", preview_id, binding)
     else:

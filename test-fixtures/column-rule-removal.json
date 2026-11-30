@@ -1,0 +1,46 @@
+{
+  "save": {
+    "request": {"kind": "AMT", "header_row": 3, "expected_revision": null},
+    "rules": [
+      {
+        "target_ref": "t1",
+        "column": "B",
+        "header_row": 3,
+        "header_label": "견적액",
+        "kind": "AMT",
+        "state": "ACTIVE",
+        "revision": "10000000-0000-4000-8000-000000000001"
+      }
+    ]
+  },
+  "inspect": {"confirm": false, "expected_revision": "10000000-0000-4000-8000-000000000001"},
+  "impact_token": "123456.1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
+  "remove": {
+    "request": {
+      "confirm": true,
+      "expected_revision": "10000000-0000-4000-8000-000000000001",
+      "impact_token": "123456.1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+    },
+    "rules": [
+      {
+        "target_ref": "t1",
+        "column": "B",
+        "header_row": 3,
+        "header_label": "견적액",
+        "kind": null,
+        "state": "UNSET",
+        "revision": "10000000-0000-4000-8000-000000000002"
+      }
+    ]
+  },
+  "impact": {
+    "conversation_id": "20000000-0000-4000-8000-000000000001",
+    "workbook_id": "30000000-0000-4000-8000-000000000001",
+    "sheet": "Sheet1",
+    "column": "B",
+    "target_refs": ["t1"],
+    "ready_run_count": 2,
+    "subsequent_runs": "SAME_WORKBOOK_COLUMN",
+    "may_leave_values_unmasked": true
+  }
+}
