@@ -405,8 +405,12 @@ def char_reference(value: str) -> tuple[str, ...]:
     return unsigned(value)
 
 
+@StructuralLiteral
 def table_id(value: str) -> tuple[str, ...]:
-    return unsigned(value) if re.fullmatch(r"[0-9]{1,10}", value) else ()
+    if not re.fullmatch(r"[0-9]{1,10}", value) or int(value) > 2**32 - 1:
+        return ()
+    canonical = str(int(value))
+    return (value,) if value == canonical else (value, canonical)
 
 
 def num_reference(value: str) -> tuple[str, ...]:

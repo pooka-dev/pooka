@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import random
 import re
 import sqlite3
 from codecs import BOM_UTF8, BOM_UTF16_BE, BOM_UTF16_LE, BOM_UTF32_LE
@@ -6724,7 +6725,7 @@ def _hwpx_numeric_attribute(tag, key, value, label="문서"):
     return _with_office_parts(base, {name: etree.tostring(root) for name, root in roots.items()})
 
 
-@pytest.mark.parametrize("field", ["page", "language", "char", "table"])
+@pytest.mark.parametrize("field", ["page", "language", "char"])
 @pytest.mark.parametrize(
     "value,label",
     [("1012345678", "문서"), ("21234567", "문서"), ("1311111475", "계좌번호"), ("900101", "문서")],
@@ -6740,7 +6741,6 @@ def test_structural_codes_reject_disguised_identifiers(field, value, label):
         tag, key = {
             "language": ("style", "langID"),
             "char": ("paraHead", "charPrIDRef"),
-            "table": ("tbl", "id"),
         }[field]
         source = _hwpx_numeric_attribute(tag, key, value, label)
     with pytest.raises(FileProtectionError):
@@ -6814,9 +6814,55 @@ def test_hancom_style_language_id_range(value, valid):
             mask(source, ".hwpx", detect=lambda _: [], vault=Vault())
 
 
-@pytest.mark.parametrize("value", ["-0", "4294967296", "00A1001"])
+@pytest.mark.parametrize("value", ["-0", "4294967296", "00A1001", "00000001001"])
 def test_table_id_requires_unsigned_decimal_syntax(value):
     with pytest.raises(FileProtectionError, match="구조 속성"):
         mask(
             _hwpx_numeric_attribute("tbl", "id", value), ".hwpx", detect=lambda _: [], vault=Vault()
+        )
+
+
+def test_hwpx_generated_table_ids_survive_pinned_product(pinned_ner_manifest):
+    # IDs recorded in the SHA-pinned rhwp corpus, including its image controls.
+    saved = [
+        "1086414699",
+        "1238471944",
+        "1238471897",
+        "1238471943",
+        "1264151230",
+        "1102200199",
+        "2095997890",
+        "2141913664",
+        "1104270989",
+    ]
+    rng = random.Random(20261130)
+    generated = [str(i) for i in rng.sample(range(10**9, 2**31), 30)]
+    request = FileProtectionInput(operation="mask", format="hwpx", data="")
+    for value in [*saved, *generated, "19900101", "00900101", "0101234567", "4294967295"]:
+        source = _hwpx_numeric_attribute("tbl", "id", value, "계좌번호")
+        copy, _ = service._operate(request, source, Vault(), {})
+        assert copy
+        with ZipFile(io.BytesIO(copy)) as archive:
+            section = etree.fromstring(archive.read("Contents/section0.xml"))
+            assert section.find(".//{*}tbl").get("id") == value
+
+
+@pytest.mark.parametrize("source_of_term", ["room", "creator"])
+def test_hwpx_generated_table_id_checks_protected_terms(source_of_term, pinned_ner_manifest):
+    term = "101234567"
+    source = _hwpx_numeric_attribute("tbl", "id", "0" + term)
+    terms = {}
+    if source_of_term == "room":
+        terms[term] = "PRIVATE"
+    else:
+        with ZipFile(io.BytesIO(source)) as archive:
+            package = etree.fromstring(archive.read(_HWPX_PACKAGE))
+        metadata = package.find("{*}metadata")
+        etree.SubElement(
+            metadata, f"{{{etree.QName(metadata).namespace}}}meta", name="creator", content=term
+        )
+        source = _with_office_parts(source, {_HWPX_PACKAGE: etree.tostring(package)})
+    with pytest.raises(FileProtectionError):
+        service._operate(
+            FileProtectionInput(operation="mask", format="hwpx", data=""), source, Vault(), terms
         )
