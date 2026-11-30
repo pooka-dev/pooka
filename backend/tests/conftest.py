@@ -5,6 +5,7 @@ This allows using the same async primitives that Starlette uses internally.
 See: https://anyio.readthedocs.io/en/stable/testing.html
 """
 
+import io
 import os
 import subprocess
 import sys
@@ -12,7 +13,9 @@ from collections.abc import AsyncGenerator, Callable
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock
+from zipfile import ZipFile
 
+import lxml.etree as etree
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -25,6 +28,25 @@ def pytest_configure(config: pytest.Config) -> None:
     config.add_cleanup(env.undo)
     env.setenv("MEDIA_DIR", profile.name)
     env.setenv("SQLITE_DB_PATH", str(Path(profile.name) / "pooka.sqlite3"))
+
+
+@pytest.fixture
+def workbook_with_empty_core_authors() -> bytes:
+    path = Path(__file__).parent / "fixtures" / "documents" / "master.xlsx"
+    output = io.BytesIO()
+    with ZipFile(path) as source, ZipFile(output, "w") as target:
+        for name in source.namelist():
+            data = source.read(name)
+            if name == "docProps/core.xml":
+                root = etree.fromstring(data)
+                for node in root.iter(
+                    "{http://purl.org/dc/elements/1.1/}creator",
+                    "{http://schemas.openxmlformats.org/package/2006/metadata/core-properties}lastModifiedBy",
+                ):
+                    node.text = None
+                data = etree.tostring(root, encoding="UTF-8")
+            target.writestr(name, data)
+    return output.getvalue()
 
 
 @pytest.fixture

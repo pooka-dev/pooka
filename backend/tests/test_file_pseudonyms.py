@@ -62,6 +62,11 @@ _VIEW_GUID = "{F3A061A9-D5FD-4F9C-A7CD-483AD476BA25}"
 _WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _OFFICE_RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _PACKAGE_RELS = "http://schemas.openxmlformats.org/package/2006/relationships"
+_CORE_NS = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
+_DC_NS = "http://purl.org/dc/elements/1.1/"
+_CORE = "docProps/core.xml"
+_CORE_CREATOR = f"{{{_DC_NS}}}creator"
+_CORE_MODIFIER = f"{{{_CORE_NS}}}lastModifiedBy"
 _WORD_PEOPLE_NS = "http://schemas.microsoft.com/office/word/2012/wordml"
 _WORD_PEOPLE_REL = "http://schemas.microsoft.com/office/2011/relationships/people"
 _WORD_PEOPLE_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.people+xml"
@@ -200,12 +205,14 @@ def office_detectors(
 
 @pytest.mark.parametrize("filename", ["master.xlsx", "notice.hwpx", "minimal.docx"])
 def test_office_roundtrip_with_product_detector(
-    filename: str, office_detectors: tuple[Detector, Detector]
+    filename: str,
+    office_detectors: tuple[Detector, Detector],
+    workbook_with_empty_core_authors: bytes,
 ) -> None:
     detector, structure_detector = office_detectors
     suffix = Path(filename).suffix
     data = (
-        (_FIXTURES / filename).read_bytes()
+        workbook_with_empty_core_authors
         if suffix == ".xlsx"
         else (_hwpx_sample() if suffix == ".hwpx" else _docx())
     )
@@ -233,9 +240,17 @@ def _with_office_parts(data: bytes, parts: dict[str, bytes]) -> bytes:
     return output.getvalue()
 
 
+def _core_properties(**values: str) -> bytes:
+    root = etree.Element(f"{{{_CORE_NS}}}coreProperties", nsmap={"cp": _CORE_NS, "dc": _DC_NS})
+    fields = {"creator": _CORE_CREATOR, "modifier": _CORE_MODIFIER}
+    for field, value in values.items():
+        etree.SubElement(root, fields[field]).text = value
+    return etree.tostring(root, encoding="UTF-8")
+
+
 @pytest.fixture
-def workbook_with_header() -> Callable[[str, str], bytes]:
-    base, _ = restore((_FIXTURES / "master.xlsx").read_bytes(), ".xlsx", vault=Vault())
+def workbook_with_header(workbook_with_empty_core_authors: bytes) -> Callable[[str, str], bytes]:
+    base, _ = restore(workbook_with_empty_core_authors, ".xlsx", vault=Vault())
 
     def build(tag: str, text: str) -> bytes:
         output = io.BytesIO()
@@ -829,6 +844,233 @@ def test_excel_header_masks_split_names_with_the_pinned_ner(
     )
 
 
+@pytest.mark.parametrize("field", ["creator", "modifier"])
+@pytest.mark.parametrize(
+    ("tag", "header", "pieces"),
+    [
+        ("oddHeader", "&C가상희령이", ["가상희령"]),
+        ("oddHeader", "&C가상&B희령이", ["가상", "희령"]),
+        (_CUSTOM_VIEW_HEADER + "evenFooter", "&C가상&B희령이", ["가상", "희령"]),
+    ],
+)
+def test_core_author_masks_xlsx_header_without_detector(
+    field: str,
+    tag: str,
+    header: str,
+    pieces: list[str],
+    workbook_with_header: Callable[[str, str], bytes],
+) -> None:
+    source = _with_office_parts(
+        workbook_with_header(tag, header), {_CORE: _core_properties(**{field: "가상희령"})}
+    )
+    canonical, _ = restore(source, ".xlsx", vault=Vault())
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=lambda _: [], vault=vault)
+    assert report.changed == 1 + len(pieces)
+    assert report.removed_parts == ()
+    assert set(vault.entries.values()) == {"가상희령", *pieces}
+    assert TOKEN.sub("[T]", _header_text(copy, tag.rsplit("/", 1)[-1])) == (
+        "&C[T]이" if len(pieces) == 1 else "&C[T]&B[T]이"
+    )
+    with ZipFile(io.BytesIO(copy)) as archive:
+        _assert_no_private_zip_text(archive, ("가상희령",))
+        assert b"[FILE_PII_" in archive.read(_CORE)
+    verify(copy, ".xlsx", detect=lambda _: [], vault=vault)
+    restored, recovered = restore(copy, ".xlsx", vault=vault)
+    assert recovered.changed == report.changed and recovered.unresolved == 0
+    assert restored == canonical
+
+
+def test_core_authors_mask_inline_cells_and_shared_strings_without_detector() -> None:
+    source = (_FIXTURES / "master.xlsx").read_bytes()
+    with ZipFile(io.BytesIO(source)) as original:
+        sheet = etree.fromstring(original.read(_SHEET))
+        types = etree.fromstring(original.read("[Content_Types].xml"))
+        rels = etree.fromstring(original.read("xl/_rels/workbook.xml.rels"))
+    row = etree.SubElement(sheet.find(_X + "sheetData"), _X + "row", r="100")
+    inline = etree.SubElement(row, _X + "c", r="A100", t="inlineStr")
+    etree.SubElement(etree.SubElement(inline, _X + "is"), _X + "t").text = "가상희령이 참여"
+    shared = etree.SubElement(row, _X + "c", r="B100", t="s")
+    etree.SubElement(shared, _X + "v").text = "0"
+    sst = etree.Element(_X + "sst")
+    etree.SubElement(etree.SubElement(sst, _X + "si"), _X + "t").text = "가상지령이 검토"
+    etree.SubElement(
+        types,
+        f"{{{etree.QName(types).namespace}}}Override",
+        PartName="/xl/sharedStrings.xml",
+        ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml",
+    )
+    etree.SubElement(
+        rels,
+        f"{{{_PACKAGE_RELS}}}Relationship",
+        Id="rId500",
+        Type=f"{_OFFICE_RELS}/sharedStrings",
+        Target="sharedStrings.xml",
+    )
+    parts = {
+        _SHEET: sheet,
+        "xl/sharedStrings.xml": sst,
+        "[Content_Types].xml": types,
+        "xl/_rels/workbook.xml.rels": rels,
+    }
+    data = _with_office_parts(
+        source,
+        {
+            _CORE: _core_properties(creator="가상희령", modifier="가상지령"),
+            **{path: etree.tostring(node, encoding="UTF-8") for path, node in parts.items()},
+        },
+    )
+    vault = Vault()
+    copy, report = mask(data, ".xlsx", detect=lambda _: [], vault=vault)
+    assert report.changed == 4 and report.removed_parts == ()
+    assert set(vault.entries.values()) == {"가상희령", "가상지령"}
+    with ZipFile(io.BytesIO(copy)) as archive:
+        _assert_no_private_zip_text(archive, ("가상희령", "가상지령"))
+        assert b"[FILE_PII_" in archive.read(_SHEET)
+        assert b"[FILE_PII_" in archive.read("xl/sharedStrings.xml")
+    verify(copy, ".xlsx", detect=lambda _: [], vault=vault)
+    restored, recovered = restore(copy, ".xlsx", vault=vault)
+    assert recovered.changed == 4 and recovered.unresolved == 0
+    assert restored == restore(data, ".xlsx", vault=Vault())[0]
+
+
+def test_core_authors_mask_docx_body_header_and_comment_without_detector() -> None:
+    body = "<w:p><w:r><w:t>가상</w:t></w:r><w:r><w:t>희령이 참여</w:t></w:r></w:p>"
+    data = _with_office_parts(
+        _docx(body),
+        {
+            _CORE: _core_properties(creator="가상희령", modifier="가상지령"),
+            "word/header1.xml": (
+                f'<w:hdr xmlns:w="{_WORD[1:-1]}"><w:p><w:r><w:t>가상지령이 작성</w:t></w:r></w:p></w:hdr>'
+            ).encode(),
+            "word/comments.xml": (
+                f'<w:comments xmlns:w="{_WORD[1:-1]}"><w:comment w:id="0" w:author="가상희령">'
+                "<w:p><w:r><w:t>가상지령이 검토</w:t></w:r></w:p></w:comment></w:comments>"
+            ).encode(),
+        },
+    )
+    vault = Vault()
+    copy, report = mask(data, ".docx", detect=lambda _: [], vault=vault)
+    assert report.changed == 6 and report.removed_parts == ()
+    with ZipFile(io.BytesIO(copy)) as archive:
+        _assert_no_private_zip_text(archive, ("가상희령", "가상지령"))
+        for path in (_CORE, "word/document.xml", "word/header1.xml", "word/comments.xml"):
+            assert b"[FILE_PII_" in archive.read(path)
+    verify(copy, ".docx", detect=lambda _: [], vault=vault)
+    restored, recovered = restore(copy, ".docx", vault=vault)
+    assert recovered.changed == 6 and recovered.unresolved == 0
+    canonical, _ = restore(data, ".docx", vault=Vault())
+    with ZipFile(io.BytesIO(canonical)) as before, ZipFile(io.BytesIO(restored)) as after:
+        assert before.namelist() == after.namelist()
+        path = "word/document.xml"
+        for document in (before, after):
+            body_node = etree.fromstring(document.read(path))
+            assert (
+                "".join(node.text or "" for node in body_node.iter(_WORD + "t"))
+                == "가상희령이 참여"
+            )
+        assert all(
+            before.read(part) == after.read(part) for part in before.namelist() if part != path
+        )
+
+
+@pytest.mark.parametrize(
+    ("author", "header"), [("Calibri", '&C&"Calibri,Regular"'), ("128", "&C&128")]
+)
+def test_core_author_rejects_xlsx_immutable_header_values(
+    author: str, header: str, workbook_with_header: Callable[[str, str], bytes]
+) -> None:
+    data = _with_office_parts(
+        workbook_with_header("oddHeader", header), {_CORE: _core_properties(creator=author)}
+    )
+    vault = Vault()
+    with pytest.raises(FileProtectionError, match="코드에 안전하게"):
+        mask(data, ".xlsx", detect=lambda _: [], vault=vault)
+    assert not vault.entries
+
+
+def test_core_author_rejects_header_residue_without_detector(
+    workbook_with_header: Callable[[str, str], bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = _with_office_parts(
+        workbook_with_header("oddHeader", "&C희령이랑 참석"),
+        {_CORE: _core_properties(creator="가상희령")},
+    )
+    vault = Vault()
+    with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+        mask(data, ".xlsx", detect=lambda _: [], vault=vault)
+    assert not vault.entries
+    monkeypatch.setattr(EditorTerms, "spans", lambda *_: [])
+    data = _with_office_parts(
+        workbook_with_header("oddHeader", "&C가상희령이 참석"),
+        {_CORE: _core_properties(creator="가상희령")},
+    )
+    with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+        mask(data, ".xlsx", detect=lambda _: [], vault=vault)
+    assert not vault.entries
+
+
+def test_verify_uses_core_author_tokens_to_reject_reintroduced_value() -> None:
+    source = _with_office_parts(_docx("<w:p/>"), {_CORE: _core_properties(creator="가상희령")})
+    vault = Vault()
+    copy, _ = mask(source, ".docx", detect=lambda _: [], vault=vault)
+    with ZipFile(io.BytesIO(copy)) as archive:
+        core = archive.read(_CORE)
+    tampered = _with_office_parts(
+        _docx("<w:p><w:r><w:t>가상희령이 참여</w:t></w:r></w:p>"), {_CORE: core}
+    )
+    canonical, _ = restore(tampered, ".docx", vault=Vault())
+    with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+        verify(canonical, ".docx", detect=lambda _: [], vault=vault)
+
+
+def test_core_authors_ignore_empty_fields_and_app_properties_still_use_detector() -> None:
+    app_props = b"""<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">
+        <Manager>Public Manager</Manager><Company>Example Company</Company></Properties>"""
+    source = _with_office_parts(
+        _docx("<w:p/>"),
+        {_CORE: _core_properties(creator="", modifier="  "), "docProps/app.xml": app_props},
+    )
+    plain, report = mask(source, ".docx", detect=lambda _: [], vault=Vault())
+    assert report.changed == 0 and report.removed_parts == ()
+    vault = Vault()
+
+    def detect_app_properties(text: str) -> list[tuple[int, int]]:
+        return [match.span() for match in re.finditer(r"Public Manager|Example Company", text)]
+
+    copy, report = mask(plain, ".docx", detect=detect_app_properties, vault=vault)
+    assert report.changed == 2 and report.removed_parts == ()
+    assert set(vault.entries.values()) == {"Public Manager", "Example Company"}
+
+
+@pytest.mark.parametrize("field", ["creator", "modifier"])
+def test_core_author_rejects_unusable_nonempty_value(field: str) -> None:
+    data = _with_office_parts(_docx("<w:p/>"), {_CORE: _core_properties(**{field: "김"})})
+    vault = Vault()
+    with pytest.raises(FileProtectionError, match="편집기 메타데이터"):
+        mask(data, ".docx", detect=lambda _: [], vault=vault)
+    assert not vault.entries
+
+
+def test_core_author_rejects_nested_value() -> None:
+    properties = etree.fromstring(_core_properties(creator="가상"))
+    author = properties.find(_CORE_CREATOR)
+    etree.SubElement(author, f"{{{_DC_NS}}}description").text = "희령"
+    data = _with_office_parts(_docx("<w:p/>"), {_CORE: etree.tostring(properties)})
+    vault = Vault()
+    with pytest.raises(FileProtectionError):
+        mask(data, ".docx", detect=lambda _: [], vault=vault)
+    assert not vault.entries
+
+
+def test_core_author_matching_immutable_application_is_blocked() -> None:
+    data = (_FIXTURES / "master.xlsx").read_bytes()
+    vault = Vault()
+    with pytest.raises(FileProtectionError, match="안전하게 바꿀 수 없는"):
+        mask(data, ".xlsx", detect=lambda _: [], vault=vault)
+    assert not vault.entries
+
+
 def _hwpx_sample() -> bytes:
     return (_FIXTURES / "notice.hwpx").read_bytes()
 
@@ -1395,11 +1637,11 @@ def _editor_repetition_sample(part: str, term: str, text: str) -> tuple[str, byt
             path = "word/comments.xml"
             changes[path] = changes[path].replace(b"Public comment", text.encode())
         elif part == "core":
-            path = "docProps/core.xml"
-            core_ns = _PACKAGE_RELS.rsplit("/", 1)[0] + "/metadata/core-properties"
+            path = _CORE
             changes[path] = (
-                f'<cp:coreProperties xmlns:cp="{core_ns}"><cp:lastModifiedBy>{text}</cp:lastModifiedBy></cp:coreProperties>'.encode()
-            )
+                f'<cp:coreProperties xmlns:cp="{_CORE_NS}" xmlns:dc="{_DC_NS}">'
+                f"<dc:description>{text}</dc:description></cp:coreProperties>"
+            ).encode()
         else:
             path = "word/header1.xml"
             changes[path] = (
@@ -1778,9 +2020,11 @@ def _office_theme(book: ZipFile) -> bytes:
 
 
 @pytest.fixture(params=["xlsx", "docx", "hwpx"], ids=["excel-365", "word-365", "hancom-hwpx"])
-def modern_office_sample(request: pytest.FixtureRequest) -> tuple[str, bytes, dict[str, bytes]]:
+def modern_office_sample(
+    request: pytest.FixtureRequest, workbook_with_empty_core_authors: bytes
+) -> tuple[str, bytes, dict[str, bytes]]:
     suffix = "." + request.param
-    workbook = (_FIXTURES / "master.xlsx").read_bytes()
+    workbook = workbook_with_empty_core_authors
     if suffix == ".xlsx":
         part = "xl/worksheets/sheet1.xml"
         with ZipFile(io.BytesIO(workbook)) as source:
@@ -1943,9 +2187,9 @@ def test_modern_office_syntax_roundtrips_with_product_detector(
 
 @pytest.mark.parametrize("value", ["author@example.test", "{7B26C0A5-59D8-40D8-96C4-01000009876A}"])
 def test_excel_uid_with_user_value_is_rejected_by_mask_and_verify(
-    value: str, office_detectors: tuple[Detector, Detector]
+    value: str, office_detectors: tuple[Detector, Detector], workbook_with_empty_core_authors: bytes
 ) -> None:
-    data = (_FIXTURES / "master.xlsx").read_bytes()
+    data = workbook_with_empty_core_authors
     part = "xl/worksheets/sheet1.xml"
     with ZipFile(io.BytesIO(data)) as source:
         sheet = _office_sample_root(source.read(part), {"xr": _XR})
@@ -1962,9 +2206,9 @@ def test_excel_uid_with_user_value_is_rejected_by_mask_and_verify(
 
 @pytest.mark.parametrize("gap", ["", "\u3164"], ids=["literal", "normalized-room-term"])
 def test_room_term_in_excel_sequence_uid_is_rejected_by_mask_and_verify(
-    office_detectors: tuple[Detector, Detector], gap: str
+    office_detectors: tuple[Detector, Detector], gap: str, workbook_with_empty_core_authors: bytes
 ) -> None:
-    data = (_FIXTURES / "master.xlsx").read_bytes()
+    data = workbook_with_empty_core_authors
     part = "xl/worksheets/sheet1.xml"
     with ZipFile(io.BytesIO(data)) as source:
         sheet = _office_sample_root(source.read(part), {"xr": _XR})
@@ -1996,9 +2240,9 @@ def test_room_term_in_excel_sequence_uid_is_rejected_by_mask_and_verify(
 
 
 def test_excel_sheet_name_with_protected_value_stays_immutable(
-    office_detectors: tuple[Detector, Detector],
+    office_detectors: tuple[Detector, Detector], workbook_with_empty_core_authors: bytes
 ) -> None:
-    data = (_FIXTURES / "master.xlsx").read_bytes()
+    data = workbook_with_empty_core_authors
     part = "xl/workbook.xml"
     with ZipFile(io.BytesIO(data)) as source:
         workbook = source.read(part).replace(b'name="Sheet1"', b'name="author@example.test"')
@@ -2012,9 +2256,11 @@ def test_excel_sheet_name_with_protected_value_stays_immutable(
 
 @pytest.mark.parametrize("cell_type", ["str", "inlineStr", "s"])
 def test_workbook_text_cells_mask_and_restore_with_product_detector(
-    cell_type: str, office_detectors: tuple[Detector, Detector]
+    cell_type: str,
+    office_detectors: tuple[Detector, Detector],
+    workbook_with_empty_core_authors: bytes,
 ) -> None:
-    data = (_FIXTURES / "master.xlsx").read_bytes()
+    data = workbook_with_empty_core_authors
     part = "xl/worksheets/sheet1.xml"
     with ZipFile(io.BytesIO(data)) as source:
         sheet = source.read(part)
@@ -2104,9 +2350,9 @@ def test_word_author_comment_and_tracked_change_stay_protected(
 
 
 def test_workbook_grouped_numeric_cell_still_blocks_a_structured_identifier(
-    office_detectors: tuple[Detector, Detector],
+    office_detectors: tuple[Detector, Detector], workbook_with_empty_core_authors: bytes
 ) -> None:
-    data = (_FIXTURES / "master.xlsx").read_bytes()
+    data = workbook_with_empty_core_authors
     name = "xl/worksheets/sheet1.xml"
     with ZipFile(io.BytesIO(data)) as source:
         sheet = source.read(name)
@@ -2234,11 +2480,15 @@ def test_veilkit_rejects_a_replacement_that_crosses_a_word_text_boundary(control
         (".md", b"**Call** 010-0000-9876\r\n"),
         (".csv", b'\xef\xbb\xbflabel,phone\r\n"Team, A",010-0000-9876\r\n'),
         (".docx", _docx()),
-        (".xlsx", (_FIXTURES / "master.xlsx").read_bytes()),
+        (".xlsx", None),
         (".hwpx", _hwpx_sample()),
     ],
 )
-def test_same_format_pseudonyms_roundtrip(suffix: str, data: bytes) -> None:
+def test_same_format_pseudonyms_roundtrip(
+    suffix: str, data: bytes | None, workbook_with_empty_core_authors: bytes
+) -> None:
+    if data is None:
+        data = workbook_with_empty_core_authors
     vault = Vault()
     copy, report = mask(data, suffix, detect=_find, vault=vault)
     verify(copy, suffix, detect=_find, vault=vault)

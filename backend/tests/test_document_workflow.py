@@ -1213,7 +1213,9 @@ async def test_hancom_page_is_an_isolated_local_image(workflow):
 
 
 @pytest.mark.anyio
-async def test_workbook_editor_restores_a_room_vault_and_keeps_the_upload(workflow, monkeypatch):
+async def test_workbook_editor_restores_a_room_vault_and_keeps_the_upload(
+    workflow, monkeypatch, workbook_with_empty_core_authors
+):
     from types import SimpleNamespace
 
     from app.repositories import file_pseudonym
@@ -1222,7 +1224,8 @@ async def test_workbook_editor_restores_a_room_vault_and_keeps_the_upload(workfl
 
     client, path, request, _, other_room = workflow
     phone = "010-1234-5678"
-    raw = patch(BOOK, inspect_target(BOOK, "Sheet1", "A4"), phone)
+    book_source = workbook_with_empty_core_authors
+    raw = patch(book_source, inspect_target(book_source, "Sheet1", "A4"), phone)
     room_url = path.removesuffix("/documents/runs")
     room_id = UUID(room_url.rsplit("/", 1)[1])
     vault = Vault()
