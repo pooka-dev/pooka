@@ -18,6 +18,7 @@ async def get_by_id(db: AsyncSession, entity_id: UUID) -> Entity | None:
     result = await db.execute(select(Entity).where(Entity.id == entity_id))
     return result.scalar_one_or_none()
 
+
 async def create(db: AsyncSession, *, field1: str, field2: str) -> Entity:
     entity = Entity(field1=field1, field2=field2)
     db.add(entity)
@@ -25,12 +26,16 @@ async def create(db: AsyncSession, *, field1: str, field2: str) -> Entity:
     await db.refresh(entity)
     return entity
 
-async def update(db: AsyncSession, *, db_entity: Entity, update_data: dict[str, Any]) -> Entity:
+
+async def update(
+    db: AsyncSession, *, db_entity: Entity, update_data: dict[str, Any]
+) -> Entity:
     for field, value in update_data.items():
         setattr(db_entity, field, value)
     await db.flush()
     await db.refresh(db_entity)
     return db_entity
+
 
 async def delete(db: AsyncSession, entity_id: UUID) -> Entity | None:
     entity = await get_by_id(db, entity_id)
@@ -64,9 +69,13 @@ class UserService:
     async def create(self, data: UserCreate) -> User:
         existing = await user_repo.get_by_email(self.db, data.email)
         if existing:
-            raise AlreadyExistsError(message="Email already registered", details={"email": data.email})
+            raise AlreadyExistsError(
+                message="Email already registered", details={"email": data.email}
+            )
         hashed_password = get_password_hash(data.password)
-        return await user_repo.create(self.db, email=data.email, hashed_password=hashed_password)
+        return await user_repo.create(
+            self.db, email=data.email, hashed_password=hashed_password
+        )
 ```
 
 Rules:
@@ -78,25 +87,21 @@ Rules:
 
 Services come in two shapes — choose based on whether the domain owns infrastructure (clients, adapters, pipelines, parsers, templates):
 
-**Thin domain → flat module (`app/services/<domain>.py`).** Default. Just a class with `db`, repo calls, and domain exceptions. Examples: `user.py`, `conversation.py`, `invitation.py`.
+**Thin domain → flat module (`app/services/<domain>.py`).** Default. Just a class with `db`, repo calls, and domain exceptions. Examples: `user.py`, `conversation.py`, `workspace.py`.
 
 **Thick domain → subpackage (`app/services/<domain>/`).** When the domain has its own infra. The subpackage contains both the service classes AND the infra (clients, adapters, pipeline modules, domain-specific exceptions). External callers only import from the package root — sub-modules are package-internal.
 
 ```
-app/services/billing/
-├── __init__.py            # re-exports BillingService (the public facade)
-├── facade.py              # BillingService — the only thing routes see
-├── checkout_service.py    # internal sub-service
-├── credit_service.py
-├── subscription_service.py
-├── webhook_handler.py
-├── stripe_client.py       # external API client (infra)
-├── pricing.py             # pure data
-├── exceptions.py          # domain-specific, inherits from core/exceptions
-└── handlers/              # event handler modules (infra)
+app/services/office/
+├── __init__.py            # re-exports OfficeService (the public facade) and its errors
+├── facade.py              # OfficeService — the only thing routes see
+├── cli.py                 # OfficeCLI runner (fixed executable, restricted env)
+├── guard.py               # argument guard that keeps paths inside the conversation workspace
+├── workspace.py           # workspace file manager
+└── errors.py              # domain-specific, inherits from core/exceptions
 ```
 
-Other thick domains using the same shape: `services/rag/` (ingestion + vectorstore + embeddings + connectors), `services/channels/` (Slack + Telegram adapters + router), `services/email/` (providers + templates).
+Other thick domains using the same shape: `services/monitoring/` (schedules, ego-lite browser, consent, publication), `services/pii/` (guard, vault, file pseudonyms and keysets), `services/protected_runtime/` (CLI and document runtimes, preview, NER), `services/documents/` (document review workflow) and `services/diagram/` (Archify runner).
 
 Rules for thick subpackages:
 - Public API: only the top-level facade exported from `__init__.py`. Routes/workers never import sub-modules directly.

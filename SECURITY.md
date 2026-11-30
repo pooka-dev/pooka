@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Email: **your@email.com** (or open a private security advisory on the repo). Please include:
+Open a private security advisory on the repository (**Security → Report a vulnerability**). Please include:
 
 - Affected version / commit
 - Steps to reproduce
@@ -16,9 +16,9 @@ We aim to acknowledge within 48h and ship a fix within 7 days for high-severity 
 
 ### Authentication
 - **JWT (`HS256`)** signed with `SECRET_KEY`. Access token TTL = `ACCESS_TOKEN_EXPIRE_MINUTES` (default 30 min). Refresh token TTL = `REFRESH_TOKEN_EXPIRE_MINUTES` (default 7 days).
-- **Password hashing:** bcrypt via `passlib`. Plain passwords never persisted.
-- **Stateless JWT** — no DB session table. Logout is client-side (drop tokens). For server-side revocation, regenerate with `--session-management`.
-- **Admin API key** — static `settings.API_KEY` matched via `X-API-Key` header for service-to-service calls. Constant-time compared with `secrets.compare_digest()`.
+- **Password hashing:** `bcrypt` called directly. Plain passwords never persisted.
+- **Stateless JWT** — no DB session table. `/auth/logout` is a no-op; clients drop their tokens.
+- **API key** — `settings.API_KEY` is checked by the `ValidAPIKey` dependency through the `X-API-Key` header with `secrets.compare_digest()`. No current route depends on it.
 
 ### Authorization
 
@@ -32,7 +32,7 @@ We aim to acknowledge within 48h and ship a fix within 7 days for high-severity 
 ### Data
 
 - **Secrets** — read from environment via `pydantic-settings`. Never committed. See `.env.example` + `ENV_VARS.md`.
-- **Audit log** — admin-mutating actions (user updates, deletes, impersonations, role changes) recorded in `app_admin_audit_log` table with actor + IP + payload snapshot.
+- **Admin actions are not audit-logged.** User updates, deletes and impersonation under `/admin/users` leave no separate audit record.
 
 ### Local runtime
 
@@ -42,7 +42,7 @@ We aim to acknowledge within 48h and ship a fix within 7 days for high-severity 
 
 ## Known limitations
 
-- **No 2FA / MFA** out of the box. Plan to add TOTP via `pyotp` — see `notes/thingstofix.md` §A.13.
-- **No SAML / OIDC** beyond Google OAuth. Enterprise SSO needs custom IdP integration.
+- **No 2FA / MFA.**
+- **No SSO (SAML / OIDC / OAuth providers).** Password login only.
 - **No automatic PII redaction** in logs — be careful what you log.
-- **No server-side session revocation** — JWTs valid until expiry. Compromised tokens require `SECRET_KEY` rotation (invalidates ALL sessions). Enable `--session-management` for selective revocation.
+- **No server-side session revocation** — JWTs valid until expiry. Compromised tokens require `SECRET_KEY` rotation, which invalidates all sessions.

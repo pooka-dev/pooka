@@ -52,7 +52,8 @@ per-launch session header. See [Desktop app session](#desktop-app-session).
 | `files.py` | `/files` | `CurrentUser` |
 | `workspace.py` | `/conversations/{id}/workspace` | `CurrentUser` |
 | `documents.py` | `/conversations/{id}/documents` | `CurrentUser` plus conversation ownership |
-| `monitors.py` | `/conversations/{room}/monitors` | `CurrentUser` |
+| `file_pseudonyms.py` | `/conversations/{room}/file-pseudonyms` | `CurrentUser` plus conversation ownership |
+| `monitors.py` | `/conversations/{room}/monitors`, `/attention`, `/schedules/missed` | `CurrentUser` |
 | `runtime.py` | `/runtime` | `CurrentUser` |
 | `storage.py` | `/storage` | `CurrentUser` |
 | `pages.py` | `/pages` | `CurrentUser` |
@@ -144,7 +145,9 @@ conversation belongs to the user.
 | Endpoint prefix | Purpose |
 |-----------------|---------|
 | `/conversations/{id}/documents/...` | Document review runs and image redactions. [Document review](specs/document-review.md) |
+| `/conversations/{room}/file-pseudonyms/...` | Pseudonymized file copies and restore. [Protected execution](specs/protected-runtime.md#파일-가명-사본과-복원) |
 | `/conversations/{room}/monitors/...` | Page monitors and schedules |
+| `/attention`, `/schedules/missed` | Rooms that need attention and schedules missed while the app was closed |
 | `/runtime/...` | CLI chat, runtime doctor, aliases and the local model. [Protected execution](specs/protected-runtime.md) |
 | `/storage` | Storage usage and limit |
 | `/pages` | Saved pages |
