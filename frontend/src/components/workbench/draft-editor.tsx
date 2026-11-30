@@ -1,10 +1,13 @@
 "use client";
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { AliasPanel, type WorkAlias } from "./alias-panel";
 import { ColumnRules, useColumnRules } from "./column-rules";
 import { ExternalPreview } from "./external-preview";
+import { adaptOutboundPreview, type OutboundReviewAdapter } from "./outbound-review";
+import { outboundReviewText } from "./outbound-review-copy";
+import type { ReviewRecovery } from "./outbound-review-feedback";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { EvidenceSelection } from "./evidence-selection";
@@ -23,19 +26,42 @@ import {
   type DocumentRun,
 } from "./shared";
 
+const legacyReviewAdapter: OutboundReviewAdapter = {
+  async prepare(path, scope) {
+    const response = await apiClient.post(path + "/preview", { ...scope, allow_external: false });
+    return adaptOutboundPreview(response);
+  },
+  execute(path, scope, approval) {
+    if (approval.kind !== "consent") {
+      return Promise.reject(new Error("Unsupported outbound review decision."));
+    }
+    return apiClient.post(path + "/execute", { ...scope, allow_external: true, preview_id: approval.previewId });
+  },
+};
+
 export function DraftEditor({
   run,
   roomId,
   path,
   refresh,
+  reviewAdapter = legacyReviewAdapter,
+  openLatestEdit,
 }: {
   run: DocumentRun;
   roomId: string;
   path: string;
   refresh: () => Promise<unknown>;
+  reviewAdapter?: OutboundReviewAdapter;
+  openLatestEdit?: () => void | Promise<unknown>;
 }) {
   const ui = useWorkspaceText();
   const termsId = useId();
+  const evidencePanel = useRef<HTMLDivElement>(null);
+  const termsPanel = useRef<HTMLDetailsElement>(null);
+  const termsInput = useRef<HTMLTextAreaElement>(null);
+  const runtimeSelect = useRef<HTMLSelectElement>(null);
+  const manualPanel = useRef<HTMLDivElement>(null);
+  const [rechecking, setRechecking] = useState(false);
   const [refs, setRefs] = useState<string[]>([]);
   const [engine, setEngine] = useState("");
   const [workAliases, setWorkAliases] = useState<WorkAlias[]>([]);
@@ -49,12 +75,17 @@ export function DraftEditor({
     ),
   );
   const doctor = useWorkbenchData<Doctor>("runtime/doctor");
-  const action = useWorkbenchAction(refresh);
+  const localAction = useWorkbenchAction(refresh);
+  const externalAction = useWorkbenchAction(refresh);
+  const executing = localAction.isPending || externalAction.isPending;
   const ordered = doctor.data?.priorities.document ?? [];
   const eligible =
     doctor.data?.runtimes.filter((r) => r.available && r.protected && r.id !== "ego-lite") ?? [];
   const preferred = ordered.find((id) => eligible.some((r) => r.id === id));
   const runtime = eligible.find((r) => r.id === (engine || preferred));
+  const localRuntimes = eligible.filter((r) => r.location === "local");
+  const preferredLocal = ordered.find((id) => localRuntimes.some((r) => r.id === id));
+  const local = localRuntimes.find((r) => r.id === preferredLocal) ?? localRuntimes[0];
   const [protectionRevision, setProtectionRevision] = useState(0);
   const resetConsent = () => setProtectionRevision((n) => n + 1);
   const columns = useColumnRules(
@@ -62,7 +93,11 @@ export function DraftEditor({
     resetConsent,
   );
   const consentKey = JSON.stringify([
+    path,
     run.id,
+    run.base_version_id,
+    run.base_sha256,
+    run.edit_revision_id,
     runtime?.id,
     runtime?.model,
     refs,
@@ -85,34 +120,59 @@ export function DraftEditor({
     workAliases.length > 64 ||
     terms.some((t) => t.length > 256) ||
     !runtime ||
-    action.isPending;
-  const execute = (previewId?: string) =>
-    action.mutate(
-      () =>
-        apiClient.post(path + "/execute", {
-          ...scope,
-          allow_external: !!previewId,
-          ...(previewId ? { preview_id: previewId } : {}),
-        }),
-      {
-        onError: () => {
-          void refresh();
-        },
-      },
-    );
+    executing;
+
+  function openManualChange() {
+    const details = manualPanel.current?.querySelector<HTMLDetailsElement>(":scope > details");
+    if (!details) return;
+    details.open = true;
+    details.querySelector<HTMLElement>("select, input")?.focus();
+  }
+
+  function recover(target: ReviewRecovery) {
+    switch (target) {
+      case "terms":
+        if (termsPanel.current) termsPanel.current.open = true;
+        termsInput.current?.focus();
+        break;
+      case "evidence": {
+        const evidence = evidencePanel.current;
+        const selected = evidence?.querySelector<HTMLInputElement>("input:checked");
+        (selected ?? evidence?.querySelector<HTMLInputElement>("input"))?.focus();
+        break;
+      }
+      case "local":
+        if (local) {
+          localAction.reset();
+          setEngine(local.id);
+          runtimeSelect.current?.focus();
+        }
+        break;
+      case "manual":
+        openManualChange();
+        break;
+      case "latest-edit":
+        void (openLatestEdit ?? refresh)();
+        break;
+    }
+  }
 
   if (run.targets.length === 0) return null;
 
   return (
     <div className="space-y-4">
-      <EvidenceSelection run={run} refs={refs} onChange={setRefs} disabled={action.isPending} />
+      <div ref={evidencePanel}>
+        <EvidenceSelection run={run} refs={refs} onChange={setRefs} disabled={executing} />
+      </div>
       <div className="space-y-2">
         <label className={fieldClass}>{ui("변경안을 제안할 실행기")}
           <select
+            ref={runtimeSelect}
             className={selectClass}
             value={engine}
-            disabled={action.isPending}
+            disabled={executing}
             onChange={(e) => {
+              localAction.reset();
               setEngine(e.target.value);
             }}
           >
@@ -139,14 +199,16 @@ export function DraftEditor({
         )}
         <Notice error={doctor.error} />
         <ColumnRules run={run} controls={columns} />
-        <details>
+        <details ref={termsPanel}>
           <summary className={disclosureClass}>{ui("이번 작업에 추가할 마스킹 표현")}</summary>
           <label className={fieldClass} htmlFor={termsId}>{ui("한 줄에 한 개 (최대 64개)")}
             <Textarea
+              ref={termsInput}
               id={termsId}
               aria-invalid={terms.length > 64}
               aria-describedby={terms.length > 64 ? termsId + "-error" : undefined}
               value={termsText}
+              disabled={executing}
               maxLength={16384}
               onChange={(e) => setTermsText(e.target.value)}
             />
@@ -202,20 +264,44 @@ export function DraftEditor({
         {runtime?.location === "external" ? (
           <ExternalPreview
             key={consentKey}
-            path={path}
-            runtime={runtime}
-            scope={scope}
+            runtimeLabel={runtime.label}
+            excerpts={run.evidence.filter((excerpt) => refs.includes(excerpt.evidence_ref))}
             disabled={blocked}
-            execute={execute}
+            rechecking={rechecking}
+            canChooseLocal={!!local}
+            recover={recover}
+            prepare={() => {
+              setRechecking(true);
+              return reviewAdapter.prepare(path, scope);
+            }}
+            execute={(approval) => externalAction.mutateAsync(() => reviewAdapter.execute(path, scope, approval))}
           />
         ) : (
-          <Button size="sm" disabled={blocked} onClick={() => execute()}>
-            {action.isPending ? ui("처리 중…") : ui("실행기로 변경안 생성")}
-          </Button>
+          <>
+            <Button
+              size="sm"
+              disabled={blocked}
+              onClick={() =>
+                localAction.mutate(() => apiClient.post(path + "/execute", { ...scope, allow_external: false }))
+              }
+            >
+              {localAction.isPending ? ui("처리 중…") : ui("실행기로 변경안 생성")}
+            </Button>
+            {localAction.isError && (
+              <div className="space-y-2">
+                <Notice error={localAction.error} />
+                <p className={hintClass}>{outboundReviewText(ui.locale, "localFailure")}</p>
+                <Button size="sm" variant="outline" onClick={openManualChange}>
+                  {ui("변경 값 직접 입력")}
+                </Button>
+              </div>
+            )}
+          </>
         )}
       </div>
-      <ManualChange run={run} refs={refs} path={path} complete={() => void refresh()} />
-      <Notice error={action.error} />
+      <div ref={manualPanel}>
+        <ManualChange run={run} refs={refs} path={path} complete={() => void refresh()} />
+      </div>
     </div>
   );
 }
