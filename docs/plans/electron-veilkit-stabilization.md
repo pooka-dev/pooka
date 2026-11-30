@@ -52,6 +52,8 @@ macOS의 병행 경로는 Swift AppKit과 시스템 `WKWebView` 후보로 구현
 
 ## 실행 순서와 검증 기록
 
+후속 패널 설계는 [채팅 패널 너비 조절 계획](resizable-chat-panels.md)에 기록했다.
+
 1. 기존 Electron 설치본에서 스크롤과 파일 처리 기준선을 기록한다. 파일 실패 재현과 `0.1.1` 호환성 확인을 우선한다.
 2. 파일 왕복 복구, 입력창 통합, 앱 외곽 스크롤 수정, WebKit 경로 정리를 각각 검토 가능한 변경으로 진행한다. 앱 루트 스크롤은 입력창 통합 뒤 다시 검사한다.
 3. 로컬에서 `make lint`, `make test`, 프런트엔드 `lint`·`type-check`·`test:run`과 Chromium 회귀, `npm --prefix desktop test`를 실행한다. 최종 Electron 설치본에서는 `npm --prefix desktop run test:smoke`와 VeilKit 파일 왕복을 실행한다. 증거에 앱 커밋, OS·아키텍처, 설치 파일과 wheel 해시, 형식별 결과를 남긴다. [검증 가이드](../testing.md)
