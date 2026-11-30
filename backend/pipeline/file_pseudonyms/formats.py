@@ -14,6 +14,8 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
 import lxml.etree as etree
 
+from . import excel_catalogue
+
 MAX_BYTES = 4 * 1024 * 1024
 _MAX_EXPANDED = 16 * 1024 * 1024
 _MAX_ENTRIES = 128
@@ -23,7 +25,7 @@ _XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
 _XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 _WORD_HYPHENS = {_W + "softHyphen": "", _W + "noBreakHyphen": "-"}
 _WORD_BREAKS = {_W + name for name in ("tab", "ptab", "br", "cr", "sym")}
-_X = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_X = excel_catalogue.X
 _EXCEL_HEADERS = {
     _X + name
     for name in ("oddHeader", "evenHeader", "firstHeader", "oddFooter", "evenFooter", "firstFooter")
@@ -597,6 +599,7 @@ def _parts(
     replace_header: Callable[[str], str],
     observe_removals: ObserveRemovals | None,
     inspect_preview: Callable[[str], None] | None,
+    omit_excel_revision: bool,
 ) -> bytes:
     required, part_pattern = _PARTS[suffix]
     output = io.BytesIO()
@@ -644,6 +647,10 @@ def _parts(
             discarded = None
         if suffix == ".docx" and discarded is not None:
             roots, removed[discarded] = _remove_word_people(source, names)
+        if suffix == ".xlsx" and omit_excel_revision:
+            workbook = roots["xl/workbook.xml"] = _parse_xml(source.read(required), required)
+            if identifiers := _remove_excel_revision(workbook, inspect_structure):
+                removed["xl/workbook.xml#revisionPtr"] = identifiers
         if suffix == ".hwpx":
             checked_items.sort(key=lambda item: item.filename != "mimetype")
             roots[_HWPX_PACKAGE] = _parse_xml(source.read(_HWPX_PACKAGE), _HWPX_PACKAGE)
@@ -656,11 +663,13 @@ def _parts(
         if removed and observe_removals is not None:
             observe_removals(removed)
 
-        grouped_styles = (
-            _grouped_integer_styles(source.read("xl/styles.xml"))
-            if suffix == ".xlsx" and "xl/styles.xml" in names
-            else set()
-        )
+        styles_root = None
+        if suffix == ".xlsx" and "xl/styles.xml" in names:
+            styles_root = roots["xl/styles.xml"] = _parse_xml(
+                source.read("xl/styles.xml"), "xl/styles.xml"
+            )
+        grouped_styles = _grouped_integer_styles(styles_root) if styles_root is not None else set()
+        format_refs = excel_catalogue.FormatReferences(styles_root)
         for part in checked_items:
             name = part.filename
             inspect_structure(name)
@@ -706,6 +715,7 @@ def _parts(
                 transform,
                 inspect_structure,
                 grouped_styles,
+                format_refs,
                 replace_header=replace_header,
                 inspect_target_mode=suffix != ".xlsx",
             )
@@ -834,6 +844,56 @@ def _inspect_cell_value(
         if edits := transform(text, editable):
             node.text = _apply(text, edits)
     return True
+
+
+def _inspect_numeric_cell(
+    node: etree._Element,
+    transform: Transform,
+    inspect_structure: InspectStructure,
+    grouped_styles: set[str],
+) -> None:
+    parent = node.getparent()
+    if len(node) or len(parent.findall(_X + "v")) != 1 or parent.find(_X + "is") is not None:
+        raise FileProtectionError("검사할 수 없는 SpreadsheetML 숫자 셀입니다.")
+    if node.text is None:
+        return
+    canonical = excel_catalogue.exact_decimal(node.text)
+    if canonical is None:
+        raise FileProtectionError("검사할 수 없는 SpreadsheetML 숫자 셀입니다.")
+    inspect_structure(node.text, value=True)
+    if canonical != node.text:
+        inspect_structure(canonical, value=True)
+    if parent.get("s") in grouped_styles:
+        if _EXCEL_INTEGER.fullmatch(canonical):
+            grouped = f"{int(canonical):,}"
+            inspect_structure(grouped, value=True)
+        if _EXCEL_INTEGER.fullmatch(node.text):
+            transform(f"{int(node.text):,}", False)
+
+
+def _remove_excel_revision(
+    workbook: etree._Element, inspect_structure: InspectStructure
+) -> tuple[str, ...]:
+    revisions = workbook.findall(excel_catalogue.REVISION_TAG)
+    if not revisions:
+        return ()
+    revision = revisions[0]
+    identifiers = excel_catalogue.revision_identifiers(revision)
+    if len(revisions) != 1 or identifiers is None:
+        raise FileProtectionError("검사할 수 없는 SpreadsheetML 저장 식별자입니다.")
+    path = excel_catalogue.catalogue_path("xl/workbook.xml", revision)
+    refs = excel_catalogue.FormatReferences(None)
+    for key, value in revision.attrib.items():
+        if key == "documentId":
+            continue
+        views = excel_catalogue.typed_attribute(path, revision, key, value, refs)
+        if not views:
+            raise FileProtectionError("검사할 수 없는 SpreadsheetML 저장 식별자입니다.")
+        for view in views:
+            inspect_structure(view, term_only=excel_catalogue.is_revision_attribute_name(path, key))
+    # MS-XLSX §2.4.72 requires non-Excel writers to omit this runtime metadata.
+    workbook.remove(revision)
+    return identifiers
 
 
 def _parse_xml(raw: bytes, name: str) -> etree._Element:
@@ -1047,8 +1107,7 @@ def _remove_hwpx_preview_image(
     )
 
 
-def _grouped_integer_styles(raw: bytes) -> set[str]:
-    root = _parse_xml(raw, "xl/styles.xml")
+def _grouped_integer_styles(root: etree._Element) -> set[str]:
     formats = root.findall(_X + "cellXfs")
     if (
         root.tag != _X + "styleSheet"
@@ -1307,6 +1366,7 @@ def _xml(
     transform: Transform,
     inspect_structure: InspectStructure,
     grouped_styles: set[str],
+    format_refs: excel_catalogue.FormatReferences,
     *,
     replace_header: Callable[[str], str],
     inspect_target_mode: bool,
@@ -1340,19 +1400,28 @@ def _xml(
             if (prefix, uri) not in inspected_namespaces:
                 inspected_namespaces.add((prefix, uri))
                 known_manifest_ns = is_hwpx_manifest and uri == _ODF_MANIFEST_NS
+                known_calc_ns = (
+                    name == "xl/workbook.xml" and uri == excel_catalogue.CALC_FEATURES_NS
+                )
                 if prefix:
-                    if prefix in _PREFIXES.get(uri, ()) or (
-                        known_manifest_ns and prefix in {"odf", "manifest"}
+                    if (
+                        prefix in _PREFIXES.get(uri, ())
+                        or (known_manifest_ns and prefix in {"odf", "manifest"})
+                        or (known_calc_ns and prefix == "xcalcf")
                     ):
                         inspect_structure(prefix)
                     else:
                         inspect_structure(prefix, unrecognized=True)
-                if uri in _PREFIXES or known_manifest_ns:
+                if uri in _PREFIXES or known_manifest_ns or known_calc_ns:
                     inspect_structure(uri)
                 else:
                     inspect_structure(uri, unrecognized=True)
         value = etree.QName(node)
-        inspect_name(value)
+        path = excel_catalogue.catalogue_path(name, node)
+        if excel_catalogue.is_extension_element(path):
+            inspect_structure(value.localname)
+        else:
+            inspect_name(value)
         if value.localname in _UNSAFE_TAGS:
             raise _unsupported()
         if (
@@ -1381,11 +1450,27 @@ def _xml(
         custom_view = name.startswith("xl/worksheets/") and _is_custom_sheet_view(node, root)
         if custom_view and _GUID.fullmatch(node.get("guid", "")) is None:
             raise _unsupported()
+        registered_extension = excel_catalogue.extension_shape(path, node)
+        if registered_extension is False:
+            raise FileProtectionError(f"검사할 수 없는 SpreadsheetML 확장입니다. [{name}]")
         for key, val in node.attrib.items():
             qname = etree.QName(key)
             attribute = qname.localname
-            inspect_name(qname)
-            if custom_view and key == "guid":
+            if excel_catalogue.is_revision_attribute_name(path, key):
+                inspect_structure(attribute)
+            else:
+                inspect_name(qname)
+            typed_views = excel_catalogue.typed_attribute(path, node, key, val, format_refs)
+            if registered_extension and key == "uri":
+                inspect_structure(val, value=True)
+            elif typed_views is not None:
+                if not typed_views:
+                    raise FileProtectionError(
+                        f"검사할 수 없는 SpreadsheetML 구조 속성입니다. [{name}]"
+                    )
+                for view in typed_views:
+                    inspect_structure(view, value=True)
+            elif custom_view and key == "guid":
                 inspect_structure(val, term_only=True)
             elif attribute == "TargetMode":
                 if val != "Internal":
@@ -1415,6 +1500,12 @@ def _xml(
             if node.text:
                 node.text = replace_header(node.text)
         elif (
+            node.tag == _X + "v"
+            and (cell := node.getparent()) is not None
+            and excel_catalogue.is_numeric_cell(excel_catalogue.catalogue_path(name, cell), cell)
+        ):
+            _inspect_numeric_cell(node, transform, inspect_structure, grouped_styles)
+        elif (
             node not in handled
             and node.text
             and node.text.strip()
@@ -1443,6 +1534,7 @@ def rewrite(
     skip_header_edit: Callable[[], None] | None = None,
     observe_removals: ObserveRemovals | None = None,
     inspect_preview: Callable[[str], None] | None = None,
+    omit_excel_revision: bool = False,
 ) -> bytes:
     suffix = suffix.lower()
     try:
@@ -1483,6 +1575,7 @@ def rewrite(
                 replace_header=replace_header,
                 observe_removals=observe_removals,
                 inspect_preview=inspect_preview,
+                omit_excel_revision=omit_excel_revision,
             )
     except (
         UnicodeError,

@@ -202,6 +202,7 @@ def mask(
             inspect_structure=inspect_structure,
             scan_header=scan_header,
             observe_removals=record_removals,
+            omit_excel_revision=True,
         )
         verify(
             result,
@@ -307,6 +308,7 @@ def verify(
             inspect_structure=inspect_structure,
             scan_header=scan_header,
             inspect_preview=inspect_preview,
+            omit_excel_revision=True,
         )
         != data
     ):
