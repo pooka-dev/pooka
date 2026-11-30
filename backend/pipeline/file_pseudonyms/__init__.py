@@ -336,11 +336,7 @@ def mask(
         direct = list(
             _spans_across_runs(text, detector, run_boundaries, view_boundaries=view_boundaries)
         )
-        if (
-            collecting
-            and mutable
-            and not (force_token or whole_value_views is not None or raw_spans)
-        ):
+        if collecting and mutable and not raw_spans:
             remember(text, direct)
         repeated = known.residues(text) if known is not None and value else ()
         if repeated and not mutable:
@@ -350,12 +346,17 @@ def mask(
             detected = _merge_spans([*detected, *editor_terms.spans(text)])
         if force_token:
             detected = [(0, len(text))]
+            if collecting:
+                remember(text, detected)
         if whole_value_views is not None:
             protected = bool(list(detected))
             for view in whole_value_views:
                 check_input(view)
+                view_spans = list(_verified_spans(view, detector))
+                if collecting:
+                    remember(view, view_spans)
                 protected |= (
-                    any(_verified_spans(view, detector))
+                    bool(view_spans)
                     or bool(editor_terms is not None and editor_terms.spans(view))
                     or bool(path_terms is not None and path_terms.spans(view))
                     or bool(known is not None and known.residues(view))
