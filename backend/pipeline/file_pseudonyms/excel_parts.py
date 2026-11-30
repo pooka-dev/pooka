@@ -3,7 +3,6 @@
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from itertools import pairwise
 from unicodedata import category, normalize
 from urllib.parse import unquote, urlsplit
 
@@ -39,6 +38,8 @@ _SHEET_REL = _OFFICE_REL + "worksheet"
 _CELL_REF = re.compile(r"([A-Z]{1,3})([1-9][0-9]{0,6})")
 _SHEET_ID = re.compile(r"[1-9][0-9]{0,9}")
 _BOOL = {"0", "1", "false", "true"}
+_TRUE = {"1", "true"}
+_MAX_ARRAY_RANGE_CHECKS = 1_000_000
 _PAGE_SETUP_ATTRS = {
     "paperSize",
     "paperHeight",
@@ -63,6 +64,9 @@ _PAGE_SETUP_ATTRS = {
 _XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
 _SHAREPOINT = re.compile(r"([a-z0-9](?:[a-z0-9-]{0,59}[a-z0-9])?)\.sharepoint\.com")
 _NETWORK_DEFAULTS = {"fileserver", "server", "localhost", "share", "shared", "common", "public"}
+_ACCOUNT_DIRECTORIES = {"users", "home", "documents and settings"}
+_UNC_HOME_SHARES = {"home", "home$", "profiles", "users"}
+_FILE_SYSTEM_ROOTS = {"private", "var", "tmp", "srv", "opt", "mnt", "media", "network"}
 _SYSTEM_FOLDERS = {
     "users",
     "home",
@@ -81,7 +85,11 @@ _SYSTEM_FOLDERS = {
     "music",
     "videos",
     "public",
+    "shared",
     "default",
+    "documents and settings",
+    "macintosh hd",
+    "macintosh hd - data",
     "바탕 화면",
     "바탕화면",
     "문서",
@@ -93,11 +101,17 @@ _SYSTEM_FOLDERS = {
 }
 
 
+@dataclass(frozen=True)
+class EditorPathValues:
+    paths: tuple[str, ...]
+    identities: tuple[str, ...]
+
+
 @dataclass
 class ResaveParts:
     updated: dict[str, bytes | None] = field(default_factory=dict)
     removed: list[str] = field(default_factory=list)
-    path_values: tuple[str, ...] = ()
+    path_values: EditorPathValues | None = None
 
     def replace(self, name: str, root: etree._Element) -> None:
         self.updated[name] = etree.tostring(root, encoding="UTF-8", xml_declaration=True)
@@ -196,33 +210,47 @@ def _local_path(url: str) -> tuple[str, list[str]]:
     else:
         raise unsupported(ABS_PATH_FIELD)
     components = _path_components(body)
+    keys = [normalize("NFKC", component).casefold() for component in components]
     identities = [
-        account
-        for folder, account in pairwise(components)
-        if normalize("NFKC", folder).casefold() in {"users", "home"}
+        components[index]
+        for index, directory in enumerate(keys[:-1], 1)
+        if directory in _ACCOUNT_DIRECTORIES
     ]
     if path.startswith("//"):
         if len(components) < 2:
             raise unsupported(ABS_PATH_FIELD)
         identities.extend(
             part
-            for part in components[:2]
-            if normalize("NFKC", part).casefold() not in _NETWORK_DEFAULTS
+            for key, part in zip(keys[:2], components[:2], strict=True)
+            if key not in (_NETWORK_DEFAULTS | _UNC_HOME_SHARES)
             and any(char.isalpha() for char in part)
         )
+        if len(components) > 2 and (
+            keys[1] in _UNC_HOME_SHARES
+            or re.search(r"[가-힣]{2,}|[^\W\d_]+[ ._-][^\W\d_]+", keys[2])
+        ):
+            identities.append(components[2])
+    elif not identities:
+        candidate = 1 if keys[0] == "volumes" else 0
+        if (
+            candidate < len(keys)
+            and keys[candidate] not in _FILE_SYSTEM_ROOTS
+            and not keys[candidate].isdecimal()
+        ):
+            identities.append(components[candidate])
     return path, identities
 
 
-def _path_values(url: str) -> tuple[str, ...]:
+def _path_values(url: str) -> EditorPathValues:
     if len(url) > 1024 or url != url.strip() or any(category(char).startswith("C") for char in url):
         raise unsupported(ABS_PATH_FIELD)
     path, identities = _cloud_path(url) if url.startswith("https://") else _local_path(url)
     accounts = []
     for identity in identities:
         key = normalize("NFKC", identity).casefold()
-        if key not in _SYSTEM_FOLDERS and not key.isdecimal():
+        if key not in _SYSTEM_FOLDERS:
             accounts.append(identity)
-    return (url, url.rstrip("/\\"), path, path.rstrip("/\\"), *accounts)
+    return EditorPathValues((url, url.rstrip("/\\"), path, path.rstrip("/\\")), tuple(accounts))
 
 
 def _remove_abs_path(root: etree._Element, result: ResaveParts) -> None:
@@ -341,9 +369,18 @@ def _sheet_parts(
     return result
 
 
-def _cell_reference(text: str) -> bool:
+def _cell_coordinates(text: str) -> tuple[int, int] | None:
     match = _CELL_REF.fullmatch(text)
-    return bool(match and (len(match[1]) < 3 or match[1] <= "XFD") and int(match[2]) <= 1048576)
+    if match is None or (len(match[1]) == 3 and match[1] > "XFD") or int(match[2]) > 1048576:
+        return None
+    column = 0
+    for letter in match[1]:
+        column = column * 26 + ord(letter) - ord("A") + 1
+    return column, int(match[2])
+
+
+def _cell_reference(text: str) -> bool:
+    return _cell_coordinates(text) is not None
 
 
 def _internal_hyperlink(node: etree._Element, sheet: etree._Element) -> bool:
@@ -364,6 +401,81 @@ def _internal_hyperlink(node: etree._Element, sheet: etree._Element) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class _ArrayRange:
+    left: int
+    top: int
+    right: int
+    bottom: int
+
+    def contains(self, cell: tuple[int, int]) -> bool:
+        column, row = cell
+        return self.left <= column <= self.right and self.top <= row <= self.bottom
+
+
+def _array_range(address: str, formula: etree._Element) -> _ArrayRange:
+    first, separator, last = formula.get("ref", "").partition(":")
+    start = _cell_coordinates(first)
+    end = _cell_coordinates(last) if separator else start
+    if (
+        first != address
+        or start is None
+        or end is None
+        or end[0] < start[0]
+        or end[1] < start[1]
+        or len(formula)
+        or not (formula.text or "").strip()
+        or any(
+            key not in {"t", "ref"} and (key not in {"aca", "ca", "bx"} or value not in _BOOL)
+            for key, value in formula.attrib.items()
+        )
+    ):
+        raise unsupported(CALC_CHAIN)
+    return _ArrayRange(*start, *end)
+
+
+def _check_calculated_cells(
+    read: Callable[[str], bytes],
+    name: str,
+    references: dict[str, set[tuple[bool, bool]]],
+    remaining_checks: int,
+) -> int:
+    root = _open_part(read, name, _X + "worksheet")
+    found = set()
+    arrays: dict[str, _ArrayRange] = {}
+    members: list[tuple[int, int]] = []
+    for cell in root.iterfind(f"{_X}sheetData/{_X}row/{_X}c"):
+        address = cell.get("r", "")
+        formulas = cell.findall(_X + "f")
+        array = next((formula for formula in formulas if formula.get("t") == "array"), None)
+        if array is not None:
+            if address in arrays or len(formulas) != 1:
+                raise unsupported(CALC_CHAIN)
+            arrays[address] = _array_range(address, array)
+        roles = references.get(address)
+        if roles is None:
+            continue
+        row = cell.getparent().get("r")
+        position = _cell_coordinates(address)
+        if (
+            position is None
+            or address in found
+            or len(formulas) > 1
+            or (row is not None and str(position[1]) != row)
+            or (any(is_array for is_array, _ in roles) and array is None)
+        ):
+            raise unsupported(CALC_CHAIN)
+        if not formulas:
+            members.append(position)
+        found.add(address)
+    range_checks = len(members) * len(arrays)
+    if found != references.keys() or range_checks > remaining_checks:
+        raise unsupported(CALC_CHAIN)
+    if any(sum(area.contains(position) for area in arrays.values()) != 1 for position in members):
+        raise unsupported(CALC_CHAIN)
+    return remaining_checks - range_checks
+
+
 def _calc_chain(read: Callable[[str], bytes], sheets: dict[str, str]) -> None:
     root = _open_part(read, CALC_CHAIN, _X + "calcChain")
     if (
@@ -376,7 +488,7 @@ def _calc_chain(read: Callable[[str], bytes], sheets: dict[str, str]) -> None:
     ):
         raise unsupported(CALC_CHAIN)
     sheet_id = ""
-    references: dict[str, set[str]] = {}
+    references: dict[str, dict[str, set[tuple[bool, bool]]]] = {}
     for node in root:
         address = node.get("r", "")
         sheet_id = node.get("i", sheet_id)
@@ -394,27 +506,16 @@ def _calc_chain(read: Callable[[str], bytes], sheets: dict[str, str]) -> None:
             )
         ):
             raise unsupported(CALC_CHAIN)
-        addresses = references.setdefault(sheets[sheet_id], set())
-        if address in addresses:
+        roles = references.setdefault(sheets[sheet_id], {}).setdefault(address, set())
+        role = (node.get("a") in _TRUE, node.get("s") in _TRUE)
+        # Excel can list the array master on both the main and child chains.
+        if roles and (role in roles or roles | {role} != {(True, False), (False, True)}):
             raise unsupported(CALC_CHAIN)
-        addresses.add(address)
+        roles.add(role)
 
+    remaining_checks = _MAX_ARRAY_RANGE_CHECKS
     for name, addresses in references.items():
-        root = _open_part(read, name, _X + "worksheet")
-        found = set()
-        for cell in root.iterfind(f"{_X}sheetData/{_X}row/{_X}c"):
-            address = cell.get("r")
-            if address in addresses:
-                row = cell.getparent().get("r")
-                if (
-                    address in found
-                    or len(cell.findall(_X + "f")) != 1
-                    or (row is not None and address.lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ") != row)
-                ):
-                    raise unsupported(CALC_CHAIN)
-                found.add(address)
-        if found != addresses:
-            raise unsupported(CALC_CHAIN)
+        remaining_checks = _check_calculated_cells(read, name, addresses, remaining_checks)
 
 
 def _worksheet_relationships(

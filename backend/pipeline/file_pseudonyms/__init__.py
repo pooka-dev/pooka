@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from pipeline.file_pseudonyms.errors import FileProtectionError, unsupported
+from pipeline.file_pseudonyms.excel_parts import EditorPathValues
 from pipeline.file_pseudonyms.excel_path_terms import ExcelPathTerms
 from pipeline.file_pseudonyms.formats import MAX_BYTES, Edits, Span, rewrite
 
@@ -124,10 +125,10 @@ def mask(
     removed_parts: tuple[str, ...] = ()
     editor_terms: ExcelPathTerms | None = None
 
-    def record_removals(parts: tuple[str, ...], path_values: tuple[str, ...]) -> None:
+    def record_removals(parts: tuple[str, ...], path_values: EditorPathValues | None) -> None:
         nonlocal removed_parts, editor_terms
         removed_parts = parts
-        if path_values:
+        if path_values is not None:
             editor_terms = ExcelPathTerms(path_values)
 
     def check_input(text: str) -> None:
@@ -290,7 +291,7 @@ def verify(
         check_text(text[cursor:], detect_structure or detect)
         return ()
 
-    def reject_removals(parts: tuple[str, ...], path_values: tuple[str, ...]) -> None:
+    def reject_removals(parts: tuple[str, ...], path_values: EditorPathValues | None) -> None:
         raise unsupported(parts[0])
 
     if (
@@ -352,7 +353,7 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
         changed -= 1
         unresolved += 1
 
-    def record_removals(parts: tuple[str, ...], path_values: tuple[str, ...]) -> None:
+    def record_removals(parts: tuple[str, ...], path_values: EditorPathValues | None) -> None:
         nonlocal removed_parts
         removed_parts = parts
 

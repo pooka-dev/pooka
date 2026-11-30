@@ -25,6 +25,7 @@ from pipeline.file_pseudonyms.excel_parts import (
     PRINTER,
     SHEET_RELS,
     X15AC,
+    EditorPathValues,
     check_worksheet_without_relationships,
     prepare_xlsx,
 )
@@ -457,7 +458,7 @@ _GROUPS = {
 Edits = list[tuple[int, int, str]]
 Span = tuple[int, int]
 ScanHeader = Callable[[str], Iterable[Span]]
-ObserveRemovals = Callable[[tuple[str, ...], tuple[str, ...]], None]
+ObserveRemovals = Callable[[tuple[str, ...], EditorPathValues | None], None]
 
 
 class Transform(Protocol):

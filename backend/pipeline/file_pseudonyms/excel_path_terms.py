@@ -6,20 +6,26 @@ from unicodedata import category, name, normalize
 from urllib.parse import unquote
 
 from pipeline.file_pseudonyms.errors import FileProtectionError
-from pipeline.file_pseudonyms.excel_parts import ABS_PATH_FIELD
+from pipeline.file_pseudonyms.excel_parts import ABS_PATH_FIELD, EditorPathValues
 
 _IGNORABLE = re.compile(
     r"[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]"
 )
+_COMPONENT = re.compile(r"[^\W_]+")
+
+
+def _ignored(char: str) -> bool:
+    kind = category(char)
+    return kind == "Cf" or kind.startswith("M") or _IGNORABLE.fullmatch(char) is not None
 
 
 def _shadow(text: str) -> tuple[str, list[int]]:
     normalized = []
     offsets = []
     for index, char in enumerate(text):
-        if category(char) == "Cf" or _IGNORABLE.fullmatch(char):
+        if _ignored(char):
             continue
-        value = normalize("NFKD", char).casefold()
+        value = "".join(part for part in normalize("NFKD", char).casefold() if not _ignored(part))
         normalized.append(value)
         offsets.extend([index] * len(value))
     return "".join(normalized), offsets
@@ -43,16 +49,30 @@ def _boundary(text: str, offset: int) -> bool:
     return scripts == {"LATIN", "HANGUL"}
 
 
+def _embedded_identity(key: str) -> bool:
+    composed = normalize("NFC", key)
+    return (
+        sum("가" <= char <= "힣" for char in composed) >= 2
+        or sum(char.isdecimal() or name(char, "").startswith("LATIN ") for char in composed) >= 3
+    )
+
+
 class ExcelPathTerms:
-    def __init__(self, values: tuple[str, ...]) -> None:
-        keys = {"".join(_shadow(value)[0].split()) for value in values}
-        if "" in keys:
+    def __init__(self, values: EditorPathValues) -> None:
+        paths = {"".join(_shadow(path)[0].split()) for path in values.paths}
+        identities = [_shadow(value)[0] for value in values.identities]
+        accounts = {"".join(value.split()) for value in identities}
+        if "" in paths or "" in accounts:
             raise _residue()
-        ordered = sorted(keys, key=lambda key: (-len(key), key))
-        self._pattern = re.compile("|".join(map(re.escape, ordered)))
-        self._hangul_names = {
-            key for key in keys if re.fullmatch(r"[가-힣]{2,}", normalize("NFC", key))
+        components = {
+            part
+            for value in identities
+            for part in _COMPONENT.findall(value)
+            if _embedded_identity(part)
         }
+        self._embedded = paths | {account for account in accounts if _embedded_identity(account)}
+        ordered = sorted(paths | accounts | components, key=lambda key: (-len(key), key))
+        self._pattern = re.compile("|".join(map(re.escape, ordered)))
 
     def _matches(self, text: str) -> Iterator[tuple[int, int]]:
         positions = [index for index, char in enumerate(text) if not char.isspace()]
@@ -60,7 +80,7 @@ class ExcelPathTerms:
         cursor = 0
         while match := self._pattern.search(compact, cursor):
             start, end = positions[match.start()], positions[match.end() - 1] + 1
-            if match[0] not in self._hangul_names and not (
+            if match[0] not in self._embedded and not (
                 _boundary(text, start) and _boundary(text, end)
             ):
                 cursor = match.start() + 1
@@ -73,9 +93,7 @@ class ExcelPathTerms:
         result = []
         for start, end in self._matches(key):
             first, last = offsets[start], offsets[end - 1] + 1
-            while last < len(text) and (
-                category(text[last]) == "Cf" or _IGNORABLE.fullmatch(text[last])
-            ):
+            while last < len(text) and _ignored(text[last]):
                 last += 1
             result.append((first, last))
         return result
