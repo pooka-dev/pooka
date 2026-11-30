@@ -96,3 +96,5 @@ BOM 없는 미리보기는 NUL 없는 엄격한 UTF-8을 우선하고, UTF-16은
 고정 한국어 NER이 공개 Excel 저장본 15개에서 `fileVersion@rupBuild`를 처음 가릴 값으로 분류했다. 정확한 부품과 QName 경로에 등록된 값의 문법·범위·참조를 확인하고 정형 규칙과 방 사전을 적용한다. 숫자 셀에는 원문과 무손실 정규 표현을 검사하고 기본 천 단위 정수 표시의 기존 NER을 적용한다. 사용자 정의 서식과 통합 문서의 자유 입력 위치는 전체 검사를 받는다. [등록 목록](../specs/xlsx-structure-catalogue.md)
 
 Excel 저장 식별자를 가명 사본에 보존하면 다른 곳의 동일 문서와 연결할 수 있다. Excel 외 작성기가 이 런타임 요소를 제외하도록 명시한 MS-XLSX에 따라, 검증한 `xr:revisionPtr`를 사본에서 제거하고 사본의 반복 식별자를 검사한다. Excel 지원 범위는 같은 입력의 제품 발급률과 실편집기 재저장 인수 결과로 결정한다. [MS-XLSX §2.4.72](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/5082e3cf-b020-4599-b656-3b4207f0470d) · [고정 표본 결과](../validation/xlsx-structure-catalogue.md)
+
+독립 리뷰에서 Excel이 전화번호의 앞자리 0을 생략해 숫자로 저장한 경우를 재현했다. 숫자의 원시·정규·지원 표시 형태에 정형 규칙을 적용하고, 기존 NER이 보호하던 긴 정수와 기본 천 단위 표시를 계속 검사한다. 탐지된 일반 숫자 셀은 숫자 전용 가명 토큰을 사용해 복원 시 원래 값과 타입으로 돌아온다. 보호값이 있는 수식 캐시와 불변 속성은 차단한다. [숫자 셀 규칙과 검증](../specs/xlsx-structure-catalogue.md#숫자-셀과-표시-서식)
