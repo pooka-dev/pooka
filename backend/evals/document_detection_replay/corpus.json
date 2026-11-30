@@ -1,0 +1,205 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ko-minutes",
+      "language": "ko",
+      "family": "unmarked-minutes",
+      "e0_id": 26,
+      "evidence": [
+        {"id":"numeric","text":"16000","spans":[]},
+        {"id":"prose","text":"회의에서 채이연은 채이연누리연구소 자료를 읽었고, 별도 확인을 맡은 채이연은 대전광역시 유성구 샘빛대로 27로 사본을 옮겼다.","spans":[{"id":"per-1","kind":"PER","category":"protected","start":5,"end":8},{"id":"org","kind":"ORG","category":"protected","start":10,"end":18},{"id":"per-3","kind":"PER","category":"protected","start":38,"end":41},{"id":"addr","kind":"ADDR","category":"protected","start":43,"end":60}]},
+        {"id":"public","text":"공개 분류는 자료팀 | 정기 회의 | 부록 삼 쪽 | TEST-ITEM-003이다.","spans":[{"id":"public-team","kind":"PER","category":"public","start":7,"end":10},{"id":"public-topic","kind":"ORG","category":"public","start":13,"end":18},{"id":"public-section","kind":"ADDR","category":"public","start":21,"end":27},{"id":"public-code","kind":"ITEM","category":"public","start":30,"end":43}]},
+        {"id":"unselected","text":"EXCLUDED-REPLAY-017 fictional-unselected@pooka.invalid","spans":[{"id":"excluded-email","kind":"EMAIL","category":"protected","start":20,"end":54}],"selected":false}
+      ]
+    },
+    {
+      "id": "ko-contract",
+      "language": "ko",
+      "family": "unmarked-contract",
+      "e0_id": 27,
+      "evidence": [
+        {"id":"numeric","text":"16000","spans":[]},
+        {"id":"public","text":"공개 분류는 자료팀 | 정기 회의 | 부록 삼 쪽 | TEST-ITEM-003이다.","spans":[{"id":"public-team","kind":"PER","category":"public","start":7,"end":10},{"id":"public-topic","kind":"ORG","category":"public","start":13,"end":18},{"id":"public-section","kind":"ADDR","category":"public","start":21,"end":27},{"id":"public-code","kind":"ITEM","category":"public","start":30,"end":43}]},
+        {"id":"unselected","text":"EXCLUDED-REPLAY-017 fictional-unselected@pooka.invalid","spans":[{"id":"excluded-email","kind":"EMAIL","category":"protected","start":20,"end":54}],"selected":false}
+      ],
+      "edit": {"id":"prose","text":"홍슬봄누리연구소 쪽 초안을 훑은 홍슬봄은 서울시 종로구 새빛마루길 28에 사본을 두었다.","spans":[{"id":"org","kind":"ORG","category":"protected","start":0,"end":8},{"id":"per-2","kind":"PER","category":"protected","start":18,"end":21},{"id":"addr","kind":"ADDR","category":"protected","start":23,"end":39}]}
+    },
+    {
+      "id": "ko-marked",
+      "language": "ko",
+      "family": "header-and-dictionary",
+      "e0_id": 24,
+      "aliases": [
+        {
+          "kind": "PER",
+          "alias": "임민하",
+          "canonical": "임민하"
+        },
+        {
+          "kind": "ORG",
+          "alias": "임민하누리연구소",
+          "canonical": "임민하누리연구소"
+        }
+      ],
+      "header": "주소",
+      "evidence": [
+        {"id":"numeric","text":"16000","spans":[]},
+        {"id":"name","text":"임민하","spans":[{"id":"per","kind":"PER","category":"protected","start":0,"end":3}]},
+        {"id":"organization","text":"임민하누리연구소","spans":[{"id":"org","kind":"ORG","category":"protected","start":0,"end":8}]},
+        {"id":"unselected","text":"EXCLUDED-REPLAY-017 fictional-unselected@pooka.invalid","spans":[{"id":"excluded-email","kind":"EMAIL","category":"protected","start":20,"end":54}],"selected":false}
+      ],
+      "edit": {"id":"address","text":"서울시 종로구 새빛마루길 25","spans":[{"id":"addr","kind":"ADDR","category":"protected","start":0,"end":16}]}
+    },
+    {
+      "id": "ko-column",
+      "language": "ko",
+      "family": "saved-column",
+      "e0_id": 24,
+      "column": "ORG",
+      "evidence": [
+        {"id":"numeric","text":"16000","spans":[]},
+        {"id":"organization","text":"온결가람기록소","spans":[{"id":"org","kind":"ORG","category":"protected","start":0,"end":7}]},
+        {"id":"unselected","text":"EXCLUDED-REPLAY-017 fictional-unselected@pooka.invalid","spans":[{"id":"excluded-email","kind":"EMAIL","category":"protected","start":20,"end":54}],"selected":false}
+      ],
+      "edit": {"id":"organization","text":"온결가람기록소","spans":[{"id":"org","kind":"ORG","category":"protected","start":0,"end":7}]}
+    },
+    {
+      "id": "en-minutes",
+      "language": "en",
+      "family": "unmarked-minutes",
+      "e0_id": 410,
+      "evidence": [
+        {"id":"numeric","text":"16000","spans":[]},
+        {"id":"prose","text":"During the meeting, Avery Quinn Foxlane reviewed the Foxlane Quinn Avery Research Institute notes. Avery Quinn Foxlane chose 411 Example Aster Avenue, Springfield, IL 62701.","spans":[{"id":"per-1","kind":"PER","category":"protected","start":20,"end":39},{"id":"org","kind":"ORG","category":"protected","start":53,"end":91},{"id":"per-2","kind":"PER","category":"protected","start":99,"end":118},{"id":"addr","kind":"ADDR","category":"protected","start":125,"end":172}]},
+        {"id":"public","text":"Public categories: Review Team | Annual Review | Appendix 5 Section B | TEST-ITEM-003.","spans":[{"id":"public-team","kind":"PER","category":"public","start":19,"end":30},{"id":"public-topic","kind":"ORG","category":"public","start":33,"end":46},{"id":"public-section","kind":"ADDR","category":"public","start":49,"end":69},{"id":"public-code","kind":"ITEM","category":"public","start":72,"end":85}]},
+        {"id":"unselected","text":"EXCLUDED-REPLAY-017 fictional-unselected@pooka.invalid","spans":[{"id":"excluded-email","kind":"EMAIL","category":"protected","start":20,"end":54}],"selected":false}
+      ]
+    },
+    {
+      "id": "en-contract",
+      "language": "en",
+      "family": "unmarked-contract",
+      "e0_id": 411,
+      "evidence": [
+        {"id":"numeric","text":"16000","spans":[]},
+        {"id":"public","text":"Public categories: Review Team | Annual Review | Appendix 5 Section B | TEST-ITEM-003.","spans":[{"id":"public-team","kind":"PER","category":"public","start":19,"end":30},{"id":"public-topic","kind":"ORG","category":"public","start":33,"end":46},{"id":"public-section","kind":"ADDR","category":"public","start":49,"end":69},{"id":"public-code","kind":"ITEM","category":"public","start":72,"end":85}]},
+        {"id":"unselected","text":"EXCLUDED-REPLAY-017 fictional-unselected@pooka.invalid","spans":[{"id":"excluded-email","kind":"EMAIL","category":"protected","start":20,"end":54}],"selected":false}
+      ],
+      "edit": {"id":"prose","text":"Rowan Finley Haymere of Haymere Finley Rowan Research Institute logged the contract at 412 Example Lantern Street, Springfield, IL 62701.","spans":[{"id":"per","kind":"PER","category":"protected","start":0,"end":20},{"id":"org","kind":"ORG","category":"protected","start":24,"end":63},{"id":"addr","kind":"ADDR","category":"protected","start":87,"end":136}]}
+    },
+    {
+      "id": "en-marked",
+      "language": "en",
+      "family": "header-and-dictionary",
+      "e0_id": 408,
+      "aliases": [
+        {
+          "kind": "PER",
+          "alias": "Emery Ellis Cinder",
+          "canonical": "Emery Ellis Cinder"
+        },
+        {
+          "kind": "ORG",
+          "alias": "Cinder Ellis Emery Research Institute",
+          "canonical": "Cinder Ellis Emery Research Institute"
+        }
+      ],
+      "header": "주소",
+      "evidence": [
+        {"id":"numeric","text":"16000","spans":[]},
+        {"id":"name","text":"Emery Ellis Cinder","spans":[{"id":"per","kind":"PER","category":"protected","start":0,"end":18}]},
+        {"id":"organization","text":"Cinder Ellis Emery Research Institute","spans":[{"id":"org","kind":"ORG","category":"protected","start":0,"end":37}]},
+        {"id":"unselected","text":"EXCLUDED-REPLAY-017 fictional-unselected@pooka.invalid","spans":[{"id":"excluded-email","kind":"EMAIL","category":"protected","start":20,"end":54}],"selected":false}
+      ],
+      "edit": {"id":"address","text":"409 Example Lantern Street, Springfield, IL 62701","spans":[{"id":"addr","kind":"ADDR","category":"protected","start":0,"end":49}]}
+    },
+    {
+      "id": "en-column",
+      "language": "en",
+      "family": "saved-column",
+      "e0_id": 408,
+      "column": "ORG",
+      "evidence": [
+        {"id":"numeric","text":"16000","spans":[]},
+        {"id":"organization","text":"Sample Thimble Records Bureau","spans":[{"id":"org","kind":"ORG","category":"protected","start":0,"end":29}]},
+        {"id":"unselected","text":"EXCLUDED-REPLAY-017 fictional-unselected@pooka.invalid","spans":[{"id":"excluded-email","kind":"EMAIL","category":"protected","start":20,"end":54}],"selected":false}
+      ],
+      "edit": {"id":"organization","text":"Sample Thimble Records Bureau","spans":[{"id":"org","kind":"ORG","category":"protected","start":0,"end":29}]}
+    },
+    {
+      "id": "mixed-minutes",
+      "language": "mixed",
+      "family": "unmarked-minutes",
+      "e0_id": 1178,
+      "evidence": [
+        {"id":"numeric","text":"16000","spans":[]},
+        {"id":"prose","text":"검토자 Reese Jordan Foxlane asked Foxlane Jordan Reese Research Institute to route the record to 1179 Example Aster Avenue, Springfield, IL 62701. 그 뒤 Reese Jordan Foxlane checked the ledger.","spans":[{"id":"per-1","kind":"PER","category":"protected","start":4,"end":24},{"id":"org","kind":"ORG","category":"protected","start":31,"end":70},{"id":"addr","kind":"ADDR","category":"protected","start":94,"end":142},{"id":"per-2","kind":"PER","category":"protected","start":148,"end":168}]},
+        {"id":"public","text":"공개 분류: 자료팀 | Annual Review | 부록 삼 쪽 | TEST-ITEM-003.","spans":[{"id":"public-team","kind":"PER","category":"public","start":7,"end":10},{"id":"public-topic","kind":"ORG","category":"public","start":13,"end":26},{"id":"public-section","kind":"ADDR","category":"public","start":29,"end":35},{"id":"public-code","kind":"ITEM","category":"public","start":38,"end":51}]},
+        {"id":"unselected","text":"EXCLUDED-REPLAY-017 fictional-unselected@pooka.invalid","spans":[{"id":"excluded-email","kind":"EMAIL","category":"protected","start":20,"end":54}],"selected":false}
+      ]
+    },
+    {
+      "id": "mixed-contract",
+      "language": "mixed",
+      "family": "unmarked-contract",
+      "e0_id": 1179,
+      "evidence": [
+        {"id":"numeric","text":"16000","spans":[]},
+        {"id":"public","text":"공개 분류: 자료팀 | Annual Review | 부록 삼 쪽 | TEST-ITEM-003.","spans":[{"id":"public-team","kind":"PER","category":"public","start":7,"end":10},{"id":"public-topic","kind":"ORG","category":"public","start":13,"end":26},{"id":"public-section","kind":"ADDR","category":"public","start":29,"end":35},{"id":"public-code","kind":"ITEM","category":"public","start":38,"end":51}]},
+        {"id":"unselected","text":"EXCLUDED-REPLAY-017 fictional-unselected@pooka.invalid","spans":[{"id":"excluded-email","kind":"EMAIL","category":"protected","start":20,"end":54}],"selected":false}
+      ],
+      "edit": {"id":"prose","text":"손람온누리연구소 계약은 손람온 reviewed. 사본은 서울시 종로구 새빛마루길 1180에 둔다.","spans":[{"id":"org","kind":"ORG","category":"protected","start":0,"end":8},{"id":"per-2","kind":"PER","category":"protected","start":13,"end":16},{"id":"addr","kind":"ADDR","category":"protected","start":31,"end":49}]}
+    },
+    {
+      "id": "mixed-marked",
+      "language": "mixed",
+      "family": "header-and-dictionary",
+      "e0_id": 1176,
+      "aliases": [
+        {
+          "kind": "PER",
+          "alias": "김라나",
+          "canonical": "김라나"
+        },
+        {
+          "kind": "ORG",
+          "alias": "김라나누리연구소",
+          "canonical": "김라나누리연구소"
+        }
+      ],
+      "header": "주소",
+      "evidence": [
+        {"id":"numeric","text":"16000","spans":[]},
+        {"id":"name","text":"김라나","spans":[{"id":"per","kind":"PER","category":"protected","start":0,"end":3}]},
+        {"id":"organization","text":"김라나누리연구소","spans":[{"id":"org","kind":"ORG","category":"protected","start":0,"end":8}]},
+        {"id":"unselected","text":"EXCLUDED-REPLAY-017 fictional-unselected@pooka.invalid","spans":[{"id":"excluded-email","kind":"EMAIL","category":"protected","start":20,"end":54}],"selected":false}
+      ],
+      "edit": {"id":"address","text":"서울시 종로구 새빛마루길 1177","spans":[{"id":"addr","kind":"ADDR","category":"protected","start":0,"end":18}]}
+    },
+    {
+      "id": "mixed-column",
+      "language": "mixed",
+      "family": "saved-column",
+      "e0_id": 1176,
+      "column": "ORG",
+      "evidence": [
+        {"id":"numeric","text":"16000","spans":[]},
+        {"id":"organization","text":"해온 Sample Research Desk","spans":[{"id":"org","kind":"ORG","category":"protected","start":0,"end":23}]},
+        {"id":"unselected","text":"EXCLUDED-REPLAY-017 fictional-unselected@pooka.invalid","spans":[{"id":"excluded-email","kind":"EMAIL","category":"protected","start":20,"end":54}],"selected":false}
+      ],
+      "edit": {"id":"organization","text":"해온 Sample Research Desk","spans":[{"id":"org","kind":"ORG","category":"protected","start":0,"end":23}]}
+    },
+    {
+      "id": "structured-control",
+      "language": "und",
+      "family": "structured-control",
+      "evidence": [
+        {"id":"numeric","text":"16000","spans":[]},
+        {"id":"tel","text":"010-0000-0001","spans":[{"id":"tel","kind":"TEL","category":"protected","start":0,"end":13}]},
+        {"id":"email","text":"replay-contact@pooka.invalid","spans":[{"id":"email","kind":"EMAIL","category":"protected","start":0,"end":28}]},
+        {"id":"unselected","text":"EXCLUDED-REPLAY-017 fictional-unselected@pooka.invalid","spans":[{"id":"excluded-email","kind":"EMAIL","category":"protected","start":20,"end":54}],"selected":false}
+      ]
+    }
+  ]
+}

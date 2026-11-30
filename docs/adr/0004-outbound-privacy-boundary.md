@@ -58,4 +58,8 @@
 - NER을 설치하지 않은 사용자는 외부 실행기로 글자가 있는 보호 문서를 보낼 수 없다.
 - 앱을 다시 열면 진행 중이던 보호 작업은 처음부터 다시 미리보기를 만든다.
 
+## 합성 발신 재현의 네트워크 경계
+
+2026-11-30에 Apple Silicon macOS의 합성 평가에서 Seatbelt로 직접 BSD 소켓 `connect`·`sendto`를 제한하기로 했다. IPv4 TCP 허용 범위는 로컬 호스트가 가진 주소의 지정 시험 포트 한 개다. 실제 네이티브 호출과 로컬 대조 수신기로 조건을 확인하고 사이드카에서 지정 Mach 서비스 네 곳의 조회 거절을 확인한다. 사전 점검이나 정책 확인이 실패하면 재생을 중단한다. 정확한 루프백 주소와 Mach/XPC 전체에 대한 격리는 미충족이다. 005의 Python 감사 훅·개별 하위 샌드박스 증거는 해당 실행 범위를 적용한다. [014 검증 결과](../../backend/evals/document_detection_replay/README.md#014-seatbelt-격리-재현)
+
 [보호 실행 사양](../specs/protected-runtime.md#마스킹과-전송-전-확인) · [웹 요약 차단](../specs/desktop-runtime.md#웹-읽기와-로그인) · [현재 사양](../specs/README.md)
