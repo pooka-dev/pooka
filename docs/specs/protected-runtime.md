@@ -117,11 +117,13 @@ pooka 백엔드와 독립 설치용 `pooka-pipeline-privacy`는 `regex`를 직�
 
 ### 보호 열의 채움 문자 셀
 
-서버는 저장된 XLSX 보호 열의 대상 데이터 셀에서 `expected_value`, `formatted_value`와 선택한 버전의 XLSX에서 다시 읽은 원시 값을 확인한다. 편집 리비전이 선택된 경우 검증한 그 사본을 읽는다. 세 표현이 각각 비어 있지 않은 문자열이고 모든 문자가 공용 제외 집합(`is_ignorable_gap`)에 속하면 해당 셀에는 등록할 보호값이 없다고 판정한다. XLSX 승인과 같은 값 비교를 적용해 원시 값과 저장된 기대값이 일치하지 않으면 `VERSION_CONFLICT`를 반환한다. 필요한 표시값을 확인할 수 없으면 `COLUMN_DISPLAY_UNKNOWN`을 반환한다.
+서버는 XLSX 보호 열의 대상 데이터 셀에서 저장된 `expected_value`와 `formatted_value`를 확인하고, 선택한 XLSX의 원시 값을 다시 읽어 기대값과 대조한다. 편집 리비전이 선택된 경우 검증한 그 사본을 읽는다. 기본 OOXML 읽기에서 문자열의 표시값은 원시 문자열이다. Excel의 사용자 지정 텍스트 서식은 재현하지 않는다. XLSX 승인과 같은 값 비교를 적용해 원시 값과 저장된 기대값이 일치하지 않으면 `VERSION_CONFLICT`, 필요한 표시값을 확인할 수 없으면 `COLUMN_DISPLAY_UNKNOWN`을 반환한다.
+
+기대값·표시값·다시 읽은 원시 값이 각각 비어 있지 않고 한글 채움 문자(U+115F, U+1160, U+3164, U+FFA0)와 폭 없는 공백(U+200B)으로만 구성되면 등록할 보호값이 없다고 판정한다. 이 다섯 문자는 공용 제외 집합(`is_ignorable_gap`)에 속한다. 태그 문자, 변이 선택자 또는 양방향 텍스트 제어 문자가 하나라도 있거나, 공용 제외 문자로만 구성된 표현에 이 다섯 문자 외의 문자가 있으면 `UNSUPPORTED_PROTECTED_CELL_CONTROL`로 차단한다.
 
 미리보기 API는 판정된 셀을 기기 내 응답의 `skipped_protected_cells`에 담는다. 각 항목은 `field: "target"`, `target_ref`, 1부터 시작하는 `row`와 Excel 열 문자 `column`으로 식별한다. 앱은 발신 투영에서 해당 셀의 **현재 값** 조각 전체를 빼고 기존 대상 설명과 참조는 보존한다. 이 목록과 제외된 문자 배열·길이는 발신 본문에 들어가지 않는다. 원본, 로컬 편집 리비전, 승인 값과 확정본은 보존한다.
 
-제외 문자가 있던 표현의 나머지가 공백이나 구분자뿐이거나 한 글자만 남으면, HTTP 422 `PROTECTION_BLOCKED`의 `error.details.reason`에 `SHORT_PROTECTED_CELL_RESIDUAL`을 반환한다. `locations`는 같은 기기 내 좌표 형식이며 `location_count`와 `guidance`를 함께 제공한다. 이 검사는 금고와 실행권을 만들기 전에 멈추므로 작업은 `READY`이고 모델 호출은 0회다. 사용자는 해당 셀을 바로잡거나 실제로 비운 뒤 검토를 다시 준비한다. 채움 문자 사이에 실제 이름이나 그 밖의 값이 남는 셀은 기존 가림과 전송 전 검사를 거친다. [문서 API 회귀](../../backend/tests/test_document_workflow.py)
+제외 문자가 있던 표현의 나머지가 공백·구두점·기호뿐이거나 앞뒤 공백을 뺀 한 글자만 남으면 `SHORT_PROTECTED_CELL_RESIDUAL`로 차단한다. 두 차단 사유는 HTTP 422 `PROTECTION_BLOCKED`의 `error.details.reason`으로 전달한다. `locations`는 같은 기기 내 좌표 형식이며 `location_count`와 `guidance`를 함께 제공한다. 검사는 금고와 실행권을 만들기 전에 멈추므로 작업은 `READY`이고 모델 호출은 0회다. 사용자는 해당 셀을 바로잡거나 실제로 비운 뒤 검토를 다시 준비한다. 위 차단 조건에 해당하지 않는 실제 이름과 값은 기존 가림과 전송 전 검사를 거친다. [문서 API 회귀](../../backend/tests/test_document_workflow.py)
 
 ### 알려진 한계
 

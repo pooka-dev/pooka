@@ -80,13 +80,15 @@
 
 ## 보호 열 규칙 해제 API
 
-인증된 방 소유자는 `READY` 작업의 `GET /runs/{run_id}/column-rules`에서 최신 보호 열 설정과 `revision`을 읽습니다. 기존 `DELETE /runs/{run_id}/column-rules/{target_ref}`는 JSON 본문 `{"confirm":true,"expected_revision":"<revision>"}`을 받습니다. 확인 또는 리비전이 없으면 HTTP 422 `COLUMN_RULE_CONFIRMATION_REQUIRED`입니다. 현재 활성 규칙의 리비전이 다르거나 이미 해제됐으면 HTTP 409 `COLUMN_RULE_CHANGED`이며 설정을 다시 읽어야 합니다.
+인증된 방 소유자는 `READY` 작업의 `GET /runs/{run_id}/column-rules`에서 최신 보호 열 설정과 `revision`을 읽습니다. `PUT /runs/{run_id}/column-rules/{target_ref}`는 저장할 때 읽어 둔 `expected_revision`을 비교합니다. 처음 저장할 때는 `null`, 해제한 열을 다시 설정할 때는 해제 후의 리비전을 보냅니다.
 
-성공 응답의 `rules`는 갱신된 열 설정입니다. `impact`에는 `conversation_id`, `workbook_id`, `sheet`, `column`, 해당 열에 속한 이번 작업의 `target_refs`, `subsequent_runs: "SAME_WORKBOOK_COLUMN"`, `may_leave_values_unmasked: true`가 있습니다. 규칙 해제는 같은 방·장부 계보·시트·열을 선택하는 후속 작업에 적용됩니다. 해당 규칙에만 의존하던 실제 값은 이후 본문에 남을 수 있습니다. 해제할 때 규칙 리비전도 바뀌며, 이전 승인 ID로 실행하면 `PREVIEW_EXPIRED`로 전송이 중단됩니다.
+`DELETE /runs/{run_id}/column-rules/{target_ref}`는 JSON 본문 `{"confirm":false,"expected_revision":"<revision>"}`으로 영향 범위를 조회하고, 같은 리비전에 `confirm:true`를 보내면 규칙을 해제합니다. 영향 조회는 현재 규칙과 미리보기를 보존합니다. 확인 값이나 리비전이 없으면 HTTP 422 `COLUMN_RULE_CONFIRMATION_REQUIRED`입니다. 저장 또는 해제 요청의 리비전이 달라졌거나 해제 대상이 이미 비활성이면 HTTP 409 `COLUMN_RULE_CHANGED`를 반환하며 설정을 다시 읽어야 합니다.
 
-화면 연결은 기존 보호 열 설정에서 해제하려는 방·장부·시트·열과 후속 실행의 영향 범위를 먼저 보여줍니다. 확인한 경우에만 `apiClient.delete(url, { body: { confirm: true, expected_revision: rule.revision } })`로 요청합니다. 발신 검토에서 차단된 경우에는 해당 셀 수정 또는 보호 열 설정을 여는 경로를 제공합니다. 취소 시 선택·직접 입력·편집본을 보존합니다. 해제 뒤에는 영향 범위의 기존 검토와 동의를 폐기하고 새 본문과 목적지를 확인받습니다.
+성공 응답의 `rules`는 현재 열 설정입니다. `impact`는 `conversation_id`, `workbook_id`, `sheet`, `column`, 이번 작업에서 해당 열에 속한 `target_refs`, 같은 열을 선택한 현재 `READY` 작업 수인 `ready_run_count`, `subsequent_runs: "SAME_WORKBOOK_COLUMN"`과 `may_leave_values_unmasked: true`를 포함합니다. 해제는 같은 방·장부 계보·시트·열을 선택하는 후속 작업에 적용되며, 해당 규칙에만 의존하던 값은 새 본문에 남을 수 있습니다.
 
-발신 검토 화면을 연결할 때 `skipped_protected_cells`를 **빈 셀로 처리** 표시로 매핑하고, `SHORT_PROTECTED_CELL_RESIDUAL`의 `locations`는 셀 수정 위치로 연결합니다. 이 오류 상세를 쓰려면 작업대 API 프록시에서 이 사유와 위치 필드를 명시적으로 전달해야 합니다. 작업대 프록시는 현재 오류 코드와 메시지를 전달합니다. [발신 미리보기와 오류 상세](protected-runtime.md#보호-열의-채움-문자-셀)
+기존 보호 열 설정의 **보호 열 해제**를 열면 앱이 영향 범위를 조회해 방·장부·시트·열, 준비 상태의 작업 수와 후속 실행 영향을 표시합니다. 취소하면 적용 중인 규칙과 편집본·선택·검토 상태를 보존하고 해제 버튼으로 초점을 돌립니다. 확인하면 바뀐 규칙을 표시하고 열 선택으로 초점을 옮깁니다. 저장과 해제는 리비전을 갱신하고 커밋 뒤 영향 범위의 기존 미리보기를 메모리에서 폐기합니다. 이전 승인 ID로 실행하면 `PREVIEW_EXPIRED`로 전송이 중단됩니다. 화면에서 새 본문과 목적지를 검토하고 동의할 수 있습니다. [공용 API 검증 자료](../../test-fixtures/column-rule-removal.json)
+
+발신 검토 화면을 연결할 때 `skipped_protected_cells`를 **빈 셀로 처리** 표시로 매핑하고, 셀 차단 사유의 `locations`는 셀 수정 위치로 연결합니다. 이 오류 상세를 쓰려면 작업대 API 프록시에서 허용한 사유와 위치 필드를 명시적으로 전달해야 합니다. 작업대 프록시는 현재 오류 코드와 메시지를 전달합니다. [발신 미리보기와 오류 상세](protected-runtime.md#보호-열의-채움-문자-셀)
 
 ## 이미지 공지
 
