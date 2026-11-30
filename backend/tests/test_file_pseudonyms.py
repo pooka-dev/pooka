@@ -722,10 +722,26 @@ def test_hwpx_removed_author_protects_body_and_utf16_preview(preview_value: str)
         assert _PREVIEW_PUBLIC in archive.read(_PREVIEW).decode("utf-16")
 
 
+_EDITOR_REPETITION_PARTS = (
+    "section",
+    "preview-le",
+    "preview-be",
+    "preview-utf8",
+    "document",
+    "comments",
+    "core",
+    "header",
+)
+
+
 def _editor_repetition_sample(part: str, term: str, text: str) -> tuple[str, bytes, str, str]:
-    if part in {"section", "preview-le", "preview-be"}:
-        preview_encoding = "utf-16-be" if part == "preview-be" else "utf-16-le"
-        bom = BOM_UTF16_BE if part == "preview-be" else BOM_UTF16_LE
+    preview_formats = {
+        "preview-le": (BOM_UTF16_LE, "utf-16-le"),
+        "preview-be": (BOM_UTF16_BE, "utf-16-be"),
+        "preview-utf8": (b"", "utf-8"),
+    }
+    if part == "section" or part in preview_formats:
+        bom, preview_encoding = preview_formats.get(part, preview_formats["preview-le"])
         preview_text = text if part != "section" else _PREVIEW_PUBLIC
         source = _hwpx_editor_sample(bom + preview_text.encode(preview_encoding))
         with ZipFile(io.BytesIO(source)) as archive:
@@ -761,7 +777,10 @@ def _editor_repetition_sample(part: str, term: str, text: str) -> tuple[str, byt
                 _WORD_AUTHOR.encode(), b""
             ),
         }
-        if part == "comments":
+        if part == "document":
+            path = "word/document.xml"
+            changes[path] = changes[path].replace(_WORD_PUBLISHED.encode(), text.encode())
+        elif part == "comments":
             path = "word/comments.xml"
             changes[path] = changes[path].replace(b"Public comment", text.encode())
         elif part == "core":
@@ -790,9 +809,7 @@ def _editor_repetition_sample(part: str, term: str, text: str) -> tuple[str, byt
     return ".docx", _with_office_parts(source, changes), path, "utf-8"
 
 
-@pytest.mark.parametrize(
-    "part", ["section", "preview-le", "preview-be", "comments", "core", "header"]
-)
+@pytest.mark.parametrize("part", _EDITOR_REPETITION_PARTS)
 @pytest.mark.parametrize(
     ("term", "prefix", "private", "suffix", "block"),
     [
@@ -834,10 +851,62 @@ def test_editor_residue_checks_full_value_without_boundaries(
     assert not vault.entries
 
 
+@pytest.mark.parametrize("part", _EDITOR_REPETITION_PARTS)
+@pytest.mark.parametrize("ending", ["이랑", "조차", "까지", "이었다"])
+def test_editor_extended_hangul_endings_block_in_each_part(part: str, ending: str) -> None:
+    file_type, source, _, _ = _editor_repetition_sample(part, "가상희령", f"공개 희령{ending} 참여")
+    vault = Vault()
+    with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+        mask(source, file_type, detect=lambda _: [], vault=vault)
+    assert not vault.entries
+
+
 @pytest.mark.parametrize(
     ("term", "part", "suffix"),
     [
-        *(("가상희령", "희령", suffix) for suffix in ("이", "에게", "께서", "이가", "님", "씨")),
+        *(
+            ("가상희령", "희령", suffix)
+            for suffix in (
+                "이",
+                "에게",
+                "께서",
+                "이가",
+                "님",
+                "씨",
+                "이랑",
+                "랑",
+                "조차",
+                "까지",
+                "마저",
+                "부터",
+                "처럼",
+                "보다",
+                "하고",
+                "이나",
+                "나",
+                "이며",
+                "이고",
+                "이라",
+                "라고",
+                "이라고",
+                "이야",
+                "야",
+                "에게서",
+                "한테서",
+                "께서는",
+                "께서도",
+                "이란",
+                "란",
+                "이든",
+                "든",
+                "이면",
+                "면",
+                "이었",
+                "였",
+                "이었다",
+                "였다",
+            )
+        ),
         *(("Fictional Qzravel", "qzravel", suffix) for suffix in ("s", "es", "ed", "ing", "'s")),
     ],
 )
