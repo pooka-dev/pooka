@@ -3,9 +3,11 @@
 import csv
 import io
 import re
-from collections.abc import Callable
+from bisect import bisect_right
+from collections.abc import Iterator
+from itertools import accumulate
 from pathlib import PurePosixPath
-from typing import Protocol
+from typing import NamedTuple, Protocol
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
 import lxml.etree as etree
@@ -19,6 +21,19 @@ _XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 _WORD_HYPHENS = {_W + "softHyphen": "", _W + "noBreakHyphen": "-"}
 _WORD_BREAKS = {_W + name for name in ("tab", "ptab", "br", "cr", "sym")}
 _X = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_EXCEL_HEADERS = {
+    _X + name
+    for name in ("oddHeader", "evenHeader", "firstHeader", "oddFooter", "evenFooter", "firstFooter")
+}
+_EXCEL_HEADER_MARKER = re.compile(r"&|_[xX][0-9a-fA-F]{4}_")
+_EXCEL_HEADER_CODE = re.compile(
+    r'&(?:(?P<section>[LCR])|(?P<ampersand>&)|"(?P<font>[^"&\x00-\x1f]+)"'
+    r"|(?P<number>[0-9]{1,3}(?![0-9]))|(?:[PN])?(?P<offset>[+-][0-9]+)"
+    r"|K(?P<color>[0-9]{2}[+-][0-9]{2}|[0-9a-fA-F]{6})|[PNDTFZAGBIUSEXYOH])"
+)
+_EXCEL_HEADER_WHITESPACE = {"_x0009_": "\t", "_x000a_": "\n", "_x000d_": "\r"}
+_EXCEL_HEADER_FONT_STYLES = {"bold", "italic", "regular", "italic bold", "bold italic"}
+_EXCEL_HEADER_MAX_CHARS = 255
 _HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
 _HWP = "http://www.hancom.co.kr/hwpml/2011/"
 _HH = "{" + _HWP + "head}"
@@ -354,12 +369,6 @@ _CONTENT = {
     _W + "delText",
     _X + "t",
     _HP + "t",
-    _X + "oddHeader",
-    _X + "evenHeader",
-    _X + "firstHeader",
-    _X + "oddFooter",
-    _X + "evenFooter",
-    _X + "firstFooter",
 }
 _TEXT_NAMES = {
     "title",
@@ -379,7 +388,12 @@ _GROUPS = {
 }
 
 Edits = list[tuple[int, int, str]]
-Transform = Callable[[str, bool], Edits]
+
+
+class Transform(Protocol):
+    def __call__(
+        self, text: str, mutable: bool, /, *, run_boundaries: tuple[int, ...] = ()
+    ) -> Edits: ...
 
 
 class InspectStructure(Protocol):
@@ -710,6 +724,97 @@ def _replace_group(nodes: list[etree._Element], transform: Transform) -> None:
         offset = limit
 
 
+class _HeaderRun(NamedTuple):
+    text: str
+    start: int
+    end: int
+
+
+def _excel_header_codes(text: str) -> Iterator[re.Match[str]]:
+    if len(text.encode("utf-16-le")) > 2 * _EXCEL_HEADER_MAX_CHARS:
+        raise _unsupported()
+    cursor = 0
+    while marker := _EXCEL_HEADER_MARKER.search(text, cursor):
+        if marker[0] == "&":
+            code = _EXCEL_HEADER_CODE.match(text, marker.start())
+            if code is None:
+                raise _unsupported()
+        elif marker[0].lower() in _EXCEL_HEADER_WHITESPACE:
+            code = marker
+        else:
+            raise _unsupported()
+        yield code
+        cursor = code.end()
+
+
+def _inspect_header_font(
+    font: str, transform: Transform, inspect_structure: InspectStructure
+) -> None:
+    name, comma, style = font.partition(",")
+    if (
+        not name.strip()
+        or (comma and (not style.strip() or "," in style))
+        or _EXCEL_HEADER_MARKER.search(font)
+    ):
+        raise _unsupported()
+    if (name in _STANDARD_FONTS or name in {"-", "+"}) and (
+        not comma or style.casefold() in _EXCEL_HEADER_FONT_STYLES
+    ):
+        inspect_structure(font)
+    else:
+        transform(font, False)
+
+
+def _replace_excel_header(
+    text: str, transform: Transform, inspect_structure: InspectStructure
+) -> str:
+    codes = list(_excel_header_codes(text))
+    sections: dict[str, list[_HeaderRun]] = {}
+    section = "C"
+    cursor = 0
+    for code in codes:
+        if cursor < code.start():
+            sections.setdefault(section, []).append(
+                _HeaderRun(text[cursor : code.start()], cursor, code.start())
+            )
+        cursor = code.end()
+        if code.re is _EXCEL_HEADER_MARKER:
+            char = _EXCEL_HEADER_WHITESPACE[code[0].lower()]
+        elif code["ampersand"]:
+            char = "&"
+        else:
+            if code["section"]:
+                section = code["section"]
+            if font := code["font"]:
+                _inspect_header_font(font, transform, inspect_structure)
+            elif number := code["number"] or code["offset"] or code["color"]:
+                inspect_structure(number)
+            continue
+        sections.setdefault(section, []).append(_HeaderRun(char, code.start(), cursor))
+    if cursor < len(text):
+        sections.setdefault(section, []).append(_HeaderRun(text[cursor:], cursor, len(text)))
+
+    edits = []
+    for runs in sections.values():
+        logical = "".join(run.text for run in runs)
+        run_ends = tuple(accumulate(len(run.text) for run in runs))
+        for start, end, replacement in transform(logical, True, run_boundaries=run_ends[:-1]):
+            index = bisect_right(run_ends, start)
+            run = runs[index]
+            if end > run_ends[index] or run.end - run.start != len(run.text) or "&" in replacement:
+                raise _unsupported()
+            offset = run.end - run_ends[index]
+            edits.append((start + offset, end + offset, replacement))
+
+    if not edits:
+        return text
+    result = _apply(text, sorted(edits))
+    # A restored digit could extend a preceding size or page-offset code.
+    if [code[0] for code in _excel_header_codes(result)] != [code[0] for code in codes]:
+        raise _unsupported()
+    return result
+
+
 def _xml(
     raw: bytes,
     name: str,
@@ -799,7 +904,20 @@ def _xml(
                 edits = transform(val, editable)
                 if edits:
                     node.set(key, _apply(val, edits))
-        if (
+        if node.tag in _EXCEL_HEADERS:
+            parent = node.getparent()
+            if (
+                not name.startswith("xl/worksheets/")
+                or parent is None
+                or parent.tag != _X + "headerFooter"
+                or parent.getparent() is not root
+                or root.tag != _X + "worksheet"
+                or len(node)
+            ):
+                raise _unsupported()
+            if node.text:
+                node.text = _replace_excel_header(node.text, transform, inspect_structure)
+        elif (
             node not in handled
             and node.text
             and node.text.strip()

@@ -1,6 +1,7 @@
 """Byte-in, byte-out file pseudonyms. Trust in the supplied detector belongs to the caller."""
 
 import re
+from bisect import bisect_right
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from uuid import uuid4
@@ -53,15 +54,45 @@ def _verified_spans(text: str, detect: Detector) -> Iterable[tuple[int, int]]:
         yield start, end
 
 
+def _spans_across_runs(
+    text: str, detect: Detector, run_boundaries: tuple[int, ...]
+) -> Iterable[tuple[int, int]]:
+    if not run_boundaries:
+        return _verified_spans(text, detect)
+
+    candidates = list(_verified_spans(text, detect))
+    offset = 0
+    # Joining runs can hide a boundary used by a detector, for example digits after &P.
+    for limit in (*run_boundaries, len(text)):
+        candidates.extend(
+            (start + offset, end + offset)
+            for start, end in _verified_spans(text[offset:limit], detect)
+        )
+        offset = limit
+
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(candidates):
+        if merged and start < merged[-1][1]:
+            left, right = merged[-1]
+            merged[-1] = (left, max(right, end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
 def _check_size(data: bytes) -> None:
     if not data or len(data) > MAX_BYTES:
         raise FileProtectionError("파일이 비어 있거나 보호 크기 한도를 초과했습니다.")
 
 
+def _skip_text(text: str, mutable: bool, *, run_boundaries: tuple[int, ...] = ()) -> Edits:
+    return []
+
+
 def validate(data: bytes, suffix: str) -> None:
     """Validate the supported file representation before other local operations."""
     _check_size(data)
-    rewrite(data, suffix, lambda text, mutable: [])
+    rewrite(data, suffix, _skip_text)
 
 
 def mask(
@@ -79,7 +110,13 @@ def mask(
     inspected = 0
     working = Vault(vault.entries)
 
-    def transform(text: str, mutable: bool, detector: Detector = detect) -> Edits:
+    def transform(
+        text: str,
+        mutable: bool,
+        detector: Detector = detect,
+        *,
+        run_boundaries: tuple[int, ...] = (),
+    ) -> Edits:
         nonlocal changed, inspected
         inspected += len(text)
         if inspected > _MAX_TEXT:
@@ -87,11 +124,16 @@ def mask(
         if RESERVED.search(text):
             raise FileProtectionError("문서에 예약된 파일 가명 표기가 있습니다.")
         edits = []
-        for start, end in _verified_spans(text, detector):
+        for start, end in _spans_across_runs(text, detector, run_boundaries):
             if not mutable:
                 raise FileProtectionError("안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.")
-            edits.append((start, end, working.put(text[start:end])))
-            changed += 1
+            # Each original run needs an independently restorable replacement.
+            first = bisect_right(run_boundaries, start)
+            last = bisect_right(run_boundaries, end - 1)
+            for limit in (*run_boundaries[first:last], end):
+                edits.append((start, limit, working.put(text[start:limit])))
+                start = limit
+                changed += 1
         return edits
 
     def inspect_structure(text: str, *, sequence: str | None = None) -> None:
@@ -129,14 +171,22 @@ def verify(
     """Reparse the exact candidate output and reject residual values and foreign tokens."""
     _check_size(data)
 
-    def inspect(text: str, mutable: bool) -> Edits:
+    def inspect(text: str, mutable: bool, *, run_boundaries: tuple[int, ...] = ()) -> Edits:
+        def inspect_gap(start: int, end: int) -> None:
+            boundaries = tuple(offset - start for offset in run_boundaries if start < offset < end)
+            _inspect_plain(text[start:end], detect, boundaries)
+
         cursor = 0
         for match in TOKEN.finditer(text):
-            if not mutable or match[0] not in vault.entries:
+            if (
+                not mutable
+                or match[0] not in vault.entries
+                or _crosses_boundary(match, run_boundaries)
+            ):
                 raise FileProtectionError("검사할 수 없는 가명 표기가 있습니다.")
-            _inspect_plain(text[cursor : match.start()], detect)
+            inspect_gap(cursor, match.start())
             cursor = match.end()
-        _inspect_plain(text[cursor:], detect)
+        inspect_gap(cursor, len(text))
         return []
 
     def inspect_structure(text: str, *, sequence: str | None = None) -> None:
@@ -154,9 +204,15 @@ def verify(
         raise FileProtectionError("검사한 형식의 가명 사본이 아닙니다. 새 가명 사본을 만드세요.")
 
 
-def _inspect_plain(text: str, detect: Detector) -> None:
-    if RESERVED.search(text) or any(_verified_spans(text, detect)):
+def _inspect_plain(text: str, detect: Detector, run_boundaries: tuple[int, ...] = ()) -> None:
+    if RESERVED.search(text) or any(_spans_across_runs(text, detect, run_boundaries)):
         raise FileProtectionError("가명 사본에 가려지지 않은 값이 남아 있습니다.")
+
+
+def _crosses_boundary(match: re.Match[str], run_boundaries: tuple[int, ...]) -> bool:
+    return bisect_right(run_boundaries, match.start()) < bisect_right(
+        run_boundaries, match.end() - 1
+    )
 
 
 def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
@@ -165,13 +221,13 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
     changed = 0
     unresolved = 0
 
-    def transform(text: str, mutable: bool) -> Edits:
+    def transform(text: str, mutable: bool, *, run_boundaries: tuple[int, ...] = ()) -> Edits:
         nonlocal changed, unresolved
         unresolved += len(RESERVED.findall(TOKEN.sub("", text)))
         edits = []
         for match in TOKEN.finditer(text):
             value = vault.entries.get(match[0]) if mutable else None
-            if value is None:
+            if value is None or _crosses_boundary(match, run_boundaries):
                 unresolved += 1
             else:
                 changed += 1

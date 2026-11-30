@@ -234,7 +234,7 @@ def _header_detector(text: str) -> list[tuple[int, int]]:
     return [
         match.span()
         for match in re.finditer(
-            r"(?<=&)[LCRPNDTFABiUEXSY]|excel-header@example\.test|김민수|홍길동", text
+            r"(?<=&)[LCRPNDTFABIUEXSY]|excel-header@example\.test|김민수|홍길동", text
         )
     ]
 
@@ -290,7 +290,11 @@ def test_excel_header_masks_each_section_and_preserves_excel_syntax(
 
 
 @pytest.mark.parametrize(
-    "codes", ['&L&C&R&P&N&D&T&F&A&B&I&U&S&E&X&Y&"맑은 고딕,Bold Italic"&12&&', "&C&KFF0000"]
+    "codes",
+    [
+        '&L&C&R&P&N&D&T&F&A&B&I&U&S&E&X&Y&"맑은 고딕,Bold Italic"&12&&',
+        '&C&KFF0000&K04+50&P+2&N-1&P-&N&"-"&Z&G',
+    ],
 )
 def test_excel_header_with_only_control_codes_preserves_canonical_bytes(
     codes: str, workbook_with_header: Callable[[str, str], bytes]
@@ -342,7 +346,26 @@ def test_excel_header_detects_literal_ampersand_and_blocks_unsafe_edit(
         verify(source, ".xlsx", detect=detector, vault=vault)
 
 
-@pytest.mark.parametrize("code", ["&Q", "&", '&"Arial,Bold', '&"Arial,",', "&K00G000", "&1234"])
+def test_excel_header_keeps_phone_boundary_before_page_field(
+    workbook_with_header: Callable[[str, str], bytes],
+) -> None:
+    def detector(text: str) -> list[tuple[int, int]]:
+        with service.DocumentVault() as terms:
+            return service._detected_spans(text, terms, use_ner=False)
+
+    source = workbook_with_header("oddHeader", "&C010-0000-9876&P012")
+    vault = Vault()
+    with pytest.raises(FileProtectionError):
+        verify(source, ".xlsx", detect=detector, vault=vault)
+    copy, report = mask(source, ".xlsx", detect=detector, vault=vault)
+    assert report.changed == 1
+    assert _header_text(copy, "oddHeader") == "&C" + next(iter(vault.entries)) + "&P012"
+    _assert_header_roundtrip(source, copy, vault, detector, "010-", "0000-9876")
+
+
+@pytest.mark.parametrize(
+    "code", ["&Q", "&", '&"Arial,Bold', '&"Arial,",', "&K00G000", "&1234", "_x0026_C"]
+)
 def test_excel_header_rejects_unknown_or_malformed_codes(
     code: str, workbook_with_header: Callable[[str, str], bytes]
 ) -> None:
@@ -385,6 +408,41 @@ def test_excel_header_rejects_tokens_split_by_codes(
     restored, report = restore(source, ".xlsx", vault=vault)
     assert restored == source
     assert report.changed == 0 and report.unresolved == 1
+
+
+def test_excel_header_restore_rejects_value_that_extends_a_control_code(
+    workbook_with_header: Callable[[str, str], bytes],
+) -> None:
+    vault = Vault()
+    token = vault.put("2")
+    source = workbook_with_header("oddHeader", f"&C&12{token}")
+    with pytest.raises(FileProtectionError):
+        restore(source, ".xlsx", vault=vault)
+
+
+def test_excel_header_mask_rejects_replacements_that_exceed_excel_limit(
+    workbook_with_header: Callable[[str, str], bytes],
+) -> None:
+    source = workbook_with_header("oddHeader", "&C김&B민&I수&U홍&S길&E동")
+
+    def detector(text: str) -> list[tuple[int, int]]:
+        return [(0, len(text))] if text == "김민수홍길동" else []
+
+    vault = Vault()
+    with pytest.raises(FileProtectionError):
+        mask(source, ".xlsx", detect=detector, vault=vault)
+    assert not vault.entries
+
+
+def test_excel_header_mask_preserves_escaped_line_break_and_compiles_same_runs(
+    workbook_with_header: Callable[[str, str], bytes],
+) -> None:
+    source = workbook_with_header("oddHeader", f"&C안내_x000A_{_HEADER_EMAIL}")
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=_header_detector, vault=vault)
+    assert report.changed == 1
+    assert _header_text(copy, "oddHeader") == "&C안내_x000A_" + next(iter(vault.entries))
+    _assert_header_roundtrip(source, copy, vault, _header_detector, "excel-header", "example.test")
 
 
 def test_excel_header_masks_split_names_with_the_pinned_ner(
