@@ -40,18 +40,11 @@ export default defineConfig({
 
   /* Configure projects for major browsers */
   projects: [
-    /* Authentication setup - runs first */
-    {
-      name: "setup",
-      testMatch: /.*\.setup\.ts/,
-    },
-
     {
       name: "chromium",
       use: {
         ...devices["Desktop Chrome"],
       },
-      dependencies: ["setup"],
     },
 
     {
@@ -59,7 +52,6 @@ export default defineConfig({
       use: {
         ...devices["Desktop Firefox"],
       },
-      dependencies: ["setup"],
     },
 
     {
@@ -67,7 +59,6 @@ export default defineConfig({
       use: {
         ...devices["Desktop Safari"],
       },
-      dependencies: ["setup"],
     },
 
     /* Test against mobile viewports. */
@@ -76,14 +67,12 @@ export default defineConfig({
       use: {
         ...devices["Pixel 5"],
       },
-      dependencies: ["setup"],
     },
     {
       name: "Mobile Safari",
       use: {
         ...devices["iPhone 12"],
       },
-      dependencies: ["setup"],
     },
   ],
 
