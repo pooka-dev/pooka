@@ -7,6 +7,7 @@ import dynamic from "next/dynamic";
 import { FileSpreadsheet, PanelRight } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { ControlTooltip } from "@/components/ui/tooltip";
 import { useConversations } from "@/hooks";
 import { useSavedRoomMessages } from "./saved-room-messages";
 import {
@@ -29,7 +30,7 @@ import { ChatEmptyState } from "./chat-empty-state";
 import { ConversationSidebar } from "./conversation-sidebar";
 import { PaneDivider } from "./pane-divider";
 import { useWorkspacePanels, type WorkspacePane } from "./workspace-panels";
-import { RoomListOpener } from "./room-list-toggle";
+import { RoomListToggle } from "./room-list-toggle";
 import { WorkspaceBackButton } from "./workspace-back-button";
 import { useChatHistory } from "./use-chat-history";
 import { AppearanceSettingsButton } from "@/components/settings/appearance-settings-button";
@@ -282,6 +283,7 @@ export function ChatContainer({
   const panels = useWorkspacePanels(workspace, {
     rooms: showRooms, preview: detailOpen && !scheduleOpen, files: workspaceFilesOpen && !scheduleOpen,
   });
+  const roomListAction = panels.rooms ? undefined : panels.compact ? "open" : "expand";
   const filesParked = !panels.files && (sourcesOpen || (detailOpen && !filesSheetOpen));
   const previewParked = !panels.preview && (sourcesOpen || (workspaceFilesOpen && !panels.files && filesSheetOpen));
   useEffect(() => { if (panels.files) setFilesSheetOpen(false); }, [panels.files]);
@@ -304,7 +306,7 @@ export function ChatContainer({
   return (
     <div ref={workspace} className="flex min-h-0 min-w-0 flex-1">
       {showRooms && (
-        <ConversationSidebar width={panels.rooms ? panels.widths.roomWidth : undefined}
+        <ConversationSidebar docked={panels.rooms} width={panels.rooms ? panels.widths.roomWidth : undefined}
           scheduleActive={scheduleOpen} onSchedule={() => showSchedules()}
           onShowConversations={() => setScheduleOpen(false)} />
       )}
@@ -348,7 +350,7 @@ export function ChatContainer({
                 <>
                   {scheduleOpen && (
                     <ScheduleView
-                      reserveWindowControls={!panels.rooms}
+                      roomListAction={roomListAction}
                       rooms={conversations}
                       roomId={scheduleRoom ?? currentConversationId ?? conversations[0]?.id ?? ""}
                       target={scheduleTarget}
@@ -367,13 +369,13 @@ export function ChatContainer({
                   )}
                   <section
                     aria-label={ui("에이전트 대화")}
-                    data-native-chat-header-area={panels.rooms ? undefined : ""}
                     data-reading-width={readingWidth}
                     className={`${styles.readingRegion} ${scheduleOpen ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 flex-col`}
                   >
-                    <header data-workspace-toolbar="chat" className={`${styles.toolbar} ${styles.chatToolbar} flex shrink-0 items-center justify-between gap-2 px-3`}>
+                    <header data-workspace-toolbar="chat" data-native-primary-toolbar={!!roomListAction || undefined}
+                      className={`${styles.toolbar} flex shrink-0 items-center justify-between gap-2 px-3`}>
                       <div className="flex min-w-0 items-center gap-2">
-                        <RoomListOpener />
+                        {roomListAction && <RoomListToggle action={roomListAction} />}
                         <WorkspaceBackButton onBack={history.previous ? goBack : undefined} />
                         <h1
                           data-chat-room-heading
@@ -388,27 +390,32 @@ export function ChatContainer({
                       <div className={`${styles.toolbarActions} text-muted-foreground flex shrink-0 items-center justify-end gap-0.5`}>
                         <Attention labelClassName={styles.toolbarLabel} onChoose={openAttention} />
                         {currentConversationId && (
-                        <Button
-                          ref={headerWorkbenchButton}
-                          type="button"
-                          variant="ghost"
-                          size="compact"
-                          aria-label={ui("문서 작업 열기")}
-                          title={ui("문서 작업 열기")}
-                          aria-haspopup="dialog"
-                          onClick={openWorkbench}
-                        >
-                          <FileSpreadsheet aria-hidden="true" />
-                          <span className={styles.toolbarLabel}>{ui("문서 작업")}</span>
-                        </Button>
+                          <ControlTooltip label={ui("문서 작업 열기")}>
+                            <Button
+                              ref={headerWorkbenchButton}
+                              type="button"
+                              variant="ghost"
+                              size="compact"
+                              aria-label={ui("문서 작업 열기")}
+                              aria-haspopup="dialog"
+                              onClick={openWorkbench}
+                            >
+                              <FileSpreadsheet aria-hidden="true" />
+                              <span className={styles.toolbarLabel}>{ui("문서 작업")}</span>
+                            </Button>
+                          </ControlTooltip>
                         )}
                         {!scriptedDemo && <div ref={setCliToolbar} className={`${styles.toolbarPortal} contents`} />}
                         <AppearanceSettingsButton compact />
-                        {currentConversationId && <Button type="button" size="icon-sm" variant="ghost"
-                          ref={workspaceFilesButton} aria-label={ui("작업 파일")} title={ui("작업 파일")}
-                          aria-expanded={workspaceFilesOpen && !filesParked} onClick={toggleWorkspaceFiles}>
-                          <PanelRight aria-hidden="true" />
-                        </Button>}
+                        {currentConversationId && (
+                          <ControlTooltip label={ui("작업 파일")}>
+                            <Button type="button" size="icon-sm" variant="ghost"
+                              ref={workspaceFilesButton} aria-label={ui("작업 파일")}
+                              aria-expanded={workspaceFilesOpen && !filesParked} onClick={toggleWorkspaceFiles}>
+                              <PanelRight aria-hidden="true" />
+                            </Button>
+                          </ControlTooltip>
+                        )}
                       </div>
                     </header>
                     {scriptedDemo ? (

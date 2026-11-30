@@ -373,17 +373,17 @@ function ConversationList({
 interface ConversationSidebarProps {
   className?: string;
   width?: number;
+  docked?: boolean;
   scheduleActive?: boolean;
   onSchedule?: () => void;
   onShowConversations?: () => void;
 }
 
-export function ConversationSidebar({ className, width, scheduleActive, onSchedule, onShowConversations }: ConversationSidebarProps) {
+export function ConversationSidebar({ className, width, docked = true, scheduleActive, onSchedule, onShowConversations }: ConversationSidebarProps) {
   const ui = useWorkspaceText();
   const t = useTranslations("chat");
   const roomWidth = useWorkspaceViewStore((state) => state.roomWidth);
   const density = useWorkspaceViewStore((state) => state.density);
-  const isCollapsed = useWorkspaceViewStore((state) => state.sidebarCollapsed);
   const [view, setView] = useState<ConversationView>("active");
   const { isOpen, close } = useChatSidebarStore();
   const sidebarOpener = useRef<HTMLElement | null>(null);
@@ -405,6 +405,9 @@ export function ConversationSidebar({ className, width, scheduleActive, onSchedu
   useEffect(() => {
     fetchConversations();
   }, [fetchConversations]);
+  useEffect(() => {
+    if (docked) close();
+  }, [close, docked]);
   useEffect(() => () => useChatSidebarStore.getState().close(), []);
   // A running CLI attempt asks before the room changes (leaving stops it).
   const guard = useCliRunGuardStore((state) => state.guard);
@@ -445,13 +448,13 @@ export function ConversationSidebar({ className, width, scheduleActive, onSchedu
         aria-label={t("conversations")}
         data-room-width={roomWidth}
         data-density={density}
-        data-collapsed={isCollapsed || undefined}
+        hidden={!docked}
         style={{ width }}
         className={cn(
           styles.roomList,
-          styles.sidebar,
           styles.sidebarSurface,
           "shrink-0 flex-col",
+          docked && "flex",
           className,
         )}
       >
@@ -495,7 +498,9 @@ export function ConversationSidebar({ className, width, scheduleActive, onSchedu
                 opener.focus({ preventScroll: true });
                 if (document.activeElement === opener) return;
               }
-              Array.from(document.querySelectorAll<HTMLElement>("[data-chat-room-heading]"))
+              Array.from(document.querySelectorAll<HTMLElement>(
+                '[data-room-list-toggle="collapse"], [data-chat-room-heading]',
+              ))
                 .find((heading) => heading.getClientRects().length > 0)?.focus({ preventScroll: true });
             }}
             onEscapeKeyDown={(event) => {

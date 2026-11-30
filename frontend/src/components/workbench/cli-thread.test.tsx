@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { apiClient } from "@/lib/api-client";
 import { readCliChat, saveCliChatPreference } from "@/lib/cli-chat-preferences";
 import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
@@ -381,9 +382,11 @@ async function openRecentContext(turns: number) {
 async function send(toolbar?: HTMLElement) {
   const { container } = render(
     <QueryClientProvider client={new QueryClient()}>
-      <CliThread initialRoom={room} createRoom={vi.fn()} roomTitle="납품 공지 확인" toolbar={toolbar}>
-        {null}
-      </CliThread>
+      <TooltipProvider>
+        <CliThread initialRoom={room} createRoom={vi.fn()} roomTitle="납품 공지 확인" toolbar={toolbar}>
+          {null}
+        </CliThread>
+      </TooltipProvider>
     </QueryClientProvider>,
   );
   if (toolbar) container.prepend(toolbar);

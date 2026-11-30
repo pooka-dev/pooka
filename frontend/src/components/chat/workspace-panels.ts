@@ -43,7 +43,7 @@ export function fitWorkspacePanels(
     fitted[pane] -= reduce;
     excess -= reduce;
   }
-  return { rooms, preview, files, fitted, contentWidth, minimum };
+  return { compact, rooms, preview, files, fitted, contentWidth, minimum };
 }
 
 export function useWorkspacePanels(

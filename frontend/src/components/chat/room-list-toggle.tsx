@@ -4,10 +4,8 @@ import { useEffect } from "react";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useWorkspaceText } from "@/lib/workspace-copy";
-import { cn } from "@/lib/utils";
 import { useChatSidebarStore } from "@/stores";
 import { useWorkspaceViewStore } from "@/stores/workspace-view-store";
-import styles from "./conversation-layout.module.css";
 
 type Action = "open" | "expand" | "collapse";
 
@@ -27,8 +25,7 @@ export function RoomListToggle({ action }: { action: Action }) {
 
   return (
     <Button type="button" size="icon-sm" variant="ghost"
-      className={cn("shrink-0 pointer-coarse:size-11",
-        action === "open" && styles.listOpener, action === "expand" && styles.listRestore)}
+      className="shrink-0 pointer-coarse:size-11"
       data-room-list-toggle={action}
       data-room-list-opener={action === "open" || undefined}
       aria-label={label}
@@ -79,9 +76,4 @@ export function useRoomListShortcut() {
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
-}
-
-export function RoomListOpener() {
-  const collapsed = useWorkspaceViewStore((state) => state.sidebarCollapsed);
-  return <><RoomListToggle action="open" />{collapsed && <RoomListToggle action="expand" />}</>;
 }

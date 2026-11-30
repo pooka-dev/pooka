@@ -1,7 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { RoomListOpener } from "../chat/room-list-toggle";
+import { RoomListToggle } from "../chat/room-list-toggle";
 import { WorkspaceBackButton } from "../chat/workspace-back-button";
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import type { Conversation } from "@/types";
@@ -12,7 +12,7 @@ import { hintClass, selectClass } from "./shared";
 import styles from "../chat/conversation-layout.module.css";
 
 export function ScheduleView({
-  rooms, roomId, target, onRoomChange, onOpenDocument, controls, error, onBack, reserveWindowControls,
+  rooms, roomId, target, onRoomChange, onOpenDocument, controls, error, onBack, roomListAction,
 }: {
   rooms: Conversation[];
   roomId: string;
@@ -22,7 +22,7 @@ export function ScheduleView({
   controls?: ReactNode;
   error?: string;
   onBack?: () => void;
-  reserveWindowControls?: boolean;
+  roomListAction?: "open" | "expand";
 }) {
   const ui = useWorkspaceText();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -39,9 +39,9 @@ export function ScheduleView({
         }
       }}
     >
-      <header data-workspace-toolbar="schedule" data-native-primary-toolbar={reserveWindowControls || undefined}
+      <header data-workspace-toolbar="schedule" data-native-primary-toolbar={!!roomListAction || undefined}
         className={`${styles.toolbar} flex shrink-0 items-center gap-2 px-3`}>
-        <RoomListOpener />
+        {roomListAction && <RoomListToggle action={roomListAction} />}
         <WorkspaceBackButton onBack={onBack} />
         <h1 ref={heading} data-chat-room-heading data-schedule-heading tabIndex={-1} className="min-w-0 truncate text-sm font-semibold">
           {ui("예약 작업")}

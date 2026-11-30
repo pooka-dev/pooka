@@ -48,8 +48,7 @@
   inset-block-start: var(--native-titlebar-height, 0px);
 }
 
-:global([data-native-titlebar]) .toolbar:global([data-native-primary-toolbar]),
-:global([data-native-titlebar]) :global([data-native-chat-header-area]) > .chatToolbar {
+:global([data-native-titlebar]) .toolbar:global([data-native-primary-toolbar]) {
   padding-inline-start: var(--native-titlebar-leading);
 }
 
@@ -108,23 +107,6 @@
   min-height: var(--room-row);
 }
 
-.sidebar,
-.listRestore {
-  display: none;
-}
-
-@container pooka-chat (min-width: 48rem) {
-  .sidebar:not([data-collapsed]) {
-    display: flex;
-  }
-  .listRestore {
-    display: inline-flex;
-  }
-  .listOpener {
-    display: none;
-  }
-}
-
 @media (pointer: coarse) {
   .roomAction,
   .rowMenu {
@@ -143,7 +125,7 @@
   min-inline-size: var(--spacing-control-compact);
   gap: 0.375rem;
   padding-inline: 0.375rem;
-  font-size: var(--text-meta);
+  font-size: 0.6875rem;
   line-height: var(--text-meta--line-height);
 }
 

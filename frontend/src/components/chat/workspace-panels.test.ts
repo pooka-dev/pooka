@@ -24,7 +24,10 @@ describe("workspace panel layout", () => {
       rooms: true, preview: true, files: false,
     });
     expect(fitWorkspacePanels(720, 2, defaults, all)).toMatchObject({
-      rooms: false, preview: false, files: false,
+      compact: true, rooms: false, preview: false, files: false,
+    });
+    expect(fitWorkspacePanels(720, 0.7, defaults, all, true)).toMatchObject({
+      compact: false, rooms: true, preview: true,
     });
     expect(fitWorkspacePanels(1800, 1, defaults, all).fitted).toEqual({
       roomWidth: 240, previewWidth: 640, filesWidth: 232,

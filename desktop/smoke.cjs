@@ -670,6 +670,11 @@ async function checkDemoLayout(app, page, artifact, iframe) {
   const attention = page.getByRole("button", { name: "확인 필요", exact: true });
   assert.ok(await attention.isVisible(), "compact toolbar should retain its attention control");
   assert.equal(await attention.getByText("확인 필요").isVisible(), false);
+  const tip = page.locator("[data-control-tooltip]").getByText("확인 필요", { exact: true });
+  await attention.focus();
+  await tip.waitFor();
+  await attention.press("Escape");
+  await tip.waitFor({ state: "hidden" });
   for (const name of ["Make slides", "Show how this works", "Done for now"]) {
     const button = page.getByRole("button", { name, exact: true });
     const lines = await button.evaluate((element) => {
@@ -850,12 +855,11 @@ async function checkCliQueue(page) {
         iconSize: button.querySelector("svg").getBoundingClientRect().width,
         height: button.getBoundingClientRect().height,
       }));
-      assert.ok(Math.abs(fontSize - 12 * scale) < 0.1, `${name} should use 12px type at 100%`);
+      assert.ok(Math.abs(fontSize - 11 * scale) < 0.1, `${name} should use 11px type at 100%`);
       assert.ok(Math.abs(iconSize - 14 * scale) < 0.1, `${name} should use a 14px icon at 100%`);
       assert.ok(height >= 28 * scale - 0.1, `${name} should retain a usable pointer target`);
     }
-    const cookies = page.getByRole("button", { name: "선택 쿠키 거부" });
-    if (await cookies.isVisible()) await cookies.click();
+    assert.equal(await page.locator("#cookie-banner-title").count(), 0);
     await input.fill("첫 합성 요청");
     await page.getByRole("button", { name: "Claude Code로 보내기" }).click();
     await page.getByText("합성 실행 중", { exact: true }).waitFor();
@@ -1095,8 +1099,19 @@ test(
           const defaultFonts = await inputFonts();
           assert.equal(defaultFonts.text, defaultFonts.placeholder);
           await composerFont.selectOption("custom");
-          await panel.getByRole("textbox", { name: "Installed font family" }).fill(workspaceView.composerFont);
-          await panel.getByRole("button", { name: "Apply font" }).click();
+          const fontGroup = panel.getByRole("group", { name: "Composer font" });
+          const fontName = fontGroup.getByRole("textbox", { name: "Installed font family" });
+          const applyFont = fontGroup.getByRole("button", { name: "Apply font" });
+          await fontName.fill("Pooka Smoke Missing Font 65432");
+          await applyFont.click();
+          const fontError = fontGroup.getByRole("alert");
+          await fontError.waitFor();
+          assert.equal(await fontName.getAttribute("aria-invalid"), "true");
+          assert.equal((await page.evaluate(() => window.agentKitDesktop.getWorkspaceView())).composerFont, "systemSans");
+          assert.deepEqual(await inputFonts(), defaultFonts);
+          await fontName.fill(workspaceView.composerFont);
+          await fontError.waitFor({ state: "hidden" });
+          await applyFont.click();
           await waitUntil(async () => (await inputFonts()).text.startsWith('"Courier New"'),
             "the composer should immediately use its selected local family");
           assert.equal((await inputFonts()).text, (await inputFonts()).placeholder);

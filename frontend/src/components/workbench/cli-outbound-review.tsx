@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { ChatDetailPanel } from "@/components/chat/chat-detail-panel";
 import layout from "@/components/chat/conversation-layout.module.css";
 import { Button } from "@/components/ui/button";
+import { ControlTooltip } from "@/components/ui/tooltip";
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { VeilInputSwitch } from "./veil-input-switch";
 
@@ -29,23 +30,24 @@ export function CliOutboundReview({ comparison, limited, preparing, engine }: {
 
   return (
     <>
-      <Button
-        ref={trigger}
-        type="button"
-        variant="ghost"
-        size="compact"
-        aria-label={ui("전송 내용 확인")}
-        title={ui("전송 내용 확인")}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => {
-          setOriginalId(undefined);
-          setOpen(true);
-        }}
-      >
-        <ShieldCheck aria-hidden="true" />
-        <span className={layout.toolbarLabel}>{ui("전송 내용")}</span>
-      </Button>
+      <ControlTooltip label={ui("전송 내용 확인")}>
+        <Button
+          ref={trigger}
+          type="button"
+          variant="ghost"
+          size="compact"
+          aria-label={ui("전송 내용 확인")}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={() => {
+            setOriginalId(undefined);
+            setOpen(true);
+          }}
+        >
+          <ShieldCheck aria-hidden="true" />
+          <span className={layout.toolbarLabel}>{ui("전송 내용")}</span>
+        </Button>
+      </ControlTooltip>
       {open && (
         <ChatDetailPanel
           title={ui("전송 내용")}

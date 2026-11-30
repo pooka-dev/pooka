@@ -4,6 +4,7 @@ import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useRef, useState } from "react";
 import { ListChecks } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ControlTooltip } from "@/components/ui/tooltip";
 import {
   Dialog,
   DialogContent,
@@ -71,19 +72,14 @@ export function Attention({
         if (next) setSelectionError("");
       }}
     >
-      <DialogTrigger asChild>
-        <Button
-          ref={trigger}
-          type="button"
-          size="compact"
-          variant="ghost"
-          aria-label={ui("확인 필요")}
-          title={ui("확인 필요")}
-        >
-          <ListChecks aria-hidden="true" />
-          <span className={labelClassName}>{ui("확인 필요")}</span>
-        </Button>
-      </DialogTrigger>
+      <ControlTooltip label={ui("확인 필요")}>
+        <DialogTrigger asChild>
+          <Button ref={trigger} type="button" size="compact" variant="ghost" aria-label={ui("확인 필요")}>
+            <ListChecks aria-hidden="true" />
+            <span className={labelClassName}>{ui("확인 필요")}</span>
+          </Button>
+        </DialogTrigger>
+      </ControlTooltip>
       <DialogContent
         onCloseAutoFocus={(event) => {
           if (!destination.current) return;
