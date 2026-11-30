@@ -76,3 +76,9 @@ Office XML의 부품 경로, 관계 URI, 네임스페이스 접두부를 사용�
 워크시트의 사용자 지정 보기는 일반 머리말·바닥말과 동일하게 처리한다. 글꼴 크기는 1~3자리 정수로 된 1~409포인트를 허용한다. 색상은 6자리 RGB 또는 두 자리 테마 ID와 부호가 붙은 색조를 지원한다. Open XML의 두 자리 색조와 Excel VBA가 문서화한 세 자리 백분율을 처리한다. [사용자 지정 보기](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.customsheetview?view=openxml-3.0.1) · [Open XML 서식 코드](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.evenheader?view=openxml-3.0.1) · [VBA 서식 코드](https://learn.microsoft.com/en-us/office/vba/excel/concepts/workbooks-and-worksheets/formatting-and-vba-codes-for-headers-and-footers) · [Excel 글꼴 크기](https://support.microsoft.com/en-us/office/fonts/change-the-font-size)
 
 두 번째 리뷰에서 고정 NER이 Calibri·나눔고딕과 사용자 지정 보기의 GUID를 보호값으로 분류해 정상 머리말을 차단하는 것을 확인했다. 정규화 후 허용목록에 정확히 일치하는 글꼴명과 스타일명은 정형 규칙과 방 사전을 적용한다. 그 밖의 글꼴 인수는 각각 전체 검사를 받는다. 지정한 XML 위치에서 GUID 형식과 일치하는 사용자 지정 보기 식별자는 방 사전으로 확인하고 형식이 잘못된 값은 차단한다. [허용목록과 위치](../specs/protected-runtime.md#파일-가명-사본과-복원)
+
+## 2026-11-30 Excel 재저장 기본 부품
+
+P2 준비 브랜치에서 계산 순서를 담는 `calcChain.xml`을 보존한다. 계산 체인의 값을 스키마와 실제 수식 셀에 대조하고, 통합 문서 관계와 콘텐츠 유형이 연결된 경우에만 허용한다. 저장 경로의 `x15ac:absPath`는 지정한 호환성 분기 전체를 제거한다. 출처 경로를 디코딩해 전체 경로와 구성요소를 강제 탐지에 추가하고 완성된 패키지에서 반복 값을 확인한다. 편집 가능한 반복 값은 방 대응표로 복원할 수 있다. 제거한 필드는 경로와 필드명으로 보고한다. [현재 사양](../specs/protected-runtime.md#excel-재저장-부품)
+
+프린터 설정은 기본 차단을 유지한다. 장치 메타데이터를 분리할 수 있는 구조에 한해 시트의 관계 ID, 내부 관계, 콘텐츠 유형 선언과 바이너리를 함께 제거하는 설정을 준비했다. 워크시트 관계는 같은 통합 문서에 등록된 워크시트로 향하는 내부 하이퍼링크와, 제거할 때만 처리하는 프린터 설정 관계를 허용한다. 외부 관계·등록되지 않은 워크시트·모호한 참조는 차단한다. 출시 범위와 프린터 설정 활성화는 사용자 결정 및 Excel 실기기 검증 뒤 확정한다. [합성 표본과 실기기 확인](../validation/xlsx-editor-parts.md)
