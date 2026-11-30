@@ -127,6 +127,7 @@ def _operate(
             vault=vault,
             detect_structure=detect_structure,
             has_protected_term=term_guard.has_protected_term,
+            remove_xlsx_printer_settings=settings.FILE_PSEUDONYMS_REMOVE_XLSX_PRINTER_SETTINGS,
         )
 
 
@@ -189,5 +190,6 @@ class FilePseudonymService:
             sha256=hashlib.sha256(output if output is not None else data).hexdigest(),
             changed=report.changed,
             unresolved=report.unresolved,
+            removed_parts=report.removed_parts,
             data=base64.b64encode(output).decode() if output is not None else None,
         )

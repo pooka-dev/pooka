@@ -6,7 +6,9 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from uuid import uuid4
 
-from pipeline.file_pseudonyms.formats import MAX_BYTES, Edits, FileProtectionError, Span, rewrite
+from pipeline.file_pseudonyms.errors import FileProtectionError, unsupported
+from pipeline.file_pseudonyms.excel_path_terms import ExcelPathTerms
+from pipeline.file_pseudonyms.formats import MAX_BYTES, Edits, Span, rewrite
 
 TOKEN = re.compile(r"\[FILE_PII_[0-9a-f]{32}\]")
 RESERVED = re.compile(r"\[\s*file[ _-]*pii", re.IGNORECASE)
@@ -20,6 +22,7 @@ _MAX_TEXT = 400_000
 class Report:
     changed: int
     unresolved: int
+    removed_parts: tuple[str, ...] = ()
 
 
 class Vault:
@@ -110,12 +113,21 @@ def mask(
     vault: Vault,
     detect_structure: Detector | None = None,
     has_protected_term: TermCheck | None = None,
+    remove_xlsx_printer_settings: bool = False,
 ) -> tuple[bytes, Report]:
     """Mask editable content and reject protected values in immutable fields."""
     _check_size(data)
     changed = 0
     inspected = 0
     working = Vault(vault.entries)
+    removed_parts: tuple[str, ...] = ()
+    editor_terms: ExcelPathTerms | None = None
+
+    def record_removals(parts: tuple[str, ...], path_values: tuple[str, ...]) -> None:
+        nonlocal removed_parts, editor_terms
+        removed_parts = parts
+        if path_values:
+            editor_terms = ExcelPathTerms(path_values)
 
     def check_input(text: str) -> None:
         nonlocal inspected
@@ -135,6 +147,11 @@ def mask(
     ) -> Edits:
         nonlocal changed
         check_input(text)
+        if editor_terms is not None:
+            if not mutable:
+                editor_terms.reject_residue(text)
+            else:
+                raw_spans = (*raw_spans, *editor_terms.spans(text))
         edits = []
         for start, end in _spans_across_runs(text, detector, run_boundaries, raw_spans):
             if not mutable:
@@ -152,6 +169,8 @@ def mask(
         text: str, *, sequence: str | None = None, term_only: bool = False
     ) -> None:
         nonlocal inspected
+        if editor_terms is not None and (term_only or sequence is not None):
+            editor_terms.reject_residue(text)
         if (
             (term_only or sequence is not None)
             and has_protected_term is not None
@@ -168,10 +187,20 @@ def mask(
 
     def scan_header(text: str) -> Iterable[Span]:
         check_input(text)
+        if editor_terms is not None:
+            return _spans_across_runs(
+                text, detect_structure or detect, (), editor_terms.spans(text)
+            )
         return _verified_spans(text, detect_structure or detect)
 
     result = rewrite(
-        data, suffix, transform, inspect_structure=inspect_structure, scan_header=scan_header
+        data,
+        suffix,
+        transform,
+        inspect_structure=inspect_structure,
+        scan_header=scan_header,
+        observe_removals=record_removals,
+        remove_xlsx_printer_settings=remove_xlsx_printer_settings,
     )
     verify(
         result,
@@ -180,10 +209,11 @@ def mask(
         vault=working,
         detect_structure=detect_structure,
         has_protected_term=has_protected_term,
+        _editor_terms=editor_terms,
     )
     vault.entries = working.entries
     vault._by_value = working._by_value
-    return result, Report(changed, 0)
+    return result, Report(changed, 0, removed_parts)
 
 
 def verify(
@@ -194,9 +224,15 @@ def verify(
     vault: Vault,
     detect_structure: Detector | None = None,
     has_protected_term: TermCheck | None = None,
+    _editor_terms: ExcelPathTerms | None = None,
 ) -> None:
     """Reparse the exact candidate output and reject residual values and foreign tokens."""
     _check_size(data)
+
+    def check_text(text: str, detector: Detector, boundaries: tuple[int, ...] = ()) -> None:
+        if _editor_terms is not None:
+            _editor_terms.reject_residue(text)
+        _inspect_plain(text, detector, boundaries)
 
     def inspect(
         text: str,
@@ -207,7 +243,7 @@ def verify(
     ) -> Edits:
         def inspect_gap(start: int, end: int) -> None:
             boundaries = tuple(offset - start for offset in run_boundaries if start < offset < end)
-            _inspect_plain(text[start:end], detect, boundaries)
+            check_text(text[start:end], detect, boundaries)
 
         cursor = 0
         for match in TOKEN.finditer(text):
@@ -225,6 +261,8 @@ def verify(
     def inspect_structure(
         text: str, *, sequence: str | None = None, term_only: bool = False
     ) -> None:
+        if _editor_terms is not None:
+            _editor_terms.reject_residue(text)
         if (
             (term_only or sequence is not None)
             and has_protected_term is not None
@@ -242,13 +280,23 @@ def verify(
     def scan_header(text: str) -> Iterable[Span]:
         cursor = 0
         for match in TOKEN.finditer(text):
-            _inspect_plain(text[cursor : match.start()], detect_structure or detect)
+            check_text(text[cursor : match.start()], detect_structure or detect)
             cursor = match.end()
-        _inspect_plain(text[cursor:], detect_structure or detect)
+        check_text(text[cursor:], detect_structure or detect)
         return ()
 
+    def reject_removals(parts: tuple[str, ...], path_values: tuple[str, ...]) -> None:
+        raise unsupported(parts[0])
+
     if (
-        rewrite(data, suffix, inspect, inspect_structure=inspect_structure, scan_header=scan_header)
+        rewrite(
+            data,
+            suffix,
+            inspect,
+            inspect_structure=inspect_structure,
+            scan_header=scan_header,
+            observe_removals=reject_removals,
+        )
         != data
     ):
         # A stripped comment, extra field, trailing payload or uninspected metadata must
@@ -272,6 +320,7 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
     _check_size(data)
     changed = 0
     unresolved = 0
+    removed_parts: tuple[str, ...] = ()
 
     def transform(
         text: str,
@@ -297,9 +346,15 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
         changed -= 1
         unresolved += 1
 
-    result = rewrite(data, suffix, transform, skip_header_edit=skip_header_edit)
+    def record_removals(parts: tuple[str, ...], path_values: tuple[str, ...]) -> None:
+        nonlocal removed_parts
+        removed_parts = parts
+
+    result = rewrite(
+        data, suffix, transform, skip_header_edit=skip_header_edit, observe_removals=record_removals
+    )
     _check_size(result)
-    return result, Report(changed, unresolved)
+    return result, Report(changed, unresolved, removed_parts)
 
 
 __all__ = [
