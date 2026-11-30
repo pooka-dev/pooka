@@ -318,7 +318,7 @@ _EXCEL_INTEGER = re.compile(r"-?(?:0|[1-9][0-9]{0,14})")
 _HEX_COLOR = re.compile(r"[0-9a-fA-F]{6}")
 _HEX_ID = re.compile(r"[0-9a-fA-F]{8}")
 _GUID = re.compile(r"\{[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\}")
-_LABEL_GUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+_LABEL_GUID = re.compile(r"(?=([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32}))")
 _EXCEL_SEQUENCE_UID = re.compile(r"\{00000000-([0-9a-fA-F]{4})-0000-0000-000000000000\}")
 _EXCEL_UID_ELEMENTS = {
     "{" + _XL_REVISION + "}uid": {_X + local for local in ("worksheet", "sheet", "dataValidation")},
@@ -1011,7 +1011,10 @@ class _XlsxRemovals(NamedTuple):
         if not self.label_ids:
             return
         for view in (xml.decode("utf-8"), "".join(root.itertext())):
-            if any(match[0] in self.label_ids for match in _LABEL_GUID.finditer(view.casefold())):
+            if any(
+                match[1].replace("-", "") in self.label_ids
+                for match in _LABEL_GUID.finditer(view.casefold())
+            ):
                 raise _unsupported()
 
 
@@ -1040,34 +1043,34 @@ def _xlsx_optional_relationship(
     return relationship
 
 
-def _xlsx_optional_declaration(
+def _xlsx_optional_declarations(
     root: etree._Element, name: str, content_type: str, extension: str | None
-) -> etree._Element:
+) -> list[etree._Element]:
     part_name = "/" + name
     candidates = [
         entry
         for entry in root
         if entry.get("PartName") == part_name
-        or entry.get("ContentType") == content_type
-        or (extension is not None and entry.get("Extension") == extension)
+        or (extension is None and entry.get("ContentType") == content_type)
+        or (extension is not None and entry.get("Extension", "").casefold() == extension)
     ]
-    if len(candidates) != 1:
+    if not candidates or len(candidates) != len({entry.tag for entry in candidates}):
         raise _unsupported()
-    declaration = candidates[0]
     content_ns = "{" + _CONTENT_TYPES + "}"
-    if declaration.tag == content_ns + "Default" and extension is not None:
-        _require_metadata_leaf(declaration, {"Extension", "ContentType"})
-        if declaration.get("Extension") != extension:
+    for declaration in candidates:
+        if declaration.tag == content_ns + "Default" and extension is not None:
+            _require_metadata_leaf(declaration, {"Extension", "ContentType"})
+            if declaration.get("Extension") != extension:
+                raise _unsupported()
+        elif declaration.tag == content_ns + "Override":
+            _require_metadata_leaf(declaration, {"PartName", "ContentType"})
+            if declaration.get("PartName") != part_name:
+                raise _unsupported()
+        else:
             raise _unsupported()
-    elif declaration.tag == content_ns + "Override":
-        _require_metadata_leaf(declaration, {"PartName", "ContentType"})
-        if declaration.get("PartName") != part_name:
+        if declaration.get("ContentType") != content_type:
             raise _unsupported()
-    else:
-        raise _unsupported()
-    if declaration.get("ContentType") != content_type:
-        raise _unsupported()
-    return declaration
+    return candidates
 
 
 def _xlsx_thumbnail_matches(raw: bytes, extension: str) -> bool:
@@ -1075,7 +1078,7 @@ def _xlsx_thumbnail_matches(raw: bytes, extension: str) -> bool:
         case "png":
             return raw.startswith(b"\x89PNG\r\n\x1a\n")
         case "jpeg" | "jpg":
-            return raw.startswith(b"\xff\xd8\xff") and raw.endswith(b"\xff\xd9")
+            return raw.startswith(b"\xff\xd8\xff") and raw.rstrip(b"\0").endswith(b"\xff\xd9")
         case "emf":
             return len(raw) >= 88 and raw[:4] == b"\x01\x00\x00\x00" and raw[40:44] == b" EMF"
         case "wmf":
@@ -1149,7 +1152,7 @@ def _xlsx_inactive_label_ids(root: etree._Element) -> frozenset[str]:
             value = label.get(field, "")
             if not _GUID.fullmatch(value):
                 raise _unsupported()
-            identifiers.add(value[1:-1].casefold())
+            identifiers.add(value[1:-1].replace("-", "").casefold())
     return frozenset(identifiers)
 
 
@@ -1174,7 +1177,7 @@ def _remove_xlsx_optional_parts(
         relative = name.removeprefix("xl/") if name == _XLSX_METADATA else name
         relationship = _xlsx_optional_relationship(rels, {relative, "/" + name}, relation_type)
         extension = name.rsplit(".", 1)[1] if relation_type == _XLSX_THUMB_REL else None
-        declaration = _xlsx_optional_declaration(types, name, content_type, extension)
+        declarations = _xlsx_optional_declarations(types, name, content_type, extension)
         raw = source.read(name)
         if name == _XLSX_METADATA:
             cell_metadata_id = relationship.attrib["Id"]
@@ -1184,7 +1187,8 @@ def _remove_xlsx_optional_parts(
         elif extension is None or not _xlsx_thumbnail_matches(raw, extension):
             raise _unsupported()
         rels.remove(relationship)
-        types.remove(declaration)
+        for declaration in declarations:
+            types.remove(declaration)
     return _XlsxRemovals(cell_metadata_id, inert_cell_metadata, label_ids)
 
 
@@ -1195,12 +1199,17 @@ def _check_xlsx_removed_references(
         if any(node.get("Type", "").casefold() in _XLSX_OPTIONAL_RELS for node in root.iter()):
             raise _unsupported()
     elif name == "[Content_Types].xml":
-        if any(
-            node.get("ContentType", "").casefold() in _XLSX_OPTIONAL_TYPES
-            or node.get("Extension", "").casefold() in _XLSX_THUMB_TYPES
-            for node in root.iter()
-        ):
-            raise _unsupported()
+        for node in root.iter():
+            extension = node.get("Extension", "").casefold()
+            mime = node.get("ContentType", "").casefold()
+            if (
+                node.tag == "{" + _CONTENT_TYPES + "}Default"
+                and set(node.attrib) == {"Extension", "ContentType"}
+                and _XLSX_THUMB_TYPES.get(extension) == mime
+            ):
+                _require_metadata_leaf(node, {"Extension", "ContentType"})
+            elif mime in _XLSX_OPTIONAL_TYPES or extension in _XLSX_THUMB_TYPES:
+                raise _unsupported()
     elif name == "xl/workbook.xml" and removals.cell_metadata_id is not None:
         if any(
             key.startswith("{" + _OFFICE_REL + "}") and removals.cell_metadata_id in value.split()
