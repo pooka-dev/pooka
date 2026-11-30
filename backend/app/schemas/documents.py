@@ -52,6 +52,7 @@ __all__ = [
     "ModelChange",
     "ModelProposal",
     "Proposal",
+    "ProtectedCellBlockDetails",
     "ProtectedCellLocation",
     "RedactionInput",
     "RedactionResult",
@@ -67,7 +68,6 @@ __all__ = [
     "RunSignal",
     "RunState",
     "Scalar",
-    "ShortProtectedCellDetails",
     "SourceIR",
     "Target",
     "TypedToken",
@@ -168,8 +168,8 @@ class ProtectedCellLocation(Contract):
     column: str = Field(pattern=r"^[A-Z]{1,3}$")
 
 
-class ShortProtectedCellDetails(Contract):
-    reason: Literal["SHORT_PROTECTED_CELL_RESIDUAL"] = "SHORT_PROTECTED_CELL_RESIDUAL"
+class ProtectedCellBlockDetails(Contract):
+    reason: Literal["SHORT_PROTECTED_CELL_RESIDUAL", "UNSUPPORTED_PROTECTED_CELL_CONTROL"]
     locations: list[ProtectedCellLocation]
     location_count: int
     guidance: str = "표시된 셀의 값을 수정하거나 실제로 비운 뒤 새 미리보기를 만드세요."
@@ -195,6 +195,7 @@ ColumnKind = Literal["ORG", "PER", "ADDR", "TEL", "EMAIL", "ACCOUNT", "AMT", "TE
 class ColumnRuleInput(Contract):
     kind: ColumnKind
     header_row: int | None = Field(default=None, ge=1, le=3)
+    expected_revision: UUID | None = None
 
 
 class ColumnRuleRead(Contract):
@@ -208,7 +209,7 @@ class ColumnRuleRead(Contract):
 
 
 class ColumnRuleRemovalInput(Contract):
-    confirm: StrictBool = False
+    confirm: StrictBool | None = None
     expected_revision: UUID | None = None
 
 
@@ -218,6 +219,7 @@ class ColumnRuleRemovalImpact(Contract):
     sheet: str
     column: str
     target_refs: list[Reference]
+    ready_run_count: int = Field(ge=0)
     subsequent_runs: Literal["SAME_WORKBOOK_COLUMN"] = "SAME_WORKBOOK_COLUMN"
     may_leave_values_unmasked: Literal[True] = True
 

@@ -18,8 +18,8 @@ from app.repositories.document import conflict
 from app.schemas.documents import (
     ColumnRuleInput,
     ColumnRuleRead,
+    ProtectedCellBlockDetails,
     ProtectedCellLocation,
-    ShortProtectedCellDetails,
     Target,
 )
 from app.services.documents.ooxml import (
@@ -32,7 +32,11 @@ from app.services.documents.ooxml import (
 )
 from pipeline.privacy.normalization import is_ignorable_gap, strip_ignorable_with_offsets
 
-_SHORT_RESIDUAL = regex.compile(r"\X|[\p{P}\s|]+")
+_SHORT_RESIDUAL = regex.compile(r"\X|[\p{P}\p{S}\s]+")
+_BLANK_FILL = frozenset("\u115f\u1160\u200b\u3164\uffa0")
+_UNSUPPORTED_CONTROL = regex.compile(
+    r"[\p{Bidi_Control}\p{Variation_Selector}\U000E0000-\U000E007F]"
+)
 
 
 @dataclass
@@ -172,13 +176,31 @@ async def store(
         "revision": uuid4(),
         "enabled": True,
     }
-    query = insert(ProtectedColumn).values(**_rule_scope(run, item), **values)
-    await db.execute(
-        query.on_conflict_do_update(
-            index_elements=["conversation_id", "workbook_id", "sheet", "column"], set_=values
+    scope = _rule_scope(run, item)
+    if choice.expected_revision is None:
+        changed = await db.scalar(
+            insert(ProtectedColumn)
+            .values(**scope, **values)
+            .on_conflict_do_nothing()
+            .returning(ProtectedColumn.revision)
         )
-    )
+    else:
+        changed = await db.scalar(
+            update(ProtectedColumn)
+            .filter_by(**scope, revision=choice.expected_revision)
+            .values(**values)
+            .returning(ProtectedColumn.revision)
+        )
+    if changed is None:
+        raise changed_rule()
     await db.flush()
+
+
+def changed_rule() -> AlreadyExistsError:
+    return AlreadyExistsError(
+        message="보호 열 설정이 달라졌습니다. 최신 설정을 다시 확인하세요.",
+        code="COLUMN_RULE_CHANGED",
+    )
 
 
 async def remove(
@@ -192,10 +214,7 @@ async def remove(
         .returning(ProtectedColumn.revision)
     )
     if changed is None:
-        raise AlreadyExistsError(
-            message="보호 열 설정이 달라졌습니다. 최신 설정을 다시 확인하세요.",
-            code="COLUMN_RULE_CHANGED",
-        )
+        raise changed_rule()
     await db.flush()
 
 
@@ -222,6 +241,7 @@ def protect(items: list[Selection], data: bytes, terms: dict[str, str]) -> Colum
     skipped = []
     empty_terms = []
     short = []
+    unsupported_controls = []
     for item, _ in active:
         selection = item.read()
         if selection.state != "ACTIVE":
@@ -251,13 +271,17 @@ def protect(items: list[Selection], data: bytes, terms: dict[str, str]) -> Colum
                 code="COLUMN_DISPLAY_UNKNOWN",
                 details=item.location().model_dump(),
             )
-        if all(
-            isinstance(value, str) and is_ignorable_gap(value)
-            for value in (expected, formatted, current)
+        literals = [str(value) for value in (formatted, expected, current) if value is not None]
+        if any(
+            _UNSUPPORTED_CONTROL.search(literal)
+            or (is_ignorable_gap(literal) and not _BLANK_FILL.issuperset(literal))
+            for literal in literals
         ):
+            unsupported_controls.append(item.location())
+            continue
+        if len(literals) == 3 and all(is_ignorable_gap(literal) for literal in literals):
             skipped.append(item.location())
             continue
-        literals = [str(value) for value in (formatted, expected) if value is not None]
         if any(_short_residual(literal) for literal in literals):
             short.append(item.location())
             continue
@@ -266,12 +290,22 @@ def protect(items: list[Selection], data: bytes, terms: dict[str, str]) -> Colum
                 terms.setdefault(literal, rule.kind)
         if any(is_ignorable_gap(literal) for literal in literals):
             empty_terms.append(item.location())
+    if unsupported_controls:
+        raise ValidationError(
+            message="보호 셀에 확인이 필요한 제어 문자가 있습니다.",
+            code="PROTECTION_BLOCKED",
+            details=ProtectedCellBlockDetails(
+                reason="UNSUPPORTED_PROTECTED_CELL_CONTROL",
+                locations=unsupported_controls,
+                location_count=len(unsupported_controls),
+            ).model_dump(),
+        )
     if short:
         raise ValidationError(
             message="채움 문자를 제외한 보호 셀의 값을 확인하세요.",
             code="PROTECTION_BLOCKED",
-            details=ShortProtectedCellDetails(
-                locations=short, location_count=len(short)
+            details=ProtectedCellBlockDetails(
+                reason="SHORT_PROTECTED_CELL_RESIDUAL", locations=short, location_count=len(short)
             ).model_dump(),
         )
     return ColumnProtection(binding, skipped, empty_terms)

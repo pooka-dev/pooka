@@ -44,6 +44,7 @@ from app.schemas.documents import (
 )
 from app.services.conversation import ConversationService
 from app.services.documents import columns, workflow
+from app.services.documents.cleanup import after_column_changed
 from app.services.documents.entities import identifier_key, label_key
 from app.services.documents.ooxml import (
     DEFAULT_WORKBOOK,
@@ -380,12 +381,23 @@ class DocumentService:
         items = await columns.selections(self.db, run, data, workbook=self.workbook)
         return run, data, items
 
+    def _preview_scope(self, workbook_id: UUID, run_id: UUID) -> str:
+        return f"{self.user}:{self.room}:{workbook_id}:{run_id}"
+
     async def column_rules(
         self, run_id: UUID, target_ref: str | None = None, choice: ColumnRuleInput | None = None
     ) -> list[ColumnRuleRead]:
         run, data, items = await self._column_settings(run_id)
         if target_ref is not None and choice is not None:
-            await columns.store(self.db, run, columns.select_target(items, target_ref), choice)
+            item = columns.select_target(items, target_ref)
+            await columns.store(self.db, run, item, choice)
+            affected = await repo.runs_selecting_column(
+                self.db, self.room, run.workbook_id, item.target.sheet, item.column
+            )
+            after_column_changed(
+                self.db,
+                [self._preview_scope(run.workbook_id, affected_id) for affected_id, _ in affected],
+            )
             items = await columns.selections(self.db, run, data, workbook=self.workbook)
         return [i.read() for i in items]
 
@@ -395,19 +407,29 @@ class DocumentService:
         target_ref: str,
         choice: ColumnRuleRemovalInput,
     ) -> ColumnRuleRemovalRead:
-        if not choice.confirm or choice.expected_revision is None:
+        if choice.confirm is None or choice.expected_revision is None:
             raise ValidationError(
                 message="보호 열 해제 범위와 최신 규칙을 확인하세요.",
                 code="COLUMN_RULE_CONFIRMATION_REQUIRED",
             )
         run, data, items = await self._column_settings(run_id)
         item = columns.select_target(items, target_ref)
-        await columns.remove(self.db, run, item, choice.expected_revision)
+        rule = item.active_rule
+        if rule is None or rule.revision != choice.expected_revision:
+            raise columns.changed_rule()
+        if choice.confirm:
+            await columns.remove(self.db, run, item, choice.expected_revision)
+        affected = await repo.runs_selecting_column(
+            self.db, self.room, run.workbook_id, item.target.sheet, item.column
+        )
+        if choice.confirm:
+            after_column_changed(
+                self.db,
+                [self._preview_scope(run.workbook_id, affected_id) for affected_id, _ in affected],
+            )
+            items = await columns.selections(self.db, run, data, workbook=self.workbook)
         return ColumnRuleRemovalRead(
-            rules=[
-                i.read()
-                for i in await columns.selections(self.db, run, data, workbook=self.workbook)
-            ],
+            rules=[i.read() for i in items],
             impact=ColumnRuleRemovalImpact(
                 conversation_id=run.conversation_id,
                 workbook_id=run.workbook_id,
@@ -418,6 +440,7 @@ class DocumentService:
                     for i in items
                     if (i.target.sheet, i.column) == (item.target.sheet, item.column)
                 ],
+                ready_run_count=sum(status == "READY" for _, status in affected),
             ),
         )
 
@@ -727,7 +750,7 @@ class DocumentService:
                         empty_targets.setdefault(key, {"field": "target", "target_ref": key})
                 target_text[key] = f"{target_text[key]} · 현재 값: {value_text}"
         context: _ExecutionContext = {
-            "scope": f"{self.user}:{self.room}:{run.workbook_id}:{run.id}",
+            "scope": self._preview_scope(run.workbook_id, run.id),
             "column_binding": protection.binding,
             "engine": request.engine,
             "local_model": await read_local_model(self.db, self.user),

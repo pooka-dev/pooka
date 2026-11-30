@@ -3,7 +3,7 @@
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -168,6 +168,28 @@ async def list_runs(
         )
     result = await db.execute(query)
     return [(run, current) for run, current in result]
+
+
+async def runs_selecting_column(
+    db: AsyncSession, room: UUID, workbook: UUID, sheet: str, column: str
+) -> list[tuple[UUID, str]]:
+    units = func.json_each(DocumentRun.workbook_ir, "$.units").table_valued("value")
+    matches = (
+        select(1)
+        .select_from(units)
+        .where(
+            func.json_extract(units.c.value, "$.sheet") == sheet,
+            func.json_extract(units.c.value, "$.cell").op("GLOB")(f"{column}[0-9]*"),
+        )
+        .correlate(DocumentRun)
+        .exists()
+    )
+    result = await db.execute(
+        select(DocumentRun.id, DocumentRun.status).where(
+            DocumentRun.conversation_id == room, DocumentRun.workbook_id == workbook, matches
+        )
+    )
+    return [(run_id, status) for run_id, status in result]
 
 
 async def transition(db: AsyncSession, run: DocumentRun, status: str, **fields: Any) -> None:

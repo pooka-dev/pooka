@@ -90,11 +90,16 @@ it("keeps a run-only alias out of SQLite and requires a new preview when its sco
 it("invalidates an approved preview on workbook-column rule changes and blocks a changed header", async () => {
   const path = "/api/workbench/conversations/room/documents/runs/unit/column-rules";
   const saved = columnWire.save.rules[0]!;
-  let rules = [{ ...saved, kind: null as string | null, revision: null as string | null, state: "UNSET" }];
+  let rules = [
+    { ...saved, kind: null as string | null, revision: null as string | null, state: "UNSET" },
+  ];
   const confirmations: unknown[] = [];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     if (url.endsWith("/doctor")) {
-      return Response.json({ runtimes: [runtime], priorities: { document: ["managed"], web: [], chat: [] } });
+      return Response.json({
+        runtimes: [runtime],
+        priorities: { document: ["managed"], web: [], chat: [] },
+      });
     }
     if (url === "/api/unit/preview") {
       return Response.json({
@@ -140,6 +145,17 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
   fireEvent.click(screen.getByRole("button", { name: "이 방에서 보호 열 기억" }));
   expect(await screen.findByRole("button", { name: "보호 열 해제" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: "승인한 내용으로 실행" })).toBeNull();
+  const refreshedPreview = screen.getByRole("button", { name: "전송 내용 미리보기" });
+  await waitFor(() => expect(refreshedPreview).toBeEnabled());
+  fireEvent.click(refreshedPreview);
+  fireEvent.click(await screen.findByRole("checkbox", { name: /전송하는 데 동의/ }));
+  fireEvent.click(screen.getByRole("button", { name: "보호 열 해제" }));
+  expect(await screen.findByText(/Sheet1.*B열/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "취소" }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "승인한 내용으로 실행" })).toBeEnabled(),
+  );
+  expect(confirmations).toEqual([columnWire.inspect]);
   rules = [{ ...saved, state: "CHANGED", header_label: "금액" }];
   await client.refetchQueries();
   expect(await screen.findByText(/머리글을 확인해야 실행/)).toBeVisible();
@@ -149,7 +165,7 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
   expect(await screen.findByRole("alertdialog")).toBeVisible();
   expect(await screen.findByText(/Sheet1.*B열/)).toBeVisible();
   expect(screen.getByText(/2개/)).toBeVisible();
-  expect(confirmations).toEqual([columnWire.inspect]);
+  expect(confirmations).toEqual([columnWire.inspect, columnWire.inspect]);
   fireEvent.click(screen.getByRole("button", { name: "취소" }));
   await waitFor(() => expect(opener).toHaveFocus());
   expect(screen.getByRole("button", { name: "전송 내용 미리보기" })).toBeDisabled();
@@ -158,8 +174,14 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
   await waitFor(() => expect(confirm).toBeEnabled());
   fireEvent.click(confirm);
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "통합문서 열" })).toHaveFocus());
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "전송 내용 미리보기" })).toBeEnabled(),
   );
-  expect(confirmations).toEqual([columnWire.inspect, columnWire.inspect, columnWire.remove.request]);
+  expect(confirmations).toEqual([
+    columnWire.inspect,
+    columnWire.inspect,
+    columnWire.inspect,
+    columnWire.remove.request,
+  ]);
 });
