@@ -2998,6 +2998,166 @@ def test_xlsx_catalogue_blocks_telephone_and_resident_numbers_in_unsigned_long(
         )
 
 
+def _xlsx_with_cells(
+    rows: dict[int, list[tuple[str, str, str, str]]], merges: tuple[str, ...] = ()
+) -> bytes:
+    data = (_FIXTURES / "master.xlsx").read_bytes()
+    with ZipFile(io.BytesIO(data)) as archive:
+        sheet = etree.fromstring(archive.read(_SHEET))
+    sheet_data = sheet.find(_X + "sheetData")
+    sheet_data.clear()
+    previous_merges = sheet.find(_X + "mergeCells")
+    if previous_merges is not None:
+        sheet.remove(previous_merges)
+    for row_id, cells in sorted(rows.items()):
+        row = etree.SubElement(sheet_data, _X + "row", r=str(row_id))
+        for address, kind, value, formula in cells:
+            cell = etree.SubElement(row, _X + "c", r=address, t=kind)
+            if formula:
+                etree.SubElement(cell, _X + "f").text = formula
+            etree.SubElement(cell, _X + "v").text = value
+    if merges:
+        group = etree.SubElement(sheet, _X + "mergeCells", count=str(len(merges)))
+        for span in merges:
+            etree.SubElement(group, _X + "mergeCell", ref=span)
+    return _with_office_parts(data, {_SHEET: etree.tostring(sheet)})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "105153123456",
+        "901014123456",
+        "712254234567",
+        "308313456789",
+        "2294123456",
+        "503154123456",
+        "9001011234567",
+        "912253123456",
+        "101014123456",
+        "612014123456",
+        "1013123456",
+        "105157123456",
+        "111234567890",
+    ],
+)
+@pytest.mark.parametrize("header", ["견적", "주민등록번호"])
+def test_xlsx_masks_numeric_identity_with_lost_zeros(
+    value: str, header: str, pinned_ner_manifest: None
+) -> None:
+    source = _xlsx_with_cells({1: [("A1", "str", header, "")], 2: [("A2", "n", value, "")]})
+    vault = Vault()
+    copy, _ = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, vault, {}
+    )
+    assert copy and _xlsx_cell_value(copy, "A2")[0] == "str"
+    restored, _ = restore(copy, ".xlsx", vault=vault)
+    assert _xlsx_cell_value(restored, "A2") == ("n", value)
+
+
+@pytest.mark.parametrize(
+    "value", ["12000000", "100000000000", "20261201", "123456789012", "203199012345"]
+)
+def test_xlsx_keeps_public_amounts_dates_and_invalid_registration_shapes(
+    value: str, pinned_ner_manifest: None
+) -> None:
+    source = _xlsx_with_cells({2: [("A2", "n", value, "")]})
+    copy, _ = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, Vault(), {}
+    )
+    assert _xlsx_cell_value(copy, "A2") == ("n", value)
+
+
+@pytest.mark.parametrize(
+    ("inputs", "formula", "cached"),
+    [
+        ([("A4", "n", "900101", ""), ("B4", "n", "1234567", "")], 'A4&"-"&B4', "900101-1234567"),
+        ([("A4", "n", "10", ""), ("B4", "n", "12345678", "")], "A4*100000000+B4", "1012345678"),
+        (
+            [("A4", "str", "010", ""), ("B4", "n", "1234", ""), ("C4", "n", "5678", "")],
+            "A4&B4&C4",
+            "01012345678",
+        ),
+        ([("A4", "n", "01012345678", "")], 'INDIRECT("A4")', "01012345678"),
+        ([("A4", "n", "01012345678", "")], "OFFSET(A4,0,0)", "01012345678"),
+    ],
+)
+def test_xlsx_sensitive_cache_blocks_unmasked_or_dynamic_formula_inputs(
+    inputs: list[tuple[str, str, str, str]], formula: str, cached: str, pinned_ner_manifest: None
+) -> None:
+    source = _xlsx_with_cells({4: [*inputs, ("D4", "str", cached, formula)]})
+    with pytest.raises(FileProtectionError):
+        service._operate(
+            FileProtectionInput(operation="mask", format="xlsx", data=""), source, Vault(), {}
+        )
+
+
+@pytest.mark.parametrize("formula", ["B4", "SUM(A4:B4)"])
+def test_xlsx_sensitive_cache_clears_when_all_reference_inputs_are_masked(
+    formula: str, pinned_ner_manifest: None
+) -> None:
+    source = _xlsx_with_cells(
+        {
+            4: [
+                ("A4", "n", "105153123456", ""),
+                ("B4", "n", "1012345678", ""),
+                ("D4", "n", "1012345678", formula),
+            ]
+        }
+    )
+    vault = Vault()
+    copy, _ = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, vault, {}
+    )
+    assert copy and _xlsx_cell_value(copy, "D4")[1] is None
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert (
+            etree.fromstring(archive.read("xl/workbook.xml"))
+            .find(_X + "calcPr")
+            .get("fullCalcOnLoad")
+            == "1"
+        )
+    service._operate(
+        FileProtectionInput(operation="verify", format="xlsx", data=""), copy, vault, {}
+    )
+
+
+@pytest.mark.parametrize(
+    ("head", "merges", "row", "column"),
+    [
+        ({1: [("A1", "str", "입금 계좌", "")]}, ("A1:C1",), 2, "B"),
+        (
+            {1: [("A1", "str", "예금 정보 (계좌)", "")], 2: [("B2", "str", "번호", "")]},
+            ("A1:C1",),
+            3,
+            "B",
+        ),
+        ({9: [("B9", "str", "통장번호", "")]}, (), 60, "B"),
+        ({9: [("B9", "str", "A/C No", "")]}, (), 60, "B"),
+        ({9: [("B9", "str", "Bank No", "")]}, (), 60, "B"),
+        ({4: [("F4", "str", "계 좌 번호", "")]}, (), 4, "B"),
+        ({4: [("A4", "str", "계좌번호", "")]}, (), 4, "F"),
+        ({1: [("B1", "str", "계좌번호", '"계좌번호"')]}, (), 60, "B"),
+    ],
+)
+@pytest.mark.parametrize("value", ["110123456789", "780123456789"])
+def test_xlsx_account_headers_include_merged_stacked_and_distant_labels(
+    head: dict[int, list[tuple[str, str, str, str]]],
+    merges: tuple[str, ...],
+    row: int,
+    column: str,
+    value: str,
+    pinned_ner_manifest: None,
+) -> None:
+    address = f"{column}{row}"
+    cells = [*head.get(row, []), (address, "n", value, "")]
+    source = _xlsx_with_cells({**head, row: sorted(cells, key=lambda cell: cell[0])}, merges)
+    copy, _ = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, Vault(), {}
+    )
+    assert copy and _xlsx_cell_value(copy, address)[0] == "str"
+
+
 @pytest.mark.parametrize("identifier", ["author@example.test", "8_{ABFEFDDA}"])
 def test_xlsx_catalogue_rejects_unsupported_revision_shape(identifier: str) -> None:
     source = _workbook_revision_sample(document_id=identifier)

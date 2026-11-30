@@ -1,5 +1,7 @@
 """The supported closed subset of Excel number formats and local formulas."""
 
+from __future__ import annotations
+
 import re
 from dataclasses import dataclass
 
@@ -233,6 +235,63 @@ def default_sheet_name(value: str) -> bool:
 class FormulaText:
     literals: tuple[str, ...]
     numbers: tuple[str, ...]
+    references: tuple[Reference, ...] | None
+    direct_reference: bool
+
+
+@dataclass(frozen=True)
+class Reference:
+    sheet: str | None
+    first: str
+    last: str
+
+
+def _sheet_name(value: str) -> str:
+    name = value[:-1]
+    return name[1:-1].replace("''", "'") if name.startswith("'") else name
+
+
+def _formula_references(tokens: list[tuple[str, str]]) -> tuple[Reference, ...] | None:
+    references: list[Reference] = []
+    offset = 0
+    while offset < len(tokens):
+        kind, value = tokens[offset]
+        sheet = None
+        if kind == "sheet":
+            sheet = _sheet_name(value).casefold()
+            offset += 1
+            kind, value = tokens[offset]
+            if kind != "cell":
+                return None
+        if kind == "cell":
+            first = last = value.replace("$", "").upper()
+            if offset + 1 < len(tokens) and tokens[offset + 1] == ("op", ":"):
+                offset += 2
+                if offset >= len(tokens):
+                    return None
+                kind, value = tokens[offset]
+                if kind == "sheet":
+                    end_sheet = _sheet_name(value).casefold()
+                    offset += 1
+                    if end_sheet != sheet or offset >= len(tokens):
+                        return None
+                    kind, value = tokens[offset]
+                if kind != "cell":
+                    return None
+                last = value.replace("$", "").upper()
+            references.append(Reference(sheet, first, last))
+        elif (
+            kind == "axis"
+            or value == ":"
+            or (
+                kind == "name"
+                and value.upper() not in {"TRUE", "FALSE"}
+                and (offset + 1 >= len(tokens) or tokens[offset + 1] != ("op", "("))
+            )
+        ):
+            return None
+        offset += 1
+    return tuple(dict.fromkeys(references))
 
 
 def formula_text(
@@ -259,9 +318,7 @@ def formula_text(
     for index, (kind, value) in enumerate(tokens):
         following = tokens[index + 1] if index + 1 < len(tokens) else ("", "")
         if kind == "sheet":
-            name = value[:-1]
-            if name.startswith("'"):
-                name = name[1:-1].replace("''", "'")
+            name = _sheet_name(value)
             if (
                 operand
                 or qualified
@@ -332,4 +389,5 @@ def formula_text(
         literals.append("".join(literals))
     if "&" in text and len(numbers) > 1:
         numbers.append("".join(numbers))
-    return FormulaText(tuple(literals), tuple(numbers))
+    direct = [kind for kind, _ in tokens] in (["cell"], ["sheet", "cell"])
+    return FormulaText(tuple(literals), tuple(numbers), _formula_references(tokens), direct)

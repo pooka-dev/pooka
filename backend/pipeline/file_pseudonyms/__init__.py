@@ -7,10 +7,15 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from pipeline.file_pseudonyms.editor_terms import EditorTerms
-from pipeline.file_pseudonyms.excel_numbers import NUMBER_TOKEN, NumberAction, NumericCell
+from pipeline.file_pseudonyms.excel_numbers import (
+    FILE_TOKEN,
+    NUMBER_TOKEN,
+    NumberAction,
+    NumericCell,
+)
 from pipeline.file_pseudonyms.formats import MAX_BYTES, Edits, FileProtectionError, Span, rewrite
 
-TOKEN = re.compile(r"\[FILE_PII_(?:XLSX[DN]_)?[0-9a-f]{32}\]")
+TOKEN = FILE_TOKEN
 RESERVED = re.compile(r"\[\s*file[ _-]*pii", re.IGNORECASE)
 Detector = Callable[[str], Sequence[tuple[int, int]]]
 TermCheck = Callable[[str], bool]

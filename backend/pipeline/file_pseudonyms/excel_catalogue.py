@@ -395,6 +395,10 @@ def cell_column(address: str) -> int | None:
     return parsed[0] if (parsed := _address(address)) is not None else None
 
 
+def cell_coordinates(address: str) -> tuple[int, int] | None:
+    return _address(address)
+
+
 def column_style_range(node: etree._Element) -> range | None:
     start = _COLUMN(node.get("min", ""))
     end = _COLUMN(node.get("max", ""))

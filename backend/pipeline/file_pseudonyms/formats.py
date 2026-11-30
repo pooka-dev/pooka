@@ -16,7 +16,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
 import lxml.etree as etree
 
-from . import excel_catalogue, excel_numbers, excel_syntax, excel_theme
+from . import excel_catalogue, excel_numbers, excel_sheet, excel_syntax, excel_theme
 
 MAX_BYTES = 4 * 1024 * 1024
 _MAX_EXPANDED = 16 * 1024 * 1024
@@ -657,7 +657,11 @@ def _parts(
         excel = None
         if suffix == ".xlsx":
             workbook = roots["xl/workbook.xml"] = _parse_xml(source.read(required), required)
-            excel = _ExcelPackage(workbook)
+            rels_name = "xl/_rels/workbook.xml.rels"
+            relations = None
+            if rels_name in names:
+                relations = roots[rels_name] = _parse_xml(source.read(rels_name), rels_name)
+            excel = _ExcelPackage(workbook, relations, names)
             if omit_excel_revision and (
                 identifiers := _remove_excel_revision(workbook, inspect_structure)
             ):
@@ -666,7 +670,10 @@ def _parts(
                 shared = roots["xl/sharedStrings.xml"] = _parse_xml(
                     source.read("xl/sharedStrings.xml"), "xl/sharedStrings.xml"
                 )
-                excel.shared_account_labels = _shared_account_labels(shared)
+                if shared.tag != _X + "sst":
+                    raise _unsupported()
+                excel.shared_root = shared
+                excel.original_shared_text = excel_sheet.shared_text(shared)
         if suffix == ".hwpx":
             checked_items.sort(key=lambda item: item.filename != "mimetype")
             roots[_HWPX_PACKAGE] = _parse_xml(source.read(_HWPX_PACKAGE), _HWPX_PACKAGE)
@@ -879,7 +886,8 @@ def _inspect_numeric_cell(
     transform_number: excel_numbers.NumberTransform | None,
     column_style: str | None,
     excel: _ExcelPackage,
-    account: bool,
+    part: str,
+    labels: excel_sheet.Labels,
 ) -> None:
     parent = node.getparent()
     if len(node) or len(parent.findall(_X + "v")) != 1 or parent.find(_X + "is") is not None:
@@ -907,11 +915,14 @@ def _inspect_numeric_cell(
         grouped=style in grouped_styles,
         editable=_standalone_cell_value(node, parent),
         explicit="t" in parent.attrib,
-        account=account,
+        account=labels[0],
+        resident=labels[1],
         cache=cache,
     )
     if (action := transform_number(number)) and (action.clear_cache or action.token):
         excel.recalculate = True
+        if action.clear_cache:
+            excel.protected_caches.append((part, parent))
         if action.token:
             parent.set("t", "str")
             node.text = action.token
@@ -921,14 +932,22 @@ def _inspect_text_cache(
     node: etree._Element,
     transform_number: excel_numbers.NumberTransform,
     excel: _ExcelPackage,
+    part: str,
 ) -> None:
     if len(node) or node.attrib:
         raise _unsupported()
     excel.cached_values.append(node)
-    if node.text and transform_number(
-        excel_numbers.NumericCell(node.text, (), (node.text,), False, False, False, False, True)
-    ):
+    if not node.text:
+        return
+    alternatives, identifier = excel_numbers.identifier_views(node.text.strip())
+    action = transform_number(
+        excel_numbers.NumericCell(
+            node.text, alternatives, (node.text,), identifier, False, False, False, True
+        )
+    )
+    if action and action.clear_cache:
         excel.recalculate = True
+        excel.protected_caches.append((part, node.getparent()))
 
 
 def _standalone_cell_value(node: etree._Element, cell: etree._Element) -> bool:
@@ -957,8 +976,8 @@ def _inspect_number_token(
 
 
 def _inspect_typed_value(value: str, inspect_structure: InspectStructure) -> None:
-    alternatives, phone = excel_numbers.identifier_views(value)
-    inspect_structure(value, value=True, sensitive=phone)
+    alternatives, identifier = excel_numbers.identifier_views(value)
+    inspect_structure(value, value=True, sensitive=identifier)
     for alternate in alternatives:
         inspect_structure(alternate, value=True)
 
@@ -979,7 +998,9 @@ def _inspect_tint(value: str, inspect_structure: InspectStructure) -> None:
 
 
 class _ExcelPackage:
-    def __init__(self, workbook: etree._Element) -> None:
+    def __init__(
+        self, workbook: etree._Element, relations: etree._Element | None, parts: set[str]
+    ) -> None:
         self.workbook = workbook
         self.sheets = {
             node.attrib["name"].casefold()
@@ -993,13 +1014,40 @@ class _ExcelPackage:
             and node.text
             and excel_syntax.formula_text(node.text, self.sheets, set()) is not None
         }
-        self.shared_account_labels: set[str] = set()
+        self.sheet_parts = _worksheet_parts(workbook, relations, parts)
+        self.shared_strings_bound = _bound_shared_strings(relations)
+        self.worksheets: dict[str, excel_sheet.Worksheet] = {}
+        self.shared_root: etree._Element | None = None
+        self.original_shared_text: tuple[str, ...] = ()
         self.cached_values: list[etree._Element] = []
+        self.protected_caches: list[tuple[str, etree._Element]] = []
         self.recalculate = False
 
     def finalize(self) -> None:
         if not self.recalculate:
             return
+        shared_strings = (
+            excel_sheet.shared_text(self.shared_root)
+            if self.protected_caches and self.shared_strings_bound
+            else ()
+        )
+        for part, cell in self.protected_caches:
+            formulas = cell.findall(_X + "f")
+            parsed = None
+            if len(formulas) == 1 and formulas[0].text:
+                parsed = excel_syntax.formula_text(formulas[0].text, self.sheets, self.names)
+            if parsed is None or not excel_sheet.dependencies_masked(
+                part,
+                parsed,
+                worksheets=self.worksheets,
+                sheet_parts=self.sheet_parts,
+                sheets=self.sheets,
+                defined_names=self.names,
+                shared_strings=shared_strings,
+            ):
+                raise FileProtectionError(
+                    "수식 캐시의 보호값을 만드는 입력을 안전하게 가릴 수 없습니다."
+                )
         for cache in self.cached_values:
             parent = cache.getparent()
             parent.remove(cache)
@@ -1032,28 +1080,55 @@ class _ExcelPackage:
         calculation.set("fullCalcOnLoad", "1")
 
 
-def _shared_account_labels(shared: etree._Element) -> set[str]:
-    if shared.tag != _X + "sst":
-        raise _unsupported()
-    return {
-        str(index)
-        for index, node in enumerate(shared.findall(_X + "si"))
-        if excel_numbers.account_label("".join(child.text or "" for child in node.iter(_X + "t")))
+def _worksheet_parts(
+    workbook: etree._Element, relations: etree._Element | None, parts: set[str]
+) -> dict[str, str]:
+    targets: dict[str, str] = {}
+    if relations is None or relations.tag != "{" + _PACKAGE_REL + "}Relationships":
+        return targets
+    ids = set()
+    for relation in relations.findall("{" + _PACKAGE_REL + "}Relationship"):
+        identifier = relation.get("Id", "")
+        if identifier in ids:
+            return {}
+        ids.add(identifier)
+        if (
+            _ID.fullmatch(identifier) is None
+            or relation.get("Type") != _OFFICE_REL + "/worksheet"
+            or relation.get("TargetMode", "Internal") != "Internal"
+        ):
+            continue
+        target = relation.get("Target", "")
+        target = target[1:] if target.startswith("/") else "xl/" + target
+        if re.fullmatch(r"xl/worksheets/sheet[0-9]+\.xml", target) and target in parts:
+            targets[identifier] = target
+    sheets = {}
+    used_parts = set()
+    for node in workbook.iterfind(f"{_X}sheets/{_X}sheet"):
+        name = node.get("name", "").casefold()
+        part = targets.get(node.get("{" + _OFFICE_REL + "}id", ""))
+        if not name or part is None or name in sheets or part in used_parts:
+            return {}
+        sheets[name] = part
+        used_parts.add(part)
+    return sheets
+
+
+def _bound_shared_strings(relations: etree._Element | None) -> bool:
+    if relations is None or relations.tag != "{" + _PACKAGE_REL + "}Relationships":
+        return False
+    candidates = [
+        relation
+        for relation in relations.findall("{" + _PACKAGE_REL + "}Relationship")
+        if relation.get("Type") == _OFFICE_REL + "/sharedStrings"
+    ]
+    if len(candidates) != 1:
+        return False
+    relation = candidates[0]
+    return relation.get("TargetMode", "Internal") == "Internal" and relation.get("Target") in {
+        "sharedStrings.xml",
+        "/xl/sharedStrings.xml",
     }
-
-
-def _cell_account_label(cell: etree._Element, shared_labels: set[str]) -> bool:
-    kind = cell.get("t")
-    if kind == "s":
-        index = cell.findtext(_X + "v", default="")
-        return re.fullmatch(r"[0-9]{1,7}", index) is not None and str(int(index)) in shared_labels
-    if kind == "str" and cell.find(_X + "f") is None:
-        return excel_numbers.account_label(cell.findtext(_X + "v", default=""))
-    if kind == "inlineStr":
-        return excel_numbers.account_label(
-            "".join(child.text or "" for child in cell.iter(_X + "t"))
-        )
-    return False
 
 
 def _inspect_formula(
@@ -1632,12 +1707,14 @@ def _xml(
         if name.startswith("xl/worksheets/") and root.tag == _X + "worksheet"
         else {}
     )
-    cell_row = None
-    row_index = 0
-    column = 0
-    near_account = -4
-    account_columns: dict[int, int] = {}
-    account = False
+    worksheet = None
+    if (
+        excel is not None
+        and transform_number is not None
+        and name.startswith("xl/worksheets/")
+        and root.tag == _X + "worksheet"
+    ):
+        worksheet = excel.worksheets[name] = excel_sheet.Worksheet(root, excel.original_shared_text)
 
     def inspect_name(qname: etree.QName) -> None:
         key = (qname.namespace, qname.localname)
@@ -1690,20 +1767,6 @@ def _xml(
         theme_path = excel_theme.theme_path(node) if is_theme else ()
         if excel_theme.invalid_theme_extension(theme_path, node):
             raise FileProtectionError(f"검사할 수 없는 DrawingML 확장입니다. [{name}]")
-        if excel is not None and excel_catalogue.is_worksheet_cell(path):
-            row = node.getparent()
-            if row is not cell_row:
-                cell_row, column = row, 0
-                row_index += 1
-                near_account = -4
-            column = excel_catalogue.cell_column(node.get("r", "")) or column + 1
-            if _cell_account_label(node, excel.shared_account_labels):
-                near_account = column
-                account_columns[column] = row_index
-            label_row = account_columns.get(column)
-            account = column - near_account <= 3 or (
-                label_row is not None and (label_row <= 8 or row_index - label_row <= 32)
-            )
         if (
             excel_catalogue.is_extension_element(path)
             or excel_theme.known_theme_name(theme_path)
@@ -1860,6 +1923,7 @@ def _xml(
             and excel_catalogue.is_worksheet_cell(excel_catalogue.catalogue_path(name, cell))
         ):
             if cell.get("t", "n") == "n":
+                column = worksheet.positions.get(cell, (0, 0))[0] if worksheet else 0
                 _inspect_numeric_cell(
                     node,
                     grouped_styles,
@@ -1867,11 +1931,12 @@ def _xml(
                     transform_number,
                     column_styles.get(column),
                     excel,
-                    account,
+                    name,
+                    worksheet.labels(cell) if worksheet else (False, False),
                 )
             elif transform_number is not None and cell.find(_X + "f") is not None:
                 if cell.get("t") == "str":
-                    _inspect_text_cache(node, transform_number, excel)
+                    _inspect_text_cache(node, transform_number, excel, name)
                 else:
                     excel.cached_values.append(node)
                     if node.text and node.text.strip():

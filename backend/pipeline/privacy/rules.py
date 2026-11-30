@@ -56,6 +56,11 @@ def _rrn_valid(m: re.Match[str]) -> bool:
     return 1 <= dd <= calendar.monthrange(century + yy, mm)[1]
 
 
+def is_resident_number(value: str) -> bool:
+    match = _RRN.fullmatch(value)
+    return match is not None and _rrn_valid(match)
+
+
 def _luhn(digits: str) -> bool:
     total = 0
     for i, ch in enumerate(reversed(digits)):
