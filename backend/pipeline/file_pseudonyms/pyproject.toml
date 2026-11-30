@@ -21,3 +21,6 @@ bypass-selection = true
 "__init__.py" = "pipeline/file_pseudonyms/__init__.py"
 "formats.py" = "pipeline/file_pseudonyms/formats.py"
 "editor_terms.py" = "pipeline/file_pseudonyms/editor_terms.py"
+"errors.py" = "pipeline/file_pseudonyms/errors.py"
+"excel_parts.py" = "pipeline/file_pseudonyms/excel_parts.py"
+"excel_path_terms.py" = "pipeline/file_pseudonyms/excel_path_terms.py"

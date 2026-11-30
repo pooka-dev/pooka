@@ -11,8 +11,25 @@ from pathlib import PurePosixPath
 from typing import NamedTuple, Protocol
 from unicodedata import normalize
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
+from zlib import error as ZlibError
 
 import lxml.etree as etree
+
+from pipeline.file_pseudonyms.errors import FileProtectionError as FileProtectionError
+from pipeline.file_pseudonyms.errors import unsupported as _unsupported
+from pipeline.file_pseudonyms.excel_parts import (
+    ABS_PATH_FIELD,
+    CALC_CHAIN,
+    CALC_MIME,
+    CALC_REL,
+    HYPERLINK_REL,
+    PRINTER,
+    SHEET_RELS,
+    X15AC,
+    EditorPathValues,
+    check_worksheet_without_relationships,
+    prepare_xlsx,
+)
 
 MAX_BYTES = 4 * 1024 * 1024
 _MAX_EXPANDED = 16 * 1024 * 1024
@@ -234,6 +251,7 @@ _NAMESPACES = {
 }
 _EXTENSION_PREFIXES = {
     _XL_AC: "x14ac",
+    X15AC: "x15ac",
     _MS_OFFICE + "spreadsheetml/2009/9/main": "x14",
     _MS_OFFICE + "spreadsheetml/2010/11/main": "x15",
     _MS_OFFICE + "spreadsheetml/2015/02/main": "x16r2",
@@ -462,8 +480,9 @@ _PARTS = {
     ),
     ".xlsx": (
         "xl/workbook.xml",
-        r"(?:xl/(?:workbook|styles|sharedStrings|theme/theme[0-9]+|worksheets/sheet[0-9]+)\.xml|"
-        r"xl/_rels/workbook\.xml\.rels)",
+        r"(?:xl/(?:workbook|styles|sharedStrings|calcChain|theme/theme[0-9]+|worksheets/sheet[0-9]+)\.xml|"
+        r"xl/(?:_rels/workbook|worksheets/_rels/sheet[0-9]+)\.xml\.rels|"
+        r"xl/printerSettings/printerSettings[0-9]{1,8}\.bin)",
     ),
     ".hwpx": (
         "Contents/content.hpf",
@@ -538,6 +557,7 @@ class EditorMetadata(NamedTuple):
     account_ids: list[str]
     core_authors: list[str]
     application: str
+    path_values: EditorPathValues | None
 
 
 ObserveEditorMetadata = Callable[[EditorMetadata], None]
@@ -552,6 +572,7 @@ class Transform(Protocol):
         *,
         run_boundaries: tuple[int, ...] = (),
         raw_spans: Sequence[Span] = (),
+        path_value: bool = True,
     ) -> Edits: ...
 
 
@@ -565,15 +586,8 @@ class InspectStructure(Protocol):
         value: bool = False,
         unrecognized: bool = False,
         exact: bool = False,
+        path_value: bool = False,
     ) -> None: ...
-
-
-class FileProtectionError(ValueError):
-    """This input cannot safely be masked or restored."""
-
-
-def _unsupported() -> FileProtectionError:
-    return FileProtectionError("지원하지 않거나 검사할 수 없는 파일 구성이 있습니다.")
 
 
 def _apply(text: str, edits: Edits) -> str:
@@ -684,10 +698,18 @@ def _parts(
     replace_header: Callable[[str], str],
     observe_editor_metadata: ObserveEditorMetadata | None,
     inspect_preview: Callable[[str], None] | None,
+    remove_xlsx_printer_settings: bool,
 ) -> bytes:
     required, part_pattern = _PARTS[suffix]
     output = io.BytesIO()
     with ZipFile(io.BytesIO(data)) as source, ZipFile(output, "w") as target:
+
+        def read_part(name: str) -> bytes:
+            try:
+                return source.read(name)
+            except (BadZipFile, OSError, RuntimeError, ZlibError) as error:
+                raise _unsupported(name if suffix == ".xlsx" else None) from error
+
         items = source.infolist()
         names = {part.filename for part in items}
         if (
@@ -724,6 +746,10 @@ def _parts(
                     or (suffix != ".hwpx" and re.fullmatch(_OPC, name))
                 )
             ):
+                if suffix == ".xlsx" and (
+                    name == CALC_CHAIN or PRINTER.fullmatch(name) or SHEET_RELS.fullmatch(name)
+                ):
+                    raise _unsupported(name)
                 raise _unsupported()
             checked_items.append(part)
 
@@ -731,6 +757,8 @@ def _parts(
         removed_parts: list[str] = []
         removed_authors: list[str] = []
         account_ids: list[str] = []
+        updated: dict[str, bytes | None] = {}
+        path_values = None
         preview_id = None
         xlsx_removals = _XlsxRemovals()
         if xlsx_parts:
@@ -739,6 +767,21 @@ def _parts(
             names.difference_update(xlsx_parts)
         if discarded not in names:
             discarded = None
+        if suffix == ".xlsx":
+
+            def read_xlsx_part(name: str) -> bytes:
+                root = roots.get(name)
+                return read_part(name) if root is None else etree.tostring(root, encoding="UTF-8")
+
+            resave = prepare_xlsx(
+                read_xlsx_part, names, _ID, remove_printers=remove_xlsx_printer_settings
+            )
+            updated = resave.updated
+            for name in updated:
+                roots.pop(name, None)
+            removed_parts.extend(resave.removed)
+            path_values = resave.path_values
+            names.difference_update(name for name, value in updated.items() if value is None)
         if suffix == ".docx" and discarded is not None:
             roots, removed_authors, account_ids = _remove_word_people(source, names)
             removed_parts.append(discarded)
@@ -755,31 +798,39 @@ def _parts(
             names.remove(discarded)
         core_authors: list[str] = []
         if _CORE_PART in names:
-            properties = roots[_CORE_PART] = _parse_xml(source.read(_CORE_PART), _CORE_PART)
+            properties = roots[_CORE_PART] = _parse_xml(read_part(_CORE_PART), _CORE_PART)
             core_authors = _core_author_values(properties)
         if (removed_parts or core_authors) and observe_editor_metadata is not None:
             application = ""
             if _APP_PART in names and (core_authors or removed_authors):
-                properties = roots[_APP_PART] = _parse_xml(source.read(_APP_PART), _APP_PART)
+                properties = roots[_APP_PART] = _parse_xml(read_part(_APP_PART), _APP_PART)
                 application = _application_value(properties)
             observe_editor_metadata(
                 EditorMetadata(
-                    removed_parts, removed_authors, account_ids, core_authors, application
+                    removed_parts,
+                    removed_authors,
+                    account_ids,
+                    core_authors,
+                    application,
+                    path_values,
                 )
             )
 
         grouped_styles = (
-            _grouped_integer_styles(source.read("xl/styles.xml"))
+            _grouped_integer_styles(read_part("xl/styles.xml"))
             if suffix == ".xlsx" and "xl/styles.xml" in names
             else set()
         )
         for part in checked_items:
             name = part.filename
-            inspect_structure(name)
             if name == discarded or name in xlsx_parts:
+                inspect_structure(name)
                 continue
+            if name not in names:
+                continue
+            inspect_structure(name)
             if name == _HWPX_PREVIEW_TEXT:
-                raw = source.read(part)
+                raw = read_part(name)
                 bom, encoding, preview = _decode_preview(raw)
                 if inspect_preview is not None:
                     _inspect_preview_views(raw, bom, preview, inspect_preview)
@@ -787,7 +838,7 @@ def _parts(
                 target.writestr(ZipInfo(name), changed, ZIP_DEFLATED)
                 continue
             if name == "mimetype":
-                raw = source.read(part)
+                raw = read_part(name)
                 if raw != b"application/hwp+zip":
                     raise _unsupported()
                 inspect_structure("application/hwp+zip")
@@ -795,7 +846,7 @@ def _parts(
                 continue
             root = roots.get(name)
             if root is None:
-                root = _parse_xml(source.read(part), name)
+                root = _parse_xml(updated.get(name) or read_part(name), name)
             if suffix == ".hwpx" and any(
                 value.strip().rsplit("/", 1)[-1] == "PrvImage.png"
                 or (
@@ -844,7 +895,13 @@ def _reference(value: str, attribute: str, name: str, names: set[str]) -> bool:
     candidates = {value.lstrip("/"), str(parent / value)}
     if name == _HWPX_PACKAGE:
         candidates.add("Contents/" + value)
-    if not names.intersection(candidates):
+    targets = names.intersection(candidates)
+    if CALC_CHAIN in targets and (name, attribute) not in {
+        ("[Content_Types].xml", "PartName"),
+        ("xl/_rels/workbook.xml.rels", "Target"),
+    }:
+        raise _unsupported(CALC_CHAIN)
+    if not targets or any(SHEET_RELS.fullmatch(target) for target in targets):
         raise _unsupported()
     return True
 
@@ -1720,11 +1777,13 @@ def _xml(
     replace_header: Callable[[str], str],
     inspect_target_mode: bool,
 ) -> bytes:
+    check_worksheet_without_relationships(root, name, names)
     handled = set()
     inspected_namespaces = set()
     inspected_names: set[tuple[str | None, str]] = set()
     is_hwpx_manifest = name == _HWPX_MANIFEST
     is_app_properties = name == _APP_PART and root.tag == _EXTENDED_PROPS + "Properties"
+    is_sheet_rels = SHEET_RELS.fullmatch(name) is not None
 
     def inspect_name(qname: etree.QName) -> None:
         key = (qname.namespace, qname.localname)
@@ -1763,7 +1822,11 @@ def _xml(
                     inspect_structure(uri, unrecognized=True, exact=True)
         value = etree.QName(node)
         inspect_name(value)
+        if name.startswith("xl/") and value.localname == "absPath":
+            raise _unsupported(ABS_PATH_FIELD if name == "xl/workbook.xml" else name)
         if value.localname in _UNSAFE_TAGS:
+            if name == "xl/workbook.xml" and value.localname == "AlternateContent":
+                raise _unsupported(name)
             raise _unsupported()
         if (
             node.tag == _X + "f"
@@ -1801,7 +1864,22 @@ def _xml(
             elif attribute == "TargetMode":
                 if val != "Internal":
                     raise _unsupported()
-                inspect_structure(val, term_only=not inspect_target_mode, value=True)
+                inspect_structure(
+                    val, term_only=not (inspect_target_mode or is_sheet_rels), value=True
+                )
+            elif (
+                name == CALC_CHAIN
+                or (name == "xl/_rels/workbook.xml.rels" and key == "Type" and val == CALC_REL)
+                or (is_sheet_rels and key == "Type" and val == HYPERLINK_REL)
+                or (
+                    CALC_CHAIN in names
+                    and name == "[Content_Types].xml"
+                    and node.tag == "{" + _CONTENT_TYPES + "}Override"
+                    and key == "ContentType"
+                    and val == CALC_MIME
+                )
+            ):
+                inspect_structure(val, exact=exact)
             elif (
                 (attribute in _REFERENCE_ATTRS and _reference(val, attribute, name, names))
                 or _structural_value(node, key, val)
@@ -1817,7 +1895,7 @@ def _xml(
                         val, value=val not in _STYLE_ENUMS.get((node.tag, key), ()), exact=exact
                     )
             elif exact and val.strip():
-                inspect_structure(val, unrecognized=True, exact=True)
+                inspect_structure(val, unrecognized=True, exact=True, path_value=True)
             elif val.strip():
                 editable = attribute in {"author", "initials", "descr", "title"}  # user metadata
                 edits = transform(val, editable)
@@ -1839,7 +1917,9 @@ def _xml(
             known_application = (
                 node.tag == _EXTENDED_PROPS + "Application" and _standard_application(node.text)
             )
-            inspect_structure(node.text, unrecognized=not known_application, exact=True)
+            inspect_structure(
+                node.text, unrecognized=not known_application, exact=True, path_value=True
+            )
         elif (
             node not in handled
             and node.text
@@ -1869,6 +1949,7 @@ def rewrite(
     skip_header_edit: Callable[[], None] | None = None,
     observe_editor_metadata: ObserveEditorMetadata | None = None,
     inspect_preview: Callable[[str], None] | None = None,
+    remove_xlsx_printer_settings: bool = False,
 ) -> bytes:
     suffix = suffix.lower()
     try:
@@ -1884,10 +1965,11 @@ def rewrite(
                 value: bool = False,
                 unrecognized: bool = False,
                 exact: bool = False,
+                path_value: bool = False,
             ) -> None:
                 if inspect_structure is None:
                     if not term_only:
-                        transform(text, False)
+                        transform(text, False, path_value=path_value)
                 else:
                     inspect_structure(
                         text,
@@ -1896,6 +1978,7 @@ def rewrite(
                         value=value,
                         unrecognized=unrecognized,
                         exact=exact,
+                        path_value=path_value,
                     )
 
             def replace_header(text: str) -> str:
@@ -1911,6 +1994,7 @@ def rewrite(
                 replace_header=replace_header,
                 observe_editor_metadata=observe_editor_metadata,
                 inspect_preview=inspect_preview,
+                remove_xlsx_printer_settings=remove_xlsx_printer_settings,
             )
     except (
         UnicodeError,
@@ -1918,6 +2002,7 @@ def rewrite(
         csv.Error,
         BadZipFile,
         OSError,
+        ZlibError,
         RuntimeError,
         TypeError,
     ) as exc:
