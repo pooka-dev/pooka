@@ -1033,6 +1033,30 @@ def test_excel_resave_rejects_broken_part_bindings(part: str, old: bytes, new: b
         mask(data, ".xlsx", detect=_find, vault=Vault(), remove_xlsx_printer_settings=True)
 
 
+@pytest.mark.parametrize(
+    "part, old, new",
+    [
+        pytest.param(
+            _SHEET,
+            b"</x:worksheet>",
+            b'<x:pageSetup paperSize="9"/></x:worksheet>',
+            id="duplicate-page-setup",
+        ),
+        pytest.param(
+            _SHEET_RELS,
+            b'Target="../printerSettings/',
+            b'Target="printerSettings/',
+            id="unsupported-printer-target",
+        ),
+    ],
+)
+def test_xlsx_rejects_ambiguous_printer_bindings(part: str, old: bytes, new: bytes) -> None:
+    source = _editor_workbook(printer="default")
+    data = _edit_xlsx_part(source, part, old, new)
+    with pytest.raises(FileProtectionError, match=r"\[xl/worksheets/_rels/sheet1\.xml\.rels\]"):
+        mask(data, ".xlsx", detect=_find, vault=Vault())
+
+
 def test_excel_resave_rejects_corrupt_printer_part_even_when_removal_is_enabled() -> None:
     source = _editor_workbook(printer="default")
     payload = b"\x00\xff" + _EDITOR_ACCOUNT.encode("utf-16-le")
@@ -2862,6 +2886,31 @@ def test_xlsx_retains_unmatched_image_defaults(
             if node.get("ContentType") == "image/jpeg"
         }
         assert defaults == ({"jpg"} if _XLSX_THUMB_JPEG in parts else {"jpeg"})
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(
+            b'Extension="jpeg" ContentType="image/png"/>',
+            id="orphan-default-mime",
+        ),
+        pytest.param(
+            b'Extension="jpeg" ContentType="image/jpeg"/>'
+            b'<Default Extension="JPEG" ContentType="image/jpeg"/>',
+            id="orphan-default-case-duplicate",
+        ),
+    ],
+)
+def test_xlsx_rejects_inconsistent_unmatched_image_defaults(
+    workbook_with_empty_core_authors: bytes, replacement: bytes
+) -> None:
+    source = _xlsx_optional_sample(workbook_with_empty_core_authors, (), "orphan-image-default")
+    data = _edit_xlsx_part(
+        source, _TYPES, b'Extension="jpeg" ContentType="image/jpeg"/>', replacement
+    )
+    with pytest.raises(FileProtectionError):
+        mask(data, ".xlsx", detect=_find, vault=Vault())
 
 
 def test_xlsx_thumbnail_rejects_windows_normalized_member_name(
