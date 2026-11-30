@@ -48,14 +48,16 @@ async def list_items(
 
 - `CurrentUser` — JWT Bearer token (any authenticated user)
 - `CurrentAdmin` — JWT + admin role check via `RoleChecker`
-- `ValidAPIKey` — API key from header (service-to-service)
+- `ValidAPIKey` — shared key from the `X-API-Key` header (available; no current route uses it)
 
 ```python
 # Protected endpoint
 async def get_profile(user: CurrentUser) -> Any: ...
 
+
 # Admin-only endpoint
 async def delete_user(user: CurrentAdmin) -> Any: ...
+
 
 # API key endpoint
 async def webhook_callback(api_key: ValidAPIKey) -> Any: ...

@@ -36,7 +36,7 @@ uv run pytest --cov=app                    # with coverage
 
 ```bash
 cd frontend
-bun test                  # vitest
+bun run test:run          # vitest
 bunx tsc --noEmit         # type-check without emit
 ```
 
@@ -67,4 +67,4 @@ Will run ruff + (frontend lint if present) on every commit. Bypass with `--no-ve
 - [ ] Tests added for new code paths; `uv run pytest` green
 - [ ] If schema changed: alembic migration committed (`uv run alembic revision --autogenerate -m "..."`)
 - [ ] Updated `ENV_VARS.md` if new env vars added
-- [ ] Updated `CHANGELOG.md` (if applicable)
+- [ ] Commit subjects and the PR title follow Conventional Commits (release notes group commits by type)

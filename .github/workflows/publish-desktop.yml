@@ -139,7 +139,6 @@ jobs:
             gh release download "$TAG" --dir candidate --pattern SHA256SUMS
             cmp SHA256SUMS candidate/SHA256SUMS
           else
-            test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
             gh release upload "$TAG" SHA256SUMS
           fi
           gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Ei '\.(dmg|exe)$' | sort > installer-names.txt

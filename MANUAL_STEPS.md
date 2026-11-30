@@ -11,9 +11,11 @@
 
 ## Optional model configuration
 
-`make run-demo` uses a scripted model. For inference, select a model and set
-only the credentials for the provider you choose. See
-[model configuration](ENV_VARS.md#llm--ai).
+`make run-demo` uses a scripted model. Chat uses the Claude Code or Codex CLI
+signed in on this computer and needs no provider key
+([chat runtime](ENV_VARS.md#llm--ai)). Optional document inference uses the
+`DOCUMENT_*` settings in
+[document proposal runtime](ENV_VARS.md#document-proposal-runtime).
 
 ## After updating
 

@@ -20,12 +20,16 @@ os.environ.pop("POOKA_DESKTOP_RELEASE_MANIFEST", None)
 if release_manifest.is_file():
     os.environ["POOKA_DESKTOP_RELEASE_MANIFEST"] = str(release_manifest)
 
-if (runtime_dir / "veilkit-bundle.json").is_file():
+veilkit_manifest = runtime_dir / "veilkit-bundle.json"
+os.environ.pop("POOKA_FILE_PSEUDONYMS_VEILKIT_MANIFEST", None)
+if veilkit_manifest.is_file():
     from pipeline.privacy import rules
     from veilkit import detect_pii
 
     os.environ["POOKA_BUNDLED_VEILKIT"] = "1"
     rules.detect_pii = detect_pii
+    if json.loads(veilkit_manifest.read_text(encoding="utf-8")).get("officeKnownValues") is True:
+        os.environ["POOKA_FILE_PSEUDONYMS_VEILKIT_MANIFEST"] = str(veilkit_manifest)
 
 bundled_ner = runtime_dir / "korean-ner" / "manifest.json"
 if bundled_ner.is_file() and not (

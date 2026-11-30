@@ -34,13 +34,15 @@ services, which in turn delegate to repositories.
 | ↳ `documents/` | Document review runs |
 | ↳ `protected_runtime/` | CLI chat, local model and privacy runtime |
 | ↳ `monitoring/` | Page monitors and schedules |
-| ↳ `office/`, `diagram/`, `pii/` | OfficeCLI, Archify and PII masking |
+| ↳ `office/`, `diagram/` | OfficeCLI and Archify |
+| ↳ `pii/` | PII detection and masking, run vaults, file pseudonym copies and VeilKit keysets |
 | **`repositories/`** | **Data access layer, database queries** |
 | ↳ `user.py` | User queries |
 | ↳ `conversation.py` | Conversation queries |
 | ↳ `chat_file.py` | Chat file queries |
 | ↳ `message_rating.py` | Message rating queries |
 | ↳ `document.py`, `monitor.py` | Document run and monitor queries |
+| ↳ `file_pseudonym.py` | Room file pseudonym vault queries |
 | **`schemas/`** | **Pydantic request/response models** |
 | ↳ `user.py` | User schemas |
 | ↳ `conversation.py` | Conversation & message schemas |
@@ -52,6 +54,7 @@ services, which in turn delegate to repositories.
 | ↳ `chat_file.py` | Chat file model |
 | ↳ `message_rating.py` | Message rating model |
 | ↳ `document.py`, `monitor.py` | Document run and monitor models |
+| ↳ `file_pseudonym.py` | Encrypted room file pseudonym vault |
 | `core/config.py` | Settings via pydantic-settings |
 | `core/security.py` | JWT / API key utilities |
 | `agents/` | Demo PydanticAI agent and tools |

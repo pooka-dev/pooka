@@ -1,6 +1,7 @@
 name: Production Release
 
-# Prepare a stable tag and draft. The stable desktop promotion workflow publishes after both install checks.
+# Tag the stable version and publish the GitHub Release directly (.claude/rules/branch-workflow.md).
+# Desktop installers are optional: run "Publish verified desktop stable" manually when signed assets exist.
 
 on:
   workflow_dispatch:
@@ -91,4 +92,4 @@ jobs:
         env:
           TAG: ${{ steps.plan.outputs.tag }}
           NOTES: ${{ steps.plan.outputs.notes_file }}
-        run: gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file "$NOTES"
+        run: gh release create "$TAG" --latest --verify-tag --title "$TAG" --notes-file "$NOTES"

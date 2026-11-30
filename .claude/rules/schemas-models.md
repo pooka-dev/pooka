@@ -26,11 +26,13 @@ class UserCreate(BaseSchema):
     password: str = Field(min_length=8, max_length=128)
     full_name: str | None = Field(default=None, max_length=255)
 
+
 class UserUpdate(BaseSchema):
     email: EmailStr | None = Field(default=None, max_length=255)
     password: str | None = Field(default=None, min_length=8, max_length=128)
     full_name: str | None = Field(default=None, max_length=255)
     is_active: bool | None = None
+
 
 class UserRead(BaseSchema, TimestampSchema):
     id: UUID
@@ -38,6 +40,7 @@ class UserRead(BaseSchema, TimestampSchema):
     full_name: str | None = None
     role: UserRole = UserRole.USER
     avatar_url: str | None = None
+
 
 class UserList(BaseSchema):
     items: list[UserRead]
@@ -57,8 +60,10 @@ Rules:
 class User(Base, TimestampMixin):
     __tablename__ = "users"
 
-    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(
+        String(255), unique=True, index=True, nullable=False
+    )
     hashed_password: Mapped[str | None] = mapped_column(String(255), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
@@ -82,9 +87,9 @@ Rules:
 ```python
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), nullable=False
+        UTCDateTime(), default=utc_now, nullable=False
     )
     updated_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), onupdate=func.now(), nullable=True
+        UTCDateTime(), onupdate=utc_now, nullable=True
     )
 ```

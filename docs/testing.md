@@ -33,12 +33,6 @@ pytest tests/api/test_health.py -v
 # Run specific test
 pytest tests/api/test_health.py::test_health_check -v
 
-# Run only unit tests
-pytest tests/unit/
-
-# Run only integration tests
-pytest tests/integration/
-
 # Run with verbose output
 pytest -v
 
@@ -50,64 +44,43 @@ pytest -x
 
 ```
 tests/
-├── conftest.py          # Shared fixtures
-├── api/                 # API endpoint tests
-│   ├── test_health.py
-│   └── test_auth.py
-├── unit/                # Unit tests (services, utils)
-│   └── test_services.py
-└── integration/         # Integration tests
-    └── test_db.py
+├── conftest.py          # Shared fixtures (mock DB session, httpx client, SQLite path, Alembic runner)
+├── api/                 # Route tests (health, auth, users, workspace, Hancom files, OpenAPI)
+├── phase_mocks/         # Backend half of `make test-phase1` / `test-phase2` (frontend half: `frontend/phase-mocks/`)
+├── fixtures/            # Synthetic documents and corpus inputs
+└── test_*.py            # Services, pipeline stages, protected runtime, corpus regressions
 ```
 
 ## Key Fixtures (`conftest.py`)
 
-```python
-# Database session for tests
-@pytest.fixture
-async def db_session():
-    async with async_session() as session:
-        yield session
-        await session.rollback()
+| Fixture | What it provides |
+| --- | --- |
+| `mock_db_session` | `AsyncMock` session with `execute`, `commit`, `rollback` and `close` |
+| `client` | `httpx.AsyncClient` over `ASGITransport(app)` with `get_db_session` overridden by `mock_db_session` |
+| `api_key_headers` | `X-API-Key` header for the configured `API_KEY` |
+| `sqlite_db_path`, `run_alembic` | A disposable SQLite file and a helper that runs Alembic against it |
 
-
-# Test client
-@pytest.fixture
-def client():
-    return TestClient(app)
-
-
-# Authenticated client
-@pytest.fixture
-async def auth_client(client, test_user):
-    token = create_access_token(test_user.id)
-    client.headers["Authorization"] = f"Bearer {token}"
-    return client
-```
+Office workspaces are isolated per test by an autouse fixture.
 
 ## Writing Tests
 
 ### API Endpoint Test
 ```python
-def test_health_check(client):
-    response = client.get("/api/v1/health")
+@pytest.mark.anyio
+async def test_health_check(client: AsyncClient):
+    response = await client.get(f"{settings.API_V1_STR}/health")
     assert response.status_code == 200
     assert response.json()["status"] == "healthy"
 ```
 
 ### Service Test
 ```python
-async def test_create_item(db_session):
-    service = ItemService(db_session)
-    item = await service.create(ItemCreate(name="Test"))
-    assert item.name == "Test"
-```
-
-### Test with Authentication
-```python
-def test_protected_endpoint(auth_client):
-    response = auth_client.get("/api/v1/users/me")
-    assert response.status_code == 200
+@pytest.mark.anyio
+async def test_get_user_not_found(mock_db_session):
+    with patch("app.services.user.user_repo") as repo:
+        repo.get_by_id = AsyncMock(return_value=None)
+        with pytest.raises(NotFoundError):
+            await UserService(mock_db_session).get_by_id(uuid4())
 ```
 
 ## Frontend Tests
@@ -115,25 +88,30 @@ def test_protected_endpoint(auth_client):
 ```bash
 cd frontend
 
-# Run unit tests
-bun test
+# Run unit tests once (Vitest)
+bun run test:run
 
-# Run with watch mode
-bun test --watch
+# Run Vitest in watch mode
+bun run test
 
-# Run E2E tests
-bun test:e2e
+# Run E2E tests (Playwright)
+bun run test:e2e
 
 # Run E2E in headed mode (see browser)
-bun test:e2e --headed
+bun run test:e2e:headed
 ```
 
 ## Product Workbench E2E
 
 The `test-frontend` CI job runs the product workbench scenarios in Chromium.
 It starts FastAPI and a production Next.js build on loopback with a disposable
-SQLite database, media directory and demo model. The tests create their own
-users and run `e2e/workbench.spec.ts` without the shared browser login setup.
+SQLite database, media directory and demo model. The CI command selects
+`e2e/workbench.spec.ts`. To include the other Chromium suites, omit the file
+filter. Scenarios that need an account create a synthetic user in the test
+database and sign in within their own browser context. For local E2E runs,
+point `SQLITE_DB_PATH` at a fresh disposable database and apply the migrations
+before starting FastAPI. The first synthetic user registered in an empty
+database is promoted to app admin.
 
 ## Test Database
 

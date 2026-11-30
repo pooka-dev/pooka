@@ -9,9 +9,9 @@
 | 0003 | [로컬 업무 제어와 교체 가능한 에이전트 런타임](0003-agent-runtime-contract.md) | 제안 · 일부 구현 |
 | 0004 | [기기 밖으로 나가는 자료의 가명처리와 전송 동의](0004-outbound-privacy-boundary.md) | 채택 |
 | 0005 | [모델 없이 시작하는 기본 경로와 선택 연결하는 기기 내 모델](0005-model-free-defaults.md) | 채택 |
-| 0006 | [앱이 켜져 있을 때만 도는 예약과 하루 단위 전송 동의](0006-schedule-run-boundary.md) | 채택 · 일부 구현 전 |
+| 0006 | [앱이 켜져 있을 때만 도는 예약과 하루 단위 전송 동의](0006-schedule-run-boundary.md) | 채택 · 방문 화면 보관 구현 전 |
 | 0007 | [다중 사용자 화면과 데모 에이전트 경로 유지](0007-keep-template-surfaces.md) | 채택 |
-| 0008 | [파일 가명 사본과 방 단위 대응표 저장](0008-file-pseudonym-copies.md) | 채택 · 구현 전 |
+| 0008 | [파일 가명 사본과 방 단위 대응표 저장](0008-file-pseudonym-copies.md) | 채택 · 구현 |
 | 0009 | [반복 체크리스트의 항목과 회차별 완료 상태](0009-scheduled-checklists.md) | 채택 |
 | 0010 | [macOS 시스템 WebKit 데스크톱 후보](0010-macos-system-webkit.md) | 시험 채택 |
 | 0011 | [Mac 첫 공개 범위와 한 장부의 승인](0011-mac-release-scope.md) | 채택 · 공개 검증 대기 |

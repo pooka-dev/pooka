@@ -691,7 +691,12 @@ test(
         assert.equal(running.name, "pooka");
         assert.equal(fs.realpathSync(running.data), fs.realpathSync(profile));
         if (launch === 0 && !source) {
-          verifyBundledSkills(path.join(running.resources, "runtime"));
+          const runtime = path.join(running.resources, "runtime");
+          verifyBundledSkills(runtime);
+          const metadata = JSON.parse(fs.readFileSync(path.join(runtime, "veilkit-bundle.json"), "utf8"));
+          const selection = resolveVeilkitPin();
+          assert.equal(metadata.commit, selection.commit);
+          if (selection.sha256) assert.equal(metadata.sha256, selection.sha256);
         }
         const page = await app.firstWindow({ timeout: 60000 });
         await page.waitForURL(/\/chat\/?$/, { timeout: 60000 });
