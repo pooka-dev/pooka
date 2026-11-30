@@ -218,9 +218,7 @@ def _with_office_parts(data: bytes, parts: dict[str, bytes]) -> bytes:
 
 
 def _hwpx_sample() -> bytes:
-    data = (_FIXTURES / "notice.hwpx").read_bytes()
-    with ZipFile(io.BytesIO(data)) as archive:
-        return _with_office_parts(data, {_PREVIEW: BOM_UTF8 + archive.read(_PREVIEW)})
+    return (_FIXTURES / "notice.hwpx").read_bytes()
 
 
 def _word_people_sample(variant: str = "canonical") -> bytes:
@@ -443,7 +441,7 @@ def test_word_people_ignorable_namespaces(mode: str) -> None:
 
 def test_word_people_values_force_masking_when_detector_misses_them() -> None:
     source = _word_people_sample()
-    name, account, provider = "Fictional Zorvani", "Quorin Account", "Vireli Provider"
+    name, account, provider = "Fictional Zorvani", "Quorin Account", "Windows Live"
     with ZipFile(io.BytesIO(source)) as archive:
         data = _with_office_parts(
             source,
@@ -454,7 +452,10 @@ def test_word_people_values_force_masking_when_detector_misses_them() -> None:
                 .replace(b'"None"', f'"{provider}"'.encode()),
                 "word/document.xml": archive.read("word/document.xml")
                 .replace(_WORD_AUTHOR.encode(), name.encode())
-                .replace(_WORD_PUBLISHED.encode(), f"{_WORD_PUBLISHED} {name} {provider}".encode()),
+                .replace(
+                    _WORD_PUBLISHED.encode(),
+                    f"{_WORD_PUBLISHED} 한글{name.swapcase()}문서 {provider}".encode(),
+                ),
                 "word/comments.xml": archive.read("word/comments.xml")
                 .replace(_WORD_AUTHOR.encode(), name.encode())
                 .replace(b"Public comment", f"Public comment {account}".encode()),
@@ -466,16 +467,17 @@ def test_word_people_values_force_masking_when_detector_misses_them() -> None:
         )
     vault = Vault()
     copy, report = mask(data, ".docx", detect=lambda _: [], vault=vault)
-    assert report.changed == 6 and set(vault.entries.values()) == {name, account, provider}
+    assert report.changed == 5 and set(vault.entries.values()) == {name, name.swapcase(), account}
     with ZipFile(io.BytesIO(copy)) as archive:
-        _assert_no_private_zip_text(
-            archive, (name, account, provider, "Zorvani", "Quorin", "Vireli")
+        _assert_no_private_zip_text(archive, (name, name.swapcase(), account, "Zorvani", "Quorin"))
+        document = archive.read("word/document.xml")
+        assert all(
+            value.encode() in document for value in (_WORD_PUBLISHED, "한글", "문서", provider)
         )
-        assert _WORD_PUBLISHED.encode() in archive.read("word/document.xml")
 
 
 @pytest.mark.parametrize(
-    "fragment", ["ZORVANI", "Zorva", "Zor", "Fictional Zorvani", "Fictional\u200bZorvani"]
+    "fragment", ["ZORVANI", "Fictional Zorvani", "Fictional\u200bZorvani", "FICT\uff29ONAL ZORVANI"]
 )
 def test_word_people_residue_blocks_structural_values(fragment: str) -> None:
     source = _word_people_sample()
@@ -516,7 +518,7 @@ def test_word_people_rejects_unusable_forced_values(value: str) -> None:
 
 
 @pytest.mark.parametrize("term", ["", "review"])
-def test_word_people_empty_values_and_ambiguous_public_matches(term: str) -> None:
+def test_word_people_empty_values_and_embedded_public_words(term: str) -> None:
     source = _word_people_sample()
     with ZipFile(io.BytesIO(source)) as archive:
         people = archive.read("word/people.xml").replace(_WORD_AUTHOR.encode(), term.encode())
@@ -530,12 +532,10 @@ def test_word_people_empty_values_and_ambiguous_public_matches(term: str) -> Non
         source,
         {"word/people.xml": people, "word/document.xml": document, "word/comments.xml": comments},
     )
-    if term == "review":
-        with pytest.raises(FileProtectionError, match="안전하게 가릴 수 없"):
-            mask(data, ".docx", detect=lambda _: [], vault=Vault())
-    else:
-        _, report = mask(data, ".docx", detect=lambda _: [], vault=Vault())
-        assert report.removed_parts == ("word/people.xml",)
+    copy, report = mask(data, ".docx", detect=lambda _: [], vault=Vault())
+    assert report.removed_parts == ("word/people.xml",) and report.changed == 0
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert b"Public reviews note" in archive.read("word/document.xml")
 
 
 @pytest.mark.parametrize("mutation", ["schema", "retained-relationship"])
@@ -567,7 +567,7 @@ def test_word_people_values_are_checked_in_fixed_relationship_fields() -> None:
             source,
             {
                 "word/people.xml": archive.read("word/people.xml").replace(
-                    b'"None"', b'"Internal"'
+                    _WORD_ACCOUNT.encode(), b"Internal"
                 ),
                 "_rels/.rels": archive.read("_rels/.rels").replace(
                     b"<Relationship Target=", b'<Relationship TargetMode="Internal" Target='
@@ -578,9 +578,113 @@ def test_word_people_values_are_checked_in_fixed_relationship_fields() -> None:
         mask(data, ".docx", detect=lambda _: [], vault=Vault())
 
 
-@pytest.mark.parametrize("preview_value", ["Fictional\ufeffZorvani", "Zorva"])
+@pytest.mark.parametrize("provider", ["None", "AD", "Windows Live", "PeoplePicker", "Unlisted"])
+def test_word_people_validates_provider_without_using_it_as_a_term(provider: str) -> None:
+    source = _word_people_sample()
+    with ZipFile(io.BytesIO(source)) as archive:
+        data = _with_office_parts(
+            source,
+            {
+                "word/people.xml": archive.read("word/people.xml").replace(
+                    b'"None"', f'"{provider}"'.encode()
+                ),
+                "word/settings.xml": f'<w:settings xmlns:w="{_WORD[1:-1]}"><w:line w:val="{provider}"/></w:settings>'.encode(),
+            },
+        )
+    if provider == "Unlisted":
+        with pytest.raises(FileProtectionError, match="검사할 수 없는"):
+            mask(data, ".docx", detect=lambda _: [], vault=Vault())
+        return
+    copy, report = mask(data, ".docx", detect=lambda _: [], vault=Vault())
+    assert report.changed == 2
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert f'val="{provider}"'.encode() in archive.read("word/settings.xml")
+
+
+@pytest.mark.parametrize("name", ["Linda Park", "Caroline Yoo", "Valerie Cho", "Sara Collins"])
+def test_word_people_component_does_not_match_markup_fragments(name: str) -> None:
+    source = _word_people_sample()
+    with ZipFile(io.BytesIO(source)) as archive:
+        data = _with_office_parts(
+            source,
+            {
+                "word/people.xml": archive.read("word/people.xml").replace(
+                    _WORD_AUTHOR.encode(), name.encode()
+                ),
+                "word/document.xml": archive.read("word/document.xml").replace(
+                    _WORD_AUTHOR.encode(), name.encode()
+                ),
+                "word/comments.xml": archive.read("word/comments.xml").replace(
+                    _WORD_AUTHOR.encode(), name.encode()
+                ),
+                "word/settings.xml": f'<w:settings xmlns:w="{_WORD[1:-1]}"><w:ind/><w:line w:val="0"/></w:settings>'.encode(),
+            },
+        )
+    copy, report = mask(data, ".docx", detect=lambda _: [], vault=Vault())
+    assert report.changed == 2
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert b"w:line w:val" in archive.read("word/settings.xml")
+
+
+@pytest.mark.parametrize("name", ["user", "Hancom"])
+def test_hwpx_creator_does_not_match_xml_names_or_namespace_uris(name: str) -> None:
+    source = _hwpx_editor_sample(b"Public notice")
+    with ZipFile(io.BytesIO(source)) as archive:
+        data = _with_office_parts(
+            source,
+            {
+                _HWPX_PACKAGE: archive.read(_HWPX_PACKAGE).replace(
+                    _HWPX_AUTHOR.encode(), name.encode()
+                ),
+            },
+        )
+    _, report = mask(data, ".hwpx", detect=lambda _: [], vault=Vault())
+    assert f"{_HWPX_PACKAGE}:creator" in report.removed_parts
+
+
+def test_hwpx_creator_is_checked_in_an_unrecognized_attribute_value() -> None:
+    source = _hwpx_editor_sample(b"Public notice")
+    with ZipFile(io.BytesIO(source)) as archive:
+        data = _with_office_parts(
+            source,
+            {
+                _HWPX_PACKAGE: archive.read(_HWPX_PACKAGE).replace(_HWPX_AUTHOR.encode(), b"user"),
+                "settings.xml": b'<settings lang="USER"/>',
+            },
+        )
+    with pytest.raises(FileProtectionError, match="가릴 값"):
+        mask(data, ".hwpx", detect=lambda _: [], vault=Vault())
+
+
+@pytest.mark.parametrize(
+    ("author", "public_word", "blocked"),
+    [("김지원 님", "지원", True), ("김지원 님", "김지원", True), ("남궁 지원", "남궁", False)],
+)
+def test_hwpx_name_components_account_for_spaced_surnames_and_titles(
+    author: str, public_word: str, blocked: bool
+) -> None:
+    source = _hwpx_editor_sample(f"{public_word} 요청".encode())
+    with ZipFile(io.BytesIO(source)) as archive:
+        data = _with_office_parts(
+            source,
+            {
+                _HWPX_PACKAGE: archive.read(_HWPX_PACKAGE).replace(
+                    _HWPX_AUTHOR.encode(), author.encode()
+                ),
+            },
+        )
+    if blocked:
+        with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+            mask(data, ".hwpx", detect=lambda _: [], vault=Vault())
+        return
+    copy, _ = mask(data, ".hwpx", detect=lambda _: [], vault=Vault())
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert archive.read(_PREVIEW) == f"{public_word} 요청".encode()
+
+
+@pytest.mark.parametrize("preview_value", ["김\ufeff지원", "지원"])
 def test_hwpx_removed_author_protects_body_and_utf16_preview(preview_value: str) -> None:
-    name = "FictionalZorvani"
+    name = "김지원"
     source = _hwpx_editor_sample(
         BOM_UTF16_LE + (f"{_PREVIEW_PUBLIC} {preview_value}").encode("utf-16-le")
     )
@@ -597,7 +701,7 @@ def test_hwpx_removed_author_protects_body_and_utf16_preview(preview_value: str)
             },
         )
     vault = Vault()
-    if preview_value == "Zorva":
+    if preview_value == "지원":
         with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
             mask(data, ".hwpx", detect=lambda _: [], vault=vault)
         assert not vault.entries
@@ -609,7 +713,7 @@ def test_hwpx_removed_author_protects_body_and_utf16_preview(preview_value: str)
         _PREVIEW_IMAGE,
     }
     with ZipFile(io.BytesIO(copy)) as archive:
-        _assert_no_private_zip_text(archive, (name, "Zorvani", preview_value))
+        _assert_no_private_zip_text(archive, (name, "지원", preview_value))
         assert _PREVIEW_PUBLIC in archive.read(_PREVIEW).decode("utf-16")
 
 
@@ -749,8 +853,6 @@ def test_hwpx_rejects_invalid_editor_metadata_or_preview_references(variant: str
         BOM_UTF16_BE + b"\xd8\x00",
         BOM_UTF16_LE + BOM_UTF8 + b"A",
         BOM_UTF16_LE + "Public\x01".encode("utf-16-le"),
-        "Public \uac00".encode("utf-16-le"),
-        "Public \uac00".encode("utf-16-be"),
         b"\xff\x00\xff",
         BOM_UTF16_BE + b"\xff\xfe",
     ],
@@ -765,29 +867,71 @@ def test_hwpx_rejects_unknown_or_invalid_preview_encodings(preview: bytes) -> No
     assert not vault.entries
 
 
-@pytest.mark.parametrize(
-    ("preview", "reason"),
-    [
-        (BOM_UTF32_LE + "Public".encode("utf-32-le"), "UTF-32"),
-        ("곂냕볈".encode("utf-16-le"), "BOM"),
-    ],
-)
-def test_hwpx_preview_requires_unambiguous_supported_encoding(preview: bytes, reason: str) -> None:
+def test_hwpx_preview_rejects_utf32_explicitly() -> None:
     data = (_FIXTURES / "notice.hwpx").read_bytes()
-    with pytest.raises(FileProtectionError, match=reason):
+    with pytest.raises(FileProtectionError, match="UTF-32"):
         mask(
-            _with_office_parts(data, {_PREVIEW: preview}),
+            _with_office_parts(data, {_PREVIEW: BOM_UTF32_LE + "Public".encode("utf-32-le")}),
             ".hwpx",
             detect=lambda _: [],
             vault=Vault(),
         )
 
 
-def test_hwpx_accepts_an_unambiguous_bomless_utf8_preview() -> None:
-    data = _with_office_parts(_hwpx_sample(), {_PREVIEW: b"Public notice"})
-    copy, _ = mask(data, ".hwpx", detect=lambda _: [], vault=Vault())
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16-le", "utf-16-be"])
+def test_hwpx_bomless_preview_roundtrip(encoding: str) -> None:
+    preview = "공개 공지 010-0000-9876!! ".encode(encoding)
+    assert len(preview) % 2 == 0
+    data = _with_office_parts(_hwpx_sample(), {_PREVIEW: preview})
+    vault = Vault()
+    copy, _ = mask(data, ".hwpx", detect=_find, vault=vault)
     with ZipFile(io.BytesIO(copy)) as archive:
-        assert archive.read(_PREVIEW) == b"Public notice"
+        assert "[FILE_PII_" in archive.read(_PREVIEW).decode(encoding)
+    returned, _ = restore(copy, ".hwpx", vault=vault)
+    with ZipFile(io.BytesIO(returned)) as archive:
+        assert archive.read(_PREVIEW) == preview
+
+
+@pytest.mark.parametrize("bom", [b"", BOM_UTF8])
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be"])
+@pytest.mark.parametrize("tail", [b"", b"!"])
+def test_hwpx_alternate_preview_scans_marker_and_forced_term(
+    bom: bytes, encoding: str, tail: bytes
+) -> None:
+    raw = "곂냕볈".encode("utf-16-le")
+    assert raw.decode("utf-8") != raw.decode(encoding)
+    term = raw.decode(encoding)
+    data = _with_office_parts(_hwpx_sample(), {_PREVIEW: bom + raw + tail})
+
+    def detect(text: str) -> list[tuple[int, int]]:
+        return [match.span() for match in re.finditer(re.escape(term), text)]
+
+    with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+        mask(data, ".hwpx", detect=detect, vault=Vault())
+
+    source = _hwpx_editor_sample(bom + raw + tail)
+    with ZipFile(io.BytesIO(source)) as archive:
+        data = _with_office_parts(
+            source,
+            {
+                _HWPX_PACKAGE: archive.read(_HWPX_PACKAGE).replace(
+                    _HWPX_AUTHOR.encode(), term.encode()
+                ),
+            },
+        )
+    with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+        mask(data, ".hwpx", detect=lambda _: [], vault=Vault())
+
+
+@pytest.mark.parametrize("bom", [BOM_UTF16_LE, BOM_UTF16_BE])
+def test_hwpx_alternate_utf8_view_scans_utf16_preview(bom: bytes) -> None:
+    data = _with_office_parts(_hwpx_sample(), {_PREVIEW: bom + b"Zorvani!"})
+
+    def detect(text: str) -> list[tuple[int, int]]:
+        return [match.span() for match in re.finditer("Zorvani", text)]
+
+    with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+        mask(data, ".hwpx", detect=detect, vault=Vault())
 
 
 def _office_sample_root(
