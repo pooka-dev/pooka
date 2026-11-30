@@ -302,8 +302,7 @@ def mask(
             text, False, detector, value=value and not exact, path_value=path_value, raw_spans=spans
         )
 
-    def transform_number(number: NumericCell) -> NumberAction | None:
-        nonlocal changed
+    def number_protected(number: NumericCell) -> bool:
         matched = number.has_identifier
         for views, detector in (
             (number.rules, detect_structure or detect),
@@ -316,6 +315,11 @@ def mask(
                     matched |= bool(editor_terms.spans(text))
                 if path_terms is not None:
                     matched |= bool(path_terms.spans(text))
+        return matched
+
+    def transform_number(number: NumericCell) -> NumberAction | None:
+        nonlocal changed
+        matched = number_protected(number)
         if number.cache and (matched or number.opaque_display):
             changed += 1
             return NumberAction(clear_cache=True)
@@ -326,7 +330,8 @@ def mask(
         if matched:
             changed += 1
             return NumberAction(
-                token=working.put(number.raw, number_kind="N" if number.explicit else "D")
+                token=working.put(number.raw, number_kind="N" if number.explicit else "D"),
+                protected=number_protected,
             )
         return None
 

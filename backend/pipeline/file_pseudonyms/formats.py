@@ -1104,6 +1104,8 @@ def _inspect_numeric_cell(
     excel: _ExcelPackage,
     part: str,
     labels: excel_numbers.IdentifierLabel,
+    *,
+    surrogate: bool,
 ) -> None:
     parent = node.getparent()
     if len(node) or len(parent.findall(_X + "v")) != 1 or parent.find(_X + "is") is not None:
@@ -1115,7 +1117,7 @@ def _inspect_numeric_cell(
         raise FileProtectionError("검사할 수 없는 SpreadsheetML 숫자 셀입니다.")
     if transform_number is None:
         return
-    cache = parent.find(_X + "f") is not None
+    cache = not surrogate and parent.find(_X + "f") is not None
     if cache:
         excel.cached_values.append(node)
     style = parent.get("s")
@@ -1124,21 +1126,41 @@ def _inspect_numeric_cell(
         if style is not None
         else ("0", parent.getparent().get("s", "0"), column_style or "0")
     )
-    number = excel_numbers.cell_views(
-        node.text,
-        canonical,
-        format_refs.display_codes(styles),
-        grouped=style in grouped_styles,
-        editable=_standalone_cell_value(node, parent),
-        explicit="t" in parent.attrib,
-        labels=labels,
-        cache=cache,
-    )
+    codes = format_refs.display_codes(styles)
+
+    def views(raw: str, normalized: str) -> excel_numbers.NumericCell:
+        return excel_numbers.cell_views(
+            raw,
+            normalized,
+            codes,
+            grouped=style in grouped_styles,
+            editable=_standalone_cell_value(node, parent),
+            explicit="t" in parent.attrib,
+            labels=labels,
+            cache=cache,
+        )
+
+    number = views(node.text, canonical)
     if (action := transform_number(number)) and (action.clear_cache or action.token):
         excel.recalculate = True
         if action.clear_cache:
             excel.protected_caches.append((part, parent))
         if action.token:
+            sheet = excel.worksheets[part]
+            if (
+                action.protected is not None
+                and sheet.positions.get(parent) in sheet.sum_inputs
+                and len(parent) == 1
+                and all(
+                    (fmt := excel_syntax.format_text(code)) and fmt.ordinary_display
+                    for code in codes
+                )
+            ):
+                replacement = excel_sheet.SURROGATE_VALUE
+                if canonical != replacement and not action.protected(
+                    views(replacement, replacement)
+                ):
+                    sheet.surrogates[parent] = action.token
             parent.set("t", "str")
             node.text = action.token
 
@@ -1277,6 +1299,9 @@ class _ExcelPackage:
         for cache in self.cached_values:
             parent = cache.getparent()
             parent.remove(cache)
+        for worksheet in self.worksheets.values():
+            for cell, token in worksheet.surrogates.items():
+                excel_sheet.write_surrogate(cell, token)
         props = self.workbook.findall(_X + "calcPr")
         if len(props) > 1:
             raise _unsupported()
@@ -2296,6 +2321,8 @@ def _xml(
         else {}
     )
     worksheet = None
+    surrogate_cells = set()
+    restored_surrogates = []
     if (
         excel is not None
         and transform_number is not None
@@ -2509,7 +2536,23 @@ def _xml(
                 edits = transform(val, editable)
                 if edits:
                     node.set(key, _apply(val, edits))
-        if worksheet_formula or conditional_formula:
+        if worksheet_formula and (token := excel_sheet.surrogate_token(node)):
+            cell = node.getparent()
+            if transform_number is not None and (
+                cell.findtext(_X + "v") != excel_sheet.SURROGATE_VALUE
+                or worksheet is None
+                or worksheet.positions.get(cell) not in worksheet.sum_inputs
+            ):
+                raise _unsupported()
+            surrogate_cells.add(cell)
+            if edits := transform(token, True, number_token=True):
+                raw = _apply(token, edits)
+                if excel_catalogue.exact_decimal(raw) is None:
+                    raise _unsupported()
+                restored_surrogates.append((cell, token, raw))
+            if edits or transform_number is not None:
+                excel.recalculate = True
+        elif worksheet_formula or conditional_formula:
             if node.text:
                 _inspect_formula(node.text, excel, transform, inspect_structure)
         elif (
@@ -2557,6 +2600,12 @@ def _xml(
             and (cell := node.getparent()) is not None
             and excel_catalogue.is_worksheet_cell(excel_catalogue.catalogue_path(name, cell))
         ):
+            if (
+                transform_number is None
+                and cell not in surrogate_cells
+                and cell.find(_X + "f") is not None
+            ):
+                excel.cached_values.append(node)
             if cell.get("t", "n") == "n":
                 column = worksheet.positions.get(cell, (0, 0))[0] if worksheet else 0
                 _inspect_numeric_cell(
@@ -2568,6 +2617,7 @@ def _xml(
                     excel,
                     name,
                     worksheet.labels(cell) if worksheet else excel_numbers.IdentifierLabel.NONE,
+                    surrogate=cell in surrogate_cells,
                 )
             elif transform_number is not None and cell.find(_X + "f") is not None:
                 if cell.get("t") == "str":
@@ -2605,6 +2655,16 @@ def _xml(
                 node.text = _apply(node.text, edits)
         if node.tail and node.tail.strip():
             transform(node.tail, False)
+    for cell, token, raw in restored_surrogates:
+        cell.remove(cell.find(_X + "f"))
+        value = cell.find(_X + "v")
+        if value is None:
+            value = etree.SubElement(cell, _X + "v")
+        value.text = raw
+        if excel_numbers.NUMBER_TOKEN.fullmatch(token)[1] == "N":
+            cell.set("t", "n")
+        else:
+            cell.attrib.pop("t", None)
     return _serialize_xml(root)
 
 

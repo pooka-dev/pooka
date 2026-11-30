@@ -5445,6 +5445,74 @@ def test_xlsx_keeps_sum_cache_for_amounts_outside_identifier_shapes(
         assert b"SUM(A4:B4)" in archive.read(_SHEET)
 
 
+@pytest.mark.parametrize("formula", ["SUM(A4:B4)", "SUM($A4,$B$4)"])
+def test_xlsx_sum_uses_numeric_pseudonyms_and_restores_inputs(pinned_ner_manifest, formula) -> None:
+    values = {"A4": "105153123456", "B4": "1012345678"}
+    source = _xlsx_with_cells(
+        {
+            4: [
+                *((addr, "n", value, "") for addr, value in values.items()),
+                ("D4", "n", "1012345678", formula),
+            ]
+        }
+    )
+    vault = Vault()
+    copy, _ = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, vault, {}
+    )
+    assert copy
+    for addr in values:
+        assert _xlsx_cell_value(copy, addr) == ("n", "1")
+    assert _xlsx_cell_value(copy, "D4")[1] is None
+    service._operate(
+        FileProtectionInput(operation="verify", format="xlsx", data=""), copy, vault, {}
+    )
+    with pytest.raises(FileProtectionError):
+        service._operate(
+            FileProtectionInput(operation="verify", format="xlsx", data=""), copy, Vault(), {}
+        )
+    restored, report = restore(copy, ".xlsx", vault=vault)
+    assert report.unresolved == 0
+    for addr, value in values.items():
+        assert _xlsx_cell_value(restored, addr) == ("n", value)
+    with ZipFile(io.BytesIO(copy)) as archive:
+        root = etree.fromstring(archive.read(_SHEET))
+    for addr, original in values.items():
+        cell = root.find(f".//{_X}c[@r='{addr}']")
+        token = next(key for key, value in vault.entries.items() if value == original)
+        assert cell.findtext(_X + "f") == f'COUNTA("{token}")'
+    subtotal = root.find(f".//{_X}c[@r='D4']")
+    etree.SubElement(subtotal, _X + "v").text = "2"
+    resaved = _with_office_parts(copy, {_SHEET: etree.tostring(root)})
+    restored, _ = restore(resaved, ".xlsx", vault=vault)
+    assert _xlsx_cell_value(restored, "D4")[1] is None
+    assert _xlsx_cell_value(restored, "A4") == ("n", values["A4"])
+    cell.find(_X + "v").text = "67"
+    tampered = _with_office_parts(copy, {_SHEET: etree.tostring(root)})
+    with pytest.raises(FileProtectionError):
+        verify(tampered, ".xlsx", detect=_find, vault=vault)
+
+
+@pytest.mark.parametrize(
+    "value,header,expected_kind",
+    [
+        ("3109999999", "금액", "n"),
+        ("3109999999", "전화", "str"),
+        ("3119999999", "금액", "str"),
+        ("8099999999", "금액", "n"),
+        ("8099999999", "연락처", "str"),
+    ],
+)
+def test_xlsx_inferred_phone_uses_subscriber_exchange_and_toll_free_length(
+    pinned_ner_manifest, value, header, expected_kind
+) -> None:
+    source = _xlsx_with_cells({1: [("A1", "str", header, "")], 2: [("A2", "n", value, "")]})
+    copy, _ = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, Vault(), {}
+    )
+    assert _xlsx_cell_value(copy, "A2")[0] == expected_kind
+
+
 @pytest.mark.parametrize(
     ("inputs", "formula", "cached"),
     [
