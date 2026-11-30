@@ -298,6 +298,15 @@ def validate_selection_structure(
                 coordinate(address)
 
 
+def read_cell_values(data: bytes, addresses: list[tuple[str, str]]) -> list[Scalar]:
+    with package(data) as archive:
+        sheets = {name: worksheet(archive, name)[1] for name in {name for name, _ in addresses}}
+        return [
+            value_of(archive, _editable(sheets[sheet], address), editable=True)
+            for sheet, address in addresses
+        ]
+
+
 def inspect_targets(data: bytes, addresses: list[tuple[str, str]]) -> list[Target]:
     if len(set(addresses)) != len(addresses):
         raise WorkbookError("Select each worksheet cell only once.")

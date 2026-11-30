@@ -2,7 +2,7 @@
 
 from uuid import UUID, uuid4
 
-from sqlalchemy import JSON, ForeignKey, String
+from sqlalchemy import JSON, ForeignKey, String, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin
@@ -67,3 +67,4 @@ class ProtectedColumn(Base):
     header_fingerprint: Mapped[str] = mapped_column(String(64))
     kind: Mapped[str] = mapped_column(String(12))
     revision: Mapped[UUID] = mapped_column(default=uuid4)
+    enabled: Mapped[bool] = mapped_column(server_default=true())

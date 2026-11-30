@@ -14,7 +14,7 @@ from zipfile import ZipFile
 import httpx
 import lxml.etree as ET
 import pytest
-from anyio import Event, create_task_group
+from anyio import Event, create_task_group, fail_after
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from starlette.types import Message, Receive, Scope, Send
@@ -26,6 +26,7 @@ from app.core.exceptions import BadRequestError
 from app.db.models import Conversation, User
 from app.db.session import create_sqlite_engine
 from app.main import app
+from app.services import protected_runtime
 from app.services.documents import editor
 from app.services.documents.facade import XLSX, DocumentService
 from app.services.documents.ooxml import MAIN, WorkbookAdapter, inspect_target, patch
@@ -773,11 +774,15 @@ async def test_remembered_columns_mask_raw_and_display_values_and_block_on_heade
         "state"
     ] == "ACTIVE"
     active = (await client.get(route + "/column-rules")).json()[0]
-    cleared = await client.delete(
-        rule, params={"confirm": "true", "expected_revision": active["revision"]}
+    cleared = await client.request(
+        "DELETE", rule, json={"confirm": True, "expected_revision": active["revision"]}
     )
     assert cleared.status_code == 200
     assert cleared.json()["rules"][0]["state"] == "UNSET"
+    before_rebinding = cleared.json()["rules"][0]["revision"]
+    rebound = await client.put(rule, json={"kind": "AMT", "header_row": 3})
+    assert rebound.status_code == 200 and rebound.json()[0]["state"] == "ACTIVE"
+    assert rebound.json()[0]["revision"] != before_rebinding
 
 
 _EMPTY_PROTECTION_MESSAGE = "정규화된 보호 용어가 비어 있거나 중복됩니다."
@@ -1299,6 +1304,7 @@ async def test_filler_with_short_value_is_blocked_before_masking(
     ("raw", "expected", "display", "error"),
     [
         pytest.param("\u3164", "\u3164", None, "COLUMN_DISPLAY_UNKNOWN", id="display-unknown"),
+        pytest.param("\u3164", "\u3164", "MISSING", "VERSION_CONFLICT", id="display-missing"),
         pytest.param("\u3164", "\u3164", "가상표시값", "PROTECTION_BLOCKED", id="display-value"),
         pytest.param("\u3164", "가상기대값", "\u3164", "VERSION_CONFLICT", id="expected-value"),
         pytest.param("\u3164숨은가상값", "\u3164", "\u3164", "VERSION_CONFLICT", id="raw-value"),
@@ -1323,6 +1329,12 @@ async def test_filler_requires_all_cell_representations(
             "'$.units[0].expected_value', ?, '$.units[0].formatted_value', ?) WHERE id = ?",
             (expected, display, UUID(run["id"]).hex),
         )
+        if display == "MISSING":
+            connection.execute(
+                "UPDATE document_runs SET workbook_ir = json_remove(workbook_ir, "
+                "'$.units[0].formatted_value') WHERE id = ?",
+                (UUID(run["id"]).hex,),
+            )
     for action in ("preview", "execute"):
         response = await client.post(
             f"{url}/{action}",
@@ -1341,7 +1353,17 @@ async def test_filler_requires_all_cell_representations(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("value", [None, "", "1", "\u3164가상테스트거래처"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        "",
+        "1",
+        "\u3164\u200b가상테스트거래처",
+        "가상\uffa0테스트거래처",
+        "가상테스트거래처\u3164",
+    ],
+)
 async def test_column_recovery_preserves_existing_value_types_and_masks_hidden_text(
     workflow, filler_transport, monkeypatch, value
 ):
@@ -1378,7 +1400,9 @@ async def test_column_recovery_preserves_existing_value_types_and_masks_hidden_t
         assert data["skipped_protected_cells"] == []
         target = json.loads(data["payload"]["messages"][1]["content"])["targets"][0]["text"]
         if value:
-            assert "[O" in target and value not in target
+            current = target.split("현재 값: ", 1)[1]
+            token = current.strip("\u3164\uffa0\u200b")
+            assert token.startswith("[O") and token.endswith("]")
         assert "가상테스트거래처" not in data["body"]
     assert (await client.get(approved[0])).json()["edit_id"] == edit_id
     await _assert_filler_files_preserved(client, {book: BOOK}, approved)
@@ -1438,17 +1462,24 @@ async def test_column_removal_requires_confirmation_and_expires_only_affected_pr
     assert revision
     protected = await preview(url, args)
     assert "가상해제대상" not in protected["body"]
-    params = {"confirm": "true", "expected_revision": revision}
-    for missing in ({}, {"confirm": "false", "expected_revision": revision}, {"confirm": "true"}):
-        blocked = await client.delete(rule, params=missing)
+    confirmation = {"confirm": True, "expected_revision": revision}
+    assert (await client.delete(rule)).status_code == 422
+    for missing in (
+        {"confirm": False, "expected_revision": revision},
+        {"confirm": True},
+        {"confirm": "true", "expected_revision": revision},
+    ):
+        blocked = await client.request("DELETE", rule, json=missing)
         assert blocked.status_code == 422 and captured == []
-    stale = await client.delete(rule, params={**params, "expected_revision": str(uuid4())})
+    stale = await client.request(
+        "DELETE", rule, json={**confirmation, "expected_revision": str(uuid4())}
+    )
     assert stale.status_code == 409
     with monkeypatch.context() as unauthorized:
         unauthorized.setitem(app.dependency_overrides, get_current_user, lambda: other)
-        assert (await client.delete(rule, params=params)).status_code in {403, 404}
+        assert (await client.request("DELETE", rule, json=confirmation)).status_code in {403, 404}
     assert (await client.get(url + "/column-rules")).json()[1]["revision"] == revision
-    removed = await client.delete(rule, params=params)
+    removed = await client.request("DELETE", rule, json=confirmation)
     assert removed.status_code == 200, removed.text
     data = removed.json()
     assert data["rules"][1]["state"] == "UNSET"
@@ -1503,9 +1534,12 @@ async def test_column_removal_requires_confirmation_and_expires_only_affected_pr
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("action", ["preview", "execute"])
+@pytest.mark.parametrize(
+    ("action", "pause_during_recheck"),
+    [("preview", False), ("execute", False), ("execute", True)],
+)
 async def test_column_removal_blocks_overlapping_preparation_and_dispatch(
-    workflow, managed_filler_receiver, monkeypatch, action
+    workflow, managed_filler_receiver, monkeypatch, action, pause_during_recheck
 ):
     client, path, request, _, _ = workflow
     captured, _ = managed_filler_receiver
@@ -1518,13 +1552,27 @@ async def test_column_removal_blocks_overlapping_preparation_and_dispatch(
     revision = saved.json()[0]["revision"]
     args = {"engine": "managed", "evidence_refs": [run["evidence"][0]["evidence_ref"]]}
     if action == "execute":
-        args.update(engine="claude-managed")
+        if not pause_during_recheck:
+            args.update(engine="claude-managed")
         preview = await client.post(url + "/preview", json=args)
         assert preview.status_code == 200, preview.text
         args.update(preview_id=preview.json()["preview_id"], allow_external=True)
     paused = Event()
     resume = Event()
-    if action == "preview":
+    if pause_during_recheck:
+        read_dictionary = protected_runtime.room_dictionary
+        seen = False
+
+        async def pending_dictionary(db, room):
+            nonlocal seen
+            if seen:
+                paused.set()
+                await resume.wait()
+            seen = True
+            return await read_dictionary(db, room)
+
+        monkeypatch.setattr(protected_runtime, "room_dictionary", pending_dictionary)
+    elif action == "preview":
         original = engines._document_payload
 
         async def pending(*args, **kwargs):
@@ -1538,7 +1586,10 @@ async def test_column_removal_blocks_overlapping_preparation_and_dispatch(
         async def pending(*, prompt, infer):
             paused.set()
             await resume.wait()
-            return await infer()
+            try:
+                return await infer()
+            except engines.NotSent as declined:
+                raise declined.outcome from None
 
         monkeypatch.setattr(engines, "run_isolated", pending)
     responses = []
@@ -1548,9 +1599,10 @@ async def test_column_removal_blocks_overlapping_preparation_and_dispatch(
 
     async with create_task_group() as workers:
         workers.start_soon(act)
-        await paused.wait()
-        removed = await client.delete(
-            rule, params={"confirm": "true", "expected_revision": revision}
+        with fail_after(10):
+            await paused.wait()
+        removed = await client.request(
+            "DELETE", rule, json={"confirm": True, "expected_revision": revision}
         )
         assert removed.status_code == 200, removed.text
         resume.set()

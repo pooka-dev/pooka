@@ -41,6 +41,9 @@ __all__ = [
     "ColumnKind",
     "ColumnRuleInput",
     "ColumnRuleRead",
+    "ColumnRuleRemovalImpact",
+    "ColumnRuleRemovalInput",
+    "ColumnRuleRemovalRead",
     "Contract",
     "EntityBinding",
     "Evidence",
@@ -49,6 +52,7 @@ __all__ = [
     "ModelChange",
     "ModelProposal",
     "Proposal",
+    "ProtectedCellLocation",
     "RedactionInput",
     "RedactionResult",
     "Reference",
@@ -63,6 +67,7 @@ __all__ = [
     "RunSignal",
     "RunState",
     "Scalar",
+    "ShortProtectedCellDetails",
     "SourceIR",
     "Target",
     "TypedToken",
@@ -156,6 +161,20 @@ class RunExecute(Contract):
     evidence_refs: list[Reference] = Field(min_length=1, max_length=32)
 
 
+class ProtectedCellLocation(Contract):
+    field: Literal["target"] = "target"
+    target_ref: Reference
+    row: int = Field(ge=1, le=1048576)
+    column: str = Field(pattern=r"^[A-Z]{1,3}$")
+
+
+class ShortProtectedCellDetails(Contract):
+    reason: Literal["SHORT_PROTECTED_CELL_RESIDUAL"] = "SHORT_PROTECTED_CELL_RESIDUAL"
+    locations: list[ProtectedCellLocation]
+    location_count: int
+    guidance: str = "표시된 셀의 값을 수정하거나 실제로 비운 뒤 새 미리보기를 만드세요."
+
+
 class RunPreviewRead(Contract):
     preview_id: str
     expires_in_seconds: int
@@ -165,6 +184,9 @@ class RunPreviewRead(Contract):
     body: str
     body_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     body_bytes: int = Field(ge=1)
+    skipped_protected_cells: list[ProtectedCellLocation] = Field(
+        default_factory=list, max_length=32
+    )
 
 
 ColumnKind = Literal["ORG", "PER", "ADDR", "TEL", "EMAIL", "ACCOUNT", "AMT", "TERM"]
@@ -182,6 +204,27 @@ class ColumnRuleRead(Contract):
     header_label: str | None
     kind: ColumnKind | None
     state: Literal["UNSET", "ACTIVE", "CHANGED", "UNAVAILABLE"]
+    revision: UUID | None = None
+
+
+class ColumnRuleRemovalInput(Contract):
+    confirm: StrictBool = False
+    expected_revision: UUID | None = None
+
+
+class ColumnRuleRemovalImpact(Contract):
+    conversation_id: UUID
+    workbook_id: UUID
+    sheet: str
+    column: str
+    target_refs: list[Reference]
+    subsequent_runs: Literal["SAME_WORKBOOK_COLUMN"] = "SAME_WORKBOOK_COLUMN"
+    may_leave_values_unmasked: Literal[True] = True
+
+
+class ColumnRuleRemovalRead(Contract):
+    rules: list[ColumnRuleRead]
+    impact: ColumnRuleRemovalImpact
 
 
 class RunRestore(Contract):
