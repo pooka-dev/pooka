@@ -66,3 +66,9 @@ Office XML의 부품 경로, 관계 URI, 네임스페이스 접두부를 사용�
 - 한컴은 KS X 6101의 2024년 개정과 한컴이 공개한 `header.xml` 예제를 참조한다. 합성 표본에는 한컴 2011·2016 네임스페이스 선언과 `함초롬바탕`이 있다. 패키지 부품 허용 범위와 메타데이터 검사 기준은 그대로 적용한다. [KS X 6101](https://www.standard.go.kr/KSCI/standardIntro/getStandardSearchView.do?ksNo=KSX6101&menuId=503&tmprKsNo=KSX6101&topMenuId=502) · [한컴 HWPX 예제](https://tech.hancom.com/python-hwpx-parsing-1/)
 
 합성 표본의 생성·검증·복원을 두 macOS 번들 VeilKit 환경에서 확인했다. 새 Office·한컴 프로그램으로 저장한 실제 파일과 선택적 확장 부품은 별도 인수 범위다.
+
+## 2026-11-30 XLSX 머리말과 바닥말
+
+인수 합성 파일의 `&C excel-header@example.test`에서 고정 NER이 `C`를 개인정보로 분류했다. 이메일은 가려졌으나 가명 사본의 정렬 코드가 손상됐다. 여섯 머리말·바닥말 요소는 Excel 코드를 먼저 확인하고 구역별 표시 텍스트에 탐지기를 적용한다. `김&B민수`처럼 서식으로 나뉜 값은 구역 안에서 하나로 탐지하고 런마다 원래 위치에 토큰을 놓는다. 이 방식은 기존 대응표로 각 런을 개별 복원할 수 있다. [Excel 구역과 글꼴 문법](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/c167a243-45ad-4def-816e-7032fb1adf5c)
+
+생성과 검증은 동일한 코드 문법을 적용한다. 논리 텍스트와 개별 런의 탐지를 합쳐 `010-0000-9876&P012`처럼 연결할 때 경계가 사라지는 값도 가린다. 색상·크기·페이지 오프셋과 확인한 표준 글꼴·스타일 인수에는 정형 규칙과 방 사전을 사용한다. 그 밖의 글꼴·스타일 값에는 NER도 적용한다. 코드 또는 이스케이프를 건드려야 가릴 수 있거나 안전하게 해석할 수 없으면 처리를 중단한다. [Excel 머리말·바닥말 서식 코드](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.evenheader?view=openxml-3.0.1) · [현재 사양과 제한](../specs/protected-runtime.md#파일-가명-사본과-복원)
