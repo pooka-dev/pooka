@@ -1,4 +1,4 @@
-import { ChatContainer, ConversationSidebar } from "@/components/chat";
+import { ChatContainer } from "@/components/chat";
 
 import styles from "@/components/chat/conversation-layout.module.css";
 
@@ -12,9 +12,9 @@ export default async function ChatPage({
   // Let the conversation hook set the deep-linked room and load its messages together.
   return (
     <div
-      className={`${styles.layout} -mx-3 -mt-4 -mb-4 flex min-h-0 flex-1 sm:-mx-6 sm:-mt-8 lg:-mb-8`}
+      className={`${styles.layout} flex min-h-0 flex-1`}
     >
-      <ChatContainer sidebar={<ConversationSidebar />} scriptedDemo={scriptedDemo} />
+      <ChatContainer scriptedDemo={scriptedDemo} />
     </div>
   );
 }

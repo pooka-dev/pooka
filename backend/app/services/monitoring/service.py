@@ -454,7 +454,10 @@ async def claim_job(
         return None
     rule.last_status = "RUNNING"
     where = scope.of_run(rule, run)
-    return run.id, where["url"], where["selector"], run.space_id, where["response_scope"]
+    response_scope = where["response_scope"]
+    if response_scope and response_scope.get("account_field"):
+        response_scope = {**response_scope, "expected_account": where["account"]}
+    return run.id, where["url"], where["selector"], run.space_id, response_scope
 
 
 async def recover_interrupted(db: AsyncSession, started_at: datetime) -> None:

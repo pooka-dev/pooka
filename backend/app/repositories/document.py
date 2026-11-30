@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AlreadyExistsError, NotFoundError
 from app.db.models.chat_file import ChatFile
-from app.db.models.conversation import Message
+from app.db.models.conversation import Conversation, Message
 from app.db.models.document import DocumentImage, DocumentRun, WorkbookHead
 from app.db.models.monitor import MonitorRule, MonitorRun
 
@@ -19,6 +19,17 @@ def conflict() -> AlreadyExistsError:
         message="The run or workbook version changed. Refresh before continuing.",
         code="VERSION_CONFLICT",
     )
+
+
+async def lock_owned_room(db: AsyncSession, room: UUID, owner: UUID) -> None:
+    locked = await db.scalar(
+        update(Conversation)
+        .where(Conversation.id == room, Conversation.user_id == owner)
+        .values(updated_at=Conversation.updated_at)
+        .returning(Conversation.id)
+    )
+    if locked is None:
+        raise NotFoundError(message="Owned conversation not found.")
 
 
 async def open_head(db: AsyncSession, room: UUID, book: UUID) -> UUID:
@@ -175,8 +186,35 @@ async def snapshot_url(db: AsyncSession, room: UUID, source: UUID) -> str | None
     return await db.scalar(
         select(MonitorRun.source_url)
         .join(MonitorRule, MonitorRule.id == MonitorRun.rule_id)
-        .where(MonitorRun.source_file_id == source, MonitorRule.conversation_id == room)
+        .where(
+            MonitorRun.source_file_id == source,
+            MonitorRun.source_url != "",
+            MonitorRule.conversation_id == room,
+        )
     )
+
+
+async def lock_current_snapshot(db: AsyncSession, room: UUID, source: UUID) -> None:
+    snapshot_rule = select(MonitorRun.rule_id).where(
+        MonitorRun.source_file_id == source, MonitorRun.source_url != ""
+    )
+    # Lock the rule until the workbook head has been updated. A concurrent capture may
+    # replace the baseline, even when the reviewed workbook itself has not changed.
+    locked = await db.scalar(
+        update(MonitorRule)
+        .where(
+            MonitorRule.id.in_(snapshot_rule),
+            MonitorRule.conversation_id == room,
+            MonitorRule.baseline_id == source,
+        )
+        .values(baseline_id=MonitorRule.baseline_id)
+        .returning(MonitorRule.id)
+    )
+    if locked is None:
+        raise AlreadyExistsError(
+            message="웹 근거가 바뀌었거나 접근 범위가 변경됐습니다. 최신 근거로 다시 비교하세요.",
+            code="STALE_NOTICE",
+        )
 
 
 async def detach_room_files(db: AsyncSession, room: UUID) -> set[UUID]:

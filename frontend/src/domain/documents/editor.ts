@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { discardEditor, readEditor, saveEditor } from "@/api/document-editor";
+import { discardEditor, importWorkspaceWorkbook, readEditor, saveEditor } from "@/api/document-editor";
 
 export function useEditor(room: string, workbook: string, reload: number) {
   return useQuery({
@@ -26,6 +26,15 @@ export function useDiscardEditor(room: string, workbook: string) {
     mutationFn: ({ version, revision }: { version: string; revision: string }) =>
       discardEditor(room, workbook, version, revision),
     gcTime: 0,
+    retry: false,
+  });
+}
+
+export function useWorkspaceWorkbook(onReady: (id: string) => void) {
+  return useMutation({
+    mutationFn: ({ room, filename }: { room: string; filename: string }) =>
+      importWorkspaceWorkbook(room, filename),
+    onSuccess: onReady,
     retry: false,
   });
 }

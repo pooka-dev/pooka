@@ -52,6 +52,7 @@ export function MissedSchedules({
   const rows = missed.data;
   const heading = useRef<HTMLHeadingElement>(null);
   const priorFocus = useRef<HTMLElement | null>(null);
+  const requestedRoom = useRef<string | null>(null);
   const titleId = useId();
   const action = useWorkbenchAction(missed.refetch);
 
@@ -108,8 +109,9 @@ export function MissedSchedules({
                 size="decision"
                 disabled={action.isPending}
                 onClick={() => {
+                  if (!startup) requestedRoom.current = row.room_id;
                   onDismiss();
-                  onOpenRoom(row.room_id);
+                  if (startup) onOpenRoom(row.room_id);
                 }}
               >{ui("채팅방 열기")}
               </Button>
@@ -164,11 +166,18 @@ export function MissedSchedules({
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          if (priorFocus.current?.isConnected && priorFocus.current !== document.body) {
-            priorFocus.current.focus();
-          } else {
+          const opener = priorFocus.current;
+          const restore = () => {
+            if (opener?.isConnected && opener !== document.body && opener.getClientRects().length) {
+              opener.focus({ preventScroll: true });
+              if (document.activeElement === opener) return;
+            }
             onRestoreFocus();
-          }
+          };
+          const room = requestedRoom.current;
+          requestedRoom.current = null;
+          if (room) queueMicrotask(() => { restore(); onOpenRoom(room); });
+          else requestAnimationFrame(restore);
         }}
       >
         <DialogHeader>

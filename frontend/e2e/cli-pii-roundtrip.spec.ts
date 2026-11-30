@@ -91,7 +91,7 @@ for (const engine of engines) {
     await page.getByRole("button", { name: "Reject optional" }).click();
 
     // A room first, so its aliases apply from the first turn.
-    await page.getByRole("button", { name: "방 작업" }).click();
+    await page.getByRole("button", { name: "문서 작업 열기", exact: true }).click();
     await page.getByRole("button", { name: "작업용 채팅방 만들기" }).click();
     await page.getByRole("tab", { name: "실행 환경" }).click();
     await expect(page.getByText("이 방의 별칭", { exact: true })).toBeVisible();
@@ -122,7 +122,7 @@ for (const engine of engines) {
         if (await option.count()) break;
         await page.keyboard.press("Escape");
       }
-      await page.getByRole("button", { name: "방 작업" }).click();
+      await page.getByRole("button", { name: "문서 작업 열기", exact: true }).click();
       await page.getByRole("tab", { name: "실행 환경" }).click();
       await page.getByRole("button", { name: "다시 점검" }).click();
       await expect(page.getByText("로컬 환경을 확인하고 있습니다…")).toHaveCount(0, {
@@ -135,17 +135,16 @@ for (const engine of engines) {
     await expect(page.getByLabel("노력 수준")).toHaveValue("medium");
     await page.keyboard.press("Escape");
     const input = page.getByRole("textbox", { name: "CLI 입력" });
-    const recent = page.getByRole("button", { name: /최근 대화 최대 \d+턴 포함/ });
+    const recent = page.getByRole("checkbox", { name: /최근 대화 최대 \d+턴 포함/ });
 
     let savedMessages = 0;
     for (const turn of turns) {
       const prefix = `${engine.id}-${turn.id}`;
       await input.fill(turn.text);
-      if (turn.recent) await expect(recent).toHaveAttribute("aria-pressed", "true");
-      else if (
-        (await recent.getAttribute("aria-pressed", { timeout: 500 }).catch(() => null)) === "true"
-      ) {
-        await recent.click();
+      if (turn.recent || savedMessages > 0) {
+        await controls.click();
+        await recent.setChecked(turn.recent);
+        await page.keyboard.press("Escape");
       }
       await shot(page, `${prefix}-S2-compose`);
 

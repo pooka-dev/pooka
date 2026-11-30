@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import { useFilePreviewStore } from "./file-preview-store";
 
 /**
  * Leaving a room unmounts its chat thread, which stops a running CLI attempt. While a run is
@@ -26,8 +27,10 @@ export const useCliRunGuardStore = create<CliRunGuardState>((set, get) => ({
     if (!busy) onStay?.();
   },
   guard: (action, onStay) => {
-    if (get().busy) set({ pending: action, onStay: onStay ?? null });
-    else action();
+    useFilePreviewStore.getState().guard(() => {
+      if (get().busy) set({ pending: action, onStay: onStay ?? null });
+      else action();
+    }, onStay);
   },
   stay: () => {
     const callback = get().onStay;

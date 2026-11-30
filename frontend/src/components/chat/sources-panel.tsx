@@ -4,7 +4,6 @@ import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useRef } from "react";
 import { Globe } from "lucide-react";
 import { useSourcesPanelStore } from "@/stores/sources-panel-store";
-import { useSessionDock } from "@/components/workbench/session-dock";
 import type { SourceItem } from "@/lib/chat-sources";
 import { cn } from "@/lib/utils";
 import { ChatDetailPanel } from "./chat-detail-panel";
@@ -61,7 +60,6 @@ function SourceRow({ item, highlighted }: { item: SourceItem; highlighted: boole
 export function SourcesPanel() {
   const ui = useWorkspaceText();
   const { isOpen, sources, highlightedIndex, invoker, close } = useSourcesPanelStore();
-  const { wide } = useSessionDock();
   if (!isOpen) return null;
 
   const groups = [
@@ -74,7 +72,8 @@ export function SourcesPanel() {
       invoker={invoker}
       title={ui("출처")}
       subtitle={ui("{0}개", [sources.length])}
-      docked={wide}
+      docked={false}
+      centered
       onClose={close}
       closeLabel={ui("출처 닫기")}
     >

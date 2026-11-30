@@ -44,3 +44,11 @@ export const draftDownload = (room: string, draft: string) =>
 
 export const hancomPage = (room: string, document: string, page: number) =>
   `/api/workbench/conversations/${room}/documents/hancom/${document}/page/${page}`;
+
+export async function importWorkspaceWorkbook(room: string, filename: string) {
+  const { id } = await apiClient.post<{ id: string }>(
+    "/workbench/conversations/" + room + "/documents/workspace-workbook",
+    { filename },
+  );
+  return id;
+}

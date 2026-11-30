@@ -43,7 +43,7 @@ const labels: Record<string, string> = {
 /** What the user can do next. These runs sent nothing and kept the previous baseline. */
 const guidance: Record<string, string> = {
   SCOPE_MISMATCH:
-    "저장된 기준과 계정 또는 읽기 범위가 달라 비교하지 않았습니다. 계정이 바뀌었다면 예약을 수정해 변경을 확정하세요. 다음 성공이 새 기준이 됩니다.",
+    "계정 또는 읽기 범위를 확인하지 못해 비교를 중단했습니다. 예상 계정으로 다시 로그인하세요. 읽기 범위가 바뀌었다면 예약을 수정해 확인하세요.",
   EXTERNAL_CONSENT_REQUIRED:
     "외부 요약 전송 허용이 없어 변경분을 보내지 않았습니다. 선택한 회차에서 외부 전송을 확인하세요.",
   RULES_ONLY_FREE_TEXT:

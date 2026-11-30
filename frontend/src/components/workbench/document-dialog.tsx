@@ -1,7 +1,7 @@
 "use client";
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useConversations } from "@/hooks";
 import { Button } from "@/components/ui/button";
@@ -15,63 +15,40 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ChatMessageFile } from "@/types";
 import { DocumentPanel } from "./document-panel";
-import { MonitorPanel } from "./monitor-panel";
 import { RuntimePanel } from "./runtime-panel";
 import { Notice, hintClass } from "./shared";
-import type { AttentionItem } from "./attention";
 
 const tabPanelClass = "mt-0 min-h-0 min-w-0 overflow-y-auto px-4 pt-1 pb-4";
-const tabClass = "min-w-0 grow basis-1/4 wrap-anywhere whitespace-normal";
+const tabClass = "min-w-0 grow wrap-anywhere whitespace-normal";
 
-function RoomContent({ roomId, files, target, approvedRunId, dirty, onDirty, onEditorOpen }: {
-  roomId: string; files: ChatMessageFile[]; target?: AttentionItem; approvedRunId?: string;
+export type DocumentTarget = { roomId: string; runId?: string; source?: { id: string; filename: string } };
+
+function RoomContent({ roomId, files, target, dirty, onDirty, onEditorOpen }: {
+  roomId: string; files: ChatMessageFile[]; target?: DocumentTarget;
   dirty: boolean; onDirty: (dirty: boolean) => void; onEditorOpen: (open: boolean) => void;
 }) {
   const ui = useWorkspaceText();
-  const documentTab = useRef<HTMLButtonElement>(null);
-  const [tab, setTab] = useState(target?.rule_id ? "monitors" : "documents");
-  const [selectedRunId, setSelectedRunId] = useState(target?.kind === "document" ? target.run_id : approvedRunId);
-  const [snapshot, setSnapshot] = useState<{ id: string; filename: string }>();
+  const [tab, setTab] = useState("documents");
   return (
     <Tabs
       value={tab}
       onValueChange={(value) => { if (!dirty) setTab(value); }}
       className="grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)]"
     >
-      <TabsList aria-label={ui("방 작업 메뉴")} className="mx-4 my-2">
-        <TabsTrigger value="documents" ref={documentTab} className={tabClass}>{ui("문서")}
-        </TabsTrigger>
-        <TabsTrigger value="monitors" disabled={dirty} className={tabClass}>{ui("예약")}
+      <TabsList aria-label={ui("문서 작업")} className="mx-4 my-2">
+        <TabsTrigger value="documents" className={tabClass}>{ui("문서")}
         </TabsTrigger>
         <TabsTrigger value="runtime" disabled={dirty} className={tabClass}>{ui("실행 환경")}
         </TabsTrigger>
       </TabsList>
       <TabsContent value="documents" className={tabPanelClass}>
         <DocumentPanel
-          key={selectedRunId ?? "document-list"}
           roomId={roomId}
           files={files}
-          snapshot={snapshot}
-          selectedRunId={selectedRunId}
+          snapshot={target?.source}
+          selectedRunId={target?.runId}
           onEditorDirty={onDirty}
           onEditorOpen={onEditorOpen}
-        />
-      </TabsContent>
-      <TabsContent value="monitors" className={tabPanelClass}>
-        <MonitorPanel
-          roomId={roomId}
-          target={target?.rule_id ? target : undefined}
-          onOpenDocument={(runId) => {
-            setSelectedRunId(runId);
-            setTab("documents");
-            documentTab.current?.focus();
-          }}
-          onUseSource={(id, name) => {
-            setSelectedRunId(undefined);
-            setSnapshot({ id, filename: name });
-            setTab("documents");
-            documentTab.current?.focus();
-          }}
         />
       </TabsContent>
       <TabsContent value="runtime" className={tabPanelClass}>
@@ -81,17 +58,15 @@ function RoomContent({ roomId, files, target, approvedRunId, dirty, onDirty, onE
   );
 }
 
-export function RoomWorkbench({
+export function DocumentDialog({
   target,
-  approvedRunId,
   files,
   busy,
   open,
   onOpenChange,
   onCloseAutoFocus,
 }: {
-  target?: AttentionItem;
-  approvedRunId?: string;
+  target?: DocumentTarget;
   files: ChatMessageFile[];
   busy: boolean;
   open: boolean;
@@ -127,10 +102,10 @@ export function RoomWorkbench({
     <Dialog open={open} onOpenChange={changeOpen}>
       <DialogContent
         onCloseAutoFocus={onCloseAutoFocus}
-        className={`inset-y-0 right-0 left-auto h-dvh translate-x-0 translate-y-0 grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-none p-0 shadow-none sm:rounded-none ${expanded ? "max-w-[min(100%,72rem)]" : "max-w-xl"}`}
+        className={`max-h-[calc(100dvh_-_1.5rem)] w-[calc(100%_-_1.5rem)] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 ${expanded ? "h-[min(88dvh,56rem)] sm:max-w-6xl" : "h-[min(82dvh,48rem)] sm:max-w-2xl"}`}
       >
         <DialogHeader className="border-b px-4 py-3 pr-14 text-left">
-          <DialogTitle className="text-title">{ui("방 작업")}</DialogTitle>
+          <DialogTitle className="text-title">{ui("문서 작업")}</DialogTitle>
           <DialogDescription>{ui("문서 검토와 예약 실행 기록을 이 채팅방에서 관리합니다.")}
           </DialogDescription>
           {closing && <div role="alert" className="flex flex-wrap items-center gap-2">
@@ -145,9 +120,9 @@ export function RoomWorkbench({
           </div>}
         </DialogHeader>
         {currentConversationId ? (
-          <RoomContent key={currentConversationId + (target?.run_id ?? approvedRunId ?? "")}
-            roomId={currentConversationId} files={files} approvedRunId={approvedRunId} dirty={dirty} onDirty={setDirty} onEditorOpen={setExpanded}
-            target={target?.room_id === currentConversationId ? target : undefined} />
+          <RoomContent key={currentConversationId + (target?.runId ?? target?.source?.id ?? "")}
+            roomId={currentConversationId} files={files} dirty={dirty} onDirty={setDirty} onEditorOpen={setExpanded}
+            target={target?.roomId === currentConversationId ? target : undefined} />
         ) : (
           <div className="min-w-0 space-y-4 overflow-auto p-4">
             <p className={hintClass}>{ui("작업을 저장할 채팅방을 만드세요. 기존 방은 대화 목록에서 열 수 있습니다.")}

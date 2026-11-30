@@ -19,6 +19,10 @@ import layout from "@/components/chat/conversation-layout.module.css";
 import { ChatControls } from "@/components/chat/chat-controls";
 import { MessageList } from "@/components/chat/message-list";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { cliEventStream, type CliQuestionData, type CliStatus } from "@/lib/cli-agui";
 import {
   readCliChat,
@@ -513,6 +517,21 @@ function InteractiveThread({
   const opener = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
+  const composerViewport = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const messages = viewport.current;
+    const composer = composerViewport.current;
+    if (!messages || !composer || typeof ResizeObserver === "undefined") return;
+    // WebKit only reserves the gutter on the scrolling element with styled scrollbars.
+    const alignComposer = () => {
+      composer.style.paddingInlineEnd = `${Math.max(0, composer.clientWidth - messages.clientWidth)}px`;
+    };
+    alignComposer();
+    const observer = new ResizeObserver(alignComposer);
+    observer.observe(messages);
+    observer.observe(composer);
+    return () => observer.disconnect();
+  }, []);
   const live = !!current && LIVE.has(current.phase);
   const busy = !!current && BUSY.has(current.phase);
   const target: SessionTarget | null = useMemo(
@@ -539,12 +558,8 @@ function InteractiveThread({
   const pending = useCliRunGuardStore((state) => state.pending);
   const stay = useCliRunGuardStore((state) => state.stay);
   const take = useCliRunGuardStore((state) => state.take);
-  const stayButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => setBusy(busy), [busy, setBusy]);
   useEffect(() => () => setBusy(false), [setBusy]);
-  useEffect(() => {
-    if (pending) stayButton.current?.focus();
-  }, [pending]);
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
@@ -584,9 +599,11 @@ function InteractiveThread({
                     aria-controls="cli-session-panel"
                     aria-expanded={viewing}
                     onClick={() => {
-                      useFilePreviewStore.getState().close();
-                      useSourcesPanelStore.getState().close();
-                      setViewing(true);
+                      useFilePreviewStore.getState().guard(() => {
+                        useFilePreviewStore.getState().reset();
+                        useSourcesPanelStore.getState().close();
+                        setViewing(true);
+                      });
                     }}
                   >
                     {ui("{0} 세션 보기", [runnerLabel(current.engine)])}
@@ -611,7 +628,7 @@ function InteractiveThread({
             memory={memory}
           />
         )}
-        <div className={`${layout.scrollGutter} max-h-full shrink-0 overflow-y-auto`}>
+        <div ref={composerViewport} className={`${layout.scrollGutter} max-h-full shrink-0 overflow-y-auto`}>
           <div data-reading-column="composer" className={`${layout.readingColumn} mb-3 min-w-0 space-y-2`}>
             <ThreadPrimitive.ScrollToBottom
               asChild
@@ -621,34 +638,29 @@ function InteractiveThread({
               <Button size="compact" variant="outline" className="mx-auto flex disabled:hidden">{ui("최신 메시지로 이동")}
               </Button>
             </ThreadPrimitive.ScrollToBottom>
-            {pending && (
-              <div className="bg-muted rounded-card text-body space-y-2 border p-3" role="alert">
-                <p>{ui("이 채팅을 나가면 실행 연결이 종료됩니다.")}</p>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    ref={stayButton}
-                    type="button"
-                    variant="outline"
-                    size="decision"
-                    onClick={() => {
-                      stay();
-                      title.current?.focus();
-                    }}
-                  >{ui("이 방에 머물기")}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size="decision"
-                    onClick={() => {
-                      runtime.thread.cancelRun();
-                      take()?.();
-                    }}
-                  >{ui("실행을 중단하고 이동")}
-                  </Button>
-                </div>
-              </div>
-            )}
+            <AlertDialog open={!!pending} onOpenChange={(open) => {
+              if (!open) stay();
+            }}>
+              <AlertDialogContent onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                const current = title.current;
+                const target = current?.getClientRects().length
+                  ? current
+                  : document.querySelector<HTMLElement>("[data-schedule-heading]");
+                target?.focus({ preventScroll: true });
+              }}>
+                <AlertDialogTitle>{ui("실행을 중단하고 이동")}</AlertDialogTitle>
+                <AlertDialogDescription>{ui("이 채팅을 나가면 실행 연결이 종료됩니다.")}</AlertDialogDescription>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>{ui("이 방에 머물기")}</AlertDialogCancel>
+                  <AlertDialogAction onClick={() => {
+                    const navigate = take();
+                    runtime.thread.cancelRun();
+                    navigate?.();
+                  }}>{ui("실행을 중단하고 이동")}</AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
             <Notice error={inputError || doctorError || (current?.recovery ? null : error)} />
             {current?.recovery && (
               <section role="alert" className="bg-card rounded-card text-body space-y-2 border p-3">
@@ -672,7 +684,7 @@ function InteractiveThread({
               </Button>
             )}
             {!ready && (
-              <div className="bg-card rounded-card text-body border p-3 wrap-anywhere" role="status">
+              <div className="text-meta text-muted-foreground px-2 py-1 wrap-anywhere" role="status">
                 {checking ? (
                   ui("설치된 CLI와 로그인 상태를 확인하고 있습니다…")
                 ) : (
@@ -702,9 +714,9 @@ function InteractiveThread({
                       ))}
                     <Button
                       type="button"
-                      size="sm"
-                      variant="outline"
-                      className="mt-2"
+                      size="compact"
+                      variant="ghost"
+                      className="mt-1"
                       onClick={refresh}
                     >{ui("다시 점검")}
                     </Button>
@@ -848,7 +860,7 @@ function Composer({
   return (
     <div className="grid gap-1">
       <ComposerPrimitive.Root
-        className="bg-card border-input rounded-dialog grid min-w-0 gap-1.5 border p-1.5"
+        className={`${layout.composer} rounded-dialog grid min-w-0 gap-1 border p-2`}
         onSubmit={(event) => {
           event.preventDefault();
           if (
@@ -865,7 +877,7 @@ function Composer({
       >
         <ComposerPrimitive.Input
           id="cli-message-input"
-          className="text-chat-content focus-visible:outline-ring min-h-control max-h-36 w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-1.5 focus-visible:outline-2 focus-visible:-outline-offset-2"
+          className="text-chat-content focus-visible:outline-ring min-h-10 max-h-36 w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2"
           aria-label={ui("CLI 입력")}
           aria-describedby="cli-composer-scope"
           cancelOnEscape={false}
@@ -885,30 +897,20 @@ function Composer({
           />
         )}
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-1 pb-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <ChatControls
-              engines={engines}
-              engine={engine}
-              engineLabel={label}
-              model={model}
-              onModelChange={onModel}
-              effort={effort}
-              disabled={running || checking || preparing}
-              onEngineChange={onEngine}
-              onEffortChange={onEffort}
-            />
-            {recentTurns > 0 && (
-              <Button
-                type="button"
-                size="compact"
-                variant={includeRecent ? "secondary" : "outline"}
-                aria-pressed={includeRecent}
-                disabled={running || preparing}
-                onClick={() => onRecent(!includeRecent)}
-              >{ui("최근 대화 최대 {0}턴 포함", [recentTurns])}
-              </Button>
-            )}
-          </div>
+          <ChatControls
+            engines={engines}
+            engine={engine}
+            engineLabel={label}
+            model={model}
+            onModelChange={onModel}
+            effort={effort}
+            disabled={running || checking || preparing}
+            onEngineChange={onEngine}
+            onEffortChange={onEffort}
+            recent={recentTurns > 0 ? {
+              turns: recentTurns, included: includeRecent, disabled: running || preparing, onChange: onRecent,
+            } : undefined}
+          />
           {running ? (
             <ComposerPrimitive.Cancel asChild>
               <Button size="decision" variant="outline">{ui("실행 중지")}

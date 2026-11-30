@@ -3,6 +3,7 @@
     "locale": "en",
     "density": 32,
     "roomWidth": 240,
+    "sidebarCollapsed": false,
     "readingWidth": 960,
     "readingFullWidth": false,
     "theme": "system",

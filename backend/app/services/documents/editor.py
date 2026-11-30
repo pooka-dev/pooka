@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import stat
+from pathlib import Path
 from typing import TYPE_CHECKING
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from app.core.config import settings
-from app.core.exceptions import BadRequestError
+from app.core.exceptions import BadRequestError, NotFoundError
 from app.db.models.chat_file import ChatFile
+from app.repositories import chat_file as files_repo
 from app.repositories import document as repo
 from app.repositories import file_pseudonym as vault_repo
 from app.schemas.documents import (
@@ -15,7 +19,10 @@ from app.schemas.documents import (
     WorkbookEdit,
     WorkbookEditValue,
     WorkbookEditView,
+    WorkspaceWorkbookRead,
 )
+from app.services.file_storage import MAX_UPLOAD_SIZE
+from app.services.office import get_office_service
 from app.services.pii.file_keysets import load_vault
 from app.services.protected_runtime.privacy import token_shaped
 from pipeline.contracts.documents import ReviewedChange
@@ -34,6 +41,44 @@ from pipeline.workbook.ooxml import (
 
 if TYPE_CHECKING:
     from app.services.documents.facade import DocumentService
+
+
+def _read_workspace_workbook(path: Path) -> bytes:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        with os.fdopen(os.open(path, flags), "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise NotFoundError(message="Workbook not found.")
+            data = stream.read(MAX_UPLOAD_SIZE + 1)
+    except OSError as exc:
+        raise NotFoundError(message="Workbook not found.") from exc
+    if len(data) > MAX_UPLOAD_SIZE:
+        raise BadRequestError(message="The workspace workbook exceeds the document size limit.")
+    return data
+
+
+async def import_workspace(service: DocumentService, filename: str) -> WorkspaceWorkbookRead:
+    if Path(filename).suffix.lower() != ".xlsx":
+        raise BadRequestError(message="Choose an XLSX workbook.")
+    office = get_office_service()
+    path = office.resolve_file(office.existing_workspace(service.room), filename)
+    data = await asyncio.to_thread(_read_workspace_workbook, path)
+    key = uuid5(NAMESPACE_URL, f"pooka:workbook:{service.room}:{filename}:{digest(data)}")
+    await repo.lock_owned_room(service.db, service.room, service.user)
+    existing = await files_repo.get_by_id(service.db, key)
+    if existing is None:
+        await service.files.save_file(
+            user_id=service.user,
+            filename=filename,
+            data=data,
+            mime_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            file_type="xlsx",
+            file_id=key,
+        )
+        await repo.open_head(service.db, service.room, key)
+    elif existing.user_id != service.user:
+        raise NotFoundError(message="Workbook not found.")
+    return WorkspaceWorkbookRead(id=key)
 
 
 def read_view(data: bytes) -> list[dict]:

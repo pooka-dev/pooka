@@ -6,6 +6,7 @@ import { useRef } from "react";
 import type { ComponentProps } from "react";
 
 import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
+import { useFilePreviewStore } from "@/stores/file-preview-store";
 
 export function useNavigationOnClose() {
   const deferred = useRef<(() => void) | null>(null);
@@ -37,7 +38,7 @@ export function GuardedLink({
       href={href}
       onNavigate={(event) => {
         const guard = useCliRunGuardStore.getState();
-        if (!guard.busy) return;
+        if (!guard.busy && !useFilePreviewStore.getState().dirty) return;
         event.preventDefault();
         const proceed = () => guard.guard(() => router.push(href));
         if (deferWhileRunning) deferWhileRunning(proceed);

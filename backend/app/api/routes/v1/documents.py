@@ -25,6 +25,8 @@ from app.schemas.documents import (
     SourceIR,
     WorkbookEdit,
     WorkbookEditView,
+    WorkspaceWorkbookImport,
+    WorkspaceWorkbookRead,
 )
 from app.services.documents import DocumentService, editor
 from app.services.kordoc import render_hancom_page
@@ -45,6 +47,11 @@ async def owned_service(
 
 
 Service = Annotated[DocumentService, Depends(owned_service)]
+
+
+@router.post("/workspace-workbook", response_model=WorkspaceWorkbookRead)
+async def import_workspace_workbook(body: WorkspaceWorkbookImport, service: Service) -> Any:
+    return await editor.import_workspace(service, body.filename)
 
 
 @router.get("/workbooks/{workbook_id}", response_model=WorkbookEditView)

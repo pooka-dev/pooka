@@ -292,8 +292,16 @@ async def test_schedule_intent_requires_owned_room_and_explicit_registration(dat
 
 @pytest.mark.anyio
 async def test_portal_handoff_delta_to_approved_workbook(database, monkeypatch):
-    from app.schemas.documents import CellChange, Proposal, RunApprove, RunCreate
+    from app.schemas.documents import (
+        CellAddress,
+        CellChange,
+        Proposal,
+        RunApprove,
+        RunCreate,
+        WorkbookEdit,
+    )
     from app.services.documents import DocumentService
+    from app.services.documents.editor import save as save_editor
     from app.services.documents.facade import XLSX
     from app.services.file_upload import FileUploadService
     from app.services.monitoring import summary
@@ -333,35 +341,96 @@ async def test_portal_handoff_delta_to_approved_workbook(database, monkeypatch):
     changed = await capture("run", Capture("COLLECTED", "공통 제목\n15000\n010-1234-5678"))
     assert changed.status == "CHANGED" and len(calls) == 1
     assert "공통 제목" not in calls[0] and "010-1234-5678" not in calls[0] and "[T1#" in calls[0]
-    async with factory.begin() as db:
-        original = (Path(__file__).parent / "fixtures/documents/master.xlsx").read_bytes()
-        book = await FileUploadService(db).upload(
-            user_id=room.user_id, file_data=original, filename="report.xlsx", content_type=XLSX
-        )
-        docs = DocumentService(db, room.id, room.user_id)
+
+    async def prepare_draft(docs, workbook_id, source_id, values, *, edit_id=None, fixed=False):
+        primary, *additional = values
         run = await docs.start(
             RunCreate(
-                workbook_id=book.id, source_id=changed.source_file_id, sheet="Sheet1", cell="B4"
-            )
+                workbook_id=workbook_id,
+                source_id=source_id,
+                sheet="Sheet1",
+                cell=primary,
+                additional_targets=[CellAddress(sheet="Sheet1", cell=cell) for cell in additional],
+                edit_id=edit_id,
+            ),
+            check_web_freshness=not fixed,
         )
-        evidence = next(item for item in run.evidence if "15000" in item.text)
         proposal = Proposal(
             schema_version=1,
             changes=[
                 CellChange(
                     op="set_cell_value",
-                    target_ref=run.targets[0].target_ref,
-                    value=15000,
-                    evidence_refs=[evidence.evidence_ref],
+                    target_ref=target.target_ref,
+                    value=values[target.cell],
+                    evidence_refs=[
+                        next(
+                            item.evidence_ref
+                            for item in run.evidence
+                            if item.text == str(values[target.cell])
+                        )
+                    ],
                 )
+                for target in run.targets
             ],
         )
         draft = await docs.propose(run.id, proposal)
         assert draft.status == "DRAFT_READY" and not draft.is_current
+        return draft
+
+    async with factory.begin() as db:
+        original = (Path(__file__).parent / "fixtures/documents/master.xlsx").read_bytes()
+        files = FileUploadService(db)
+        book = await files.upload(
+            user_id=room.user_id, file_data=original, filename="report.xlsx", content_type=XLSX
+        )
+        fixed_book = await files.upload(
+            user_id=room.user_id, file_data=original, filename="fixed.xlsx", content_type=XLSX
+        )
+        local = await files.upload(
+            user_id=room.user_id,
+            file_data="수동 근거".encode(),
+            filename="local.txt",
+            content_type="text/plain",
+        )
+        docs = DocumentService(db, room.id, room.user_id)
+        stale = await prepare_draft(docs, book.id, changed.source_file_id, {"B4": 15000})
+        fixed = await prepare_draft(
+            docs, fixed_book.id, changed.source_file_id, {"B4": 15000}, fixed=True
+        )
+        edit = await save_editor(
+            docs,
+            book.id,
+            WorkbookEdit(base_version_id=book.id, proposal_run_id=stale.id, changes=[]),
+        )
+        mixed = await prepare_draft(docs, book.id, local.id, {"A4": "수동 근거"}, edit_id=edit.id)
+        assert len(mixed.changes) == 2
+
+    corrected = await capture("run", Capture("COLLECTED", "공통 제목\n18000\n가상거래처 변경"))
+    async with factory.begin() as db:
+        docs = DocumentService(db, room.id, room.user_id)
+        for outdated in (stale, mixed):
+            with pytest.raises(AlreadyExistsError) as error:
+                await docs.approve(
+                    outdated.id, RunApprove(base_version_id=outdated.base_version_id)
+                )
+            assert error.value.code == "STALE_NOTICE"
+            assert (await docs.get(outdated.id)).status == "DRAFT_READY"
         assert (
-            await docs.approve(run.id, RunApprove(base_version_id=run.base_version_id))
+            await docs.approve(fixed.id, RunApprove(base_version_id=fixed.base_version_id))
         ).is_current
-        assert (await docs.sources(run.id))[0].source_url == rule.url
+
+        draft = await prepare_draft(
+            docs, book.id, corrected.source_file_id, {"B4": 18000, "A4": "가상거래처 변경"}
+        )
+        assert draft.base_version_id == book.id == stale.base_version_id
+        approval = RunApprove(base_version_id=draft.base_version_id)
+        approved = await docs.approve(draft.id, approval)
+        assert approved.is_current and len(approved.changes) == 2
+        assert (await docs.approve(draft.id, approval)).draft_file_id == approved.draft_file_id
+        assert (await docs.sources(draft.id))[0].source_url == rule.url
+    async with factory.begin() as db:
+        docs = DocumentService(db, room.id, room.user_id)
+        assert (await docs.get(approved.id)).is_current
 
 
 def test_calendar_schedule_keeps_local_time_across_dst():

@@ -118,8 +118,8 @@ async def capture_page(
             and 0 < len(result["text"]) <= 32000
         ):
             return Capture("COLLECTED", result["text"])
-        if status == "INCOMPLETE":
-            return Capture("INCOMPLETE")
+        if status in {"INCOMPLETE", "SCOPE_MISMATCH"}:
+            return Capture(status)
     except (OSError, TimeoutError, ValueError, TypeError, binascii.Error):
         return Capture("BROWSER_ERROR")
     finally:

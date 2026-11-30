@@ -1,5 +1,6 @@
 """Synthetic Korean notice -> scoped projection -> value patch -> authorized immutable head."""
 
+import asyncio
 import io
 import json
 import sqlite3
@@ -22,9 +23,11 @@ from app.core.exceptions import BadRequestError
 from app.db.models import Conversation, User
 from app.db.session import create_sqlite_engine
 from app.main import app
+from app.services.documents import editor
 from app.services.documents.facade import XLSX, DocumentService
 from app.services.documents.ooxml import MAIN, WorkbookAdapter, inspect_target, patch
 from app.services.documents.sources import source_ir
+from app.services.office import get_office_service
 from app.services.protected_runtime import engines
 from pipeline import workbook
 from pipeline.contracts import Scalar, Target
@@ -1068,6 +1071,48 @@ async def test_native_hwp_to_approved_excel_over_loopback(workflow, monkeypatch)
     assert approval.status_code == 200 and approval.json()["is_current"]
     copy = await client.get("/api/v1/files/" + approval.json()["draft_file_id"])
     assert inspect_target(copy.content, "Sheet1", "B4").expected_value == 15000
+
+
+@pytest.mark.anyio
+async def test_workspace_workbook_reuses_the_room_copy(workflow, tmp_path, monkeypatch):
+    client, path, _, other, second = workflow
+    root = path.rsplit("/", 1)[0]
+    room = root.split("/")[-2]
+    monkeypatch.setattr(settings, "OFFICE_WORKSPACE_DIR", tmp_path / "workspaces")
+    office = get_office_service.__wrapped__()
+    monkeypatch.setattr(editor, "get_office_service", lambda: office)
+    original = office.workspace_for(room) / "agent.xlsx"
+    original.write_bytes(BOOK)
+    payload = {"filename": original.name}
+    import_url = root + "/workspace-workbook"
+    first, second_import = await asyncio.gather(
+        client.post(import_url, json=payload), client.post(import_url, json=payload)
+    )
+    assert first.status_code == second_import.status_code == 200
+    assert first.json() == second_import.json()
+    workbook_id = first.json()["id"]
+    view_url = f"{root}/workbooks/{workbook_id}"
+    edited = await client.post(
+        view_url + "/edits",
+        json={
+            "base_version_id": workbook_id,
+            "changes": [{"sheet": "Sheet1", "cell": "B4", "value": 15000}],
+        },
+    )
+    assert edited.status_code == 201, edited.text
+    assert (await client.post(import_url, json=payload)).json()["id"] == workbook_id
+    assert (await client.get(view_url)).json()["edit_id"] == edited.json()["id"]
+    assert original.read_bytes() == BOOK
+    other_room_url = f"/api/v1/conversations/{second.id}/documents/workbooks/{workbook_id}"
+    assert (await client.get(other_room_url)).status_code == 404
+    assert (await client.post(import_url, json={"filename": "../agent.xlsx"})).status_code == 404
+
+    original.write_bytes(patch(BOOK, inspect_target(BOOK, "Sheet1", "B4"), 18000))
+    updated = await client.post(import_url, json=payload)
+    assert updated.status_code == 200 and updated.json()["id"] != workbook_id
+    assert (await client.get(view_url)).json()["edit_id"] == edited.json()["id"]
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: other)
+    assert (await client.post(import_url, json=payload)).status_code == 404
 
 
 @pytest.mark.anyio

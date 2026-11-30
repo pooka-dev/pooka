@@ -106,6 +106,14 @@ afterEach(() => {
   useCliRunGuardStore.setState({ busy: false, pending: null });
 });
 
+async function openRecentContext(turns: number) {
+  const settings = await screen.findByRole("button", { name: /실행기 설정 .+최근 대화 포함/ });
+  await waitFor(() => expect(settings).toBeEnabled());
+  fireEvent.click(settings);
+  const option = await screen.findByRole("checkbox", { name: `최근 대화 최대 ${turns}턴 포함` });
+  return { settings, option };
+}
+
 async function send() {
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -188,14 +196,15 @@ it("keeps the draft and offers a runtime check when the CLI is refused before st
     </QueryClientProvider>,
   );
   const input = await screen.findByLabelText("CLI 입력");
-  const recent = screen.getByRole("button", { name: "최근 대화 최대 1턴 포함" });
-  fireEvent.click(recent);
+  const { settings, option } = await openRecentContext(1);
+  fireEvent.click(option);
+  fireEvent.click(settings);
   fireEvent.change(input, { target: { value: "로그인 확인용 초안" } });
   fireEvent.click(await screen.findByRole("button", { name: "Claude Code로 보내기" }));
   expect(await screen.findByText(/claude auth login/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "실행 환경 점검" })).toBeInTheDocument();
   await waitFor(() => expect(screen.getByLabelText("CLI 입력")).toHaveValue("로그인 확인용 초안"));
-  expect(recent).toHaveAttribute("aria-pressed", "false");
+  expect(settings).not.toHaveTextContent("최근 대화 포함");
   expect(screen.queryByRole("button", { name: /세션 보기$/ })).toBeNull();
 });
 
@@ -260,10 +269,7 @@ it("settles a stop during saving from the server's closed phase", async () => {
   await screen.findByText("답변 저장 완료");
   expect(sendNext).toBeEnabled();
   expect(useCliRunGuardStore.getState().busy).toBe(false);
-  expect(screen.getByRole("button", { name: "최근 대화 최대 1턴 포함" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  expect((await openRecentContext(1)).option).toBeChecked();
 });
 
 it("uses the saved room selection and skips recent context for only one send", async () => {
@@ -284,10 +290,12 @@ it("uses the saved room selection and skips recent context for only one send", a
     </QueryClientProvider>,
   );
   const input = await screen.findByLabelText("CLI 입력");
-  const recent = screen.getByRole("button", { name: "최근 대화 최대 1턴 포함" });
-  expect(screen.getByRole("button", { name: /실행기 설정 Codex · 높음/ })).toBeVisible();
-  expect(recent).toHaveAttribute("aria-pressed", "true");
-  fireEvent.click(recent);
+  const { settings, option } = await openRecentContext(1);
+  expect(settings).toHaveTextContent("Codex · 높음");
+  expect(option).toBeChecked();
+  fireEvent.click(option);
+  expect(settings).not.toHaveTextContent("최근 대화 포함");
+  fireEvent.click(settings);
   fireEvent.change(input, { target: { value: "이번 질문만" } });
   expect(posts).toBe(0);
   fireEvent.click(screen.getByRole("button", { name: "Codex로 보내기" }));
@@ -307,10 +315,7 @@ it("uses the saved room selection and skips recent context for only one send", a
     chat?.enqueue(line({ type: "done", text: "" }));
     chat?.close();
   });
-  expect(await screen.findByRole("button", { name: "최근 대화 최대 2턴 포함" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  expect((await openRecentContext(2)).option).toBeChecked();
 });
 
 it("does not switch or dispatch when a saved runner is unavailable", async () => {
@@ -384,7 +389,7 @@ it("includes newly completed recent context after refreshing the room history", 
     </QueryClientProvider>,
   );
   const input = await screen.findByLabelText("CLI 입력");
-  expect(screen.queryByRole("button", { name: /최근 대화 최대/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /^실행기 설정/ })).not.toHaveTextContent("최근 대화 포함");
   vi.mocked(apiClient.get).mockImplementationOnce(async () => ({
     messages: [
       { role: "user", content: "다른 창의 질문" },
@@ -394,10 +399,9 @@ it("includes newly completed recent context after refreshing the room history", 
   await act(async () => {
     await queryClient.invalidateQueries({ queryKey: ["cli-transcript"] });
   });
-  expect(await screen.findByRole("button", { name: "최근 대화 최대 1턴 포함" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  const { settings, option } = await openRecentContext(1);
+  expect(option).toBeChecked();
+  fireEvent.click(settings);
   fireEvent.change(input, { target: { value: "이어서 질문" } });
   fireEvent.click(screen.getByRole("button", { name: "Claude Code로 보내기" }));
   await waitFor(() => expect(sent[0]).toMatchObject({ include_recent: true, recent_limit: 1 }));

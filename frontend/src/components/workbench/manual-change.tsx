@@ -33,8 +33,12 @@ interface EditorProps {
   path: string;
   refs?: string[];
   complete: (result: DocumentRun) => void;
+  disabled?: boolean;
+  onSaving?: (saving: boolean) => void;
 }
-function CellForm({ run, path, refs, complete, targetRef }: EditorProps & { targetRef: string }) {
+function CellForm({
+  run, path, refs, complete, disabled, onSaving, targetRef,
+}: EditorProps & { targetRef: string }) {
   const ui = useWorkspaceText();
   const formId = useId();
   const prior = run.changes.find((c) => c.target_ref === targetRef);
@@ -50,32 +54,38 @@ function CellForm({ run, path, refs, complete, targetRef }: EditorProps & { targ
       className="space-y-3"
       onSubmit={(e) => {
         e.preventDefault();
+        if (disabled || action.isPending) return;
+        onSaving?.(true);
         action.mutate(async () => {
-          const edited = {
-            op: "set_cell_value",
-            target_ref: targetRef,
-            value: parseScalar(kind, raw),
-            evidence_refs: selected,
-            basis: prior?.basis ?? "direct",
-          };
-          const changes = prior
-            ? run.changes.map((c) =>
-                c.target_ref === targetRef
-                  ? edited
-                  : {
-                      op: "set_cell_value",
-                      target_ref: c.target_ref,
-                      value: c.value,
-                      evidence_refs: c.evidence_refs,
-                      basis: c.basis ?? "direct",
-                    },
-              )
-            : [edited];
-          const result = await apiClient.post<DocumentRun>(
-            path + (prior ? "/correct" : "/propose"),
-            { schema_version: 1, changes },
-          );
-          complete(result);
+          try {
+            const edited = {
+              op: "set_cell_value",
+              target_ref: targetRef,
+              value: parseScalar(kind, raw),
+              evidence_refs: selected,
+              basis: prior?.basis ?? "direct",
+            };
+            const changes = prior
+              ? run.changes.map((c) =>
+                  c.target_ref === targetRef
+                    ? edited
+                    : {
+                        op: "set_cell_value",
+                        target_ref: c.target_ref,
+                        value: c.value,
+                        evidence_refs: c.evidence_refs,
+                        basis: c.basis ?? "direct",
+                      },
+                )
+              : [edited];
+            const result = await apiClient.post<DocumentRun>(
+              path + (prior ? "/correct" : "/propose"),
+              { schema_version: 1, changes },
+            );
+            complete(result);
+          } finally {
+            onSaving?.(false);
+          }
         });
       }}
     >
@@ -131,7 +141,7 @@ function CellForm({ run, path, refs, complete, targetRef }: EditorProps & { targ
         variant="outline"
         type="submit"
         size="sm"
-        disabled={!selected.length || selected.length > 16 || action.isPending}
+        disabled={disabled || !selected.length || selected.length > 16 || action.isPending}
       >
         {prior ? ui("정정한 새 초안 저장") : ui("로컬 초안 생성")}
       </Button>
@@ -158,6 +168,7 @@ export function ManualChange(props: EditorProps) {
           <label className={fieldClass}>{ui("수정할 셀")}
             <select
               className={selectClass}
+              disabled={props.disabled}
               value={targetRef}
               onChange={(e) => setTargetRef(e.target.value)}
             >

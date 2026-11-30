@@ -92,6 +92,14 @@ class WorkbookEditValue(CellAddress):
     value: Scalar
 
 
+class WorkspaceWorkbookImport(Contract):
+    filename: str = Field(min_length=1, max_length=255)
+
+
+class WorkspaceWorkbookRead(Contract):
+    id: UUID
+
+
 class WorkbookEdit(Contract):
     base_version_id: UUID
     expected_edit_id: UUID | None = None

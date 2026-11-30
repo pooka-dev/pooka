@@ -58,6 +58,7 @@ export function ScriptedDemoThread({ children }: { children: ReactNode }) {
     <A2uiHostProvider
       value={{
         conversationId: currentConversationId,
+        officeInPanel: true,
         onAction: chat.sendUiAction,
         busy: chat.isProcessing || !chat.isConnected,
       }}
