@@ -3,6 +3,7 @@
 import csv
 import io
 import re
+from codecs import BOM_UTF8, BOM_UTF16_BE, BOM_UTF16_LE, BOM_UTF32_BE, BOM_UTF32_LE
 from collections.abc import Callable
 from pathlib import PurePosixPath
 from typing import Protocol
@@ -15,6 +16,7 @@ _MAX_EXPANDED = 16 * 1024 * 1024
 _MAX_ENTRIES = 128
 _TEXT = {".md", ".txt", ".csv"}
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
 _XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 _WORD_HYPHENS = {_W + "softHyphen": "", _W + "noBreakHyphen": "-"}
 _WORD_BREAKS = {_W + name for name in ("tab", "ptab", "br", "cr", "sym")}
@@ -31,6 +33,9 @@ _MARKUP_COMPAT = _OOXML + "markup-compatibility/2006"
 _MS_OFFICE = "http://schemas.microsoft.com/office/"
 _WORD_2010 = _MS_OFFICE + "word/2010/wordml"
 _WORD_2012 = _MS_OFFICE + "word/2012/wordml"
+_WORD_PEOPLE = "word/people.xml"
+_WORD_PEOPLE_REL = _MS_OFFICE + "2011/relationships/people"
+_WORD_PEOPLE_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.people+xml"
 _XL_AC = _MS_OFFICE + "spreadsheetml/2009/9/ac"
 _XL_REVISION = _MS_OFFICE + "spreadsheetml/2014/revision"
 _XL_REVISION_2 = _MS_OFFICE + "spreadsheetml/2015/revision2"
@@ -38,6 +43,14 @@ _XL_REVISION_3 = _MS_OFFICE + "spreadsheetml/2016/revision3"
 _DRAW = "{" + _OOXML + "drawingml/2006/main}"
 _OPF = "http://www.idpf.org/2007/opf/"
 _OCF = "urn:oasis:names:tc:opendocument:xmlns:container"
+_ODF_MANIFEST_NS = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
+_ODF_MANIFEST = "{" + _ODF_MANIFEST_NS + "}"
+_HWPX_PACKAGE = "Contents/content.hpf"
+_HWPX_CONTAINER = "META-INF/container.xml"
+_HWPX_MANIFEST = "META-INF/manifest.xml"
+_HWPX_PREVIEW_IMAGE = "Preview/PrvImage.png"
+_HWPX_PREVIEW_TEXT = "Preview/PrvText.txt"
+_DISCARDED_PARTS = {".docx": _WORD_PEOPLE, ".hwpx": _HWPX_PREVIEW_IMAGE}
 _XSI = "http://www.w3.org/2001/XMLSchema-instance"
 _DC_TERMS = "http://purl.org/dc/terms/"
 _NAMESPACES = {
@@ -321,8 +334,9 @@ _PARTS = {
 _REQUIRED_ROOTS = {
     "word/document.xml": _W + "document",
     "xl/workbook.xml": _X + "workbook",
-    "Contents/content.hpf": "{" + _OPF + "}package",
-    "META-INF/container.xml": "{" + _OCF + "}container",
+    _WORD_PEOPLE: "{" + _WORD_2012 + "}people",
+    _HWPX_PACKAGE: "{" + _OPF + "}package",
+    _HWPX_CONTAINER: "{" + _OCF + "}container",
     "[Content_Types].xml": "{" + _CONTENT_TYPES + "}Types",
     "_rels/.rels": "{" + _PACKAGE_REL + "}Relationships",
 }
@@ -405,7 +419,7 @@ def _apply(text: str, edits: Edits) -> str:
 
 
 def _text(data: bytes, suffix: str, transform: Transform) -> bytes:
-    bom = data.startswith(b"\xef\xbb\xbf")
+    bom = data.startswith(BOM_UTF8)
     text = data.decode("utf-8-sig")
     if any(ord(char) < 32 and char not in "\r\n\t" for char in text):
         raise _unsupported()
@@ -428,7 +442,21 @@ def _text(data: bytes, suffix: str, transform: Transform) -> bytes:
             for old, new in zip(fields, changed_fields, strict=True)
         ):
             raise _unsupported()
-    return (b"\xef\xbb\xbf" if bom else b"") + result.encode("utf-8")
+    return (BOM_UTF8 if bom else b"") + result.encode("utf-8")
+
+
+def _preview_text(data: bytes, transform: Transform) -> bytes:
+    if data.startswith((BOM_UTF32_LE, BOM_UTF32_BE)):
+        raise _unsupported()
+    for bom, encoding in ((BOM_UTF16_LE, "utf-16-le"), (BOM_UTF16_BE, "utf-16-be")):
+        if data.startswith(bom):
+            text = data[len(bom) :].decode(encoding)
+            if any(
+                (ord(char) < 32 and char not in "\r\n\t") or char in "\ufffe\uffff" for char in text
+            ):
+                raise _unsupported()
+            return bom + _apply(text, transform(text, True)).encode(encoding)
+    return _text(data, ".txt", transform)
 
 
 def _parts(
@@ -448,15 +476,10 @@ def _parts(
             raise _unsupported()
         if suffix != ".hwpx" and not {"[Content_Types].xml", "_rels/.rels"} <= names:
             raise _unsupported()
-        if suffix == ".hwpx" and not {"mimetype", "META-INF/container.xml"} <= names:
+        if suffix == ".hwpx" and not {"mimetype", _HWPX_CONTAINER} <= names:
             raise _unsupported()
-        if suffix == ".hwpx":
-            items.sort(key=lambda item: item.filename != "mimetype")
-        grouped_styles = (
-            _grouped_integer_styles(source.read("xl/styles.xml"))
-            if suffix == ".xlsx" and "xl/styles.xml" in names
-            else set()
-        )
+        discarded = _DISCARDED_PARTS.get(suffix)
+        checked_items = []
         for part in items:
             name = part.filename
             if (
@@ -470,22 +493,68 @@ def _parts(
                 or part.compress_type not in {ZIP_STORED, ZIP_DEFLATED}
                 or part.external_attr >> 28 == 0xA
                 or not (
-                    re.fullmatch(part_pattern, name)
+                    name == discarded
+                    or re.fullmatch(part_pattern, name)
                     or (suffix != ".hwpx" and re.fullmatch(_OPC, name))
                 )
             ):
                 raise _unsupported()
+            checked_items.append(part)
+
+        roots: dict[str, etree._Element] = {}
+        preview_id = None
+        if discarded not in names:
+            discarded = None
+        if suffix == ".docx" and discarded is not None:
+            roots = _remove_word_people(source, names)
+        if suffix == ".hwpx":
+            checked_items.sort(key=lambda item: item.filename != "mimetype")
+            roots[_HWPX_PACKAGE] = _parse_xml(source.read(_HWPX_PACKAGE), _HWPX_PACKAGE)
+            _remove_hwpx_author_metadata(roots[_HWPX_PACKAGE])
+            if discarded is not None:
+                preview_id = _remove_hwpx_preview_image(source, names, roots)
+        if discarded is not None:
+            names.remove(discarded)
+
+        grouped_styles = (
+            _grouped_integer_styles(source.read("xl/styles.xml"))
+            if suffix == ".xlsx" and "xl/styles.xml" in names
+            else set()
+        )
+        for part in checked_items:
+            name = part.filename
             inspect_structure(name)
-            raw = source.read(part)
+            if name == discarded:
+                continue
+            if name == _HWPX_PREVIEW_TEXT:
+                changed = _preview_text(source.read(part), transform)
+                target.writestr(ZipInfo(name), changed, ZIP_DEFLATED)
+                continue
             if name == "mimetype":
+                raw = source.read(part)
                 if raw != b"application/hwp+zip":
                     raise _unsupported()
                 target.writestr(ZipInfo(name), raw, ZIP_STORED)
                 continue
-            if name == "Preview/PrvText.txt":
-                changed = _text(raw, ".txt", transform)
-            else:
-                changed = _xml(raw, name, names, transform, inspect_structure, grouped_styles)
+            root = roots.get(name)
+            if root is None:
+                root = _parse_xml(source.read(part), name)
+            if suffix == ".hwpx" and any(
+                value.strip().rsplit("/", 1)[-1] == "PrvImage.png"
+                or (
+                    preview_id is not None
+                    and any(ref.lstrip("#") == preview_id for ref in value.split())
+                )
+                for node in root.iter()
+                for value in node.attrib.values()
+            ):
+                raise _unsupported()
+            if suffix == ".docx" and any(
+                node.get("Type") == _WORD_PEOPLE_REL or node.get("ContentType") == _WORD_PEOPLE_TYPE
+                for node in root.iter()
+            ):
+                raise _unsupported()
+            changed = _xml(root, name, names, transform, inspect_structure, grouped_styles)
             target.writestr(ZipInfo(name), changed, ZIP_DEFLATED)
     return output.getvalue()
 
@@ -502,7 +571,7 @@ def _reference(value: str, attribute: str, name: str, names: set[str]) -> bool:
     if parent.name == "_rels":
         parent = parent.parent
     candidates = {value.lstrip("/"), str(parent / value)}
-    if name == "Contents/content.hpf":
+    if name == _HWPX_PACKAGE:
         candidates.add("Contents/" + value)
     if not names.intersection(candidates):
         raise _unsupported()
@@ -624,6 +693,181 @@ def _parse_xml(raw: bytes, name: str) -> etree._Element:
     return root
 
 
+def _require_metadata_leaf(
+    node: etree._Element, attributes: set[str], *, allow_text: bool = False
+) -> None:
+    if (
+        len(node)
+        or set(node.attrib) - attributes
+        or (not allow_text and (node.text or "").strip())
+        or (node.tail or "").strip()
+        or any(parent.get(_XML_BASE) is not None for parent in node.iterancestors())
+    ):
+        raise _unsupported()
+
+
+def _remove_word_people(source: ZipFile, names: set[str]) -> dict[str, etree._Element]:
+    rels_name = "word/_rels/document.xml.rels"
+    types_name = "[Content_Types].xml"
+    document_name = "word/document.xml"
+    if rels_name not in names:
+        raise _unsupported()
+    roots = {
+        name: _parse_xml(source.read(name), name) for name in (rels_name, types_name, document_name)
+    }
+    rels = roots[rels_name]
+    types = roots[types_name]
+    targets = {"people.xml", "/" + _WORD_PEOPLE}
+    relationships = [
+        entry
+        for entry in rels
+        if entry.get("Type") == _WORD_PEOPLE_REL or entry.get("Target") in targets
+    ]
+    overrides = [
+        entry
+        for entry in types
+        if entry.get("ContentType") == _WORD_PEOPLE_TYPE
+        or entry.get("PartName") == "/" + _WORD_PEOPLE
+    ]
+    if (
+        rels.tag != "{" + _PACKAGE_REL + "}Relationships"
+        or len(relationships) != 1
+        or len(overrides) != 1
+    ):
+        raise _unsupported()
+
+    relationship, override = relationships[0], overrides[0]
+    _require_metadata_leaf(relationship, {"Type", "Target", "TargetMode", "Id"})
+    _require_metadata_leaf(override, {"PartName", "ContentType"})
+    rel_id = relationship.get("Id", "")
+    if (
+        relationship.tag != "{" + _PACKAGE_REL + "}Relationship"
+        or relationship.get("Type") != _WORD_PEOPLE_REL
+        or relationship.get("Target") not in targets
+        or relationship.get("TargetMode", "Internal") != "Internal"
+        or not _ID.fullmatch(rel_id)
+        or any(entry is not relationship and entry.get("Id") == rel_id for entry in rels.iter())
+        or override.tag != "{" + _CONTENT_TYPES + "}Override"
+        or override.get("PartName") != "/" + _WORD_PEOPLE
+        or override.get("ContentType") != _WORD_PEOPLE_TYPE
+    ):
+        raise _unsupported()
+    # The people relationship is implicit. An explicit use cannot survive its removal.
+    if any(
+        key.startswith("{" + _OFFICE_REL + "}") and rel_id in value.split()
+        for element in roots[document_name].iter()
+        for key, value in element.attrib.items()
+    ):
+        raise _unsupported()
+
+    people = _parse_xml(source.read(_WORD_PEOPLE), _WORD_PEOPLE)
+    word15 = "{" + _WORD_2012 + "}"
+    if people.attrib or (people.text or "").strip():
+        raise _unsupported()
+    for person in people:
+        if (
+            person.tag != word15 + "person"
+            or set(person.attrib) != {word15 + "author"}
+            or len(person) > 1
+            or (person.text or "").strip()
+            or (person.tail or "").strip()
+        ):
+            raise _unsupported()
+        for presence in person:
+            if presence.tag != word15 + "presenceInfo" or set(presence.attrib) != {
+                word15 + "providerId",
+                word15 + "userId",
+            }:
+                raise _unsupported()
+            _require_metadata_leaf(presence, {word15 + "providerId", word15 + "userId"})
+
+    rels.remove(relationship)
+    types.remove(override)
+    return roots
+
+
+def _remove_hwpx_author_metadata(package: etree._Element) -> None:
+    opf = "{" + _OPF + "}"
+    metadata = package.findall(opf + "metadata")
+    entries = [
+        entry
+        for parent in metadata
+        for entry in parent.findall(opf + "meta")
+        if entry.get("name") in {"creator", "lastsaveby"}
+    ]
+    if not entries:
+        return
+    if len(metadata) != 1 or len({entry.get("name") for entry in entries}) != len(entries):
+        raise _unsupported()
+    for entry in entries:
+        _require_metadata_leaf(entry, {"name", "content"}, allow_text=True)
+        if (entry.text or "").strip() and entry.get("content") not in {None, "text"}:
+            raise _unsupported()
+        metadata[0].remove(entry)
+
+
+def _remove_hwpx_preview_reference(
+    root: etree._Element, path: str, path_key: str, mime_key: str, *, manifest_item: bool = False
+) -> str | None:
+    entries = [node for node in root.findall(path) if node.get(path_key) == _HWPX_PREVIEW_IMAGE]
+    if not entries:
+        return None
+    if len(entries) != 1:
+        raise _unsupported()
+    entry = entries[0]
+    attributes = {path_key, mime_key}
+    item_id = None
+    if manifest_item:
+        attributes.add("id")
+        item_id = entry.get("id", "")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}", item_id):
+            raise _unsupported()
+    _require_metadata_leaf(entry, attributes)
+    if entry.get(mime_key) != "image/png":
+        raise _unsupported()
+    entry.getparent().remove(entry)
+    return item_id
+
+
+def _remove_hwpx_preview_image(
+    source: ZipFile, names: set[str], roots: dict[str, etree._Element]
+) -> str | None:
+    if not source.read(_HWPX_PREVIEW_IMAGE).startswith(b"\x89PNG\r\n\x1a\n"):
+        raise _unsupported()
+    opf = "{" + _OPF + "}"
+    ocf = "{" + _OCF + "}"
+    odf = _ODF_MANIFEST
+    container = _parse_xml(source.read(_HWPX_CONTAINER), _HWPX_CONTAINER)
+    rootfiles = container.findall(ocf + "rootfiles")
+    rootfile_path = f"{ocf}rootfiles/{ocf}rootfile"
+    if (
+        len(rootfiles) != 1
+        or sum(
+            entry.get("full-path") == _HWPX_PACKAGE
+            and entry.get("media-type") == "application/hwpml-package+xml"
+            for entry in container.findall(rootfile_path)
+        )
+        != 1
+    ):
+        raise _unsupported()
+    _remove_hwpx_preview_reference(container, rootfile_path, "full-path", "media-type")
+    roots[_HWPX_CONTAINER] = container
+    if _HWPX_MANIFEST in names:
+        manifest = _parse_xml(source.read(_HWPX_MANIFEST), _HWPX_MANIFEST)
+        if manifest.tag != odf + "manifest":
+            raise _unsupported()
+        _remove_hwpx_preview_reference(
+            manifest, odf + "file-entry", odf + "full-path", odf + "media-type"
+        )
+        roots[_HWPX_MANIFEST] = manifest
+    package = roots[_HWPX_PACKAGE]
+    if len(package.findall(opf + "manifest")) != 1:
+        raise _unsupported()
+    return _remove_hwpx_preview_reference(
+        package, f"{opf}manifest/{opf}item", "href", "media-type", manifest_item=True
+    )
+
+
 def _grouped_integer_styles(raw: bytes) -> set[str]:
     root = _parse_xml(raw, "xl/styles.xml")
     formats = root.findall(_X + "cellXfs")
@@ -710,18 +954,31 @@ def _replace_group(nodes: list[etree._Element], transform: Transform) -> None:
         offset = limit
 
 
+def _is_hwpx_preview_type(node: etree._Element, name: str, key: str, value: str) -> bool:
+    if value != "text/plain":
+        return False
+    if name == _HWPX_CONTAINER and node.tag == "{" + _OCF + "}rootfile":
+        return key == "media-type" and node.get("full-path") == _HWPX_PREVIEW_TEXT
+    if name == _HWPX_MANIFEST and node.tag == _ODF_MANIFEST + "file-entry":
+        return (
+            key == _ODF_MANIFEST + "media-type"
+            and node.get(_ODF_MANIFEST + "full-path") == _HWPX_PREVIEW_TEXT
+        )
+    return False
+
+
 def _xml(
-    raw: bytes,
+    root: etree._Element,
     name: str,
     names: set[str],
     transform: Transform,
     inspect_structure: InspectStructure,
     grouped_styles: set[str],
 ) -> bytes:
-    root = _parse_xml(raw, name)
     handled = set()
     inspected_namespaces = set()
     inspected_names: set[tuple[str | None, str]] = set()
+    is_hwpx_manifest = name == _HWPX_MANIFEST
 
     def inspect_name(qname: etree.QName) -> None:
         key = (qname.namespace, qname.localname)
@@ -731,6 +988,11 @@ def _xml(
             qname.namespace is None
             or qname.namespace in _NAMESPACES
             or qname.localname in _EXTENSION_ATTRIBUTES.get(qname.namespace or "", ())
+            or (
+                is_hwpx_manifest
+                and qname.namespace == _ODF_MANIFEST_NS
+                and qname.localname in {"manifest", "file-entry", "full-path", "media-type"}
+            )
         ):
             inspect_structure(qname.localname)
         else:
@@ -741,12 +1003,15 @@ def _xml(
         for prefix, uri in node.nsmap.items():
             if (prefix, uri) not in inspected_namespaces:
                 inspected_namespaces.add((prefix, uri))
+                known_manifest_ns = is_hwpx_manifest and uri == _ODF_MANIFEST_NS
                 if prefix:
-                    if prefix in _PREFIXES.get(uri, ()):
+                    if prefix in _PREFIXES.get(uri, ()) or (
+                        known_manifest_ns and prefix in {"odf", "manifest"}
+                    ):
                         inspect_structure(prefix)
                     else:
                         transform(prefix, False)
-                if uri in _PREFIXES:
+                if uri in _PREFIXES or known_manifest_ns:
                     inspect_structure(uri)
                 else:
                     transform(uri, False)
@@ -785,8 +1050,10 @@ def _xml(
                 if val != "Internal":
                     raise _unsupported()
             elif (
-                attribute in _REFERENCE_ATTRS and _reference(val, attribute, name, names)
-            ) or _structural_value(node, key, val):
+                (attribute in _REFERENCE_ATTRS and _reference(val, attribute, name, names))
+                or _structural_value(node, key, val)
+                or _is_hwpx_preview_type(node, name, key, val)
+            ):
                 if node.tag in _EXCEL_UID_ELEMENTS.get(key, ()) and (
                     sequence := _EXCEL_SEQUENCE_UID.fullmatch(val)
                 ):
