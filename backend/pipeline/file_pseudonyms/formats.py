@@ -36,6 +36,7 @@ _WORD_2012 = _MS_OFFICE + "word/2012/wordml"
 _WORD_PEOPLE = "word/people.xml"
 _WORD_PEOPLE_REL = _MS_OFFICE + "2011/relationships/people"
 _WORD_PEOPLE_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.people+xml"
+_WORD_PRESENCE_PROVIDERS = {"None", "Windows Live", "AD", "PeoplePicker"}
 _XL_AC = _MS_OFFICE + "spreadsheetml/2009/9/ac"
 _XL_REVISION = _MS_OFFICE + "spreadsheetml/2014/revision"
 _XL_REVISION_2 = _MS_OFFICE + "spreadsheetml/2015/revision2"
@@ -398,7 +399,14 @@ ObserveRemovals = Callable[[dict[str, tuple[str, ...]]], None]
 
 
 class InspectStructure(Protocol):
-    def __call__(self, text: str, *, sequence: str | None = None) -> None: ...
+    def __call__(
+        self,
+        text: str,
+        *,
+        sequence: str | None = None,
+        value: bool = False,
+        unrecognized: bool = False,
+    ) -> None: ...
 
 
 class FileProtectionError(ValueError):
@@ -446,34 +454,63 @@ def _text(data: bytes, suffix: str, transform: Transform) -> bytes:
     return (BOM_UTF8 if bom else b"") + result.encode("utf-8")
 
 
-def _preview_text(data: bytes, transform: Transform) -> bytes:
+_UTF16_BOMS = ((BOM_UTF16_LE, "utf-16-le"), (BOM_UTF16_BE, "utf-16-be"))
+_PREVIEW_BOMS = (BOM_UTF8, BOM_UTF16_LE, BOM_UTF16_BE, BOM_UTF32_LE, BOM_UTF32_BE)
+
+
+def _decode_preview(data: bytes) -> tuple[bytes, str, str]:
     if data.startswith((BOM_UTF32_LE, BOM_UTF32_BE)):
         raise FileProtectionError("미리보기 텍스트의 UTF-32 인코딩은 지원하지 않습니다.")
-    for bom, encoding in ((BOM_UTF16_LE, "utf-16-le"), (BOM_UTF16_BE, "utf-16-be")):
+    for bom, encoding in ((BOM_UTF8, "utf-8"), *_UTF16_BOMS):
         if data.startswith(bom):
             content = data[len(bom) :]
-            if content.startswith(
-                (BOM_UTF8, BOM_UTF16_LE, BOM_UTF16_BE, BOM_UTF32_LE, BOM_UTF32_BE)
-            ):
+            if content.startswith(_PREVIEW_BOMS):
                 raise _unsupported()
             text = content.decode(encoding)
-            if not _valid_utf16_preview(text):
+            if not _valid_preview(text):
                 raise _unsupported()
-            return bom + _apply(text, transform(text, True)).encode(encoding)
-    if data and not data.startswith(BOM_UTF8) and len(data) % 2 == 0:
-        for encoding in ("utf-16-le", "utf-16-be"):
-            try:
-                other = data.decode(encoding)
-            except UnicodeDecodeError:
-                continue
-            if _valid_utf16_preview(other):
-                raise FileProtectionError(
-                    "검사할 수 없는 미리보기 인코딩입니다. UTF BOM이 필요합니다."
-                )
-    return _text(data, ".txt", transform)
+            return bom, encoding, text
+    if b"\x00" not in data:
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            pass
+        else:
+            if not _valid_preview(text):
+                raise _unsupported()
+            return b"", "utf-8", text
+
+    candidates = []
+    for lane, (_, encoding) in enumerate(_UTF16_BOMS):
+        try:
+            text = data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+        if _valid_preview(text):
+            zeroes = data[1 - lane :: 2].count(0)
+            hangul = sum("\uac00" <= char <= "\ud7a3" for char in text)
+            candidates.append(((zeroes, hangul), encoding, text))
+    candidates.sort(reverse=True)
+    if not candidates or (len(candidates) > 1 and candidates[0][0] == candidates[1][0]):
+        raise _unsupported()
+    _, encoding, text = candidates[0]
+    return b"", encoding, text
 
 
-def _valid_utf16_preview(text: str) -> bool:
+def _inspect_preview_views(
+    data: bytes, bom: bytes, text: str, inspect: Callable[[str], None]
+) -> None:
+    seen = {text}
+    sources = (data, data[len(bom) :]) if bom else (data,)
+    for raw in sources:
+        for encoding in ("utf-8", "utf-16-le", "utf-16-be"):
+            other = raw.decode(encoding, errors="replace").removeprefix("\ufeff")
+            if other not in seen:
+                inspect(other)
+                seen.add(other)
+
+
+def _valid_preview(text: str) -> bool:
     return not text.startswith("\ufeff") and all(
         (ord(char) >= 32 or char in "\r\n\t") and char not in "\ufffe\uffff" for char in text
     )
@@ -485,6 +522,7 @@ def _parts(
     transform: Transform,
     inspect_structure: InspectStructure,
     observe_removals: ObserveRemovals | None,
+    inspect_preview: Callable[[str], None] | None,
 ) -> bytes:
     required, part_pattern = _PARTS[suffix]
     output = io.BytesIO()
@@ -555,7 +593,11 @@ def _parts(
             if name == discarded:
                 continue
             if name == _HWPX_PREVIEW_TEXT:
-                changed = _preview_text(source.read(part), transform)
+                raw = source.read(part)
+                bom, encoding, preview = _decode_preview(raw)
+                if inspect_preview is not None:
+                    _inspect_preview_views(raw, bom, preview, inspect_preview)
+                changed = bom + _apply(preview, transform(preview, True)).encode(encoding)
                 target.writestr(ZipInfo(name), changed, ZIP_DEFLATED)
                 continue
             if name == "mimetype":
@@ -832,9 +874,9 @@ def _remove_word_people(
             }:
                 raise _unsupported()
             _require_metadata_leaf(presence, {word15 + "providerId", word15 + "userId"})
-            values.extend(
-                presence.get(word15 + attribute, "") for attribute in ("providerId", "userId")
-            )
+            if presence.get(word15 + "providerId") not in _WORD_PRESENCE_PROVIDERS:
+                raise _unsupported()
+            values.append(presence.get(word15 + "userId", ""))
 
     rels.remove(relationship)
     types.remove(override)
@@ -1060,7 +1102,7 @@ def _xml(
         ):
             inspect_structure(qname.localname)
         else:
-            transform(qname.localname, False)
+            inspect_structure(qname.localname, unrecognized=True)
         inspected_names.add(key)
 
     for node in root.iter():
@@ -1074,11 +1116,11 @@ def _xml(
                     ):
                         inspect_structure(prefix)
                     else:
-                        transform(prefix, False)
+                        inspect_structure(prefix, unrecognized=True)
                 if uri in _PREFIXES or known_manifest_ns:
                     inspect_structure(uri)
                 else:
-                    transform(uri, False)
+                    inspect_structure(uri, unrecognized=True)
         value = etree.QName(node)
         inspect_name(value)
         if value.localname in _UNSAFE_TAGS:
@@ -1114,7 +1156,7 @@ def _xml(
                 if val != "Internal":
                     raise _unsupported()
                 if inspect_target_mode:
-                    inspect_structure(val)
+                    inspect_structure(val, value=True)
             elif (
                 (attribute in _REFERENCE_ATTRS and _reference(val, attribute, name, names))
                 or _structural_value(node, key, val)
@@ -1124,9 +1166,9 @@ def _xml(
                     sequence := _EXCEL_SEQUENCE_UID.fullmatch(val)
                 ):
                     # Excel pads local sequence IDs with zeros that trigger PII rules.
-                    inspect_structure(val, sequence=sequence[1])
+                    inspect_structure(val, sequence=sequence[1], value=True)
                 else:
-                    inspect_structure(val)
+                    inspect_structure(val, value=val not in _STYLE_ENUMS.get((node.tag, key), ()))
             elif val.strip():
                 editable = attribute in {"author", "initials", "descr", "title"}  # user metadata
                 edits = transform(val, editable)
@@ -1158,6 +1200,7 @@ def rewrite(
     *,
     inspect_structure: InspectStructure | None = None,
     observe_removals: ObserveRemovals | None = None,
+    inspect_preview: Callable[[str], None] | None = None,
 ) -> bytes:
     suffix = suffix.lower()
     try:
@@ -1165,13 +1208,21 @@ def rewrite(
             return _text(data, suffix, transform)
         if suffix in _PARTS:
 
-            def inspect(text: str, *, sequence: str | None = None) -> None:
+            def inspect(
+                text: str,
+                *,
+                sequence: str | None = None,
+                value: bool = False,
+                unrecognized: bool = False,
+            ) -> None:
                 if inspect_structure is None:
                     transform(text, False)
                 else:
-                    inspect_structure(text, sequence=sequence)
+                    inspect_structure(
+                        text, sequence=sequence, value=value, unrecognized=unrecognized
+                    )
 
-            return _parts(data, suffix, transform, inspect, observe_removals)
+            return _parts(data, suffix, transform, inspect, observe_removals, inspect_preview)
     except (
         UnicodeError,
         etree.LxmlError,
