@@ -7349,6 +7349,10 @@ def test_qualification_verifies_same_copy_originals_and_preserves_old_copies(mon
     sealed = seal_vault(vault, room=room, revision=1, secret="test-secret")
     vault = load_vault(sealed, room=room, revision=1, secret="test-secret")
     verify(old, ".docx", detect=detect_name, vault=vault)
+    previous, report = restore(old, ".docx", vault=vault)
+    assert report.unresolved == 0
+    with ZipFile(io.BytesIO(previous)) as archive:
+        assert name.encode() in archive.read(part)
     verify(qualified, ".docx", detect=detect_name, vault=vault)
     with pytest.raises(FileProtectionError, match=SCOPE_ERROR):
         verify(qualified, ".docx", detect=detect_name, vault=Vault())
@@ -7361,6 +7365,41 @@ def test_qualification_verifies_same_copy_originals_and_preserves_old_copies(mon
     stripped = stripped[: -(len(archive.comment) + 2)] + b"\x00\x00"
     with pytest.raises(FileProtectionError, match=SCOPE_ERROR):
         verify(stripped, ".docx", detect=detect_name, vault=vault)
+
+
+@pytest.mark.anyio
+async def test_qualification_endpoint_reports_residue_and_rejects_another_room(
+    protected_room, monkeypatch
+) -> None:
+    _require_office_qualification()
+    client, room, second, *_ = protected_room
+    path = f"/api/v1/conversations/{room.id}/file-pseudonyms"
+    other_path = f"/api/v1/conversations/{second.id}/file-pseudonyms"
+    monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
+    monkeypatch.setattr(service, "ensure_ner_profile", lambda *_: None)
+    original = "정하늘"
+
+    def contextual(text: str, *_args, **_kwargs) -> list[tuple[int, int]]:
+        return [(4, 7)] if text == "담당자 " + original else []
+
+    monkeypatch.setattr(service, "_detected_spans", contextual)
+    source = _docx(
+        f"<w:p><w:r><w:t>담당자 {original}</w:t></w:r></w:p>"
+        "<w:p><w:r><w:t>public-control</w:t></w:r></w:p>"
+    )
+    response = await client.post(path, json={**_body("mask", source), "format": "docx"})
+    assert response.status_code == 200
+    issued = base64.b64decode(response.json()["data"])
+    foreign = await client.post(other_path, json={**_body("verify", issued), "format": "docx"})
+    assert foreign.status_code == 400 and foreign.json()["error"]["message"] == SCOPE_ERROR
+
+    tampered = _replace_qualified_part(
+        issued, "word/document.xml", b"public-control", original.encode()
+    )
+    residual = await client.post(path, json={**_body("verify", tampered), "format": "docx"})
+    assert residual.status_code == 400
+    assert residual.json()["error"]["code"] == "FILE_PROTECTION_REJECTED"
+    assert residual.json()["error"]["message"] == RESIDUE_ERROR
 
 
 def test_qualification_masks_korean_compounds_but_keeps_unrelated_latin_substrings() -> None:

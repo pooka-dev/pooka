@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -177,10 +178,19 @@ def measure(args):
     from app.services.pii.file_pseudonyms import _operate
     from pipeline.file_pseudonyms import FileProtectionError, Vault, formats
 
+    if os.environ.get("POOKA_BUNDLED_VEILKIT") == "1":
+        from pipeline.privacy import rules
+        from veilkit import detect_pii
+
+        rules.detect_pii = detect_pii
+
     assert Path(formats.__file__).resolve().is_relative_to(args.backend)
     manifest = json.loads((ROOT / "docs/validation/word-hwpx-corpus.json").read_text())
     issued = {"docx": [], "hwpx": []}
     unexpected = []
+    assert len(manifest) == 20
+    for name, entry in manifest.items():
+        assert hashlib.sha256((args.corpus / name).read_bytes()).hexdigest() == entry["sha256"]
     for name, entry in manifest.items():
         digest = entry["sha256"]
         file = args.corpus / name
@@ -193,12 +203,15 @@ def measure(args):
             return _operate(request, content, room, {})
 
         metrics = {}
+        started = time.perf_counter()
         try:
             copy, _ = operate("mask", data)
         except FileProtectionError as error:
+            metrics["mask_seconds"] = time.perf_counter() - started
             assert not vault.entries
             status = first_block(error)
         else:
+            metrics["mask_seconds"] = time.perf_counter() - started
             assert copy
             operate("verify", copy)
             recovered, report = operate("restore", copy)
@@ -222,15 +235,21 @@ def measure(args):
             metrics["vault_literal_hits"] = residue(copy, (values, fragments), vault)
             probe = with_probe(data, file.suffix)
             room = Vault()
-            probe_copy, _ = operate("mask", probe, room=room)
-            operate("verify", probe_copy, room=room)
-            probe_restored, report = operate("restore", probe_copy, room=room)
-            assert report.unresolved == 0 and content_snapshot(
-                probe_restored
-            ) == content_snapshot(probe)
-            metrics["probe_residue"] = residue(
-                probe_copy, (("김민수", "010-0000-9876"), ("민수", "0000-9876")), room
-            )
+            try:
+                probe_copy, _ = operate("mask", probe, room=room)
+            except FileProtectionError as error:
+                assert not room.entries
+                metrics["probe_blocked"] = first_block(error)
+                probe_copy = None
+            if probe_copy is not None:
+                operate("verify", probe_copy, room=room)
+                probe_restored, report = operate("restore", probe_copy, room=room)
+                assert report.unresolved == 0 and content_snapshot(
+                    probe_restored
+                ) == content_snapshot(probe)
+                metrics["probe_residue"] = residue(
+                    probe_copy, (("김민수", "010-0000-9876"), ("민수", "0000-9876")), room
+                )
             status = "issued"
         assert hashlib.sha256(file.read_bytes()).hexdigest() == digest
         if (status == "issued") != (entry["expect"] == "issued"):
@@ -252,6 +271,9 @@ def main():
     parser.add_argument("--backend", type=Path, default=ROOT / "backend")
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--ner-manifest", type=Path, required=True)
+    wheels = parser.add_mutually_exclusive_group()
+    wheels.add_argument("--release-veilkit-stage", type=Path)
+    wheels.add_argument("--veilkit-stage", type=Path)
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.worker:
@@ -272,6 +294,13 @@ def main():
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONPATH": str(backend),
         }
+        wheel_stage = args.veilkit_stage or args.release_veilkit_stage
+        if wheel_stage is not None:
+            stage = wheel_stage.resolve(strict=True)
+            env["PYTHONPATH"] += os.pathsep + str(stage)
+            env["POOKA_BUNDLED_VEILKIT"] = "1"
+            if args.veilkit_stage is not None:
+                env["POOKA_FILE_PSEUDONYMS_VEILKIT_MANIFEST"] = str(stage / "veilkit-bundle.json")
         subprocess.run(
             [
                 "sandbox-exec",

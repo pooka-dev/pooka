@@ -30,7 +30,10 @@ module.exports = function stageVeilkit(stage, python, target, pin = resolveVeilk
     git("fetch", "--quiet", "--depth=1", repository, pin.commit);
     git("-c", "core.autocrlf=false", "checkout", "--quiet", "--detach", "FETCH_HEAD");
     if (git("rev-parse", "HEAD").trim() !== pin.commit) throw Error("VeilKit source does not match its pin");
+    const constraints = path.join(scratch, "build-constraints.txt");
+    if (pin.buildSetuptools) fs.writeFileSync(constraints, `setuptools==${pin.buildSetuptools}\n`);
     execFileSync("uv", ["build", ...(pin.localOnly ? ["--offline"] : []),
+      ...(pin.buildSetuptools ? ["--build-constraints", constraints] : []),
       "--wheel", "--python", python, "--out-dir", output,
       path.join(source, "packages", "veilkit")], {
       stdio: "inherit",

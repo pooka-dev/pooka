@@ -564,6 +564,8 @@ def verify(
         if scope_reference:
             scope = vault.office_scopes.get(scope_reference)
             if scope is None or factory is None:
+                if suffix.lower() == ".xlsx":
+                    _excel_path_terms(inner, vault)
                 raise FileProtectionError(SCOPE_ERROR)
             known = factory(scope.values)
         return inner

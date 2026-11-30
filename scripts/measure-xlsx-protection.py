@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -23,6 +24,7 @@ _EXTRA_DIGEST = "32e512823df1400714f025128e6184a1fa822fdc03a68139c5c01ed90c288e9
 _SPREADSHEET = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _WORKSHEET = re.compile(r"xl/worksheets/sheet[0-9]+\.xml")
 _PATH_REFERENCE = re.compile(rb"pooka-xlsx-path-v1:[0-9a-f]{32}")
+_OFFICE_REFERENCE = re.compile(rb"pooka-office-values-v1:[0-9a-f]{32}")
 _SAFE_PART = re.compile(
     r"\[(xl/(?:metadata\.xml|calcChain\.xml|workbook\.xml#absPath"
     r"|printerSettings/printerSettings[0-9]+\.bin"
@@ -176,6 +178,8 @@ def _blocked_at(error: Exception) -> str:
         return part[1]
     if message == "검사할 텍스트가 파일당 한도를 초과했습니다.":
         return "inspection text limit"
+    if message == "가명 사본에 이미 가린 원문이 남아 있습니다.":
+        return "known original residue"
     if message == "파일의 개인정보 검사 시간이 초과되었습니다.":
         return "inspection time limit"
     if message == "편집기 메타데이터의 보호 값을 확인할 수 없습니다.":
@@ -226,6 +230,7 @@ def _check_roundtrip(
     restored: bytes,
     removed: tuple[str, ...],
     path_references: dict[str, str],
+    office_references: dict,
 ) -> dict:
     with (
         ZipFile(io.BytesIO(source)) as original,
@@ -270,6 +275,11 @@ def _check_roundtrip(
             "opaque path reference",
         )
     binary_views = [(raw, base64.b64encode(raw)) for raw in original_binaries]
+    if office_references:
+        _require(len(office_references) == 1, name, "Office scope reference count")
+        reference = next(iter(office_references)).encode("ascii")
+        _require(bool(_OFFICE_REFERENCE.fullmatch(reference)), name, "opaque Office scope reference")
+        allowed_comment = reference + b"\n" + allowed_comment
     for artifact, comment in ((copy, allowed_comment), (restored, b"")):
         with ZipFile(io.BytesIO(artifact)) as output:
             _require(
@@ -292,7 +302,7 @@ def _check_roundtrip(
     return cell_counts
 
 
-def _measure(scratch: Path, manifest: Path, *, printer_policy: str) -> dict:
+def _measure(scratch: Path, manifest: Path, corpus: Path, *, printer_policy: str) -> dict:
     from app.core.config import settings
     from app.schemas.file_pseudonyms import FileProtectionInput
     from app.services.pii.file_pseudonyms import _operate
@@ -304,6 +314,12 @@ def _measure(scratch: Path, manifest: Path, *, printer_policy: str) -> dict:
         restore,
         verify,
     )
+
+    if os.environ.get("POOKA_BUNDLED_VEILKIT") == "1":
+        from pipeline.privacy import rules
+        from veilkit import detect_pii
+
+        rules.detect_pii = detect_pii
 
     backend = scratch / "backend"
     if not Path(formats.__file__).resolve().is_relative_to(backend):
@@ -322,13 +338,15 @@ def _measure(scratch: Path, manifest: Path, *, printer_policy: str) -> dict:
     }
     results = {}
     for name, expected in sorted(json.loads(manifest.read_text()).items()):
-        entry = scratch.parent / "corpus" / name
+        entry = corpus / name
         data = entry.read_bytes()
         _require(_digest(data) == expected, name, "input SHA-256")
         vault = Vault()
         stage = "mask"
+        started = time.perf_counter()
         try:
             copy, report = _operate(operations["mask"], data, vault, {})
+            mask_seconds = time.perf_counter() - started
             if not copy:
                 raise RuntimeError(f"{name} returned no bytes from mask.")
             stage = "verify"
@@ -345,6 +363,7 @@ def _measure(scratch: Path, manifest: Path, *, printer_policy: str) -> dict:
                 recovered,
                 report.removed_parts,
                 getattr(vault, "excel_paths", {}),
+                getattr(vault, "office_scopes", {}),
             )
             _require(
                 recovery.unresolved == 0
@@ -356,6 +375,7 @@ def _measure(scratch: Path, manifest: Path, *, printer_policy: str) -> dict:
             )
             results[name] = {
                 "issued": True,
+                "mask_seconds": mask_seconds,
                 "removed_parts": report.removed_parts,
                 **cell_counts,
             }
@@ -367,12 +387,16 @@ def _measure(scratch: Path, manifest: Path, *, printer_policy: str) -> dict:
                 name,
                 "empty vault after rejection",
             )
-            results[name] = {"issued": False, "blocked_at": _blocked_at(error)}
+            results[name] = {
+                "issued": False,
+                "blocked_at": _blocked_at(error),
+                "mask_seconds": time.perf_counter() - started,
+            }
         _require(
             _digest(entry.read_bytes()) == expected, name, "post-run input SHA-256"
         )
 
-    extra = scratch.parent / "corpus" / _EXTRA_SAMPLE
+    extra = corpus / _EXTRA_SAMPLE
     data = extra.read_bytes()
     _require(_digest(data) == _EXTRA_DIGEST, _EXTRA_SAMPLE, "input SHA-256")
     vault = Vault()
@@ -395,6 +419,7 @@ def _measure(scratch: Path, manifest: Path, *, printer_policy: str) -> dict:
             restored,
             report.removed_parts,
             getattr(vault, "excel_paths", {}),
+            getattr(vault, "office_scopes", {}),
         )
         extra_result = {"issued": True}
     _require(
@@ -406,7 +431,8 @@ def _measure(scratch: Path, manifest: Path, *, printer_policy: str) -> dict:
 
 
 def _run_revision(
-    repo: Path, ref: str, scope: Path, sandbox: str, ner: Path, printer_policy: str
+    repo: Path, ref: str, scope: Path, sandbox: str, ner: Path, printer_policy: str,
+    corpus: Path, veilkit_stage: Path | None, *, office_qualification: bool = False,
 ) -> tuple[str, dict]:
     sha = _git(repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}")
     scope.mkdir()
@@ -432,6 +458,11 @@ def _run_revision(
         "DOCUMENT_NER_MANIFEST": str(ner),
         "DOCUMENT_NER_MANIFEST_SHA256": _NER_DIGEST,
     }
+    if veilkit_stage is not None:
+        env["PYTHONPATH"] += os.pathsep + str(veilkit_stage)
+        env["POOKA_BUNDLED_VEILKIT"] = "1"
+        if office_qualification:
+            env["POOKA_FILE_PSEUDONYMS_VEILKIT_MANIFEST"] = str(veilkit_stage / "veilkit-bundle.json")
     result = subprocess.check_output(
         [
             sandbox,
@@ -442,6 +473,7 @@ def _run_revision(
             "_measure",
             str(scope),
             printer_policy,
+            str(corpus),
         ],
         cwd=scope / "backend",
         env=env,
@@ -456,7 +488,7 @@ def main() -> None:
         print(
             json.dumps(
                 _measure(
-                    scope, scope.parent / "manifest.json", printer_policy=sys.argv[3]
+                    scope, scope.parent / "manifest.json", Path(sys.argv[4]), printer_policy=sys.argv[3]
                 )
             )
         )
@@ -481,6 +513,8 @@ def main() -> None:
         help="umya 3.1.1 tests/test_files directory",
     )
     parser.add_argument("--ner-manifest", required=True, type=Path)
+    parser.add_argument("--candidate-veilkit-stage", type=Path)
+    parser.add_argument("--release-veilkit-stage", type=Path)
     parser.add_argument(
         "--printer-policy", choices=("default", "strip", "block"), default="default"
     )
@@ -501,14 +535,11 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="pooka-xlsx-measure-") as workspace:
         root = Path(workspace).resolve()
         (root / "manifest.json").write_text(json.dumps(hashes))
-        corpus = root / "corpus"
-        corpus.mkdir()
+        corpus = args.corpus.resolve(strict=True)
         for name, expected in {**hashes, _EXTRA_SAMPLE: _EXTRA_DIGEST}.items():
             data = (args.corpus / name).read_bytes()
             if _digest(data) != expected:
                 parser.error(f"Input SHA-256 mismatch for {name}.")
-            (corpus / name).write_bytes(data)
-            (corpus / name).chmod(0o444)
         before_sha, before = _run_revision(
             args.repo,
             args.baseline,
@@ -516,6 +547,8 @@ def main() -> None:
             sandbox,
             ner,
             args.printer_policy,
+            corpus,
+            args.release_veilkit_stage.resolve(strict=True) if args.release_veilkit_stage else None,
         )
         after_sha, after = _run_revision(
             args.repo,
@@ -524,6 +557,9 @@ def main() -> None:
             sandbox,
             ner,
             args.printer_policy,
+            corpus,
+            args.candidate_veilkit_stage.resolve(strict=True) if args.candidate_veilkit_stage else None,
+            office_qualification=args.candidate_veilkit_stage is not None,
         )
         for name, expected in {**hashes, _EXTRA_SAMPLE: _EXTRA_DIGEST}.items():
             _require(
