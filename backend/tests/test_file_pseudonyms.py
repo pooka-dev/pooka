@@ -704,6 +704,130 @@ def test_excel_resave_excludes_system_folders_and_unassigned_years(path: str, pu
         assert sheet.findtext(f'.//{_X}c[@r="D4"]/{_X}v') == public
 
 
+def _editor_test_cells(data: bytes) -> tuple[str | None, ...]:
+    with ZipFile(io.BytesIO(data)) as archive:
+        sheet = etree.fromstring(archive.read(_SHEET))
+        return tuple(sheet.findtext(f'.//{_X}c[@r="{col}4"]/{_X}v') for col in "DEF")
+
+
+@pytest.mark.parametrize(
+    "folder, public",
+    [
+        ("WORK", "Worksheets"),
+        ("Projects", "Projects"),
+        ("Project", "Projects"),
+        ("Shared", "Shared"),
+        ("Data", "Database"),
+        ("업무", "업무 보고"),
+        ("프로젝트", "프로젝트"),
+        ("공유", "파일 공유"),
+        ("자료", "업무 자료"),
+    ],
+)
+def test_excel_resave_excludes_workspace_folder_names_from_account_fallback(
+    folder: str, public: str
+) -> None:
+    path = f"C:\\{folder}\\qzproject\\"
+    entire_path = f"before{path}after"
+    source = _native_path_workbook(path, repeats=(public, entire_path))
+    source = _edit_xlsx_part(
+        source,
+        "docProps/app.xml",
+        b"</ap:Properties>",
+        (
+            f'<ap:HeadingPairs><vt:vector xmlns:vt="{_R.rsplit("/", 1)[0]}/docPropsVTypes" size="2" baseType="variant">'
+            f"<vt:variant><vt:lpstr>{public}</vt:lpstr></vt:variant><vt:variant><vt:i4>1</vt:i4>"
+            "</vt:variant></vt:vector></ap:HeadingPairs></ap:Properties>"
+        ).encode(),
+    )
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=lambda _: [], vault=vault)
+    preserved, masked, _ = _editor_test_cells(copy)
+    assert report.changed == 1 and report.removed_parts == (_ABS_PATH,)
+    assert preserved == public and TOKEN.sub("<path>", masked) == "before<path>after"
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert public.encode() in archive.read("docProps/app.xml")
+    restored, _ = restore(copy, ".xlsx", vault=vault)
+    assert _editor_test_cells(restored) == (public, entire_path, None)
+
+
+@pytest.mark.parametrize("account", ["김민수", "Work", "com"])
+def test_excel_resave_keeps_protecting_explicit_accounts_under_work_folder(account: str) -> None:
+    source = _native_path_workbook(f"C:\\Users\\{account}\\Work", repeats=(f"pre{account}post",))
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=lambda _: [], vault=vault)
+    assert report.changed == 1
+    assert TOKEN.sub("<account>", _editor_test_cells(copy)[0]) == "pre<account>post"
+    restored, _ = restore(copy, ".xlsx", vault=vault)
+    assert _editor_test_cells(restored)[0] == f"pre{account}post"
+
+
+@pytest.mark.parametrize("account", ["1", "12", "123", "\uff11\uff12\uff13"])
+def test_excel_resave_protects_the_path_without_forcing_short_numeric_accounts(
+    account: str,
+) -> None:
+    path = f"C:\\Users\\{account}\\Work\\"
+    full_path = f"before{path}after"
+    document_id = "13_ncr:1_12_123_{00000000-0000-0000-0000-000000000000}"
+    source = _native_path_workbook(path, repeats=("1 12 123", full_path))
+    source = _edit_xlsx_part(
+        source,
+        _WORKBOOK,
+        b"</x:workbook>",
+        (f'<xr:revisionPtr xmlns:xr="{_XR}" documentId="{document_id}"/></x:workbook>').encode(),
+    )
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=lambda _: [], vault=vault)
+    assert report.changed == 1
+    public, masked, _ = _editor_test_cells(copy)
+    assert public == "1 12 123" and TOKEN.sub("<path>", masked) == "before<path>after"
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert document_id.encode() in archive.read(_WORKBOOK)
+    restored, _ = restore(copy, ".xlsx", vault=vault)
+    assert _editor_test_cells(restored) == ("1 12 123", full_path, None)
+
+
+def test_excel_resave_still_protects_four_digit_numeric_accounts() -> None:
+    source = _native_path_workbook(r"C:\Users\1234\Work", repeats=("employee1234ID", "123"))
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=lambda _: [], vault=vault)
+    assert report.changed == 1
+    masked, public, _ = _editor_test_cells(copy)
+    assert TOKEN.sub("<account>", masked) == "employee<account>ID" and public == "123"
+
+
+@pytest.mark.parametrize("selection", ["account", "tenant", "path", "component"])
+def test_excel_resave_excludes_sharepoint_domain_tokens_but_protects_identities(
+    selection: str,
+) -> None:
+    tenant = "qztenant"
+    account = "qzaccount_com_net_org_co_kr_sharepoint_my_edu_gov"
+    path = f"https://{tenant}-my.sharepoint.com/personal/{account}/Documents/"
+    public = "example.com example.NET example.org example.co.kr sharepoint my edu gov"
+    identity = {"account": account, "tenant": tenant, "path": path, "component": "qzaccount"}[
+        selection
+    ]
+    value = f"before{identity}after" if selection != "component" else f"before {identity} after"
+    source = _native_path_workbook(path, repeats=(public, value))
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=lambda _: [], vault=vault)
+    assert report.changed == 1
+    preserved, masked, _ = _editor_test_cells(copy)
+    assert preserved == public and identity not in masked
+    restored, _ = restore(copy, ".xlsx", vault=vault)
+    assert _editor_test_cells(restored) == (public, value, None)
+
+
+def test_excel_resave_keeps_a_sharepoint_account_equal_to_a_domain_token() -> None:
+    source = _native_path_workbook(
+        "https://qztenant-my.sharepoint.com/personal/com/Documents/", repeats=("precompost",)
+    )
+    copy, report = mask(source, ".xlsx", detect=lambda _: [], vault=Vault())
+    assert report.changed == 1
+    masked, _, _ = _editor_test_cells(copy)
+    assert masked is not None and TOKEN.sub("<account>", masked) == "pre<account>post"
+
+
 @pytest.mark.parametrize(
     "private", ["qzsyntheticacct1", "q\u0301zsyntheticacct", "qzsynthetic%61cct1"]
 )
