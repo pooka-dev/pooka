@@ -858,6 +858,7 @@ def test_excel_resave_protects_the_path_without_forcing_short_numeric_accounts(
     full_path = f"before{path}after"
     document_id = "13_ncr:1_{00000000-0000-0000-0000-000000000000}"
     source = _native_path_workbook(path, repeats=("1 12 123", full_path))
+    source = _edit_xlsx_part(source, _WORKBOOK, b"<x:calcPr ", b'<x:calcPr calcId="123" ')
     source = _edit_xlsx_part(
         source,
         _WORKBOOK,
@@ -874,7 +875,9 @@ def test_excel_resave_protects_the_path_without_forcing_short_numeric_accounts(
     assert public == "1 12 123" and TOKEN.sub("<path>", masked) == "before<path>after"
     assert set(report.removed_parts) == {_ABS_PATH, "xl/workbook.xml#revisionPtr"}
     with ZipFile(io.BytesIO(copy)) as archive:
-        assert document_id.encode() not in archive.read(_WORKBOOK)
+        workbook = archive.read(_WORKBOOK)
+        assert document_id.encode() not in workbook
+        assert etree.fromstring(workbook).find(_X + "calcPr").get("calcId") == "123"
     restored, _ = restore(copy, ".xlsx", vault=vault)
     assert _editor_test_cells(restored) == ("1 12 123", full_path, None)
 
@@ -2949,6 +2952,40 @@ def test_xlsx_metadata_rebuild_discards_nonstructural_xml(
             metadata = etree.fromstring(archive.read(_XLSX_METADATA))
             properties = metadata.find(".//{*}dynamicArrayProperties")
             assert properties is not None and properties.get("fDynamic") == "1"
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (b'cellMeta="1"', b'cellMeta="1" secret="1"'),
+        (b'cellMeta="1"', b'cellMeta="1" xmlns:q="urn:q" q:copy="1"'),
+        (b'name="XLDAPR" min', b'name="XLRICHVALUE" min'),
+        (b'<rc t="1" v="0"/>', b'<rc t="1" v="0">x</rc>'),
+        (b'<rc t="1" v="0"/>', b'<rc t="1" v="1"/>'),
+        (
+            b"</cellMetadata>",
+            b'</cellMetadata><valueMetadata count="1"><bk><rc t="1" v="0"/></bk></valueMetadata>',
+        ),
+        (b"{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}", b"{BDBB8CDC-FA1E-496E-A857-3C3F30C029C3}"),
+        (b'fCollapsed="0"', b'fCollapsed="0" xml:space="preserve"'),
+        (b"</metadata>", b"<extLst/></metadata>"),
+        (b'<metadataTypes count="1">', b'<metadataTypes count="1" xml:base="x/">'),
+    ],
+)
+def test_xlsx_metadata_rebuild_rejects_structure_disguises(old: bytes, new: bytes) -> None:
+    clean = _xlsx_optional_sample(
+        _editor_workbook(chain='<c r="C4" i="1" a="1"/>', printer="default"),
+        (_XLSX_METADATA, _XLSX_THUMB),
+        "array-cm",
+    )
+    clean_vault = Vault()
+    copy, _ = mask(clean, ".xlsx", detect=_find, vault=clean_vault)
+    verify(copy, ".xlsx", detect=_find, vault=clean_vault)
+    source = _edit_xlsx_part(clean, _XLSX_METADATA, old, new)
+    vault = Vault()
+    with pytest.raises(FileProtectionError):
+        mask(source, ".xlsx", detect=_find, vault=vault)
+    assert not vault.entries and not vault.excel_paths
 
 
 @pytest.mark.parametrize("parts", [(), (_XLSX_THUMB,), (_XLSX_THUMB_JPEG,)])
@@ -5612,6 +5649,12 @@ def test_xlsx_custom_numeric_display_applies_protection(
         (_SHEET, "sheetData/row", "spans", "1:11"),
         (_SHEET, "sheetViews/sheetView", "zoomScale", "367"),
         (_SHEET, "sheetViews/sheetView/selection", "sqref", "B12:G30 C7"),
+        (_SHEET, "mergeCells/mergeCell", "ref", "C24:C77"),
+        (_SHEET, "pageMargins", "left", "0.39370078740157483"),
+        (_SHEET, "pageSetup", "horizontalDpi", "300"),
+        (_SHEET, "sheetViews/sheetView", "zoomScaleNormal", "115"),
+        (_SHEET, "cols/col", "bestFit", "false"),
+        (_SHEET, "sheetData/row", "outlineLevel", "7"),
     ],
 )
 def test_xlsx_catalogue_r1_additions_use_only_structured_checks(
@@ -5624,6 +5667,115 @@ def test_xlsx_catalogue_r1_additions_use_only_structured_checks(
 
     data, _ = mask(source, ".xlsx", detect=general, detect_structure=_find, vault=Vault())
     verify(data, ".xlsx", detect=general, detect_structure=_find, vault=Vault())
+
+
+@pytest.mark.parametrize(
+    ("element", "key", "value"),
+    [
+        ("mergeCells/mergeCell", "ref", "C77:C24"),
+        ("mergeCells", "count", "99"),
+        ("pageMargins", "left", "-0.5"),
+        ("pageSetup", "scale", "401"),
+        ("sheetViews/sheetView", "zoomScaleNormal", "401"),
+        ("cols/col", "bestFit", "yes"),
+        ("sheetData/row", "outlineLevel", "8"),
+    ],
+)
+def test_xlsx_rejects_invalid_worksheet_layout_values(element: str, key: str, value: str) -> None:
+    source = _xlsx_catalogue_sample(_SHEET, element, key, value)
+    for operation in (mask, verify):
+        with pytest.raises(FileProtectionError, match="SpreadsheetML"):
+            operation(source, ".xlsx", detect=lambda _: [], vault=Vault())
+
+
+@pytest.mark.parametrize(
+    ("rule_type", "attributes", "formulas", "accepted"),
+    [
+        ("expression", "", ("H2>1",), True),
+        ("cellIs", 'operator="between"', ("10", "20"), True),
+        ("top10", 'rank="3"', (), True),
+        ("expression", "", ('A4="010-0000-1234"',), False),
+        ("expression", "", ('INDIRECT("A4")',), False),
+        ("expression", "", ("[External.xlsx]Sheet1!A4",), False),
+        ("expression", "", ("<f>A1</f>",), False),
+        ("cellIs", 'operator="between"', ("10",), False),
+        ("cellIs", 'operator="unexpected"', ("10",), False),
+        ("top10", 'rank="3"', ("20",), False),
+    ],
+)
+def test_xlsx_conditional_formula_uses_local_formula_grammar(
+    rule_type: str, attributes: str, formulas: tuple[str, ...], accepted: bool
+) -> None:
+    source = (_FIXTURES / "master.xlsx").read_bytes()
+    children = "".join(f"<x:formula>{value}</x:formula>" for value in formulas)
+    source = _edit_xlsx_part(
+        source,
+        _SHEET,
+        b"</x:worksheet>",
+        (
+            f'<x:conditionalFormatting sqref="A1:B2"><x:cfRule type="{rule_type}" '
+            f'priority="1" {attributes}>{children}</x:cfRule>'
+            "</x:conditionalFormatting></x:worksheet>"
+        ).encode(),
+    )
+    vault = Vault()
+    if not accepted:
+        with pytest.raises(FileProtectionError):
+            mask(source, ".xlsx", detect=_find, detect_structure=lambda _: [], vault=vault)
+        return
+    copy, _ = mask(source, ".xlsx", detect=_find, detect_structure=lambda _: [], vault=vault)
+    verify(copy, ".xlsx", detect=_find, detect_structure=lambda _: [], vault=vault)
+    restored, _ = restore(copy, ".xlsx", vault=vault)
+    for artifact in (copy, restored):
+        with ZipFile(io.BytesIO(artifact)) as archive:
+            root = etree.fromstring(archive.read(_SHEET))
+            assert tuple(node.text for node in root.iter(_X + "formula")) == formulas
+
+
+@pytest.mark.parametrize("location", ["reference", "salt", "hash"])
+@pytest.mark.parametrize("kind", ["account", "author"])
+def test_xlsx_typed_views_check_forced_terms_in_mask_and_verify(location: str, kind: str) -> None:
+    marker = "C24" if location == "reference" else "ZqPrivateMarker"
+    path = rf"C:\Users\{marker}\Work" if kind == "account" else _MAC_SAVE_PATH
+    source = _native_path_workbook(path)
+    if kind == "author":
+        source = _with_office_parts(source, {"docProps/core.xml": _core_properties(creator=marker)})
+
+    def add_marker(data: bytes) -> bytes:
+        part = _SHEET if location == "reference" else _WORKBOOK
+        with ZipFile(io.BytesIO(data)) as archive:
+            root = etree.fromstring(archive.read(part))
+        if location == "reference":
+            etree.SubElement(root, _X + "dimension", ref=f"{marker}:D44")
+        else:
+            protection = etree.SubElement(root, _X + "workbookProtection")
+            payload = marker.encode("utf-16-le")
+            if location == "salt":
+                protection.set("workbookSaltValue", base64.b64encode(payload).decode())
+            else:
+                protection.set("workbookAlgorithmName", "SHA-512")
+                protection.set(
+                    "workbookHashValue",
+                    base64.b64encode(marker.ljust(32).encode("utf-16-le")).decode(),
+                )
+        replacement = etree.tostring(root)
+        output = io.BytesIO()
+        with ZipFile(io.BytesIO(data)) as archive, ZipFile(output, "w") as target:
+            target.comment = archive.comment
+            for name in archive.namelist():
+                target.writestr(
+                    ZipInfo(name), replacement if name == part else archive.read(name), ZIP_DEFLATED
+                )
+        return output.getvalue()
+
+    vault = Vault()
+    with pytest.raises(FileProtectionError, match="가려지지 않은 값|안전하게 바꿀 수 없는"):
+        mask(add_marker(source), ".xlsx", detect=lambda _: [], vault=vault)
+    assert not vault.entries and not vault.excel_paths
+    copy, _ = mask(source, ".xlsx", detect=lambda _: [], vault=vault)
+    verify(copy, ".xlsx", detect=lambda _: [], vault=vault)
+    with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+        verify(add_marker(copy), ".xlsx", detect=lambda _: [], vault=vault)
 
 
 @pytest.mark.parametrize("tag", ["stock", "invalid", "unknown"])
