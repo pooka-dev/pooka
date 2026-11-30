@@ -171,7 +171,7 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
   fireEvent.click(screen.getByRole("button", { name: "이 방에서 보호 열 기억" }));
   expect(await screen.findByRole("button", { name: "보호 열 해제" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: "승인한 내용으로 실행" })).toBeNull();
-  const refreshedPreview = screen.getByRole("button", { name: "전송 내용 미리보기" });
+  const refreshedPreview = screen.getByRole("button", { name: "전송 내용 다시 확인" });
   await waitFor(() => expect(refreshedPreview).toBeEnabled());
   fireEvent.click(refreshedPreview);
   fireEvent.click(await screen.findByRole("checkbox", { name: /전송하는 데 동의/ }));
@@ -185,7 +185,7 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
   rules = [{ ...saved, state: "CHANGED", header_label: "금액" }];
   await client.refetchQueries();
   expect(await screen.findByText(/머리글을 확인해야 실행/)).toBeVisible();
-  expect(screen.getByRole("button", { name: "전송 내용 미리보기" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "전송 내용 다시 확인" })).toBeDisabled();
   const opener = screen.getByRole("button", { name: "보호 열 해제" });
   fireEvent.click(opener);
   expect(await screen.findByRole("alertdialog")).toBeVisible();
@@ -194,7 +194,7 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
   expect(confirmations).toEqual([columnWire.inspect, columnWire.inspect]);
   fireEvent.click(screen.getByRole("button", { name: "취소" }));
   await waitFor(() => expect(opener).toHaveFocus());
-  expect(screen.getByRole("button", { name: "전송 내용 미리보기" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "전송 내용 다시 확인" })).toBeDisabled();
   fireEvent.click(opener);
   await waitFor(() => expect(screen.getByRole("button", { name: "해제 확인" })).toBeEnabled());
   const nextRevision = "10000000-0000-4000-8000-000000000003";
