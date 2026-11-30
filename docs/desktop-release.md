@@ -48,3 +48,5 @@ A failing platform leaves the public channel at its previous stable version. Rer
 ## VeilKit distribution
 
 `desktop/veilkit-lock.json` pins the source commit and Python version. The staged runtime records its wheel name and hash in `veilkit-bundle.json`. If an available public registry artifact replaces the source build, pin the registry hash and run the same detector and room vault interoperability checks. Python users install the VeilKit core from its release channel. [VeilKit release workflow](https://github.com/pooka-dev/veilkit-oss/blob/main/RELEASING.md)
+
+The desktop build selects the stable VeilKit pin by default. For a local candidate build, set `POOKA_VEILKIT_PIN=qualification` and point `POOKA_VEILKIT_SOURCE` to the local VeilKit Git checkout containing the commit in `desktop/veilkit-qualification-lock.json`. Staging verifies the candidate wheel's SHA-256 and writes the selected version to the desktop manifest. Run the standard desktop smoke test with the same pin to check the installed version. The signed release script explicitly selects the stable pin.

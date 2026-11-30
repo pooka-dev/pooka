@@ -34,7 +34,7 @@ make -C "$repo" officecli kordoc
 npm --prefix "$repo/frontend" ci
 npm --prefix "$repo/frontend" run build
 npm --prefix "$desktop" ci
-CSC_NAME="$identity" CSC_IDENTITY_AUTO_DISCOVERY=false POOKA_DESKTOP_BUNDLE_ARCHIFY=0 \
+CSC_NAME="$identity" CSC_IDENTITY_AUTO_DISCOVERY=false POOKA_VEILKIT_PIN=release POOKA_DESKTOP_BUNDLE_ARCHIFY=0 \
   npm --prefix "$desktop" run package -- --mac dmg --arm64 \
   -c.mac.type=distribution -c.mac.forceCodeSigning=true -c.mac.notarize=false \
   -c.dmg.sign=false -c.dmg.writeUpdateInfo=false "-c.directories.output=$output"

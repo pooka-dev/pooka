@@ -9,6 +9,7 @@ const { DatabaseSync, backup } = require("node:sqlite");
 const test = require("node:test");
 const { setTimeout: delay } = require("node:timers/promises");
 const { verifyBundledSkills } = require("./bundled-skills.cjs");
+const resolveVeilkitPin = require("./veilkit-pin.cjs");
 const { _electron } = require(
   require.resolve("playwright", {
     paths: [path.resolve(__dirname, "../frontend")],
@@ -559,7 +560,7 @@ async function checkRuntimeDiagnostics(app, page, root) {
   const report = JSON.parse(bytes.toString("utf8"));
   assert.deepEqual(Object.keys(report), ["desktop", "runtimes"]);
   assert.equal(report.desktop.app_version, require("./package.json").version);
-  assert.equal(report.desktop.veilkit_version, require("./veilkit-lock.json").version);
+  assert.equal(report.desktop.veilkit_version, resolveVeilkitPin().version);
   assert.match(report.desktop.storage_revision, /^\d{4}_/);
   assert.ok(report.desktop.os_version);
   assert.ok(report.runtimes.length);

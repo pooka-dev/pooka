@@ -3,9 +3,9 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const pin = require("./veilkit-lock.json");
+const resolveVeilkitPin = require("./veilkit-pin.cjs");
 
-module.exports = function stageVeilkit(stage, python, target) {
+module.exports = function stageVeilkit(stage, python, target, pin = resolveVeilkitPin()) {
   const override = process.env.POOKA_VEILKIT_SOURCE;
   const localSource = override && fs.statSync(override, { throwIfNoEntry: false })?.isDirectory();
   if (pin.localOnly && !localSource) {
