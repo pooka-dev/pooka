@@ -137,6 +137,9 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   await page.getByText("기억할 보호 열", { exact: true }).click();
   await expect(page.getByRole("combobox", { name: "보호 유형" })).toHaveValue("AMT");
   await page.getByRole("button", { name: "보호 열 해제" }).click();
+  const removal = page.getByRole("alertdialog");
+  await removal.getByRole("button", { name: "해제 확인" }).click();
+  await expect(removal).toHaveCount(0);
   await expect(page.getByRole("button", { name: "보호 열 해제" })).toHaveCount(0);
   await page.getByRole("checkbox", { name: /15000/ }).first().check();
   await page.getByText("변경 값 직접 입력", { exact: true }).click();

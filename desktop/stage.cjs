@@ -157,6 +157,12 @@ if (fs.existsSync(scripts)) {
       fs.rmSync(path.join(scripts, entry));
   }
 }
+for (const directory of [scripts, path.join(target, "bin"), path.join(target, "Scripts")]) {
+  for (const entry of ["onnxruntime_test", "onnxruntime_test.exe", "onnxruntime_test-script.py"]) {
+    fs.rmSync(path.join(directory, entry), { force: true });
+  }
+}
+fs.rmSync(path.join(target, "onnxruntime", "tools", "onnxruntime_test.py"), { force: true });
 for (const entry of [
   "app",
   "cli",
@@ -203,10 +209,20 @@ for (const pkg of ["presets", "preset-sheets-core"]) {
 writeBundledSkills(stage, { bundleArchify });
 
 if (extras.includes("korean-ner")) {
+  const model = path.join(stage, "korean-ner");
+  const modelSource = process.env.POOKA_DESKTOP_NER_SOURCE;
+  if (modelSource) {
+    fs.mkdirSync(model);
+    for (const name of ["manifest.json", "config.json", "model.onnx", "model-card.md", "tokenizer.json"]) {
+      const input = path.resolve(modelSource, name);
+      if (!fs.lstatSync(input).isFile()) throw Error(`NER source requires a regular file: ${name}`);
+      fs.copyFileSync(input, path.join(model, name));
+    }
+  }
   run(interpreter, [
     "-B", "-c",
     "import sys; from pathlib import Path; from app.services.protected_runtime.ner_bundle import install_bundle; install_bundle(Path(sys.argv[1]))",
-    path.join(stage, "korean-ner"),
+    model,
   ], {
     cwd: path.join(stage, "backend"),
     env: { ...process.env, PYTHONNOUSERSITE: "1", PYTHONPATH: "" },

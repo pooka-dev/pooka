@@ -3,7 +3,11 @@ import base64
 import hashlib
 import json
 import os
+import subprocess
+import sys
 import tempfile
+from importlib.util import find_spec
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -341,7 +345,8 @@ async def test_required_ner_digest_mismatch_blocks_before_request(tmp_path, monk
 
 @pytest.fixture
 def synthetic_cpu_ner_profile(tmp_path, monkeypatch):
-    pytest.importorskip("onnxruntime")
+    if find_spec("onnxruntime") is None:
+        pytest.skip("The korean-ner extra is required")
     tokenizers = pytest.importorskip("tokenizers")
     # ONNX OneHot(input_ids, depth=2, [0,1]); a synthetic classifier with no learned weights.
     model = base64.b64decode(
@@ -435,6 +440,100 @@ def test_cpu_ner_compares_only_windows_touching_an_ignored_character(
         comparable, session, tokenizer, labels, None, source_edges=[-1, *offsets, len(original)]
     )
     assert spans == [(index * 3, index * 3 + 2, "ORG") for index in expected_words]
+
+
+def test_desktop_sidecar_forces_onnx_telemetry_off() -> None:
+    backend = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """import os, runpy, sys
+def check_import(event, args):
+    if event == 'import' and args[0] == 'uvicorn':
+        assert os.environ.get('ORT_DISABLE_TELEMETRY') == '1'
+
+sys.addaudithook(check_import)
+runpy.run_path(sys.argv[1])
+assert os.environ.get('ORT_DISABLE_TELEMETRY') == '1'
+""",
+            str(backend.parent / "desktop/sidecar.py"),
+        ],
+        cwd=backend,
+        env={**os.environ, "ORT_DISABLE_TELEMETRY": "0"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def _run_without_ort_telemetry(home: Path, args: list[str], *, image: bytes | None = None) -> bytes:
+    import pwd
+
+    home.mkdir()
+    env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home)}
+    env.pop("ORT_DISABLE_TELEMETRY", None)
+    real_library = Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library"
+    result = subprocess.run(
+        [
+            "/usr/bin/sandbox-exec",
+            "-D",
+            f"USER_LIBRARY={real_library}",
+            "-p",
+            """(version 1)
+(allow default)
+(deny network*)
+(deny file-read* file-write* (subpath (param "USER_LIBRARY")))
+(deny mach-lookup
+    (global-name "com.apple.dnssd.service")
+    (global-name "com.apple.nsurlsessiond")
+    (global-name "com.apple.coreservices.launchservicesd")
+    (global-name "com.apple.networkd"))
+""",
+            sys.executable,
+            *args,
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+        input=image,
+        capture_output=True,
+        timeout=45,
+    )
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
+    store = home / "Library/Application Support/Microsoft/DeveloperTools/.onnxruntime"
+    assert not store.exists(), "ONNX Runtime created its telemetry store"
+    return result.stdout
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS ONNX Runtime telemetry store")
+def test_cpu_ner_creates_no_onnx_telemetry_store(tmp_path, synthetic_cpu_ner_profile):
+    profile, digest = synthetic_cpu_ner_profile
+    _run_without_ort_telemetry(
+        tmp_path / "home",
+        [
+            "-c",
+            "from pathlib import Path; import sys; "
+            "from app.services.protected_runtime.ner import _load; "
+            "_load(Path(sys.argv[1]), sys.argv[2]); "
+            "assert 'onnxruntime' in sys.modules",
+            str(profile),
+            digest,
+        ],
+    )
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS ONNX Runtime telemetry store")
+def test_ocr_worker_creates_no_onnx_telemetry_store(tmp_path):
+    if not all(find_spec(name) for name in ("rapidocr", "onnxruntime", "PIL")):
+        pytest.skip("The image-ocr extra is required")
+    backend = Path(__file__).resolve().parents[1]
+    worker = backend / "app/services/documents/ocr_worker.py"
+    image = backend / "tests/fixtures/documents/notice-image.png"
+    result = _run_without_ort_telemetry(
+        tmp_path / "home", ["-I", str(worker)], image=image.read_bytes()
+    )
+    assert json.loads(result)
 
 
 @pytest.mark.anyio

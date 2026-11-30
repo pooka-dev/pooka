@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { apiClient } from "@/lib/api-client";
+import { ApiError, apiClient } from "@/lib/api-client";
 import { DraftEditor } from "./draft-editor";
+import { adaptOutboundPreview, type OutboundReviewAdapter } from "./outbound-review";
 import type { DocumentRun, RuntimeInfo } from "./shared";
 import columnWire from "../../../../test-fixtures/column-rule-removal.json";
 
@@ -169,7 +171,7 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
   fireEvent.click(screen.getByRole("button", { name: "이 방에서 보호 열 기억" }));
   expect(await screen.findByRole("button", { name: "보호 열 해제" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: "승인한 내용으로 실행" })).toBeNull();
-  const refreshedPreview = screen.getByRole("button", { name: "전송 내용 미리보기" });
+  const refreshedPreview = screen.getByRole("button", { name: "전송 내용 다시 확인" });
   await waitFor(() => expect(refreshedPreview).toBeEnabled());
   fireEvent.click(refreshedPreview);
   fireEvent.click(await screen.findByRole("checkbox", { name: /전송하는 데 동의/ }));
@@ -183,7 +185,7 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
   rules = [{ ...saved, state: "CHANGED", header_label: "금액" }];
   await client.refetchQueries();
   expect(await screen.findByText(/머리글을 확인해야 실행/)).toBeVisible();
-  expect(screen.getByRole("button", { name: "전송 내용 미리보기" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "전송 내용 다시 확인" })).toBeDisabled();
   const opener = screen.getByRole("button", { name: "보호 열 해제" });
   fireEvent.click(opener);
   expect(await screen.findByRole("alertdialog")).toBeVisible();
@@ -192,7 +194,7 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
   expect(confirmations).toEqual([columnWire.inspect, columnWire.inspect]);
   fireEvent.click(screen.getByRole("button", { name: "취소" }));
   await waitFor(() => expect(opener).toHaveFocus());
-  expect(screen.getByRole("button", { name: "전송 내용 미리보기" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "전송 내용 다시 확인" })).toBeDisabled();
   fireEvent.click(opener);
   await waitFor(() => expect(screen.getByRole("button", { name: "해제 확인" })).toBeEnabled());
   const nextRevision = "10000000-0000-4000-8000-000000000003";
@@ -228,7 +230,7 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   await waitFor(() => expect(screen.getByRole("combobox", { name: "통합문서 열" })).toHaveFocus());
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "전송 내용 미리보기" })).toBeEnabled(),
+    expect(screen.getByRole("button", { name: "전송 내용 다시 확인" })).toBeEnabled(),
   );
   expect(confirmations).toEqual([
     columnWire.inspect,
@@ -239,4 +241,210 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
     latestInspection,
     latestApproval,
   ]);
+});
+
+const localRuntime: RuntimeInfo = { ...runtime, id: "local", label: "기기 내 테스트", location: "local" };
+const preview = {
+  preview_id: "synthetic-first",
+  expires_in_seconds: 90,
+  payload: { messages: [{ role: "user", content: "합성 회의록" }] },
+  destination: "https://inference.example.test/v1/chat/completions",
+  body: '{"messages":[{"role":"user","content":"합성 회의록"}]}',
+  body_sha256: "0".repeat(64),
+  body_bytes: 52,
+};
+const twoExcerpts: DocumentRun = {
+  ...run,
+  evidence: [...run.evidence, { evidence_ref: "e2", location: "공지 2", text: "합성 추가 발췌" }],
+};
+
+function mockDoctor(runtimes: RuntimeInfo[]) {
+  vi.spyOn(apiClient, "get").mockImplementation(
+    async <T,>(endpoint: string) =>
+      (endpoint.endsWith("/doctor")
+        ? { runtimes, priorities: { document: runtimes.map((entry) => entry.id), web: [], chat: [] } }
+        : []) as T,
+  );
+}
+
+function renderDraft(options: {
+  reviewAdapter?: OutboundReviewAdapter;
+  openLatestEdit?: () => Promise<unknown>;
+} = {}) {
+  const client = new QueryClient();
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  const editor = (document: DocumentRun) => (
+    <QueryClientProvider client={client}>
+      <DraftEditor run={document} roomId="room" path="/unit" refresh={refresh} {...options} />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(editor(twoExcerpts));
+  const clickPreview = async (again = false) => {
+    const button = await screen.findByRole("button", {
+      name: again ? "전송 내용 다시 확인" : "전송 내용 미리보기",
+    });
+    await waitFor(() => expect(button).toBeEnabled());
+    await act(async () => { fireEvent.click(button); });
+  };
+  return { clickPreview, refresh, updateRun: (document: DocumentRun) => rerender(editor(document)) };
+}
+
+it("returns to terms and evidence with focus, preserves manual edits and only previews the reduced scope", async () => {
+  mockDoctor([runtime, localRuntime]);
+  const prepare = vi.fn().mockResolvedValue(adaptOutboundPreview(preview, { kind: "review-required" }));
+  const execute = vi.fn();
+  const { clickPreview } = renderDraft({ reviewAdapter: { prepare, execute } });
+  const first = screen.getByLabelText(/합성상호 납품 완료/);
+  const second = screen.getByLabelText(/합성 추가 발췌/);
+  fireEvent.click(first);
+  fireEvent.click(second);
+  const manual = screen.getByText("변경 값 직접 입력", { selector: "summary" });
+  fireEvent.click(manual);
+  fireEvent.change(screen.getByRole("textbox", { name: "새 값" }), { target: { value: "합성 편집값" } });
+  fireEvent.click(manual);
+  await clickPreview();
+  fireEvent.click(await screen.findByRole("checkbox", { name: /남은 문장에서/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /전송하는 데 동의/ }));
+  const keyboard = userEvent.setup();
+  screen.getByRole("button", { name: "마스킹 표현 추가" }).focus();
+  await keyboard.keyboard("{Enter}");
+  const terms = screen.getByRole("textbox", { name: "한 줄에 한 개 (최대 64개)" });
+  expect(terms).toHaveFocus();
+  expect(first).toBeChecked();
+  expect(second).toBeChecked();
+  expect(screen.queryByRole("button", { name: "승인한 내용으로 실행" })).toBeNull();
+  await keyboard.type(terms, "Synthetic label");
+  await clickPreview(true);
+  fireEvent.click(await screen.findByRole("button", { name: "발췌 다시 선택" }));
+  expect(first).toHaveFocus();
+  fireEvent.click(second);
+  await clickPreview(true);
+  expect(await screen.findByRole("checkbox", { name: /남은 문장에서/ })).not.toBeChecked();
+  expect(prepare).toHaveBeenLastCalledWith("/unit", {
+    engine: "managed",
+    evidence_refs: ["e1"],
+    additional_terms: ["Synthetic label"],
+  });
+  fireEvent.click(screen.getByRole("button", { name: "미리보기 취소" }));
+  expect(first).toBeChecked();
+  expect(terms).toHaveValue("Synthetic label");
+  fireEvent.click(screen.getByRole("button", { name: "변경 값 직접 입력" }));
+  expect(screen.getByRole("combobox", { name: "자료형" })).toHaveFocus();
+  expect(screen.getByRole("textbox", { name: "새 값" })).toHaveValue("합성 편집값");
+  expect(execute).not.toHaveBeenCalled();
+});
+
+it("chooses a local runner explicitly and offers the same-room manual editor on local failure", async () => {
+  mockDoctor([runtime, localRuntime]);
+  const post = vi.spyOn(apiClient, "post").mockImplementation(async <T,>(endpoint: string) => {
+    if (endpoint.endsWith("/preview")) {
+      throw new ApiError(422, "개인정보 검사 시간이 초과되었습니다.", { code: "PROTECTION_BLOCKED" });
+    }
+    if (endpoint.endsWith("/execute")) throw new Error("Synthetic local failure");
+    return run as T;
+  });
+  const { clickPreview, refresh } = renderDraft();
+  const first = screen.getByLabelText(/합성상호 납품 완료/);
+  fireEvent.click(first);
+  await clickPreview();
+  expect(await screen.findByRole("alert")).toHaveTextContent(/개인정보 검사 시간이 초과/);
+  expect(screen.queryByRole("button", { name: "승인한 내용으로 실행" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "기기 내 실행기 선택" }));
+  const runner = screen.getByRole("combobox", { name: /변경안을 제안할 실행기/ });
+  expect(runner).toHaveFocus();
+  expect(runner).toHaveValue("local");
+  expect(post).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "실행기로 변경안 생성" }));
+  expect(await screen.findByText(/기기 내 실행에 실패했습니다/)).toBeVisible();
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(post).toHaveBeenLastCalledWith("/unit/execute", {
+    engine: "local",
+    evidence_refs: ["e1"],
+    allow_external: false,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "변경 값 직접 입력" }));
+  expect(screen.getByRole("combobox", { name: "자료형" })).toHaveFocus();
+  expect(first).toBeChecked();
+  fireEvent.change(screen.getByRole("textbox", { name: "새 값" }), { target: { value: "합성 직접 값" } });
+  fireEvent.click(screen.getByRole("button", { name: "로컬 초안 생성" }));
+  await waitFor(() =>
+    expect(post).toHaveBeenLastCalledWith("/unit/propose", {
+      schema_version: 1,
+      changes: [{
+        op: "set_cell_value",
+        target_ref: "t1",
+        value: "합성 직접 값",
+        evidence_refs: ["e1"],
+        basis: "direct",
+      }],
+    }),
+  );
+});
+
+it("opens manual input after a block when no on-device runner is available", async () => {
+  mockDoctor([runtime]);
+  const prepare = vi.fn().mockResolvedValue(adaptOutboundPreview(null, { kind: "blocked", reason: "known-value" }));
+  const execute = vi.fn();
+  const { clickPreview } = renderDraft({ reviewAdapter: { prepare, execute } });
+  fireEvent.click(screen.getByLabelText(/합성상호 납품 완료/));
+  await clickPreview();
+  const review = await screen.findByRole("region", { name: "외부 전송 확인" });
+  expect(await within(review).findByText(/사용 가능한 기기 내 실행기가 없습니다/)).toBeVisible();
+  expect(within(review).queryByRole("button", { name: "기기 내 실행기 선택" })).toBeNull();
+  fireEvent.click(within(review).getByRole("button", { name: "변경 값 직접 입력" }));
+  expect(screen.getByRole("combobox", { name: "자료형" })).toHaveFocus();
+  expect(execute).not.toHaveBeenCalled();
+});
+
+it("hands a version conflict to the same-room edit callback and requires fresh approval on the new revision", async () => {
+  mockDoctor([runtime]);
+  const post = vi.spyOn(apiClient, "post")
+    .mockRejectedValueOnce(new ApiError(409, "Synthetic stale revision", { code: "VERSION_CONFLICT" }))
+    .mockResolvedValue(preview);
+  const openLatestEdit = vi.fn().mockResolvedValue(undefined);
+  const { clickPreview, updateRun } = renderDraft({ openLatestEdit });
+  fireEvent.click(screen.getByLabelText(/합성상호 납품 완료/));
+  await clickPreview();
+  expect(await screen.findByRole("heading", { name: "문서 버전이 바뀌었습니다" })).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "최신 편집본 확인" }));
+  expect(openLatestEdit).toHaveBeenCalledTimes(1);
+  expect(post).toHaveBeenCalledTimes(1);
+  updateRun({ ...twoExcerpts, edit_revision_id: "new-synthetic-revision" });
+  expect(screen.getByLabelText(/합성상호 납품 완료/)).toBeChecked();
+  await clickPreview(true);
+  expect(await screen.findByRole("checkbox", { name: /전송하는 데 동의/ })).not.toBeChecked();
+  expect(post).toHaveBeenCalledTimes(2);
+});
+
+it("sends only the preview identifier and reviewed scope through the current execute contract", async () => {
+  mockDoctor([runtime]);
+  const post = vi.spyOn(apiClient, "post").mockResolvedValue(preview);
+  const { clickPreview } = renderDraft();
+  fireEvent.click(screen.getByLabelText(/합성상호 납품 완료/));
+  await clickPreview();
+  expect(post).toHaveBeenCalledTimes(1);
+  fireEvent.click(await screen.findByRole("checkbox", { name: /전송하는 데 동의/ }));
+  fireEvent.click(screen.getByRole("button", { name: "승인한 내용으로 실행" }));
+  await waitFor(() =>
+    expect(post).toHaveBeenLastCalledWith("/unit/execute", {
+      engine: "managed",
+      evidence_refs: ["e1"],
+      allow_external: true,
+      preview_id: preview.preview_id,
+    }),
+  );
+  expect(post).toHaveBeenCalledTimes(2);
+});
+
+it("refreshes the run after an external execution fails", async () => {
+  mockDoctor([runtime]);
+  const prepare = vi.fn().mockResolvedValue(adaptOutboundPreview(preview));
+  const execute = vi.fn().mockRejectedValue(new Error("Synthetic external failure"));
+  const { clickPreview, refresh } = renderDraft({ reviewAdapter: { prepare, execute } });
+  fireEvent.click(screen.getByLabelText(/합성상호 납품 완료/));
+  await clickPreview();
+  fireEvent.click(await screen.findByRole("checkbox", { name: /전송하는 데 동의/ }));
+  fireEvent.click(screen.getByRole("button", { name: "승인한 내용으로 실행" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Synthetic external failure");
+  expect(refresh).toHaveBeenCalledTimes(1);
 });

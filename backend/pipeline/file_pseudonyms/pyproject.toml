@@ -29,3 +29,4 @@ bypass-selection = true
 "excel_sheet.py" = "pipeline/file_pseudonyms/excel_sheet.py"
 "excel_syntax.py" = "pipeline/file_pseudonyms/excel_syntax.py"
 "excel_theme.py" = "pipeline/file_pseudonyms/excel_theme.py"
+"word_catalogue.py" = "pipeline/file_pseudonyms/word_catalogue.py"

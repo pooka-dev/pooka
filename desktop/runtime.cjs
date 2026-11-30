@@ -91,6 +91,16 @@ function startChild(file, args, options, children, onExit) {
   });
 }
 
+function startSidecar(paths, env, children, onExit) {
+  return startChild(
+    paths.python,
+    [path.join(paths.scripts, "sidecar.py")],
+    { cwd: paths.backend, env: { ...env, ORT_DISABLE_TELEMETRY: "1" } },
+    children,
+    onExit,
+  );
+}
+
 const stopping = new WeakMap();
 function stopChild(child) {
   if (child.exitCode !== null || child.signalCode !== null)
@@ -206,6 +216,7 @@ module.exports = {
   databasePath,
   signingKey,
   startChild,
+  startSidecar,
   stopChild,
   workspaceController,
   paths,

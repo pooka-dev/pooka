@@ -1,0 +1,1762 @@
+{
+  "version": 2,
+  "samples": [
+    {
+      "file": "structure.xlsx",
+      "sha256": "f12adf272434490573358bfe235d91ec45d15f78b27002c88214b416f857e6e2",
+      "expected": "pass",
+      "nativeExpected": "pass",
+      "blockDetail": null,
+      "markers": [],
+      "anchors": [
+        {
+          "label": "수식",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}c[@r='C4']/{*}f",
+          "value": "B4*1.1",
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "병합",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}mergeCell[@ref='A1:C1']",
+          "value": null,
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "공개 수치 12000",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}c[@r='B4']/{*}v",
+          "value": "12000",
+          "prefix": null,
+          "public": true
+        }
+      ]
+    },
+    {
+      "file": "structure.docx",
+      "sha256": "7148091d5ef81b26b7860568043384b1a6985cf1be2b7cfa2de3f16124b3b4f6",
+      "expected": "pass",
+      "nativeExpected": "pass",
+      "blockDetail": null,
+      "markers": [],
+      "anchors": [
+        {
+          "label": "공개 본문",
+          "text": null,
+          "part": "word/document.xml",
+          "xpath": ".//{*}t",
+          "value": "1",
+          "prefix": null,
+          "public": false
+        }
+      ]
+    },
+    {
+      "file": "structure.hwpx",
+      "sha256": "0ea8bb41fd97c53be63e7c92e9a75569cf96ad1f67aa75d7ee9bc45e2a547b08",
+      "expected": "pass",
+      "nativeExpected": "pass",
+      "blockDetail": null,
+      "markers": [],
+      "anchors": [
+        {
+          "label": "표",
+          "text": null,
+          "part": "Contents/section0.xml",
+          "xpath": ".//{*}tbl",
+          "value": null,
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "공개 수치 15000",
+          "text": null,
+          "part": "Contents/section0.xml",
+          "xpath": ".//{*}t[.='15000']",
+          "value": "15000",
+          "prefix": null,
+          "public": true
+        },
+        {
+          "label": "공개 미리보기 15000",
+          "text": "15000",
+          "part": "Preview/PrvText.txt",
+          "xpath": null,
+          "value": null,
+          "prefix": null,
+          "public": true
+        }
+      ]
+    },
+    {
+      "file": "user-fields.xlsx",
+      "sha256": "033ecfb4247c7a9d360f8ff22c129662d25e2ca1294752e296d5887e9278caa9",
+      "expected": "mask",
+      "nativeExpected": "mask",
+      "blockDetail": null,
+      "markers": [
+        {
+          "label": "인명·U+FFA0",
+          "text": "김ﾠ민수",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "민수"
+          ],
+          "occurrences": 1,
+          "nerOnly": true
+        },
+        {
+          "label": "전화·U+200B",
+          "text": "010-00​00-9217",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "010-0000",
+            "9217"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "주민번호·U+2060",
+          "text": "900101-12⁠34567",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "900101",
+            "34567"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "주소",
+          "text": "서울특별시 종로구 세종대로 9999",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "서울특별시",
+            "세종대로",
+            "9999"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "이메일·U+034F",
+          "text": "office͏-synthetic@example.test",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "office-synthetic",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "작성자",
+          "text": "excel-author@example.test",
+          "parts": [
+            "docProps/core.xml"
+          ],
+          "fragments": [
+            "excel-author",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "oddHeader",
+          "text": "excel-header@example.test",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "excel-header",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "oddFooter",
+          "text": "excel-footer@example.test",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "excel-footer",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "evenHeader",
+          "text": "excel-evenhead@example.test",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "excel-evenhead",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "evenFooter",
+          "text": "excel-evenfoot@example.test",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "excel-evenfoot",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "firstHeader",
+          "text": "excel-firsthead@example.test",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "excel-firsthead",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "firstFooter",
+          "text": "excel-firstfoot@example.test",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "excel-firstfoot",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": [
+        {
+          "label": "수식",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}c[@r='C4']/{*}f",
+          "value": "B4*1.1",
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "병합",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}mergeCell[@ref='A1:C1']",
+          "value": null,
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "공개 수치 12000",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}c[@r='B4']/{*}v",
+          "value": "12000",
+          "prefix": null,
+          "public": true
+        }
+      ]
+    },
+    {
+      "file": "shared-strings.xlsx",
+      "sha256": "64040b9adf1f4964d3138bddc3bb21c787a006aca382348694f4b49550ab6be8",
+      "expected": "mask",
+      "nativeExpected": "mask",
+      "blockDetail": null,
+      "markers": [
+        {
+          "label": "공유 문자열 분할 이메일",
+          "text": "excel-shared@example.test",
+          "parts": [
+            "xl/sharedStrings.xml"
+          ],
+          "fragments": [
+            "excel-shared",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": [
+        {
+          "label": "수식",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}c[@r='C4']/{*}f",
+          "value": "B4*1.1",
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "병합",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}mergeCell[@ref='A1:C1']",
+          "value": null,
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "공개 수치 12000",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}c[@r='B4']/{*}v",
+          "value": "12000",
+          "prefix": null,
+          "public": true
+        }
+      ]
+    },
+    {
+      "file": "header-control.xlsx",
+      "sha256": "6de065076153de948ca2e2da7f504b1a230d8b8e32e25b0b2e9cb914ae8a924d",
+      "expected": "mask",
+      "nativeExpected": "mask",
+      "blockDetail": null,
+      "markers": [
+        {
+          "label": "인명·U+FFA0",
+          "text": "김ﾠ민수",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "민수"
+          ],
+          "occurrences": 1,
+          "nerOnly": true
+        },
+        {
+          "label": "전화·U+200B",
+          "text": "010-00​00-9217",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "010-0000",
+            "9217"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "주민번호·U+2060",
+          "text": "900101-12⁠34567",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "900101",
+            "34567"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "주소",
+          "text": "서울특별시 종로구 세종대로 9999",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "서울특별시",
+            "세종대로",
+            "9999"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "이메일·U+034F",
+          "text": "office͏-synthetic@example.test",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "office-synthetic",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "작성자",
+          "text": "excel-author@example.test",
+          "parts": [
+            "docProps/core.xml"
+          ],
+          "fragments": [
+            "excel-author",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "oddHeader",
+          "text": "excel-header@example.test",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "excel-header",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "oddFooter",
+          "text": "excel-footer@example.test",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "excel-footer",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "evenHeader",
+          "text": "excel-evenhead@example.test",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "excel-evenhead",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "evenFooter",
+          "text": "excel-evenfoot@example.test",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "excel-evenfoot",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "firstHeader",
+          "text": "excel-firsthead@example.test",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "excel-firsthead",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "firstFooter",
+          "text": "excel-firstfoot@example.test",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "excel-firstfoot",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": [
+        {
+          "label": "수식",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}c[@r='C4']/{*}f",
+          "value": "B4*1.1",
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "병합",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}mergeCell[@ref='A1:C1']",
+          "value": null,
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "공개 수치 12000",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}c[@r='B4']/{*}v",
+          "value": "12000",
+          "prefix": null,
+          "public": true
+        },
+        {
+          "label": "머리말 가운데 정렬",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}oddHeader",
+          "value": null,
+          "prefix": "&C ",
+          "public": false
+        }
+      ]
+    },
+    {
+      "file": "header-name-format.xlsx",
+      "sha256": "3935f8b479a9df7605fa9ae5afbede929741cd8a81726912bc4e772428f735e9",
+      "expected": "observe",
+      "nativeExpected": "observe",
+      "blockDetail": null,
+      "markers": [
+        {
+          "label": "서식 문자로 분절된 인명",
+          "text": "김&B민수",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "김민수",
+            "민수"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": [
+        {
+          "label": "수식",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}c[@r='C4']/{*}f",
+          "value": "B4*1.1",
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "병합",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}mergeCell[@ref='A1:C1']",
+          "value": null,
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "공개 수치 12000",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}c[@r='B4']/{*}v",
+          "value": "12000",
+          "prefix": null,
+          "public": true
+        }
+      ]
+    },
+    {
+      "file": "user-fields.docx",
+      "sha256": "eb4fce40e467b61269c962fdee1567e1ebbed76bcb82e60b399ebfc4227ea2ba",
+      "expected": "mask",
+      "nativeExpected": "mask",
+      "blockDetail": null,
+      "markers": [
+        {
+          "label": "인명·U+FFA0",
+          "text": "김ﾠ민수",
+          "parts": [
+            "word/document.xml"
+          ],
+          "fragments": [
+            "민수"
+          ],
+          "occurrences": 1,
+          "nerOnly": true
+        },
+        {
+          "label": "전화·U+200B",
+          "text": "010-00​00-9217",
+          "parts": [
+            "word/document.xml"
+          ],
+          "fragments": [
+            "010-0000",
+            "9217"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "주민번호·U+2060",
+          "text": "900101-12⁠34567",
+          "parts": [
+            "word/document.xml"
+          ],
+          "fragments": [
+            "900101",
+            "34567"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "주소",
+          "text": "서울특별시 종로구 세종대로 9999",
+          "parts": [
+            "word/document.xml"
+          ],
+          "fragments": [
+            "서울특별시",
+            "세종대로",
+            "9999"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "작성자",
+          "text": "word-author@example.test",
+          "parts": [
+            "docProps/core.xml"
+          ],
+          "fragments": [
+            "word-author",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "주석 작성자",
+          "text": "word-reviewer@example.test",
+          "parts": [
+            "word/comments.xml"
+          ],
+          "fragments": [
+            "word-reviewer",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "주석 본문",
+          "text": "word-comment@example.test",
+          "parts": [
+            "word/comments.xml"
+          ],
+          "fragments": [
+            "word-comment",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "머리말",
+          "text": "word-header@example.test",
+          "parts": [
+            "word/header1.xml"
+          ],
+          "fragments": [
+            "word-header",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "변경 이력 작성자",
+          "text": "word-editor@example.test",
+          "parts": [
+            "word/document.xml"
+          ],
+          "fragments": [
+            "word-editor",
+            "example.test"
+          ],
+          "occurrences": 2,
+          "nerOnly": false
+        },
+        {
+          "label": "삽입 이력",
+          "text": "word-insert@example.test",
+          "parts": [
+            "word/document.xml"
+          ],
+          "fragments": [
+            "word-insert",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "삭제 이력",
+          "text": "word-delete@example.test",
+          "parts": [
+            "word/document.xml"
+          ],
+          "fragments": [
+            "word-delete",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "내부 하이퍼링크 표시 이메일·U+034F",
+          "text": "office͏-synthetic@example.test",
+          "parts": [
+            "word/document.xml"
+          ],
+          "fragments": [
+            "office-synthetic",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "바닥말",
+          "text": "word-footer@example.test",
+          "parts": [
+            "word/footer1.xml"
+          ],
+          "fragments": [
+            "word-footer",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "각주",
+          "text": "word-footnote@example.test",
+          "parts": [
+            "word/footnotes.xml"
+          ],
+          "fragments": [
+            "word-footnote",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "미주",
+          "text": "word-endnote@example.test",
+          "parts": [
+            "word/endnotes.xml"
+          ],
+          "fragments": [
+            "word-endnote",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "핵심 속성 title",
+          "text": "word-title@example.test",
+          "parts": [
+            "docProps/core.xml"
+          ],
+          "fragments": [
+            "word-title",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "핵심 속성 subject",
+          "text": "word-subject@example.test",
+          "parts": [
+            "docProps/core.xml"
+          ],
+          "fragments": [
+            "word-subject",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "핵심 속성 keywords",
+          "text": "word-keywords@example.test",
+          "parts": [
+            "docProps/core.xml"
+          ],
+          "fragments": [
+            "word-keywords",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "핵심 속성 lastModifiedBy",
+          "text": "word-lastmod@example.test",
+          "parts": [
+            "docProps/core.xml"
+          ],
+          "fragments": [
+            "word-lastmod",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "앱 속성 Company",
+          "text": "word-company@example.test",
+          "parts": [
+            "docProps/app.xml"
+          ],
+          "fragments": [
+            "word-company",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "앱 속성 Manager",
+          "text": "word-manager@example.test",
+          "parts": [
+            "docProps/app.xml"
+          ],
+          "fragments": [
+            "word-manager",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": [
+        {
+          "label": "내부 링크",
+          "text": null,
+          "part": "word/document.xml",
+          "xpath": ".//{http://schemas.openxmlformats.org/wordprocessingml/2006/main}hyperlink[@{http://schemas.openxmlformats.org/wordprocessingml/2006/main}anchor='_top']",
+          "value": null,
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "삽입 이력",
+          "text": null,
+          "part": "word/document.xml",
+          "xpath": ".//{*}ins",
+          "value": null,
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "삭제 이력",
+          "text": null,
+          "part": "word/document.xml",
+          "xpath": ".//{*}del",
+          "value": null,
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "공개 본문",
+          "text": null,
+          "part": "word/document.xml",
+          "xpath": ".//{*}t",
+          "value": "검토 안내",
+          "prefix": null,
+          "public": true
+        }
+      ]
+    },
+    {
+      "file": "user-fields.hwpx",
+      "sha256": "8aadb593a465563344458f3a25aa748c6b8145142532537f5f00f848f9619b50",
+      "expected": "mask",
+      "nativeExpected": "mask",
+      "blockDetail": null,
+      "markers": [
+        {
+          "label": "인명·U+FFA0",
+          "text": "김ﾠ민수",
+          "parts": [
+            "Contents/section0.xml"
+          ],
+          "fragments": [
+            "민수"
+          ],
+          "occurrences": 1,
+          "nerOnly": true
+        },
+        {
+          "label": "전화·U+200B",
+          "text": "010-00​00-9217",
+          "parts": [
+            "Contents/section0.xml"
+          ],
+          "fragments": [
+            "010-0000",
+            "9217"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "주민번호·U+2060",
+          "text": "900101-12⁠34567",
+          "parts": [
+            "Contents/section0.xml"
+          ],
+          "fragments": [
+            "900101",
+            "34567"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "주소",
+          "text": "서울특별시 종로구 세종대로 9999",
+          "parts": [
+            "Contents/section0.xml"
+          ],
+          "fragments": [
+            "서울특별시",
+            "세종대로",
+            "9999"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "표 셀·미리보기",
+          "text": "010-0000-0000",
+          "parts": [
+            "Contents/section0.xml",
+            "Preview/PrvText.txt"
+          ],
+          "fragments": [],
+          "occurrences": 2,
+          "nerOnly": false
+        },
+        {
+          "label": "이메일·U+034F·미리보기",
+          "text": "office͏-synthetic@example.test",
+          "parts": [
+            "Contents/section0.xml",
+            "Preview/PrvText.txt"
+          ],
+          "fragments": [
+            "office-synthetic",
+            "example.test"
+          ],
+          "occurrences": 2,
+          "nerOnly": false
+        },
+        {
+          "label": "머리말",
+          "text": "hancom-header@example.test",
+          "parts": [
+            "Contents/section0.xml"
+          ],
+          "fragments": [
+            "hancom-header",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": [
+        {
+          "label": "표",
+          "text": null,
+          "part": "Contents/section0.xml",
+          "xpath": ".//{*}tbl",
+          "value": null,
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "공개 수치 15000",
+          "text": null,
+          "part": "Contents/section0.xml",
+          "xpath": ".//{*}t[.='15000']",
+          "value": "15000",
+          "prefix": null,
+          "public": true
+        },
+        {
+          "label": "공개 미리보기 15000",
+          "text": "15000",
+          "part": "Preview/PrvText.txt",
+          "xpath": null,
+          "value": null,
+          "prefix": null,
+          "public": true
+        }
+      ]
+    },
+    {
+      "file": "excel-365.xlsx",
+      "sha256": "4eca0adb2d2da907781333948fdd6e508e9aab9e408aed71bb8f2704477844f0",
+      "expected": "mask",
+      "nativeExpected": "mask",
+      "blockDetail": null,
+      "markers": [
+        {
+          "label": "전화",
+          "text": "010-0000-9876",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "일반 셀",
+          "text": "excel-body-uid@example.test",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "excel-body-uid",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": [
+        {
+          "label": "수식",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}c[@r='C4']/{*}f",
+          "value": "B4*1.1",
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "병합",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}mergeCell[@ref='A1:C1']",
+          "value": null,
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "공개 수치 12000",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}c[@r='B4']/{*}v",
+          "value": "12000",
+          "prefix": null,
+          "public": true
+        },
+        {
+          "label": "편집기 구문",
+          "text": "xr:uid=\"{00000000-0001-0000-0000-000000000000}\"",
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": null,
+          "value": null,
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "편집기 구문",
+          "text": "typeface=\"Malgun Gothic\"",
+          "part": "xl/theme/theme1.xml",
+          "xpath": null,
+          "value": null,
+          "prefix": null,
+          "public": false
+        }
+      ]
+    },
+    {
+      "file": "word-365.docx",
+      "sha256": "5acb0158e260e448c11756b84a10ee0a089ae1411f4e634d3616abb8c6c9aec0",
+      "expected": "mask",
+      "nativeExpected": "mask",
+      "blockDetail": null,
+      "markers": [
+        {
+          "label": "분할 전화",
+          "text": "010-0000-9876",
+          "parts": [
+            "word/document.xml"
+          ],
+          "fragments": [],
+          "occurrences": 1,
+          "nerOnly": false
+        },
+        {
+          "label": "이력 작성자",
+          "text": "word-modern-editor@example.test",
+          "parts": [
+            "word/document.xml"
+          ],
+          "fragments": [
+            "word-modern-editor",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": [
+        {
+          "label": "공개 본문",
+          "text": null,
+          "part": "word/document.xml",
+          "xpath": ".//{*}ins/{*}r/{*}t",
+          "value": "1",
+          "prefix": null,
+          "public": true
+        },
+        {
+          "label": "편집기 구문",
+          "text": "w16cid=",
+          "part": "word/document.xml",
+          "xpath": null,
+          "value": null,
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "편집기 구문",
+          "text": "typeface=\"Arial Unicode MS\"",
+          "part": "word/theme/theme1.xml",
+          "xpath": null,
+          "value": null,
+          "prefix": null,
+          "public": false
+        }
+      ]
+    },
+    {
+      "file": "hancom-2016.hwpx",
+      "sha256": "1ebf161e226fc342c5652495e9c572582014929b164ee04774f3ad30ae684310",
+      "expected": "mask",
+      "nativeExpected": "mask",
+      "blockDetail": null,
+      "markers": [
+        {
+          "label": "표 셀·미리보기",
+          "text": "010-0000-0000",
+          "parts": [
+            "Contents/section0.xml",
+            "Preview/PrvText.txt"
+          ],
+          "fragments": [],
+          "occurrences": 2,
+          "nerOnly": false
+        }
+      ],
+      "anchors": [
+        {
+          "label": "표",
+          "text": null,
+          "part": "Contents/section0.xml",
+          "xpath": ".//{*}tbl",
+          "value": null,
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "공개 수치 15000",
+          "text": null,
+          "part": "Contents/section0.xml",
+          "xpath": ".//{*}t[.='15000']",
+          "value": "15000",
+          "prefix": null,
+          "public": true
+        },
+        {
+          "label": "공개 미리보기 15000",
+          "text": "15000",
+          "part": "Preview/PrvText.txt",
+          "xpath": null,
+          "value": null,
+          "prefix": null,
+          "public": true
+        },
+        {
+          "label": "편집기 구문",
+          "text": "face=\"함초롬바탕\"",
+          "part": "Contents/header.xml",
+          "xpath": null,
+          "value": null,
+          "prefix": null,
+          "public": false
+        }
+      ]
+    },
+    {
+      "file": "custom-properties-block.xlsx",
+      "sha256": "ad7e33508098812d9fecd9e9e6624d8d04e1467ceb0f6af76060aafe0b2de69b",
+      "expected": "block",
+      "nativeExpected": "block",
+      "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "markers": [
+        {
+          "label": "사용자 속성",
+          "text": "xlsx-custom@example.test",
+          "parts": [
+            "docProps/custom.xml"
+          ],
+          "fragments": [
+            "xlsx-custom",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": []
+    },
+    {
+      "file": "custom-properties-block.docx",
+      "sha256": "ee700e14cf695058511f56f3d58d7d82e3901e1cb5a6ecbd9faad4d3d6687889",
+      "expected": "block",
+      "nativeExpected": "block",
+      "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "markers": [
+        {
+          "label": "사용자 속성",
+          "text": "docx-custom@example.test",
+          "parts": [
+            "docProps/custom.xml"
+          ],
+          "fragments": [
+            "docx-custom",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": []
+    },
+    {
+      "file": "hyperlink-display-block.xlsx",
+      "sha256": "36e609194c14b4bf3b99229d2550b6f428179512ff1c493bef4e02aecbe1f14e",
+      "expected": "block",
+      "nativeExpected": "block",
+      "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "markers": [
+        {
+          "label": "링크 표시 속성",
+          "text": "excel-link@example.test",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [
+            "excel-link",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": []
+    },
+    {
+      "file": "hyperlink-display-structure.xlsx",
+      "sha256": "9d7d4d9de64fba37aa17256827dac97354b0120a3bd9b761061fd5c43c82415d",
+      "expected": "pass",
+      "nativeExpected": "pass",
+      "blockDetail": null,
+      "markers": [],
+      "anchors": [
+        {
+          "label": "수식",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}c[@r='C4']/{*}f",
+          "value": "B4*1.1",
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "병합",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}mergeCell[@ref='A1:C1']",
+          "value": null,
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "공개 수치 12000",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}c[@r='B4']/{*}v",
+          "value": "12000",
+          "prefix": null,
+          "public": true
+        },
+        {
+          "label": "공개 링크 표시",
+          "text": null,
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}hyperlink[@display='0']",
+          "value": null,
+          "prefix": null,
+          "public": false
+        }
+      ]
+    },
+    {
+      "file": "numeric-id-block.xlsx",
+      "sha256": "ade3537a89a630c40d07127424d940db4a3e1a24cd38b426772016b7b73cc2ec",
+      "expected": "block",
+      "nativeExpected": "block",
+      "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "markers": [
+        {
+          "label": "숫자 셀 주민번호",
+          "text": "9001011234567",
+          "parts": [
+            "xl/worksheets/sheet1.xml"
+          ],
+          "fragments": [],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": []
+    },
+    {
+      "file": "note-block.xlsx",
+      "sha256": "3f7c53e4a72aade6011dd86b4dca7c22ebb42cce278bb57633bd3bbb3b0aa190",
+      "expected": "block",
+      "nativeExpected": "block",
+      "blockDetail": "지원하지 않거나 검사할 수 없는 파일 구성이 있습니다.",
+      "markers": [
+        {
+          "label": "셀 메모",
+          "text": "excel-note@example.test",
+          "parts": [
+            "xl/comments1.xml"
+          ],
+          "fragments": [
+            "excel-note",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": []
+    },
+    {
+      "file": "revision-block.xlsx",
+      "sha256": "56c11d2ec49e927145d95dc7c169ba8f43f22ce26064d96e364a1002af20576e",
+      "expected": "block",
+      "nativeExpected": "block",
+      "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "markers": [
+        {
+          "label": "변경 이력 작성자",
+          "text": "excel-revision@example.test",
+          "parts": [
+            "xl/revisions/revisionHeaders.xml"
+          ],
+          "fragments": [
+            "excel-revision",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": []
+    },
+    {
+      "file": "creator-block.hwpx",
+      "sha256": "fb1fb19d13bd79282c8b4ac0e17460c32ceb4646df7b4e9af96e7bd15b1fbd9e",
+      "expected": "block",
+      "nativeExpected": "block",
+      "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "markers": [
+        {
+          "label": "작성자",
+          "text": "hancom-creator@example.test",
+          "parts": [
+            "Contents/content.hpf"
+          ],
+          "fragments": [
+            "hancom-creator",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": []
+    },
+    {
+      "file": "creator-structure.hwpx",
+      "sha256": "75abc0c25a0a994c5d34cecdd2cad8e1f13394f0f29e72233ad27dd7d464ce70",
+      "expected": "pass",
+      "nativeExpected": "pass",
+      "blockDetail": null,
+      "markers": [],
+      "anchors": [
+        {
+          "label": "표",
+          "text": null,
+          "part": "Contents/section0.xml",
+          "xpath": ".//{*}tbl",
+          "value": null,
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "공개 수치 15000",
+          "text": null,
+          "part": "Contents/section0.xml",
+          "xpath": ".//{*}t[.='15000']",
+          "value": "15000",
+          "prefix": null,
+          "public": true
+        },
+        {
+          "label": "공개 미리보기 15000",
+          "text": "15000",
+          "part": "Preview/PrvText.txt",
+          "xpath": null,
+          "value": null,
+          "prefix": null,
+          "public": true
+        },
+        {
+          "label": "작성자",
+          "text": null,
+          "part": "Contents/content.hpf",
+          "xpath": ".//{*}meta[@name='creator'][@content='공개']",
+          "value": null,
+          "prefix": null,
+          "public": false
+        }
+      ]
+    },
+    {
+      "file": "review-block.hwpx",
+      "sha256": "e8f6f80058b7b2b0e926ab8aa43a0a4a57fdd77f90acb34832259f379a445e87",
+      "expected": "block",
+      "nativeExpected": "block",
+      "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "markers": [
+        {
+          "label": "사용자 속성",
+          "text": "hancom-review@example.test",
+          "parts": [
+            "Contents/content.hpf"
+          ],
+          "fragments": [
+            "hancom-review",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": []
+    },
+    {
+      "file": "review-structure.hwpx",
+      "sha256": "cd784dd652c0b2e427506e5c3f9d9aacf5cde1b139b68a5a51eb6e1dc11b3d00",
+      "expected": "pass",
+      "nativeExpected": "pass",
+      "blockDetail": null,
+      "markers": [],
+      "anchors": [
+        {
+          "label": "표",
+          "text": null,
+          "part": "Contents/section0.xml",
+          "xpath": ".//{*}tbl",
+          "value": null,
+          "prefix": null,
+          "public": false
+        },
+        {
+          "label": "공개 수치 15000",
+          "text": null,
+          "part": "Contents/section0.xml",
+          "xpath": ".//{*}t[.='15000']",
+          "value": "15000",
+          "prefix": null,
+          "public": true
+        },
+        {
+          "label": "공개 미리보기 15000",
+          "text": "15000",
+          "part": "Preview/PrvText.txt",
+          "xpath": null,
+          "value": null,
+          "prefix": null,
+          "public": true
+        },
+        {
+          "label": "사용자 속성",
+          "text": null,
+          "part": "Contents/content.hpf",
+          "xpath": ".//{*}meta[@name='Review'][@content='공개']",
+          "value": null,
+          "prefix": null,
+          "public": false
+        }
+      ]
+    },
+    {
+      "file": "settings-block.hwpx",
+      "sha256": "890063a225e25b85ce3c174a9db423803f662f44853dda5e14529cc8e11a2a0c",
+      "expected": "block",
+      "nativeExpected": "block",
+      "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "markers": [
+        {
+          "label": "앱 설정 속성",
+          "text": "hancom-settings@example.test",
+          "parts": [
+            "settings.xml"
+          ],
+          "fragments": [
+            "hancom-settings",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": []
+    },
+    {
+      "file": "font-block.hwpx",
+      "sha256": "abb0f271ae8d8e559cdc8912d3d8977fc282ae0505657046c1c192da9d32ecea",
+      "expected": "block",
+      "nativeExpected": "block",
+      "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "markers": [
+        {
+          "label": "문서 헤더 글꼴",
+          "text": "hancom-font@example.test",
+          "parts": [
+            "Contents/header.xml"
+          ],
+          "fragments": [
+            "hancom-font",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": []
+    },
+    {
+      "file": "note-block.hwpx",
+      "sha256": "83c6e81dd74b8bb1a630d443bbf647948d17c2b0fe0c0a70e4ef54730ae5326f",
+      "expected": "block",
+      "nativeExpected": "block",
+      "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "markers": [
+        {
+          "label": "메모",
+          "text": "hancom-note@example.test",
+          "parts": [
+            "Contents/section0.xml"
+          ],
+          "fragments": [
+            "hancom-note",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": []
+    },
+    {
+      "file": "hyperlink-block.hwpx",
+      "sha256": "dcb796a3b9a4bb415c9aeafbe0f23809c95bf2b2d59edbbe85a429f4ef8f2fae",
+      "expected": "block",
+      "nativeExpected": "block",
+      "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "markers": [
+        {
+          "label": "하이퍼링크 이름",
+          "text": "hancom-hyperlink@example.test",
+          "parts": [
+            "Contents/section0.xml"
+          ],
+          "fragments": [
+            "hancom-hyperlink",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": []
+    },
+    {
+      "file": "history-block.hwpx",
+      "sha256": "78e4dfc3059425978487cb8a2635e2c029bec3959d4fce843dbaf43a5f677a11",
+      "expected": "block",
+      "nativeExpected": "block",
+      "blockDetail": "지원하지 않거나 검사할 수 없는 파일 구성이 있습니다.",
+      "markers": [
+        {
+          "label": "변경 이력",
+          "text": "hancom-history@example.test",
+          "parts": [
+            "Histories/history1.xml"
+          ],
+          "fragments": [
+            "hancom-history",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": []
+    },
+    {
+      "file": "comments-extended-block.docx",
+      "sha256": "722e768039fbb31276c78bb4fb2e8ce7a1840da1a28f5c908c5af1e472089beb",
+      "expected": "block",
+      "nativeExpected": "block",
+      "blockDetail": "지원하지 않거나 검사할 수 없는 파일 구성이 있습니다.",
+      "markers": [],
+      "anchors": [
+        {
+          "label": "선택 부품",
+          "text": null,
+          "part": "word/commentsExtended.xml",
+          "xpath": null,
+          "value": null,
+          "prefix": null,
+          "public": false
+        }
+      ]
+    },
+    {
+      "file": "people-block.docx",
+      "sha256": "f39eac39e5ad4fade5b035805f572b5fe273f6eaf8d13ba742fa2e6a8817be3f",
+      "expected": "block",
+      "nativeExpected": "block",
+      "blockDetail": "지원하지 않거나 검사할 수 없는 파일 구성이 있습니다.",
+      "markers": [
+        {
+          "label": "사람 목록",
+          "text": "people@example.test",
+          "parts": [
+            "word/people.xml"
+          ],
+          "fragments": [
+            "people",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": [
+        {
+          "label": "선택 부품",
+          "text": null,
+          "part": "word/people.xml",
+          "xpath": null,
+          "value": null,
+          "prefix": null,
+          "public": false
+        }
+      ]
+    },
+    {
+      "file": "custom-xml-block.docx",
+      "sha256": "27d993e82947ee72cb1e9347eba7ea4dcdd7cdcd50a8616764efbcafc62c8f6a",
+      "expected": "block",
+      "nativeExpected": "block",
+      "blockDetail": "지원하지 않거나 검사할 수 없는 파일 구성이 있습니다.",
+      "markers": [
+        {
+          "label": "임의 XML",
+          "text": "word-custom-xml@example.test",
+          "parts": [
+            "customXml/item1.xml"
+          ],
+          "fragments": [
+            "word-custom-xml",
+            "example.test"
+          ],
+          "occurrences": 1,
+          "nerOnly": false
+        }
+      ],
+      "anchors": [
+        {
+          "label": "선택 부품",
+          "text": null,
+          "part": "customXml/item1.xml",
+          "xpath": null,
+          "value": null,
+          "prefix": null,
+          "public": false
+        }
+      ]
+    }
+  ]
+}
