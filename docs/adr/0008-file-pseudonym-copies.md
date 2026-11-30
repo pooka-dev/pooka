@@ -71,6 +71,8 @@ Office XML의 부품 경로, 관계 URI, 네임스페이스 접두부를 사용�
 
 인수 합성 파일의 `&C excel-header@example.test`에서 고정 NER이 `C`를 개인정보로 분류했다. 이메일은 가려졌으나 가명 사본의 정렬 코드가 손상됐다. 여섯 머리말·바닥말 요소는 Excel 코드를 먼저 확인하고 구역별 표시 텍스트에 탐지기를 적용한다. `김&B민수`처럼 서식으로 나뉜 값은 구역 안에서 하나로 탐지하고 런마다 원래 위치에 토큰을 놓는다. 이 방식은 기존 대응표로 각 런을 개별 복원할 수 있다. [Excel 구역과 글꼴 문법](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/c167a243-45ad-4def-816e-7032fb1adf5c)
 
-독립 리뷰에서 페이지 오프셋과 뒤 텍스트에 걸친 전화번호·주민번호가 원시 XML에 남는 것을 재현했다. 생성과 검증은 코드 포함 원시 문자열에 정형 규칙과 방 사전을 적용하고, 구역별 텍스트와 개별 런에는 NER도 적용한다. 원시 문자열에서 찾은 보호값이 편집 가능한 런 하나에 들어가면 다른 검출 결과와 합쳐 가리며 코드와 겹치면 파일을 차단한다. 글꼴명과 스타일명도 각각 NER까지 검사한다. [현재 사양과 제한](../specs/protected-runtime.md#파일-가명-사본과-복원)
+독립 리뷰에서 페이지 오프셋과 뒤 텍스트에 걸친 전화번호·주민번호가 원시 XML에 남는 것을 재현했다. 생성과 검증은 코드 포함 원시 문자열에 정형 규칙과 방 사전을 적용하고, 구역별 텍스트와 개별 런에는 NER도 적용한다. 원시 문자열에서 찾은 보호값이 편집 가능한 런 하나에 들어가면 다른 검출 결과와 합쳐 가리며 코드와 겹치면 파일을 차단한다. [현재 사양과 제한](../specs/protected-runtime.md#파일-가명-사본과-복원)
 
 워크시트의 사용자 지정 보기는 일반 머리말·바닥말과 동일하게 처리한다. 글꼴 크기는 1~3자리 정수로 된 1~409포인트를 허용한다. 색상은 6자리 RGB 또는 두 자리 테마 ID와 부호가 붙은 색조를 지원한다. Open XML의 두 자리 색조와 Excel VBA가 문서화한 세 자리 백분율을 처리한다. [사용자 지정 보기](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.customsheetview?view=openxml-3.0.1) · [Open XML 서식 코드](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.evenheader?view=openxml-3.0.1) · [VBA 서식 코드](https://learn.microsoft.com/en-us/office/vba/excel/concepts/workbooks-and-worksheets/formatting-and-vba-codes-for-headers-and-footers) · [Excel 글꼴 크기](https://support.microsoft.com/en-us/office/fonts/change-the-font-size)
+
+두 번째 리뷰에서 고정 NER이 Calibri·나눔고딕과 사용자 지정 보기의 GUID를 보호값으로 분류해 정상 머리말을 차단하는 것을 확인했다. 정규화 후 허용목록에 정확히 일치하는 글꼴명과 스타일명은 정형 규칙과 방 사전을 적용한다. 그 밖의 글꼴 인수는 각각 전체 검사를 받는다. 지정한 XML 위치에서 GUID 형식과 일치하는 사용자 지정 보기 식별자는 방 사전으로 확인하고 형식이 잘못된 값은 차단한다. [허용목록과 위치](../specs/protected-runtime.md#파일-가명-사본과-복원)
