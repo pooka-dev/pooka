@@ -1,11 +1,10 @@
 
 name: CI
 
+# TEMPORARY: automatic CI triggers are disabled to save GitHub Actions resources.
+# Run locally before pushing. Re-enable only with the user's approval (.claude/rules/branch-workflow.md).
 on:
-  push:
-    branches: [main, master, develop]
-  pull_request:
-    branches: [main, master, develop]
+  workflow_dispatch:
 
 jobs:
   lint:
