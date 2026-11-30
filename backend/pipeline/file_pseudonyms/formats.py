@@ -652,6 +652,7 @@ def _parts(
     observe_editor_metadata: ObserveEditorMetadata | None,
     inspect_preview: Callable[[str], None] | None,
     remove_xlsx_printer_settings: bool,
+    xlsx_comment: Callable[[bytes], bytes] | None,
 ) -> bytes:
     required, part_pattern = _PARTS[suffix]
     output = io.BytesIO()
@@ -753,6 +754,8 @@ def _parts(
                     path_values,
                 )
             )
+        if suffix == ".xlsx" and xlsx_comment is not None:
+            target.comment = xlsx_comment(source.comment)
 
         grouped_styles = (
             _grouped_integer_styles(read_part("xl/styles.xml"))
@@ -1636,6 +1639,7 @@ def rewrite(
     observe_editor_metadata: ObserveEditorMetadata | None = None,
     inspect_preview: Callable[[str], None] | None = None,
     remove_xlsx_printer_settings: bool = False,
+    xlsx_comment: Callable[[bytes], bytes] | None = None,
 ) -> bytes:
     suffix = suffix.lower()
     try:
@@ -1681,6 +1685,7 @@ def rewrite(
                 observe_editor_metadata=observe_editor_metadata,
                 inspect_preview=inspect_preview,
                 remove_xlsx_printer_settings=remove_xlsx_printer_settings,
+                xlsx_comment=xlsx_comment,
             )
     except (
         UnicodeError,
