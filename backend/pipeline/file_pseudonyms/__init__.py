@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from uuid import uuid4
 
-from pipeline.file_pseudonyms.formats import MAX_BYTES, Edits, FileProtectionError, rewrite
+from pipeline.file_pseudonyms.formats import MAX_BYTES, Edits, FileProtectionError, Span, rewrite
 
 TOKEN = re.compile(r"\[FILE_PII_[0-9a-f]{32}\]")
 RESERVED = re.compile(r"\[\s*file[ _-]*pii", re.IGNORECASE)
@@ -55,20 +55,21 @@ def _verified_spans(text: str, detect: Detector) -> Iterable[tuple[int, int]]:
 
 
 def _spans_across_runs(
-    text: str, detect: Detector, run_boundaries: tuple[int, ...]
+    text: str, detect: Detector, run_boundaries: tuple[int, ...], raw_spans: Sequence[Span] = ()
 ) -> Iterable[tuple[int, int]]:
-    if not run_boundaries:
+    if not run_boundaries and not raw_spans:
         return _verified_spans(text, detect)
 
-    candidates = list(_verified_spans(text, detect))
-    offset = 0
-    # Joining runs can hide a boundary used by a detector, for example digits after &P.
-    for limit in (*run_boundaries, len(text)):
-        candidates.extend(
-            (start + offset, end + offset)
-            for start, end in _verified_spans(text[offset:limit], detect)
-        )
-        offset = limit
+    candidates = [*raw_spans, *_verified_spans(text, detect)]
+    if run_boundaries:
+        offset = 0
+        # Joining runs can hide a boundary used by a detector, for example digits after &P.
+        for limit in (*run_boundaries, len(text)):
+            candidates.extend(
+                (start + offset, end + offset)
+                for start, end in _verified_spans(text[offset:limit], detect)
+            )
+            offset = limit
 
     merged: list[tuple[int, int]] = []
     for start, end in sorted(candidates):
@@ -85,7 +86,13 @@ def _check_size(data: bytes) -> None:
         raise FileProtectionError("파일이 비어 있거나 보호 크기 한도를 초과했습니다.")
 
 
-def _skip_text(text: str, mutable: bool, *, run_boundaries: tuple[int, ...] = ()) -> Edits:
+def _skip_text(
+    text: str,
+    mutable: bool,
+    *,
+    run_boundaries: tuple[int, ...] = (),
+    raw_spans: Sequence[Span] = (),
+) -> Edits:
     return []
 
 
@@ -110,21 +117,26 @@ def mask(
     inspected = 0
     working = Vault(vault.entries)
 
+    def check_input(text: str) -> None:
+        nonlocal inspected
+        inspected += len(text)
+        if inspected > _MAX_TEXT:
+            raise FileProtectionError("검사할 텍스트가 파일당 한도를 초과했습니다.")
+        if RESERVED.search(text):
+            raise FileProtectionError("문서에 예약된 파일 가명 표기가 있습니다.")
+
     def transform(
         text: str,
         mutable: bool,
         detector: Detector = detect,
         *,
         run_boundaries: tuple[int, ...] = (),
+        raw_spans: Sequence[Span] = (),
     ) -> Edits:
-        nonlocal changed, inspected
-        inspected += len(text)
-        if inspected > _MAX_TEXT:
-            raise FileProtectionError("검사할 텍스트가 파일당 한도를 초과했습니다.")
-        if RESERVED.search(text):
-            raise FileProtectionError("문서에 예약된 파일 가명 표기가 있습니다.")
+        nonlocal changed
+        check_input(text)
         edits = []
-        for start, end in _spans_across_runs(text, detector, run_boundaries):
+        for start, end in _spans_across_runs(text, detector, run_boundaries, raw_spans):
             if not mutable:
                 raise FileProtectionError("안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.")
             # Each original run needs an independently restorable replacement.
@@ -145,7 +157,13 @@ def mask(
             text = sequence
         transform(text, False, detect_structure or detect)
 
-    result = rewrite(data, suffix, transform, inspect_structure=inspect_structure)
+    def scan_header(text: str) -> Iterable[Span]:
+        check_input(text)
+        return _verified_spans(text, detect_structure or detect)
+
+    result = rewrite(
+        data, suffix, transform, inspect_structure=inspect_structure, scan_header=scan_header
+    )
     verify(
         result,
         suffix,
@@ -171,7 +189,13 @@ def verify(
     """Reparse the exact candidate output and reject residual values and foreign tokens."""
     _check_size(data)
 
-    def inspect(text: str, mutable: bool, *, run_boundaries: tuple[int, ...] = ()) -> Edits:
+    def inspect(
+        text: str,
+        mutable: bool,
+        *,
+        run_boundaries: tuple[int, ...] = (),
+        raw_spans: Sequence[Span] = (),
+    ) -> Edits:
         def inspect_gap(start: int, end: int) -> None:
             boundaries = tuple(offset - start for offset in run_boundaries if start < offset < end)
             _inspect_plain(text[start:end], detect, boundaries)
@@ -198,7 +222,18 @@ def verify(
             raise FileProtectionError("검사할 수 없는 가명 표기가 있습니다.")
         _inspect_plain(text, detect_structure or detect)
 
-    if rewrite(data, suffix, inspect, inspect_structure=inspect_structure) != data:
+    def scan_header(text: str) -> Iterable[Span]:
+        cursor = 0
+        for match in TOKEN.finditer(text):
+            _inspect_plain(text[cursor : match.start()], detect_structure or detect)
+            cursor = match.end()
+        _inspect_plain(text[cursor:], detect_structure or detect)
+        return ()
+
+    if (
+        rewrite(data, suffix, inspect, inspect_structure=inspect_structure, scan_header=scan_header)
+        != data
+    ):
         # A stripped comment, extra field, trailing payload or uninspected metadata must
         # not turn an arbitrary uploaded document into an apparently verified original.
         raise FileProtectionError("검사한 형식의 가명 사본이 아닙니다. 새 가명 사본을 만드세요.")
@@ -221,7 +256,13 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
     changed = 0
     unresolved = 0
 
-    def transform(text: str, mutable: bool, *, run_boundaries: tuple[int, ...] = ()) -> Edits:
+    def transform(
+        text: str,
+        mutable: bool,
+        *,
+        run_boundaries: tuple[int, ...] = (),
+        raw_spans: Sequence[Span] = (),
+    ) -> Edits:
         nonlocal changed, unresolved
         unresolved += len(RESERVED.findall(TOKEN.sub("", text)))
         edits = []
@@ -234,7 +275,12 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
                 edits.append((match.start(), match.end(), value))
         return edits
 
-    result = rewrite(data, suffix, transform)
+    def skip_header_edit() -> None:
+        nonlocal changed, unresolved
+        changed -= 1
+        unresolved += 1
+
+    result = rewrite(data, suffix, transform, skip_header_edit=skip_header_edit)
     _check_size(result)
     return result, Report(changed, unresolved)
 
