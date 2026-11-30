@@ -1323,6 +1323,7 @@ def _check_xlsx_optional_references(
             ):
                 raise _unsupported()
     elif name == "[Content_Types].xml":
+        image_defaults: set[str] = set()
         for node in root.iter():
             extension = node.get("Extension", "").casefold()
             mime = node.get("ContentType", "").casefold()
@@ -1332,6 +1333,9 @@ def _check_xlsx_optional_references(
                 and _XLSX_THUMB_TYPES.get(extension) == mime
             ):
                 _require_metadata_leaf(node, {"Extension", "ContentType"})
+                if extension in image_defaults:
+                    raise _unsupported()
+                image_defaults.add(extension)
             elif (
                 optional.cell_metadata_id is not None
                 and node.getparent() is root

@@ -23,10 +23,17 @@ _EXTRA_SAMPLE = "issue_200.xlsx"
 _EXTRA_DIGEST = "32e512823df1400714f025128e6184a1fa822fdc03a68139c5c01ed90c288e97"
 _SPREADSHEET = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _WORKSHEET = re.compile(r"xl/worksheets/sheet[0-9]+\.xml")
+_PATH_REFERENCE = re.compile(rb"pooka-xlsx-path-v1:[0-9a-f]{32}")
 _SAFE_PART = re.compile(
     r"\[(xl/(?:metadata\.xml|calcChain\.xml|workbook\.xml#absPath"
     r"|printerSettings/printerSettings[0-9]+\.bin"
     r"|worksheets/_rels/sheet[0-9]+\.xml\.rels))\]\Z"
+)
+_SAFE_MEMBER = re.compile(
+    r"(?:docProps/thumbnail\.(?:png|jpg|jpeg|emf|wmf)|docMetadata/LabelInfo\.xml"
+    r"|xl/(?:calcChain\.xml|metadata\.xml|drawings/(?:drawing[0-9]+\.xml|vmlDrawing[0-9]+\.vml)"
+    r"|tables/table[0-9]+\.xml|externalLinks/externalLink[0-9]+\.xml|comments[0-9]+\.xml)"
+    r"|customXml/item[0-9]+\.xml)"
 )
 
 
@@ -36,6 +43,11 @@ def _git(repo: Path, *args: str) -> str:
 
 def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _require(condition: bool, name: str, expectation: str) -> None:
+    if not condition:
+        raise RuntimeError(f"{name} failed the {expectation} check.")
 
 
 def _cells(archive: ZipFile) -> dict[str, list]:
@@ -62,7 +74,15 @@ def _blocked_at(error: Exception) -> str:
     while trace is not None:
         frame = trace.tb_frame
         function = frame.f_code.co_name
-        if function == "_xml":
+        if function == "_parts" and "roots" not in frame.f_locals:
+            member = getattr(frame.f_locals.get("part"), "filename", None)
+            if member is None:
+                reasons.append("ZIP structure or size limit")
+            elif _SAFE_MEMBER.fullmatch(member):
+                reasons.append(member)
+            else:
+                reasons.append("unsupported ZIP member")
+        elif function == "_xml":
             from lxml import etree
 
             node = frame.f_locals.get("node")
@@ -79,34 +99,61 @@ def _blocked_at(error: Exception) -> str:
         }:
             reasons.append(function)
         trace = trace.tb_next
-    return " / ".join(reasons) or type(error).__name__
+    return " / ".join(reasons) or "unclassified format rejection"
 
 
-def _assert_roundtrip(
-    source: bytes, copy: bytes, restored: bytes, removed: tuple[str, ...]
+def _check_roundtrip(
+    name: str,
+    source: bytes,
+    copy: bytes,
+    restored: bytes,
+    removed: tuple[str, ...],
+    path_references: dict[str, str],
 ) -> None:
     with (
         ZipFile(io.BytesIO(source)) as original,
         ZipFile(io.BytesIO(restored)) as recovered,
     ):
-        assert _cells(original) == _cells(recovered)
+        _require(_cells(original) == _cells(recovered), name, "restored cell equality")
         discarded = {name for name in removed if name in original.namelist()}
         original_binaries = [
-            original.read(name)
-            for name in discarded
-            if name.startswith(("docProps/thumbnail.", "xl/printerSettings/"))
+            raw
+            for part in discarded
+            if part.startswith(("docProps/thumbnail.", "xl/printerSettings/"))
+            if (raw := original.read(part))
         ]
-    for artifact in (copy, restored):
+    allowed_comment = b""
+    if path_references:
+        _require(
+            len(path_references) == 1 and "xl/workbook.xml#absPath" in removed,
+            name,
+            "room path reference count",
+        )
+        allowed_comment = next(iter(path_references)).encode("ascii")
+        _require(
+            bool(_PATH_REFERENCE.fullmatch(allowed_comment)),
+            name,
+            "opaque path reference",
+        )
+    binary_views = [(raw, base64.b64encode(raw)) for raw in original_binaries]
+    for artifact, comment in ((copy, allowed_comment), (restored, b"")):
         with ZipFile(io.BytesIO(artifact)) as output:
-            assert not discarded.intersection(output.namelist())
-            assert not output.comment
+            _require(
+                discarded.isdisjoint(output.namelist()), name, "removed ZIP members"
+            )
+            _require(output.comment == comment, name, "ZIP archive comment")
             for info in output.infolist():
-                assert not info.comment and not info.extra
+                _require(
+                    not info.comment and not info.extra, name, "ZIP member metadata"
+                )
                 data = output.read(info)
-                assert all(
-                    binary not in data and base64.b64encode(binary) not in data
-                    for binary in original_binaries
-                    if binary
+                _require(
+                    all(
+                        raw not in data and encoded not in data
+                        for raw, encoded in binary_views
+                    ),
+                    name,
+                    "discarded binary residue",
                 )
 
 
@@ -142,35 +189,50 @@ def _measure(scratch: Path, manifest: Path, *, printer_policy: str) -> dict:
     for name, expected in sorted(json.loads(manifest.read_text()).items()):
         entry = scratch.parent / "corpus" / name
         data = entry.read_bytes()
-        if _digest(data) != expected:
-            raise RuntimeError(f"Input SHA-256 mismatch for {name}.")
+        _require(_digest(data) == expected, name, "input SHA-256")
         vault = Vault()
         stage = "mask"
         try:
             copy, report = _operate(operations["mask"], data, vault, {})
-            assert copy
+            if not copy:
+                raise RuntimeError(f"{name} returned no bytes from mask.")
             stage = "verify"
             verified, _ = _operate(operations["verify"], copy, vault, {})
-            assert verified is None
+            _require(verified is None, name, "verify response")
             stage = "restore"
             recovered, recovery = _operate(operations["restore"], copy, vault, {})
-            assert (
-                recovered
-                and recovery.unresolved == 0
-                and report.changed == recovery.changed
+            if not recovered:
+                raise RuntimeError(f"{name} returned no bytes from restore.")
+            _require(
+                recovery.unresolved == 0 and report.changed == recovery.changed,
+                name,
+                "same-room token recovery",
             )
-            _assert_roundtrip(data, copy, recovered, report.removed_parts)
+            _check_roundtrip(
+                name,
+                data,
+                copy,
+                recovered,
+                report.removed_parts,
+                getattr(vault, "excel_paths", {}),
+            )
             results[name] = {"issued": True, "removed_parts": report.removed_parts}
         except FileProtectionError as error:
             if stage != "mask":
                 raise
-            assert not vault.entries
+            _require(
+                not vault.entries and not getattr(vault, "excel_paths", {}),
+                name,
+                "empty vault after rejection",
+            )
             results[name] = {"issued": False, "blocked_at": _blocked_at(error)}
-        assert _digest(entry.read_bytes()) == expected
+        _require(
+            _digest(entry.read_bytes()) == expected, name, "post-run input SHA-256"
+        )
 
     extra = scratch.parent / "corpus" / _EXTRA_SAMPLE
     data = extra.read_bytes()
-    assert _digest(data) == _EXTRA_DIGEST
+    _require(_digest(data) == _EXTRA_DIGEST, _EXTRA_SAMPLE, "input SHA-256")
     vault = Vault()
 
     def empty_detector(_: str) -> list[tuple[int, int]]:
@@ -183,10 +245,21 @@ def _measure(scratch: Path, manifest: Path, *, printer_policy: str) -> dict:
     else:
         verify(copy, ".xlsx", detect=empty_detector, vault=vault)
         restored, recovery = restore(copy, ".xlsx", vault=vault)
-        assert recovery.unresolved == 0
-        _assert_roundtrip(data, copy, restored, report.removed_parts)
+        _require(recovery.unresolved == 0, _EXTRA_SAMPLE, "same-room token recovery")
+        _check_roundtrip(
+            _EXTRA_SAMPLE,
+            data,
+            copy,
+            restored,
+            report.removed_parts,
+            getattr(vault, "excel_paths", {}),
+        )
         extra_result = {"issued": True}
-    assert _digest(extra.read_bytes()) == _EXTRA_DIGEST
+    _require(
+        _digest(extra.read_bytes()) == _EXTRA_DIGEST,
+        _EXTRA_SAMPLE,
+        "post-run input SHA-256",
+    )
     return {"files": results, "empty_detector_probe": {_EXTRA_SAMPLE: extra_result}}
 
 
@@ -311,7 +384,11 @@ def main() -> None:
             args.printer_policy,
         )
         for name, expected in {**hashes, _EXTRA_SAMPLE: _EXTRA_DIGEST}.items():
-            assert _digest((args.corpus / name).read_bytes()) == expected
+            _require(
+                _digest((args.corpus / name).read_bytes()) == expected,
+                name,
+                "post-run source SHA-256",
+            )
 
     before_issued = {name for name, item in before["files"].items() if item["issued"]}
     after_issued = {name for name, item in after["files"].items() if item["issued"]}

@@ -3038,6 +3038,31 @@ def test_xlsx_preserves_validated_dynamic_array_and_calc_chain(chain: str) -> No
                 assert properties is not None and properties.attrib["fDynamic"] == "1"
 
 
+def test_xlsx_printer_and_thumbnail_removal_keep_same_room_path_verification() -> None:
+    source = _xlsx_optional_sample(
+        _editor_workbook(path=_MAC_SAVE_PATH, printer="default"), (_XLSX_THUMB,)
+    )
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=_find, vault=vault)
+    assert set(report.removed_parts) == {_ABS_PATH, _PRINTER, _XLSX_THUMB}
+    assert len(vault.excel_paths) == 1
+    reference, path = next(iter(vault.excel_paths.items()))
+    assert XLSX_PATH_REFERENCE.fullmatch(reference)
+    assert path == _MAC_SAVE_PATH
+    verify(copy, ".xlsx", detect=_find, vault=vault)
+    with pytest.raises(FileProtectionError, match=r"\[xl/workbook\.xml#absPath\]"):
+        verify(copy, ".xlsx", detect=_find, vault=Vault(vault.entries))
+    restored, recovery = restore(copy, ".xlsx", vault=vault)
+    assert recovery.unresolved == 0 and recovery.changed == report.changed
+    for data, comment in ((copy, reference.encode("ascii")), (restored, b"")):
+        with ZipFile(io.BytesIO(data)) as archive:
+            _assert_no_private_zip_text(
+                archive, (_MAC_SAVE_PATH, _EDITOR_ACCOUNT, _XLSX_THUMB_MARKER), comment=comment
+            )
+            assert {_PRINTER, _XLSX_THUMB, _SHEET_RELS}.isdisjoint(archive.namelist())
+            assert b"absPath" not in archive.read(_WORKBOOK)
+
+
 @pytest.mark.parametrize("variant", ["canonical", "absolute"])
 def test_word_people_part_is_removed_and_author_tokens_roundtrip(
     variant: str, office_detectors: tuple[Detector, Detector]
