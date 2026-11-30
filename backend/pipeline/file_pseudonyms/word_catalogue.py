@@ -45,9 +45,19 @@ def integer(low: int, high: int) -> Parser:
     return parse
 
 
+@dataclass(frozen=True)
+class StructuralLiteral:
+    """After grammar validation, inspect explicit protected terms without numeric inference."""
+
+    parse: Parser
+
+    def __call__(self, value: str) -> tuple[str, ...]:
+        return self.parse(value)
+
+
 def hex_value(length: int) -> Parser:
     pattern = re.compile(rf"[0-9a-fA-F]{{{length}}}")
-    return lambda value: (value,) if pattern.fullmatch(value) else ()
+    return StructuralLiteral(lambda value: (value,) if pattern.fullmatch(value) else ())
 
 
 def calendar_date(value: str) -> bool:
@@ -63,10 +73,10 @@ def calendar_date(value: str) -> bool:
     return True
 
 
-def revision_id(value: str) -> tuple[str, ...]:
-    return (value,) if re.fullmatch(r"[0-9A-Fa-f]{8}", value) and not calendar_date(value) else ()
+revision_id = hex_value(8)
 
 
+@StructuralLiteral
 def paragraph_id(value: str) -> tuple[str, ...]:
     return (value,) if revision_id(value) and int(value, 16) < 0x80000000 else ()
 
@@ -78,16 +88,19 @@ def guid(value: str) -> tuple[str, ...]:
     return value, "".join(groups), *groups
 
 
+@StructuralLiteral
 def color(value: str) -> tuple[str, ...]:
     return (value,) if value == "auto" else hex_value(6)(value)
 
 
+@StructuralLiteral
 def hwp_rgb(value: str) -> tuple[str, ...]:
     if re.fullmatch(r"#[0-9a-fA-F]{6}", value):
         return value, value[1:]
     return ()
 
 
+@StructuralLiteral
 def hwp_color(value: str) -> tuple[str, ...]:
     return (value,) if value == "none" else hwp_rgb(value)
 
@@ -167,7 +180,6 @@ def _rules():
     )
     for part, path in stories:
         p = tuple(W + name for name in path.split("/"))
-        add(part, p, **{W14 + "paraId": paragraph_id, W14 + "textId": paragraph_id})
         add(part, (*p, W + "r", W16SE + "symEx"), **{W16SE + "font": _font})
     for part, base in [
         *((part, path + "/r/rPr") for part, path in stories),
@@ -316,6 +328,9 @@ def _rules():
     ref = (H + "head", H + "refList")
     para = (*ref, H + "paraProperties", H + "paraPr")
     char = (*ref, H + "charProperties", H + "charPr")
+    add(head, (*ref, H + "styles", H + "style"), langID=_LANG_ID)
+    for collection, kind in (("numberings", "numbering"), ("bullets", "bullet")):
+        add(head, (*ref, H + collection, H + kind, H + "paraHead"), charPrIDRef=char_reference)
     add(
         head,
         (*para, H + "align"),
@@ -390,6 +405,10 @@ def char_reference(value: str) -> tuple[str, ...]:
     return unsigned(value)
 
 
+def table_id(value: str) -> tuple[str, ...]:
+    return unsigned(value) if re.fullmatch(r"[0-9]{1,10}", value) else ()
+
+
 def num_reference(value: str) -> tuple[str, ...]:
     return integer(0, 2**31 - 1)(value)
 
@@ -399,6 +418,7 @@ class References:
     chars: Counter[str] = field(default_factory=Counter)
     nums: Counter[str] = field(default_factory=Counter)
     abstracts: Counter[str] = field(default_factory=Counter)
+    tables: Counter[str] = field(default_factory=Counter)
     links: dict[str, str] = field(default_factory=dict)
 
     @staticmethod
@@ -446,6 +466,13 @@ class References:
             == "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"
         )
 
+    def load_tables(self, section: etree._Element) -> None:
+        if section.tag != S + "sec":
+            raise FileProtectionError("검사할 수 없는 한컴 본문 부품입니다.")
+        for table in section.iter(P + "tbl"):
+            if values := table_id(table.get("id", "")):
+                self.tables[values[-1]] += 1
+
     def load(self, root: etree._Element) -> None:
         if root.tag == H + "head":
             for node in root.iterfind(f"{H}refList/{H}charProperties/{H}charPr"):
@@ -468,11 +495,19 @@ class References:
                         self.links[values[-1]] = target[-1]
 
     def valid(self, parser: Parser, canonical: str) -> bool:
+        if parser is table_id:
+            return self.tables[canonical] == 1
         if parser is char_reference:
             return self.chars[canonical] == 1
         if parser is num_reference and canonical != "0":
             return self.nums[canonical] == 1 and self.abstracts[self.links.get(canonical, "")] == 1
         return True
+
+
+_NO_CHAR_STYLE = StructuralLiteral(enum("4294967295"))
+_PAPER_CODE = enum(*(str(code) for code in range(1, 119) if code not in {48, 49}))
+_LANG_ID = integer(0, 65535)
+_PARAGRAPH_IDS = {W14 + "paraId": paragraph_id, W14 + "textId": paragraph_id}
 
 
 _ROWS = _rules()
@@ -529,6 +564,15 @@ def measurement_limit(node: etree._Element, key: str) -> int | None:
     return _MEASUREMENT_LIMITS.get((node.tag, key))
 
 
+_WORD_STORIES = {
+    "word/document.xml",
+    "word/header*.xml",
+    "word/footer*.xml",
+    "word/comments.xml",
+    "word/footnotes.xml",
+    "word/endnotes.xml",
+}
+
 _RSID_ATTRS = {
     W + element: {W + key: revision_id for key in keys}
     for element, keys in {
@@ -562,10 +606,22 @@ class Part:
         rows = _ROWS.get((self.name, path), {})
         if self.name.startswith("word/") and node.tag in _RSID_ATTRS:
             rows = rows | _RSID_ATTRS[node.tag]
-        if node.tag == W + "p":
-            for key in (W14 + "paraId", W14 + "textId"):
-                if key not in rows and key in node.attrib and not paragraph_id(node.attrib[key]):
-                    raise FileProtectionError(f"검사할 수 없는 문단 식별자입니다. [{self.name}]")
+        if node.tag == W + "p" and self.name in _WORD_STORIES:
+            rows = rows | _PARAGRAPH_IDS
+        elif node.tag == W + "pgSz" and self.name in _WORD_STORIES:
+            rows = rows | {W + "code": _PAPER_CODE}
+        elif (
+            node.tag == H + "paraHead"
+            and "charPrIDRef" in rows
+            and node.get("charPrIDRef") == "4294967295"
+        ):
+            rows = rows | {"charPrIDRef": _NO_CHAR_STYLE}
+        elif node.tag == P + "tbl" and self.name == "Contents/section*.xml":
+            rows = rows | {"id": table_id}
+        if node.tag in (H + "paraHead", H + "style"):
+            key = "charPrIDRef" if node.tag == H + "paraHead" else "langID"
+            if key in node.attrib and key not in rows:
+                raise FileProtectionError(f"검사할 수 없는 한컴 헤더 속성입니다. [{self.name}]")
         if W + "count" in rows and (count := node.get(W + "count")) is not None:
             parsed = rows[W + "count"](count)
             if not parsed or len(node.findall(W + "lsdException")) > int(parsed[-1]):

@@ -367,22 +367,19 @@ _THEME_FONT_SCRIPTS = {
     "Thai",
 }
 _WORD_DIMENSIONS = {
-    _W + "pgSz": {"w", "h", "code"},
+    _W + "pgSz": {"w", "h"},
     _W + "pgMar": {"top", "right", "bottom", "left", "header", "footer", "gutter"},
     _W + "spacing": {"before", "after", "line"},
     _W + "ind": {"left", "right", "start", "end", "hanging", "firstLine"},
 }
 _HWP_NUMERIC_ATTRIBUTES = {
     _HH + "charPr": {"height"},
-    _HH + "paraHead": {"charPrIDRef"},
     _HH + "lineSpacing": {"value"},
-    _HH + "style": {"langID"},
     _HP + "secPr": {"spaceColumns"},
     _HP + "pagePr": {"width", "height"},
     _HP + "margin": {"header", "footer", "left", "right", "top", "bottom"},
     _HP + "noteSpacing": {"betweenNotes", "belowLine", "aboveLine"},
     _HP + "noteLine": {"length"},
-    _HP + "tbl": {"id"},
     _HP + "sz": {"width"},
     _HP + "outMargin": {"bottom"},
     _HP + "inMargin": {"left", "right"},
@@ -865,7 +862,10 @@ def _parts(
         labels = excel_numbers.IdentifierLabel.NONE
         for name in names:
             if word_catalogue.is_story(name):
-                labels |= word_catalogue.story_labels(root_for(name))
+                story = root_for(name)
+                labels |= word_catalogue.story_labels(story)
+                if suffix == ".hwpx":
+                    references.load_tables(story)
         if (
             suffix == ".hwpx"
             and "Contents/header.xml" in names
@@ -1230,7 +1230,7 @@ def _inspect_word_value(
     if not digits.isascii() or not digits.isdecimal():
         return
     limit = word_catalogue.measurement_limit(node, key)
-    if limit is not None and word_catalogue.calendar_date(value):
+    if word_catalogue.calendar_date(value) or word_catalogue.calendar_date(digits.lstrip("0")):
         raise FileProtectionError("문서 구조 속성에 날짜 형태의 값이 있습니다.")
     if len(digits) >= 9 or (limit is not None and int(digits) > limit):
         inspect_structure(value, unrecognized=True, value=True, path_value=True)
@@ -1477,7 +1477,7 @@ def _remove_word_document_ids(
         ):
             raise _unsupported("word/settings.xml")
         for view in views:
-            _inspect_typed_value(view, inspect_structure)
+            inspect_structure(view, term_only=True, value=True, path_value=True)
         ids.append(value)
         if uri == word_catalogue.W15:
             guid = value[1:-1]
@@ -2498,8 +2498,12 @@ def _xml(
                 inspect_name(qname)
             exact = _exact_editor_attribute(node, name, key)
             if key in word_attributes and word_part:
-                for view in word_part.views(word_attributes[key], val):
-                    _inspect_word_value(node, key, view, inspect_structure, word_labels)
+                parser = word_attributes[key]
+                for view in word_part.views(parser, val):
+                    if isinstance(parser, word_catalogue.StructuralLiteral):
+                        inspect_structure(view, term_only=True, value=True, path_value=True)
+                    else:
+                        _inspect_word_value(node, key, view, inspect_structure, word_labels)
                 continue
             typed_views = excel_catalogue.typed_attribute(path, node, key, val, format_refs)
             if typed_views is None and theme_path:

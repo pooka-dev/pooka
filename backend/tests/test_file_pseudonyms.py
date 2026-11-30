@@ -6307,12 +6307,15 @@ def test_hwpx_border_width_and_font_require_exact_values():
 
 @pytest.mark.parametrize("attribute", ["w:rsidR", "w14:paraId"])
 @pytest.mark.parametrize("value", ["20010203", "21234567"])
-def test_word_id_blocks_date_and_local_phone_inside_hex_grammar(attribute, value):
+def test_word_hex_identifier_keeps_decimal_looking_value(attribute, value, pinned_ner_manifest):
     source = _docx(
         f'<w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" {attribute}="{value}"/>'
     )
+    request = FileProtectionInput(operation="mask", format="docx", data="")
+    copy, _ = service._operate(request, source, Vault(), {})
+    assert copy
     with pytest.raises(FileProtectionError):
-        mask(source, ".docx", detect=lambda _: [], vault=Vault())
+        service._operate(request, source, Vault(), {value: "PRIVATE"})
 
 
 def test_word_numbering_reference_requires_unique_number_and_abstract_definition():
@@ -6422,7 +6425,7 @@ def test_word_and_hancom_catalogue_protected_product_roundtrip(pinned_ner_manife
 @pytest.mark.parametrize(
     "key,value",
     [
-        ("val", "{DEADBEEF-CAFE-BABE-DEAD-01000009876A}"),
+        ("val", "{DEADBEEF-CAFE-BABE-DEAD-01000009876G}"),
         ("val", "DEADBEEF-CAFE-BABE-DEAD-123456789ABC"),
     ],
 )
@@ -6592,7 +6595,7 @@ def test_nested_word_revision_ids_keep_exact_grammar(body, pinned_ner_manifest):
     req = FileProtectionInput(operation="mask", format="docx", data="")
     copy, _ = service._operate(req, _docx(body), Vault(), {})
     assert copy
-    for invalid in ("00AB12C", "00AB12CG", "19900101"):
+    for invalid in ("00AB12C", "00AB12CG", "123456789"):
         with pytest.raises(FileProtectionError):
             mask(
                 _docx(body.replace("00AB12CD", invalid)),
@@ -6669,3 +6672,151 @@ def test_xlsx_surrogate_requires_saved_one_and_local_sum_input(stored, in_sum, v
     else:
         with pytest.raises(FileProtectionError):
             inspect()
+
+
+@pytest.mark.parametrize(
+    "name,value", [("Times New Roman", "02020603050405020304"), ("Cambria", "02040503050406030204")]
+)
+def test_stock_font_numeric_panose_is_hex(name, value, pinned_ner_manifest):
+    part = f'<w:fonts xmlns:w="{_WORD[1:-1]}"><w:font w:name="{name}"><w:panose1 w:val="{value}"/></w:font></w:fonts>'.encode()
+    req = FileProtectionInput(operation="mask", format="docx", data="")
+    copy, _ = service._operate(
+        req, _with_office_parts(_docx("<w:p/>"), {"word/fontTable.xml": part}), Vault(), {}
+    )
+    assert copy
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert value.encode() in archive.read("word/fontTable.xml")
+
+
+@pytest.mark.parametrize("header", [False, True])
+@pytest.mark.parametrize("container", ["sdt", "table"])
+def test_nested_paragraph_ids_are_hex_across_word_stories(header, container, pinned_ner_manifest):
+    paragraph = '<w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" w14:paraId="25452269" w14:textId="7FFFFFFF"/>'
+    body = (
+        f"<w:sdt><w:sdtContent>{paragraph}</w:sdtContent></w:sdt>"
+        if container == "sdt"
+        else f"<w:tbl><w:tr><w:tc><w:tbl><w:tr><w:tc>{paragraph}</w:tc></w:tr></w:tbl></w:tc></w:tr></w:tbl>"
+    )
+    source = (
+        _with_office_parts(
+            _docx("<w:p/>"),
+            {"word/header1.xml": f'<w:hdr xmlns:w="{_WORD[1:-1]}">{body}</w:hdr>'.encode()},
+        )
+        if header
+        else _docx(body)
+    )
+    copy, _ = service._operate(
+        FileProtectionInput(operation="mask", format="docx", data=""), source, Vault(), {}
+    )
+    assert copy
+
+
+def _hwpx_numeric_attribute(tag, key, value, label="문서"):
+    base = _hwpx_sample()
+    with ZipFile(io.BytesIO(base)) as archive:
+        roots = {
+            name: etree.fromstring(archive.read(name))
+            for name in ("Contents/section0.xml", "Contents/header.xml")
+        }
+    roots["Contents/section0.xml"].find(".//{*}t").text = label
+    node = next(n for root in roots.values() for n in root.findall(".//{*}" + tag))
+    node.set(key, value)
+    return _with_office_parts(base, {name: etree.tostring(root) for name, root in roots.items()})
+
+
+@pytest.mark.parametrize("field", ["page", "language", "char", "table"])
+@pytest.mark.parametrize(
+    "value,label",
+    [("1012345678", "문서"), ("21234567", "문서"), ("1311111475", "계좌번호"), ("900101", "문서")],
+)
+def test_structural_codes_reject_disguised_identifiers(field, value, label):
+    if field == "page":
+        suffix = ".docx"
+        source = _docx(
+            f'<w:p><w:r><w:t>{label}</w:t></w:r></w:p><w:sectPr><w:pgSz w:code="{value}"/></w:sectPr>'
+        )
+    else:
+        suffix = ".hwpx"
+        tag, key = {
+            "language": ("style", "langID"),
+            "char": ("paraHead", "charPrIDRef"),
+            "table": ("tbl", "id"),
+        }[field]
+        source = _hwpx_numeric_attribute(tag, key, value, label)
+    with pytest.raises(FileProtectionError):
+        mask(source, suffix, detect=_header_rules, vault=Vault())
+
+
+def test_table_ids_unique_across_sections():
+    base = _hwpx_sample()
+    with ZipFile(io.BytesIO(base)) as archive:
+        section = etree.fromstring(archive.read("Contents/section0.xml"))
+    section.find(".//{*}tbl").set("id", "01001")
+    source = _with_office_parts(base, {"Contents/section1.xml": etree.tostring(section)})
+    with pytest.raises(FileProtectionError, match="구조 속성"):
+        mask(source, ".hwpx", detect=lambda _: [], vault=Vault())
+
+
+@pytest.mark.parametrize("value,valid", [("0", True), ("4294967295", True), ("4294967294", False)])
+def test_header_numbering_requires_char_style_or_absent_sentinel(value, valid):
+    source = _hwpx_numeric_attribute("paraHead", "charPrIDRef", value)
+    if valid:
+        assert mask(source, ".hwpx", detect=lambda _: [], vault=Vault())[0]
+    else:
+        with pytest.raises(FileProtectionError, match="구조 속성"):
+            mask(source, ".hwpx", detect=lambda _: [], vault=Vault())
+
+
+@pytest.mark.parametrize("suffix", [".docx", ".hwpx"])
+def test_legacy_measurement_branch_uses_document_label(suffix):
+    def source(label):
+        if suffix == ".hwpx":
+            return _hwpx_numeric_attribute("outMargin", "bottom", "1311111475", label)
+        return _docx(
+            f'<w:p><w:pPr><w:ind w:left="1311111475"/></w:pPr><w:r><w:t>{label}</w:t></w:r></w:p>'
+        )
+
+    assert mask(source("문서"), suffix, detect=_header_rules, vault=Vault())[0]
+    with pytest.raises(FileProtectionError, match="가릴 값"):
+        mask(source("계좌번호"), suffix, detect=_header_rules, vault=Vault())
+
+
+@pytest.mark.parametrize("value", ["19900101", "900101", "00900101"])
+def test_note_line_rejects_decimal_date(value):
+    with pytest.raises(FileProtectionError):
+        mask(
+            _hwpx_numeric_attribute("noteLine", "length", value),
+            ".hwpx",
+            detect=lambda _: [],
+            vault=Vault(),
+        )
+
+
+@pytest.mark.parametrize(
+    "value,valid", [("1", True), ("118", True), ("48", False), ("49", False), ("119", False)]
+)
+def test_word_page_size_checks_paper_code(value, valid):
+    source = _docx(f'<w:sectPr><w:pgSz w:code="{value}"/></w:sectPr>')
+    if valid:
+        assert mask(source, ".docx", detect=lambda _: [], vault=Vault())[0]
+    else:
+        with pytest.raises(FileProtectionError, match="구조 속성"):
+            mask(source, ".docx", detect=lambda _: [], vault=Vault())
+
+
+@pytest.mark.parametrize("value,valid", [("1042", True), ("65535", True), ("65536", False)])
+def test_hancom_style_language_id_range(value, valid):
+    source = _hwpx_numeric_attribute("style", "langID", value)
+    if valid:
+        assert mask(source, ".hwpx", detect=lambda _: [], vault=Vault())[0]
+    else:
+        with pytest.raises(FileProtectionError, match="구조 속성"):
+            mask(source, ".hwpx", detect=lambda _: [], vault=Vault())
+
+
+@pytest.mark.parametrize("value", ["-0", "4294967296", "00A1001"])
+def test_table_id_requires_unsigned_decimal_syntax(value):
+    with pytest.raises(FileProtectionError, match="구조 속성"):
+        mask(
+            _hwpx_numeric_attribute("tbl", "id", value), ".hwpx", detect=lambda _: [], vault=Vault()
+        )
