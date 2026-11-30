@@ -1,0 +1,8 @@
+{
+  "repository": "https://github.com/pooka-dev/veilkit-oss.git",
+  "commit": "8dd79a70986f6e15f5db8ddc2a92af869746e9ff",
+  "version": "0.1.0",
+  "sha256": "2c1c728bbd45803b9f0e5b859a5dad0c49b2e7d13b3c522b89f3e2838dbd6e3c",
+  "localOnly": true,
+  "officeKnownValues": true
+}
