@@ -265,6 +265,8 @@ def mask(
                 editor_terms.reject_exact(text)
             elif value and (term_only or sequence is not None):
                 editor_terms.reject_residue(text)
+        if path_value and (term_only or sequence is not None) and path_terms is not None:
+            path_terms.reject_residue(text)
         if term_only:
             check_input(text)
             return
@@ -448,6 +450,8 @@ def verify(
                 editor_terms.reject_exact(text)
             elif value and (term_only or sequence is not None):
                 editor_terms.reject_residue(text)
+        if path_value and (term_only or sequence is not None) and path_terms is not None:
+            path_terms.reject_residue(text)
         if term_only:
             return
         if sequence is not None and has_protected_term is not None:

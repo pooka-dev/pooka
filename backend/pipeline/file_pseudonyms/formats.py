@@ -824,6 +824,7 @@ def _parts(
                         updated.get(rels_name) or read_part(rels_name), rels_name
                     )
             excel = _ExcelPackage(workbook, relations, names)
+            # Validate the record before registering its identifiers as forced terms.
             if omit_excel_revision and (
                 identifiers := _remove_excel_revision(workbook, inspect_structure)
             ):
@@ -1192,13 +1193,7 @@ def _inspect_typed_value(
     value: str, inspect_structure: InspectStructure, *, exact: bool = False
 ) -> None:
     alternatives, identifier = excel_numbers.identifier_views(value)
-    inspect_structure(
-        value,
-        value=True,
-        sensitive=identifier,
-        exact=exact,
-        path_value=exact or excel_catalogue.exact_decimal(value) is not None,
-    )
+    inspect_structure(value, value=True, sensitive=identifier, exact=exact, path_value=True)
     for alternate in alternatives:
         inspect_structure(alternate, value=True, exact=exact, path_value=True)
 
@@ -1208,7 +1203,7 @@ def _inspect_tint(value: str, inspect_structure: InspectStructure) -> None:
     if not re.fullmatch(r"[0-9]{9,64}", fraction):
         _inspect_typed_value(value, inspect_structure)
         return
-    inspect_structure(value, term_only=True, value=True)
+    inspect_structure(value, term_only=True, value=True, path_value=True)
     _inspect_typed_value(whole, inspect_structure)
     if len(fraction) == 13 or (
         fraction.startswith(("0", "82"))
@@ -2424,7 +2419,7 @@ def _xml(
                 if excel_catalogue.is_validation_uid(path, key) and (
                     sequence := _EXCEL_SEQUENCE_UID.fullmatch(val)
                 ):
-                    inspect_structure(val, sequence=sequence[1], value=True)
+                    inspect_structure(val, sequence=sequence[1], value=True, path_value=True)
                 else:
                     for view in typed_views:
                         if key == "tint":
@@ -2433,7 +2428,7 @@ def _xml(
                             _inspect_typed_value(view, inspect_structure, exact=exact)
                 if excel_catalogue.is_protection_binary(path, key):
                     for view in excel_catalogue.protection_text_views(val):
-                        inspect_structure(view, value=True, unrecognized=True)
+                        inspect_structure(view, value=True, unrecognized=True, path_value=True)
             elif custom_view and key == "guid":
                 inspect_structure(val, term_only=True, value=True)
             elif attribute == "TargetMode":
