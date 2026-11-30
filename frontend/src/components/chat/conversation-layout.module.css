@@ -81,9 +81,22 @@
 }
 
 .roomList {
+  container: pooka-room-list / size;
   --room-row: var(--pooka-room-row, 2rem);
   width: min(var(--pooka-room-width, 15rem), 40cqi);
   max-width: 100%;
+}
+
+@container pooka-room-list (max-height: 17rem) {
+  .sidebarBody {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .roomEntries {
+    flex: 0 0 auto;
+    overflow: visible;
+  }
 }
 
 .roomList[role="dialog"] {

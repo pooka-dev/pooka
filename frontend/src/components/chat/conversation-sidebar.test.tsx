@@ -6,10 +6,11 @@ import { useChatSidebarStore } from "@/stores";
 import messages from "../../../messages/en.json";
 import { ConversationSidebar } from "./conversation-sidebar";
 
-const { renameConversation, fetchConversations, fetchShares } = vi.hoisted(() => ({
+const { renameConversation, fetchConversations, fetchShares, startNewChat } = vi.hoisted(() => ({
   renameConversation: vi.fn(),
   fetchConversations: vi.fn(),
   fetchShares: vi.fn(),
+  startNewChat: vi.fn(),
 }));
 
 vi.mock("@/hooks", () => ({
@@ -23,10 +24,17 @@ vi.mock("@/hooks", () => ({
         created_at: "2026-11-26T00:00:00Z",
         is_archived: false,
       },
+      {
+        id: "room-2",
+        title: "Previous supplier",
+        created_at: "2026-11-25T00:00:00Z",
+        is_archived: true,
+      },
     ],
     currentConversationId: "room-1",
     fetchConversations,
     renameConversation,
+    startNewChat,
   }),
 }));
 
@@ -35,7 +43,7 @@ beforeEach(() => {
   useChatSidebarStore.getState().close();
 });
 
-function renderSidebar(withDrawerOpener = false) {
+function renderSidebar(withDrawerOpener = false, onSchedule?: () => void) {
   render(
     <NextIntlClientProvider
       locale="en"
@@ -47,10 +55,41 @@ function renderSidebar(withDrawerOpener = false) {
           Open conversation list
         </button>
       )}
-      <WorkspaceCopyProvider value="en"><ConversationSidebar /></WorkspaceCopyProvider>
+      <WorkspaceCopyProvider value="en"><ConversationSidebar onSchedule={onSchedule} /></WorkspaceCopyProvider>
     </NextIntlClientProvider>,
   );
 }
+
+it("keeps the selected list when moving from the sidebar to its drawer", async () => {
+  const onSchedule = vi.fn();
+  renderSidebar(true, onSchedule);
+  const sidebar = within(screen.getByRole("complementary", { name: "Conversations" }));
+  const navigation = within(sidebar.getByRole("navigation", { name: "Chat views" }));
+  expect(navigation.getByRole("button", { name: "Conversations" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(navigation.getByRole("button", { name: "Archived" }));
+  expect(sidebar.getByRole("button", { name: "Previous supplier", exact: true })).toBeVisible();
+  expect(sidebar.queryByRole("button", { name: "Supply notices", exact: true })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Open conversation list" }));
+  const drawer = within(await screen.findByRole("dialog", { name: "Conversations" }));
+  expect(drawer.getByRole("button", { name: "Archived" })).toHaveAttribute("aria-pressed", "true");
+  expect(drawer.getByText("Archived conversations")).toBeVisible();
+  fireEvent.click(drawer.getByRole("button", { name: "Schedules" }));
+  expect(onSchedule).toHaveBeenCalledOnce();
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Conversations" })).toBeNull());
+});
+
+it("returns to recent conversations when starting a chat from the archived drawer", async () => {
+  renderSidebar(true);
+  fireEvent.click(screen.getByRole("button", { name: "Open conversation list" }));
+  const drawer = within(await screen.findByRole("dialog", { name: "Conversations" }));
+  fireEvent.click(drawer.getByRole("button", { name: "Archived", exact: true }));
+  fireEvent.click(drawer.getByRole("button", { name: "New Chat", exact: true }));
+  expect(startNewChat).toHaveBeenCalledOnce();
+  const sidebar = within(await screen.findByRole("complementary", { name: "Conversations" }));
+  expect(sidebar.getByRole("button", { name: "Conversations", exact: true })).toHaveAttribute("aria-pressed", "true");
+  expect(sidebar.getByRole("button", { name: "Supply notices", exact: true })).toBeVisible();
+});
 
 async function selectAction(menu: HTMLElement, name: string) {
   menu.focus();

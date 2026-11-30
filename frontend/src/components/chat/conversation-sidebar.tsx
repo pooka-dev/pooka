@@ -27,6 +27,7 @@ import { useChatSidebarStore, useCliRunGuardStore } from "@/stores";
 import {
   Archive,
   ArchiveRestore,
+  Clock,
   MessageSquare,
   Ellipsis,
   Pencil,
@@ -34,6 +35,7 @@ import {
   SquarePen,
   Trash2,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import { APP_NAME, ROUTES } from "@/lib/constants";
 import { GuardedLink } from "@/components/layout/guarded-link";
@@ -128,12 +130,11 @@ function ConversationItem({
           title={`${displayTitle} · ${date}`}
           className={cn(
             styles.roomAction,
-            "text-body focus-visible:outline-ring flex min-w-0 items-center gap-2 rounded-md py-0.5 pr-1 pl-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2",
+            "text-body focus-visible:outline-ring flex min-w-0 items-center rounded-md py-0.5 pr-1 pl-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2",
             isActive && "font-semibold",
           )}
           onClick={onSelect}
         >
-          <MessageSquare className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
           <span className="truncate">{displayTitle}</span>
         </button>
       )}
@@ -228,6 +229,8 @@ interface ConversationListProps {
   onRename: (id: string, title: string) => void;
   onNavigate?: () => void;
   onLoadMore?: () => void;
+  view: ConversationView;
+  onView: (view: ConversationView) => void;
   scheduleActive?: boolean;
   onSchedule?: () => void;
   onShowConversations?: () => void;
@@ -244,12 +247,13 @@ function ConversationList({
   onRename,
   onNavigate,
   onLoadMore,
+  view,
+  onView,
   scheduleActive,
   onSchedule,
   onShowConversations,
 }: ConversationListProps) {
   const t = useTranslations("chat");
-  const [view, setView] = useState<ConversationView>("active");
   const [shareConversationId, setShareConversationId] = useState<string | null>(null);
   const shareOpener = useRef<HTMLButtonElement | null>(null);
 
@@ -277,73 +281,80 @@ function ConversationList({
     onNavigate?.();
   };
 
+  function loadMore(list: HTMLElement) {
+    if (!isLoading && list.scrollHeight - list.scrollTop - list.clientHeight < 100) {
+      onLoadMore?.();
+    }
+  }
+
   const isArchivedView = view === "archived";
   const ui = useWorkspaceText();
 
   return (
     <>
-      <div className="px-2 pt-1 pb-1.5">
-        <div className="border-workspace-divider flex flex-wrap items-stretch gap-x-3 border-b px-2">
-          <ViewTab
+      <div className={cn(styles.sidebarBody, "scrollbar-thin flex min-h-0 flex-1 flex-col")}
+        onScroll={(event) => loadMore(event.currentTarget)}>
+        <nav aria-label={ui("채팅 탐색")} className="grid shrink-0 gap-0.5 px-2 pt-2">
+          <SidebarDestination
+            icon={MessageSquare}
             label={t("conversations")}
             active={!scheduleActive && view === "active"}
-            onClick={() => { setView("active"); onShowConversations?.(); }}
+            onClick={() => { onView("active"); onShowConversations?.(); }}
           />
-          <ViewTab
+          <SidebarDestination
+            icon={Archive}
             label={ui("Archived")}
             active={!scheduleActive && view === "archived"}
-            onClick={() => { setView("archived"); onShowConversations?.(); }}
+            onClick={() => { onView("archived"); onShowConversations?.(); }}
           />
           {onSchedule && (
-            <ViewTab label={ui("예약")} active={!!scheduleActive} onClick={() => {
+            <SidebarDestination icon={Clock} label={ui("예약")} active={!!scheduleActive} onClick={() => {
               onSchedule();
               onNavigate?.();
             }} />
           )}
-        </div>
-      </div>
+        </nav>
 
-      <div
-        className="flex-1 scrollbar-thin overflow-y-auto px-3 pb-3"
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          if (!isLoading && el.scrollHeight - el.scrollTop - el.clientHeight < 100) {
-            onLoadMore?.();
-          }
-        }}
-      >
-        {isLoading && conversations.length === 0 ? (
-          <div className="space-y-2 py-2">
-            {[1, 2, 3, 4].map((i) => (
-              <Skeleton key={i} className="h-control w-full rounded-md" />
-            ))}
-          </div>
-        ) : visible.length === 0 ? (
-          <div className="px-2 py-3">
-            <p className="text-meta text-muted-foreground">
-              {isArchivedView ? ui("No archived conversations") : t("noConversations")}
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-0.5">
-            {visible.map((conversation) => (
-              <ConversationItem
-                key={conversation.id}
-                conversation={conversation}
-                isActive={conversation.id === currentConversationId}
-                onSelect={() => handleSelect(conversation.id)}
-                onDelete={() => onDelete(conversation.id)}
-                onArchive={() => onArchive(conversation.id)}
-                onUnarchive={() => onUnarchive(conversation.id)}
-                onRename={(title) => onRename(conversation.id, title)}
-                onShare={(opener) => {
-                  shareOpener.current = opener;
-                  setShareConversationId(conversation.id);
-                }}
-              />
-            ))}
-          </div>
-        )}
+        <p className="text-meta text-muted-foreground mt-4 shrink-0 px-4 pb-1 wrap-anywhere">
+          {ui(isArchivedView ? "보관된 대화" : "최근 대화")}
+        </p>
+        <div
+          className={cn(styles.roomEntries, "scrollbar-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3")}
+          onScroll={(event) => loadMore(event.currentTarget)}
+        >
+          {isLoading && conversations.length === 0 ? (
+            <div className="space-y-2 py-2">
+              {[1, 2, 3, 4].map((i) => (
+                <Skeleton key={i} className="h-control w-full rounded-md" />
+              ))}
+            </div>
+          ) : visible.length === 0 ? (
+            <div className="px-2 py-3">
+              <p className="text-meta text-muted-foreground">
+                {isArchivedView ? ui("No archived conversations") : t("noConversations")}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-0.5">
+              {visible.map((conversation) => (
+                <ConversationItem
+                  key={conversation.id}
+                  conversation={conversation}
+                  isActive={conversation.id === currentConversationId}
+                  onSelect={() => handleSelect(conversation.id)}
+                  onDelete={() => onDelete(conversation.id)}
+                  onArchive={() => onArchive(conversation.id)}
+                  onUnarchive={() => onUnarchive(conversation.id)}
+                  onRename={(title) => onRename(conversation.id, title)}
+                  onShare={(opener) => {
+                    shareOpener.current = opener;
+                    setShareConversationId(conversation.id);
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </div>
       </div>
       {shareConversationId && (
         <ShareDialog
@@ -373,6 +384,7 @@ export function ConversationSidebar({ className, width, scheduleActive, onSchedu
   const roomWidth = useWorkspaceViewStore((state) => state.roomWidth);
   const density = useWorkspaceViewStore((state) => state.density);
   const isCollapsed = useWorkspaceViewStore((state) => state.sidebarCollapsed);
+  const [view, setView] = useState<ConversationView>("active");
   const { isOpen, close } = useChatSidebarStore();
   const sidebarOpener = useRef<HTMLElement | null>(null);
   useRoomListShortcut();
@@ -396,7 +408,11 @@ export function ConversationSidebar({ className, width, scheduleActive, onSchedu
   useEffect(() => () => useChatSidebarStore.getState().close(), []);
   // A running CLI attempt asks before the room changes (leaving stops it).
   const guard = useCliRunGuardStore((state) => state.guard);
-  const newChat = () => guard(() => { onShowConversations?.(); startNewChat(); });
+  const newChat = () => guard(() => {
+    setView("active");
+    onShowConversations?.();
+    startNewChat();
+  });
 
   const listProps = {
     conversations,
@@ -408,6 +424,8 @@ export function ConversationSidebar({ className, width, scheduleActive, onSchedu
     onUnarchive: unarchiveConversation,
     onRename: renameConversation,
     onLoadMore: fetchMoreConversations,
+    view,
+    onView: setView,
     scheduleActive,
     onSchedule,
     onShowConversations,
@@ -521,11 +539,13 @@ export function ConversationSidebar({ className, width, scheduleActive, onSchedu
   );
 }
 
-function ViewTab({
+function SidebarDestination({
+  icon: Icon,
   label,
   active,
   onClick,
 }: {
+  icon: LucideIcon;
   label: string;
   active: boolean;
   onClick: () => void;
@@ -539,13 +559,14 @@ function ViewTab({
       }}
       aria-pressed={active}
       className={cn(
-        "min-h-control text-meta focus-visible:outline-ring -mb-px min-w-0 border-b-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 pointer-coarse:min-h-11",
+        "min-h-control focus-visible:outline-ring flex min-w-0 items-center gap-2.5 rounded-md px-2 py-1 text-left text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 pointer-coarse:min-h-11",
         active
-          ? "border-current text-foreground font-semibold"
-          : "text-muted-foreground hover:text-foreground border-transparent",
+          ? "bg-foreground/6 text-foreground font-medium"
+          : "text-foreground hover:bg-muted",
       )}
     >
-      {label}
+      <Icon className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+      <span className="min-w-0 wrap-anywhere">{label}</span>
     </button>
   );
 }
