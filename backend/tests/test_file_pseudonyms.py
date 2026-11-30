@@ -7328,6 +7328,106 @@ def _replace_qualified_part(data: bytes, part: str, old: bytes, new: bytes) -> b
     return output.getvalue()
 
 
+@pytest.mark.parametrize(
+    ("fmt", "attribute", "public_value", "detected_value", "invalid_value"),
+    [
+        ("docx", "w:val", "Footer", "Footer", "Footer Outside"),
+        ("hwpx", "xmlVersion", "5.1", ".", "5.1 ."),
+        ("hwpx", "buildNumber", "9", "9", "9 Outside"),
+        ("xlsx", "Id", "rId7", "7", "rId7 7"),
+    ],
+)
+def test_qualification_validates_structural_values_before_skipping_repeats(
+    fmt: str, attribute: str, public_value: str, detected_value: str, invalid_value: str
+) -> None:
+    _require_office_qualification()
+    seed = "seed " + detected_value
+    if fmt == "docx":
+        part = "word/document.xml"
+        source = _docx(
+            f'<w:p><w:pPr><w:pStyle w:val="{public_value}"/></w:pPr>'
+            f"<w:r><w:t>{seed}</w:t></w:r></w:p>"
+        )
+        with ZipFile(io.BytesIO(source)) as archive:
+            types = archive.read(_TYPES).replace(
+                b"</Types>",
+                b'<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>',
+            )
+        source = _with_office_parts(
+            source,
+            {
+                _TYPES: types,
+                "word/_rels/document.xml.rels": (
+                    f'<Relationships xmlns="{_PACKAGE_RELS}"><Relationship Id="rId3" '
+                    f'Type="{_OFFICE_RELS}/styles" Target="styles.xml"/></Relationships>'
+                ).encode(),
+                "word/styles.xml": (
+                    f'<w:styles xmlns:w="{_WORD[1:-1]}"><w:style w:styleId="{public_value}"/>'
+                    "</w:styles>"
+                ).encode(),
+            },
+        )
+    elif fmt == "hwpx":
+        part = "version.xml"
+        header_name = "Contents/header.xml"
+        section_name = "Contents/section0.xml"
+        source = _hwpx_sample()
+        with ZipFile(io.BytesIO(source)) as archive:
+            section = etree.fromstring(archive.read(section_name))
+            header = etree.fromstring(archive.read(header_name))
+        paragraph = "{" + etree.QName(section.find(".//{*}t")).namespace + "}"
+        header.clear()
+        section.clear()
+        node = etree.SubElement(section, paragraph + "p")
+        run = etree.SubElement(node, paragraph + "run")
+        etree.SubElement(run, paragraph + "t").text = seed
+        source = _with_office_parts(
+            source,
+            {
+                header_name: etree.tostring(header),
+                section_name: etree.tostring(section),
+                part: (
+                    '<hv:HCFVersion xmlns:hv="http://www.hancom.co.kr/hwpml/2011/version" '
+                    f'application="Hancom Office Hangul" {attribute}="{public_value}"/>'
+                ).encode(),
+            },
+        )
+    else:
+        part = "_rels/.rels"
+        source = _xlsx_with_cells({1: [("A1", "str", seed, "")]})
+        with ZipFile(io.BytesIO(source)) as archive:
+            relationships = etree.fromstring(archive.read(part))
+        relationships.find(f"{_PR}Relationship").set("Id", public_value)
+        source = _with_office_parts(source, {part: etree.tostring(relationships)})
+
+    def detect_seed(text: str) -> list[tuple[int, int]]:
+        return [(5, len(seed))] if text == seed else []
+
+    suffix = "." + fmt
+    vault = Vault()
+    issued, _ = mask(source, suffix, detect=detect_seed, vault=vault)
+    assert detected_value in vault.entries.values()
+    verify(issued, suffix, detect=detect_seed, vault=vault)
+
+    valid = f'{attribute}="{public_value}"'.encode()
+    invalid = f'{attribute}="{invalid_value}"'.encode()
+    reason = "스타일 선언" if fmt == "docx" else RESIDUE_ERROR
+    malformed_source = _replace_qualified_part(source, part, valid, invalid)
+    with pytest.raises(FileProtectionError, match=reason):
+        mask(malformed_source, suffix, detect=detect_seed, vault=Vault())
+    malformed_copy = _replace_qualified_part(issued, part, valid, invalid)
+    with pytest.raises(FileProtectionError, match=reason):
+        verify(malformed_copy, suffix, detect=detect_seed, vault=vault)
+
+    def detect_field(text: str) -> list[tuple[int, int]]:
+        return [(0, len(text))] if text == public_value else detect_seed(text)
+
+    with pytest.raises(FileProtectionError):
+        mask(source, suffix, detect=detect_field, detect_structure=detect_field, vault=Vault())
+    with pytest.raises(FileProtectionError):
+        verify(issued, suffix, detect=detect_field, detect_structure=detect_field, vault=vault)
+
+
 def test_qualification_verifies_same_copy_originals_and_preserves_old_copies(monkeypatch) -> None:
     _require_office_qualification()
     name = "정하늘"

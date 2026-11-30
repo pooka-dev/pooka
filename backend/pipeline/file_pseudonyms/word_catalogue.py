@@ -756,6 +756,10 @@ _NO_CHAR_STYLE = StructuralLiteral(enum("4294967295"))
 _PAPER_CODE = enum(*(str(code) for code in range(1, 119) if code not in {48, 49}))
 _LANG_ID = integer(0, 65535)
 _PARAGRAPH_IDS = {W14 + "paraId": paragraph_id, W14 + "textId": paragraph_id}
+_HCF_VERSION_COMPONENTS = {
+    "xmlVersion": re.compile(r"[0-9]{1,2}\.[0-9]{1,2}"),
+    "buildNumber": re.compile(r"[0-9]{1,5}"),
+}
 
 
 _HWP_STYLE_PAIRS = {
@@ -823,6 +827,18 @@ def measurement_limit(node: etree._Element, key: str) -> int | None:
     if node.tag == H + "lineSpacing" and key == "value":
         return 158400 if node.get("type") in {"FIXED", "BETWEENLINES", "AT_LEAST"} else 500
     return _MEASUREMENT_LIMITS.get((node.tag, key))
+
+
+def validated_version_component(part: str, node: etree._Element, key: str, value: str) -> bool:
+    parser = _HCF_VERSION_COMPONENTS.get(key)
+    return (
+        parser is not None
+        and part == "version.xml"
+        and node.tag == "{http://www.hancom.co.kr/hwpml/2011/version}HCFVersion"
+        and node.getparent() is None
+        and node.get("application") == "Hancom Office Hangul"
+        and parser.fullmatch(value) is not None
+    )
 
 
 _WORD_STORIES = {

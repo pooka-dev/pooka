@@ -316,6 +316,7 @@ def mask(
         detector: Detector = detect,
         *,
         value: bool = True,
+        check_known: bool = True,
         run_boundaries: tuple[int, ...] = (),
         view_boundaries: tuple[int, ...] = (),
         raw_spans: Sequence[Span] = (),
@@ -338,7 +339,7 @@ def mask(
         )
         if collecting and mutable and not raw_spans:
             remember(text, direct)
-        repeated = known.residues(text) if known is not None and value else ()
+        repeated = known.residues(text) if known is not None and value and check_known else ()
         if repeated and not mutable:
             raise FileProtectionError(RESIDUE_ERROR)
         detected = _merge_spans([*direct, *raw_spans, *repeated])
@@ -388,6 +389,7 @@ def mask(
         exact: bool = False,
         path_value: bool = False,
         sensitive: bool = False,
+        check_known: bool = True,
     ) -> None:
         nonlocal inspected
         if (
@@ -405,18 +407,24 @@ def mask(
             path_terms.reject_residue(text)
         if term_only:
             check_input(text)
-            if value and known is not None and known.residues(text):
+            if check_known and value and known is not None and known.residues(text):
                 raise FileProtectionError(RESIDUE_ERROR)
             return
         if sequence is not None and has_protected_term is not None:
-            if value and known is not None and known.residues(text):
+            if check_known and value and known is not None and known.residues(text):
                 raise FileProtectionError(RESIDUE_ERROR)
             inspected += len(text) - len(sequence)
             text = sequence
         detector = detect if unrecognized else detect_structure or detect
         spans = ((0, len(text)),) if sensitive else ()
         transform(
-            text, False, detector, value=value and not exact, path_value=path_value, raw_spans=spans
+            text,
+            False,
+            detector,
+            value=value and not exact,
+            check_known=check_known,
+            path_value=path_value,
+            raw_spans=spans,
         )
 
     def number_protected(number: NumericCell) -> bool:
@@ -611,11 +619,12 @@ def verify(
         detector: Detector,
         *,
         value: bool = True,
+        check_known: bool = True,
         run_boundaries: tuple[int, ...] = (),
         view_boundaries: tuple[int, ...] = (),
         path_value: bool = True,
     ) -> None:
-        if value and known is not None and known.residues(text):
+        if check_known and value and known is not None and known.residues(text):
             raise FileProtectionError(RESIDUE_ERROR)
         if value and editor_terms is not None:
             editor_terms.reject_residue(text)
@@ -688,6 +697,7 @@ def verify(
         exact: bool = False,
         path_value: bool = False,
         sensitive: bool = False,
+        check_known: bool = True,
     ) -> None:
         if (
             (term_only or sequence is not None)
@@ -703,11 +713,11 @@ def verify(
         if path_value and (term_only or sequence is not None) and path_terms is not None:
             path_terms.reject_residue(text)
         if term_only:
-            if value and known is not None and known.residues(text):
+            if check_known and value and known is not None and known.residues(text):
                 raise FileProtectionError(RESIDUE_ERROR)
             return
         if sequence is not None and has_protected_term is not None:
-            if value and known is not None and known.residues(text):
+            if check_known and value and known is not None and known.residues(text):
                 raise FileProtectionError(RESIDUE_ERROR)
             text = sequence
         if TOKEN.search(text):
@@ -715,9 +725,11 @@ def verify(
         if sensitive:
             raise FileProtectionError("가명 사본에 가려지지 않은 값이 남아 있습니다.")
         detector = detect if unrecognized else detect_structure or detect
-        if (value or unrecognized) and known is not None and known.residues(text):
+        if check_known and (value or unrecognized) and known is not None and known.residues(text):
             raise FileProtectionError(RESIDUE_ERROR)
-        check_plain(text, detector, value=value and not exact, path_value=path_value)
+        check_plain(
+            text, detector, value=value and not exact, path_value=path_value, check_known=False
+        )
 
     def scan_header(text: str) -> Iterable[Span]:
         cursor = 0

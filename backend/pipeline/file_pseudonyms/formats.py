@@ -568,6 +568,7 @@ class Transform(Protocol):
 
 
 class InspectStructure(Protocol):
+    # A successful structural check may omit only the comparison with propagated originals.
     def __call__(
         self,
         text: str,
@@ -579,6 +580,7 @@ class InspectStructure(Protocol):
         exact: bool = False,
         path_value: bool = False,
         sensitive: bool = False,
+        check_known: bool = True,
     ) -> None: ...
 
 
@@ -961,7 +963,9 @@ def _parts(
                     if not values or not references.valid(word_catalogue.table_id, values[-1]):
                         raise FileProtectionError("검사할 수 없는 문서 구조 속성입니다.")
                     for value in values:
-                        inspect_structure(value, term_only=True, value=True, path_value=True)
+                        inspect_structure(
+                            value, term_only=True, value=True, path_value=True, check_known=False
+                        )
             target.comment = hwpx_resave.rewrite_ids(
                 generated_fields, comment, transform, require_map=require_hwpx_id_map
             )
@@ -1324,11 +1328,21 @@ def _inspect_typed_value(
     *,
     exact: bool = False,
     labels: excel_numbers.IdentifierLabel = excel_numbers.IdentifierLabel.NONE,
+    check_known: bool = True,
 ) -> None:
     alternatives, identifier = excel_numbers.identifier_views(value, labels=labels)
-    inspect_structure(value, value=True, sensitive=identifier, exact=exact, path_value=True)
+    inspect_structure(
+        value,
+        value=True,
+        sensitive=identifier,
+        exact=exact,
+        path_value=True,
+        check_known=check_known,
+    )
     for alternate in alternatives:
-        inspect_structure(alternate, value=True, exact=exact, path_value=True)
+        inspect_structure(
+            alternate, value=True, exact=exact, path_value=True, check_known=check_known
+        )
 
 
 def _inspect_word_value(
@@ -1337,8 +1351,10 @@ def _inspect_word_value(
     value: str,
     inspect_structure: InspectStructure,
     labels: excel_numbers.IdentifierLabel,
+    *,
+    check_known: bool = True,
 ) -> None:
-    _inspect_typed_value(value, inspect_structure, labels=labels)
+    _inspect_typed_value(value, inspect_structure, labels=labels, check_known=check_known)
     digits = value.removeprefix("-")
     if not digits.isascii() or not digits.isdecimal():
         return
@@ -2904,7 +2920,7 @@ def _xml(
                     else word_styles.builtin_name(val)
                 )
                 if known:
-                    inspect_structure(val, value=True)
+                    inspect_structure(val, value=True, check_known=False)
                 elif edits := transform(val, True, force_token=is_id):
                     node.set(key, _apply(val, edits))
                 continue
@@ -2922,9 +2938,18 @@ def _xml(
                 parser = word_attributes[key]
                 for view in word_part.views(parser, val):
                     if isinstance(parser, word_catalogue.StructuralLiteral):
-                        inspect_structure(view, term_only=True, value=True, path_value=True)
+                        inspect_structure(
+                            view, term_only=True, value=True, path_value=True, check_known=False
+                        )
                     else:
-                        _inspect_word_value(node, key, view, inspect_structure, word_labels)
+                        _inspect_word_value(
+                            node, key, view, inspect_structure, word_labels, check_known=False
+                        )
+                continue
+            if word_catalogue.validated_version_component(name, node, key, val):
+                inspect_structure(
+                    val, value=True, unrecognized=True, path_value=True, check_known=False
+                )
                 continue
             if name == hwpx_resave.RDF_PART:
                 inspect_structure(val, value=True, path_value=True)
@@ -2996,6 +3021,7 @@ def _xml(
                         if is_word_theme
                         else f"검사할 수 없는 SpreadsheetML 구조 속성입니다. [{name}]"
                     )
+                protection_binary = excel_catalogue.is_protection_binary(path, key)
                 if excel_catalogue.is_cell_style_uid(path, key):
                     _inspect_structural_guid(val, inspect_structure)
                 elif (
@@ -3007,14 +3033,18 @@ def _xml(
                 elif excel_catalogue.is_validation_uid(path, key) and (
                     sequence := _EXCEL_SEQUENCE_UID.fullmatch(val)
                 ):
-                    inspect_structure(val, sequence=sequence[1], value=True, path_value=True)
+                    inspect_structure(
+                        val, sequence=sequence[1], value=True, path_value=True, check_known=False
+                    )
                 else:
                     for view in typed_views:
                         if key == "tint":
                             _inspect_tint(view, inspect_structure)
                         else:
-                            _inspect_typed_value(view, inspect_structure, exact=exact)
-                if excel_catalogue.is_protection_binary(path, key):
+                            _inspect_typed_value(
+                                view, inspect_structure, exact=exact, check_known=protection_binary
+                            )
+                if protection_binary:
                     for view in excel_catalogue.protection_text_views(val):
                         inspect_structure(view, value=True, unrecognized=True, path_value=True)
             elif custom_view and key == "guid":
@@ -3064,10 +3094,22 @@ def _xml(
                     sequence := _EXCEL_SEQUENCE_UID.fullmatch(val)
                 ):
                     # Excel pads local sequence IDs with zeros that trigger PII rules.
-                    inspect_structure(val, sequence=sequence[1], value=True)
+                    inspect_structure(val, sequence=sequence[1], value=True, check_known=False)
                 else:
+                    misplaced_relationship_id = (
+                        key == "Id"
+                        and node.tag == "{" + _PACKAGE_REL + "}Relationship"
+                        and not (
+                            name.endswith(".rels")
+                            and root.tag == "{" + _PACKAGE_REL + "}Relationships"
+                            and node.getparent() is root
+                        )
+                    )
                     inspect_structure(
-                        val, value=val not in _STYLE_ENUMS.get((node.tag, key), ()), exact=exact
+                        val,
+                        value=val not in _STYLE_ENUMS.get((node.tag, key), ()),
+                        exact=exact,
+                        check_known=misplaced_relationship_id,
                     )
             elif exact and val.strip():
                 inspect_structure(val, unrecognized=True, exact=True, path_value=True)
@@ -3257,8 +3299,7 @@ def _xml(
                 or node.tag in _CONTENT
                 or (name.startswith("docProps/") and value.localname in _TEXT_NAMES)
             )
-            edits = transform(node.text, editable_node)
-            if edits:
+            if edits := transform(node.text, editable_node):
                 node.text = _apply(node.text, edits)
         if node.tail and node.tail.strip():
             transform(node.tail, False)
@@ -3311,6 +3352,7 @@ def rewrite(
                 exact: bool = False,
                 path_value: bool = False,
                 sensitive: bool = False,
+                check_known: bool = True,
             ) -> None:
                 if inspect_structure is None:
                     if not term_only:
@@ -3325,6 +3367,7 @@ def rewrite(
                         exact=exact,
                         path_value=path_value,
                         sensitive=sensitive,
+                        check_known=check_known,
                     )
 
             def replace_header(text: str) -> str:
