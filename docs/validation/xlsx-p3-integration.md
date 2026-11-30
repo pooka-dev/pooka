@@ -45,7 +45,7 @@
 
 ```sh
 backend/.venv/bin/python scripts/measure-xlsx-protection.py \
-  --baseline 11bd505 --candidate e869806 \
+  --baseline db550f3 --candidate 399e435 \
   --corpus "$UMYA_TEST_FILES" --ner-manifest "$PINNED_NER_MANIFEST"
 ```
 
@@ -77,7 +77,7 @@ macOS 네트워크 차단 샌드박스와 별도 HOME·TMPDIR에서 고정 한�
 
 ```sh
 backend/.venv/bin/python scripts/measure-xlsx-protection.py \
-  --baseline e869806 --candidate 7536af2 \
+  --baseline 399e435 --candidate 88cad8f \
   --corpus "$UMYA_TEST_FILES" --ner-manifest "$PINNED_NER_MANIFEST"
 backend/.venv/bin/python scripts/probe-xlsx-p3.py --ner-manifest "$PINNED_NER_MANIFEST"
 ```
@@ -86,7 +86,7 @@ backend/.venv/bin/python scripts/probe-xlsx-p3.py --ner-manifest "$PINNED_NER_MA
 
 ## 공유 수식과 셀 스타일 후속
 
-같은 고정 NER와 SHA-256 고정 표본에서 `d4c2921`의 **14/32**가 `e1e2418`의 **16/32**로 늘었습니다. 기존 발급 회귀는 0건이고 나머지 30개 파일의 판정과 첫 차단 사유는 같습니다. 셀 수식 13개와 조건부 서식 수식 3개, 공유 문자열 및 복원된 셀 스타일 이름과 참조를 원본과 대조했습니다.
+같은 고정 NER와 SHA-256 고정 표본에서 이전 구현의 **14/32**가 후속 구현의 **16/32**로 늘었습니다. `develop`을 포함한 원격 기준 `b92469b`와 그 위에 후속 작업을 적용한 `7a8618a`에서도 같은 결과를 확인했습니다. 기존 발급 회귀는 0건이고 나머지 30개 파일의 판정과 첫 차단 사유는 같습니다. 셀 수식 13개와 조건부 서식 수식 3개, 공유 문자열 및 복원된 셀 스타일 이름과 참조를 원본과 대조했습니다.
 
 | 파일 | 이전 첫 차단 | 후속 판정 |
 | --- | --- | --- |
@@ -97,7 +97,7 @@ backend/.venv/bin/python scripts/probe-xlsx-p3.py --ner-manifest "$PINNED_NER_MA
 
 ```sh
 backend/.venv/bin/python scripts/measure-xlsx-protection.py \
-  --baseline d4c2921 --candidate e1e2418 \
+  --baseline b92469b --candidate 7a8618a \
   --corpus "$UMYA_TEST_FILES" --ner-manifest "$PINNED_NER_MANIFEST"
 ```
 

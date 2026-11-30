@@ -16,8 +16,7 @@ import tempfile
 from pathlib import Path
 from zipfile import ZipFile
 
-_MANIFEST_COMMIT = "3205af4"
-_CORPUS_MANIFEST = "docs/validation/xlsx-editor-parts-umya.md"
+_CORPUS_MANIFEST_BLOB = "8131db0b9695b1216ce8fa95f23dc967f45e1c5d"
 _NER_DIGEST = "61b55b92854ab1742bb3770ba47caf073ec20db1e2177020d09e9c809544a2c0"
 _EXTRA_SAMPLE = "issue_200.xlsx"
 _EXTRA_DIGEST = "32e512823df1400714f025128e6184a1fa822fdc03a68139c5c01ed90c288e97"
@@ -492,7 +491,7 @@ def main() -> None:
     ner = args.ner_manifest.resolve(strict=True)
     if _digest(ner.read_bytes()) != _NER_DIGEST:
         parser.error("NER manifest SHA-256 does not match the pinned model")
-    text = _git(args.repo, "show", f"{_MANIFEST_COMMIT}:{_CORPUS_MANIFEST}")
+    text = _git(args.repo, "show", _CORPUS_MANIFEST_BLOB)
     hashes = dict(
         re.findall(r"\| `tests/test_files/([\w.-]+\.xlsx)` \| `([0-9a-f]{64})`", text)
     )
