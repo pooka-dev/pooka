@@ -6,8 +6,15 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from uuid import uuid4
 
-from pipeline.file_pseudonyms.editor_terms import EditorTerms
-from pipeline.file_pseudonyms.formats import MAX_BYTES, Edits, FileProtectionError, Span, rewrite
+from pipeline.file_pseudonyms.editor_terms import EditorTerms, forced_authors
+from pipeline.file_pseudonyms.formats import (
+    MAX_BYTES,
+    EditorMetadata,
+    Edits,
+    FileProtectionError,
+    Span,
+    rewrite,
+)
 
 TOKEN = re.compile(r"\[FILE_PII_[0-9a-f]{32}\]")
 RESERVED = re.compile(r"\[\s*file[ _-]*pii", re.IGNORECASE)
@@ -125,11 +132,13 @@ def mask(
     removed_parts: tuple[str, ...] = ()
     editor_terms: EditorTerms | None = None
 
-    def record_metadata(removed: dict[str, tuple[str, ...]], authors: list[str]) -> None:
+    def record_metadata(metadata: EditorMetadata) -> None:
         nonlocal removed_parts, editor_terms
-        removed_parts = tuple(removed)
-        values = [value for part_values in removed.values() for value in part_values if value]
-        values.extend(authors)
+        removed_parts = tuple(metadata.removed_parts)
+        values = forced_authors(
+            metadata.removed_authors + metadata.core_authors, metadata.application
+        )
+        values.extend(value for value in metadata.account_ids if value)
         if values:
             editor_terms = EditorTerms(values)
 
@@ -175,6 +184,7 @@ def mask(
         term_only: bool = False,
         value: bool = False,
         unrecognized: bool = False,
+        exact: bool = False,
     ) -> None:
         nonlocal inspected
         if (
@@ -183,8 +193,11 @@ def mask(
             and has_protected_term(text)
         ):
             raise FileProtectionError("안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.")
-        if value and editor_terms is not None and (term_only or sequence is not None):
-            editor_terms.reject_residue(text)
+        if editor_terms is not None:
+            if exact:
+                editor_terms.reject_exact(text)
+            elif value and (term_only or sequence is not None):
+                editor_terms.reject_residue(text)
         if term_only:
             check_input(text)
             return
@@ -192,7 +205,7 @@ def mask(
             inspected += len(text) - len(sequence)
             text = sequence
         detector = detect if unrecognized else detect_structure or detect
-        transform(text, False, detector, value=value)
+        transform(text, False, detector, value=value and not exact)
 
     def scan_header(text: str) -> Iterable[Span]:
         check_input(text)
@@ -241,9 +254,9 @@ def verify(
     _check_size(data)
     editor_terms = _editor_terms
 
-    def recover_authors(_removed: dict[str, tuple[str, ...]], authors: list[str]) -> None:
+    def recover_authors(metadata: EditorMetadata) -> None:
         nonlocal editor_terms
-        if authors:
+        if metadata.core_authors:
             remaining = _MAX_TEXT
 
             def original(match: re.Match[str]) -> str:
@@ -254,7 +267,9 @@ def verify(
                     raise FileProtectionError("검사할 텍스트가 파일당 한도를 초과했습니다.")
                 return value
 
-            editor_terms = EditorTerms([TOKEN.sub(original, value) for value in authors])
+            originals = [TOKEN.sub(original, value) for value in metadata.core_authors]
+            if values := forced_authors(originals, metadata.application):
+                editor_terms = EditorTerms(values)
 
     def check_plain(
         text: str, detector: Detector, *, value: bool = True, run_boundaries: tuple[int, ...] = ()
@@ -295,6 +310,7 @@ def verify(
         term_only: bool = False,
         value: bool = False,
         unrecognized: bool = False,
+        exact: bool = False,
     ) -> None:
         if (
             (term_only or sequence is not None)
@@ -302,8 +318,11 @@ def verify(
             and has_protected_term(text)
         ):
             raise FileProtectionError("가명 사본에 가려지지 않은 값이 남아 있습니다.")
-        if value and editor_terms is not None and (term_only or sequence is not None):
-            editor_terms.reject_residue(text)
+        if editor_terms is not None:
+            if exact:
+                editor_terms.reject_exact(text)
+            elif value and (term_only or sequence is not None):
+                editor_terms.reject_residue(text)
         if term_only:
             return
         if sequence is not None and has_protected_term is not None:
@@ -311,7 +330,7 @@ def verify(
         if TOKEN.search(text):
             raise FileProtectionError("검사할 수 없는 가명 표기가 있습니다.")
         detector = detect if unrecognized else detect_structure or detect
-        check_plain(text, detector, value=value)
+        check_plain(text, detector, value=value and not exact)
 
     def scan_header(text: str) -> Iterable[Span]:
         cursor = 0
@@ -385,8 +404,8 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
         changed -= 1
         unresolved += 1
 
-    def record_removals(removed: dict[str, tuple[str, ...]], _authors: list[str]) -> None:
-        removed_parts.extend(removed)
+    def record_removals(metadata: EditorMetadata) -> None:
+        removed_parts.extend(metadata.removed_parts)
 
     result = rewrite(
         data,

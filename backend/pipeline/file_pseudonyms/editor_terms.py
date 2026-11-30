@@ -4,7 +4,8 @@ from collections.abc import Iterator
 from functools import lru_cache
 from unicodedata import category, name
 
-from pipeline.file_pseudonyms.formats import FileProtectionError
+from pipeline.file_pseudonyms.formats import OFFICE_GENERATORS, FileProtectionError
+from pipeline.privacy import detect
 from pipeline.privacy.document import DocumentVault, ProtectionError
 from pipeline.privacy.normalization import folded_term_view
 
@@ -12,6 +13,15 @@ _MAX_TERMS = 512
 _MAX_TERM_LENGTH = 256
 _MAX_TOTAL_LENGTH = 16_384
 _MAX_SPANS = 8192
+_DEFAULT_AUTHORS = OFFICE_GENERATORS | {
+    "microsoft office user",
+    "administrator",
+    "admin",
+    "user",
+    "owner",
+    "사용자",
+    "작성자",
+}
 _COMPONENT_SUFFIXES = {
     "HANGUL": (
         "이",
@@ -126,9 +136,64 @@ def _name_components(text: str) -> set[str]:
     return components
 
 
+def _normalized_value(text: str) -> str:
+    folded, _ = folded_term_view(text)
+    return " ".join(folded.split())
+
+
+def forced_authors(values: list[str], application: str) -> list[str]:
+    product = ""
+    product_text = application.partition("/")[0].partition("\uff0f")[0]
+    if len(product_text) <= _MAX_TERM_LENGTH:
+        product = _normalized_value(product_text)
+    defaults = _DEFAULT_AUTHORS | ({product} if product else set())
+    return [
+        value
+        for value in values
+        if value and (len(value) > _MAX_TERM_LENGTH or _normalized_value(value) not in defaults)
+    ]
+
+
+def _mailboxes(text: str) -> Iterator[tuple[int, int, str]]:
+    local, separator, domain = text.rpartition("@")
+    if (
+        separator
+        and local
+        and all(not char.isspace() and char not in '@"<>():,;' for char in local)
+        and all(
+            label
+            and label[0].isalnum()
+            and label[-1].isalnum()
+            and all(char.isalnum() or char == "-" for char in label)
+            for label in domain.split(".")
+        )
+    ):
+        yield 0, len(text), text
+        return
+    for match in detect(text):
+        if match.kind == "EMAIL":
+            yield match.start, match.end, match.value
+
+
+def _aliases_and_components(text: str) -> tuple[set[str], set[str]]:
+    aliases = {text}
+    components: set[str] = set()
+    cursor = 0
+    for start, end, address in _mailboxes(text):
+        components.update(_name_components(text[cursor:start]))
+        aliases.add(address)
+        local = address.rpartition("@")[0]
+        if len(local) >= 3:
+            aliases.add(local)
+            components.update(_name_components(local))
+        cursor = end
+    components.update(_name_components(text[cursor:]))
+    return aliases, components
+
+
 class EditorTerms:
     def __init__(self, values: list[str]) -> None:
-        keys: set[str] = set()
+        self._exact_terms: set[str] = set()
         self._components: set[str] = set()
         for value in values:
             if not value:
@@ -139,8 +204,10 @@ class EditorTerms:
             key, _ = folded_term_view(term)
             if len(term) < 2 or sum(char.isalnum() for char in key) < 2:
                 raise self._unsupported()
-            keys.add("".join(key.split()))
-            self._components.update(_name_components(key))
+            aliases, components = _aliases_and_components(key)
+            self._exact_terms.update(" ".join(alias.split()) for alias in aliases)
+            self._components.update(components)
+        keys = {key.replace(" ", "") for key in self._exact_terms}
         if len(keys) > _MAX_TERMS or sum(map(len, keys)) > _MAX_TOTAL_LENGTH:
             raise self._unsupported()
         self._substring_terms = {
@@ -179,6 +246,10 @@ class EditorTerms:
         if next(self._whole_spans(folded), None) is not None or any(
             self._matches_component(token) for token in _tokens(folded)
         ):
+            raise FileProtectionError("가명 사본에 가려지지 않은 값이 남아 있습니다.")
+
+    def reject_exact(self, text: str) -> None:
+        if _normalized_value(text) in self._exact_terms:
             raise FileProtectionError("가명 사본에 가려지지 않은 값이 남아 있습니다.")
 
     def _matches_component(self, token: str) -> bool:

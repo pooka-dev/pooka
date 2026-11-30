@@ -96,6 +96,30 @@ _CORE_NS = _OOXML + "package/2006/metadata/core-properties"
 _DC = "http://purl.org/dc/elements/1.1/"
 _CORE_PART = "docProps/core.xml"
 _CORE_AUTHOR_FIELDS = ("{" + _DC + "}creator", "{" + _CORE_NS + "}lastModifiedBy")
+_APP_PART = "docProps/app.xml"
+_EXTENDED_PROPS = "{" + _OOXML + "officeDocument/2006/extended-properties}"
+_APPLICATION_FIELDS = {_EXTENDED_PROPS + field for field in ("Application", "AppVersion")}
+OFFICE_GENERATORS = {
+    "microsoft office",
+    "microsoft excel",
+    "microsoft word",
+    "microsoft powerpoint",
+    "microsoft macintosh excel",
+    "microsoft macintosh word",
+    "microsoft macintosh powerpoint",
+    "officecli",
+    "apache poi",
+    "openpyxl",
+    "xlsxwriter",
+    "python-docx",
+    "libreoffice",
+    "npoi",
+    "epplus",
+    "closedxml",
+    "aspose",
+    "hancom office",
+    "한컴오피스",
+}
 _CUSTOM_PROPS = _OOXML + "officeDocument/2006/custom-properties"
 _MARKUP_COMPAT = _OOXML + "markup-compatibility/2006"
 _MS_OFFICE = "http://schemas.microsoft.com/office/"
@@ -459,7 +483,17 @@ _GROUPS = {
 Edits = list[tuple[int, int, str]]
 Span = tuple[int, int]
 ScanHeader = Callable[[str], Iterable[Span]]
-ObserveEditorMetadata = Callable[[dict[str, tuple[str, ...]], list[str]], None]
+
+
+class EditorMetadata(NamedTuple):
+    removed_parts: list[str]
+    removed_authors: list[str]
+    account_ids: list[str]
+    core_authors: list[str]
+    application: str
+
+
+ObserveEditorMetadata = Callable[[EditorMetadata], None]
 
 
 class Transform(Protocol):
@@ -483,6 +517,7 @@ class InspectStructure(Protocol):
         term_only: bool = False,
         value: bool = False,
         unrecognized: bool = False,
+        exact: bool = False,
     ) -> None: ...
 
 
@@ -643,27 +678,40 @@ def _parts(
             checked_items.append(part)
 
         roots: dict[str, etree._Element] = {}
-        removed: dict[str, tuple[str, ...]] = {}
+        removed_parts: list[str] = []
+        removed_authors: list[str] = []
+        account_ids: list[str] = []
         preview_id = None
         if discarded not in names:
             discarded = None
         if suffix == ".docx" and discarded is not None:
-            roots, removed[discarded] = _remove_word_people(source, names)
+            roots, removed_authors, account_ids = _remove_word_people(source, names)
+            removed_parts.append(discarded)
         if suffix == ".hwpx":
             checked_items.sort(key=lambda item: item.filename != "mimetype")
             roots[_HWPX_PACKAGE] = _parse_xml(source.read(_HWPX_PACKAGE), _HWPX_PACKAGE)
             removed = _remove_hwpx_author_metadata(roots[_HWPX_PACKAGE])
+            removed_parts.extend(removed)
+            removed_authors.extend(value for values in removed.values() for value in values)
             if discarded is not None:
                 preview_id = _remove_hwpx_preview_image(source, names, roots)
-                removed[discarded] = ()
+                removed_parts.append(discarded)
         if discarded is not None:
             names.remove(discarded)
-        authors: list[str] = []
+        core_authors: list[str] = []
         if _CORE_PART in names:
             properties = roots[_CORE_PART] = _parse_xml(source.read(_CORE_PART), _CORE_PART)
-            authors = _core_author_values(properties)
-        if (removed or authors) and observe_editor_metadata is not None:
-            observe_editor_metadata(removed, authors)
+            core_authors = _core_author_values(properties)
+        if (removed_parts or core_authors) and observe_editor_metadata is not None:
+            application = ""
+            if _APP_PART in names and (core_authors or removed_authors):
+                properties = roots[_APP_PART] = _parse_xml(source.read(_APP_PART), _APP_PART)
+                application = _application_value(properties)
+            observe_editor_metadata(
+                EditorMetadata(
+                    removed_parts, removed_authors, account_ids, core_authors, application
+                )
+            )
 
         grouped_styles = (
             _grouped_integer_styles(source.read("xl/styles.xml"))
@@ -866,6 +914,21 @@ def _core_author_values(properties: etree._Element) -> list[str]:
     return authors
 
 
+def _application_value(properties: etree._Element) -> str:
+    if properties.tag == _EXTENDED_PROPS + "Properties":
+        fields = properties.findall(_EXTENDED_PROPS + "Application")
+        if len(fields) == 1 and not len(fields[0]):
+            return fields[0].text or ""
+    return ""
+
+
+def _standard_application(text: str) -> bool:
+    product, separator, version = normalize("NFKC", text).casefold().partition("/")
+    return " ".join(product.split()) in OFFICE_GENERATORS and (
+        not separator or re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,3}", version.strip()) is not None
+    )
+
+
 def _require_metadata_leaf(
     node: etree._Element, attributes: set[str], *, allow_text: bool = False
 ) -> None:
@@ -881,7 +944,7 @@ def _require_metadata_leaf(
 
 def _remove_word_people(
     source: ZipFile, names: set[str]
-) -> tuple[dict[str, etree._Element], tuple[str, ...]]:
+) -> tuple[dict[str, etree._Element], list[str], list[str]]:
     rels_name = "word/_rels/document.xml.rels"
     types_name = "[Content_Types].xml"
     document_name = "word/document.xml"
@@ -950,7 +1013,8 @@ def _remove_word_people(
         )
     ):
         raise _unsupported()
-    values = []
+    authors = []
+    account_ids = []
     for person in people:
         if (
             person.tag != word15 + "person"
@@ -960,7 +1024,7 @@ def _remove_word_people(
             or (person.tail or "").strip()
         ):
             raise _unsupported()
-        values.append(person.get(word15 + "author", ""))
+        authors.append(person.get(word15 + "author", ""))
         for presence in person:
             if presence.tag != word15 + "presenceInfo" or set(presence.attrib) != {
                 word15 + "providerId",
@@ -970,11 +1034,11 @@ def _remove_word_people(
             _require_metadata_leaf(presence, {word15 + "providerId", word15 + "userId"})
             if presence.get(word15 + "providerId") not in _WORD_PRESENCE_PROVIDERS:
                 raise _unsupported()
-            values.append(presence.get(word15 + "userId", ""))
+            account_ids.append(presence.get(word15 + "userId", ""))
 
     rels.remove(relationship)
     types.remove(override)
-    return roots, tuple(values)
+    return roots, authors, account_ids
 
 
 def _remove_hwpx_author_metadata(package: etree._Element) -> dict[str, tuple[str, ...]]:
@@ -1319,6 +1383,25 @@ def _is_hwpx_preview_type(node: etree._Element, name: str, key: str, value: str)
     return False
 
 
+def _exact_editor_attribute(node: etree._Element, part: str, key: str) -> bool:
+    tag = node.tag
+    if part == "[Content_Types].xml":
+        return key in {"PartName", "ContentType"} and tag in {
+            "{" + _CONTENT_TYPES + "}Override",
+            "{" + _CONTENT_TYPES + "}Default",
+        }
+    if part.endswith(".rels"):
+        return tag == "{" + _PACKAGE_REL + "}Relationship" and key in {"Target", "Type"}
+    if part == "word/settings.xml":
+        return tag == _W + "compatSetting" and key == _W + "uri"
+    return (
+        tag == _DRAW + "theme"
+        and key == "name"
+        and node.getparent() is None
+        and re.fullmatch(r"(?:xl|word)/theme/theme[0-9]+\.xml", part) is not None
+    )
+
+
 def _xml(
     root: etree._Element,
     name: str,
@@ -1334,6 +1417,7 @@ def _xml(
     inspected_namespaces = set()
     inspected_names: set[tuple[str | None, str]] = set()
     is_hwpx_manifest = name == _HWPX_MANIFEST
+    is_app_properties = name == _APP_PART and root.tag == _EXTENDED_PROPS + "Properties"
 
     def inspect_name(qname: etree.QName) -> None:
         key = (qname.namespace, qname.localname)
@@ -1367,9 +1451,9 @@ def _xml(
                     else:
                         inspect_structure(prefix, unrecognized=True)
                 if uri in _PREFIXES or known_manifest_ns:
-                    inspect_structure(uri)
+                    inspect_structure(uri, exact=True)
                 else:
-                    inspect_structure(uri, unrecognized=True)
+                    inspect_structure(uri, unrecognized=True, exact=True)
         value = etree.QName(node)
         inspect_name(value)
         if value.localname in _UNSAFE_TAGS:
@@ -1404,6 +1488,7 @@ def _xml(
             qname = etree.QName(key)
             attribute = qname.localname
             inspect_name(qname)
+            exact = _exact_editor_attribute(node, name, key)
             if custom_view and key == "guid":
                 inspect_structure(val, term_only=True, value=True)
             elif attribute == "TargetMode":
@@ -1421,7 +1506,11 @@ def _xml(
                     # Excel pads local sequence IDs with zeros that trigger PII rules.
                     inspect_structure(val, sequence=sequence[1], value=True)
                 else:
-                    inspect_structure(val, value=val not in _STYLE_ENUMS.get((node.tag, key), ()))
+                    inspect_structure(
+                        val, value=val not in _STYLE_ENUMS.get((node.tag, key), ()), exact=exact
+                    )
+            elif exact and val.strip():
+                inspect_structure(val, unrecognized=True, exact=True)
             elif val.strip():
                 editable = attribute in {"author", "initials", "descr", "title"}  # user metadata
                 edits = transform(val, editable)
@@ -1432,6 +1521,18 @@ def _xml(
                 raise _unsupported()
             if node.text:
                 node.text = replace_header(node.text)
+        elif (
+            is_app_properties
+            and node.getparent() is root
+            and node.tag in _APPLICATION_FIELDS
+            and len(node) == 0
+            and node.text
+            and node.text.strip()
+        ):
+            known_application = (
+                node.tag == _EXTENDED_PROPS + "Application" and _standard_application(node.text)
+            )
+            inspect_structure(node.text, unrecognized=not known_application, exact=True)
         elif (
             node not in handled
             and node.text
@@ -1475,6 +1576,7 @@ def rewrite(
                 term_only: bool = False,
                 value: bool = False,
                 unrecognized: bool = False,
+                exact: bool = False,
             ) -> None:
                 if inspect_structure is None:
                     if not term_only:
@@ -1486,6 +1588,7 @@ def rewrite(
                         term_only=term_only,
                         value=value,
                         unrecognized=unrecognized,
+                        exact=exact,
                     )
 
             def replace_header(text: str) -> str:
