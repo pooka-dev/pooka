@@ -8,11 +8,17 @@ from uuid import uuid4
 
 from pipeline.file_pseudonyms.editor_terms import EditorTerms, forced_authors
 from pipeline.file_pseudonyms.errors import FileProtectionError, unsupported
+from pipeline.file_pseudonyms.excel_numbers import (
+    FILE_TOKEN,
+    NUMBER_TOKEN,
+    NumberAction,
+    NumericCell,
+)
 from pipeline.file_pseudonyms.excel_parts import ABS_PATH_FIELD, MAX_PATH_LENGTH, _path_values
 from pipeline.file_pseudonyms.excel_path_terms import ExcelPathTerms
 from pipeline.file_pseudonyms.formats import MAX_BYTES, EditorMetadata, Edits, Span, rewrite
 
-TOKEN = re.compile(r"\[FILE_PII_[0-9a-f]{32}\]")
+TOKEN = FILE_TOKEN
 RESERVED = re.compile(r"\[\s*file[ _-]*pii", re.IGNORECASE)
 _XLSX_PATH_PREFIX = "pooka-xlsx-path-v1:"
 XLSX_PATH_REFERENCE = re.compile(_XLSX_PATH_PREFIX + r"[0-9a-f]{32}")
@@ -51,15 +57,20 @@ class Vault:
             )
         ):
             raise FileProtectionError("잘못된 복원 정보입니다.")
-        self._by_value = {value: token for token, value in self.entries.items()}
+        self._by_value = {
+            (number[1] if (number := NUMBER_TOKEN.fullmatch(token)) else "", value): token
+            for token, value in self.entries.items()
+        }
 
-    def put(self, value: str) -> str:
-        token = self._by_value.get(value)
+    def put(self, value: str, *, number_kind: str = "") -> str:
+        key = (number_kind, value)
+        token = self._by_value.get(key)
         if token is None:
             self._check_capacity()
-            token = f"[FILE_PII_{uuid4().hex}]"
+            qualifier = f"XLSX{number_kind}_" if number_kind else ""
+            token = f"[FILE_PII_{qualifier}{uuid4().hex}]"
             self.entries[token] = value
-            self._by_value[value] = token
+            self._by_value[key] = token
         return token
 
     def remember_excel_path(self, path: str) -> bytes:
@@ -124,6 +135,7 @@ def _skip_text(
     run_boundaries: tuple[int, ...] = (),
     raw_spans: Sequence[Span] = (),
     path_value: bool = True,
+    number_token: bool = False,
 ) -> Edits:
     return []
 
@@ -172,6 +184,7 @@ def mask(
             metadata.removed_authors + metadata.core_authors, metadata.application
         )
         values.extend(value for value in metadata.account_ids if value)
+        values.extend(metadata.revision_ids)
         if values:
             editor_terms = EditorTerms(values)
         if metadata.path_values is not None:
@@ -204,6 +217,7 @@ def mask(
         run_boundaries: tuple[int, ...] = (),
         raw_spans: Sequence[Span] = (),
         path_value: bool = True,
+        number_token: bool = False,
     ) -> Edits:
         nonlocal changed
         check_input(text)
@@ -237,6 +251,7 @@ def mask(
         unrecognized: bool = False,
         exact: bool = False,
         path_value: bool = False,
+        sensitive: bool = False,
     ) -> None:
         nonlocal inspected
         if (
@@ -257,7 +272,38 @@ def mask(
             inspected += len(text) - len(sequence)
             text = sequence
         detector = detect if unrecognized else detect_structure or detect
-        transform(text, False, detector, value=value and not exact, path_value=path_value)
+        spans = ((0, len(text)),) if sensitive else ()
+        transform(
+            text, False, detector, value=value and not exact, path_value=path_value, raw_spans=spans
+        )
+
+    def transform_number(number: NumericCell) -> NumberAction | None:
+        nonlocal changed
+        matched = number.has_identifier
+        for views, detector in (
+            (number.rules, detect_structure or detect),
+            (number.general, detect),
+        ):
+            for text in views:
+                check_input(text)
+                matched |= next(iter(_verified_spans(text, detector)), None) is not None
+                if editor_terms is not None:
+                    matched |= bool(editor_terms.spans(text))
+                if path_terms is not None:
+                    matched |= bool(path_terms.spans(text))
+        if number.cache and (matched or number.opaque_display):
+            changed += 1
+            return NumberAction(clear_cache=True)
+        if number.opaque_display:
+            raise FileProtectionError("숫자 셀의 표시 서식을 검사할 수 없습니다.")
+        if matched and not number.editable:
+            raise FileProtectionError("안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.")
+        if matched:
+            changed += 1
+            return NumberAction(
+                token=working.put(number.raw, number_kind="N" if number.explicit else "D")
+            )
+        return None
 
     def scan_header(text: str) -> Iterable[Span]:
         check_input(text)
@@ -278,6 +324,8 @@ def mask(
             observe_editor_metadata=record_metadata,
             remove_xlsx_printer_settings=remove_xlsx_printer_settings,
             xlsx_comment=write_xlsx_reference,
+            omit_excel_revision=True,
+            transform_number=transform_number,
         )
         verify(
             result,
@@ -358,6 +406,7 @@ def verify(
         run_boundaries: tuple[int, ...] = (),
         raw_spans: Sequence[Span] = (),
         path_value: bool = True,
+        number_token: bool = False,
     ) -> Edits:
         def inspect_gap(start: int, end: int) -> None:
             boundaries = tuple(offset - start for offset in run_boundaries if start < offset < end)
@@ -368,6 +417,7 @@ def verify(
             if (
                 not mutable
                 or match[0] not in vault.entries
+                or bool(NUMBER_TOKEN.fullmatch(match[0])) != number_token
                 or _crosses_boundary(match, run_boundaries)
             ):
                 raise FileProtectionError("검사할 수 없는 가명 표기가 있습니다.")
@@ -385,6 +435,7 @@ def verify(
         unrecognized: bool = False,
         exact: bool = False,
         path_value: bool = False,
+        sensitive: bool = False,
     ) -> None:
         if (
             (term_only or sequence is not None)
@@ -403,6 +454,8 @@ def verify(
             text = sequence
         if TOKEN.search(text):
             raise FileProtectionError("검사할 수 없는 가명 표기가 있습니다.")
+        if sensitive:
+            raise FileProtectionError("가명 사본에 가려지지 않은 값이 남아 있습니다.")
         detector = detect if unrecognized else detect_structure or detect
         check_plain(text, detector, value=value and not exact, path_value=path_value)
 
@@ -413,6 +466,18 @@ def verify(
             cursor = match.end()
         check_plain(text[cursor:], detect_structure or detect)
         return ()
+
+    def verify_number(number: NumericCell) -> None:
+        if number.opaque_display:
+            raise FileProtectionError("숫자 셀의 표시 서식을 검사할 수 없습니다.")
+        if number.has_identifier:
+            raise FileProtectionError("가명 사본에 가려지지 않은 값이 남아 있습니다.")
+        for views, detector in (
+            (number.rules, detect_structure or detect),
+            (number.general, detect),
+        ):
+            for text in views:
+                check_plain(text, detector)
 
     def inspect_preview(text: str) -> None:
         inspect(text, True, detect_structure or detect)
@@ -427,6 +492,8 @@ def verify(
             observe_editor_metadata=recover_authors,
             inspect_preview=inspect_preview,
             xlsx_comment=read_xlsx_reference,
+            omit_excel_revision=True,
+            transform_number=verify_number,
         )
     finally:
         if editor_terms is not None and _editor_terms is None:
@@ -462,6 +529,7 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
         run_boundaries: tuple[int, ...] = (),
         raw_spans: Sequence[Span] = (),
         path_value: bool = True,
+        number_token: bool = False,
     ) -> Edits:
         nonlocal changed, unresolved
         unresolved += len(RESERVED.findall(TOKEN.sub("", text)))

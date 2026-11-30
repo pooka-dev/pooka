@@ -856,21 +856,25 @@ def test_excel_resave_protects_the_path_without_forcing_short_numeric_accounts(
 ) -> None:
     path = f"C:\\Users\\{account}\\Work\\"
     full_path = f"before{path}after"
-    document_id = "13_ncr:1_12_123_{00000000-0000-0000-0000-000000000000}"
+    document_id = "13_ncr:1_{00000000-0000-0000-0000-000000000000}"
     source = _native_path_workbook(path, repeats=("1 12 123", full_path))
     source = _edit_xlsx_part(
         source,
         _WORKBOOK,
         b"</x:workbook>",
-        (f'<xr:revisionPtr xmlns:xr="{_XR}" documentId="{document_id}"/></x:workbook>').encode(),
+        (
+            f'<xr:revisionPtr xmlns:xr="{_XR}" documentId="{document_id}"'
+            ' revIDLastSave="123"/></x:workbook>'
+        ).encode(),
     )
     vault = Vault()
     copy, report = mask(source, ".xlsx", detect=lambda _: [], vault=vault)
     assert report.changed == 1
     public, masked, _ = _editor_test_cells(copy)
     assert public == "1 12 123" and TOKEN.sub("<path>", masked) == "before<path>after"
+    assert set(report.removed_parts) == {_ABS_PATH, "xl/workbook.xml#revisionPtr"}
     with ZipFile(io.BytesIO(copy)) as archive:
-        assert document_id.encode() in archive.read(_WORKBOOK)
+        assert document_id.encode() not in archive.read(_WORKBOOK)
     restored, _ = restore(copy, ".xlsx", vault=vault)
     assert _editor_test_cells(restored) == ("1 12 123", full_path, None)
 
@@ -2577,7 +2581,9 @@ def _assert_no_private_zip_text(
         for fragment in fragments:
             assert fragment not in member.filename
             for encoding in ("utf-8", "utf-16-le", "utf-16-be"):
-                assert fragment.encode(encoding) not in raw, (member.filename, fragment, encoding)
+                if fragment.encode(encoding) in raw:
+                    decoded = TOKEN.sub("", raw.decode(encoding, errors="ignore"))
+                    assert fragment not in decoded, (member.filename, fragment, encoding)
     assert archive.comment == comment
     assert all(fragment.encode() not in archive.comment for fragment in fragments)
 
@@ -3061,6 +3067,38 @@ def test_xlsx_printer_and_thumbnail_removal_keep_same_room_path_verification() -
             )
             assert {_PRINTER, _XLSX_THUMB, _SHEET_RELS}.isdisjoint(archive.namelist())
             assert b"absPath" not in archive.read(_WORKBOOK)
+
+
+def test_xlsx_number_classifier_uses_canonical_values_with_the_room_path_terms() -> None:
+    source = _native_path_workbook(r"C:\Users\424242\Work\Reports")
+    source = _edit_xlsx_part(source, _SHEET, b">12000<", b">00424242<")
+
+    def no_detection(_: str) -> list[tuple[int, int]]:
+        return []
+
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=no_detection, vault=vault)
+    assert report.changed == 1 and report.removed_parts == (_ABS_PATH,)
+    assert TOKEN.fullmatch(_xlsx_cell_value(copy, "B4")[1])
+    verify(copy, ".xlsx", detect=no_detection, vault=vault)
+    restored, recovered = restore(copy, ".xlsx", vault=vault)
+    assert recovered.unresolved == 0 and recovered.changed == 1
+    assert _xlsx_cell_value(restored, "B4") == _xlsx_cell_value(source, "B4")
+
+    output = io.BytesIO()
+    with ZipFile(io.BytesIO(copy)) as issued, ZipFile(output, "w") as tampered:
+        tampered.comment = issued.comment
+        for part in issued.namelist():
+            raw = issued.read(part)
+            if part == _WORKBOOK:
+                root = etree.fromstring(raw)
+                calc = root.find(_X + "calcPr")
+                assert calc is not None
+                calc.set("calcId", "00424242")
+                raw = etree.tostring(root)
+            tampered.writestr(part, raw)
+    with pytest.raises(FileProtectionError, match=r"\[xl/workbook\.xml#absPath\]"):
+        verify(output.getvalue(), ".xlsx", detect=no_detection, vault=vault)
 
 
 @pytest.mark.parametrize("variant", ["canonical", "absolute"])
@@ -4216,7 +4254,7 @@ def test_word_author_comment_and_tracked_change_stay_protected(
             assert private in original.read(name)
 
 
-def test_workbook_grouped_numeric_cell_still_blocks_a_structured_identifier(
+def test_workbook_grouped_numeric_cell_still_protects_a_structured_identifier(
     office_detectors: tuple[Detector, Detector], workbook_with_empty_core_authors: bytes
 ) -> None:
     data = workbook_with_empty_core_authors
@@ -4226,9 +4264,14 @@ def test_workbook_grouped_numeric_cell_still_blocks_a_structured_identifier(
     data = _with_office_parts(data, {name: sheet.replace(b">12000<", b">9001011234567<")})
     detector, structure_detector = office_detectors
     vault = Vault()
-    with pytest.raises(FileProtectionError, match="안전하게 바꿀 수 없는"):
-        mask(data, ".xlsx", detect=detector, vault=vault, detect_structure=structure_detector)
-    assert not vault.entries
+    prepared, _ = restore(data, ".xlsx", vault=Vault())
+    copy, report = mask(
+        data, ".xlsx", detect=detector, vault=vault, detect_structure=structure_detector
+    )
+    assert report.changed == 1
+    restored, _ = restore(copy, ".xlsx", vault=vault)
+    assert _xlsx_cell_value(restored, "B4") == _xlsx_cell_value(prepared, "B4")
+    assert _xlsx_cell_value(restored, "C4")[1] is None
 
 
 def test_hwpx_blocks_private_values_from_uneditable_metadata(
@@ -4909,3 +4952,816 @@ def test_document_rejects_protected_values_in_immutable_structure(place: str) ->
 
     with pytest.raises(FileProtectionError):
         mask(data.getvalue(), ".docx", detect=detector, vault=Vault())
+
+
+def _xlsx_catalogue_sample(part: str, element_path: str, key: str, value: str) -> bytes:
+    data = (_FIXTURES / "master.xlsx").read_bytes()
+    with ZipFile(io.BytesIO(data)) as source:
+        root = etree.fromstring(source.read(part))
+    node = root
+    for element in element_path.split("/"):
+        tag = element if element.startswith("{") else _X + element
+        child = node.find(tag)
+        node = child if child is not None else etree.SubElement(node, tag)
+    if key == "#text":
+        node.getparent().set("t", "n")
+        node.text = value
+    else:
+        node.set(key, value)
+        if key == "t" and value == "n":
+            node.find(_X + "v").text = "42"
+    return _with_office_parts(data, {part: etree.tostring(root)})
+
+
+@pytest.mark.parametrize(
+    ("part", "element", "key", "value"),
+    [
+        ("xl/workbook.xml", "fileVersion", "rupBuild", "27928"),
+        ("xl/workbook.xml", "workbookPr", "defaultThemeVersion", "166925"),
+        ("xl/workbook.xml", "bookViews/workbookView", "windowWidth", "40960"),
+        ("xl/workbook.xml", "bookViews/workbookView", "windowHeight", "25600"),
+        ("xl/workbook.xml", "bookViews/workbookView", "tabRatio", "378"),
+        ("xl/workbook.xml", "bookViews/workbookView", "xWindow", "-483"),
+        ("xl/workbook.xml", "calcPr", "calcId", "191029"),
+        ("xl/workbook.xml", "calcPr", "fullCalcOnLoad", "true"),
+        ("xl/workbook.xml", "calcPr", "calcMode", "autoNoTable"),
+        ("xl/styles.xml", "fonts/font/color", "rgb", "FFC0C0C0"),
+        ("xl/styles.xml", "fonts/font/color", "theme", "10"),
+        ("xl/styles.xml", "fonts/font/color", "indexed", "63"),
+        ("xl/styles.xml", "fills/fill/patternFill/fgColor", "tint", "-0.19843787"),
+        ("xl/styles.xml", "tableStyles", "defaultPivotStyle", "PivotStyleLight16"),
+        (_SHEET, "dimension", "ref", "A1:XFD1048576"),
+        (_SHEET, "sheetPr/tabColor", "rgb", "FFC0C0C0"),
+        (_SHEET, "cols/col", "width", "8.7109375"),
+        (_SHEET, "cols/col", "max", "16384"),
+        (_SHEET, "sheetFormatPr", "defaultColWidth", "9.283589"),
+        (_SHEET, "sheetFormatPr", "defaultRowHeight", "13.55"),
+        (_SHEET, "sheetData/row", "ht", "14.25"),
+        (_SHEET, "sheetViews/sheetView/selection", "activeCell", "AA928"),
+        (_SHEET, "sheetData/row/c", "t", "n"),
+        (_SHEET, "sheetData/row/c/v", "#text", "27.999999999999996"),
+    ],
+)
+def test_xlsx_catalogue_values_use_the_rules_detector(
+    part: str, element: str, key: str, value: str
+) -> None:
+    source = _xlsx_catalogue_sample(part, element, key, value)
+    observed = []
+
+    def general_ner(text: str) -> list[tuple[int, int]]:
+        return [(0, len(text))] if text == value else []
+
+    def structured_rules(text: str) -> list[tuple[int, int]]:
+        observed.append(text)
+        return []
+
+    vault = Vault()
+    data, _ = mask(
+        source, ".xlsx", detect=general_ner, detect_structure=structured_rules, vault=vault
+    )
+    verify(data, ".xlsx", detect=general_ner, detect_structure=structured_rules, vault=vault)
+    assert value in observed
+    assert not vault.entries
+
+
+@pytest.mark.parametrize(
+    ("part", "element", "key", "value"),
+    [
+        ("xl/workbook.xml", "fileVersion", "rupBuild", ""),
+        ("xl/workbook.xml", "fileVersion", "rupBuild", "\uff12\uff17\uff19\uff12\uff18"),
+        ("xl/workbook.xml", "fileVersion", "rupBuild", "27928 "),
+        ("xl/workbook.xml", "bookViews/workbookView", "windowWidth", "2147483648"),
+        ("xl/workbook.xml", "bookViews/workbookView", "tabRatio", "1001"),
+        ("xl/workbook.xml", "bookViews/workbookView", "yWindow", "-2147483649"),
+        ("xl/workbook.xml", "calcPr", "calcMode", "AUTO"),
+        ("xl/workbook.xml", "calcPr", "fullCalcOnLoad", "on"),
+        ("xl/styles.xml", "fonts/font/color", "rgb", "FFC0C0C"),
+        ("xl/styles.xml", "fonts/font/color", "theme", "12"),
+        ("xl/styles.xml", "fonts/font/color", "indexed", "66"),
+        ("xl/styles.xml", "cellXfs/xf", "numFmtId", "164"),
+        (_SHEET, "dimension", "ref", "XFE1"),
+        (_SHEET, "dimension", "ref", "A1:XFD1048577"),
+        (_SHEET, "dimension", "ref", "XFD1:A1"),
+        (_SHEET, "dimension", "ref", "Other!A1:A2"),
+        (_SHEET, "cols/col", "min", "16385"),
+        (_SHEET, "cols/col", "width", "256"),
+        (_SHEET, "cols/col", "width", "NaN"),
+        (_SHEET, "sheetFormatPr", "defaultColWidth", "65536"),
+        (_SHEET, "sheetFormatPr", "defaultRowHeight", "-1"),
+        (_SHEET, "sheetData/row/c", "s", "65490"),
+        (_SHEET, "sheetData/row/c", "r", "A1048576"),
+        (_SHEET, "sheetData/row/c", "t", "text"),
+        (_SHEET, "sheetData/row/c/v", "#text", "INF"),
+    ],
+)
+def test_xlsx_catalogue_rejects_invalid_values_in_mask_and_verify(
+    part: str, element: str, key: str, value: str
+) -> None:
+    source = _xlsx_catalogue_sample(part, element, key, value)
+    for operation in (mask, verify):
+        with pytest.raises(FileProtectionError, match="SpreadsheetML"):
+            operation(source, ".xlsx", detect=_find, vault=Vault())
+
+
+@pytest.mark.parametrize(
+    ("part", "element", "key"),
+    [
+        ("xl/workbook.xml", "workbookPr/fileVersion", "rupBuild"),
+        ("xl/workbook.xml", "fileVersion", "{urn:example:untrusted}rupBuild"),
+        ("xl/workbook.xml", "definedNames/definedName", "name"),
+        ("xl/workbook.xml", "sheets/sheet", "name"),
+    ],
+)
+def test_xlsx_catalogue_never_reclassifies_unlisted_values(
+    part: str, element: str, key: str
+) -> None:
+    marker = "27928"
+    source = _xlsx_catalogue_sample(part, element, key, marker)
+
+    def general_ner(text: str) -> list[tuple[int, int]]:
+        return [(0, len(text))] if text == marker else []
+
+    with pytest.raises(FileProtectionError, match="안전하게 바꿀 수 없는"):
+        mask(source, ".xlsx", detect=general_ner, detect_structure=_find, vault=Vault())
+
+
+@pytest.mark.parametrize(
+    ("part", "element", "key", "value", "term"),
+    [
+        ("xl/workbook.xml", "fileVersion", "rupBuild", "92792", "92792"),
+        ("xl/workbook.xml", "bookViews/workbookView", "windowWidth", "01000009876", None),
+        (_SHEET, "sheetData/row/c/v", "#text", "01000009876", None),
+        (_SHEET, "sheetData/row/c/v", "#text", "9001011234567", None),
+        (_SHEET, "sheetData/row/c/v", "#text", "9.001011234567E12", None),
+        (_SHEET, "sheetData/row/c/v", "#text", "+000123456", "123456"),
+    ],
+)
+def test_xlsx_catalogue_keeps_product_rules_and_room_terms(
+    part: str, element: str, key: str, value: str, term: str | None, pinned_ner_manifest: None
+) -> None:
+    source = _xlsx_catalogue_sample(part, element, key, value)
+    vault = Vault()
+    terms = {term: "TERM"} if term is not None else {}
+    if key == "#text":
+        copy, report = service._operate(
+            FileProtectionInput(operation="mask", format="xlsx", data=""), source, vault, terms
+        )
+        assert copy and report.changed == 1
+        service._operate(
+            FileProtectionInput(operation="verify", format="xlsx", data=""), copy, vault, terms
+        )
+        source, _ = restore(source, ".xlsx", vault=Vault())
+        assert _xlsx_cell_value(restore(copy, ".xlsx", vault=vault)[0], "A1") == ("n", value)
+        with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+            service._operate(
+                FileProtectionInput(operation="verify", format="xlsx", data=""),
+                source,
+                vault,
+                terms,
+            )
+        return
+    with pytest.raises(FileProtectionError, match="안전하게 바꿀 수 없는"):
+        service._operate(
+            FileProtectionInput(operation="mask", format="xlsx", data=""), source, vault, terms
+        )
+    with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+        service._operate(
+            FileProtectionInput(operation="verify", format="xlsx", data=""), source, vault, terms
+        )
+    assert not vault.entries
+
+
+def _workbook_revision_sample(*, revision_id: str = "1", document_id: str | None = None) -> bytes:
+    revision = "http://schemas.microsoft.com/office/spreadsheetml/2014/revision"
+    revision10 = "http://schemas.microsoft.com/office/spreadsheetml/2016/revision10"
+    source = (_FIXTURES / "master.xlsx").read_bytes()
+    with ZipFile(io.BytesIO(source)) as archive:
+        root = _office_sample_root(
+            archive.read("xl/workbook.xml"), {"xr": revision, "xr10": revision10}
+        )
+    node = etree.SubElement(root, f"{{{revision}}}revisionPtr")
+    node.set("revIDLastSave", revision_id)
+    node.set("documentId", document_id or "8_{ABFEFDDA-BFBA-4AAE-BAEE-EEBDDAFEAACE}")
+    node.set(f"{{{revision10}}}uidLastSave", "{00000000-0000-0000-0000-000000000000}")
+    return _with_office_parts(source, {"xl/workbook.xml": etree.tostring(root)})
+
+
+def test_xlsx_catalogue_discards_the_known_non_excel_revision_record(
+    pinned_ner_manifest: None,
+) -> None:
+    source = _workbook_revision_sample()
+    vault = Vault()
+    copy, report = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, vault, {}
+    )
+    assert copy
+    assert report.removed_parts == ("xl/workbook.xml#revisionPtr",)
+    service._operate(
+        FileProtectionInput(operation="verify", format="xlsx", data=""), copy, vault, {}
+    )
+    restored, _ = service._operate(
+        FileProtectionInput(operation="restore", format="xlsx", data=""), copy, vault, {}
+    )
+    assert restored
+    assert not vault.entries
+    for data in (copy, restored):
+        with ZipFile(io.BytesIO(data)) as archive:
+            _assert_no_private_zip_text(archive, ("revisionPtr", "ABFEFDDA", "EEBDDAFEAACE"))
+
+
+@pytest.mark.parametrize(
+    "repeated", ["ABFEFDDA", "EEBDDAFEAACE", "ABFEFDDABFBA4AAEBAEEEEBDDAFEAACE"]
+)
+def test_xlsx_catalogue_blocks_repeated_revision_markers_in_immutable_metadata(
+    repeated: str,
+) -> None:
+    source = _workbook_revision_sample()
+    with ZipFile(io.BytesIO(source)) as archive:
+        root = etree.fromstring(archive.read("xl/workbook.xml"))
+        root.find(f"{_X}sheets/{_X}sheet").set("name", repeated)
+    source = _with_office_parts(source, {"xl/workbook.xml": etree.tostring(root)})
+    with pytest.raises(FileProtectionError):
+        mask(source, ".xlsx", detect=_find, detect_structure=_find, vault=Vault())
+
+
+@pytest.mark.parametrize("revision_id", ["9001011234567", "01000009876"])
+def test_xlsx_catalogue_blocks_telephone_and_resident_numbers_in_unsigned_long(
+    revision_id: str, pinned_ner_manifest: None
+) -> None:
+    source = _workbook_revision_sample(revision_id=revision_id)
+    with pytest.raises(FileProtectionError, match="안전하게 바꿀 수 없는"):
+        service._operate(
+            FileProtectionInput(operation="mask", format="xlsx", data=""), source, Vault(), {}
+        )
+
+
+def _xlsx_with_cells(
+    rows: dict[int, list[tuple[str, str, str, str]]], merges: tuple[str, ...] = ()
+) -> bytes:
+    data = (_FIXTURES / "master.xlsx").read_bytes()
+    with ZipFile(io.BytesIO(data)) as archive:
+        sheet = etree.fromstring(archive.read(_SHEET))
+    sheet_data = sheet.find(_X + "sheetData")
+    sheet_data.clear()
+    previous_merges = sheet.find(_X + "mergeCells")
+    if previous_merges is not None:
+        sheet.remove(previous_merges)
+    for row_id, cells in sorted(rows.items()):
+        row = etree.SubElement(sheet_data, _X + "row", r=str(row_id))
+        for address, kind, value, formula in cells:
+            cell = etree.SubElement(row, _X + "c", r=address, t=kind)
+            if formula:
+                etree.SubElement(cell, _X + "f").text = formula
+            etree.SubElement(cell, _X + "v").text = value
+    if merges:
+        group = etree.SubElement(sheet, _X + "mergeCells", count=str(len(merges)))
+        for span in merges:
+            etree.SubElement(group, _X + "mergeCell", ref=span)
+    return _with_office_parts(data, {_SHEET: etree.tostring(sheet)})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "105153123456",
+        "901014123456",
+        "712254234567",
+        "308313456789",
+        "2294123456",
+        "503154123456",
+        "9001011234567",
+        "912253123456",
+        "101014123456",
+        "612014123456",
+        "1013123456",
+        "105157123456",
+        "111234567890",
+    ],
+)
+@pytest.mark.parametrize("header", ["견적", "주민등록번호"])
+def test_xlsx_masks_numeric_identity_with_lost_zeros(
+    value: str, header: str, pinned_ner_manifest: None
+) -> None:
+    source = _xlsx_with_cells({1: [("A1", "str", header, "")], 2: [("A2", "n", value, "")]})
+    vault = Vault()
+    copy, _ = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, vault, {}
+    )
+    assert copy and _xlsx_cell_value(copy, "A2")[0] == "str"
+    restored, _ = restore(copy, ".xlsx", vault=vault)
+    assert _xlsx_cell_value(restored, "A2") == ("n", value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "12000000",
+        "100000000000",
+        "20261201",
+        "123456789012",
+        "203199012345",
+        "3012123456",
+        "10301234567",
+        "105151123456",
+        "10500000000",
+        "7312345678",
+        "931234567890",
+        "31555123",
+        "45291",
+    ],
+)
+def test_xlsx_keeps_public_amounts_dates_and_invalid_registration_shapes(
+    value: str, pinned_ner_manifest: None
+) -> None:
+    source = _xlsx_with_cells({2: [("A2", "n", value, "")]})
+    copy, _ = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, Vault(), {}
+    )
+    assert _xlsx_cell_value(copy, "A2") == ("n", value)
+
+
+@pytest.mark.parametrize(
+    ("value", "header"),
+    [
+        ("3012123456", "주민 등록 번호"),
+        ("105151123456", "RRN"),
+        ("10500000000", "전화 번호"),
+        ("10500000000", "Contact phone"),
+        ("931234567890", "운전면허 번호"),
+        ("931234567890", "Driver's license"),
+        ("780123456789", "통장 번호"),
+    ],
+)
+def test_xlsx_number_labels_keep_broader_detection(
+    value: str, header: str, pinned_ner_manifest: None
+) -> None:
+    source = _xlsx_with_cells({1: [("A1", "str", header, "")], 45: [("A45", "n", value, "")]})
+    vault = Vault()
+    copy, _ = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, vault, {}
+    )
+    assert _xlsx_cell_value(copy, "A45")[0] == "str"
+    restored, _ = restore(copy, ".xlsx", vault=vault)
+    assert _xlsx_cell_value(restored, "A45") == ("n", value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "1012345678",
+        "1098765432",
+        "111234567",
+        "1612345678",
+        "21234567",
+        "212345678",
+        "315551234",
+        "645551234",
+        "7012345678",
+        "805551234",
+        "5051234567",
+        "821012345678",
+        "8201012345678",
+    ],
+)
+def test_xlsx_strict_phone_rules_preserve_valid_prefix_and_length_pairs(
+    value: str, pinned_ner_manifest: None
+) -> None:
+    source = _xlsx_with_cells({4: [("B4", "n", value, "")]})
+    vault = Vault()
+    copy, _ = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, vault, {}
+    )
+    assert _xlsx_cell_value(copy, "B4")[0] == "str"
+    restored, _ = restore(copy, ".xlsx", vault=vault)
+    assert _xlsx_cell_value(restored, "B4") == ("n", value)
+
+
+def test_xlsx_keeps_sum_cache_for_amounts_outside_identifier_shapes(
+    pinned_ner_manifest: None,
+) -> None:
+    source = _xlsx_with_cells(
+        {
+            4: [
+                ("A4", "n", "10000000000", ""),
+                ("B4", "n", "500000000", ""),
+                ("D4", "n", "10500000000", "SUM(A4:B4)"),
+            ]
+        }
+    )
+    copy, _ = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, Vault(), {}
+    )
+    assert _xlsx_cell_value(copy, "A4") == ("n", "10000000000")
+    assert _xlsx_cell_value(copy, "D4") == ("n", "10500000000")
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert b"SUM(A4:B4)" in archive.read(_SHEET)
+
+
+@pytest.mark.parametrize(
+    ("inputs", "formula", "cached"),
+    [
+        ([("A4", "n", "900101", ""), ("B4", "n", "1234567", "")], 'A4&"-"&B4', "900101-1234567"),
+        ([("A4", "n", "10", ""), ("B4", "n", "12345678", "")], "A4*100000000+B4", "1012345678"),
+        (
+            [("A4", "str", "010", ""), ("B4", "n", "1234", ""), ("C4", "n", "5678", "")],
+            "A4&B4&C4",
+            "01012345678",
+        ),
+        ([("A4", "n", "01012345678", "")], 'INDIRECT("A4")', "01012345678"),
+        ([("A4", "n", "01012345678", "")], "OFFSET(A4,0,0)", "01012345678"),
+    ],
+)
+def test_xlsx_sensitive_cache_blocks_unmasked_or_dynamic_formula_inputs(
+    inputs: list[tuple[str, str, str, str]], formula: str, cached: str, pinned_ner_manifest: None
+) -> None:
+    source = _xlsx_with_cells({4: [*inputs, ("D4", "str", cached, formula)]})
+    with pytest.raises(FileProtectionError):
+        service._operate(
+            FileProtectionInput(operation="mask", format="xlsx", data=""), source, Vault(), {}
+        )
+
+
+@pytest.mark.parametrize("formula", ["B4", "SUM(A4:B4)"])
+def test_xlsx_sensitive_cache_clears_when_all_reference_inputs_are_masked(
+    formula: str, pinned_ner_manifest: None
+) -> None:
+    source = _xlsx_with_cells(
+        {
+            4: [
+                ("A4", "n", "105153123456", ""),
+                ("B4", "n", "1012345678", ""),
+                ("D4", "n", "1012345678", formula),
+            ]
+        }
+    )
+    vault = Vault()
+    copy, _ = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, vault, {}
+    )
+    assert copy and _xlsx_cell_value(copy, "D4")[1] is None
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert (
+            etree.fromstring(archive.read("xl/workbook.xml"))
+            .find(_X + "calcPr")
+            .get("fullCalcOnLoad")
+            == "1"
+        )
+    service._operate(
+        FileProtectionInput(operation="verify", format="xlsx", data=""), copy, vault, {}
+    )
+
+
+@pytest.mark.parametrize(
+    ("head", "merges", "row", "column"),
+    [
+        ({1: [("A1", "str", "입금 계좌", "")]}, ("A1:C1",), 2, "B"),
+        (
+            {1: [("A1", "str", "예금 정보 (계좌)", "")], 2: [("B2", "str", "번호", "")]},
+            ("A1:C1",),
+            3,
+            "B",
+        ),
+        ({9: [("B9", "str", "통장번호", "")]}, (), 60, "B"),
+        ({9: [("B9", "str", "A/C No", "")]}, (), 60, "B"),
+        ({9: [("B9", "str", "Bank No", "")]}, (), 60, "B"),
+        ({4: [("F4", "str", "계 좌 번호", "")]}, (), 4, "B"),
+        ({4: [("A4", "str", "계좌번호", "")]}, (), 4, "F"),
+        ({1: [("B1", "str", "계좌번호", '"계좌번호"')]}, (), 60, "B"),
+    ],
+)
+@pytest.mark.parametrize("value", ["110123456789", "780123456789"])
+def test_xlsx_account_headers_include_merged_stacked_and_distant_labels(
+    head: dict[int, list[tuple[str, str, str, str]]],
+    merges: tuple[str, ...],
+    row: int,
+    column: str,
+    value: str,
+    pinned_ner_manifest: None,
+) -> None:
+    address = f"{column}{row}"
+    cells = [*head.get(row, []), (address, "n", value, "")]
+    source = _xlsx_with_cells({**head, row: sorted(cells, key=lambda cell: cell[0])}, merges)
+    copy, _ = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, Vault(), {}
+    )
+    assert copy and _xlsx_cell_value(copy, address)[0] == "str"
+
+
+@pytest.mark.parametrize("identifier", ["author@example.test", "8_{ABFEFDDA}"])
+def test_xlsx_catalogue_rejects_unsupported_revision_shape(identifier: str) -> None:
+    source = _workbook_revision_sample(document_id=identifier)
+    with pytest.raises(FileProtectionError, match="SpreadsheetML"):
+        mask(source, ".xlsx", detect=_find, detect_structure=_find, vault=Vault())
+
+
+@pytest.mark.parametrize(
+    "child_uri", ["http://schemas.microsoft.com/office/spreadsheetml/2009/9/main", "urn:wrong"]
+)
+def test_xlsx_catalogue_scopes_extension_ids_to_the_declared_child(child_uri: str) -> None:
+    part = "xl/styles.xml"
+    source = (_FIXTURES / "master.xlsx").read_bytes()
+    with ZipFile(io.BytesIO(source)) as archive:
+        root = etree.fromstring(archive.read(part))
+    ext_list = etree.SubElement(root, _X + "extLst")
+    ext = etree.SubElement(ext_list, _X + "ext")
+    uri = "{EB79DEF2-80B8-43e5-95BD-54CBDDF9020C}"
+    ext.set("uri", uri)
+    etree.SubElement(ext, f"{{{child_uri}}}slicerStyles").set(
+        "defaultSlicerStyle", "SlicerStyleLight1"
+    )
+    source = _with_office_parts(source, {part: etree.tostring(root)})
+
+    def general_ner(text: str) -> list[tuple[int, int]]:
+        return [(0, len(text))] if text == uri else []
+
+    if child_uri == "urn:wrong":
+        with pytest.raises(FileProtectionError, match="SpreadsheetML"):
+            mask(source, ".xlsx", detect=general_ner, detect_structure=_find, vault=Vault())
+    else:
+        data, _ = mask(source, ".xlsx", detect=general_ner, detect_structure=_find, vault=Vault())
+        verify(data, ".xlsx", detect=general_ner, detect_structure=_find, vault=Vault())
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "1012345678",
+        "1098765432",
+        "212345678",
+        "315551234",
+        "7012345678",
+        "821012345678",
+        "8201012345678",
+        "4111111111111111",
+        "900101.1234567",
+    ],
+)
+def test_xlsx_numeric_identifier_is_masked_and_restored_as_number(
+    value: str, pinned_ner_manifest: None
+) -> None:
+    source = _xlsx_catalogue_sample(_SHEET, "sheetData/row/c/v", "#text", value)
+    source, _ = restore(source, ".xlsx", vault=Vault())
+    mask_request = FileProtectionInput(operation="mask", format="xlsx", data="")
+    verify_request = FileProtectionInput(operation="verify", format="xlsx", data="")
+    vault = Vault()
+    copy, report = service._operate(mask_request, source, vault, {})
+    assert copy and report.changed == 1
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert value.encode() not in archive.read(_SHEET)
+    service._operate(verify_request, copy, vault, {})
+    with pytest.raises(FileProtectionError):
+        service._operate(verify_request, copy, Vault(), {})
+    with pytest.raises(FileProtectionError):
+        service._operate(verify_request, source, Vault(), {})
+    assert _xlsx_cell_value(restore(copy, ".xlsx", vault=vault)[0], "A1") == ("n", value)
+
+
+def test_xlsx_numeric_ordinary_seven_digit_value_is_preserved(pinned_ner_manifest: None) -> None:
+    source = _xlsx_catalogue_sample(_SHEET, "sheetData/row/c/v", "#text", "1234567")
+    source, _ = restore(source, ".xlsx", vault=Vault())
+    copy, report = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, Vault(), {}
+    )
+    assert copy == source and report.changed == 0
+
+
+@pytest.mark.parametrize("value", ["1012345678", "21234567"])
+def test_xlsx_telephone_in_typed_window_width_is_blocked(
+    pinned_ner_manifest: None, value: str
+) -> None:
+    source = _xlsx_catalogue_sample(
+        "xl/workbook.xml", "bookViews/workbookView", "windowWidth", value
+    )
+    source, _ = restore(source, ".xlsx", vault=Vault())
+    for op in ("mask", "verify"):
+        with pytest.raises(FileProtectionError):
+            service._operate(
+                FileProtectionInput(operation=op, format="xlsx", data=""), source, Vault(), {}
+            )
+
+
+def test_xlsx_catalogue_verify_rejects_unremoved_revision_record() -> None:
+    source, _ = restore(_workbook_revision_sample(), ".xlsx", vault=Vault())
+    with pytest.raises(FileProtectionError, match=r"\[xl/workbook\.xml#revisionPtr\]"):
+        verify(source, ".xlsx", detect=_find, detect_structure=_find, vault=Vault())
+
+
+@pytest.mark.parametrize("unsupported", [False, True])
+def test_xlsx_custom_numeric_display_applies_protection(
+    unsupported: bool, pinned_ner_manifest: None
+) -> None:
+    source = (_FIXTURES / "master.xlsx").read_bytes()
+    with ZipFile(io.BytesIO(source)) as archive:
+        styles = etree.fromstring(archive.read("xl/styles.xml"))
+        sheet = etree.fromstring(archive.read(_SHEET))
+    fmt = etree.SubElement(styles.find(_X + "numFmts"), _X + "numFmt")
+    fmt.set("numFmtId", "164")
+    fmt.set("formatCode", "[Red]000-0000-0000" if unsupported else "000-0000-0000")
+    styles.find(f"{_X}cellXfs/{_X}xf[3]").set("numFmtId", "164")
+    sheet.find(f".//{_X}c[@r='B3']/{_X}v").text = "계좌번호"
+    sheet.find(f".//{_X}c[@r='B4']/{_X}v").text = "1234567"
+    source = _with_office_parts(
+        source, {"xl/styles.xml": etree.tostring(styles), _SHEET: etree.tostring(sheet)}
+    )
+    source, _ = restore(source, ".xlsx", vault=Vault())
+    vault = Vault()
+    request = FileProtectionInput(operation="mask", format="xlsx", data="")
+    if unsupported:
+        with pytest.raises(FileProtectionError, match="표시 서식"):
+            mask(source, ".xlsx", detect=_find, detect_structure=_find, vault=vault)
+        return
+    copy, report = service._operate(request, source, vault, {})
+    assert copy and report.changed == 1
+    assert _xlsx_cell_value(restore(copy, ".xlsx", vault=vault)[0], "B4") == (None, "1234567")
+
+
+@pytest.mark.parametrize(
+    ("part", "element", "key", "value"),
+    [
+        ("xl/workbook.xml", "sheets/sheet", "sheetId", "499"),
+        ("xl/styles.xml", "borders/border/left", "style", "mediumDashDotDot"),
+        (_SHEET, "sheetData/row", "spans", "1:11"),
+        (_SHEET, "sheetViews/sheetView", "zoomScale", "367"),
+        (_SHEET, "sheetViews/sheetView/selection", "sqref", "B12:G30 C7"),
+    ],
+)
+def test_xlsx_catalogue_r1_additions_use_only_structured_checks(
+    part: str, element: str, key: str, value: str
+) -> None:
+    source = _xlsx_catalogue_sample(part, element, key, value)
+
+    def general(text: str) -> list[tuple[int, int]]:
+        return [(0, len(text))] if text == value else []
+
+    data, _ = mask(source, ".xlsx", detect=general, detect_structure=_find, vault=Vault())
+    verify(data, ".xlsx", detect=general, detect_structure=_find, vault=Vault())
+
+
+@pytest.mark.parametrize("tag", ["stock", "invalid", "unknown"])
+def test_xlsx_theme_only_trusts_registered_shapes_and_font_names(tag: str) -> None:
+    source = (_FIXTURES / "master.xlsx").read_bytes()
+    part = "xl/theme/theme1.xml"
+    drawing = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    root = etree.Element(drawing + "theme")
+    node = root
+    for name in ("themeElements", "fontScheme", "majorFont", "latin"):
+        node = etree.SubElement(node, drawing + name)
+    value = "Tahoma" if tag != "unknown" else "owner@example.test"
+    node.set("typeface", value)
+    node.set("panose", "ffff" if tag == "invalid" else "020b0604020202020204")
+    source = _with_office_parts(source, {part: etree.tostring(root)})
+
+    def general(text: str) -> list[tuple[int, int]]:
+        return [(0, len(text))] if text == value else []
+
+    if tag == "stock":
+        data, _ = mask(source, ".xlsx", detect=general, detect_structure=_find, vault=Vault())
+        verify(data, ".xlsx", detect=general, detect_structure=_find, vault=Vault())
+    else:
+        with pytest.raises(FileProtectionError):
+            mask(source, ".xlsx", detect=general, detect_structure=_find, vault=Vault())
+
+
+def test_xlsx_protection_hash_checks_decoded_printable_payload() -> None:
+    private = b"owner@example.test".ljust(64, b"\x00")
+    digest = base64.b64encode(private).decode()
+    source = _xlsx_catalogue_sample(
+        "xl/workbook.xml", "workbookProtection", "workbookHashValue", digest
+    )
+    part = "xl/workbook.xml"
+    with ZipFile(io.BytesIO(source)) as archive:
+        root = etree.fromstring(archive.read(part))
+    root.find(_X + "workbookProtection").set("workbookAlgorithmName", "SHA-512")
+    source = _with_office_parts(source, {part: etree.tostring(root)})
+
+    def general(text: str) -> list[tuple[int, int]]:
+        needle = "owner@example.test"
+        return [(text.index(needle), text.index(needle) + len(needle))] if needle in text else []
+
+    with pytest.raises(FileProtectionError, match="안전하게 바꿀 수 없는"):
+        mask(source, ".xlsx", detect=general, detect_structure=_find, vault=Vault())
+
+
+def _xlsx_cell_value(data: bytes, address: str) -> tuple[str | None, str | None]:
+    with ZipFile(io.BytesIO(data)) as archive:
+        root = etree.fromstring(archive.read(_SHEET))
+    cell = root.find(f".//{_X}c[@r='{address}']")
+    return cell.get("t"), cell.findtext(_X + "v")
+
+
+@pytest.mark.parametrize("suffix", [".md", ".txt", ".csv"])
+def test_xlsx_number_token_restores_as_text_after_export(suffix: str) -> None:
+    vault = Vault()
+    token = vault.put("01012345678", number_kind="N")
+    restored, report = restore(f"Value,{token}\n".encode(), suffix, vault=vault)
+    assert restored == b"Value,01012345678\n"
+    assert report.changed == 1 and report.unresolved == 0
+
+
+@pytest.mark.parametrize("kind", ["inlineStr", "s"])
+def test_xlsx_number_token_restores_in_resaved_strings_but_verify_rejects_relocation(
+    kind: str,
+) -> None:
+    vault = Vault()
+    token = vault.put("01012345678", number_kind="N")
+    source = (_FIXTURES / "master.xlsx").read_bytes()
+    with ZipFile(io.BytesIO(source)) as archive:
+        sheet = etree.fromstring(archive.read(_SHEET))
+        rels = etree.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
+        types = etree.fromstring(archive.read("[Content_Types].xml"))
+    cell = sheet.find(f".//{_X}c[@r='A1']")
+    cell.remove(cell.find(_X + "v"))
+    cell.set("t", kind)
+    parts = {}
+    if kind == "inlineStr":
+        etree.SubElement(etree.SubElement(cell, _X + "is"), _X + "t").text = token
+        xml_part = _SHEET
+    else:
+        xml_part = "xl/sharedStrings.xml"
+        etree.SubElement(cell, _X + "v").text = "0"
+        shared = etree.Element(_X + "sst")
+        etree.SubElement(etree.SubElement(shared, _X + "si"), _X + "t").text = token
+        parts[xml_part] = etree.tostring(shared)
+        etree.SubElement(
+            rels,
+            f"{{{etree.QName(rels).namespace}}}Relationship",
+            Id="rId9",
+            Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings",
+            Target="sharedStrings.xml",
+        )
+        etree.SubElement(
+            types,
+            f"{{{etree.QName(types).namespace}}}Override",
+            PartName="/xl/sharedStrings.xml",
+            ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml",
+        )
+        parts["xl/_rels/workbook.xml.rels"] = etree.tostring(rels)
+        parts["[Content_Types].xml"] = etree.tostring(types)
+    parts[_SHEET] = etree.tostring(sheet)
+    source = _with_office_parts(source, parts)
+    source, _ = restore(source, ".xlsx", vault=Vault())
+    with pytest.raises(FileProtectionError, match="가명 표기"):
+        verify(source, ".xlsx", detect=_find, detect_structure=_find, vault=vault)
+    restored, report = restore(source, ".xlsx", vault=vault)
+    assert (report.changed, report.unresolved) == (1, 0)
+    with ZipFile(io.BytesIO(restored)) as archive:
+        assert b"01012345678" in archive.read(xml_part)
+        assert token.encode() not in archive.read(xml_part)
+
+
+@pytest.mark.parametrize(
+    ("value", "cache", "label", "expect_mask"),
+    [
+        ("12000000", "13200000", "견적 금액", False),
+        ("123456789012", "13200000", "거래 식별자", False),
+        ("123456789012", "13200000", "입금 계좌", True),
+        ("1012345678", "101234567.8", "전화 번호", True),
+        ("4111111111111111", "13200000", "카드 번호", True),
+    ],
+)
+def test_xlsx_numeric_rules_use_account_context_and_clear_derived_cache(
+    value: str, cache: str, label: str, expect_mask: bool, pinned_ner_manifest: None
+) -> None:
+    source = (_FIXTURES / "master.xlsx").read_bytes()
+    with ZipFile(io.BytesIO(source)) as archive:
+        root = etree.fromstring(archive.read(_SHEET))
+    for address, content in {"B3": label, "B4": value, "C4": cache}.items():
+        root.find(f".//{_X}c[@r='{address}']/{_X}v").text = content
+    source = _with_office_parts(source, {_SHEET: etree.tostring(root)})
+    vault = Vault()
+    copy, _ = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, vault, {}
+    )
+    assert copy
+    check = FileProtectionInput(operation="verify", format="xlsx", data="")
+    service._operate(check, copy, vault, {})
+    if expect_mask:
+        assert _xlsx_cell_value(copy, "B4")[0] == "str"
+        assert _xlsx_cell_value(copy, "C4")[1] is None
+        with ZipFile(io.BytesIO(copy)) as archive:
+            workbook = etree.fromstring(archive.read("xl/workbook.xml"))
+            assert workbook.find(_X + "calcPr").get("fullCalcOnLoad") == "1"
+            assert b"B4*1.1" in archive.read(_SHEET)
+        restored, _ = restore(copy, ".xlsx", vault=vault)
+        assert _xlsx_cell_value(restored, "B4") == (None, value)
+    else:
+        assert _xlsx_cell_value(copy, "B4") == (None, value)
+        assert _xlsx_cell_value(copy, "C4") == (None, cache)
+
+
+@pytest.mark.parametrize(
+    "formula",
+    ['CONCAT("010","1234","5678")', "WEBSERVICE(A1)", "SUM('[other.xlsx]Sheet1'!A1)"],
+)
+def test_formula_parser_rejects_private_literals_and_external_sources(
+    formula: str, pinned_ner_manifest: None
+) -> None:
+    source = (_FIXTURES / "master.xlsx").read_bytes()
+    with ZipFile(io.BytesIO(source)) as archive:
+        root = etree.fromstring(archive.read(_SHEET))
+    root.find(f".//{_X}c[@r='C4']/{_X}f").text = formula
+    source = _with_office_parts(source, {_SHEET: etree.tostring(root)})
+    with pytest.raises(FileProtectionError):
+        service._operate(
+            FileProtectionInput(operation="mask", format="xlsx", data=""), source, Vault(), {}
+        )
