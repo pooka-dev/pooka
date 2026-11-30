@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 test.describe("Authentication", () => {
   test.describe("Login Page", () => {
@@ -34,9 +34,7 @@ test.describe("Authentication", () => {
       await page.getByLabel("Email", { exact: true }).fill(`unknown-${randomUUID()}@example.com`);
       await page.getByLabel("Password", { exact: true }).fill("wrongpassword");
       await page.getByRole("button", { name: "Login", exact: true }).click();
-      await expect(
-        page.locator("form").getByText("Login failed", { exact: true }),
-      ).toBeVisible();
+      await expect(page.locator("form").getByText("Login failed", { exact: true })).toBeVisible();
       await expect(page).toHaveURL(/\/login$/);
     });
 
@@ -83,41 +81,47 @@ test.describe("Authentication", () => {
   });
 
   test.describe("Authenticated User", () => {
-    // Use authenticated state from setup
-    test.use({
-      storageState: ".playwright/.auth/user.json",
+    async function registerAndSignIn(page: Page) {
+      const credentials = {
+        email: `auth-${randomUUID()}@example.com`,
+        password: `${randomUUID()}Aa1!`,
+      };
+      expect((await page.request.post("/api/auth/register", { data: credentials })).status()).toBe(
+        201,
+      );
+      await page.goto("/login");
+      await page.getByLabel("Email", { exact: true }).fill(credentials.email);
+      await page.getByLabel("Password", { exact: true }).fill(credentials.password);
+      const loginResponse = page.waitForResponse(
+        (response) =>
+          response.url().endsWith("/api/auth/login") && response.request().method() === "POST",
+      );
+      await page.getByRole("button", { name: "Login", exact: true }).click();
+      const response = await loginResponse;
+      expect(response.ok()).toBeTruthy();
+      const { user }: { user: { role: string } } = await response.json();
+      return user.role;
+    }
+
+    test("opens the workspace for the signed-in user's role", async ({ page }) => {
+      const role = await registerAndSignIn(page);
+      await expect(page).toHaveURL(role === "admin" ? /\/dashboard$/ : /\/chat$/);
+      await expect(page.getByRole("button", { name: "Account", exact: true })).toBeVisible();
     });
 
-    test("should redirect to dashboard after login", async ({ page }) => {
-      await page.goto("/");
-
-      // Should be redirected to dashboard or see dashboard content
-      await expect(page).toHaveURL(/dashboard|home/i);
+    test("shows the profile in the account menu", async ({ page }) => {
+      await registerAndSignIn(page);
+      await page.getByRole("button", { name: "Account", exact: true }).click();
+      await expect(page.getByRole("menuitem", { name: "Profile", exact: true })).toBeVisible();
     });
 
-    test("should show user menu or profile", async ({ page }) => {
-      await page.goto("/dashboard");
-
-      // Should have user profile/menu element
-      await expect(
-        page.getByRole("button", { name: /profile|account|user/i }).or(page.getByText(/@|user/i)),
-      ).toBeVisible();
-    });
-
-    test("should be able to logout", async ({ page }) => {
-      await page.goto("/dashboard");
-
-      // Find and click logout button
-      const logoutButton = page
-        .getByRole("button", { name: /log out|sign out/i })
-        .or(page.getByRole("link", { name: /log out|sign out/i }));
-
-      if (await logoutButton.isVisible()) {
-        await logoutButton.click();
-
-        // Should be redirected to login or home
-        await expect(page).toHaveURL(/login|\/$/);
-      }
+    test("returns to login and clears workspace access on logout", async ({ page }) => {
+      await registerAndSignIn(page);
+      await page.getByRole("button", { name: "Account", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Log out", exact: true }).click();
+      await expect(page).toHaveURL(/\/login$/);
+      await page.goto("/chat");
+      await expect(page).toHaveURL(/\/login(?:\?.*)?$/);
     });
   });
 });

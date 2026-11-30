@@ -132,8 +132,10 @@ bun test:e2e --headed
 
 The `test-frontend` CI job runs the product workbench scenarios in Chromium.
 It starts FastAPI and a production Next.js build on loopback with a disposable
-SQLite database, media directory and demo model. The tests create their own
-users and run `e2e/workbench.spec.ts` without the shared browser login setup.
+SQLite database, media directory and demo model. The CI command selects
+`e2e/workbench.spec.ts`. To include the other Chromium suites, omit the file
+filter. Scenarios that need an account create a synthetic user in the test
+database and sign in within their own browser context.
 
 ## Test Database
 
