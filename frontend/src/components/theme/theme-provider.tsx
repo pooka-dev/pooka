@@ -24,6 +24,7 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   const uiScale = useWorkspaceViewStore((state) => state.uiScale);
   const uiFont = useWorkspaceViewStore((state) => state.uiFont);
   const chatFont = useWorkspaceViewStore((state) => state.chatFont);
+  const composerFont = useWorkspaceViewStore((state) => state.composerFont);
   const chatSize = useWorkspaceViewStore((state) => state.chatSize);
   const lineHeight = useWorkspaceViewStore((state) => state.chatLineHeight);
   const roomWidth = useWorkspaceViewStore((state) => state.roomWidth);
@@ -48,12 +49,17 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
     root.style.setProperty("--pooka-ui-scale", uiScale + "%");
     root.style.setProperty("--pooka-body-font", fontStack(uiFont, "var(--font-body)"));
     root.style.setProperty("--pooka-chat-font", fontStack(chatFont, "var(--pooka-body-font)"));
+    const composerStack = composerFont === "app"
+      ? "var(--pooka-body-font)"
+      : composerFont === "systemSans" ? "var(--pooka-composer-sans)"
+        : fontStack(composerFont, "var(--pooka-composer-sans)");
+    root.style.setProperty("--pooka-composer-font", composerStack);
     root.style.setProperty("--pooka-chat-size", chatSize / 16 + "rem");
     root.style.setProperty("--pooka-chat-line-height", String(lineHeight / 100));
     root.style.setProperty("--pooka-room-width", roomWidth / 16 + "rem");
     root.style.setProperty("--pooka-room-row", roomRow / 16 + "rem");
     root.style.setProperty("--pooka-reading-width", readingFullWidth ? "100%" : readingWidth / 16 + "rem");
-  }, [uiScale, uiFont, chatFont, chatSize, lineHeight, roomWidth, roomRow, readingWidth, readingFullWidth]);
+  }, [uiScale, uiFont, chatFont, composerFont, chatSize, lineHeight, roomWidth, roomRow, readingWidth, readingFullWidth]);
 
   return <>{children}</>;
 }

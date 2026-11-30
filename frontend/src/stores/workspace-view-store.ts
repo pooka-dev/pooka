@@ -21,6 +21,7 @@ export type WorkspaceView = {
   uiScale: number;
   uiFont: string;
   chatFont: string;
+  composerFont: string;
   chatSize: number;
   chatLineHeight: number;
 };

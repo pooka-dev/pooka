@@ -1007,7 +1007,7 @@ function Composer({
       >
         <ComposerPrimitive.Input
           id="cli-message-input"
-          className="text-chat-content focus-visible:outline-ring min-h-10 max-h-36 w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2"
+          className="text-composer-content placeholder:text-muted-foreground focus-visible:outline-ring min-h-10 max-h-36 w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2"
           aria-label={ui("CLI 입력")}
           aria-describedby={scope ? "cli-composer-scope" : undefined}
           cancelOnEscape={false}

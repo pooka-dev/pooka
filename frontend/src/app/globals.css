@@ -8,6 +8,7 @@
   --destructive-red-dark: oklch(70% 0.16 25);
   --destructive-red-dark-foreground: oklch(20% 0.04 27);
   --workspace-divider: color-mix(in oklab, var(--color-border) 72%, var(--color-background));
+  --pooka-composer-sans: system-ui, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", sans-serif;
 }
 
 /* =========================================================================
@@ -412,10 +413,16 @@
   .font-body {
     font-family: var(--pooka-body-font, var(--font-body));
   }
-  .text-chat-content {
-    font-family: var(--pooka-chat-font, var(--font-body));
+  .text-chat-content,
+  .text-composer-content {
     font-size: var(--pooka-chat-size, var(--text-body));
     line-height: var(--pooka-chat-line-height, 1.45);
+  }
+  .text-chat-content {
+    font-family: var(--pooka-chat-font, var(--font-body));
+  }
+  .text-composer-content {
+    font-family: var(--pooka-composer-font, var(--pooka-composer-sans));
   }
   .font-accent {
     font-family: var(--font-accent);

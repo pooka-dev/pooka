@@ -19,6 +19,7 @@ const defaults = {
   uiScale: 100,
   uiFont: "app",
   chatFont: "app",
+  composerFont: "systemSans",
   chatSize: 14,
   chatLineHeight: 145,
 };
@@ -37,6 +38,7 @@ const selected = {
   uiScale: 123,
   uiFont: "Helvetica Neue",
   chatFont: "systemSerif",
+  composerFont: "Courier New",
   chatSize: 19,
   chatLineHeight: 160,
 };
@@ -91,13 +93,14 @@ test("legacy settings migrate per field and malformed JSON is reported", (t) => 
   const app = workspace(profile);
   fs.writeFileSync(
     target,
-    JSON.stringify({ density: "comfortable", roomWidth: "narrow" }),
+    JSON.stringify({ density: "comfortable", roomWidth: "narrow", chatFont: "systemSerif" }),
   );
   assert.deepEqual(app.read(), {
     ...defaults,
     density: 40,
     roomWidth: 200,
     readingWidth: 960,
+    chatFont: "systemSerif",
   });
   for (const malformed of ["{", "null", "[]"]) {
     fs.writeFileSync(target, malformed);
@@ -123,6 +126,7 @@ test("legacy settings migrate per field and malformed JSON is reported", (t) => 
     { ...selected, readingWidth: "narrow" },
     { ...selected, uiScale: "200" },
     { ...selected, chatFont: "https://example.com/font" },
+    { ...selected, composerFont: "https://example.com/font" },
     { ...selected, name: "draft" },
   ]) {
     assert.throws(() => app.write(invalid), /Invalid workspace view/);

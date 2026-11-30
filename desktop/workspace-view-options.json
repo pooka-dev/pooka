@@ -14,6 +14,7 @@
     "uiScale": 100,
     "uiFont": "app",
     "chatFont": "app",
+    "composerFont": "systemSans",
     "chatSize": 14,
     "chatLineHeight": 145
   },

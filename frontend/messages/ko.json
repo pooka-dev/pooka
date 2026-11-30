@@ -121,6 +121,8 @@
       "title": "채팅",
       "description": "메시지, 답변, 입력창의 표시를 조정합니다.",
       "font": "채팅 글꼴",
+      "composerFont": "입력창 글꼴",
+      "composerPreview": "에이전트에게 보낼 메시지",
       "app": "앱 기본값",
       "systemSans": "시스템 고딕",
       "systemSerif": "시스템 명조",

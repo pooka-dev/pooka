@@ -121,6 +121,8 @@
       "title": "Chat",
       "description": "Adjust your messages, replies, and composer.",
       "font": "Chat font",
+      "composerFont": "Composer font",
+      "composerPreview": "Message your agent",
       "app": "App default",
       "systemSans": "System sans serif",
       "systemSerif": "System serif",

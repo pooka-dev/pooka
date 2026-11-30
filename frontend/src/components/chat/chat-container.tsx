@@ -385,15 +385,14 @@ export function ChatContainer({
                           {title || (currentConversationId ? ui("대화") : ui("새 대화"))}
                         </h1>
                       </div>
-                      <div className="flex shrink-0 items-center justify-end gap-0.5 sm:gap-1">
+                      <div className={`${styles.toolbarActions} text-muted-foreground flex shrink-0 items-center justify-end gap-0.5`}>
                         <Attention labelClassName={styles.toolbarLabel} onChoose={openAttention} />
                         {currentConversationId && (
                         <Button
                           ref={headerWorkbenchButton}
                           type="button"
                           variant="ghost"
-                          size="sm"
-                          className="shrink-0 px-2 pointer-coarse:min-h-11"
+                          size="compact"
                           aria-label={ui("문서 작업 열기")}
                           title={ui("문서 작업 열기")}
                           aria-haspopup="dialog"
@@ -403,8 +402,8 @@ export function ChatContainer({
                           <span className={styles.toolbarLabel}>{ui("문서 작업")}</span>
                         </Button>
                         )}
-                        {!scriptedDemo && <div ref={setCliToolbar} className="contents" />}
-                        <AppearanceSettingsButton />
+                        {!scriptedDemo && <div ref={setCliToolbar} className={`${styles.toolbarPortal} contents`} />}
+                        <AppearanceSettingsButton compact />
                         {currentConversationId && <Button type="button" size="icon-sm" variant="ghost"
                           ref={workspaceFilesButton} aria-label={ui("작업 파일")} title={ui("작업 파일")}
                           aria-expanded={workspaceFilesOpen && !filesParked} onClick={toggleWorkspaceFiles}>

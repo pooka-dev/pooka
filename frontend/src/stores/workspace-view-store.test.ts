@@ -10,6 +10,7 @@ afterEach(() => {
 it("keeps an existing web layout when the reading-width preference is missing", async () => {
   localStorage.setItem(storageKey + "density", "compact");
   localStorage.setItem(storageKey + "roomWidth", "wide");
+  localStorage.setItem(storageKey + "chatFont", "systemSerif");
   localStorage.setItem("theme-storage", JSON.stringify({ state: { theme: "dark" } }));
   const { initializeWorkspaceView, useWorkspaceViewStore } = await import("./workspace-view-store");
   await initializeWorkspaceView();
@@ -20,10 +21,12 @@ it("keeps an existing web layout when the reading-width preference is missing", 
     readingWidth: 960,
     theme: "dark",
     uiScale: 100,
+    chatFont: "systemSerif",
+    composerFont: "systemSans",
   });
   // A second tab changes the density before its storage event arrives.
   localStorage.setItem(storageKey + "density", "comfortable");
-  useWorkspaceViewStore.getState().setView({ readingWidth: 735 });
+  useWorkspaceViewStore.getState().setView({ readingWidth: 735, composerFont: "Apple SD Gothic Neo" });
   expect(useWorkspaceViewStore.getState()).toMatchObject({
     density: 40,
     roomWidth: 288,
@@ -31,7 +34,7 @@ it("keeps an existing web layout when the reading-width preference is missing", 
   });
   const key = "pooka.workspace-view.v2";
   const stored = JSON.parse(localStorage.getItem(key)!);
-  expect(stored).toMatchObject({ density: 40, readingWidth: 735 });
+  expect(stored).toMatchObject({ density: 40, readingWidth: 735, chatFont: "systemSerif", composerFont: "Apple SD Gothic Neo" });
   localStorage.setItem(key, JSON.stringify({ ...stored, roomWidth: 201 }));
   window.dispatchEvent(new StorageEvent("storage", { key }));
   expect(useWorkspaceViewStore.getState().roomWidth).toBe(201);

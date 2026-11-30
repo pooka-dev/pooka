@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { DialogOverlay } from "@/components/ui/dialog";
 import { AppearanceSettings } from "./appearance-settings";
 
-export function AppearanceSettingsButton() {
+export function AppearanceSettingsButton({ compact = false }: { compact?: boolean }) {
   const t = useTranslations("appearance");
 
   return (
@@ -15,7 +15,7 @@ export function AppearanceSettingsButton() {
       <Dialog.Trigger asChild>
         <Button
           variant="ghost"
-          size="icon"
+          size={compact ? "icon-sm" : "icon"}
           className="text-muted-foreground"
           aria-label={t("title")}
           title={t("title")}

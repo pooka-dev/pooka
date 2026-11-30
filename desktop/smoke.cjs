@@ -32,6 +32,7 @@ const workspaceView = {
   darkTheme: "nord",
   uiScale: 110,
   chatFont: "systemSerif",
+  composerFont: "Courier New",
   chatSize: 18,
   chatLineHeight: 160,
 };
@@ -840,6 +841,19 @@ async function checkCliQueue(page) {
     });
     const input = page.getByRole("textbox", { name: "CLI 입력" });
     await input.waitFor();
+    const toolbar = page.locator('[data-workspace-toolbar="chat"]');
+    const scale = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize) / 16);
+    for (const name of ["확인 필요", "전송 내용 확인", "화면 표시 설정"]) {
+      const action = toolbar.getByRole("button", { name, exact: true });
+      const { fontSize, iconSize, height } = await action.evaluate((button) => ({
+        fontSize: parseFloat(getComputedStyle(button).fontSize),
+        iconSize: button.querySelector("svg").getBoundingClientRect().width,
+        height: button.getBoundingClientRect().height,
+      }));
+      assert.ok(Math.abs(fontSize - 12 * scale) < 0.1, `${name} should use 12px type at 100%`);
+      assert.ok(Math.abs(iconSize - 14 * scale) < 0.1, `${name} should use a 14px icon at 100%`);
+      assert.ok(height >= 28 * scale - 0.1, `${name} should retain a usable pointer target`);
+    }
     const cookies = page.getByRole("button", { name: "선택 쿠키 거부" });
     if (await cookies.isVisible()) await cookies.click();
     await input.fill("첫 합성 요청");
@@ -852,9 +866,9 @@ async function checkCliQueue(page) {
     await now.waitFor();
     assert.ok((await queue.boundingBox()).y < (await input.boundingBox()).y);
     const fold = queue.getByRole("button", { name: "대기 중", exact: true });
-    await fold.press("Space");
+    await fold.press("Enter");
     assert.equal(await now.isVisible(), false);
-    await fold.press("Space");
+    await fold.press("Enter");
     await input.fill("작성 중인 별도 초안");
     await now.click();
     await queue.waitFor({ state: "hidden" });
@@ -1069,6 +1083,23 @@ test(
           await page.keyboard.press("Space");
           await panel.getByRole("combobox", { name: "Dark theme" }).selectOption("nord");
           await panel.getByRole("combobox", { name: "Chat font" }).selectOption("systemSerif");
+          const composerFont = panel.getByRole("combobox", { name: "Composer font" });
+          assert.equal(await composerFont.inputValue(), "systemSans");
+          const input = page.locator("#cli-message-input");
+          const inputFonts = () => input.evaluate((element) => ({
+            text: getComputedStyle(element).fontFamily,
+            placeholder: getComputedStyle(element, "::placeholder").fontFamily,
+          }));
+          await waitUntil(async () => (await inputFonts()).text.startsWith("system-ui"),
+            "the composer should default to sans serif with a serif transcript");
+          const defaultFonts = await inputFonts();
+          assert.equal(defaultFonts.text, defaultFonts.placeholder);
+          await composerFont.selectOption("custom");
+          await panel.getByRole("textbox", { name: "Installed font family" }).fill(workspaceView.composerFont);
+          await panel.getByRole("button", { name: "Apply font" }).click();
+          await waitUntil(async () => (await inputFonts()).text.startsWith('"Courier New"'),
+            "the composer should immediately use its selected local family");
+          assert.equal((await inputFonts()).text, (await inputFonts()).placeholder);
           for (const [label, key] of [
             ["Row spacing", "density"], ["List width", "roomWidth"], ["Reading width", "readingWidth"],
             ["Interface size", "uiScale"], ["Chat text size", "chatSize"], ["Chat line spacing", "chatLineHeight"],
@@ -1089,6 +1120,9 @@ test(
           assert.deepEqual(await page.evaluate(() => window.agentKitDesktop.getWorkspaceView()), workspaceView);
         } else {
           assert.deepEqual(viewSettings, workspaceView);
+          await waitUntil(() => page.locator("#cli-message-input").evaluate((input) =>
+            getComputedStyle(input).fontFamily.startsWith('"Courier New"')),
+          "the composer font should survive a native restart");
         }
         await page.locator('html[lang="ko"]').waitFor();
         await page.getByRole("button", { name: "문서 작업 열기" }).first().waitFor();

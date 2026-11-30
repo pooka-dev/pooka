@@ -33,8 +33,7 @@ export function CliOutboundReview({ comparison, limited, preparing, engine }: {
         ref={trigger}
         type="button"
         variant="ghost"
-        size="sm"
-        className="shrink-0 px-2"
+        size="compact"
         aria-label={ui("전송 내용 확인")}
         title={ui("전송 내용 확인")}
         aria-haspopup="dialog"

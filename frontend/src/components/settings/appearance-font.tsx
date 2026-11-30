@@ -27,7 +27,7 @@ export function AppearanceFont({
   const family = editing ? draft : preset ? "" : value;
 
   return (
-    <div className="grid min-w-0 gap-2">
+    <div role="group" aria-label={label} className="grid min-w-0 gap-2">
       <label htmlFor={id} className="text-body font-medium">{label}</label>
       <select
         id={id}

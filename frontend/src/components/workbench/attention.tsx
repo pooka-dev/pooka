@@ -75,7 +75,7 @@ export function Attention({
         <Button
           ref={trigger}
           type="button"
-          size="sm"
+          size="compact"
           variant="ghost"
           aria-label={ui("확인 필요")}
           title={ui("확인 필요")}
