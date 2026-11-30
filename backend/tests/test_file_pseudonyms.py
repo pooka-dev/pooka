@@ -1063,12 +1063,267 @@ def test_core_author_rejects_nested_value() -> None:
     assert not vault.entries
 
 
-def test_core_author_matching_immutable_application_is_blocked() -> None:
+def _extended_properties(application: str, app_version: str = "16.0") -> bytes:
+    ns = "{http://schemas.openxmlformats.org/officeDocument/2006/extended-properties}"
+    root = etree.Element(ns + "Properties", nsmap={None: ns[1:-1]})
+    etree.SubElement(root, ns + "Application").text = application
+    etree.SubElement(root, ns + "AppVersion").text = app_version
+    return etree.tostring(root, encoding="UTF-8")
+
+
+def test_core_author_matching_officecli_application_can_roundtrip() -> None:
     data = (_FIXTURES / "master.xlsx").read_bytes()
     vault = Vault()
+    copy, report = mask(data, ".xlsx", detect=lambda _: [], vault=vault)
+    assert report.changed == 0 and not vault.entries
+    verify(copy, ".xlsx", detect=lambda _: [], vault=vault)
+    with ZipFile(io.BytesIO(data)) as original, ZipFile(io.BytesIO(copy)) as masked:
+        assert etree.tostring(
+            etree.fromstring(original.read("docProps/app.xml"))
+        ) == etree.tostring(etree.fromstring(masked.read("docProps/app.xml")))
+        assert b">OfficeCLI<" in masked.read(_CORE)
+
+
+@pytest.mark.parametrize(
+    ("author", "application"),
+    [
+        ("Microsoft Excel", "Microsoft Excel"),
+        ("Apache POI", "Apache POI"),
+        ("OfficeCLI", "OfficeCLI/1.0.163"),
+        ("Microsoft Office User", "Microsoft Macintosh Excel"),
+        ("\uff26abrikam\u3000 Studio", "fabrikam STUDIO/4.2"),
+    ],
+)
+def test_core_author_generator_values_keep_xlsx_structure_and_text(
+    author: str, application: str, workbook_with_empty_core_authors: bytes
+) -> None:
+    data = _with_office_parts(
+        workbook_with_empty_core_authors,
+        {
+            _CORE: _core_properties(creator=author, modifier=author),
+            "docProps/app.xml": _extended_properties(application),
+        },
+    )
+    vault = Vault()
+    copy, report = mask(data, ".xlsx", detect=lambda _: [], vault=vault)
+    assert report.changed == 0 and not vault.entries
+    verify(copy, ".xlsx", detect=lambda _: [], vault=vault)
+
+
+def test_core_author_mac_excel_application_passes_product_detector(
+    workbook_with_empty_core_authors: bytes, office_detectors: tuple[Detector, Detector]
+) -> None:
+    data = _with_office_parts(
+        workbook_with_empty_core_authors,
+        {
+            _CORE: _core_properties(creator="Microsoft Office User"),
+            "docProps/app.xml": _extended_properties("Microsoft Macintosh Excel"),
+        },
+    )
+    detector, structure = office_detectors
+    vault = Vault()
+    copy, _ = mask(data, ".xlsx", detect=detector, detect_structure=structure, vault=vault)
+    verify(copy, ".xlsx", detect=detector, detect_structure=structure, vault=vault)
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert b">Microsoft Macintosh Excel<" in archive.read("docProps/app.xml")
+
+
+@pytest.mark.parametrize(
+    ("application", "as_structure"),
+    [("Microsoft Macintosh Excel/16.52", True), ("Microsoft Macintosh Excel/Private Name", False)],
+)
+def test_core_author_application_keeps_site_specific_detector(
+    application: str, as_structure: bool
+) -> None:
+    data = _with_office_parts(
+        _docx("<w:p/>"),
+        {
+            _CORE: _core_properties(creator="Microsoft Office User"),
+            "docProps/app.xml": _extended_properties(application),
+        },
+    )
+
+    def reject_application(text: str) -> list[tuple[int, int]]:
+        return [(0, len(text))] if text == application else []
+
+    full_detector = (lambda _: []) if as_structure else reject_application
+    structural_detector = reject_application if as_structure else (lambda _: [])
+    vault = Vault()
     with pytest.raises(FileProtectionError, match="안전하게 바꿀 수 없는"):
-        mask(data, ".xlsx", detect=lambda _: [], vault=vault)
+        mask(
+            data,
+            ".docx",
+            detect=full_detector,
+            detect_structure=structural_detector,
+            vault=vault,
+        )
     assert not vault.entries
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Microsoft Office User",
+        "Microsoft Excel",
+        "Microsoft Word",
+        "Microsoft PowerPoint",
+        "Microsoft Office",
+        "OfficeCLI",
+        "Apache POI",
+        "openpyxl",
+        "XlsxWriter",
+        "LibreOffice",
+        "Hancom Office",
+        "한컴오피스",
+        "Administrator",
+        "admin",
+        "user",
+        "owner",
+        "사용자",
+        "작성자",
+    ],
+)
+def test_core_author_known_defaults_still_use_regular_detection(name: str) -> None:
+    body = f"<w:p><w:r><w:t>공개 {name} 안내</w:t></w:r></w:p>"
+    data = _with_office_parts(_docx(body), {_CORE: _core_properties(creator=name)})
+    vault = Vault()
+
+    def core_detector(text: str) -> list[tuple[int, int]]:
+        return [(0, len(text))] if text == name else []
+
+    copy, report = mask(data, ".docx", detect=core_detector, vault=vault)
+    assert report.changed == 1 and list(vault.entries.values()) == [name]
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert f"공개 {name} 안내".encode() in archive.read("word/document.xml")
+        assert name.encode() not in archive.read(_CORE)
+    verify(copy, ".docx", detect=core_detector, vault=vault)
+
+
+@pytest.mark.parametrize(
+    "author", ["Word User", "Microsoft Office User", "kim@company.com", "word-author@example.test"]
+)
+def test_core_author_and_email_do_not_conflict_with_word_paths_and_settings(author: str) -> None:
+    settings = (
+        f'<w:settings xmlns:w="{_WORD[1:-1]}"><w:compat><w:compatSetting '
+        'w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>'
+        "</w:compat></w:settings>"
+    ).encode()
+    data = _with_office_parts(
+        _docx("<w:p/>"),
+        {_CORE: _core_properties(creator=author), "word/settings.xml": settings},
+    )
+    vault = Vault()
+    copy, report = mask(data, ".docx", detect=lambda _: [], vault=vault)
+    assert report.changed == (0 if author == "Microsoft Office User" else 1)
+    verify(copy, ".docx", detect=lambda _: [], vault=vault)
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert b"schemas.microsoft.com/office/word" in archive.read("word/settings.xml")
+        assert b"/word/document.xml" in archive.read("[Content_Types].xml")
+
+
+@pytest.mark.parametrize(
+    ("part", "whole", "partial"),
+    [
+        ("part-name", "/word/document.xml", "word"),
+        ("content-type", "application/xml", "application"),
+        ("target", "word/document.xml", "word"),
+        ("relationship-type", "officeDocument", "office"),
+        ("compat-uri", "http://schemas.microsoft.com/office/word", "office"),
+        ("theme-name", "Fictional Theme", "Fictional"),
+        ("application", "Fictional Studio/1.0", "Fictional"),
+        ("app-version", "16.0", "16"),
+        ("namespace", "urn:fictional:metadata", "fictional"),
+    ],
+)
+@pytest.mark.parametrize("exact", [False, True], ids=["partial", "whole"])
+def test_core_author_structure_uses_whole_value_only(
+    part: str, whole: str, partial: str, exact: bool
+) -> None:
+    author = whole if exact else partial
+    changes = {_CORE: _core_properties(creator=author.upper())}
+    if part in {"compat-uri", "namespace"}:
+        changes["word/settings.xml"] = (
+            f'<w:settings xmlns:w="{_WORD[1:-1]}" xmlns:extra="urn:fictional:metadata">'
+            '<w:compat><w:compatSetting w:name="compatibilityMode" '
+            'w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>'
+            "</w:compat></w:settings>"
+        ).encode()
+    elif part == "theme-name":
+        changes["word/theme/theme1.xml"] = (
+            b'<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+            b'name="Fictional Theme"/>'
+        )
+    elif part in {"application", "app-version"}:
+        changes["docProps/app.xml"] = _extended_properties("Fictional Studio/1.0")
+    data = _with_office_parts(_docx("<w:p/>"), changes)
+    vault = Vault()
+    if exact:
+        with pytest.raises(FileProtectionError, match=r"가릴 값|가려지지 않은 값"):
+            mask(data, ".docx", detect=lambda _: [], vault=vault)
+        assert not vault.entries
+    else:
+        copy, report = mask(data, ".docx", detect=lambda _: [], vault=vault)
+        assert report.changed == 1
+        verify(copy, ".docx", detect=lambda _: [], vault=vault)
+
+
+@pytest.mark.parametrize(
+    "address", ["qzravel+schedule@company.example", "al@company.example", "가상희령@회사.한국"]
+)
+def test_core_author_email_masks_address_and_eligible_local_part_only(address: str) -> None:
+    local, _, domain = address.partition("@")
+    domain_text = domain.replace(".", " ")
+    body = f"공개 {domain_text} {local} 전달 {address}"
+    data = _with_office_parts(
+        _docx(f"<w:p><w:r><w:t>{body}</w:t></w:r></w:p>"),
+        {_CORE: _core_properties(creator=address)},
+    )
+    vault = Vault()
+    copy, report = mask(data, ".docx", detect=lambda _: [], vault=vault)
+    assert report.changed == (3 if len(local) >= 3 else 2)
+    assert set(vault.entries.values()) == ({address, local} if len(local) >= 3 else {address})
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert domain_text.encode() in archive.read("word/document.xml")
+        _assert_no_private_zip_text(archive, (address,))
+    verify(copy, ".docx", detect=lambda _: [], vault=vault)
+    restored, _ = restore(copy, ".docx", vault=vault)
+    assert restored == restore(data, ".docx", vault=Vault())[0]
+
+
+def test_core_author_email_local_component_keeps_residue_check_without_domain_tokens() -> None:
+    data = _with_office_parts(
+        _docx("<w:p><w:r><w:t>schedule</w:t></w:r></w:p>"),
+        {_CORE: _core_properties(creator="qzravel+schedule@company.example")},
+    )
+    vault = Vault()
+    with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+        mask(data, ".docx", detect=lambda _: [], vault=vault)
+    assert not vault.entries
+
+
+def test_word_people_filters_default_author_and_keeps_account_id_protection() -> None:
+    source = _word_people_sample()
+    author = b"OfficeCLI"
+    with ZipFile(io.BytesIO(source)) as archive:
+        parts = {
+            "word/people.xml": archive.read("word/people.xml")
+            .replace(_WORD_AUTHOR.encode(), author)
+            .replace(_WORD_ACCOUNT.encode(), b"user"),
+            "word/document.xml": archive.read("word/document.xml")
+            .replace(_WORD_AUTHOR.encode(), author)
+            .replace(_WORD_PUBLISHED.encode(), b"OfficeCLI / user"),
+            "word/comments.xml": archive.read("word/comments.xml").replace(
+                _WORD_AUTHOR.encode(), author
+            ),
+        }
+    data = _with_office_parts(source, parts)
+    vault = Vault()
+    copy, report = mask(data, ".docx", detect=lambda _: [], vault=vault)
+    assert report.changed == 1 and list(vault.entries.values()) == ["user"]
+    with ZipFile(io.BytesIO(copy)) as archive:
+        document = archive.read("word/document.xml")
+        assert b"OfficeCLI / [FILE_PII_" in document
+        assert b'w:author="OfficeCLI"' in document
 
 
 def _hwpx_sample() -> bytes:
@@ -1500,18 +1755,29 @@ def test_hwpx_creator_does_not_match_xml_names_or_namespace_uris(name: str) -> N
     assert f"{_HWPX_PACKAGE}:creator" in report.removed_parts
 
 
-def test_hwpx_creator_is_checked_in_an_unrecognized_attribute_value() -> None:
+@pytest.mark.parametrize(("author", "blocked"), [("qzravel", True), ("user", False)])
+def test_hwpx_creator_is_checked_in_an_unrecognized_attribute_value(
+    author: str, blocked: bool
+) -> None:
     source = _hwpx_editor_sample(b"Public notice")
     with ZipFile(io.BytesIO(source)) as archive:
         data = _with_office_parts(
             source,
             {
-                _HWPX_PACKAGE: archive.read(_HWPX_PACKAGE).replace(_HWPX_AUTHOR.encode(), b"user"),
-                "settings.xml": b'<settings lang="USER"/>',
+                _HWPX_PACKAGE: archive.read(_HWPX_PACKAGE).replace(
+                    _HWPX_AUTHOR.encode(), author.encode()
+                ),
+                "settings.xml": f'<settings lang="{author.upper()}"/>'.encode(),
             },
         )
-    with pytest.raises(FileProtectionError, match="가릴 값"):
-        mask(data, ".hwpx", detect=lambda _: [], vault=Vault())
+    if blocked:
+        with pytest.raises(FileProtectionError, match="가릴 값"):
+            mask(data, ".hwpx", detect=lambda _: [], vault=Vault())
+    else:
+        copy, report = mask(data, ".hwpx", detect=lambda _: [], vault=Vault())
+        assert f"{_HWPX_PACKAGE}:creator" in report.removed_parts
+        with ZipFile(io.BytesIO(copy)) as archive:
+            assert b'lang="USER"' in archive.read("settings.xml")
 
 
 @pytest.mark.parametrize(
