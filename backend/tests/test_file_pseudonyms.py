@@ -65,6 +65,7 @@ _R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _PR = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 _CT = "{http://schemas.openxmlformats.org/package/2006/content-types}"
 _X15AC = "http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac"
+_X15 = "http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"
 _CALC_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml"
 _PRINT_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.printerSettings"
 _ABS_PATH = f"{_WORKBOOK}#absPath"
@@ -301,6 +302,19 @@ def _edit_xlsx_part(data: bytes, part: str, old: bytes, new: bytes) -> bytes:
     return _with_office_parts(data, {part: contents.replace(old, new, 1)})
 
 
+def _native_path_workbook(path: str, *, repeats: tuple[str, ...] = ()) -> bytes:
+    source = _editor_workbook(path=path, repeats=repeats)
+    source = _edit_xlsx_part(
+        source, _WORKBOOK, b"<x:workbook ", f'<x:workbook xmlns:x15="{_X15}" '.encode()
+    )
+    return _edit_xlsx_part(
+        source,
+        _WORKBOOK,
+        f'<mc:Choice xmlns:x15ac="{_X15AC}" Requires="x15ac"><x15ac:absPath'.encode(),
+        f'<mc:Choice Requires="x15"><x15ac:absPath xmlns:x15ac="{_X15AC}"'.encode(),
+    )
+
+
 def _assert_public_editor_cells(data: bytes) -> None:
     with ZipFile(io.BytesIO(data)) as archive:
         sheet = etree.fromstring(archive.read(_SHEET))
@@ -366,11 +380,11 @@ def test_excel_resave_calc_chain_carries_sheet_id_until_changed() -> None:
     [
         (_MAC_SAVE_PATH, "UTF-8"),
         (_WIN_SAVE_PATH, "UTF-16"),
-        (rf"\\qzsynserver\zxsyntheticdir\{_EDITOR_ACCOUNT}", "UTF-16BE"),
+        (rf"\\{_EDITOR_ACCOUNT}\{_EDITOR_FOLDER}\project", "UTF-16BE"),
     ],
 )
 def test_excel_resave_removes_abs_path_and_masks_its_repetitions(path: str, encoding: str) -> None:
-    repeats = (_EDITOR_ACCOUNT.upper(), _EDITOR_FOLDER, path)
+    repeats = (_EDITOR_ACCOUNT.upper(), "공개 대조", path)
     source = _editor_workbook(path=path, repeats=repeats, encoding=encoding)
     vault = Vault()
     copy, report = mask(source, ".xlsx", detect=lambda _: [], vault=vault)
@@ -382,7 +396,7 @@ def test_excel_resave_removes_abs_path_and_masks_its_repetitions(path: str, enco
     with ZipFile(io.BytesIO(copy)) as archive:
         assert b"AlternateContent" not in archive.read(_WORKBOOK)
         for member in archive.namelist():
-            for residue in (path, _EDITOR_ACCOUNT, _EDITOR_FOLDER, "syntheticacct", "syntheticdir"):
+            for residue in (path, _EDITOR_ACCOUNT, "syntheticacct"):
                 for codec in ("utf-8", "utf-16-le", "utf-16-be"):
                     assert residue.lower().encode(codec) not in archive.read(member).lower()
     with ZipFile(io.BytesIO(restored)) as archive:
@@ -391,9 +405,7 @@ def test_excel_resave_removes_abs_path_and_masks_its_repetitions(path: str, enco
         assert b"AlternateContent" not in archive.read(_WORKBOOK)
 
 
-@pytest.mark.parametrize(
-    "private", ["syntheticacct", "syntheticdir", "ZXsynthetic", "zxsynthetic%64ir"]
-)
+@pytest.mark.parametrize("private", ["qzsynthetic%61cct", "%71%7Asyntheticacct"])
 def test_excel_resave_rejects_unresolved_path_residue(private: str) -> None:
     source = _editor_workbook(path=_MAC_SAVE_PATH, repeats=(private,), encoding="UTF-16")
     vault = Vault()
@@ -434,6 +446,14 @@ def test_excel_resave_rejects_invalid_calc_chain(cell: str) -> None:
         (b"file:///Users/", b"https://example.test/"),
         (b"file:///Users/", b"file:///Users/%2e%2e/"),
         (b"</mc:AlternateContent>", b"<mc:Fallback>other</mc:Fallback></mc:AlternateContent>"),
+        (
+            b"</mc:AlternateContent>",
+            b"<mc:Fallback><x:bookViews/></mc:Fallback></mc:AlternateContent>",
+        ),
+        (
+            b"</mc:AlternateContent>",
+            b"<mc:Fallback><!-- hidden --></mc:Fallback></mc:AlternateContent>",
+        ),
         (b"<mc:Choice", b'<mc:Choice xmlns:extra="urn:private"'),
         (b"</mc:Choice>", b'</mc:Choice><mc:Choice Requires="x15ac"/>'),
     ],
@@ -446,16 +466,146 @@ def test_excel_resave_rejects_invalid_abs_path(old: bytes, new: bytes) -> None:
 
 def test_excel_resave_strips_a_path_with_a_child_namespace_and_empty_fallback() -> None:
     source = _edit_xlsx_part(
-        _editor_workbook(path=_MAC_SAVE_PATH),
+        _native_path_workbook(_MAC_SAVE_PATH),
         _WORKBOOK,
-        f'<mc:Choice xmlns:x15ac="{_X15AC}" Requires="x15ac"><x15ac:absPath'.encode(),
-        f'<mc:Choice Requires="x15ac"><x15ac:absPath xmlns:x15ac="{_X15AC}"'.encode(),
+        b"</mc:Choice>",
+        b"</mc:Choice><mc:Fallback/>",
     )
-    source = _edit_xlsx_part(source, _WORKBOOK, b"</mc:Choice>", b"</mc:Choice><mc:Fallback/>")
     copy, report = mask(source, ".xlsx", detect=_find, vault=Vault())
     with ZipFile(io.BytesIO(copy)) as archive:
         assert b"AlternateContent" not in archive.read(_WORKBOOK)
     assert report.removed_parts == (_ABS_PATH,)
+
+
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        (b'Requires="x15"', b'Requires="x15ac"'),
+        (b'Requires="x15"', b'Requires="other"'),
+        (f'xmlns:x15="{_X15}" '.encode(), b""),
+        (f'xmlns:x15="{_X15}"'.encode(), b'xmlns:x15="urn:fake"'),
+        (b'Requires="x15"', b'Requires="x15" xmlns:x15="urn:fake"'),
+    ],
+)
+def test_excel_resave_checks_the_choice_requires_namespace_binding(old: bytes, new: bytes) -> None:
+    source = _edit_xlsx_part(_native_path_workbook(_MAC_SAVE_PATH), _WORKBOOK, old, new)
+    with pytest.raises(FileProtectionError, match=r"\[xl/workbook\.xml#absPath\]"):
+        mask(source, ".xlsx", detect=_find, vault=Vault())
+
+
+@pytest.mark.parametrize(
+    "path, public",
+    [
+        ("/Users/qzsyntheticacct/Desktop/", ("Desktop", "top")),
+        ("/Users/qzsyntheticacct/Documents/업무/2026/", ("업무", "2026")),
+        ("C:\\Users\\가상인명\\Documents\\", ("Documents",)),
+        (
+            "C:\\Users\\qzsyntheticacct\\Documents\\git\\umya-spreadsheet\\tests\\test_files\\",
+            ("spreadsheet", "sheet"),
+        ),
+        ("/Users/qzsyntheticacct/Work/excel-templates/", ("Work", "Workbook")),
+        ("D:\\Downloads\\", ("Downloads",)),
+        ("\\\\fileserver\\share\\finance\\", ("share", "finance")),
+        ("https://d.docs.live.net/abcdef0123456789/Documents/", ("Documents",)),
+        (
+            "/Users/qzsyntheticacct/Library/Mobile Documents/com~apple~CloudDocs/",
+            ("Library", "Mobile Documents"),
+        ),
+        ("/home/minsu/Desktop/보고서/", ("min", "보고서")),
+        ("file:///Users/qzsynthetic%20account/Desktop/", ("Desktop",)),
+    ],
+)
+def test_excel_resave_removes_native_paths_and_preserves_public_words(
+    path: str, public: tuple[str, ...]
+) -> None:
+    source = _native_path_workbook(path, repeats=public)
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=lambda _: [], vault=vault)
+    assert (report.changed, report.removed_parts) == (0, (_ABS_PATH,))
+    verify(copy, ".xlsx", detect=_find, vault=vault)
+    with ZipFile(io.BytesIO(copy)) as archive:
+        sheet = etree.fromstring(archive.read(_SHEET))
+        assert [
+            sheet.findtext(f'.//{_X}c[@r="{col}4"]/{_X}v') for col in "DEF"[: len(public)]
+        ] == list(public)
+
+
+@pytest.mark.parametrize(
+    "path, repeats",
+    [
+        (
+            _MAC_SAVE_PATH,
+            (
+                "".join(chr(ord(char) + 0xFEE0) for char in _EDITOR_ACCOUNT.upper()),
+                "qzsyntheticacct님",
+                "qzsyn\u00ad thetic\u2060acct",
+            ),
+        ),
+        ("/home/가상인명/문서/", ("가상인명님", "가상인명씨", "가상\u200b인명")),
+        ("file:///Users/qzsynthetic%20account/Desktop/", ("qzsynthetic account",)),
+        ("https://d.docs.live.net/abcdef0123456789/Documents/", ("abcdef0123456789",)),
+        (
+            "https://qzsynthetic-my.sharepoint.com/personal/가상인명/Documents/",
+            ("qzsynthetic", "가상인명님"),
+        ),
+        (r"\\qzsyntheticacct\가상인명\public", ("qzsyntheticacct", "가상인명씨")),
+    ],
+)
+def test_excel_resave_masks_identifiers_with_boundary_normalization(
+    path: str, repeats: tuple[str, ...]
+) -> None:
+    source = _native_path_workbook(path, repeats=repeats)
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=lambda _: [], vault=vault)
+    assert report.changed == len(repeats)
+    restored, recovery = restore(copy, ".xlsx", vault=vault)
+    assert recovery.changed == len(repeats)
+    with ZipFile(io.BytesIO(restored)) as archive:
+        sheet = etree.fromstring(archive.read(_SHEET))
+        assert [
+            sheet.findtext(f'.//{_X}c[@r="{col}4"]/{_X}v') for col in "DEF"[: len(repeats)]
+        ] == list(repeats)
+
+
+def test_excel_resave_does_not_treat_latin_substrings_as_identity_tokens() -> None:
+    source = _native_path_workbook(
+        "/Users/minsu/Downloads/", repeats=("min", "adminsupport", "minsu")
+    )
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=lambda _: [], vault=vault)
+    assert report.changed == 1
+    with ZipFile(io.BytesIO(copy)) as archive:
+        sheet = etree.fromstring(archive.read(_SHEET))
+        assert sheet.findtext(f'.//{_X}c[@r="D4"]/{_X}v') == "min"
+        assert sheet.findtext(f'.//{_X}c[@r="E4"]/{_X}v') == "adminsupport"
+
+
+def test_excel_resave_keeps_validated_package_structure_outside_path_residue_checks() -> None:
+    source = _native_path_workbook("/Users/workbook/Desktop/", repeats=("workbook",))
+    source = _edit_xlsx_part(
+        source, _WORKBOOK, b"<x:workbook ", b'<x:workbook xmlns:probe="urn:workbook" '
+    )
+    copy, report = mask(source, ".xlsx", detect=lambda _: [], vault=Vault())
+    assert report.changed == 1
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert b"urn:workbook" in archive.read(_WORKBOOK)
+        assert b"/xl/workbook.xml" in archive.read("_rels/.rels")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://d.docs.live.net.evil.test/abcdef0123456789/Documents/",
+        "https://d.docs.live.net/abcdef0123456789/%2e%2e/Documents/",
+        "https://d.docs.live.net/abcdef0123456789/Documents/?share=abc",
+        "https://d.docs.live.net@other.test/abcdef0123456789/Documents/",
+        "https://qzsynthetic-my.sharepoint.com/sites/Team/Documents/",
+        "https://qzsynthetic-my.sharepoint.com/personal/qz%2Fsynthetic/Documents/",
+    ],
+)
+def test_excel_resave_keeps_unrecognized_cloud_path_urls_blocked(url: str) -> None:
+    with pytest.raises(FileProtectionError, match=r"\[xl/workbook\.xml#absPath\]"):
+        mask(_native_path_workbook(url), ".xlsx", detect=_find, vault=Vault())
 
 
 def test_excel_resave_keeps_other_alternate_content_blocked() -> None:
@@ -480,7 +630,7 @@ def test_excel_resave_verification_rejects_original_path_metadata() -> None:
             b"</cp:coreProperties>",
             f"<private>{_EDITOR_ACCOUNT}</private></cp:coreProperties>".encode(),
         ),
-        (_WORKBOOK, b"<x:workbook", f'<x:workbook xmlns:p="urn:{_EDITOR_FOLDER}"'.encode()),
+        (_WORKBOOK, b'name="Sheet1"', f'name="{_EDITOR_ACCOUNT}"'.encode()),
     ],
 )
 def test_excel_resave_rejects_path_repetitions_outside_editable_fields(
