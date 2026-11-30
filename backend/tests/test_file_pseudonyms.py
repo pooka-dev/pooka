@@ -532,6 +532,31 @@ def test_excel_header_custom_view_guid_only_checks_room_terms(
             )
 
 
+def test_excel_header_custom_view_guid_rejects_registered_term_in_product(
+    workbook_with_header: Callable[[str, str], bytes], pinned_ner_manifest: None
+) -> None:
+    term = "001012345678"
+    source = workbook_with_header(_CUSTOM_VIEW_HEADER + "oddHeader", "&C공지")
+    with ZipFile(io.BytesIO(source)) as archive:
+        sheet = archive.read(_SHEET).replace(
+            _VIEW_GUID.encode(), f"{{00000000-0000-0000-0000-{term}}}".encode(), 1
+        )
+    source, _ = restore(_with_office_parts(source, {_SHEET: sheet}), ".xlsx", vault=Vault())
+    vault = Vault()
+    mask_request = FileProtectionInput(operation="mask", format="xlsx", data="")
+    verify_request = FileProtectionInput(operation="verify", format="xlsx", data="")
+    copy, report = service._operate(mask_request, source, vault, {})
+    assert copy == source and report.changed == 0
+    service._operate(verify_request, source, vault, {})
+
+    terms = {term: "PHONE"}
+    with pytest.raises(FileProtectionError, match="안전하게 바꿀 수 없는 위치"):
+        service._operate(mask_request, source, vault, terms)
+    with pytest.raises(FileProtectionError, match="가려지지 않은 값이 남아"):
+        service._operate(verify_request, source, vault, terms)
+    assert not vault.entries
+
+
 @pytest.mark.parametrize(
     "path", ["sheetData/headerFooter/oddHeader", "customSheetView/headerFooter/oddHeader"]
 )
