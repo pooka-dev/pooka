@@ -3,6 +3,8 @@ import { setAuthCookies } from "@/lib/auth-cookies";
 import { backendFetch, BackendApiError } from "@/lib/server-api";
 import type { LoginResponse } from "@/types";
 
+const INVALID_CREDENTIALS = "Invalid email or password";
+
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
@@ -40,8 +42,11 @@ export async function POST(request: NextRequest) {
     return response;
   } catch (error) {
     if (error instanceof BackendApiError) {
-      const detail = (error.data as { detail?: string })?.detail || "Login failed";
-      return NextResponse.json({ detail }, { status: error.status });
+      const { status, data } = error;
+      const message = (data as { error?: { message?: unknown } } | null)?.error?.message;
+      // Return the same public text for every 401, including disabled accounts.
+      const detail = status === 401 ? INVALID_CREDENTIALS : "Login failed";
+      return NextResponse.json({ detail: message === detail ? message : detail }, { status });
     }
     return NextResponse.json({ detail: "Internal server error" }, { status: 500 });
   }

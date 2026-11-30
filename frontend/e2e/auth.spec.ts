@@ -29,12 +29,37 @@ test.describe("Authentication", () => {
     });
 
     test("should show error for invalid credentials", async ({ page }) => {
+      const email = `auth-${randomUUID()}@example.com`;
+      const password = "wrongpassword";
+      expect(
+        (
+          await page.request.post("/api/auth/register", {
+            data: { email, password: `${randomUUID()}Aa1!` },
+          })
+        ).status(),
+      ).toBe(201);
+
+      const unknownAccount = await page.request.post("/api/auth/login", {
+        data: { email: `unknown-${randomUUID()}@example.com`, password },
+      });
+      expect(unknownAccount.status()).toBe(401);
+      expect(await unknownAccount.json()).toEqual({ detail: "Invalid email or password" });
+
       await page.goto("/login");
 
-      await page.getByLabel("Email", { exact: true }).fill(`unknown-${randomUUID()}@example.com`);
-      await page.getByLabel("Password", { exact: true }).fill("wrongpassword");
+      await page.getByLabel("Email", { exact: true }).fill(email);
+      await page.getByLabel("Password", { exact: true }).fill(password);
+      const loginResponse = page.waitForResponse(
+        (response) =>
+          response.url().endsWith("/api/auth/login") && response.request().method() === "POST",
+      );
       await page.getByRole("button", { name: "Login", exact: true }).click();
-      await expect(page.locator("form").getByText("Login failed", { exact: true })).toBeVisible();
+      const wrongPassword = await loginResponse;
+      expect(wrongPassword.status()).toBe(unknownAccount.status());
+      expect(await wrongPassword.json()).toEqual(await unknownAccount.json());
+      await expect(
+        page.locator("form").getByText("Invalid email or password", { exact: true }),
+      ).toBeVisible();
       await expect(page).toHaveURL(/\/login$/);
     });
 
