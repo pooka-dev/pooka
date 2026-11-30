@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from zipfile import ZipFile
 
-from office_literal_audit import literal_hits
+from office_literal_audit import audit_matcher, literal_hits, logical_hits
 
 ROOT = Path(__file__).resolve().parents[1]
 DIGEST = "61b55b92854ab1742bb3770ba47caf073ec20db1e2177020d09e9c809544a2c0"
@@ -152,12 +152,16 @@ def measure(args):
         rules.detect_pii = detect_pii
 
     assert Path(formats.__file__).resolve().is_relative_to(args.backend)
+    matcher = audit_matcher(args.audit_veilkit_stage)
     manifest = json.loads((ROOT / "docs/validation/word-hwpx-corpus.json").read_text())
     issued = {"docx": [], "hwpx": []}
     unexpected = []
     assert len(manifest) == 20
     for name, entry in manifest.items():
-        assert hashlib.sha256((args.corpus / name).read_bytes()).hexdigest() == entry["sha256"]
+        assert (
+            hashlib.sha256((args.corpus / name).read_bytes()).hexdigest()
+            == entry["sha256"]
+        )
     for name, entry in manifest.items():
         digest = entry["sha256"]
         file = args.corpus / name
@@ -199,7 +203,16 @@ def measure(args):
                 for part in (value[:3], value[-3:])
             }
             metrics["vault_terms"] = [len(values), len(fragments)]
-            metrics["vault_literal_hits"] = literal_hits(copy, (values, fragments), vault.entries)
+            metrics["vault_literal_hits"] = literal_hits(
+                copy, (values, fragments), vault.entries
+            )
+            if matcher is not None:
+                metrics["vault_logical_hits"] = logical_hits(copy, values, matcher)
+                scopes = getattr(vault, "office_scopes", {})
+                if scopes:
+                    metrics["scope_logical_hits"] = logical_hits(
+                        copy, next(iter(scopes.values())).values, matcher
+                    )
             probe = with_probe(data, file.suffix)
             room = Vault()
             try:
@@ -215,7 +228,9 @@ def measure(args):
                     probe_restored
                 ) == content_snapshot(probe)
                 metrics["probe_residue"] = literal_hits(
-                    probe_copy, (("김민수", "010-0000-9876"), ("민수", "0000-9876")), room.entries
+                    probe_copy,
+                    (("김민수", "010-0000-9876"), ("민수", "0000-9876")),
+                    room.entries,
                 )
             status = "issued"
         assert hashlib.sha256(file.read_bytes()).hexdigest() == digest
@@ -241,6 +256,7 @@ def main():
     wheels = parser.add_mutually_exclusive_group()
     wheels.add_argument("--release-veilkit-stage", type=Path)
     wheels.add_argument("--veilkit-stage", type=Path)
+    parser.add_argument("--audit-veilkit-stage", type=Path)
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.worker:
@@ -267,7 +283,10 @@ def main():
             env["PYTHONPATH"] += os.pathsep + str(stage)
             env["POOKA_BUNDLED_VEILKIT"] = "1"
             if args.veilkit_stage is not None:
-                env["POOKA_FILE_PSEUDONYMS_VEILKIT_MANIFEST"] = str(stage / "veilkit-bundle.json")
+                env["POOKA_FILE_PSEUDONYMS_VEILKIT_MANIFEST"] = str(
+                    stage / "veilkit-bundle.json"
+                )
+        audit_stage = args.audit_veilkit_stage or args.veilkit_stage
         subprocess.run(
             [
                 "sandbox-exec",
@@ -282,6 +301,11 @@ def main():
                 str(backend),
                 "--ner-manifest",
                 str(ner),
+                *(
+                    ["--audit-veilkit-stage", str(audit_stage.resolve())]
+                    if audit_stage
+                    else []
+                ),
             ],
             cwd=backend,
             env=env,

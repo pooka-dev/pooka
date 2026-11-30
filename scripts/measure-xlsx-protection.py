@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from zipfile import ZipFile
 
-from office_literal_audit import literal_hits
+from office_literal_audit import audit_matcher, literal_hits, logical_hits
 
 _CORPUS_MANIFEST_BLOB = "8131db0b9695b1216ce8fa95f23dc967f45e1c5d"
 _NER_DIGEST = "61b55b92854ab1742bb3770ba47caf073ec20db1e2177020d09e9c809544a2c0"
@@ -280,7 +280,11 @@ def _check_roundtrip(
     if office_references:
         _require(len(office_references) == 1, name, "Office scope reference count")
         reference = next(iter(office_references)).encode("ascii")
-        _require(bool(_OFFICE_REFERENCE.fullmatch(reference)), name, "opaque Office scope reference")
+        _require(
+            bool(_OFFICE_REFERENCE.fullmatch(reference)),
+            name,
+            "opaque Office scope reference",
+        )
         allowed_comment = reference + b"\n" + allowed_comment
     for artifact, comment in ((copy, allowed_comment), (restored, b"")):
         with ZipFile(io.BytesIO(artifact)) as output:
@@ -304,7 +308,11 @@ def _check_roundtrip(
     return cell_counts
 
 
-def _measure(scratch: Path, manifest: Path, corpus: Path, *, printer_policy: str) -> dict:
+def _measure(
+    scratch: Path, manifest: Path, corpus: Path, *, printer_policy: str
+) -> dict:
+    audit_stage = os.environ.get("POOKA_OFFICE_AUDIT_VEILKIT_STAGE")
+    matcher = audit_matcher(Path(audit_stage) if audit_stage else None)
     from app.core.config import settings
     from app.schemas.file_pseudonyms import FileProtectionInput
     from app.services.pii.file_pseudonyms import _operate
@@ -379,9 +387,20 @@ def _measure(scratch: Path, manifest: Path, corpus: Path, *, printer_policy: str
                 "issued": True,
                 "mask_seconds": mask_seconds,
                 "removed_parts": report.removed_parts,
-                "vault_literal_hits": literal_hits(copy, (set(vault.entries.values()),), vault.entries),
+                "vault_literal_hits": literal_hits(
+                    copy, (set(vault.entries.values()),), vault.entries
+                ),
                 **cell_counts,
             }
+            if matcher is not None:
+                results[name]["vault_logical_hits"] = logical_hits(
+                    copy, set(vault.entries.values()), matcher
+                )
+                scopes = getattr(vault, "office_scopes", {})
+                if scopes:
+                    results[name]["scope_logical_hits"] = logical_hits(
+                        copy, next(iter(scopes.values())).values, matcher
+                    )
         except FileProtectionError as error:
             if stage != "mask":
                 raise
@@ -434,8 +453,17 @@ def _measure(scratch: Path, manifest: Path, corpus: Path, *, printer_policy: str
 
 
 def _run_revision(
-    repo: Path, ref: str, scope: Path, sandbox: str, ner: Path, printer_policy: str,
-    corpus: Path, veilkit_stage: Path | None, *, office_qualification: bool = False,
+    repo: Path,
+    ref: str,
+    scope: Path,
+    sandbox: str,
+    ner: Path,
+    printer_policy: str,
+    corpus: Path,
+    veilkit_stage: Path | None,
+    *,
+    office_qualification: bool = False,
+    audit_stage: Path | None = None,
 ) -> tuple[str, dict]:
     sha = _git(repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}")
     scope.mkdir()
@@ -465,7 +493,11 @@ def _run_revision(
         env["PYTHONPATH"] += os.pathsep + str(veilkit_stage)
         env["POOKA_BUNDLED_VEILKIT"] = "1"
         if office_qualification:
-            env["POOKA_FILE_PSEUDONYMS_VEILKIT_MANIFEST"] = str(veilkit_stage / "veilkit-bundle.json")
+            env["POOKA_FILE_PSEUDONYMS_VEILKIT_MANIFEST"] = str(
+                veilkit_stage / "veilkit-bundle.json"
+            )
+    if audit_stage is not None:
+        env["POOKA_OFFICE_AUDIT_VEILKIT_STAGE"] = str(audit_stage)
     result = subprocess.check_output(
         [
             sandbox,
@@ -491,7 +523,10 @@ def main() -> None:
         print(
             json.dumps(
                 _measure(
-                    scope, scope.parent / "manifest.json", Path(sys.argv[4]), printer_policy=sys.argv[3]
+                    scope,
+                    scope.parent / "manifest.json",
+                    Path(sys.argv[4]),
+                    printer_policy=sys.argv[3],
                 )
             )
         )
@@ -543,6 +578,11 @@ def main() -> None:
             data = (args.corpus / name).read_bytes()
             if _digest(data) != expected:
                 parser.error(f"Input SHA-256 mismatch for {name}.")
+        audit_stage = (
+            args.candidate_veilkit_stage.resolve(strict=True)
+            if args.candidate_veilkit_stage
+            else None
+        )
         before_sha, before = _run_revision(
             args.repo,
             args.baseline,
@@ -551,7 +591,10 @@ def main() -> None:
             ner,
             args.printer_policy,
             corpus,
-            args.release_veilkit_stage.resolve(strict=True) if args.release_veilkit_stage else None,
+            args.release_veilkit_stage.resolve(strict=True)
+            if args.release_veilkit_stage
+            else None,
+            audit_stage=audit_stage,
         )
         after_sha, after = _run_revision(
             args.repo,
@@ -561,8 +604,11 @@ def main() -> None:
             ner,
             args.printer_policy,
             corpus,
-            args.candidate_veilkit_stage.resolve(strict=True) if args.candidate_veilkit_stage else None,
+            args.candidate_veilkit_stage.resolve(strict=True)
+            if args.candidate_veilkit_stage
+            else None,
             office_qualification=args.candidate_veilkit_stage is not None,
+            audit_stage=audit_stage,
         )
         for name, expected in {**hashes, _EXTRA_SAMPLE: _EXTRA_DIGEST}.items():
             _require(
