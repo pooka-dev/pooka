@@ -10,11 +10,14 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { apiClient } from "@/lib/api-client";
+import { NoticeManagement } from "./notice-management";
+import { NoticeRun } from "./notice-run";
 import { RunChecklist } from "./run-checklist";
 import type {
   MonitorResponseScope,
   RunChecklistItem,
   ScheduleTaskKind,
+  FixedNoticeCell, NoticeScope, NoticeReview,
 } from "@/lib/schedule/contract";
 import { describeScheduleStatus } from "@/lib/schedule/status";
 import { formatRunTime, monitorStatusGuidance, monitorStatusLabel } from "./monitor-status";
@@ -40,7 +43,7 @@ interface RuleForm {
   selector: string;
   at_time?: string | null;
   weekday?: number | null;
-  task?: { kind: ScheduleTaskKind; instruction: string; items?: string[] } | null;
+  task?: { kind: ScheduleTaskKind; instruction: string; items?: string[]; source_id?: string | null; change?:FixedNoticeCell|null; notice_scope?:NoticeScope } | null;
   summary_engine?: string;
   allow_external?: boolean;
   account?: string | null;
@@ -57,6 +60,7 @@ interface Rule extends RuleForm {
   missed_count: number;
 }
 interface History {
+  notice_review?:NoticeReview|null;
   id: string;
   status: string;
   created_at: string;
@@ -446,28 +450,32 @@ function MonitorForm({
 
 function RunHistory({
   path,
-  timezone,
+  timezone, rule, targetId, refreshRule,
   onUseSource,
   onOpenDocument,
 }: {
   path: string;
-  timezone: string;
+  timezone:string; rule:Rule; targetId?:string; refreshRule:()=>Promise<unknown>;
   onUseSource: UseSource;
   onOpenDocument: OpenDocument;
 }) {
   const ui = useWorkspaceText();
-  const history = useWorkbenchData<History[]>(path + "/history", 5000);
+  const history = useWorkbenchData<History[]>(path + "/history", 5000, !targetId);
+  const occurrence = useWorkbenchData<History>(path.slice(0,path.lastIndexOf("/"))+"/runs/"+targetId, 5000, Boolean(targetId));
+  const query = targetId ? occurrence : history;
+  const rows = targetId ? (occurrence.data?[occurrence.data]:[]) : history.data;
+
   return (
     <div className="text-body space-y-2">
-      <Notice error={history.error} />
-      {history.isError && (
-        <Button type="button" size="sm" variant="outline" onClick={() => void history.refetch()}>{ui("실행 기록 다시 조회")}
+      <Notice error={query.error} />
+      {query.isError && (
+        <Button type="button" size="sm" variant="outline" onClick={() => void query.refetch()}>{ui("실행 기록 다시 조회")}
         </Button>
       )}
-      {history.isPending && <p>{ui("기록 조회 중…")}</p>}
-      {history.data?.length === 0 && <p>{ui("실행 기록이 없습니다.")}</p>}
+      {query.isPending && <p>{ui("기록 조회 중…")}</p>}
+      {rows?.length === 0 && <p>{ui("실행 기록이 없습니다.")}</p>}
       <ol className="divide-y">
-        {history.data?.map((h) => (
+        {rows?.map((h) => (
           <li key={h.id} className="space-y-1 py-2">
             <div className="flex flex-wrap items-center gap-2">
               <MonitorRunStatus code={h.status} />
@@ -479,20 +487,21 @@ function RunHistory({
               <RunChecklist
                 path={"/workbench/" + path + "/runs/" + h.id + "/checklist"}
                 items={h.checklist}
-                refresh={history.refetch}
+                refresh={query.refetch}
               />
-            ) : h.summary ? (
+            ) : h.summary && !h.notice_review?.reason ? (
               <p className="wrap-anywhere whitespace-pre-wrap">{h.summary}</p>
             ) : (
               monitorStatusGuidance(h.status) && (
                 <p className={hintClass}>{ui(monitorStatusGuidance(h.status) ?? "")}</p>
               )
             )}
+            {h.notice_review && rule.task?.notice_scope && <NoticeRun key={h.id+h.notice_review.version} review={h.notice_review} scope={rule.task.notice_scope} rulePath={"/workbench/"+path} status={h.status} path={"/workbench/"+path+"/runs/"+h.id} refresh={()=>Promise.all([query.refetch(),refreshRule()])} enabled={rule.enabled}/>}
             {h.checkpoint && (
               <p className={hintClass}>{ui("마지막 단계 ·")} {ui(checkpointLabels[h.checkpoint] ?? h.checkpoint)}
               </p>
             )}
-            {h.document_run_id && (
+            {h.document_run_id && !["NOTICE_CONFIRMATION_REQUIRED","NOTICE_SUPERSEDED"].includes(h.status) && (
               <Button
                 type="button"
                 variant="outline"
@@ -563,6 +572,8 @@ function BlockedConsent({
 }
 
 function RuleCard({
+  roomId,
+  roomRules,
   rule: r,
   path,
   refresh,
@@ -570,6 +581,8 @@ function RuleCard({
   onOpenDocument,
   target,
 }: {
+  roomId: string;
+  roomRules: Rule[];
   rule: Rule;
   path: string;
   refresh: () => Promise<unknown>;
@@ -655,7 +668,7 @@ function RuleCard({
       )}
       {!target && r.missed_count > 0 && (
         <div className="text-body bg-status-warning/10 rounded-card space-y-2 p-3">
-          <p>{ui("놓친 예약 {0}회를 한 번으로 묶었습니다.", [r.missed_count])}</p>
+          <p>{ui(r.task?.notice_scope ? "놓친 {0}회 중 가장 이른 기준일을 먼저 처리합니다." : "놓친 예약 {0}회를 한 번으로 묶었습니다.", [r.missed_count])}</p>
           <div className="flex flex-wrap items-center gap-2">
             <Button size="decision" disabled={busy} onClick={() => post("confirm")}>{ui("확인 후 실행")}
             </Button>
@@ -750,10 +763,11 @@ function RuleCard({
           )}
         </>
       )}
-      {history && (
+      {r.task?.kind==="modify" && (editing || history || target?.kind==="notice") && <NoticeManagement room={roomId} roomRules={roomRules} key={r.id+JSON.stringify(r.task.notice_scope?.source_ids)} path={path} scope={r.task.notice_scope} fixed={r.task.change} fixedSource={r.task.source_id} timezone={r.timezone} refresh={refresh}/>}
+      {(history || target?.kind==="notice") && (
         <RunHistory
           path={path.slice("/workbench/".length)}
-          timezone={r.timezone}
+          timezone={r.timezone} rule={r} refreshRule={refresh} targetId={target?.kind==="notice"?target.run_id:undefined}
           onUseSource={onUseSource}
           onOpenDocument={onOpenDocument}
         />
@@ -848,6 +862,8 @@ export function MonitorPanel({
       )}
       {visibleRules?.map((r) => (
         <RuleCard
+          roomId={roomId}
+          roomRules={query.data ?? []}
           key={r.id}
           rule={r}
           path={"/workbench/" + path + "/" + r.id}

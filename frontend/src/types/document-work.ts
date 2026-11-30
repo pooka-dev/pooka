@@ -17,6 +17,7 @@ export type GroundingIssue =
 
 export interface DocumentRun {
   id: string;
+  notice_run_id?:string|null;
   status:
     "READY" | "FAILED" | "EXECUTING" | "REVIEW_REQUIRED" | "DRAFT_READY" | "APPROVED" | "REJECTED";
   base_version_id: string;
@@ -25,12 +26,12 @@ export interface DocumentRun {
   workbook_id: string;
   source_id: string;
   targets: { target_ref: string; sheet: string; cell: string; expected_value: Scalar }[];
-  evidence: { evidence_ref: string; text: string; location: string }[];
+  evidence: { evidence_ref: string; text: string; location: string; notice_source?:{id:string;sha256:string;revision:string;origin:string;vendor:string;item:string} }[];
   a2ui?: import("@/lib/a2ui-protocol").A2uiWireMessage[];
   diagnostics: string[];
   changes: {
     basis?: "derived" | "direct";
-    origin?: "user" | "model" | null;
+    origin?: "user" | "model" | "notice" | null;
     target_ref: string;
     value: Scalar;
     evidence_refs: string[];

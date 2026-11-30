@@ -9,6 +9,8 @@ export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 // The API may also return a canvas or summary error code outside this list.
 export const SCHEDULE_STATUS_CODES = [
   "READY",
+  "NOTICE_CONFIRMATION_REQUIRED",
+  "NOTICE_SUPERSEDED",
   "CHECKLIST_POSTED",
   "QUEUED",
   "RUNNING",
@@ -85,6 +87,10 @@ export interface MonitorView {
 
 /** GET …/{rule_id}/history → RunView[] (latest 100, newest first) */
 export interface RunView {
+  rule_id?: string;
+  business_date?: string | null;
+  notice_review?: NoticeReview | null;
+  document_run_id?: string | null;
   id: string;
   status: ScheduleStatusCode | (string & {});
   created_at: IsoDateTime;
@@ -152,3 +158,39 @@ export interface RunDetail extends RunView {
   steps: RunStep[];
   failure: RunFailure | null;
 }
+
+export interface NoticeScope {
+  origin: string;
+  vendor: string;
+  workbook_id: string;
+  targets: { item: string; sheet: string; cell: string }[];
+  source_ids: string[];
+  business_date_policy?: "occurrence_local_date";
+}
+
+export interface NoticeCandidate {
+  id: string;
+  filename: string;
+  origin: string;
+  vendor: string;
+  revision: string;
+  posted: string | null;
+  start: string | null;
+  end: string | null;
+  withdrawn: string | null;
+  replaces: string;
+  reason: string;
+  prices: Record<string, {value: number; text: string; location: string}>;
+}
+
+export interface NoticeReview {
+  business_date: string;
+  candidates: NoticeCandidate[];
+  selected: Record<string, string>;
+  choices?: Record<string, string>;
+  reason: string;
+  version: string;
+}
+
+export interface RoomSource { id: string; filename: string; format: "text" | "workbook" }
+export interface FixedNoticeCell {workbook_id: string; sheet: string; cell: string; value: string | number | boolean | null}

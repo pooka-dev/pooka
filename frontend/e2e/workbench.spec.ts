@@ -137,6 +137,9 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   await page.getByText("기억할 보호 열", { exact: true }).click();
   await expect(page.getByRole("combobox", { name: "보호 유형" })).toHaveValue("AMT");
   await page.getByRole("button", { name: "보호 열 해제" }).click();
+  const removal = page.getByRole("alertdialog");
+  await removal.getByRole("button", { name: "해제 확인" }).click();
+  await expect(removal).toHaveCount(0);
   await expect(page.getByRole("button", { name: "보호 열 해제" })).toHaveCount(0);
   await page.getByRole("checkbox", { name: /15000/ }).first().check();
   await page.getByText("변경 값 직접 입력", { exact: true }).click();
@@ -989,4 +992,59 @@ test("an agent workbook opens beside the chat and the edited copy survives reloa
   await expect(download).toHaveAttribute("href", uri!);
   await panel.getByRole("button", { name: "미리보기 닫기" }).click();
   await expect(card).toBeFocused();
+});
+
+test("the room registers a notice, resumes its held occurrence and accepts one workbook change", async ({
+  page,
+}) => {
+  test.setTimeout(100_000);
+  const room = await openSavedRoom(page);
+  await openSchedules(page);
+  const { exerciseEffectiveNotice } = await import("./effective-notice.mjs");
+  await exerciseEffectiveNotice(page, room);
+});
+
+test("a correction attached during review takes the user back to the same blocked occurrence", async ({
+  page,
+}) => {
+  test.setTimeout(100_000);
+  const room = await openSavedRoom(page);
+  await openSchedules(page);
+  const { exerciseEffectiveNotice } = await import("./effective-notice.mjs");
+  await exerciseEffectiveNotice(page, room, async (step, review) => {
+    if (step !== "notice-review") return;
+    const uploaded = await page.evaluate(async (roomId) => {
+      const form = new FormData();
+      form.append("schedule_room", roomId);
+      form.append(
+        "file",
+        new File(
+          [
+            "출처 합성 포털\n거래처 합성 공급\n개정 R3\n게시일 2021-01-01\n효력 기간 2021-01-01 ~ 종료일 없음\nT-17 단가 17,000원",
+          ],
+          "new-notice.txt",
+          { type: "text/plain" },
+        ),
+      );
+      return (await fetch("/api/files/upload", { method: "POST", body: form })).status;
+    }, room);
+    expect(uploaded).toBe(201);
+    const stale = page.waitForResponse(
+      (r) => r.url().endsWith("/approve") && r.request().method() === "POST",
+    );
+    await review.getByRole("button", { name: "확인", exact: true }).click();
+    expect((await stale).status()).toBe(409);
+    await expect(review.getByRole("button", { name: "확인", exact: true })).toBeDisabled();
+    await review.getByRole("button", { name: "원래 회차 열기" }).click();
+    await expect(page.getByRole("heading", { name: "선택한 회차" })).toBeVisible();
+    await page.getByText("공지 등록 관리", { exact: true }).click();
+    await page.getByRole("combobox", { name: /^new-notice\.txt/ }).selectOption("remove");
+    await page.getByRole("button", { name: "등록 변경 확인" }).click();
+    await page.getByRole("button", { name: "공지 등록 변경 확정" }).click();
+    await expect(page.getByRole("button", { name: "공지 등록 변경 확정" })).toHaveCount(0);
+    await page.getByRole("button", { name: "이 회차 다시 준비" }).click();
+    await page.getByRole("button", { name: "문서 변경 내역 열기" }).click();
+    await page.getByRole("button", { name: "변경안 검토" }).click();
+    await expect(review.getByText("예약 공지", { exact: true })).toBeVisible();
+  });
 });

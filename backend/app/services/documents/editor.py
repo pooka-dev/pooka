@@ -224,6 +224,8 @@ async def save(service: DocumentService, workbook: UUID, request: WorkbookEdit) 
     prior_id = request.proposal_run_id or edit_id
     if prior_id is not None:
         prior = await repo.get(service.db, service.room, prior_id)
+        if prior.notice_run_id:
+            raise BadRequestError("예약의 셀 변경은 원래 회차에서 수락하세요.")
         if prior.workbook_id != workbook or prior.base_version_id != version:
             raise repo.conflict()
         if prior.status != "DRAFT_READY":

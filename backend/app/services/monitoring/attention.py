@@ -14,7 +14,7 @@ from app.services.monitoring import consent
 
 
 class AttentionItem(BaseModel):
-    kind: Literal["login", "consent", "document"]
+    kind: Literal["login", "consent", "document", "notice"]
     room_id: UUID
     room_title: str | None
     run_id: UUID
@@ -56,6 +56,7 @@ async def pending_attention(db: AsyncSession, owner: UUID) -> list[AttentionItem
                 & MonitorRun.space_id.is_not(None)
                 & (MonitorRun.lease_until > now)
             )
+            | ((MonitorRun.status == "NOTICE_CONFIRMATION_REQUIRED") & MonitorRule.enabled)
             | (
                 (MonitorRule.last_status == "EXTERNAL_CONSENT_REQUIRED")
                 & MonitorRule.enabled
@@ -71,11 +72,15 @@ async def pending_attention(db: AsyncSession, owner: UUID) -> list[AttentionItem
     pending = []
     try:
         async for room, title, run, rule, status, created_at in schedules:
-            if status != "WAITING_AUTH" and consent.current(rule, now):
+            if status == "EXTERNAL_CONSENT_REQUIRED" and consent.current(rule, now):
                 continue
             pending.append(
                 AttentionItem(
-                    kind="login" if status == "WAITING_AUTH" else "consent",
+                    kind={
+                        "WAITING_AUTH": "login",
+                        "NOTICE_CONFIRMATION_REQUIRED": "notice",
+                        "EXTERNAL_CONSENT_REQUIRED": "consent",
+                    }[status],
                     room_id=room,
                     room_title=title,
                     run_id=run,

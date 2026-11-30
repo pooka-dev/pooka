@@ -17,7 +17,7 @@ _AREA_CODE = r"(?:3[1-3]|4[1-4]|5[1-5]|6[1-4])"
 _LEGACY_MOBILE = r"1[16789]"
 _PERSONAL_NUMBER = r"50[2-8]"
 _DOMESTIC = re.compile(
-    rf"(?:10[0-9]{{8}}|(?:{_LEGACY_MOBILE}|{_AREA_CODE}|80)[0-9]{{7,8}}"
+    rf"(?:10[0-9]{{8}}|{_LEGACY_MOBILE}[0-9]{{7,8}}|80[0-9]{{7}}|{_AREA_CODE}[1-9][0-9]{{6,7}}"
     rf"|2[1-9][0-9]{{6,7}}|70[0-9]{{8}}|{_PERSONAL_NUMBER}[0-9]{{7,8}})"
 )
 _LABELED_DOMESTIC = re.compile(
@@ -110,6 +110,7 @@ class NumericCell:
 class NumberAction:
     token: str | None = None
     clear_cache: bool = False
+    protected: Callable[[NumericCell], bool] | None = None
 
 
 NumberTransform = Callable[[NumericCell], NumberAction | None]

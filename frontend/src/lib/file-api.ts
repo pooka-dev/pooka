@@ -12,9 +12,10 @@ export interface FileUploadResponse {
   file_type: string;
 }
 
-export async function uploadFile(file: File): Promise<FileUploadResponse> {
+export async function uploadFile(file: File, scheduleRoom?: string): Promise<FileUploadResponse> {
   const formData = new FormData();
   formData.append("file", file);
+  if (scheduleRoom) formData.append("schedule_room", scheduleRoom);
 
   const response = await fetch("/api/files/upload", {
     method: "POST",

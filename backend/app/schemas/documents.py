@@ -236,6 +236,7 @@ class RunRestore(Contract):
 
 
 class RunRead(Contract):
+    notice_run_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     id: UUID
     status: RunState
     base_version_id: UUID

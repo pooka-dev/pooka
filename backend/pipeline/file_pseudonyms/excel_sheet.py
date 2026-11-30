@@ -7,13 +7,47 @@ from itertools import product
 import lxml.etree as etree
 
 from .excel_catalogue import X, cell_coordinates
-from .excel_numbers import FILE_TOKEN, IdentifierLabel, identifier_labels
+from .excel_numbers import FILE_TOKEN, NUMBER_TOKEN, IdentifierLabel, identifier_labels
 from .excel_syntax import FormulaText, Reference, formula_text
 
 _INDEX = re.compile(r"[0-9]{1,7}")
 _MAX_DEPENDENCIES = 4096
 _LABEL_DISTANCE = 8
 Position = tuple[int, int]
+_A1 = r"\$?[A-Z]{1,3}\$?[1-9][0-9]{0,6}"
+_SUM_ARGUMENT = rf"{_A1}(?:\s*:\s*{_A1})?"
+_LOCAL_SUM = re.compile(
+    rf"SUM\(\s*{_SUM_ARGUMENT}(?:\s*,\s*{_SUM_ARGUMENT})*\s*\)", re.IGNORECASE | re.ASCII
+)
+SURROGATE_VALUE = "1"
+
+
+def write_surrogate(cell: etree._Element, token: str) -> None:
+    cell.set("t", "n")
+    value = cell.find(X + "v")
+    value.text = SURROGATE_VALUE
+    formula = etree.Element(X + "f")
+    formula.text = f'COUNTA("{token}")'
+    value.addprevious(formula)
+
+
+def surrogate_token(formula: etree._Element) -> tuple[str, bool] | None:
+    text = formula.text or ""
+    if not text.startswith('COUNTA("') or not text.endswith('")'):
+        return None
+    token = text.removeprefix('COUNTA("').removesuffix('")')
+    match = NUMBER_TOKEN.fullmatch(token)
+    if match is None:
+        return None
+    cell = formula.getparent()
+    if (
+        formula.attrib
+        or cell.get("t", "n") != "n"
+        or [child.tag for child in cell] not in ([X + "f", X + "v"], [X + "f"])
+        or cell.findtext(X + "v") not in (None, "", SURROGATE_VALUE)
+    ):
+        return None
+    return token, match[1] == "N"
 
 
 def _string_runs(element: etree._Element) -> str:
@@ -60,9 +94,32 @@ def _positions(root: etree._Element) -> Iterable[tuple[Position, etree._Element]
                 yield position, cell
 
 
+def _sum_inputs(formula: str, budget: int) -> list[Position]:
+    if len(formula) > 2048 or not _LOCAL_SUM.fullmatch(formula):
+        return []
+    ranges = []
+    for argument in formula[4:-1].replace("$", "").upper().split(","):
+        first, _, last = argument.partition(":")
+        start = cell_coordinates(first.strip())
+        end = cell_coordinates((last or first).strip())
+        if start is None or end is None:
+            return []
+        columns = range(start[0], end[0] + 1)
+        rows = range(start[1], end[1] + 1)
+        size = len(columns) * len(rows)
+        if not 0 < size <= budget:
+            return []
+        budget -= size
+        ranges.append((columns, rows))
+    return [position for columns, rows in ranges for position in product(columns, rows)]
+
+
 class Worksheet:
     def __init__(self, root: etree._Element, shared_strings: tuple[str, ...]) -> None:
         self.positions: dict[etree._Element, Position] = {}
+        self.surrogates: dict[etree._Element, str] = {}
+        self.sum_inputs: set[Position] = set()
+        budget = _MAX_DEPENDENCIES
         self.cells: dict[Position, etree._Element | None] = {}
         self.header_rows: dict[IdentifierLabel, dict[int, int]] = {
             label: {} for label in IdentifierLabel
@@ -74,6 +131,11 @@ class Worksheet:
         for position, cell in _positions(root):
             self.positions[cell] = position
             self.cells[position] = cell if position not in self.cells else None
+            formula = cell.findtext(X + "f")
+            if budget and formula:
+                inputs = _sum_inputs(formula, budget)
+                self.sum_inputs.update(inputs)
+                budget -= len(inputs)
             flags = identifier_labels(_string_value(cell, shared_strings))
             if flags:
                 anchors[position] = flags

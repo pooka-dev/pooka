@@ -15,7 +15,8 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { apiClient } from "@/lib/api-client";
+import { ReturnToNotice } from "./notice-run";
+import { ApiError, apiClient } from "@/lib/api-client";
 import { getFileUrl } from "@/lib/file-api";
 import type { ChatMessageFile } from "@/types";
 import { ManualChange } from "./manual-change";
@@ -77,6 +78,7 @@ function DownloadFile({ id, children }: { id: string; children: React.ReactNode 
 }
 
 function DocumentApprovalDialog({
+  roomId,
   run,
   reviewDisabled,
   approvalDisabled,
@@ -85,6 +87,7 @@ function DocumentApprovalDialog({
   focusAfterApproval,
 }: {
   run: DocumentRun;
+  roomId: string;
   reviewDisabled: boolean;
   approvalDisabled: boolean;
   approve: (confirmUnverified: boolean) => Promise<void>;
@@ -99,6 +102,7 @@ function DocumentApprovalDialog({
   const [confirmUnverified, setConfirmUnverified] = useState(false);
   const approved = useRef(false);
   const onReviewReady = useCallback(() => setReady(true), []);
+  const staleNotice = action.error instanceof ApiError && action.error.code === "STALE_NOTICE";
   const needsVerification = run.status === "REVIEW_REQUIRED";
 
   async function refreshReview() {
@@ -159,6 +163,7 @@ function DocumentApprovalDialog({
         </div>
         <div className="min-w-0 space-y-2">
           <Notice error={action.error} />
+          {staleNotice && run.notice_run_id && <ReturnToNotice room={roomId} runId={run.notice_run_id}/>}
           {action.error && (
             <Button
               type="button"
@@ -179,7 +184,7 @@ function DocumentApprovalDialog({
               size="decision"
               className="max-sm:min-h-11"
               disabled={
-                !ready || reviewDisabled || approvalDisabled || action.isPending || refreshing ||
+                !ready || staleNotice || reviewDisabled || approvalDisabled || action.isPending || refreshing ||
                 (needsVerification && !confirmUnverified)
               }
               onClick={() =>
@@ -263,6 +268,7 @@ function RunCard({
         <p className={hintClass}>{ui("기준 버전 ·")} {run.base_version_id}</p>
         {run.status === "APPROVED" && <p className={hintClass}>{ui("확정 버전 ·")} {run.id.slice(0, 8)}</p>}
       </div>
+      {run.notice_run_id && <ReturnToNotice room={roomId} runId={run.notice_run_id}/>}
       {run.diagnostics.length > 0 && (
         <details className="text-body">
           <summary className={disclosureClass}>{ui("검증 내역")}</summary>
@@ -280,7 +286,7 @@ function RunCard({
       )}
       {readyToApprove && (
         <div className="space-y-3">
-          {run.changes.every((change) => change.evidence_refs.length > 0) &&
+          {!run.notice_run_id && run.changes.every((change) => change.evidence_refs.length > 0) &&
             <ManualChange
               run={run}
               path={path}
@@ -291,7 +297,7 @@ function RunCard({
           {run.draft_file_id && <Button asChild variant="outline">
             <a href={draftDownload(roomId, run.id)} download>{ui("저장된 편집 사본 받기")}</a>
           </Button>}
-          <DocumentApprovalDialog
+          <DocumentApprovalDialog roomId={roomId}
             run={run}
             reviewDisabled={savingCorrection || headChanging || action.isPending}
             approvalDisabled={blockStaleEdit}

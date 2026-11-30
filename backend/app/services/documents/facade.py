@@ -15,6 +15,7 @@ from app.core.config import settings
 from app.core.exceptions import BadRequestError, NotFoundError, ValidationError
 from app.db.models.chat_file import ChatFile
 from app.db.models.document import DocumentImage, DocumentRun
+from app.db.models.monitor import MonitorRun
 from app.repositories import document as repo
 from app.schemas.documents import (
     BoundRow,
@@ -201,7 +202,14 @@ class DocumentService:
             raise NotFoundError(message="The file belongs to another room.")
         return await self.load(file_id)
 
-    async def start(self, request: RunCreate, *, check_web_freshness: bool = True) -> RunRead:
+    async def start(
+        self,
+        request: RunCreate,
+        *,
+        check_web_freshness: bool = True,
+        notice_evidence: SourceIR | None = None,
+        notice_run: MonitorRun | None = None,
+    ) -> RunRead:
         book = await self.files.get_user_file(request.workbook_id, self.user)
         if book.file_type != "xlsx":
             raise BadRequestError(message="The base must be an XLSX workbook.")
@@ -212,7 +220,12 @@ class DocumentService:
             source, source_bytes = await self.load(request.source_id)
         structured = await hwp_table_source(source_bytes) if source.file_type == "hwp" else None
         binding = request.entity_binding
-        ir = await asyncio.to_thread(
+        if notice_evidence and (
+            notice_evidence.source_id != source.id
+            or notice_evidence.fingerprint != digest(source_bytes)
+        ):
+            raise repo.conflict()
+        ir = notice_evidence or await asyncio.to_thread(
             source_ir,
             source.id,
             source.file_type,
@@ -268,6 +281,9 @@ class DocumentService:
             self.db,
             conversation_id=self.room,
             workbook_id=book.id,
+            notice_run_id=notice_run.id if notice_run else None,
+            notice_business_date=notice_run.business_date if notice_run else None,
+            notice_created_at=notice_run.created_at if notice_run else None,
             source_id=source.id,
             base_version_id=current,
             base_sha256=book_ir.fingerprint,
@@ -320,6 +336,7 @@ class DocumentService:
                 if issue not in diagnostics:
                     diagnostics = [*diagnostics, issue]
         return RunRead(
+            notice_run_id=run.notice_run_id,
             a2ui=frames,
             id=run.id,
             status=run.status,
@@ -588,7 +605,7 @@ class DocumentService:
         for change in proposal.changes:
             prior = (prior_changes or {}).get(change.target_ref)
             data = change.model_dump(mode="json")
-            origin = "model" if allowed is not None else "user"
+            origin = "notice" if run.notice_run_id else ("model" if allowed is not None else "user")
             if prior and prior.model_dump(exclude=_APP_FIELDS, mode="json") == data:
                 origin = prior.origin
             grounding, issues = groundings[change.target_ref]
@@ -636,6 +653,8 @@ class DocumentService:
 
     async def correct(self, run_id: UUID, proposal: Proposal) -> RunRead:
         old = await repo.get(self.db, self.room, run_id)
+        if old.notice_run_id:
+            raise BadRequestError("원래 예약 회차에서 근거를 다시 확인하세요.")
         if old.status not in {"DRAFT_READY", "REVIEW_REQUIRED"}:
             raise repo.conflict()
         await self._base(old)
@@ -920,11 +939,25 @@ class DocumentService:
 
     async def approve(self, run_id: UUID, request: RunApprove) -> RunRead:
         run = await repo.get(self.db, self.room, run_id)
+        if run.notice_run_id:
+            await repo.lock_notice_draft(self.db, self.room, run)
         if run.base_version_id != request.base_version_id:
             raise repo.conflict()
         if run.status == "APPROVED":
             return await self.get(run_id)
+        if (
+            run.notice_run_id
+            and run.status == "REJECTED"
+            and "STALE_NOTICE" in run.evidence_ir["diagnostics"]
+        ):
+            from app.services.monitoring.notice_review import NoticeChanged
+
+            raise NoticeChanged(details={"run_id": str(run.notice_run_id)})
         state = workflow.advance(run.status, "approved")
+        if run.notice_run_id:
+            from app.services.monitoring.notice_review import validate_approval
+
+            await validate_approval(self, run)
         evidence_refs = {ref for change in run.changes for ref in change["evidence_refs"]}
         snapshots = {
             UUID(unit["web_snapshot_id"])

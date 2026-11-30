@@ -359,6 +359,7 @@ export function ChatContainer({
                       setWorkbenchOpen(open);
                       if (!open && currentConversationId) void approved.refetch();
                     }}
+                    onOpenNotice={item=>{setWorkbenchOpen(false);showSchedules(item);}}
                     onCloseAutoFocus={restoreWorkbenchFocus}
                   />
                   <FilePreviewPanel roomId={currentConversationId} />

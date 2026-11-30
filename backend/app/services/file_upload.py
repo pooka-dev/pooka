@@ -1,5 +1,6 @@
 """File upload service."""
 
+import asyncio
 import io
 import logging
 from typing import Any
@@ -15,6 +16,7 @@ from app.services.file_storage import (
     HANCOM_MIME_TYPES,
     MAX_UPLOAD_SIZE,
     classify_file,
+    fingerprint,
     get_file_storage,
     hancom_file_type,
 )
@@ -189,6 +191,8 @@ class FileUploadService:
             path = storage.get_full_path(key)
             if path is not None:
                 track_file(self.db, path)
+                if file_type in {"text", "xlsx"} and filename.lower().endswith((".txt", ".xlsx")):
+                    row.content_fingerprint = await asyncio.to_thread(fingerprint, path)
             return row
         except BaseException:
             await storage.delete(key)

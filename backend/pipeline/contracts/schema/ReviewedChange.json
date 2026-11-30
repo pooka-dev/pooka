@@ -78,7 +78,8 @@
         {
           "enum": [
             "user",
-            "model"
+            "model",
+            "notice"
           ],
           "type": "string"
         },

@@ -43,7 +43,7 @@ function FilePicker({
   disabled: boolean;
 }) {
   const ui = useWorkspaceText();
-  const upload = useMutation({ mutationFn: uploadFile, onSuccess: onSelect, retry: false });
+  const upload = useMutation({ mutationFn: (file: File) => uploadFile(file), onSuccess: onSelect, retry: false });
   const choices = Array.from(
     new Map([...known, ...(value ? [value] : [])].map((f) => [f.id, f])).values(),
   );

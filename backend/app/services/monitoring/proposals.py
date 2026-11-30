@@ -10,7 +10,7 @@ from app.core.exceptions import AlreadyExistsError, NotFoundError
 from app.db.base import utc_now
 from app.db.models.monitor import MonitorRule, ScheduleProposal
 from app.schemas.monitor import MonitorInput, ScheduleProposalRead
-from app.services.monitoring import service
+from app.services.monitoring import notice_registry, service
 from app.services.monitoring.schedule import next_due
 from app.services.monitoring.tasks import validate_task
 
@@ -21,8 +21,23 @@ async def propose(
     db: AsyncSession, room: UUID, owner: UUID, data: MonitorInput
 ) -> ScheduleProposalRead:
     await validate_task(db, room, data.task)
+    payload = data.model_dump(mode="json")
+    pins = {}
+    if data.task and data.task.notice_scope:
+        pins = {
+            str(fid): await notice_registry.pin(db, room, fid)
+            for fid in data.task.notice_scope.source_ids
+        }
+        payload["preview_pins"] = pins
     now = utc_now()
-    first_due = next_due(now, data.interval_minutes, data.timezone, data.at_time, data.weekday)
+    first_due = next_due(
+        now,
+        data.interval_minutes,
+        data.timezone,
+        data.at_time,
+        data.weekday,
+        first_valid=bool(data.task and data.task.notice_scope),
+    )
     await db.execute(
         delete(ScheduleProposal).where(
             ScheduleProposal.conversation_id == room,
@@ -34,13 +49,14 @@ async def propose(
     proposal = ScheduleProposal(
         conversation_id=room,
         owner_id=owner,
-        data={**data.model_dump(mode="json"), "preview_next_due": first_due.isoformat()},
+        data={**payload, "preview_next_due": first_due.isoformat()},
         deadline=now + _LIFETIME,
     )
     db.add(proposal)
     await db.flush()
     return ScheduleProposalRead(
         id=proposal.id,
+        notice_pins=pins,
         deadline=proposal.deadline,
         next_due=first_due,
     )
@@ -77,6 +93,7 @@ async def confirm(db: AsyncSession, room: UUID, owner: UUID, proposal_id: UUID) 
     if proposal.cancelled or proposal.confirmed or proposal.deadline <= now:
         raise AlreadyExistsError("만료되거나 취소된 제안입니다. 새 예약을 검토하세요.")
     rule_data = proposal.data.copy()
+    preview_pins = rule_data.pop("preview_pins", None)
     preview_due = rule_data.pop("preview_next_due", None)
     first_due = datetime.fromisoformat(preview_due) if preview_due is not None else None
     if first_due is None or first_due <= now:
@@ -87,6 +104,11 @@ async def confirm(db: AsyncSession, room: UUID, owner: UUID, proposal_id: UUID) 
     saved = await service.create(
         db, room, MonitorInput.model_validate(rule_data), first_due=first_due
     )
+    if saved.task and saved.task.get("notice_scope") and preview_pins != (saved.notice_pins or {}):
+        raise AlreadyExistsError(
+            "제안 이후 공지가 바뀌었습니다. 새 제안에서 확인하세요.",
+            code="SCHEDULE_REVIEW_REQUIRED",
+        )
     proposal.confirmed = True
     proposal.rule_id = saved.id
     proposal.data = {}  # The executable rule now owns the instructions.

@@ -26,6 +26,8 @@ const allowed = {
     "schedules/missed",
     `${monitors}/(?:task-sources|external-destinations|posts)`,
     `${monitors}/${uuid}/history`,
+    `${monitors}/runs/${uuid}`,
+    `${monitors}/${uuid}/notices/history`,
   ],
   POST: [
     "storage/repair",
@@ -45,7 +47,8 @@ const allowed = {
     `${monitors}/(?:preview|search|schedule-detection|proposals)`,
     `${monitors}/proposals/${uuid}/confirm`,
     `${monitors}/${uuid}/(?:run|resume|confirm|skip|cancel)`,
-    `${monitors}/${uuid}/runs/${uuid}/consent`,
+    `${monitors}/${uuid}/runs/${uuid}/(?:consent|notice-review)`,
+    `${monitors}/${uuid}/(?:convert-notice|notices)`,
   ],
   PUT: [
     column,
@@ -56,7 +59,7 @@ const allowed = {
     "runtime/local-model",
     "storage",
   ],
-  PATCH: [`${monitors}/${uuid}`, `${monitors}/${uuid}/runs/${uuid}/checklist/(?:[0-9]|1[0-9])`],
+  PATCH: [`${monitors}/${uuid}/notices`, `${monitors}/${uuid}`, `${monitors}/${uuid}/runs/${uuid}/checklist/(?:[0-9]|1[0-9])`],
   DELETE: [`${room}/documents/workbooks/${uuid}/edits/${uuid}`, column, `pages/${uuid}`, `runtime/rooms/${uuid}/aliases`, `${monitors}/${uuid}`, `${monitors}/proposals/${uuid}`],
 };
 const routes = new Map(

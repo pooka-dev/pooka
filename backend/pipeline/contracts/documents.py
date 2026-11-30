@@ -48,7 +48,17 @@ class Contract(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
+class NoticeSource(Contract):
+    id: UUID
+    sha256: str
+    revision: str
+    origin: str
+    vendor: str
+    item: str
+
+
 class Evidence(Contract):
+    notice_source: NoticeSource | None = Field(default=None, exclude_if=lambda value: value is None)
     evidence_ref: str
     text: str
     location: str
@@ -112,7 +122,7 @@ class CellChange(ChangeFields):
 
 class ReviewedChange(CellChange):
     evidence_refs: list[Reference] = Field(max_length=16)
-    origin: Literal["user", "model"] | None = None
+    origin: Literal["user", "model", "notice"] | None = None
     # Set by the app, never by a proposal: the matched row identifier and the grounding result.
     row_key: str | None = None
     grounding: Grounding | None = None

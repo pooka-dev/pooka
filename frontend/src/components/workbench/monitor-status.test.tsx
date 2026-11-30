@@ -141,3 +141,31 @@ it("saves an explicit checklist value per run, keeps failed edits visible and re
   );
   expect(history.mock.calls.filter(([path]) => path.endsWith("/history"))).toHaveLength(3);
 });
+
+it("reopens the requested notice occurrence, registers its cited file and rechecks the saved version", async () => {
+  const scope = {origin:"합성 포털",vendor:"합성 거래처",workbook_id:"book",targets:[{item:"T-17",sheet:"Sheet1",cell:"B4"}],source_ids:[]};
+  const rule = {id:"rule",name:"단가 반영",url:"",interval_minutes:1440,enabled:true,timezone:"Asia/Seoul",missed_count:0,task:{kind:"modify",notice_scope:scope}};
+  const run = {id:"held",status:"NOTICE_CONFIRMATION_REQUIRED",summary:"",created_at:"2031-01-30T15:30:00Z",
+    notice_review:{version:"original-version",reason:"REGISTRATION_REQUIRED",selected:{},business_date:"2031-01-31",
+      candidates:[{id:"source",filename:"단가.txt",revision:"R2",reason:"REGISTRATION_REQUIRED",prices:{}}]}};
+  const root="/workbench/conversations/room/monitors";
+  const get=vi.spyOn(apiClient,"get").mockImplementation(async path=>{
+    if(path===root)return [rule];
+    if(path===root+"/runs/held")return run;
+    return [];
+  });
+  const post=vi.spyOn(apiClient,"post").mockResolvedValue({});
+  const patch=vi.spyOn(apiClient,"patch").mockResolvedValue({});
+  render(<QueryClientProvider client={new QueryClient()}>
+    <MonitorPanel roomId="room" target={{kind:"notice",room_id:"room",room_title:null,run_id:"held",rule_id:"rule",title:"단가 반영",occurred_at:run.created_at}} onOpenDocument={vi.fn()} onUseSource={vi.fn()}/>
+  </QueryClientProvider>);
+  expect(await screen.findByText("업무 기준일 · 2031-01-31")).toBeVisible();
+  expect(screen.getByRole("link",{name:"단가.txt"})).toHaveAttribute("href","/api/files/source?disposition=attachment");
+  fireEvent.click(screen.getByRole("button",{name:"공지 등록"}));
+  expect(patch).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button",{name:"공지 등록 변경 확정"}));
+  await waitFor(()=>expect(patch).toHaveBeenCalledWith(root+"/rule/notices",{confirmed:true,register_ids:["source"],remove_ids:[]}));
+  fireEvent.click(screen.getByRole("button",{name:"이 회차 다시 준비"}));
+  await waitFor(()=>expect(post).toHaveBeenCalledWith(root+"/rule/runs/held/notice-review",{version:"original-version",choices:{}}));
+  expect(get.mock.calls.map(([path])=>path)).not.toContain(root+"/rule/history");
+});

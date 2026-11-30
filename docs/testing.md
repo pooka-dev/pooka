@@ -162,6 +162,110 @@ Each command prints one JSON object. The sampler reads macOS RSS in KiB from `ps
 
 The label describes the operator's scenario. Record the app build, open window or tray state, document size, model and number of concurrent jobs alongside the JSON. For the idle measurement, wait for the renderer and sidecars to be ready. For the workload measurement, start sampling before initiating the document run and continue through approval. Short-lived processes and peaks between observations can be missed. RSS and working-set totals can count a shared page in multiple processes. Independently launched browser or model servers are outside the app tree and require a separate measurement.
 
+### Windows x64 with 8 GB RAM
+
+Use the candidate NSIS installer and a dedicated Windows test account. Verify the tag or full commit against the release record and hash the installer before installing. Check that the host is x64 with 8 GB of installed memory. Close other POOKA instances and keep the device awake. Use a fresh synthetic profile, an empty room and the [synthetic master workbook](../backend/tests/fixtures/documents/master.xlsx). Use the installed executable and Node.js 24 from a PowerShell terminal at the repository root.
+
+```powershell
+$installer = (Resolve-Path '.\pooka-candidate.exe').Path
+$installerSha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+$exe = (Resolve-Path 'C:\path\to\installed\pooka.exe').Path
+$workbook = (Resolve-Path 'backend\tests\fixtures\documents\master.xlsx').Path
+$testProfile = Join-Path $env:LOCALAPPDATA ('pooka-memory-' + [guid]::NewGuid())
+$evidence = Join-Path (Get-Location) 'desktop\dist\windows-memory-physical'
+$collector = 'desktop/collect-windows-memory.cjs'
+
+node $collector capture --output "$evidence" --scenario cold --executable "$exe" --profile "$testProfile"
+```
+
+The collector launches the app and prints the Electron main PID before starting the external sampler. Record the time the workbench becomes usable in UTC, even if it opens after the 15-second cold window. Use the printed PID for the remaining captures in this launch. Record timestamps in a second terminal with `[DateTime]::UtcNow.ToString('o')`.
+
+| Capture | When to start | Requested duration / interval |
+| --- | --- | --- |
+| `cold` | The collector starts the installed app from a stopped state and immediately samples the main PID and its descendants. | 15 s / 1 s |
+| `tray-hidden` | Close the window to the tray. Wait for the hidden state to settle with the workspace service and Python still running. | 60 s / 1 s |
+| `workspace-unloaded` | Open the workspace, then select **Release workspace memory…** and confirm. Wait for the workspace service to exit while Python remains active. | 60 s / 1 s |
+| `xlsx-workload` | Reopen the workspace. Start sampling before opening the synthetic workbook. In **Room work → Edit workbook**, change `Sheet1!B4` from `12000` to `15000`, save and review the draft, accept it and reopen the approved copy in POOKA. Record UTC times for each observed stage, including the reopen. | 180 s by default / 0.5 s |
+
+Run each command separately, after preparing its state in the table.
+
+```powershell
+$mainPid = 12345  # Replace with the main PID printed during cold capture.
+node $collector capture --output "$evidence" --scenario tray-hidden --pid $mainPid
+node $collector capture --output "$evidence" --scenario workspace-unloaded --pid $mainPid
+node $collector capture --output "$evidence" --scenario xlsx-workload --pid $mainPid --seconds 180
+```
+
+Keep both idle windows free of scheduled runs. For the XLSX window, use only the local editor and approval flow. Record any independently launched browser, model server or other work as counts in `outsideTreeJobs`. Leave time for the sampler to start before opening the workbook. If the window ends before a stage is observed, record the actual outcome, keep that evidence directory and repeat the measurement in a new one with a longer window.
+
+Outside the memory windows, schedule a synthetic checklist in the same room and record the expected due time. Close to the tray before one occurrence and reopen using **Open chat**. Confirm one new checklist post and zero duplicates in the same room. Repeat for **Release workspace memory…**, checking that Python kept running and the previous approved workbook still reopens. Disable or delete the synthetic schedule before logging out. Enable **Start at login** using the installed app under the Windows test account, then sign out and back in. Verify that the tray icon appears after login and disable the test login item when finished. Exit the app via the tray and remove the disposable profile.
+
+Create UTF-8 `run.json` in the evidence directory with the hash in `$installerSha256` and the actual synthetic data size. Use a `sourceCommit` with the full commit hash or a release `tag`. `rooms`, `messages` and `schedules` count the synthetic profile records used in the run. The example values below describe one edited cell in one small workbook. Use the actual file length from `(Get-Item -LiteralPath $workbook).Length`.
+
+```json
+{
+  "tag": "v0.1.0-rc.2",
+  "installerSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "profile": { "kind": "synthetic", "rooms": 1, "messages": 0, "schedules": 1 },
+  "document": { "xlsxFiles": 1, "bytes": 4096, "sheets": 1, "editedCells": 1 },
+  "concurrentJobs": { "cold": 0, "tray-hidden": 0, "workspace-unloaded": 0, "xlsx-workload": 1 },
+  "outsideTreeJobs": { "browser": 0, "model": 0, "other": 0 }
+}
+```
+
+Create UTF-8 `checks.json` in the same directory. Set booleans and counts from what you observed. Use `null` for unobserved checks or stages. The times below illustrate the format. Each XLSX timestamp must land in the sampler's recorded window and follow the previous stage.
+
+```json
+{
+  "run": { "startAtLogin": true, "approvedWorkbookReopened": true },
+  "cold": { "workspaceReadyUtc": "2026-11-30T01:02:20.000Z" },
+  "tray-hidden": {
+    "windowHidden": true,
+    "workspaceServiceAlive": true,
+    "pythonServiceAlive": true,
+    "sameProfile": true,
+    "occurrencesPosted": 1,
+    "duplicatePosts": 0
+  },
+  "workspace-unloaded": {
+    "workspaceReleased": true,
+    "pythonServiceAlive": true,
+    "sameProfile": true,
+    "occurrencesPosted": 1,
+    "duplicatePosts": 0
+  },
+  "xlsx-workload": {
+    "openedUtc": "2026-11-30T01:16:04.000Z",
+    "editedUtc": "2026-11-30T01:16:12.000Z",
+    "reviewedUtc": "2026-11-30T01:16:24.000Z",
+    "approvedUtc": "2026-11-30T01:16:30.000Z",
+    "reopenedUtc": "2026-11-30T01:16:36.000Z"
+  }
+}
+```
+
+```powershell
+node $collector summarize --environment physical --output "$evidence"
+```
+
+The directory contains one raw sampler JSON per scenario and one `summary.json`. The shareable summary includes the Windows build, architecture, CPU and RAM visible to the OS, the build and installer identifiers, the sample count, actual elapsed time, stop reason, median and peak bytes, roles at the peak and the observed checks. Evidence references use fixed artifact names. The summary selects known fields and leaves paths, tokens and process command lines out. If the sampler times out, the collector saves the latest completed observations as `sampler_timeout` evidence. The median is available only when the sampler returns its result. An incomplete run still writes `summary.json` and exits with code 1. Review `issues` and each scenario's `validity` for missing evidence, main PID exit or replacement, or a window that ended early.
+
+The physical summary requires the same positive main PID in all four raw files and non-overlapping windows in capture order. It checks x64 and 7–8 GiB inclusive of OS-visible RAM to allow for hardware-reserved memory. Verify the installed 8 GB on the test device.
+
+For a valid physical run, divide bytes by 1,000,000 to report MB or by 1,048,576 to report MiB. Compare the two idle medians with 300 MB and the XLSX peak with 700 MB. Record Windows x64 8 GB hardware, candidate hash, exceptions, reproducible steps and any interruption to the user's work. Use physical evidence for these target comparisons.
+
+### Windows installer CI
+
+The Windows job in [Local desktop installers](../.github/workflows/desktop-package.yml) runs the existing desktop smoke against the NSIS-installed executable and runs a separate tray smoke with a disposable profile. The existing smoke covers reopening an approved workbook.
+
+The tray smoke requests 10 seconds of CIM working-set samples per state at one-second intervals. The window gives a slow PowerShell/CIM startup time to complete and requires at least two observations before the scheduled occurrence. Set `POOKA_WINDOWS_TRAY_SAMPLE_SECONDS` to 1–30 for a manual smoke run. The physical procedure uses 60 seconds per idle state.
+
+The smoke verifies two successive occurrences from one synthetic schedule with a two-minute interval. After the second post, it disables the rule as soon as the workspace reloads and before the third occurrence is due. It then rechecks the same room and the database for exactly two posts and zero duplicates. Runner cleanup gives installed processes time to exit and marks forced termination or leftover profiles as a failure.
+
+Dispatch with `platform=windows` and confirm the job is green and the `pooka-windows-memory-ci-<arch>` artifact has `valid: true`. A failed run publishes the available JSON. On cancellation only Windows cleanup runs. The installer checksum file is written after the smoke and summary checks pass. Actions are pinned by tag. Pinning to commit SHAs is a repository-wide follow-up.
+
+Run `node --test desktop/sample-memory.test.cjs desktop/windows-tray-smoke.test.cjs` for mocked CIM snapshots, partial results, summary validation and occurrence counting. The live sampler test also runs when the test host is Windows.
+
 ### Packaged macOS measurement
 
 On 2026-11-25 the unsigned Agent Kit 0.1.0 arm64 build ran on an Apple M2 Pro (10 logical CPUs, 32 GiB, macOS 26.5.2). Playwright opened the packaged executable with an empty temporary profile. Sampling started after connecting to Electron. The first window then loaded the chat, returned an authenticated profile and hid in the tray. The idle samples started five seconds after hiding the window. No document, local model, browser collection or CLI job was active.
@@ -478,6 +582,30 @@ XLSX 비교는 실제 사본을 별도로 열어 확인한다. 시트 XML은 허
 | `E2E-06` | 예약용 합성 포털이 인증 대기 → 같은 Space 재개 → 첫 기준 → 무변경 → 정상 변경 → 문서 근거로 사용 | 대기·첫 기준·무변경의 추론 0회. 정상 변경은 같은 방에 한 번 게시되고 출처로 선택할 수 있다. 승인에 이르기까지 직전 확정본이 유지된다. |
 | `E2E-07` | 두 요청이 같은 실행 또는 회차를 동시에 시작하거나 동일 초안을 승인 | 실제 SQLite와 별도의 요청 세션에서 발신·게시·대표 파일 갱신이 각각 허용된 한 번만 발생한다. 다른 기준에서 시작한 요청은 자신의 오래된 기준을 반영하지 않는다. |
 | `E2E-08` | 데스크톱 패키지를 새 임시 프로필에 설치해 두 번 열고 문서·예약·조회 실행 | 루프백 권한, 재열기, 원본·확정본 보존과 패키징 자산 로드를 검증한다. 실제 CLI 로그인·샌드박스·ego-lite·OCR·지원 OS의 수행 여부는 각각 결과에 남긴다. [설치본 검증 명령](specs/desktop-runtime.md) |
+
+### 유효 공지 예약
+
+임시 HOME과 합성 자료를 사용하고 `ORT_DISABLE_TELEMETRY=1`로 실행합니다. 서버 시험은 SQLite와 ASGI를 사용합니다. 브라우저 시험은 임시 DB로 실행한 프런트와 백엔드에 연결합니다.
+
+```sh
+uv run --directory backend pytest tests/test_effective_notice_schedule.py tests/test_notice_resolution.py tests/test_schedule_product_e2e.py tests/test_migrations.py
+cd frontend
+npm run test:e2e -- --project=chromium e2e/workbench.spec.ts -g "the room registers a notice|a correction attached during review"
+```
+
+| 검증 | 확인하는 결과 |
+| --- | --- |
+| 날짜별 선택 | 서울 업무일의 12월 31일·1월 1일 및 1월 31일·2월 1일 경계, 게시일·철회일, 명시적 대체·승계, 기간 연장과 TXT·XLSX 근거를 비교합니다. |
+| 보류와 수락 | 후보가 없거나 효력이 불명확하면 원래 회차를 유지합니다. 등록·해제·분리·재등록과 승인 직전 정정을 재현하고, 확정본 포인터와 다운로드 바이트를 대조합니다. |
+| 설치 DB 업그레이드 | 실제 0046 스키마에 기존 고정값 예약·첨부·확정본을 넣은 뒤 Alembic을 적용합니다. 0047 시점에 등록된 자료는 업그레이드 당시의 원본 해시와 확인 대상 목록을 대조합니다. |
+| 프로세스 재시작 | 임시 설치 DB를 여러 독립 프로세스가 다시 엽니다. 고정 예약의 무변경, 명시 전환, 진행 중 회차의 동일 ID 복구, 보류 사유 복원, 수락 뒤 재열기 및 다음 R3의 기준 장부를 검사합니다. |
+| 방 화면 | 예약 작업에서 장부를 첨부하고 후보 0건으로 회차를 실행합니다. 같은 방에서 공지 등록 → 같은 회차 재준비 → 셀 근거 확인 → 한 번 수락 → 원래 회차 복귀 → 무변경을 확인합니다. |
+
+서명 Mac 후보가 준비되면 저장소 루트에서 아래 설치본 스모크를 실행합니다. 후보의 DMG 해시와 함께 결과 JSON 및 화면을 출시 인수 기록 001에 연결합니다. 스모크는 임시 프로필을 사용하고 앱을 다시 열어 동일 회차·선택 근거·확정 파일을 조회합니다. [설치본 스모크](../desktop/effective-notice-smoke.cjs)
+
+```sh
+node desktop/effective-notice-smoke.cjs "$POOKA_SMOKE_EXECUTABLE" "$EVIDENCE_DIR"
+```
 
 ## CI와 품질 평가
 

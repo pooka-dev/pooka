@@ -137,6 +137,40 @@ async def create(db: AsyncSession, **fields: Any) -> DocumentRun:
     return run
 
 
+async def has_later_notice(
+    db: AsyncSession, room: UUID, book: UUID, run: MonitorRun, cells: set[tuple[str, str]]
+) -> bool:
+    assert run.business_date
+    rows = await db.execute(
+        select(DocumentRun.changes, DocumentRun.workbook_ir).where(
+            DocumentRun.conversation_id == room,
+            DocumentRun.workbook_id == book,
+            DocumentRun.status == "APPROVED",
+            (DocumentRun.notice_business_date > run.business_date)
+            | (
+                (DocumentRun.notice_business_date == run.business_date)
+                & (DocumentRun.notice_created_at > run.created_at)
+            ),
+        )
+    )
+    for changes, workbook in rows:
+        refs = {change["target_ref"] for change in changes}
+        if any(
+            (t["sheet"], t["cell"]) in cells for t in workbook["units"] if t["target_ref"] in refs
+        ):
+            return True
+    return False
+
+
+async def lock_notice_draft(db: AsyncSession, room: UUID, run: DocumentRun) -> None:
+    await db.execute(
+        update(DocumentRun)
+        .where(DocumentRun.id == run.id, DocumentRun.conversation_id == room)
+        .values(status=DocumentRun.status)
+    )
+    await db.refresh(run)
+
+
 async def get(db: AsyncSession, room: UUID, run_id: UUID) -> DocumentRun:
     result = await db.scalar(
         select(DocumentRun).where(DocumentRun.conversation_id == room, DocumentRun.id == run_id)

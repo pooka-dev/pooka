@@ -1,0 +1,20 @@
+{
+  "name": "합성 단가표",
+  "url": "",
+  "timezone": "Asia/Seoul",
+  "at_time": "00:30",
+  "interval_minutes": 1440,
+  "task": {
+    "kind": "modify",
+    "instruction": "가상 제비 공급 T-17 단가 검토",
+    "source_id": "00000000-0000-4000-8000-000000000001",
+    "operation": null,
+    "change": {
+      "workbook_id": "00000000-0000-4000-8000-000000000002",
+      "sheet": "Sheet1",
+      "cell": "B4",
+      "value": 13000
+    },
+    "items": []
+  }
+}

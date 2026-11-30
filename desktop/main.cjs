@@ -18,6 +18,7 @@ const {
   databasePath,
   signingKey,
   startChild,
+  startSidecar,
   stopChild,
   workspaceController,
 } = require("./runtime.cjs");
@@ -129,13 +130,7 @@ async function start() {
       app.quit();
     }
   };
-  const api = await startChild(
-    p.python,
-    [path.join(p.scripts, "sidecar.py")],
-    { cwd: p.backend, env },
-    children,
-    onExit,
-  );
+  const api = await startSidecar(p, env, children, onExit);
   const apiURL = "http://127.0.0.1:" + api.port;
   const webEnv = {
     AGENT_KIT_SESSION: secret,

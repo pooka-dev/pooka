@@ -1,11 +1,17 @@
 """ChatFile database model - stores metadata for files uploaded in chat."""
 
 import uuid
+from typing import TypedDict
 
-from sqlalchemy import ForeignKey, Integer, String, Text, Uuid
+from sqlalchemy import JSON, ForeignKey, Integer, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin
+
+
+class FileFingerprint(TypedDict):
+    signature: list[int]
+    sha256: str
 
 
 class ChatFile(Base, TimestampMixin):
@@ -29,6 +35,7 @@ class ChatFile(Base, TimestampMixin):
     storage_path: Mapped[str] = mapped_column(String(500), nullable=False)
     file_type: Mapped[str] = mapped_column(String(20), nullable=False)
     parsed_content: Mapped[str | None] = mapped_column(Text, nullable=True)
+    content_fingerprint: Mapped[FileFingerprint | None] = mapped_column(JSON)
 
     def __repr__(self) -> str:
         return f"<ChatFile(id={self.id}, filename={self.filename}, type={self.file_type})>"

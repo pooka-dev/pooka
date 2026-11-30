@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi import Path as PathParam
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser
@@ -32,6 +33,7 @@ from app.schemas.documents import (
 )
 from app.services.documents import DocumentService, editor
 from app.services.kordoc import render_hancom_page
+from app.services.monitoring.notice_review import NoticeChanged
 from app.services.protected_runtime import until_disconnect
 
 router = APIRouter(prefix="/conversations/{conversation_id}/documents", tags=["documents"])
@@ -160,7 +162,14 @@ async def preview(run_id: UUID, body: RunExecute, service: Service) -> Any:
 
 @router.post("/runs/{run_id}/approve", response_model=RunRead)
 async def approve(run_id: UUID, body: RunApprove, service: Service) -> Any:
-    return await service.approve(run_id, body)
+    try:
+        return await service.approve(run_id, body)
+    except NoticeChanged as exc:
+        # A normal response lets the session commit the hold and invalidate the stale copy.
+        return JSONResponse(
+            status_code=409,
+            content={"error": {"code": exc.code, "message": exc.message, "details": exc.details}},
+        )
 
 
 @router.post("/runs/{run_id}/reject", response_model=RunRead)

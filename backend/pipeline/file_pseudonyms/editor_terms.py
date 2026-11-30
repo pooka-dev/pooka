@@ -26,6 +26,20 @@ _DEFAULT_AUTHORS = OFFICE_GENERATORS | {
     "사용자",
     "작성자",
 }
+_COMPANY_DEFAULTS = _DEFAULT_AUTHORS | {"your company name", "company", "microsoft"}
+_LEGAL_DESIGNATORS = {
+    "주식회사",
+    "주",
+    "inc",
+    "corp",
+    "co",
+    "ltd",
+    "llc",
+    "incorporated",
+    "corporation",
+    "limited",
+    "company",
+}
 _COMPONENT_SUFFIXES = {
     "HANGUL": (
         "이",
@@ -196,9 +210,10 @@ def _aliases_and_components(text: str) -> tuple[set[str], set[str]]:
 
 
 class EditorTerms:
-    def __init__(self, values: list[str]) -> None:
+    def __init__(self, values: list[str], *, company: str = "") -> None:
         self._exact_terms: set[str] = set()
         self._components: set[str] = set()
+        self._company_components: set[str] = set()
         for value in values:
             if not value:
                 continue
@@ -212,14 +227,29 @@ class EditorTerms:
             self._exact_terms.update(" ".join(alias.split()) for alias in aliases)
             self._components.update(components)
         keys = {key.replace(" ", "") for key in self._exact_terms}
-        if len(keys) > _MAX_TERMS or sum(map(len, keys)) > _MAX_TOTAL_LENGTH:
-            raise self._unsupported()
         self._substring_terms = {
             key
             for key in keys
             if sum("가" <= char <= "힣" for char in key) >= 2
             or sum(_script(char) == "LATIN" for char in key) >= 3
         }
+        if company.strip():
+            if len(company) > _MAX_TERM_LENGTH:
+                raise self._unsupported()
+            key = _normalized_value(company)
+            if key not in _COMPANY_DEFAULTS:
+                if sum(char.isalnum() for char in key) < 2:
+                    raise self._unsupported()
+                company_key = key.replace(" ", "")
+                keys.add(company_key)
+                if not all(_script(char) == "LATIN" for char in key):
+                    self._substring_terms.add(company_key)
+                self._exact_terms.add(key)
+                self._company_components.update(
+                    token for token in _tokens(key) if token not in _LEGAL_DESIGNATORS
+                )
+        if len(keys) > _MAX_TERMS or sum(map(len, keys)) > _MAX_TOTAL_LENGTH:
+            raise self._unsupported()
         try:
             self._vault = DocumentVault(dict.fromkeys(keys, "TERM"))
         except ProtectionError as error:
@@ -230,6 +260,17 @@ class EditorTerms:
         return FileProtectionError("편집기 메타데이터의 보호 값을 확인할 수 없습니다.")
 
     def _whole_spans(self, text: str) -> Iterator[tuple[int, int]]:
+        if self._company_components:
+            cursor = 0
+            for token in _tokens(text):
+                start = text.index(token, cursor)
+                cursor = start + len(token)
+                suffixes = _COMPONENT_SUFFIXES["HANGUL"] if _hangul(token) else ()
+                if token in self._company_components or any(
+                    token.endswith(suffix) and token[: -len(suffix)] in self._company_components
+                    for suffix in suffixes
+                ):
+                    yield start, cursor
         positions = [index for index, char in enumerate(text) if not char.isspace()]
         compact = "".join(text[index] for index in positions)
         for index, (start, end, term) in enumerate(self._vault.protected_term_spans(compact)):

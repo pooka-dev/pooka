@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import sys
 
 
@@ -13,6 +14,7 @@ def offline(event: str, args: tuple) -> None:
 
 
 def main() -> None:
+    os.environ["ORT_DISABLE_TELEMETRY"] = "1"
     sys.addaudithook(offline)
     import numpy as np
     from onnxruntime import disable_telemetry_events
