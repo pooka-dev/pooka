@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import hashlib
 import io
 import json
 import os
@@ -54,6 +55,23 @@ _X = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _HEADER_EMAIL = "excel-header@example.test"
 _CUSTOM_VIEW_HEADER = "customSheetViews/customSheetView/headerFooter/"
 _VIEW_GUID = "{F3A061A9-D5FD-4F9C-A7CD-483AD476BA25}"
+_WORKBOOK = "xl/workbook.xml"
+_WORKBOOK_RELS = "xl/_rels/workbook.xml.rels"
+_SHEET_RELS = "xl/worksheets/_rels/sheet1.xml.rels"
+_CALC_CHAIN = "xl/calcChain.xml"
+_PRINTER = "xl/printerSettings/printerSettings1.bin"
+_TYPES = "[Content_Types].xml"
+_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_PR = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+_CT = "{http://schemas.openxmlformats.org/package/2006/content-types}"
+_X15AC = "http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac"
+_CALC_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml"
+_PRINT_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.printerSettings"
+_ABS_PATH = f"{_WORKBOOK}#absPath"
+_EDITOR_ACCOUNT = "qzsyntheticacct"
+_EDITOR_FOLDER = "zxsyntheticdir"
+_MAC_SAVE_PATH = f"file:///Users/{_EDITOR_ACCOUNT}/{_EDITOR_FOLDER}/"
+_WIN_SAVE_PATH = f"Z:\\Users\\{_EDITOR_ACCOUNT}\\{_EDITOR_FOLDER}\\"
 
 
 def _docx(
@@ -203,6 +221,466 @@ def _with_office_parts(data: bytes, parts: dict[str, bytes]) -> bytes:
         for name, value in parts.items():
             target.writestr(name, value)
     return output.getvalue()
+
+
+def _editor_workbook(
+    *,
+    chain: str | None = None,
+    path: str | None = None,
+    printer: str | None = None,
+    hyperlink: str | None = None,
+    external: bool = False,
+    repeats: tuple[str, ...] = (),
+    encoding: str = "UTF-8",
+) -> bytes:
+    data = (_FIXTURES / "master.xlsx").read_bytes()
+    with ZipFile(io.BytesIO(data)) as archive:
+        book, sheet, types, book_rels = (
+            etree.fromstring(archive.read(name))
+            for name in (_WORKBOOK, _SHEET, _TYPES, _WORKBOOK_RELS)
+        )
+    parts = {}
+    sheet_rels = etree.Element(_PR + "Relationships", nsmap={None: _PR[1:-1]})
+
+    def relationship(root: etree._Element, ident: str, kind: str, target: str) -> etree._Element:
+        return etree.SubElement(
+            root, _PR + "Relationship", Id=ident, Type=f"{_R}/{kind}", Target=target
+        )
+
+    if chain is not None:
+        parts[_CALC_CHAIN] = f'<calcChain xmlns="{_X[1:-1]}">{chain}</calcChain>'.encode()
+        etree.SubElement(
+            types, _CT + "Override", PartName=f"/{_CALC_CHAIN}", ContentType=_CALC_MIME
+        )
+        relationship(book_rels, "rId8", "calcChain", "calcChain.xml")
+    if path is not None:
+        alternate = etree.Element(f"{{{_MC}}}AlternateContent", nsmap={"mc": _MC})
+        choice = etree.SubElement(
+            alternate, f"{{{_MC}}}Choice", nsmap={"x15ac": _X15AC}, Requires="x15ac"
+        )
+        etree.SubElement(choice, f"{{{_X15AC}}}absPath", url=path)
+        book.insert(0, alternate)
+    if printer:
+        parts[_PRINTER] = b"\x00\xff" + _EDITOR_ACCOUNT.encode("utf-16-le")
+        if printer == "default":
+            etree.SubElement(types, _CT + "Default", Extension="bin", ContentType=_PRINT_MIME)
+        else:
+            etree.SubElement(
+                types, _CT + "Override", PartName=f"/{_PRINTER}", ContentType=_PRINT_MIME
+            )
+        relationship(
+            sheet_rels, "rId1", "printerSettings", "../printerSettings/printerSettings1.bin"
+        )
+        setup = etree.SubElement(sheet, _X + "pageSetup", paperSize="9", orientation="landscape")
+        setup.set(f"{{{_R}}}id", "rId1")
+    if hyperlink is not None:
+        entry = relationship(sheet_rels, "rId2", "hyperlink", hyperlink)
+        if external:
+            entry.set("TargetMode", "External")
+        links = etree.Element(_X + "hyperlinks")
+        etree.SubElement(links, _X + "hyperlink", ref="A3", attrib={f"{{{_R}}}id": "rId2"})
+        sheet.insert(sheet.index(sheet.find(_X + "pageSetup")) if printer else len(sheet), links)
+    for col, value in zip("DEF", repeats, strict=False):
+        cell = etree.SubElement(sheet.find(f'.//{_X}row[@r="4"]'), _X + "c", r=col + "4", t="str")
+        etree.SubElement(cell, _X + "v").text = value
+    if len(sheet_rels):
+        parts[_SHEET_RELS] = etree.tostring(sheet_rels)
+    for name, root in zip(
+        (_WORKBOOK, _SHEET, _TYPES, _WORKBOOK_RELS), (book, sheet, types, book_rels), strict=True
+    ):
+        parts[name] = etree.tostring(
+            root, encoding=encoding if name in {_WORKBOOK, _SHEET} else "UTF-8"
+        )
+    return _with_office_parts(data, parts)
+
+
+def _edit_xlsx_part(data: bytes, part: str, old: bytes, new: bytes) -> bytes:
+    with ZipFile(io.BytesIO(data)) as archive:
+        contents = archive.read(part)
+    assert old in contents
+    return _with_office_parts(data, {part: contents.replace(old, new, 1)})
+
+
+def _assert_public_editor_cells(data: bytes) -> None:
+    with ZipFile(io.BytesIO(data)) as archive:
+        sheet = etree.fromstring(archive.read(_SHEET))
+    formula_cell = sheet.find(f'.//{_X}c[@r="C4"]')
+    assert formula_cell.findtext(_X + "f") == "B4*1.1"
+    assert formula_cell.findtext(_X + "v") == "13200"
+    assert sheet.findtext(f'.//{_X}c[@r="A1"]/{_X}v') == "견적 현황표"
+
+
+def test_excel_resave_verifies_calculation_chain() -> None:
+    chain = '<c r="C4" i="1" l="0" s="true" a="1"/>'
+    source = _editor_workbook(chain=chain)
+    vault = Vault()
+    copy, _ = mask(source, ".xlsx", detect=_find, vault=vault)
+    verify(copy, ".xlsx", detect=_find, vault=vault)
+    restored, _ = restore(copy, ".xlsx", vault=vault)
+    for data in (copy, restored):
+        _assert_public_editor_cells(data)
+        with ZipFile(io.BytesIO(data)) as archive:
+            assert chain.encode() in archive.read(_CALC_CHAIN)
+
+
+def test_excel_resave_calc_chain_carries_sheet_id_until_changed() -> None:
+    chain = '<c r="C4" i="1"/><c r="D4"/><c r="C4" i="2"/>'
+    sheet_two = "xl/worksheets/sheet2.xml"
+    source = _editor_workbook(chain=chain)
+    with ZipFile(io.BytesIO(source)) as archive:
+        book = archive.read(_WORKBOOK).replace(
+            b"</x:sheets>", b'<x:sheet name="Next" sheetId="2" r:id="rId7"/></x:sheets>'
+        )
+        rels = archive.read(_WORKBOOK_RELS).replace(
+            b"</Relationships>",
+            f'<Relationship Id="rId7" Type="{_R}/worksheet" Target="/{sheet_two}"/></Relationships>'.encode(),
+        )
+        sheet = archive.read(_SHEET)
+        types = archive.read(_TYPES).replace(
+            b"</Types>",
+            f'<Override PartName="/{sheet_two}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'.encode(),
+        )
+    source = _with_office_parts(
+        source,
+        {
+            _WORKBOOK: book,
+            _WORKBOOK_RELS: rels,
+            _TYPES: types,
+            sheet_two: sheet,
+            _SHEET: sheet.replace(
+                b"</x:row></x:sheetData>",
+                b'<x:c r="D4"><x:f>B4+1</x:f><x:v>12001</x:v></x:c></x:row></x:sheetData>',
+            ),
+        },
+    )
+    vault = Vault()
+    copy, _ = mask(source, ".xlsx", detect=_find, vault=vault)
+    verify(copy, ".xlsx", detect=_find, vault=vault)
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert chain.encode() in archive.read(_CALC_CHAIN)
+        assert b"12001" in archive.read(_SHEET) and b"13200" in archive.read(sheet_two)
+
+
+@pytest.mark.parametrize(
+    "path, encoding",
+    [
+        (_MAC_SAVE_PATH, "UTF-8"),
+        (_WIN_SAVE_PATH, "UTF-16"),
+        (rf"\\qzsynserver\zxsyntheticdir\{_EDITOR_ACCOUNT}", "UTF-16BE"),
+    ],
+)
+def test_excel_resave_removes_abs_path_and_masks_its_repetitions(path: str, encoding: str) -> None:
+    repeats = (_EDITOR_ACCOUNT.upper(), _EDITOR_FOLDER, path)
+    source = _editor_workbook(path=path, repeats=repeats, encoding=encoding)
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=lambda _: [], vault=vault)
+    assert report.removed_parts == (_ABS_PATH,)
+    verify(copy, ".xlsx", detect=lambda _: [], vault=vault)
+    restored, recovered = restore(copy, ".xlsx", vault=vault)
+    assert report.changed == recovered.changed and recovered.unresolved == 0
+    _assert_public_editor_cells(copy)
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert b"AlternateContent" not in archive.read(_WORKBOOK)
+        for member in archive.namelist():
+            for residue in (path, _EDITOR_ACCOUNT, _EDITOR_FOLDER, "syntheticacct", "syntheticdir"):
+                for codec in ("utf-8", "utf-16-le", "utf-16-be"):
+                    assert residue.lower().encode(codec) not in archive.read(member).lower()
+    with ZipFile(io.BytesIO(restored)) as archive:
+        sheet = etree.fromstring(archive.read(_SHEET))
+        assert [sheet.findtext(f'.//{_X}c[@r="{col}4"]/{_X}v') for col in "DEF"] == list(repeats)
+        assert b"AlternateContent" not in archive.read(_WORKBOOK)
+
+
+@pytest.mark.parametrize(
+    "private", ["syntheticacct", "syntheticdir", "ZXsynthetic", "zxsynthetic%64ir"]
+)
+def test_excel_resave_rejects_unresolved_path_residue(private: str) -> None:
+    source = _editor_workbook(path=_MAC_SAVE_PATH, repeats=(private,), encoding="UTF-16")
+    vault = Vault()
+    with pytest.raises(FileProtectionError, match=r"\[xl/workbook\.xml#absPath\]"):
+        mask(source, ".xlsx", detect=lambda _: [], vault=vault)
+    assert not vault.entries
+
+
+@pytest.mark.parametrize(
+    "cell",
+    [
+        '<c r="C4" i="2"/>',
+        '<c r="C4"/>',
+        '<c r="B4" i="1"/>',
+        '<c r="C5" i="1"/>',
+        '<c r="XFE4" i="1"/>',
+        '<c r="C1048577" i="1"/>',
+        '<c r="C4" i="1" l="2"/>',
+        '<c r="C4" i="1" unknown="secret"/>',
+        '<c r="C4" i="1">secret</c>',
+        '<c r="C4" i="1"> </c>',
+        '<c r="C4" i="1"/>secret',
+        'secret<c r="C4" i="1"/>',
+        '<c r="C4" i="1"/><c r="C4"/>',
+        '<c r="C4" i="1"><private/></c>',
+    ],
+)
+def test_excel_resave_rejects_invalid_calc_chain(cell: str) -> None:
+    with pytest.raises(FileProtectionError, match=r"\[xl/calcChain\.xml\]"):
+        mask(_editor_workbook(chain=cell), ".xlsx", detect=_find, vault=Vault())
+
+
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        (b'Requires="x15ac"', b'Requires="x15ac mc"'),
+        (b" url=", b" unexpected="),
+        (b"file:///Users/", b"https://example.test/"),
+        (b"file:///Users/", b"file:///Users/%2e%2e/"),
+        (b"</mc:AlternateContent>", b"<mc:Fallback>other</mc:Fallback></mc:AlternateContent>"),
+        (b"<mc:Choice", b'<mc:Choice xmlns:extra="urn:private"'),
+        (b"</mc:Choice>", b'</mc:Choice><mc:Choice Requires="x15ac"/>'),
+    ],
+)
+def test_excel_resave_rejects_invalid_abs_path(old: bytes, new: bytes) -> None:
+    source = _edit_xlsx_part(_editor_workbook(path=_MAC_SAVE_PATH), _WORKBOOK, old, new)
+    with pytest.raises(FileProtectionError, match=r"\[xl/workbook\.xml#absPath\]"):
+        mask(source, ".xlsx", detect=_find, vault=Vault())
+
+
+def test_excel_resave_strips_a_path_with_a_child_namespace_and_empty_fallback() -> None:
+    source = _edit_xlsx_part(
+        _editor_workbook(path=_MAC_SAVE_PATH),
+        _WORKBOOK,
+        f'<mc:Choice xmlns:x15ac="{_X15AC}" Requires="x15ac"><x15ac:absPath'.encode(),
+        f'<mc:Choice Requires="x15ac"><x15ac:absPath xmlns:x15ac="{_X15AC}"'.encode(),
+    )
+    source = _edit_xlsx_part(source, _WORKBOOK, b"</mc:Choice>", b"</mc:Choice><mc:Fallback/>")
+    copy, report = mask(source, ".xlsx", detect=_find, vault=Vault())
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert b"AlternateContent" not in archive.read(_WORKBOOK)
+    assert report.removed_parts == (_ABS_PATH,)
+
+
+def test_excel_resave_keeps_other_alternate_content_blocked() -> None:
+    source = _edit_xlsx_part(
+        _editor_workbook(path=_MAC_SAVE_PATH), _WORKBOOK, b"x15ac:absPath", b"x15ac:unverified"
+    )
+    with pytest.raises(FileProtectionError, match=r"\[xl/workbook\.xml\]"):
+        mask(source, ".xlsx", detect=_find, vault=Vault())
+
+
+def test_excel_resave_verification_rejects_original_path_metadata() -> None:
+    source = _editor_workbook(path=_MAC_SAVE_PATH)
+    with pytest.raises(FileProtectionError, match=r"\[xl/workbook\.xml#absPath\]"):
+        verify(source, ".xlsx", detect=_find, vault=Vault())
+
+
+@pytest.mark.parametrize(
+    "part, old, new",
+    [
+        (
+            "docProps/core.xml",
+            b"</cp:coreProperties>",
+            f"<private>{_EDITOR_ACCOUNT}</private></cp:coreProperties>".encode(),
+        ),
+        (_WORKBOOK, b"<x:workbook", f'<x:workbook xmlns:p="urn:{_EDITOR_FOLDER}"'.encode()),
+    ],
+)
+def test_excel_resave_rejects_path_repetitions_outside_editable_fields(
+    part: str, old: bytes, new: bytes
+) -> None:
+    source = _edit_xlsx_part(_editor_workbook(path=_MAC_SAVE_PATH), part, old, new)
+    with pytest.raises(FileProtectionError, match=r"\[xl/workbook\.xml#absPath\]"):
+        mask(source, ".xlsx", detect=lambda _: [], vault=Vault())
+
+
+def test_excel_resave_rejects_printer_by_default_with_exact_part() -> None:
+    with pytest.raises(FileProtectionError) as error:
+        mask(_editor_workbook(printer="default"), ".xlsx", detect=_find, vault=Vault())
+    assert str(error.value) == f"지원하지 않거나 검사할 수 없는 파일 구성이 있습니다. [{_PRINTER}]"
+
+
+@pytest.mark.parametrize("declaration, retained_link", [("default", True), ("override", False)])
+def test_excel_resave_can_strip_all_printer_references(
+    declaration: str, retained_link: bool
+) -> None:
+    source = _editor_workbook(
+        printer=declaration, hyperlink="sheet1.xml" if retained_link else None
+    )
+    vault = Vault()
+    copy, report = mask(
+        source, ".xlsx", detect=_find, vault=vault, remove_xlsx_printer_settings=True
+    )
+    verify(copy, ".xlsx", detect=_find, vault=vault)
+    restored, _ = restore(copy, ".xlsx", vault=vault)
+    assert report.removed_parts == (_PRINTER,)
+    with ZipFile(io.BytesIO(restored)) as archive:
+        assert _PRINTER not in archive.namelist()
+        assert _PRINT_MIME.encode() not in archive.read(_TYPES)
+        setup = etree.fromstring(archive.read(_SHEET)).find(_X + "pageSetup")
+        assert setup.attrib == {"paperSize": "9", "orientation": "landscape"}
+        assert (_SHEET_RELS in archive.namelist()) == retained_link
+        if retained_link:
+            rels = etree.fromstring(archive.read(_SHEET_RELS))
+            assert [entry.attrib for entry in rels] == [
+                {"Id": "rId2", "Target": "sheet1.xml", "Type": f"{_R}/hyperlink"}
+            ]
+            sheet = etree.fromstring(archive.read(_SHEET))
+            assert sheet.find(f"{_X}hyperlinks/{_X}hyperlink").get(f"{{{_R}}}id") == "rId2"
+    _assert_public_editor_cells(restored)
+
+
+@pytest.mark.parametrize(
+    "target, external",
+    [
+        ("https://example.test/", True),
+        ("sheet1.xml", True),
+        ("sheet99.xml", False),
+        ("../workbook.xml", False),
+        ("/xl/styles.xml", False),
+        ("../worksheets/sheet1.xml", False),
+        ("%2e%2e/worksheets/sheet1.xml", False),
+        ("./sheet1.xml", False),
+        ("//xl/worksheets/sheet1.xml", False),
+    ],
+)
+def test_excel_resave_rejects_unsafe_worksheet_relationships(target: str, external: bool) -> None:
+    source = _editor_workbook(hyperlink=target, external=external)
+    with pytest.raises(FileProtectionError, match=r"\[xl/worksheets/_rels/sheet1\.xml\.rels\]"):
+        mask(source, ".xlsx", detect=_find, vault=Vault())
+
+
+@pytest.mark.parametrize(
+    "part, old, new",
+    [
+        (_SHEET_RELS, b'Id="rId2"', b'Id="rId1"'),
+        (_SHEET_RELS, b"../printerSettings/", b"../worksheets/../printerSettings/"),
+        (_SHEET, b'="rId1"', b'="rId7"'),
+        (_SHEET, b'ref="A3"', b'ref="A3" location="[Other.xlsx]Sheet1!A1"'),
+        (_SHEET, b'paperSize="9"', b'paperSize="9" xmlns:evil="urn:private" evil:shadow="rId1"'),
+        (_TYPES, _PRINT_MIME.encode(), b"application/xml"),
+        (_WORKBOOK_RELS, b'Id="rId8"', b'Id="rId1"'),
+        (_WORKBOOK_RELS, b'Target="calcChain.xml"', b'Target="./calcChain.xml"'),
+        (_TYPES, _CALC_MIME.encode(), b"application/xml"),
+    ],
+)
+def test_excel_resave_rejects_broken_part_bindings(part: str, old: bytes, new: bytes) -> None:
+    source = _editor_workbook(chain='<c r="C4" i="1"/>', printer="override", hyperlink="sheet1.xml")
+    data = _edit_xlsx_part(source, part, old, new)
+    with pytest.raises(FileProtectionError):
+        mask(data, ".xlsx", detect=_find, vault=Vault(), remove_xlsx_printer_settings=True)
+
+
+def test_excel_resave_rejects_corrupt_printer_part_even_when_removal_is_enabled() -> None:
+    source = _editor_workbook(printer="default")
+    payload = b"\x00\xff" + _EDITOR_ACCOUNT.encode("utf-16-le")
+    assert source.count(payload) == 1
+    source = source.replace(payload, b"\x88\xff" + payload[2:], 1)
+    with pytest.raises(FileProtectionError, match=r"\[xl/printerSettings/printerSettings1\.bin\]"):
+        mask(source, ".xlsx", detect=_find, vault=Vault(), remove_xlsx_printer_settings=True)
+
+
+def test_excel_resave_rejects_stray_relationship_to_calc_chain() -> None:
+    source = _edit_xlsx_part(
+        _editor_workbook(chain='<c r="C4" i="1"/>'),
+        "_rels/.rels",
+        b"</Relationships>",
+        f'<Relationship Id="rId8" Type="{_R}/calcChain" Target="/{_CALC_CHAIN}"/></Relationships>'.encode(),
+    )
+    with pytest.raises(FileProtectionError, match=r"\[xl/calcChain\.xml\]"):
+        mask(source, ".xlsx", detect=_find, vault=Vault())
+
+
+@pytest.mark.anyio
+async def test_excel_resave_api_roundtrips_without_modifying_stored_workbooks(
+    protected_room, pinned_ner_manifest, tmp_path: Path
+) -> None:
+    client, room, *_ = protected_room
+    route = f"/api/v1/conversations/{room.id}/file-pseudonyms"
+    source = _editor_workbook(
+        chain='<c r="C4" i="1"/>', path=_MAC_SAVE_PATH, repeats=(_EDITOR_ACCOUNT,)
+    )
+    blocked = await client.post(
+        route, json={**_body("mask", _editor_workbook(printer="default")), "format": "xlsx"}
+    )
+    assert blocked.status_code == 400 and "data" not in blocked.json()
+    assert blocked.json()["error"] == {
+        "code": "FILE_PROTECTION_REJECTED",
+        "message": f"지원하지 않거나 검사할 수 없는 파일 구성이 있습니다. [{_PRINTER}]",
+        "details": None,
+    }
+
+    submitted = await client.post("/api/v1/files/upload", files={"file": ("source.xlsx", source)})
+    assert submitted.status_code == 201, submitted.text
+    original_url = f"/api/v1/files/{submitted.json()['id']}?disposition=attachment"
+    baseline = (_FIXTURES / "master.xlsx").read_bytes()
+    ledger = await client.post("/api/v1/files/upload", files={"file": ("ledger.xlsx", baseline)})
+    evidence = await client.post("/api/v1/files/upload", files={"file": ("source.txt", b"15000")})
+    route_runs = f"/api/v1/conversations/{room.id}/documents/runs"
+    started = await client.post(
+        route_runs,
+        json={
+            "workbook_id": ledger.json()["id"],
+            "source_id": evidence.json()["id"],
+            "cell": "B4",
+            "sheet": "Sheet1",
+        },
+    )
+    assert started.status_code == 201, started.text
+    run = started.json()
+    run_url = f"{route_runs}/{run['id']}"
+    proposed = await client.post(
+        run_url + "/propose",
+        json={
+            "schema_version": 1,
+            "changes": [
+                {
+                    "op": "set_cell_value",
+                    "target_ref": run["targets"][0]["target_ref"],
+                    "value": 15000,
+                    "evidence_refs": [
+                        next(
+                            item["evidence_ref"]
+                            for item in run["evidence"]
+                            if item["text"] == "15000"
+                        )
+                    ],
+                },
+            ],
+        },
+    )
+    assert proposed.status_code == 200, proposed.text
+    approved = await client.post(
+        run_url + "/approve", json={"base_version_id": run["base_version_id"]}
+    )
+    assert approved.status_code == 200, approved.text
+    approved_url = run_url + "/approved-file"
+    original, confirmed = [await client.get(url) for url in (original_url, approved_url)]
+    assert original.status_code == confirmed.status_code == 200 and source == original.content
+
+    snapshot = {
+        path: hashlib.sha256(path.read_bytes()).digest() for path in tmp_path.rglob("*.xlsx")
+    }
+    assert hashlib.sha256(source).digest() in snapshot.values()
+    assert hashlib.sha256(confirmed.content).digest() in snapshot.values()
+    masked = await client.post(route, json={**_body("mask", source), "format": "xlsx"})
+    assert masked.status_code == 200, masked.text
+    assert masked.json()["removed_parts"] == [_ABS_PATH]
+    copy = base64.b64decode(masked.json()["data"])
+    assert (
+        await client.post(route, json={**_body("verify", copy), "format": "xlsx"})
+    ).status_code == 200
+    restored = await client.post(route, json={**_body("restore", copy), "format": "xlsx"})
+    assert restored.status_code == 200 and restored.json()["unresolved"] == 0
+    with ZipFile(io.BytesIO(base64.b64decode(restored.json()["data"]))) as archive:
+        assert _EDITOR_ACCOUNT.encode() in archive.read(_SHEET)
+        assert _EDITOR_ACCOUNT.encode() not in archive.read(_WORKBOOK)
+    _assert_public_editor_cells(copy)
+    assert (await client.get(original_url)).content == source
+    assert (await client.get(approved_url)).content == confirmed.content
+    assert (await client.get(route_runs, params={"current_only": "true"})).json()[0]["id"] == run[
+        "id"
+    ]
+    assert {
+        path: hashlib.sha256(path.read_bytes()).digest() for path in tmp_path.rglob("*.xlsx")
+    } == snapshot
 
 
 @pytest.fixture
