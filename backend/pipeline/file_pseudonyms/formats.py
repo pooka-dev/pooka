@@ -35,7 +35,7 @@ from pipeline.file_pseudonyms.excel_parts import (
     validate_sheet_metadata_cell,
 )
 
-from . import excel_catalogue, excel_numbers, excel_sheet, excel_syntax, excel_theme
+from . import excel_catalogue, excel_numbers, excel_sheet, excel_syntax, excel_theme, word_catalogue
 
 MAX_BYTES = 4 * 1024 * 1024
 _MAX_EXPANDED = 16 * 1024 * 1024
@@ -352,38 +352,7 @@ _EXCEL_UID_ELEMENTS = {
     "{" + _XL_REVISION_2 + "}uid": {_X + "workbookView"},
     "{" + _XL_REVISION_3 + "}uid": {_X + "definedName"},
 }
-_STANDARD_FONTS = {
-    "Aptos",
-    "Aptos Display",
-    "Aptos Narrow",
-    "Arial",
-    "Arial Unicode MS",
-    "Calibri",
-    "Calibri Light",
-    "Cambria",
-    "Cordia New",
-    "DaunPenh",
-    "Malgun Gothic",
-    "Microsoft JhengHei",
-    "Microsoft YaHei",
-    "MS PGothic",
-    "MS PMincho",
-    "Nyala",
-    "Shruti",
-    "SimSun",
-    "Times New Roman",
-    "Traditional Arabic",
-    "Tunga",
-    "Vrinda",
-    "Yu Gothic",
-    "Yu Mincho",
-    "HY중고딕",
-    "맑은 고딕",
-    "宋体",
-    "隶书",
-    "微軟正黑體",
-    "\uff2d\uff33 \uff30ゴシック",
-}
+_STANDARD_FONTS = excel_theme.STANDARD_FONTS
 _THEME_FONT_SCRIPTS = {
     "Arab",
     "Beng",
@@ -456,7 +425,7 @@ _STYLE_ENUMS = {
         "lightGrid",
         "lightTrellis",
     },
-    (_HH + "font", "face"): {"HY견고딕", "함초롬돋움", "함초롬바탕", "맑은 고딕"},
+    (_HH + "font", "face"): word_catalogue.HWP_FONTS,
     (_HH + "fontface", "lang"): {"HANGUL", "LATIN", "HANJA", "JAPANESE", "OTHER", "SYMBOL", "USER"},
     (_HH + "borderFill", "centerLine"): {"NONE"},
     (_HH + "charPr", "symMark"): {"NONE"},
@@ -881,6 +850,27 @@ def _parts(
             )
         grouped_styles = _grouped_integer_styles(styles_root) if styles_root is not None else set()
         format_refs = excel_catalogue.FormatReferences(styles_root)
+        references = word_catalogue.References()
+
+        def root_for(part_name: str) -> etree._Element:
+            if part_name not in roots:
+                roots[part_name] = _parse_xml(read_part(part_name), part_name)
+            return roots[part_name]
+
+        if (
+            suffix == ".hwpx"
+            and "Contents/header.xml" in names
+            and references.uses_header(roots[_HWPX_PACKAGE])
+        ):
+            references.load(root_for("Contents/header.xml"))
+        if (
+            suffix == ".docx"
+            and {"word/numbering.xml", "word/_rels/document.xml.rels"} <= names
+            and references.uses_numbering(
+                root_for("word/_rels/document.xml.rels"), root_for("[Content_Types].xml")
+            )
+        ):
+            references.load(root_for("word/numbering.xml"))
         excel_parts = {}
         for part in checked_items:
             name = part.filename
@@ -943,6 +933,7 @@ def _parts(
                 inspect_structure,
                 grouped_styles,
                 format_refs,
+                references,
                 replace_header=replace_header,
                 inspect_target_mode=suffix != ".xlsx",
                 transform_number=transform_number,
@@ -1060,7 +1051,7 @@ def _structural_value(node: etree._Element, key: str, value: str) -> bool:
         attribute = key[len(_W) :]
         if attribute in _WORD_DIMENSIONS.get(tag, ()):
             return _INTEGER.fullmatch(value) is not None
-        if attribute.startswith("rsid"):
+        if tag == _W + "r" and attribute in {"rsidR", "rsidRPr", "rsidDel"}:
             return _HEX_ID.fullmatch(value) is not None
         if (tag, attribute) == (_W + "compatSetting", "uri"):
             return value == "http://schemas.microsoft.com/office/word"
@@ -1214,9 +1205,13 @@ def _inspect_number_token(
 
 
 def _inspect_typed_value(
-    value: str, inspect_structure: InspectStructure, *, exact: bool = False
+    value: str,
+    inspect_structure: InspectStructure,
+    *,
+    exact: bool = False,
+    labels: excel_numbers.IdentifierLabel = excel_numbers.IdentifierLabel.NONE,
 ) -> None:
-    alternatives, identifier = excel_numbers.identifier_views(value)
+    alternatives, identifier = excel_numbers.identifier_views(value, labels=labels)
     inspect_structure(value, value=True, sensitive=identifier, exact=exact, path_value=True)
     for alternate in alternatives:
         inspect_structure(alternate, value=True, exact=exact, path_value=True)
@@ -2293,6 +2288,7 @@ def _xml(
     inspect_structure: InspectStructure,
     grouped_styles: set[str],
     format_refs: excel_catalogue.FormatReferences,
+    references: word_catalogue.References,
     *,
     replace_header: Callable[[str], str],
     inspect_target_mode: bool,
@@ -2307,14 +2303,22 @@ def _xml(
     is_app_properties = name == _APP_PART and root.tag == _EXTENDED_PROPS + "Properties"
     is_sheet_rels = SHEET_RELS.fullmatch(name) is not None
     is_xlsx = "xl/workbook.xml" in names
-    is_theme = is_xlsx and excel_theme.is_theme(name)
-    known_xlsx_namespaces = {}
+    word_part = word_catalogue.Part.for_xml(name, root, references)
+    is_word_theme = re.fullmatch(r"word/theme/theme[0-9]+\.xml", name) is not None
+    is_theme = (is_xlsx and excel_theme.is_theme(name)) or is_word_theme
+    part_namespaces = {}
     if is_theme:
-        known_xlsx_namespaces[excel_theme.THEME_NS] = "thm15"
-    elif is_xlsx and name == "docProps/core.xml":
-        known_xlsx_namespaces[_DCMI_TYPE_NS] = "dcmitype"
+        part_namespaces[excel_theme.THEME_NS] = "thm15"
+    elif name == "word/settings.xml" and root.tag == _W + "settings":
+        part_namespaces[_OOXML + "schemaLibrary/2006/main"] = "sl"
+    elif (
+        name == _CORE_PART
+        and root.tag == "{" + _CORE_NS + "}coreProperties"
+        and (is_xlsx or "word/document.xml" in names)
+    ):
+        part_namespaces[_DCMI_TYPE_NS] = "dcmitype"
     elif is_xlsx and name.startswith("xl/worksheets/"):
-        known_xlsx_namespaces[_EXCEL_AUX_NS] = "xm"
+        part_namespaces[_EXCEL_AUX_NS] = "xm"
     column_styles = (
         _worksheet_column_styles(root)
         if name.startswith("xl/worksheets/") and root.tag == _X + "worksheet"
@@ -2363,17 +2367,12 @@ def _xml(
                         prefix in _PREFIXES.get(uri, ())
                         or (known_manifest_ns and prefix in {"odf", "manifest"})
                         or (known_calc_ns and prefix == "xcalcf")
-                        or prefix == known_xlsx_namespaces.get(uri)
+                        or prefix == part_namespaces.get(uri)
                     ):
                         inspect_structure(prefix)
                     else:
                         inspect_structure(prefix, unrecognized=True)
-                if (
-                    uri in _PREFIXES
-                    or known_manifest_ns
-                    or known_calc_ns
-                    or uri in known_xlsx_namespaces
-                ):
+                if uri in _PREFIXES or known_manifest_ns or known_calc_ns or uri in part_namespaces:
                     inspect_structure(uri, exact=True)
                 else:
                     inspect_structure(uri, unrecognized=True, exact=True)
@@ -2384,8 +2383,10 @@ def _xml(
             raise FileProtectionError(f"검사할 수 없는 DrawingML 확장입니다. [{name}]")
         if name.startswith("xl/") and value.localname == "absPath":
             raise _unsupported(ABS_PATH_FIELD if name == "xl/workbook.xml" else name)
+        word_attributes = word_part.attributes(node) if word_part else {}
         if (
-            excel_catalogue.is_extension_element(path)
+            word_attributes
+            or excel_catalogue.is_extension_element(path)
             or excel_theme.known_theme_name(theme_path)
             or (
                 value.namespace == _EXCEL_AUX_NS
@@ -2431,15 +2432,19 @@ def _xml(
         for key, val in node.attrib.items():
             qname = etree.QName(key)
             attribute = qname.localname
-            if excel_catalogue.is_revision_attribute_name(path, key):
+            if key in word_attributes or excel_catalogue.is_revision_attribute_name(path, key):
                 inspect_structure(attribute)
             else:
                 inspect_name(qname)
             exact = _exact_editor_attribute(node, name, key)
+            if key in word_attributes and word_part:
+                for view in word_part.views(word_attributes[key], val):
+                    _inspect_typed_value(view, inspect_structure, labels=word_part.labels)
+                continue
             typed_views = excel_catalogue.typed_attribute(path, node, key, val, format_refs)
             if typed_views is None and theme_path:
                 typed_views = excel_theme.typed_theme_attribute(
-                    theme_path, key, val, _STANDARD_FONTS
+                    theme_path, key, val, _STANDARD_FONTS, strict_fonts=is_word_theme
                 )
             if (registered_extension and key == "uri") or (
                 key == "val"
@@ -2469,10 +2474,18 @@ def _xml(
             elif typed_views is not None:
                 if not typed_views:
                     raise FileProtectionError(
-                        f"검사할 수 없는 SpreadsheetML 구조 속성입니다. [{name}]"
+                        f"검사할 수 없는 문서 구조 속성입니다. [{name}]"
+                        if is_word_theme
+                        else f"검사할 수 없는 SpreadsheetML 구조 속성입니다. [{name}]"
                     )
                 if excel_catalogue.is_cell_style_uid(path, key):
                     _inspect_structural_guid(val, inspect_structure)
+                elif (
+                    is_word_theme and node.tag == excel_theme.THEME_FAMILY and key in {"id", "vid"}
+                ):
+                    inspect_structure(val, unrecognized=True, value=True, path_value=True)
+                    for view in word_catalogue.guid(val):
+                        _inspect_typed_value(view, inspect_structure)
                 elif excel_catalogue.is_validation_uid(path, key) and (
                     sequence := _EXCEL_SEQUENCE_UID.fullmatch(val)
                 ):
@@ -2509,7 +2522,10 @@ def _xml(
                 inspect_structure(val, exact=exact)
             elif (
                 (attribute in _REFERENCE_ATTRS and _reference(val, attribute, name, names))
-                or _structural_value(node, key, val)
+                or (
+                    not word_catalogue.registered_pair(node.tag, key)
+                    and _structural_value(node, key, val)
+                )
                 or _is_hwpx_preview_type(node, name, key, val)
             ):
                 if node.tag in _EXCEL_UID_ELEMENTS.get(key, ()) and (

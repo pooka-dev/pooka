@@ -28,6 +28,38 @@ _THEME_NAMES = {
     "Office 主题\u200b\u200b",
 }
 _FONT_SCHEME_NAMES = _THEME_NAMES | {"Franklin Gothic"}
+STANDARD_FONTS = {
+    "Aptos",
+    "Aptos Display",
+    "Aptos Narrow",
+    "Arial",
+    "Arial Unicode MS",
+    "Calibri",
+    "Calibri Light",
+    "Cambria",
+    "Cordia New",
+    "DaunPenh",
+    "Malgun Gothic",
+    "Microsoft JhengHei",
+    "Microsoft YaHei",
+    "MS PGothic",
+    "MS PMincho",
+    "Nyala",
+    "Shruti",
+    "SimSun",
+    "Times New Roman",
+    "Traditional Arabic",
+    "Tunga",
+    "Vrinda",
+    "Yu Gothic",
+    "Yu Mincho",
+    "HY중고딕",
+    "맑은 고딕",
+    "宋体",
+    "隶书",
+    "微軟正黑體",
+    "\uff2d\uff33 \uff30ゴシック",
+}
 _FONT_NAMES = {
     "Arial",
     "Arial Unicode MS",
@@ -373,7 +405,12 @@ def known_stock_font(value: str, previously_known_fonts: set[str]) -> bool:
 
 
 def typed_theme_attribute(
-    path: tuple[str, ...], key: str, value: str, previously_known_fonts: set[str]
+    path: tuple[str, ...],
+    key: str,
+    value: str,
+    previously_known_fonts: set[str],
+    *,
+    strict_fonts: bool = False,
 ) -> tuple[str, ...] | None:
     if path == _EXTENSION and key == "uri" and value.upper() == _THEME_URI:
         return (value,)
@@ -382,12 +419,11 @@ def typed_theme_attribute(
             return (value,)
         if path == _FONT and value in _FONT_SCHEME_NAMES:
             return (value,)
-    if (
-        path in _FONT_PATHS
-        and key == "typeface"
-        and known_stock_font(value, previously_known_fonts)
-    ):
-        return (value,)
+    if path in _FONT_PATHS and key == "typeface":
+        if known_stock_font(value, previously_known_fonts):
+            return (value,)
+        if strict_fonts:
+            return (value,) if value == "" and path[-1] in {A + "ea", A + "cs"} else ()
     if path in _FONT_PATHS and path[-1] == A + "font" and key == "script":
         return (value,) if value in _SCRIPTS else None
     validator = _ATTRS.get(path, {}).get(key)

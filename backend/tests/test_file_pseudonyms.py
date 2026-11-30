@@ -6240,3 +6240,253 @@ def test_xlsx_currency_symbol_format_keeps_a_public_formula_cache() -> None:
     verify(copy, ".xlsx", detect=_header_rules, vault=vault)
     assert report.changed == 0
     assert _xlsx_cell_value(copy, "C4") == (None, "13200")
+
+
+@pytest.mark.parametrize(
+    "value", ["ghost", "\uff11\uff12", "01000009876", "9001011234567", "4111111111111111"]
+)
+@pytest.mark.parametrize("operation", ["mask", "verify"])
+def test_word_registered_dimension_rejects_malformed_or_sensitive(value, operation):
+    source = _docx(f'<w:sectPr><w:cols w:space="{value}"/></w:sectPr>')
+    with pytest.raises(FileProtectionError):
+        (mask if operation == "mask" else verify)(
+            source, ".docx", detect=lambda _: [], vault=Vault()
+        )
+
+
+@pytest.mark.parametrize("attribute", ["w:rsidR", "w14:paraId"])
+@pytest.mark.parametrize("spoof", ["1G000001", "01000009876", "9001011234567"])
+def test_word_paragraph_identifiers_reject_spoofs(attribute, spoof):
+    source = _docx(
+        f'<w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" {attribute}="{spoof}"/>'
+    )
+    with pytest.raises(FileProtectionError):
+        mask(source, ".docx", detect=lambda _: [], vault=Vault())
+
+
+@pytest.mark.parametrize(
+    "element,allowed",
+    [
+        ('<w:sectPr><w:cols w:space="708"/></w:sectPr>', True),
+        ('<w:p><w:cols w:space="708"/></w:p>', False),
+        ('<w:sectPr><w:cols space="708"/></w:sectPr>', False),
+        ('<w:sectPr><w:cols xmlns:x="urn:other" x:space="708"/></w:sectPr>', False),
+        ('<w:sectPr><w:cols w:custom="708"/></w:sectPr>', False),
+    ],
+)
+def test_word_column_spacing_requires_exact_location(element, allowed):
+    source = _docx(element)
+
+    def detector(text):
+        return [(0, len(text))] if text == "708" else []
+
+    if allowed:
+        copy, _ = mask(
+            source, ".docx", detect=detector, detect_structure=lambda _: [], vault=Vault()
+        )
+        verify(copy, ".docx", detect=detector, detect_structure=lambda _: [], vault=Vault())
+    else:
+        with pytest.raises(FileProtectionError):
+            mask(source, ".docx", detect=detector, detect_structure=lambda _: [], vault=Vault())
+
+
+def test_hwpx_border_width_and_font_require_exact_values():
+    part = "Contents/header.xml"
+    original = _hwpx_sample()
+    for old, invalid in (
+        (b'width="0.1 mm"', b'width="0.1 mm!"'),
+        ('face="함초롬돋움"'.encode(), 'face="Calibri 김민수"'.encode()),
+    ):
+        with ZipFile(io.BytesIO(original)) as archive:
+            header = archive.read(part)
+        assert old in header
+        source = _with_office_parts(original, {part: header.replace(old, invalid, 1)})
+        with pytest.raises(FileProtectionError):
+            mask(source, ".hwpx", detect=lambda _: [], vault=Vault())
+
+
+@pytest.mark.parametrize("attribute", ["w:rsidR", "w14:paraId"])
+@pytest.mark.parametrize("value", ["20010203", "21234567"])
+def test_word_id_blocks_date_and_local_phone_inside_hex_grammar(attribute, value):
+    source = _docx(
+        f'<w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" {attribute}="{value}"/>'
+    )
+    with pytest.raises(FileProtectionError):
+        mask(source, ".docx", detect=lambda _: [], vault=Vault())
+
+
+def test_word_numbering_reference_requires_unique_number_and_abstract_definition():
+    source = _docx('<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:p>')
+    number = '<w:num w:numId="1"><w:abstractNumId w:val="2"/></w:num>'
+    abstract = '<w:abstractNum w:abstractNumId="2"/>'
+    with ZipFile(io.BytesIO(source)) as archive:
+        types = archive.read(_TYPES).replace(
+            b"</Types>",
+            b'<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>',
+        )
+    source = _with_office_parts(source, {_TYPES: types})
+    relation = f'<Relationships xmlns="{_PACKAGE_RELS}"><Relationship Id="rId1" Target="numbering.xml" Type="{_OFFICE_RELS}/numbering"/></Relationships>'.encode()
+    for declarations in (
+        number,
+        number + number + abstract,
+        number + abstract + abstract,
+        number + abstract,
+    ):
+        package = _with_office_parts(
+            source,
+            {
+                "word/numbering.xml": f'<w:numbering xmlns:w="{_WORD[1:-1]}">{declarations}</w:numbering>'.encode()
+            },
+        )
+        if declarations == number + abstract:
+            with pytest.raises(FileProtectionError):
+                mask(package, ".docx", detect=lambda _: [], vault=Vault())
+            package = _with_office_parts(package, {"word/_rels/document.xml.rels": relation})
+            mask(package, ".docx", detect=lambda _: [], vault=Vault())
+        else:
+            package = _with_office_parts(package, {"word/_rels/document.xml.rels": relation})
+            with pytest.raises(FileProtectionError):
+                mask(package, ".docx", detect=lambda _: [], vault=Vault())
+
+
+def test_hwpx_character_reference_requires_header_definition():
+    part = "Contents/section0.xml"
+    source = _hwpx_sample()
+    with ZipFile(io.BytesIO(source)) as archive:
+        section = etree.fromstring(archive.read(part))
+    run = section.find("{*}p/{*}run")
+    assert run is not None
+    run.set("charPrIDRef", "9999")
+    with pytest.raises(FileProtectionError):
+        mask(
+            _with_office_parts(source, {part: etree.tostring(section)}),
+            ".hwpx",
+            detect=lambda _: [],
+            vault=Vault(),
+        )
+
+
+@pytest.mark.parametrize("suffix", ["docx", "hwpx"])
+def test_word_and_hancom_catalogue_protected_product_roundtrip(pinned_ner_manifest, suffix):
+    marker = "담당자 김민수에게 연락하세요."
+    phone = "010-0000-9876"
+    content = f"{marker} {phone}"
+    if suffix == "docx":
+        source = _docx(
+            f'<w:p><w:r><w:t>{content}</w:t></w:r></w:p><w:sectPr><w:cols w:space="708"/></w:sectPr>'
+        )
+    else:
+        source = _hwpx_sample()
+        part = "Contents/section0.xml"
+        with ZipFile(io.BytesIO(source)) as archive:
+            section = etree.fromstring(archive.read(part))
+        node = section.find(".//{http://www.hancom.co.kr/hwpml/2011/paragraph}t")
+        assert node is not None
+        node.text = content
+        source = _with_office_parts(
+            source,
+            {
+                part: etree.tostring(section, encoding="utf-8"),
+                _PREVIEW: BOM_UTF16_LE + content.encode("utf-16-le"),
+            },
+        )
+    vault = Vault()
+
+    def operate(action, data):
+        return service._operate(
+            FileProtectionInput(operation=action, format=suffix, data=""), data, vault, {}
+        )
+
+    copy, report = operate("mask", source)
+    assert copy and report.changed >= 2
+    operate("verify", copy)
+    restored, recovered = operate("restore", copy)
+    assert restored and recovered.unresolved == 0
+    with ZipFile(io.BytesIO(copy)) as archive:
+        _assert_no_private_zip_text(archive, ("김민수", "민수", phone, "0000-9876"))
+        for part in archive.namelist():
+            if part.endswith((".xml", ".hpf")):
+                root = etree.fromstring(archive.read(part))
+                assert "민수" not in "".join(root.itertext()) and "0000-9876" not in "".join(
+                    root.itertext()
+                )
+    part = "word/document.xml" if suffix == "docx" else "Contents/section0.xml"
+    with ZipFile(io.BytesIO(source)) as original, ZipFile(io.BytesIO(restored)) as archive:
+        assert etree.tostring(
+            etree.fromstring(archive.read(part)), method="c14n"
+        ) == etree.tostring(etree.fromstring(original.read(part)), method="c14n")
+        if suffix == "hwpx":
+            assert archive.read(_PREVIEW) == original.read(_PREVIEW)
+
+
+@pytest.mark.parametrize("label", ["계좌번호", "Account"])
+def test_word_signed_measurement_keeps_account_label(label, pinned_ner_manifest):
+    def source(prefix):
+        return _docx(
+            f'<w:p><w:r><w:t>{prefix}</w:t></w:r></w:p><w:sectPr><w:pgMar w:top="1234567890"/></w:sectPr>'
+        )
+
+    request = FileProtectionInput(operation="mask", format="docx", data="")
+    with pytest.raises(FileProtectionError):
+        service._operate(request, source(label), Vault(), {})
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("val", "{DEADBEEF-CAFE-BABE-DEAD-01000009876A}"),
+        ("val", "DEADBEEF-CAFE-BABE-DEAD-123456789ABC"),
+    ],
+)
+def test_word_settings_guid_checks_digits_and_braces(key, value, pinned_ner_manifest):
+    part = f'<w:settings xmlns:w="{_WORD[1:-1]}" xmlns:w15="{_WORD_PEOPLE_NS}"><w15:docId w15:{key}="{value}"/></w:settings>'.encode()
+    source = _with_office_parts(_docx("<w:p/>"), {"word/settings.xml": part})
+    with pytest.raises(FileProtectionError):
+        service._operate(
+            FileProtectionInput(operation="mask", format="docx", data=""), source, Vault(), {}
+        )
+
+
+def test_word_user_style_name_keeps_full_detector():
+    part = f'<w:styles xmlns:w="{_WORD[1:-1]}"><w:style w:styleId="Custom"><w:name w:val="민수가 만든 스타일"/></w:style></w:styles>'.encode()
+    source = _with_office_parts(_docx("<w:p/>"), {"word/styles.xml": part})
+    with pytest.raises(FileProtectionError):
+        mask(
+            source,
+            ".docx",
+            detect=lambda t: [(0, 2)] if "민수" in t else [],
+            detect_structure=lambda _: [],
+            vault=Vault(),
+        )
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [("width", "01000009876"), ("height", "9001011234567"), ("width", "4111111111111111")],
+)
+def test_hwpx_page_dimensions_block_structured_numbers(key, value, pinned_ner_manifest):
+    source = _hwpx_sample()
+    part = "Contents/section0.xml"
+    with ZipFile(io.BytesIO(source)) as archive:
+        root = etree.fromstring(archive.read(part))
+    page = root.find("{*}p/{*}run/{*}secPr/{*}pagePr")
+    assert page is not None
+    page.set(key, value)
+    source = _with_office_parts(source, {part: etree.tostring(root)})
+    for action in ("mask", "verify"):
+        with pytest.raises(FileProtectionError):
+            service._operate(
+                FileProtectionInput(operation=action, format="hwpx", data=""), source, Vault(), {}
+            )
+
+
+def test_word_font_table_and_theme_reject_unlisted_font():
+    a = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    font = "Calibri 김민수"
+    for name, xml in {
+        "word/fontTable.xml": f'<w:fonts xmlns:w="{_WORD[1:-1]}"><w:font w:name="{font}"/></w:fonts>',
+        "word/theme/theme1.xml": f'<a:theme xmlns:a="{a}"><a:themeElements><a:fontScheme><a:majorFont><a:latin typeface="{font}"/></a:majorFont></a:fontScheme></a:themeElements></a:theme>',
+    }.items():
+        source = _with_office_parts(_docx("<w:p/>"), {name: xml.encode()})
+        with pytest.raises(FileProtectionError):
+            verify(source, ".docx", detect=lambda _: [], vault=Vault())

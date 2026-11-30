@@ -1,0 +1,82 @@
+{
+  "poi/test-data/document/EmptyDocumentWithHeaderFooter.docx": {
+    "sha256": "a6ac4223c9b7217426a54303ca52307f3c69cd8cd05b7e788e43fab449b7b45c",
+    "expect": "issued"
+  },
+  "poi/test-data/document/DiffFirstPageHeadFoot.docx": {
+    "sha256": "e94332c7b86b1bbce960f93fec90078486ab8abc3913a024a24be391a0b42151",
+    "expect": "issued"
+  },
+  "poi/test-data/document/ComplexNumberedLists.docx": {
+    "sha256": "297a085a7d433af2eeee7661e8db21539452cb585096484774a1e9f5f258b0b6",
+    "expect": "issued"
+  },
+  "poi/test-data/document/NoHeadFoot.docx": {
+    "sha256": "dc6a67b1c118658acadc87ba41200f0b90ead05ada95e7ce6fa72a97700430c5",
+    "expect": "issued"
+  },
+  "poi/test-data/document/WithTabs.docx": {
+    "sha256": "c6460c33b3343b0656189d5cba344fadafea821f8982ea01619c5324fa87a266",
+    "expect": "issued"
+  },
+  "poi/test-data/document/Numbering.docx": {
+    "sha256": "776a59dcf0e290f1988602e6305e2d9cb2e31f631dc4aa751593c23cddbaad4d",
+    "expect": "issued"
+  },
+  "poi/test-data/document/Styles.docx": {
+    "sha256": "63f3fe4c3b4fbdc211eca8fa7fd31a799ff4438afbf4ca6e771b3aef107c732e",
+    "expect": "issued"
+  },
+  "poi/test-data/document/FldSimple.docx": {
+    "sha256": "6cf7364676d465e702cbbac44ca92331c525476e36a29c26f780cb9d7643b631",
+    "expect": "issued"
+  },
+  "poi/test-data/document/VariousPictures.docx": {
+    "sha256": "c1eecbca7de9f99e21c677e1d5b045eaa1d5a442eff4c82f0cbe9af93726a070",
+    "expect": "blocked"
+  },
+  "poi/test-data/document/EmbeddedDocument.docx": {
+    "sha256": "3cb521da0faab3b8a9e7c5d155961b4f5506fb2ceda8e69e0790d03ee01767f2",
+    "expect": "blocked"
+  },
+  "rhwp/samples/hwpx/blank_hwpx.hwpx": {
+    "sha256": "cf7291b4aab53f25b48df4fce83e33db636fea8600beed369a5eb34880c803ef",
+    "expect": "issued"
+  },
+  "rhwp/samples/hwpx/basic-table-01.hwpx": {
+    "sha256": "8d9df52bb09803fa1754317360e27709621555b3e1163a0d7eb4ad9abab5b26b",
+    "expect": "issued"
+  },
+  "rhwp/samples/hwpx/footnote-01.hwpx": {
+    "sha256": "2b59b7248af275a5fa6e108f95997ceacbec9f3bb4fc9b1a30502373a8f672cb",
+    "expect": "issued"
+  },
+  "rhwp/samples/hwpx/para-001.hwpx": {
+    "sha256": "3feded11906a573dda366b4299428bce2de573a153d11059fa8e1e26b6fc354d",
+    "expect": "issued"
+  },
+  "rhwp/samples/hwpx/para-unit-01.hwpx": {
+    "sha256": "657c0f97a121e06e56b2913729c9cc7a53d5f532990323b9efebf5012d5c954b",
+    "expect": "issued"
+  },
+  "rhwp/samples/hwpx/landscape-001.hwpx": {
+    "sha256": "8d21e2050fb1727c6bfd5a123def0a2591da790a9e2370e6fb7492a833a2062e",
+    "expect": "issued"
+  },
+  "rhwp/samples/hwpx/table-text.hwpx": {
+    "sha256": "c31c5267c4c686cefd5b5df1056e0e4bc64d13c8c67dcdaeb2933a28e9df6c8f",
+    "expect": "issued"
+  },
+  "rhwp/samples/hwpx/eq-002.hwpx": {
+    "sha256": "ecb229b47bfa221bdd3cba06fd72887b1536fb944549e789969ea19cde87a8bb",
+    "expect": "issued"
+  },
+  "rhwp/samples/hwpx/tb-img-03.hwpx": {
+    "sha256": "072faaadf15bc0786f22383d8231d3c5cdfe76e0181f3d7915c8bfead4f07d93",
+    "expect": "blocked"
+  },
+  "rhwp/samples/hwpx/ta-pic-001-r.hwpx": {
+    "sha256": "bec0bb48113109907f9003f5e27745bb834267adcb80dfd332ad98388c0fdd81",
+    "expect": "blocked"
+  }
+}

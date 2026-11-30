@@ -1,0 +1,523 @@
+"""Location-bound attribute grammars for transitional WordprocessingML and OWPML."""
+
+import re
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import date
+
+import lxml.etree as etree
+
+from . import excel_numbers, excel_theme
+from .errors import FileProtectionError
+
+W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+W14 = "{http://schemas.microsoft.com/office/word/2010/wordml}"
+W15 = "{http://schemas.microsoft.com/office/word/2012/wordml}"
+W16SE = "{http://schemas.microsoft.com/office/word/2015/wordml/symex}"
+M = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+H = "{http://www.hancom.co.kr/hwpml/2011/head}"
+P = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
+S = "{http://www.hancom.co.kr/hwpml/2011/section}"
+APP = "{http://www.hancom.co.kr/hwpml/2011/app}"
+OPF = "{http://www.idpf.org/2007/opf/}"
+Parser = Callable[[str], tuple[str, ...]]
+Path = tuple[str, ...]
+HWP_FONTS = {"HY견고딕", "함초롬돋움", "함초롬바탕", "맑은 고딕"}
+
+
+def enum(*values: str) -> Parser:
+    allowed = frozenset(values)
+    return lambda value: (value,) if value in allowed else ()
+
+
+def integer(low: int, high: int) -> Parser:
+    def parse(value: str) -> tuple[str, ...]:
+        if re.fullmatch(r"-?[0-9]{1,11}", value) and low <= int(value) <= high:
+            return tuple(dict.fromkeys((value, str(int(value)))))
+        return ()
+
+    return parse
+
+
+def hex_value(length: int) -> Parser:
+    pattern = re.compile(rf"[0-9a-fA-F]{{{length}}}")
+    return lambda value: (value,) if pattern.fullmatch(value) else ()
+
+
+def revision_id(value: str) -> tuple[str, ...]:
+    if not re.fullmatch(r"[0-9A-Fa-f]{8}", value):
+        return ()
+    if re.fullmatch(r"(?:19|20)[0-9]{6}", value):
+        try:
+            date.fromisoformat(value)
+        except ValueError:
+            pass
+        else:
+            return ()
+    return (value,)
+
+
+def guid(value: str) -> tuple[str, ...]:
+    if not re.fullmatch(r"\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}", value):
+        return ()
+    groups = value[1:-1].split("-")
+    return value, "".join(groups), *groups
+
+
+def color(value: str) -> tuple[str, ...]:
+    return (value,) if value == "auto" else hex_value(6)(value)
+
+
+def hwp_rgb(value: str) -> tuple[str, ...]:
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        return value, value[1:]
+    return ()
+
+
+def hwp_color(value: str) -> tuple[str, ...]:
+    return (value,) if value == "none" else hwp_rgb(value)
+
+
+# Border widths are the discrete Hancom line widths, expressed in millimetres.
+border_width = enum(
+    *(
+        v + " mm"
+        for v in [
+            "0.1",
+            "0.12",
+            "0.15",
+            "0.2",
+            "0.25",
+            "0.3",
+            "0.4",
+            "0.5",
+            "0.6",
+            "0.7",
+            "1.0",
+            "1.5",
+            "2.0",
+            "3.0",
+            "4.0",
+            "5.0",
+        ]
+    )
+)
+boolean = enum("0", "1", "true", "false")
+on_off = enum("0", "1", "true", "false", "on", "off")
+unsigned = integer(0, 2**32 - 1)
+signed = integer(-(2**31), 2**31 - 1)
+twips = integer(0, 31680)
+
+
+def _rules():
+    rows: dict[tuple[str, Path], dict[str, Parser]] = {}
+
+    def add(part: str, path: Path, **attributes: Parser):
+        rows.setdefault((part, path), {}).update(attributes)
+
+    def word(part: str, path: str, **attributes: Parser):
+        add(
+            part,
+            tuple(W + name for name in path.split("/")),
+            **{W + k: v for k, v in attributes.items()},
+        )
+
+    doc = "word/document.xml"
+    settings = "word/settings.xml"
+    styles = "word/styles.xml"
+    numbering = "word/numbering.xml"
+    fonts = "word/fontTable.xml"
+    for path in ("document/body/sectPr", "document/body/p/pPr/sectPr"):
+        word(doc, path, rsidR=revision_id, rsidRPr=revision_id, rsidSect=revision_id)
+        word(doc, path + "/cols", space=twips, equalWidth=on_off, sep=on_off, num=integer(1, 45))
+        word(doc, path + "/docGrid", linePitch=integer(1, 31680))
+        word(doc, path + "/pgSz", w=twips, h=twips, orient=enum("portrait", "landscape"))
+        word(
+            doc,
+            path + "/pgMar",
+            top=signed,
+            bottom=signed,
+            left=twips,
+            right=twips,
+            header=twips,
+            footer=twips,
+            gutter=twips,
+        )
+    stories = (
+        (doc, "document/body/p"),
+        (doc, "document/body/tbl/tr/tc/p"),
+        ("word/header*.xml", "hdr/p"),
+        ("word/footer*.xml", "ftr/p"),
+        ("word/comments.xml", "comments/comment/p"),
+        ("word/footnotes.xml", "footnotes/footnote/p"),
+        ("word/endnotes.xml", "endnotes/endnote/p"),
+    )
+    for part, path in stories:
+        word(
+            part,
+            path,
+            **dict.fromkeys(("rsidR", "rsidP", "rsidRPr", "rsidRDefault", "rsidDel"), revision_id),
+        )
+        p = tuple(W + name for name in path.split("/"))
+        add(part, p, **{W14 + "paraId": revision_id, W14 + "textId": revision_id})
+        add(part, (*p, W + "r", W16SE + "symEx"), **{W16SE + "font": _font})
+    for part, base in [
+        *((part, path + "/r/rPr") for part, path in stories),
+        (styles, "styles/style/rPr"),
+        (styles, "styles/docDefaults/rPrDefault/rPr"),
+        (numbering, "numbering/abstractNum/lvl/rPr"),
+    ]:
+        for toggle in ("b", "i", "bCs", "iCs"):
+            word(part, base + "/" + toggle, val=on_off)
+        for size in ("sz", "szCs"):
+            word(part, base + "/" + size, val=integer(1, 3276))
+        word(part, base + "/color", val=color)
+        word(
+            part,
+            base + "/rFonts",
+            **dict.fromkeys(("ascii", "hAnsi", "cs", "eastAsia"), _font),
+            **dict.fromkeys(
+                ("asciiTheme", "hAnsiTheme", "cstheme", "eastAsiaTheme"),
+                enum(
+                    "majorEastAsia",
+                    "majorBidi",
+                    "majorAscii",
+                    "majorHAnsi",
+                    "minorEastAsia",
+                    "minorBidi",
+                    "minorAscii",
+                    "minorHAnsi",
+                ),
+            ),
+        )
+    for part, base in [
+        *((part, path + "/pPr") for part, path in stories),
+        (styles, "styles/style/pPr"),
+        (styles, "styles/docDefaults/pPrDefault/pPr"),
+        (numbering, "numbering/abstractNum/lvl/pPr"),
+    ]:
+        word(
+            part,
+            base + "/jc",
+            val=enum("left", "center", "right", "both", "distribute", "start", "end"),
+        )
+        word(
+            part,
+            base + "/spacing",
+            before=twips,
+            after=twips,
+            line=signed,
+            lineRule=enum("auto", "exact", "atLeast"),
+        )
+    word(
+        styles,
+        "styles/latentStyles",
+        count=integer(0, 4095),
+        defLockedState=on_off,
+        defUIPriority=integer(0, 99),
+        defSemiHidden=on_off,
+        defUnhideWhenUsed=on_off,
+        defQFormat=on_off,
+    )
+    word(
+        styles,
+        "styles/latentStyles/lsdException",
+        locked=on_off,
+        uiPriority=integer(0, 99),
+        semiHidden=on_off,
+        unhideWhenUsed=on_off,
+        qFormat=on_off,
+    )
+    word(doc, "document/body/p/pPr/numPr/numId", val=num_reference)
+    word(numbering, "numbering/abstractNum/lvl", ilvl=integer(0, 8))
+    word(numbering, "numbering/abstractNum/lvl/start", val=signed)
+    word(numbering, "numbering/abstractNum/nsid", val=hex_value(8))
+    word(settings, "settings/rsids/rsid", val=revision_id)
+    word(settings, "settings/rsids/rsidRoot", val=revision_id)
+    word(
+        settings,
+        "settings/characterSpacingControl",
+        val=enum("doNotCompress", "compressPunctuation", "compressPunctuationAndJapaneseKana"),
+    )
+    word(
+        settings,
+        "settings/proofState",
+        spelling=enum("clean", "dirty"),
+        grammar=enum("clean", "dirty"),
+    )
+    math_pr = (W + "settings", M + "mathPr")
+    add(
+        settings,
+        (*math_pr, M + "mathFont"),
+        **{M + "val": lambda v: (v,) if v == "Cambria Math" else _font(v)},
+    )
+    for prop, parser in {
+        "brkBin": enum("before", "after", "repeat"),
+        "brkBinSub": enum("--", "-+", "+-"),
+        "smallFrac": on_off,
+        "dispDef": on_off,
+        "lMargin": twips,
+        "rMargin": twips,
+        "wrapIndent": twips,
+        "defJc": enum("center", "centerGroup", "left", "right"),
+        "intLim": enum("subSup", "undOvr"),
+        "naryLim": enum("subSup", "undOvr"),
+    }.items():
+        add(settings, (*math_pr, M + prop), **{M + "val": parser})
+    colors = (
+        "dark1",
+        "light1",
+        "dark2",
+        "light2",
+        "accent1",
+        "accent2",
+        "accent3",
+        "accent4",
+        "accent5",
+        "accent6",
+        "hyperlink",
+        "followedHyperlink",
+    )
+    word(
+        settings,
+        "settings/clrSchemeMapping",
+        **dict.fromkeys(("bg1", "t1", "bg2", "t2", *colors[4:]), enum(*colors)),
+    )
+    word(settings, "settings/defaultTabStop", val=twips)
+    word(settings, "settings/zoom", percent=integer(10, 500))
+    add(
+        settings,
+        (W + "settings", W14 + "docId"),
+        **{W14 + "val": lambda v: (v,) if hex_value(8)(v) and 0 < int(v, 16) < 0x80000000 else ()},
+    )
+    add(settings, (W + "settings", W15 + "docId"), **{W15 + "val": guid})
+    add(settings, (W + "settings", W14 + "defaultImageDpi"), **{W14 + "val": integer(0, 65535)})
+    for prop in ("optimizeForBrowser", "allowPNG", "relyOnVML"):
+        word("word/webSettings.xml", "webSettings/" + prop, val=on_off)
+    word(fonts, "fonts/font", name=_font)
+    word(fonts, "fonts/font/charset", val=hex_value(2))
+    word(
+        fonts,
+        "fonts/font/family",
+        val=enum("auto", "decorative", "modern", "roman", "script", "swiss"),
+    )
+    word(fonts, "fonts/font/pitch", val=enum("default", "fixed", "variable"))
+    word(fonts, "fonts/font/panose1", val=hex_value(20))
+    word(
+        fonts,
+        "fonts/font/sig",
+        **{f: hex_value(8) for f in ("usb0", "usb1", "usb2", "usb3", "csb0", "csb1")},
+    )
+
+    head = "Contents/header.xml"
+    section = "Contents/section*.xml"
+    ref = (H + "head", H + "refList")
+    para = (*ref, H + "paraProperties", H + "paraPr")
+    char = (*ref, H + "charProperties", H + "charPr")
+    add(
+        head,
+        (*para, H + "align"),
+        horizontal=enum("JUSTIFY", "LEFT", "RIGHT", "CENTER", "DISTRIBUTE", "DISTRIBUTE_SPACE"),
+        vertical=enum("BASELINE", "CENTER", "TOP", "BOTTOM"),
+    )
+    add(
+        head,
+        (*para, H + "lineSpacing"),
+        value=unsigned,
+        unit=enum("HWPUNIT"),
+        type=enum("PERCENT", "FIXED", "BETWEENLINES", "AT_LEAST"),
+    )
+    add(
+        head,
+        char,
+        height=unsigned,
+        textColor=hwp_rgb,
+        shadeColor=hwp_color,
+        useKerning=boolean,
+        useFontSpace=boolean,
+    )
+    add(
+        head,
+        (*ref, H + "fontfaces", H + "fontface", H + "font"),
+        face=_hwp_font,
+        isEmbedded=boolean,
+    )
+    for side in ("leftBorder", "rightBorder", "topBorder", "bottomBorder", "diagonal"):
+        add(
+            head,
+            (*ref, H + "borderFills", H + "borderFill", H + side),
+            width=border_width,
+            color=hwp_color,
+        )
+    p = (S + "sec", P + "p")
+    add(section, (*p, P + "run"), charPrIDRef=char_reference)
+    add(
+        section,
+        (*p, P + "run", P + "tbl", P + "tr", P + "tc", P + "subList", P + "p", P + "run"),
+        charPrIDRef=char_reference,
+    )
+    page = (*p, P + "run", P + "secPr", P + "pagePr")
+    add(section, page, width=unsigned, height=unsigned, landscape=enum("WIDELY", "NARROWLY"))
+    add(
+        section,
+        (*page, P + "margin"),
+        **dict.fromkeys(("top", "bottom", "left", "right", "header", "footer", "gutter"), unsigned),
+    )
+    table = (*p, P + "run", P + "tbl")
+    add(section, table, rowCnt=integer(1, 65535), colCnt=integer(1, 65535), repeatHeader=boolean)
+    add(section, (*table, P + "sz"), width=unsigned, height=unsigned)
+    add(section, (*table, P + "tr", P + "tc", P + "cellSz"), width=unsigned, height=unsigned)
+    add(
+        "Contents/content.hpf",
+        (OPF + "package", OPF + "spine", OPF + "itemref"),
+        linear=enum("yes", "no"),
+    )
+    add("settings.xml", (APP + "HWPApplicationSetting", APP + "CaretPosition"), pos=unsigned)
+    return rows
+
+
+def _font(value: str) -> tuple[str, ...]:
+    return (value,) if excel_theme.known_stock_font(value, excel_theme.STANDARD_FONTS) else ()
+
+
+def _hwp_font(value: str) -> tuple[str, ...]:
+    return (value,) if value in HWP_FONTS else _font(value)
+
+
+def char_reference(value: str) -> tuple[str, ...]:
+    return unsigned(value)
+
+
+def num_reference(value: str) -> tuple[str, ...]:
+    return integer(0, 2**31 - 1)(value)
+
+
+@dataclass
+class References:
+    chars: Counter[str] = field(default_factory=Counter)
+    nums: Counter[str] = field(default_factory=Counter)
+    abstracts: Counter[str] = field(default_factory=Counter)
+    links: dict[str, str] = field(default_factory=dict)
+
+    @staticmethod
+    def uses_header(package: etree._Element) -> bool:
+        manifests = package.findall(OPF + "manifest")
+        if len(manifests) != 1:
+            return False
+        items = manifests[0].findall(OPF + "item")
+        headers = [
+            item for item in items if item.get("href") in {"Contents/header.xml", "header.xml"}
+        ]
+        if len(headers) != 1 or headers[0].get("media-type") != "application/xml":
+            return False
+        identifier = headers[0].get("id")
+        return bool(identifier and sum(item.get("id") == identifier for item in items) == 1)
+
+    @staticmethod
+    def uses_numbering(rels: etree._Element, types: etree._Element) -> bool:
+        package = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+        if rels.tag != package + "Relationships":
+            return False
+        edges = rels.findall(package + "Relationship")
+        numbering = [
+            edge
+            for edge in edges
+            if edge.get("Type")
+            == "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering"
+        ]
+        overrides = [
+            item
+            for item in types.findall(
+                "{http://schemas.openxmlformats.org/package/2006/content-types}Override"
+            )
+            if item.get("PartName") == "/word/numbering.xml"
+        ]
+        if len(numbering) != 1 or len(overrides) != 1:
+            return False
+        edge = numbering[0]
+        return bool(
+            edge.get("Id")
+            and sum(candidate.get("Id") == edge.get("Id") for candidate in edges) == 1
+            and edge.get("Target") in {"numbering.xml", "/word/numbering.xml"}
+            and edge.get("TargetMode", "Internal") == "Internal"
+            and overrides[0].get("ContentType")
+            == "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"
+        )
+
+    def load(self, root: etree._Element) -> None:
+        if root.tag == H + "head":
+            for node in root.iterfind(f"{H}refList/{H}charProperties/{H}charPr"):
+                values = unsigned(node.get("id", ""))
+                if values:
+                    self.chars[values[-1]] += 1
+        elif root.tag == W + "numbering":
+            for node in root.findall(W + "abstractNum"):
+                values = num_reference(node.get(W + "abstractNumId", ""))
+                if values:
+                    self.abstracts[values[-1]] += 1
+            for node in root.findall(W + "num"):
+                values = num_reference(node.get(W + "numId", ""))
+                if values:
+                    self.nums[values[-1]] += 1
+                    targets = node.findall(W + "abstractNumId")
+                    if len(targets) == 1 and (
+                        target := num_reference(targets[0].get(W + "val", ""))
+                    ):
+                        self.links[values[-1]] = target[-1]
+
+    def valid(self, parser: Parser, canonical: str) -> bool:
+        if parser is char_reference:
+            return self.chars[canonical] == 1
+        if parser is num_reference and canonical != "0":
+            return self.nums[canonical] == 1 and self.abstracts[self.links.get(canonical, "")] == 1
+        return True
+
+
+_ROWS = _rules()
+_PARTS = {part for part, _ in _ROWS}
+_TAGS = {path[-1] for _, path in _ROWS}
+_REGISTERED_PAIRS = {(path[-1], key) for (_, path), attrs in _ROWS.items() for key in attrs}
+
+
+def registered_pair(tag: str, key: str) -> bool:
+    return (tag, key) in _REGISTERED_PAIRS
+
+
+@dataclass
+class Part:
+    name: str
+    labels: excel_numbers.IdentifierLabel
+    references: References
+
+    @classmethod
+    def for_xml(cls, name: str, root: etree._Element, references: References):
+        if re.fullmatch(r"Contents/section[0-9]+\.xml", name):
+            name = "Contents/section*.xml"
+        elif match := re.fullmatch(r"word/(header|footer)[0-9]+\.xml", name):
+            name = f"word/{match[1]}*.xml"
+        if name not in _PARTS:
+            return None
+        # Inspect labels before the paragraph transformer replaces user text in place.
+        runs = [node.text or "" for node in root.iter(W + "t", P + "t")]
+        labels = excel_numbers.identifier_labels("".join(runs)) | excel_numbers.identifier_labels(
+            " ".join(runs)
+        )
+        return cls(name, labels, references)
+
+    def attributes(self, node: etree._Element):
+        if node.tag not in _TAGS:
+            return {}
+        path = (*reversed([p.tag for p in node.iterancestors()]), node.tag)
+        rows = _ROWS.get((self.name, path), {})
+        if W + "count" in rows and (count := node.get(W + "count")) is not None:
+            parsed = rows[W + "count"](count)
+            if not parsed or len(node.findall(W + "lsdException")) > int(parsed[-1]):
+                raise FileProtectionError("검사할 수 없는 잠재 스타일 개수입니다.")
+        return rows
+
+    def views(self, parser: Parser, value: str) -> tuple[str, ...]:
+        result = parser(value)
+        if not result or not self.references.valid(parser, result[-1]):
+            raise FileProtectionError(f"검사할 수 없는 문서 구조 속성입니다. [{self.name}]")
+        return result
