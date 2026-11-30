@@ -3052,47 +3052,6 @@ def test_xlsx_rejects_inconsistent_unmatched_image_defaults(
         mask(data, ".xlsx", detect=_find, vault=Vault())
 
 
-def test_xlsx_sum_input_falls_back_when_surrogate_value_is_protected():
-    source = _xlsx_with_cells({1: [("A1", "n", "1311111475", ""), ("B1", "n", "2", "SUM(A1)")]})
-    token = "[FILE_PII_XLSXN_" + "a" * 32 + "]"
-
-    def transform_number(cell):
-        if cell.raw == "1311111475":
-            return file_formats.excel_numbers.NumberAction(
-                token, protected=lambda candidate: candidate.raw == "1"
-            )
-        return None
-
-    copy = file_formats.rewrite(
-        source, ".xlsx", lambda *args, **kw: [], transform_number=transform_number
-    )
-    assert _xlsx_cell_value(copy, "A1") == ("str", token)
-
-
-@pytest.mark.parametrize(
-    "stored,in_sum,valid", [("1", True, True), ("", True, False), ("1", False, False)]
-)
-def test_xlsx_surrogate_requires_saved_one_and_local_sum_input(stored, in_sum, valid):
-    token = "[FILE_PII_XLSXN_" + "a" * 32 + "]"
-    rows = {
-        1: [
-            ("A1", "n", stored, f'COUNTA("{token}")'),
-            ("B1", "n", "2", "SUM(A1)" if in_sum else "SUM(C1)"),
-        ]
-    }
-
-    def inspect():
-        return file_formats.rewrite(
-            _xlsx_with_cells(rows), ".xlsx", lambda *args, **kw: [], transform_number=lambda _: None
-        )
-
-    if valid:
-        assert inspect()
-    else:
-        with pytest.raises(FileProtectionError):
-            inspect()
-
-
 def test_xlsx_thumbnail_rejects_windows_normalized_member_name(
     workbook_with_empty_core_authors: bytes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -6671,6 +6630,47 @@ def test_word_removes_document_ids_and_masks_repeated_identifier():
     with ZipFile(io.BytesIO(restored)) as archive:
         assert b"docId" not in archive.read(part)
         assert id14.encode() in archive.read("word/document.xml")
+
+
+def test_xlsx_sum_input_falls_back_when_surrogate_value_is_protected():
+    source = _xlsx_with_cells({1: [("A1", "n", "1311111475", ""), ("B1", "n", "2", "SUM(A1)")]})
+    token = "[FILE_PII_XLSXN_" + "a" * 32 + "]"
+
+    def transform_number(cell):
+        if cell.raw == "1311111475":
+            return file_formats.excel_numbers.NumberAction(
+                token, protected=lambda candidate: candidate.raw == "1"
+            )
+        return None
+
+    copy = file_formats.rewrite(
+        source, ".xlsx", lambda *args, **kw: [], transform_number=transform_number
+    )
+    assert _xlsx_cell_value(copy, "A1") == ("str", token)
+
+
+@pytest.mark.parametrize(
+    "stored,in_sum,valid", [("1", True, True), ("", True, False), ("1", False, False)]
+)
+def test_xlsx_surrogate_requires_saved_one_and_local_sum_input(stored, in_sum, valid):
+    token = "[FILE_PII_XLSXN_" + "a" * 32 + "]"
+    rows = {
+        1: [
+            ("A1", "n", stored, f'COUNTA("{token}")'),
+            ("B1", "n", "2", "SUM(A1)" if in_sum else "SUM(C1)"),
+        ]
+    }
+
+    def inspect():
+        return file_formats.rewrite(
+            _xlsx_with_cells(rows), ".xlsx", lambda *args, **kw: [], transform_number=lambda _: None
+        )
+
+    if valid:
+        assert inspect()
+    else:
+        with pytest.raises(FileProtectionError):
+            inspect()
 
 
 @pytest.mark.parametrize(

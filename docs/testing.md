@@ -436,6 +436,10 @@ XLSX 비교는 실제 사본을 별도로 열어 확인한다. 시트 XML은 허
 
 `/prepare → /consent → /replay`의 `transport` 경로는 합성 목적지에 `httpx.MockTransport`를 주입한다. JSON 객체 비교에 더해 `Request.content`의 바이트와 목적지를 캡처한다. 보호 외부 추론의 동의는 미리보기의 본문 해시와 목적지에 묶인다. 일반 구독 CLI는 아래 표준 입출력 경계에서 평가한다. [준비·전송 코드](../backend/app/services/protected_runtime/engines.py) · [현행 미리보기](../backend/app/services/protected_runtime/preview.py) · [기존 제품 문서 회귀](../backend/tests/test_document_workflow.py)
 
+macOS 설치 후보에서는 같은 문서 미리보기와 실행 API를 루프백 HTTPS로 검증했다. 합성 정답으로 선택 발췌·편집 셀의 전체 가림과 부분·전체 누락, 공개 값 과탐, 동의와 범위 변경에 따른 수신 횟수를 대조한다. [설치본 재현 명령과 결과](../backend/evals/document_detection_replay/README.md)
+
+Apple Silicon macOS 26.5.2에서 Seatbelt 정책을 적용해 직접 BSD 소켓 `connect`·`sendto`를 검증했다. 지정 TCP 포트는 로컬 호스트의 루프백 및 인터페이스 IPv4에서 허용됐고 다른 TCP 포트·IPv6·UDP는 거절됐다. 사이드카 내부의 정책 검사로 지정한 Mach 서비스 네 곳의 조회 거절을 확인한다. 이 정책으로 `managed`·`company`의 005 결과를 재현했다. 보호 Claude 릴레이와 OfficeCLI 하위 샌드박스의 정상 경로 재현은 제한됐다. [014 격리 검증과 005 대조](../backend/evals/document_detection_replay/README.md#014-seatbelt-격리-재현)
+
 | ID | 입력과 동작 | 기대 결과 |
 | --- | --- | --- |
 | `OUT-01` [RED] | 합성 문서의 선택 발췌와 가명 요청을 준비만 한다. | 미리보기 1건과 만료 정보가 나온다. 전송·CLI 실행·초안 게시는 각각 0건이다. |
@@ -582,6 +586,17 @@ XLSX 비교는 실제 사본을 별도로 열어 확인한다. 시트 XML은 허
 | `E2E-06` | 예약용 합성 포털이 인증 대기 → 같은 Space 재개 → 첫 기준 → 무변경 → 정상 변경 → 문서 근거로 사용 | 대기·첫 기준·무변경의 추론 0회. 정상 변경은 같은 방에 한 번 게시되고 출처로 선택할 수 있다. 승인에 이르기까지 직전 확정본이 유지된다. |
 | `E2E-07` | 두 요청이 같은 실행 또는 회차를 동시에 시작하거나 동일 초안을 승인 | 실제 SQLite와 별도의 요청 세션에서 발신·게시·대표 파일 갱신이 각각 허용된 한 번만 발생한다. 다른 기준에서 시작한 요청은 자신의 오래된 기준을 반영하지 않는다. |
 | `E2E-08` | 데스크톱 패키지를 새 임시 프로필에 설치해 두 번 열고 문서·예약·조회 실행 | 루프백 권한, 재열기, 원본·확정본 보존과 패키징 자산 로드를 검증한다. 실제 CLI 로그인·샌드박스·ego-lite·OCR·지원 OS의 수행 여부는 각각 결과에 남긴다. [설치본 검증 명령](specs/desktop-runtime.md) |
+
+### 설치본의 사내 모델 발신 검증
+
+Apple Silicon에서 [패키징 절차](desktop-release.md)에 따라 설치 파일의 SHA-256을 기록하고 앱을 별도 검사 위치에 복사한다. 저장소 루트에서 `npm ci --prefix frontend`를 실행해 Playwright를 준비하고, SAN 확장을 지원하는 OpenSSL로 아래 스모크를 실행한다.
+
+```sh
+POOKA_SMOKE_EXECUTABLE='/path/to/pooka.app/Contents/MacOS/pooka' \
+  node --test desktop/protected-document-smoke.cjs
+```
+
+번들 앱에서 합성 XLSX를 편집하고 `company` 모드로 문서 발신을 검토한다. 성공 시 미리보기 본문과 HTTPS 수신 바이트를 직접 대조하고 수신기의 인증 헤더에 합성 키가 쓰였는지 확인한다. 리비전 변경, 실제 동의 기한 경과, 손상된 NER 매니페스트에서 각각 요청 증가분이 0이고 확정본 해시가 유지되는지 확인한다. 임시 프로필의 Python 시작 설정은 자체 서명한 루프백 수신기의 인증서를 사용한다. Python 감사 훅은 사이드카의 소켓과 주소 조회를 해당 수신기로, 자식 프로세스 실행을 번들 OfficeCLI로 제한한다. NER 실패에는 별도 임시 프로필과 복사한 매니페스트를 사용한다. [설치본 스모크](../desktop/protected-document-smoke.cjs)
 
 ### 유효 공지 예약
 
