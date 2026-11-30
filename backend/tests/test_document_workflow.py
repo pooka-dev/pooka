@@ -5,6 +5,7 @@ import io
 import json
 import sqlite3
 from contextlib import closing
+from hashlib import sha256
 from pathlib import Path
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -13,6 +14,7 @@ from zipfile import ZipFile
 import httpx
 import lxml.etree as ET
 import pytest
+from anyio import Event, create_task_group
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from starlette.types import Message, Receive, Scope, Send
@@ -724,7 +726,7 @@ async def test_remembered_columns_mask_raw_and_display_values_and_block_on_heade
     assert "[M1#" in str(current) and "12000" not in str(current) and "12,000" not in str(current)
     with closing(sqlite3.connect(sqlite_db_path)) as connection:
         stored = connection.execute("SELECT * FROM protected_columns").fetchall()
-        assert len(stored) == 1 and len(stored[0]) == 8 and "12000" not in str(stored)
+        assert len(stored) == 1 and "12000" not in str(stored)
         assert "견적액" not in str(stored)
     next_run = await start(path, body)
     assert (await client.get(path + "/" + next_run["id"] + "/column-rules")).json()[0][
@@ -770,7 +772,12 @@ async def test_remembered_columns_mask_raw_and_display_values_and_block_on_heade
     assert (await client.put(rule, json={"kind": "AMT", "header_row": 3})).json()[0][
         "state"
     ] == "ACTIVE"
-    assert (await client.delete(rule)).json()[0]["state"] == "UNSET"
+    active = (await client.get(route + "/column-rules")).json()[0]
+    cleared = await client.delete(
+        rule, params={"confirm": "true", "expected_revision": active["revision"]}
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["rules"][0]["state"] == "UNSET"
 
 
 _EMPTY_PROTECTION_MESSAGE = "정규화된 보호 용어가 비어 있거나 중복됩니다."
@@ -880,6 +887,38 @@ def _empty_filler_details(*locations: dict) -> dict:
     }
 
 
+def _cell_location(target: dict) -> dict:
+    column = target["cell"].rstrip("0123456789")
+    return {
+        "field": "target",
+        "target_ref": target["target_ref"],
+        "row": int(target["cell"][len(column) :]),
+        "column": column,
+    }
+
+
+@pytest.fixture
+def managed_filler_receiver(monkeypatch):
+    monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "gpt-6.2-astra")
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "dummy-test-credential")
+    monkeypatch.setattr(engines, "active_profile", lambda: (Path("verified-ner"), "synthetic"))
+    monkeypatch.setattr(engines, "ner_spans", lambda _: [])
+    captured = []
+    reply = {}
+
+    def receive(request: httpx.Request) -> httpx.Response:
+        captured.append((str(request.url), request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(reply)}}]})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        engines.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(receive), **kwargs),
+    )
+    return captured, reply
+
+
 async def _assert_filler_files_preserved(
     client: httpx.AsyncClient, original: dict[str, bytes], approved: tuple
 ) -> None:
@@ -895,14 +934,15 @@ async def _assert_filler_files_preserved(
     "values",
     [
         pytest.param(["\u3164"], id="single-cell"),
-        pytest.param(["\u3164", "\uffa0", "\u3164"], id="multiple-cells"),
+        pytest.param(["\u3164", "\uffa0", "\u3164\u3164", "\u3164\uffa0"], id="multiple-cells"),
         pytest.param(["가상테스트거래처", "\u3164\uffa0"], id="mixed-with-real-value"),
     ],
 )
-async def test_filler_only_remembered_column_values_block_document(
-    workflow, filler_transport, values
+async def test_filler_only_remembered_column_values_are_skipped(
+    workflow, managed_filler_receiver, values
 ):
     client, path, request, _, _ = workflow
+    captured, reply = managed_filler_receiver
     part = "xl/worksheets/sheet1.xml"
     with ZipFile(io.BytesIO(BOOK)) as archive:
         sheet = ET.fromstring(archive.read(part))
@@ -915,63 +955,86 @@ async def test_filler_only_remembered_column_values_block_document(
     original = _replace_fixture_part(BOOK, part, ET.tostring(sheet))
     book = await _upload_document(client, "filler.xlsx", original, XLSX)
     approved = await _approve_filler_test_baseline(client, path, book)
+    edit = await client.post(
+        approved[0] + "/edits",
+        json={
+            "base_version_id": approved[2],
+            "changes": [{"sheet": "Sheet1", "cell": "B4", "value": 16000}],
+        },
+    )
+    assert edit.status_code == 201, edit.text
+    edit_url = f"{path}/{edit.json()['id']}/draft-file"
+    edit_bytes = (await client.get(edit_url)).content
+    visible_value = "가상테스트거래처"
+    source = await _upload_document(
+        client, "explicit-values.txt", f"15000\n{visible_value}".encode(), "text/plain"
+    )
     run = await _start_document(
         client,
         path,
         {
             **request,
             "workbook_id": book,
+            "source_id": source,
             "cell": "A4",
+            "edit_id": edit.json()["id"],
             "additional_targets": [
-                {"sheet": "Sheet1", "cell": f"A{row}"} for row in range(5, 4 + len(values))
+                *[{"sheet": "Sheet1", "cell": f"A{row}"} for row in range(5, 4 + len(values))],
+                {"sheet": "Sheet1", "cell": "B4"},
             ],
         },
     )
-    assert [t["expected_value"] for t in run["targets"]] == values
-    rule_url = f"{path}/{run['id']}/column-rules/{run['targets'][0]['target_ref']}"
+    assert [t["expected_value"] for t in run["targets"]] == [*values, 16000]
+    url = f"{path}/{run['id']}"
+    rule_url = f"{url}/column-rules/{run['targets'][0]['target_ref']}"
     rules = await client.put(rule_url, json={"kind": "ORG", "header_row": 3})
     assert rules.status_code == 200, rules.text
-    assert all(rule["state"] == "ACTIVE" for rule in rules.json())
-    refs = [
-        {"field": "target", "target_ref": target["target_ref"]}
-        for target in run["targets"]
-        if target["expected_value"] != "가상테스트거래처"
+    assert [rule["state"] for rule in rules.json()] == ["ACTIVE"] * len(values) + ["UNSET"]
+    skipped = [
+        _cell_location(target)
+        for target in run["targets"][:-1]
+        if target["expected_value"] != visible_value
     ]
-    await _assert_filler_blocked(
-        client,
-        path,
-        run,
-        "PROTECTION_BLOCKED",
-        _EMPTY_PROTECTION_MESSAGE,
-        "FAILED",
-        _empty_filler_details(*refs),
-    )
-    await _assert_filler_files_preserved(client, {book: original}, approved)
-    if len(values) != 1:
-        return
-
-    visible_value = "가상테스트거래처"
-    edited = await client.post(
-        approved[0] + "/edits",
-        json={
-            "base_version_id": approved[2],
-            "changes": [{"sheet": "Sheet1", "cell": "A4", "value": "\u3164" + visible_value}],
-        },
-    )
-    assert edited.status_code == 201, edited.text
-    recovery = await _start_document(
-        client, path, {**request, "workbook_id": book, "cell": "A4", "edit_id": edited.json()["id"]}
-    )
-    assert recovery["targets"][0]["expected_value"] == "\u3164" + visible_value
-    evidence = [e["evidence_ref"] for e in recovery["evidence"] if e["text"] == "15000"]
-    preview = await client.post(
-        f"{path}/{recovery['id']}/preview", json={"engine": "local", "evidence_refs": evidence}
-    )
+    evidence = {e["text"]: e["evidence_ref"] for e in run["evidence"]}
+    args = {
+        "engine": "managed",
+        "evidence_refs": list(evidence.values())
+        if visible_value in values
+        else [evidence["15000"]],
+    }
+    preview = await client.post(url + "/preview", json=args)
     assert preview.status_code == 200, preview.text
     prepared = preview.json()
-    target = json.loads(prepared["payload"]["messages"][1]["content"])["targets"][0]
-    assert "현재 값:" in target["text"] and "[O" in target["text"]
-    assert visible_value not in prepared["body"]
+    assert prepared["skipped_protected_cells"] == skipped and captured == []
+    body = prepared["body"]
+    assert prepared["body_bytes"] == len(body.encode())
+    assert prepared["body_sha256"] == sha256(body.encode()).hexdigest()
+    projection = json.loads(prepared["payload"]["messages"][1]["content"])
+    targets = {item["target_ref"]: item["text"] for item in projection["targets"]}
+    assert all("현재 값" not in targets[item["target_ref"]] for item in skipped)
+    assert "현재 값" in targets[run["targets"][-1]["target_ref"]]
+    assert all(char not in body and char not in preview.text for char in ["\u3164", "\uffa0"])
+    assert "skipped_protected_cells" not in body and visible_value not in body
+    if visible_value in values:
+        assert any("[O" in item["text"] for item in projection["evidence"])
+    reply.update(
+        schema_version=1,
+        changes=[
+            {
+                "op": "set_cell_value",
+                "target_ref": run["targets"][-1]["target_ref"],
+                "value": 15000,
+                "evidence_refs": [evidence["15000"]],
+            }
+        ],
+    )
+    result = await client.post(
+        url + "/execute",
+        json={**args, "allow_external": True, "preview_id": prepared["preview_id"]},
+    )
+    assert result.status_code == 200, result.text
+    assert captured == [(prepared["destination"], body.encode())]
+    assert (await client.get(edit_url)).content == edit_bytes
     await _assert_filler_files_preserved(client, {book: original}, approved)
 
 
@@ -1184,39 +1247,316 @@ async def test_empty_protection_term_takes_precedence_over_duplicates(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("short", [" ", "-", "1"], ids=["space", "separator", "digit"])
-async def test_filler_with_short_value_overmasks_public_evidence(
-    workflow, filler_transport, monkeypatch, short
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("\u3164 ", id="space"),
+        pytest.param("\u3164-", id="separator"),
+        pytest.param("\u31641", id="digit"),
+        pytest.param("김\uffa0", id="hangul"),
+        pytest.param("-\u3164-\uffa0-", id="separators-around-gaps"),
+    ],
+)
+async def test_filler_with_short_value_is_blocked_before_masking(
+    workflow, filler_transport, monkeypatch, caplog, value
 ):
     client, path, request, _, _ = workflow
-    monkeypatch.setattr(engines, "ner_spans", lambda _: [])
-    value = "\u3164" + short
     original = patch(BOOK, inspect_target(BOOK, "Sheet1", "A4"), value)
     book = await _upload_document(client, "short-value.xlsx", original, XLSX)
-    public_text = f"공개{short}문서{short}안내"
-    source = await _upload_document(client, "public.txt", public_text.encode(), "text/plain")
-    run = await _start_document(
-        client, path, {**request, "workbook_id": book, "source_id": source, "cell": "A4"}
-    )
+    approved = await _approve_filler_test_baseline(client, path, book)
+    run = await _start_document(client, path, {**request, "workbook_id": book, "cell": "A4"})
     assert run["targets"][0]["expected_value"] == value
     url = f"{path}/{run['id']}"
-    body = {"engine": "local", "evidence_refs": [run["evidence"][0]["evidence_ref"]]}
-    unprotected = await client.post(url + "/preview", json=body)
-    assert unprotected.status_code == 200, unprotected.text
-    before = json.loads(unprotected.json()["payload"]["messages"][1]["content"])
-    assert before["evidence"][0]["text"] == public_text
     saved = await client.put(
         f"{url}/column-rules/{run['targets'][0]['target_ref']}",
         json={"kind": "PER", "header_row": 3},
     )
     assert saved.status_code == 200, saved.text
-    protected = await client.post(url + "/preview", json=body)
-    assert protected.status_code == 200, protected.text
-    projected = json.loads(protected.json()["payload"]["messages"][1]["content"])
-    masked = projected["evidence"][0]["text"]
-    token = masked.removeprefix("공개").partition("문서")[0]
-    assert token.startswith("[P1#") and token.endswith("]")
-    assert masked == f"공개{token}문서{token}안내"
+    payload = AsyncMock(side_effect=AssertionError("Short residual reached the masking pipeline"))
+    monkeypatch.setattr(engines, "_document_payload", payload)
+    await _assert_filler_blocked(
+        client,
+        path,
+        run,
+        "PROTECTION_BLOCKED",
+        "채움 문자를 제외한 보호 셀의 값을 확인하세요.",
+        "READY",
+        {
+            "reason": "SHORT_PROTECTED_CELL_RESIDUAL",
+            "locations": [_cell_location(run["targets"][0])],
+            "location_count": 1,
+            "guidance": "표시된 셀의 값을 수정하거나 실제로 비운 뒤 새 미리보기를 만드세요.",
+        },
+    )
+    payload.assert_not_called()
+    assert value not in caplog.text
+    assert all(value not in str(getattr(record, "details", "")) for record in caplog.records)
+    await _assert_filler_files_preserved(client, {book: original}, approved)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("raw", "expected", "display", "error"),
+    [
+        pytest.param("\u3164", "\u3164", None, "COLUMN_DISPLAY_UNKNOWN", id="display-unknown"),
+        pytest.param("\u3164", "\u3164", "가상표시값", "PROTECTION_BLOCKED", id="display-value"),
+        pytest.param("\u3164", "가상기대값", "\u3164", "VERSION_CONFLICT", id="expected-value"),
+        pytest.param("\u3164숨은가상값", "\u3164", "\u3164", "VERSION_CONFLICT", id="raw-value"),
+    ],
+)
+async def test_filler_requires_all_cell_representations(
+    workflow, filler_transport, sqlite_db_path, raw, expected, display, error
+):
+    client, path, request, _, _ = workflow
+    original = patch(BOOK, inspect_target(BOOK, "Sheet1", "A4"), raw)
+    book = await _upload_document(client, "different-values.xlsx", original, XLSX)
+    approved = await _approve_filler_test_baseline(client, path, book)
+    run = await _start_document(client, path, {**request, "workbook_id": book, "cell": "A4"})
+    url = f"{path}/{run['id']}"
+    saved = await client.put(
+        f"{url}/column-rules/{run['targets'][0]['target_ref']}", json={"kind": "ORG"}
+    )
+    assert saved.status_code == 200, saved.text
+    with closing(sqlite3.connect(sqlite_db_path)) as connection, connection:
+        connection.execute(
+            "UPDATE document_runs SET workbook_ir = json_set(workbook_ir, "
+            "'$.units[0].expected_value', ?, '$.units[0].formatted_value', ?) WHERE id = ?",
+            (expected, display, UUID(run["id"]).hex),
+        )
+    for action in ("preview", "execute"):
+        response = await client.post(
+            f"{url}/{action}",
+            json={"engine": "local", "evidence_refs": [run["evidence"][0]["evidence_ref"]]},
+        )
+        assert response.status_code in {409, 422}, response.text
+        assert response.json()["error"]["code"] == error
+        assert all(
+            value not in response.text for value in ("가상표시값", "가상기대값", "숨은가상값")
+        )
+        if error == "PROTECTION_BLOCKED":
+            assert response.json()["error"]["details"]["locations"] == [
+                _cell_location(run["targets"][0])
+            ]
+    await _assert_filler_files_preserved(client, {book: original}, approved)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("value", [None, "", "1", "\u3164가상테스트거래처"])
+async def test_column_recovery_preserves_existing_value_types_and_masks_hidden_text(
+    workflow, filler_transport, monkeypatch, value
+):
+    client, path, request, _, _ = workflow
+    monkeypatch.setattr(engines, "ner_spans", lambda _: [])
+    book = request["workbook_id"]
+    approved = await _approve_filler_test_baseline(client, path, book)
+    edit = await client.post(
+        approved[0] + "/edits",
+        json={
+            "base_version_id": approved[2],
+            "changes": [{"sheet": "Sheet1", "cell": "A4", "value": value}],
+        },
+    )
+    assert edit.status_code == 201, edit.text
+    edit_id = edit.json()["id"]
+    run = await _start_document(client, path, {**request, "cell": "A4", "edit_id": edit_id})
+    assert run["targets"][0]["expected_value"] == value
+    url = f"{path}/{run['id']}"
+    saved = await client.put(
+        f"{url}/column-rules/{run['targets'][0]['target_ref']}", json={"kind": "ORG"}
+    )
+    assert saved.status_code == 200, saved.text
+    preview = await client.post(
+        url + "/preview",
+        json={"engine": "local", "evidence_refs": [run["evidence"][0]["evidence_ref"]]},
+    )
+    if value == "":
+        assert preview.status_code == 422
+        assert preview.json()["error"]["code"] == "PROTECTION_BLOCKED"
+    else:
+        assert preview.status_code == 200, preview.text
+        data = preview.json()
+        assert data["skipped_protected_cells"] == []
+        target = json.loads(data["payload"]["messages"][1]["content"])["targets"][0]["text"]
+        if value:
+            assert "[O" in target and value not in target
+        assert "가상테스트거래처" not in data["body"]
+    assert (await client.get(approved[0])).json()["edit_id"] == edit_id
+    await _assert_filler_files_preserved(client, {book: BOOK}, approved)
+
+
+@pytest.mark.anyio
+async def test_column_removal_requires_confirmation_and_expires_only_affected_previews(
+    workflow, managed_filler_receiver, monkeypatch
+):
+    client, path, request, other, _ = workflow
+    captured, reply = managed_filler_receiver
+    book = request["workbook_id"]
+    approved = await _approve_filler_test_baseline(client, path, book)
+    edit = await client.post(
+        approved[0] + "/edits",
+        json={
+            "base_version_id": approved[2],
+            "changes": [{"sheet": "Sheet1", "cell": "A4", "value": "\u3164가상해제대상"}],
+        },
+    )
+    assert edit.status_code == 201, edit.text
+    edit_id = edit.json()["id"]
+    edit_url = f"{path}/{edit_id}/draft-file"
+    edit_bytes = (await client.get(edit_url)).content
+    run = await _start_document(
+        client,
+        path,
+        {**request, "edit_id": edit_id, "additional_targets": [{"sheet": "Sheet1", "cell": "A4"}]},
+    )
+    url = f"{path}/{run['id']}"
+    rule = f"{url}/column-rules/{run['targets'][1]['target_ref']}"
+    evidence = next(e["evidence_ref"] for e in run["evidence"] if e["text"] == "15000")
+    args = {"engine": "managed", "evidence_refs": [evidence]}
+
+    async def preview(route: str, body: dict) -> dict:
+        response = await client.post(route + "/preview", json=body)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    earlier_run = await _start_document(client, path, {**request, "edit_id": edit_id, "cell": "A4"})
+    earlier_url = f"{path}/{earlier_run['id']}"
+    earlier_args = {
+        "engine": "managed",
+        "evidence_refs": [earlier_run["evidence"][0]["evidence_ref"]],
+    }
+    before_rule = await preview(earlier_url, earlier_args)
+    unrelated = await _start_document(client, path, request)
+    unrelated_url = f"{path}/{unrelated['id']}"
+    unrelated_args = {
+        "engine": "managed",
+        "evidence_refs": [unrelated["evidence"][0]["evidence_ref"]],
+    }
+    unaffected = await preview(unrelated_url, unrelated_args)
+    saved = await client.put(rule, json={"kind": "ORG"})
+    assert saved.status_code == 200, saved.text
+    revision = saved.json()[1]["revision"]
+    assert revision
+    protected = await preview(url, args)
+    assert "가상해제대상" not in protected["body"]
+    params = {"confirm": "true", "expected_revision": revision}
+    for missing in ({}, {"confirm": "false", "expected_revision": revision}, {"confirm": "true"}):
+        blocked = await client.delete(rule, params=missing)
+        assert blocked.status_code == 422 and captured == []
+    stale = await client.delete(rule, params={**params, "expected_revision": str(uuid4())})
+    assert stale.status_code == 409
+    with monkeypatch.context() as unauthorized:
+        unauthorized.setitem(app.dependency_overrides, get_current_user, lambda: other)
+        assert (await client.delete(rule, params=params)).status_code in {403, 404}
+    assert (await client.get(url + "/column-rules")).json()[1]["revision"] == revision
+    removed = await client.delete(rule, params=params)
+    assert removed.status_code == 200, removed.text
+    data = removed.json()
+    assert data["rules"][1]["state"] == "UNSET"
+    assert data["rules"][1]["revision"] != revision
+    assert data["impact"] == {
+        "conversation_id": path.split("/")[4],
+        "workbook_id": book,
+        "sheet": "Sheet1",
+        "column": "A",
+        "target_refs": [run["targets"][1]["target_ref"]],
+        "subsequent_runs": "SAME_WORKBOOK_COLUMN",
+        "may_leave_values_unmasked": True,
+    }
+    assert "가상해제대상" not in removed.text
+    for route, body, earlier in ((earlier_url, earlier_args, before_rule), (url, args, protected)):
+        stale = await client.post(
+            route + "/execute",
+            json={**body, "allow_external": True, "preview_id": earlier["preview_id"]},
+        )
+        assert stale.json()["error"]["code"] == "PREVIEW_EXPIRED" and captured == []
+        assert (await client.get(route)).json()["status"] == "READY"
+    fresh = await preview(url, args)
+    assert (
+        await client.post(url + "/execute", json={**args, "preview_id": fresh["preview_id"]})
+    ).status_code == 422
+    assert captured == []
+    reply.update(
+        schema_version=1,
+        changes=[
+            {
+                "op": "set_cell_value",
+                "target_ref": run["targets"][0]["target_ref"],
+                "value": 15000,
+                "evidence_refs": [evidence],
+            }
+        ],
+    )
+    consent = {**args, "allow_external": True, "preview_id": fresh["preview_id"]}
+    assert (await client.post(url + "/execute", json=consent)).status_code == 200
+    assert (await client.post(url + "/execute", json=consent)).status_code == 409
+    assert captured == [(fresh["destination"], fresh["body"].encode())]
+    reply["changes"][0]["target_ref"] = unrelated["targets"][0]["target_ref"]
+    reply["changes"][0]["evidence_refs"] = unrelated_args["evidence_refs"]
+    unchanged = await client.post(
+        unrelated_url + "/execute",
+        json={**unrelated_args, "allow_external": True, "preview_id": unaffected["preview_id"]},
+    )
+    assert unchanged.status_code == 200, unchanged.text
+    assert captured[1:] == [(unaffected["destination"], unaffected["body"].encode())]
+    assert (await client.get(edit_url)).content == edit_bytes
+    await _assert_filler_files_preserved(client, {book: BOOK}, approved)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("action", ["preview", "execute"])
+async def test_column_removal_blocks_overlapping_preparation_and_dispatch(
+    workflow, managed_filler_receiver, monkeypatch, action
+):
+    client, path, request, _, _ = workflow
+    captured, _ = managed_filler_receiver
+    run = await _start_document(client, path, request)
+    url = f"{path}/{run['id']}"
+    another = await _start_document(client, path, request)
+    rule = f"{path}/{another['id']}/column-rules/{another['targets'][0]['target_ref']}"
+    saved = await client.put(rule, json={"kind": "AMT"})
+    assert saved.status_code == 200, saved.text
+    revision = saved.json()[0]["revision"]
+    args = {"engine": "managed", "evidence_refs": [run["evidence"][0]["evidence_ref"]]}
+    if action == "execute":
+        args.update(engine="claude-managed")
+        preview = await client.post(url + "/preview", json=args)
+        assert preview.status_code == 200, preview.text
+        args.update(preview_id=preview.json()["preview_id"], allow_external=True)
+    paused = Event()
+    resume = Event()
+    if action == "preview":
+        original = engines._document_payload
+
+        async def pending(*args, **kwargs):
+            paused.set()
+            await resume.wait()
+            return await original(*args, **kwargs)
+
+        monkeypatch.setattr(engines, "_document_payload", pending)
+    else:
+
+        async def pending(*, prompt, infer):
+            paused.set()
+            await resume.wait()
+            return await infer()
+
+        monkeypatch.setattr(engines, "run_isolated", pending)
+    responses = []
+
+    async def act() -> None:
+        responses.append(await client.post(f"{url}/{action}", json=args))
+
+    async with create_task_group() as workers:
+        workers.start_soon(act)
+        await paused.wait()
+        removed = await client.delete(
+            rule, params={"confirm": "true", "expected_revision": revision}
+        )
+        assert removed.status_code == 200, removed.text
+        resume.set()
+    assert responses[0].json()["error"]["code"] == "PREVIEW_EXPIRED"
+    assert captured == []
+    assert (await client.get(url)).json()["status"] == "READY"
 
 
 @pytest.mark.anyio
