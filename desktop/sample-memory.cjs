@@ -1,5 +1,6 @@
 /* Read-only developer measurement. No application telemetry or additional packages. */
 const { execFile } = require("node:child_process");
+const fs = require("node:fs");
 const os = require("node:os");
 const { parseArgs, promisify } = require("node:util");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -135,6 +136,8 @@ async function main() {
       label: { type: "string" },
       seconds: { type: "string", default: "15" },
       interval: { type: "string", default: "1" },
+      "capture-failures": { type: "boolean" },
+      "checkpoint-file": { type: "string" },
     },
   });
   const pid = Number(values.pid);
@@ -156,23 +159,77 @@ async function main() {
     );
   }
 
-  const started = new Date();
-  const begin = performance.now();
+  const checkpointFile = values["checkpoint-file"];
+  const result = await sampleMemory({
+    pid, label: values.label, seconds, interval,
+    captureFailures: values["capture-failures"],
+  }, {
+    checkpoint: checkpointFile && ((partial) => {
+      const temp = checkpointFile + ".tmp";
+      fs.writeFileSync(temp, JSON.stringify(partial), { mode: 0o600 });
+      fs.renameSync(temp, checkpointFile);
+    }),
+  });
+  process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+}
+
+async function platformInfo() {
+  const processors = os.cpus();
+  return {
+    platform: process.platform,
+    osVersion: process.platform === "darwin"
+      ? (await exec("/usr/bin/sw_vers", ["-productVersion"])).stdout.trim()
+      : os.release(),
+    arch: os.arch(),
+    cpu: processors[0]?.model,
+    logicalCpus: processors.length,
+    installedMemoryBytes: os.totalmem(),
+    metric: process.platform === "darwin" ? "rss" : "working_set",
+  };
+}
+
+async function sampleMemory(
+  { pid, label, seconds, interval, captureFailures = false },
+  { readProcesses = processTable, now = () => performance.now(), sleep = delay, checkpoint } = {},
+) {
+  const startedUtc = new Date().toISOString();
+  const begin = now();
+  const deadline = begin + seconds * 1000;
   const totals = [];
   let first, last, peak;
   let identity;
+  let platform;
   let stopReason = "duration";
+  const evidence = () => ({
+    label, pid, startedUtc, stopReason,
+    elapsedMs: Math.round(now() - begin),
+    requestedSeconds: seconds,
+    intervalSeconds: interval,
+    samples: totals.length,
+    first: first ?? null,
+    last: last ?? null,
+    peak: peak ?? null,
+  });
+
   for (;;) {
-    const captured = performance.now();
-    const sample = treeSample(await processTable(), pid, identity);
+    const captured = now();
+    let sample;
+    try {
+      sample = treeSample(await readProcesses(), pid, identity);
+    } catch (error) {
+      if (!captureFailures) throw error;
+      stopReason = "sampler_error";
+      break;
+    }
     if (!sample) {
-      if (!first) throw Error("The specified PID does not exist");
+      if (!first && !captureFailures) throw Error("The specified PID does not exist");
       stopReason = "root_exited";
       break;
     }
     identity = sample.startMs;
+    const observedAt = now();
     last = {
-      elapsedMs: Math.round(performance.now() - begin),
+      elapsedMs: Math.round(observedAt - begin),
       bytes: sample.bytes,
       processes: sample.processes,
       members: sample.members,
@@ -180,45 +237,24 @@ async function main() {
     if (!first) first = last;
     if (!peak || last.bytes > peak.bytes) peak = last;
     totals.push(last.bytes);
+    if (checkpoint) {
+      platform ??= await platformInfo();
+      checkpoint({ ...evidence(), ...platform, medianBytes: null });
+    }
+    if (observedAt >= deadline && totals.length >= 2) break;
     const next = captured + interval * 1000;
-    const deadline = begin + seconds * 1000;
-    if (performance.now() >= deadline) break;
-    await delay(Math.max(0, Math.min(next, deadline) - performance.now()));
+    await sleep(Math.max(0, Math.min(next, deadline) - now()));
   }
 
+  const recorded = evidence();
   const sorted = totals.sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
-  const median =
-    sorted.length % 2
+  let median = null;
+  if (sorted.length)
+    median = sorted.length % 2
       ? sorted[middle]
       : (sorted[middle - 1] + sorted[middle]) / 2;
-  const processors = os.cpus();
-  const release =
-    process.platform === "darwin"
-      ? (await exec("/usr/bin/sw_vers", ["-productVersion"])).stdout.trim()
-      : os.release();
-  const result = {
-    label: values.label,
-    pid,
-    startedUtc: started.toISOString(),
-    stopReason,
-    platform: process.platform,
-    osVersion: release,
-    arch: os.arch(),
-    cpu: processors[0]?.model,
-    logicalCpus: processors.length,
-    installedMemoryBytes: os.totalmem(),
-    metric: process.platform === "darwin" ? "rss" : "working_set",
-    elapsedMs: Math.round(performance.now() - begin),
-    requestedSeconds: seconds,
-    intervalSeconds: interval,
-    samples: totals.length,
-    first,
-    last,
-    peak,
-    medianBytes: median,
-  };
-  process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+  return { ...recorded, ...(platform ?? await platformInfo()), medianBytes: median };
 }
 
 if (require.main === module)
@@ -226,4 +262,4 @@ if (require.main === module)
     console.error(err.message);
     process.exitCode = 1;
   });
-module.exports = { parseMac, parseWindows, treeSample };
+module.exports = { parseMac, parseWindows, treeSample, sampleMemory };

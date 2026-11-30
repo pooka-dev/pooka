@@ -19,7 +19,9 @@ Electron과 WebKit 기본 패키지는 Archify 런타임을 제외하며 다이�
 
 **설정 → 실행 환경 → 앱 정보**에는 설치한 POOKA·VeilKit 버전, 운영체제, 아키텍처와 현재 SQLite 마이그레이션을 표시한다. **진단 JSON 저장**은 이 정보와 실행기별 설치·인증·보호 가능 상태를 현재 기기에 내려받는다. 원본 파일, 계정, 토큰, 금고와 모델 목록은 진단 파일에 담지 않는다.
 
-`npm --prefix desktop run test:smoke`는 임시 프로필에서 패키지 앱을 두 번 기동해 번들 목록과 채팅·접근 제어·로컬 파일 재열기를 검사한다. macOS DMG를 읽기 전용으로 마운트한 뒤에는 `POOKA_SMOKE_EXECUTABLE`에 이미지 안의 `pooka.app/Contents/MacOS/pooka` 절대 경로를 지정한다. CI는 arm64 실행 파일과 번들 고지를 확인하고 통과한 DMG의 SHA-256을 함께 저장한다. Windows CI는 풀어 놓은 앱에서 스모크를 실행한 뒤 해당 앱으로 NSIS 설치 파일을 만든다. [로컬 실행과 모델 설정](protected-runtime.md)
+`npm --prefix desktop run test:smoke`는 임시 프로필에서 패키지 앱을 두 번 기동해 번들 목록과 채팅·접근 제어·로컬 파일 재열기를 검사한다. macOS DMG를 읽기 전용으로 마운트한 뒤에는 `POOKA_SMOKE_EXECUTABLE`에 이미지 안의 `pooka.app/Contents/MacOS/pooka` 절대 경로를 지정한다. CI는 arm64 실행 파일과 번들 고지를 확인하고 통과한 DMG의 SHA-256을 함께 저장한다.
+
+Windows CI는 풀어 놓은 앱을 검증한 뒤 NSIS를 만들고 설치한 `pooka.exe`에서 기존 스모크와 두 트레이 상태의 예약 게시를 검사한다. 두 번째 게시 후 시험 예약을 끄고 같은 방과 SQLite에서 회차당 게시 한 건과 중복 0건을 확인한다. 상태별 CIM 작업 집합과 설치 파일 SHA-256을 `ci` 증거에 기록한다. 실기기 요약은 Windows x64 8 GB 장비에서 같은 메인 PID의 네 측정 구간을 순서대로 확인한다. 유휴·문서 메모리 목표와 OS 재로그인은 해당 실기기 증거로 확인한다. [측정 및 검증 절차](../testing.md#desktop-process-tree-memory)
 
 [Archify로 보는 문서 검토와 웹 예약](../../.archify/architecture-agent-pipeline-20261125-142704/agent-pipeline.html)
 

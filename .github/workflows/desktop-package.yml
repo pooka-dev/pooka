@@ -105,7 +105,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $installers = @(Get-ChildItem dist -Filter *.exe -File)
           if ($installers.Count -ne 1) { throw 'Expected one Windows installer' }
-      - name: Install and run the Windows installer
+      - name: Install the Windows app from NSIS
+        id: windows-install
         if: runner.os == 'Windows'
         shell: pwsh
         working-directory: desktop
@@ -113,14 +114,123 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $installer = Get-ChildItem dist -Filter *.exe -File
           $installed = Join-Path $env:RUNNER_TEMP 'pooka-installer-check'
-          $process = Start-Process $installer.FullName -ArgumentList @('/S', "/D=$installed") -Wait -PassThru
+          $profiles = Join-Path $env:RUNNER_TEMP 'pooka-windows-profiles'
+          $evidence = Join-Path $env:RUNNER_TEMP 'pooka-windows-memory'
+          New-Item -ItemType Directory -Path $profiles, $evidence -Force | Out-Null
+          $sum = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          @{
+            sourceCommit = $env:GITHUB_SHA
+            installerSha256 = $sum
+            profile = @{ kind = 'synthetic'; rooms = 1; messages = 0; schedules = 1 }
+            document = @{ xlsxFiles = 0; bytes = 0; sheets = 0; editedCells = 0 }
+            concurrentJobs = @{ 'tray-hidden' = 0; 'workspace-unloaded' = 0 }
+            outsideTreeJobs = @{ browser = 0; model = 0; other = 0 }
+          } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $evidence 'run.json') -Encoding utf8
+          $process = Start-Process -FilePath $installer.FullName -ArgumentList @('/S', "/D=$installed") -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Installer returned $($process.ExitCode)" }
           $executable = Join-Path $installed 'pooka.exe'
           if (-not (Test-Path $executable -PathType Leaf)) { throw 'The installer did not install pooka.exe' }
-          $env:POOKA_SMOKE_EXECUTABLE = $executable
+          "POOKA_SMOKE_EXECUTABLE=$executable" >> $env:GITHUB_ENV
+          "POOKA_WINDOWS_TEST_PROFILES=$profiles" >> $env:GITHUB_ENV
+      - name: Run the existing smoke against installed pooka.exe
+        id: windows-smoke
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          $env:TEMP = $env:POOKA_WINDOWS_TEST_PROFILES
+          $env:TMP = $env:POOKA_WINDOWS_TEST_PROFILES
           npm run test:smoke
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check the installed Windows tray, scheduler and CIM samples
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.windows-install.outcome == 'success' }}
+        timeout-minutes: 12
+        shell: pwsh
+        working-directory: desktop
+        env:
+          POOKA_INSTALLED_SMOKE_OUTCOME: ${{ steps.windows-smoke.outcome }}
+        run: |
+          $env:TEMP = $env:POOKA_WINDOWS_TEST_PROFILES
+          $env:TMP = $env:POOKA_WINDOWS_TEST_PROFILES
+          $evidence = Join-Path $env:RUNNER_TEMP 'pooka-windows-memory'
+          node windows-tray-smoke.cjs "$evidence" "$env:POOKA_SMOKE_EXECUTABLE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify Windows test processes exited and clean temporary profiles
+        id: windows-cleanup
+        if: always() && runner.os == 'Windows'
+        timeout-minutes: 1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installed = Join-Path $env:RUNNER_TEMP 'pooka-installer-check'
+          $profiles = Join-Path $env:RUNNER_TEMP 'pooka-windows-profiles'
+          try {
+            if (Test-Path -LiteralPath $installed) {
+              $prefix = $installed + [IO.Path]::DirectorySeparatorChar
+              function Get-InstalledProcesses {
+                Get-CimInstance Win32_Process -Property ProcessId,ExecutablePath -OperationTimeoutSec 5 |
+                  Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }
+              }
+              $wait = [Diagnostics.Stopwatch]::StartNew()
+              $remaining = @(Get-InstalledProcesses)
+              while ($remaining.Count -gt 0 -and $wait.Elapsed.TotalSeconds -lt 10) {
+                Start-Sleep -Milliseconds 500
+                $remaining = @(Get-InstalledProcesses)
+              }
+              if ($remaining.Count -gt 0) {
+                Stop-Process -Id $remaining.ProcessId -Force -ErrorAction SilentlyContinue
+                Wait-Process -Id $remaining.ProcessId -Timeout 5 -ErrorAction SilentlyContinue
+                if (@(Get-InstalledProcesses).Count -gt 0) { throw 'Installed app processes remained after forced cleanup' }
+                throw 'Installed app processes required forced cleanup'
+              }
+            }
+          } finally {
+            if (Test-Path -LiteralPath $profiles) {
+              Remove-Item -LiteralPath $profiles -Recurse -Force
+            }
+            if (Test-Path -LiteralPath $profiles) { throw 'Temporary Windows profiles remained after cleanup' }
+          }
+      - name: Summarize Windows memory evidence
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: pwsh
+        working-directory: desktop
+        env:
+          POOKA_RUNNER_CLEANUP_OUTCOME: ${{ steps.windows-cleanup.outcome }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = Join-Path $env:RUNNER_TEMP 'pooka-windows-memory'
+          New-Item -ItemType Directory -Path $evidence -Force | Out-Null
+          $checksFile = Join-Path $evidence 'checks.json'
+          $checks = @{}
+          if (Test-Path -LiteralPath $checksFile) {
+            $checks = Get-Content -LiteralPath $checksFile -Raw | ConvertFrom-Json -AsHashtable
+          }
+          if (-not $checks.ContainsKey('run')) { $checks.run = @{} }
+          $checks.run.runnerCleanupPassed = $env:POOKA_RUNNER_CLEANUP_OUTCOME -eq 'success'
+          $checks | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $checksFile -Encoding utf8
+          node collect-windows-memory.cjs summarize --environment ci --output "$evidence"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        with:
+          name: pooka-windows-memory-ci-${{ runner.arch }}
+          path: |
+            ${{ runner.temp }}/pooka-windows-memory/run.json
+            ${{ runner.temp }}/pooka-windows-memory/checks.json
+            ${{ runner.temp }}/pooka-windows-memory/tray-hidden.json
+            ${{ runner.temp }}/pooka-windows-memory/workspace-unloaded.json
+            ${{ runner.temp }}/pooka-windows-memory/summary.json
+          if-no-files-found: error
+      - name: Write the verified Windows installer checksum
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Get-ChildItem dist -Filter *.exe -File
           $sum = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $run = Get-Content -Raw -LiteralPath (Join-Path $env:RUNNER_TEMP 'pooka-windows-memory/run.json') | ConvertFrom-Json
+          if ($sum -ne $run.installerSha256) { throw 'The Windows installer checksum changed after verification' }
           [IO.File]::WriteAllText((Join-Path $PWD.Path 'dist/SHA256SUMS'), "$sum  $($installer.Name)`n")
       - uses: actions/upload-artifact@v4
         with:
