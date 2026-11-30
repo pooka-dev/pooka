@@ -413,3 +413,11 @@ def known_app_text(node: etree._Element) -> bool:
         and sibling[0].tag == _VT + "i4"
         and _int(0, 65534, sibling[0].text or "") is not None
     )
+
+
+def is_sheet_title(node: etree._Element) -> bool:
+    return node.tag == _VT + "lpstr" and tuple(parent.tag for parent in node.iterancestors()) == (
+        _VT + "vector",
+        _APP + "TitlesOfParts",
+        _APP + "Properties",
+    )

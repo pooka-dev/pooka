@@ -1,5 +1,7 @@
 """Bounded parsers for UTF-8 text and a deliberately narrow set of XML packages."""
 
+from __future__ import annotations
+
 import csv
 import io
 import re
@@ -14,7 +16,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
 import lxml.etree as etree
 
-from . import excel_catalogue, excel_numbers, excel_theme
+from . import excel_catalogue, excel_numbers, excel_syntax, excel_theme
 
 MAX_BYTES = 4 * 1024 * 1024
 _MAX_EXPANDED = 16 * 1024 * 1024
@@ -652,10 +654,19 @@ def _parts(
             discarded = None
         if suffix == ".docx" and discarded is not None:
             roots, removed[discarded] = _remove_word_people(source, names)
-        if suffix == ".xlsx" and omit_excel_revision:
+        excel = None
+        if suffix == ".xlsx":
             workbook = roots["xl/workbook.xml"] = _parse_xml(source.read(required), required)
-            if identifiers := _remove_excel_revision(workbook, inspect_structure):
+            excel = _ExcelPackage(workbook)
+            if omit_excel_revision and (
+                identifiers := _remove_excel_revision(workbook, inspect_structure)
+            ):
                 removed["xl/workbook.xml#revisionPtr"] = identifiers
+            if "xl/sharedStrings.xml" in names:
+                shared = roots["xl/sharedStrings.xml"] = _parse_xml(
+                    source.read("xl/sharedStrings.xml"), "xl/sharedStrings.xml"
+                )
+                excel.shared_account_labels = _shared_account_labels(shared)
         if suffix == ".hwpx":
             checked_items.sort(key=lambda item: item.filename != "mimetype")
             roots[_HWPX_PACKAGE] = _parse_xml(source.read(_HWPX_PACKAGE), _HWPX_PACKAGE)
@@ -675,6 +686,7 @@ def _parts(
             )
         grouped_styles = _grouped_integer_styles(styles_root) if styles_root is not None else set()
         format_refs = excel_catalogue.FormatReferences(styles_root)
+        excel_parts = {}
         for part in checked_items:
             name = part.filename
             inspect_structure(name)
@@ -724,8 +736,16 @@ def _parts(
                 replace_header=replace_header,
                 inspect_target_mode=suffix != ".xlsx",
                 transform_number=transform_number,
+                excel=excel,
             )
-            target.writestr(ZipInfo(name), changed, ZIP_DEFLATED)
+            if excel is None:
+                target.writestr(ZipInfo(name), changed, ZIP_DEFLATED)
+            else:
+                excel_parts[name] = root
+        if excel is not None:
+            excel.finalize()
+            for name, root in excel_parts.items():
+                target.writestr(ZipInfo(name), _serialize_xml(root), ZIP_DEFLATED)
     return output.getvalue()
 
 
@@ -858,6 +878,8 @@ def _inspect_numeric_cell(
     format_refs: excel_catalogue.FormatReferences,
     transform_number: excel_numbers.NumberTransform | None,
     column_style: str | None,
+    excel: _ExcelPackage,
+    account: bool,
 ) -> None:
     parent = node.getparent()
     if len(node) or len(parent.findall(_X + "v")) != 1 or parent.find(_X + "is") is not None:
@@ -869,6 +891,9 @@ def _inspect_numeric_cell(
         raise FileProtectionError("검사할 수 없는 SpreadsheetML 숫자 셀입니다.")
     if transform_number is None:
         return
+    cache = parent.find(_X + "f") is not None
+    if cache:
+        excel.cached_values.append(node)
     style = parent.get("s")
     styles = (
         (style,)
@@ -882,10 +907,28 @@ def _inspect_numeric_cell(
         grouped=style in grouped_styles,
         editable=_standalone_cell_value(node, parent),
         explicit="t" in parent.attrib,
+        account=account,
+        cache=cache,
     )
-    if token := transform_number(number):
-        parent.set("t", "str")
-        node.text = token
+    if (action := transform_number(number)) and (action.clear_cache or action.token):
+        excel.recalculate = True
+        if action.token:
+            parent.set("t", "str")
+            node.text = action.token
+
+
+def _inspect_text_cache(
+    node: etree._Element,
+    transform_number: excel_numbers.NumberTransform,
+    excel: _ExcelPackage,
+) -> None:
+    if len(node) or node.attrib:
+        raise _unsupported()
+    excel.cached_values.append(node)
+    if node.text and transform_number(
+        excel_numbers.NumericCell(node.text, (), (node.text,), False, False, False, False, True)
+    ):
+        excel.recalculate = True
 
 
 def _standalone_cell_value(node: etree._Element, cell: etree._Element) -> bool:
@@ -900,7 +943,8 @@ def _inspect_number_token(
     node: etree._Element, cell: etree._Element, transform: Transform, explicit: bool
 ) -> None:
     if not _standalone_cell_value(node, cell):
-        raise FileProtectionError("검사할 수 없는 SpreadsheetML 숫자 가명 표기입니다.")
+        transform(node.text, False)
+        return
     if edits := transform(node.text, True, number_token=True):
         value = _apply(node.text, edits)
         if excel_catalogue.exact_decimal(value) is None:
@@ -917,6 +961,140 @@ def _inspect_typed_value(value: str, inspect_structure: InspectStructure) -> Non
     inspect_structure(value, value=True, sensitive=phone)
     for alternate in alternatives:
         inspect_structure(alternate, value=True)
+
+
+def _inspect_tint(value: str, inspect_structure: InspectStructure) -> None:
+    whole, _, fraction = value.partition(".")
+    if not re.fullmatch(r"[0-9]{9,64}", fraction):
+        _inspect_typed_value(value, inspect_structure)
+        return
+    inspect_structure(value, term_only=True, value=True)
+    _inspect_typed_value(whole, inspect_structure)
+    if len(fraction) == 13 or (
+        fraction.startswith(("0", "82"))
+        and len(fraction) <= 13
+        and excel_numbers.identifier_views(fraction)[1]
+    ):
+        _inspect_typed_value(fraction, inspect_structure)
+
+
+class _ExcelPackage:
+    def __init__(self, workbook: etree._Element) -> None:
+        self.workbook = workbook
+        self.sheets = {
+            node.attrib["name"].casefold()
+            for node in workbook.iterfind(f"{_X}sheets/{_X}sheet")
+            if "name" in node.attrib
+        }
+        self.names = {
+            node.attrib["name"].casefold()
+            for node in workbook.iterfind(f"{_X}definedNames/{_X}definedName")
+            if "name" in node.attrib
+            and node.text
+            and excel_syntax.formula_text(node.text, self.sheets, set()) is not None
+        }
+        self.shared_account_labels: set[str] = set()
+        self.cached_values: list[etree._Element] = []
+        self.recalculate = False
+
+    def finalize(self) -> None:
+        if not self.recalculate:
+            return
+        for cache in self.cached_values:
+            parent = cache.getparent()
+            parent.remove(cache)
+        props = self.workbook.findall(_X + "calcPr")
+        if len(props) > 1:
+            raise _unsupported()
+        if props:
+            calculation = props[0]
+        else:
+            calculation = etree.Element(_X + "calcPr")
+            successors = {
+                _X + name
+                for name in (
+                    "oleSize",
+                    "customWorkbookViews",
+                    "pivotCaches",
+                    "smartTagPr",
+                    "smartTagTypes",
+                    "webPublishing",
+                    "fileRecoveryPr",
+                    "webPublishObjects",
+                    "extLst",
+                )
+            }
+            after = next((node for node in self.workbook if node.tag in successors), None)
+            if after is None:
+                self.workbook.append(calculation)
+            else:
+                after.addprevious(calculation)
+        calculation.set("fullCalcOnLoad", "1")
+
+
+def _shared_account_labels(shared: etree._Element) -> set[str]:
+    if shared.tag != _X + "sst":
+        raise _unsupported()
+    return {
+        str(index)
+        for index, node in enumerate(shared.findall(_X + "si"))
+        if excel_numbers.account_label("".join(child.text or "" for child in node.iter(_X + "t")))
+    }
+
+
+def _cell_account_label(cell: etree._Element, shared_labels: set[str]) -> bool:
+    kind = cell.get("t")
+    if kind == "s":
+        index = cell.findtext(_X + "v", default="")
+        return re.fullmatch(r"[0-9]{1,7}", index) is not None and str(int(index)) in shared_labels
+    if kind == "str" and cell.find(_X + "f") is None:
+        return excel_numbers.account_label(cell.findtext(_X + "v", default=""))
+    if kind == "inlineStr":
+        return excel_numbers.account_label(
+            "".join(child.text or "" for child in cell.iter(_X + "t"))
+        )
+    return False
+
+
+def _inspect_formula(
+    text: str,
+    excel: _ExcelPackage,
+    transform: Transform,
+    inspect_structure: InspectStructure,
+    *,
+    allow_union: bool = False,
+) -> None:
+    parsed = excel_syntax.formula_text(text, excel.sheets, excel.names, allow_union=allow_union)
+    if parsed is None:
+        raise _unsupported()
+    for literal in parsed.literals:
+        if literal:
+            transform(literal, False)
+            _inspect_typed_value(literal, inspect_structure)
+    for number in parsed.numbers:
+        canonical = excel_catalogue.exact_decimal(number)
+        if canonical is None:
+            raise _unsupported()
+        _inspect_typed_value(number, inspect_structure)
+        if canonical != number:
+            _inspect_typed_value(canonical, inspect_structure)
+
+
+def _inspect_number_format(
+    code: str, transform: Transform, inspect_structure: InspectStructure
+) -> None:
+    parsed = excel_syntax.format_text(code)
+    if parsed is None:
+        transform(code, False)
+        return
+    inspect_structure(code, term_only=True, value=True)
+    for literal in parsed.literals:
+        transform(literal, False)
+        _inspect_typed_value(literal, inspect_structure)
+
+
+def _serialize_xml(root: etree._Element) -> bytes:
+    return etree.tostring(root, encoding="UTF-8", xml_declaration=True)
 
 
 def _worksheet_column_styles(root: etree._Element) -> dict[int, str]:
@@ -1434,6 +1612,7 @@ def _xml(
     replace_header: Callable[[str], str],
     inspect_target_mode: bool,
     transform_number: excel_numbers.NumberTransform | None,
+    excel: _ExcelPackage | None,
 ) -> bytes:
     handled = set()
     inspected_namespaces = set()
@@ -1454,7 +1633,11 @@ def _xml(
         else {}
     )
     cell_row = None
+    row_index = 0
     column = 0
+    near_account = -4
+    account_columns: dict[int, int] = {}
+    account = False
 
     def inspect_name(qname: etree.QName) -> None:
         key = (qname.namespace, qname.localname)
@@ -1507,11 +1690,20 @@ def _xml(
         theme_path = excel_theme.theme_path(node) if is_theme else ()
         if excel_theme.invalid_theme_extension(theme_path, node):
             raise FileProtectionError(f"검사할 수 없는 DrawingML 확장입니다. [{name}]")
-        if column_styles and excel_catalogue.is_worksheet_cell(path):
+        if excel is not None and excel_catalogue.is_worksheet_cell(path):
             row = node.getparent()
             if row is not cell_row:
                 cell_row, column = row, 0
+                row_index += 1
+                near_account = -4
             column = excel_catalogue.cell_column(node.get("r", "")) or column + 1
+            if _cell_account_label(node, excel.shared_account_labels):
+                near_account = column
+                account_columns[column] = row_index
+            label_row = account_columns.get(column)
+            account = column - near_account <= 3 or (
+                label_row is not None and (label_row <= 8 or row_index - label_row <= 32)
+            )
         if (
             excel_catalogue.is_extension_element(path)
             or excel_theme.known_theme_name(theme_path)
@@ -1526,16 +1718,15 @@ def _xml(
             inspect_name(value)
         if value.localname in _UNSAFE_TAGS:
             raise _unsupported()
-        if (
-            node.tag == _X + "f"
-            and node.text
-            and (
-                not re.fullmatch(r"[A-Z0-9$.(),+*/: %^=<>-]{1,256}", node.text, re.IGNORECASE)
-                or any(
-                    word in node.text.upper() for word in ("HYPERLINK", "WEBSERVICE", "RTD", "DDE")
-                )
+        worksheet_formula = (
+            excel is not None
+            and node.tag == _X + "f"
+            and (formula_cell := node.getparent()) is not None
+            and excel_catalogue.is_worksheet_cell(
+                excel_catalogue.catalogue_path(name, formula_cell)
             )
-        ):
+        )
+        if node.tag == _X + "f" and (not worksheet_formula or len(node)):
             raise _unsupported()
         if nodes_to_group := _GROUPS.get(node.tag):
             nodes = [
@@ -1567,17 +1758,28 @@ def _xml(
                 typed_views = excel_theme.typed_theme_attribute(
                     theme_path, key, val, _STANDARD_FONTS
                 )
-            if (
-                (registered_extension and key == "uri")
-                or (
-                    key == "formatCode"
-                    and excel_catalogue.is_number_format(path)
-                    and (excel_numbers.integer_placeholders(val) is not None)
-                )
-                or (
-                    key == "val"
-                    and excel_catalogue.is_style_font_name(path)
-                    and excel_theme.known_stock_font(val, _STANDARD_FONTS)
+            if (registered_extension and key == "uri") or (
+                key == "val"
+                and excel_catalogue.is_style_font_name(path)
+                and excel_theme.known_stock_font(val, _STANDARD_FONTS)
+            ):
+                inspect_structure(val, value=True)
+            elif key == "formatCode" and excel_catalogue.is_number_format(path):
+                _inspect_number_format(val, transform, inspect_structure)
+            elif (
+                name == "xl/workbook.xml"
+                and excel is not None
+                and (
+                    (
+                        key == "name"
+                        and excel_catalogue.is_workbook_sheet(path)
+                        and excel_syntax.default_sheet_name(val)
+                    )
+                    or (
+                        key == "name"
+                        and excel_catalogue.is_defined_name(path)
+                        and excel_syntax.builtin_name(val)
+                    )
                 )
             ):
                 inspect_structure(val, value=True)
@@ -1592,7 +1794,10 @@ def _xml(
                     inspect_structure(val, sequence=sequence[1], value=True)
                 else:
                     for view in typed_views:
-                        _inspect_typed_value(view, inspect_structure)
+                        if key == "tint":
+                            _inspect_tint(view, inspect_structure)
+                        else:
+                            _inspect_typed_value(view, inspect_structure)
                 if excel_catalogue.is_protection_binary(path, key):
                     for view in excel_catalogue.protection_text_views(val):
                         inspect_structure(view, value=True, unrecognized=True)
@@ -1620,26 +1825,65 @@ def _xml(
                 edits = transform(val, editable)
                 if edits:
                     node.set(key, _apply(val, edits))
-        if node.tag in _EXCEL_HEADERS:
+        if worksheet_formula:
+            if node.text:
+                _inspect_formula(node.text, excel, transform, inspect_structure)
+        elif (
+            excel is not None
+            and excel_catalogue.is_defined_name(path)
+            and (node.text and excel_syntax.builtin_name(node.get("name", "")))
+        ):
+            _inspect_formula(node.text, excel, transform, inspect_structure, allow_union=True)
+        elif node.tag in _EXCEL_HEADERS:
             if not name.startswith("xl/worksheets/") or not _is_sheet_header(node, root):
                 raise _unsupported()
             if node.text:
                 node.text = replace_header(node.text)
-        elif is_xlsx and name == "docProps/app.xml" and excel_theme.known_app_text(node):
+        elif (
+            excel is not None
+            and name == "docProps/app.xml"
+            and (
+                excel_theme.known_app_text(node)
+                or (
+                    excel_theme.is_sheet_title(node)
+                    and (title := node.text)
+                    and title.casefold() in excel.sheets
+                    and excel_syntax.default_sheet_name(title)
+                )
+            )
+        ):
             inspect_structure(node.text, value=True)
         elif (
-            node.tag == _X + "v"
+            excel is not None
+            and node.tag == _X + "v"
             and (cell := node.getparent()) is not None
             and excel_catalogue.is_worksheet_cell(excel_catalogue.catalogue_path(name, cell))
         ):
             if cell.get("t", "n") == "n":
                 _inspect_numeric_cell(
-                    node, grouped_styles, format_refs, transform_number, column_styles.get(column)
+                    node,
+                    grouped_styles,
+                    format_refs,
+                    transform_number,
+                    column_styles.get(column),
+                    excel,
+                    account,
                 )
+            elif transform_number is not None and cell.find(_X + "f") is not None:
+                if cell.get("t") == "str":
+                    _inspect_text_cache(node, transform_number, excel)
+                else:
+                    excel.cached_values.append(node)
+                    if node.text and node.text.strip():
+                        _inspect_cell_value(
+                            node, node.text, transform, inspect_structure, grouped_styles
+                        )
             elif cell.get("t") == "str" and (
                 token := excel_numbers.NUMBER_TOKEN.fullmatch(node.text or "")
             ):
                 _inspect_number_token(node, cell, transform, explicit=token[1] == "N")
+                if transform_number is not None:
+                    excel.recalculate = True
             elif node.text and node.text.strip():
                 _inspect_cell_value(node, node.text, transform, inspect_structure, grouped_styles)
         elif (
@@ -1658,7 +1902,7 @@ def _xml(
                 node.text = _apply(node.text, edits)
         if node.tail and node.tail.strip():
             transform(node.tail, False)
-    return etree.tostring(root, encoding="UTF-8", xml_declaration=True)
+    return _serialize_xml(root)
 
 
 def rewrite(

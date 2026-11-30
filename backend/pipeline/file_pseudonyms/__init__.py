@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from pipeline.file_pseudonyms.editor_terms import EditorTerms
-from pipeline.file_pseudonyms.excel_numbers import NUMBER_TOKEN, NumericCell
+from pipeline.file_pseudonyms.excel_numbers import NUMBER_TOKEN, NumberAction, NumericCell
 from pipeline.file_pseudonyms.formats import MAX_BYTES, Edits, FileProtectionError, Span, rewrite
 
 TOKEN = re.compile(r"\[FILE_PII_(?:XLSX[DN]_)?[0-9a-f]{32}\]")
@@ -200,7 +200,7 @@ def mask(
         spans = ((0, len(text)),) if sensitive else ()
         transform(text, False, detector, value=value, raw_spans=spans)
 
-    def transform_number(number: NumericCell) -> str | None:
+    def transform_number(number: NumericCell) -> NumberAction | None:
         nonlocal changed
         matched = number.has_identifier
         for views, detector in (
@@ -212,13 +212,18 @@ def mask(
                 matched |= next(iter(_verified_spans(text, detector)), None) is not None
                 if editor_terms is not None:
                     matched |= bool(editor_terms.spans(text))
+        if number.cache and (matched or number.opaque_display):
+            changed += 1
+            return NumberAction(clear_cache=True)
         if number.opaque_display:
             raise FileProtectionError("숫자 셀의 표시 서식을 검사할 수 없습니다.")
         if matched and not number.editable:
             raise FileProtectionError("안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.")
         if matched:
             changed += 1
-            return working.put(number.raw, number_kind="N" if number.explicit else "D")
+            return NumberAction(
+                token=working.put(number.raw, number_kind="N" if number.explicit else "D")
+            )
         return None
 
     def scan_header(text: str) -> Iterable[Span]:
@@ -398,11 +403,7 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
         edits = []
         for match in TOKEN.finditer(text):
             value = vault.entries.get(match[0]) if mutable else None
-            if (
-                value is None
-                or bool(NUMBER_TOKEN.fullmatch(match[0])) != number_token
-                or _crosses_boundary(match, run_boundaries)
-            ):
+            if value is None or _crosses_boundary(match, run_boundaries):
                 unresolved += 1
             else:
                 changed += 1

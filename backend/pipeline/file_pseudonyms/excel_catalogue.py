@@ -194,6 +194,8 @@ _COLOR = {
     "tint": partial(exact_decimal, maximum=Decimal(1)),
 }
 _WORKBOOK = _qpath("workbook")
+_DEFINED_NAME = _WORKBOOK + _qpath("definedNames", "definedName")
+_WORKBOOK_SHEET = _WORKBOOK + _qpath("sheets", "sheet")
 _STYLES = _qpath("styleSheet")
 _WORKSHEET = _qpath("worksheet")
 _ROW = _WORKSHEET + _qpath("sheetData", "row")
@@ -228,7 +230,7 @@ _ATTRIBUTES: dict[ElementPath, AttributeRules] = {
         "refMode": partial(_literal, frozenset({"A1", "R1C1"})),
         "fullCalcOnLoad": _BOOL,
     },
-    _WORKBOOK + _qpath("sheets", "sheet"): {"sheetId": partial(_uint, minimum=1, maximum=_UINT32)},
+    _WORKBOOK_SHEET: {"sheetId": partial(_uint, minimum=1, maximum=_UINT32)},
     _X15_WORKBOOK_PR: {"chartTrackingRefBase": _BOOL},
     _WORKBOOK_PROTECTION: {
         "workbookHashValue": _hash_value,
@@ -324,7 +326,7 @@ _EXT_PATH = _qpath("extLst", "ext")
 _TAGS = (
     {path[-1] for path in (*_ATTRIBUTES, *_BUILTIN_NAMES)}
     | {tag for extensions in _EXTENSIONS.values() for tag in extensions.values()}
-    | {X + "ext", X + "name"}
+    | {X + "ext", X + "name", X + "definedName"}
 )
 _PART_ROOT = {"xl/workbook.xml": _WORKBOOK[0], "xl/styles.xml": _STYLES[0]}
 
@@ -379,6 +381,14 @@ def catalogue_path(part: str, node: etree._Element) -> ElementPath:
 
 def is_worksheet_cell(path: ElementPath) -> bool:
     return path == _CELL_PATH
+
+
+def is_workbook_sheet(path: ElementPath) -> bool:
+    return path == _WORKBOOK_SHEET
+
+
+def is_defined_name(path: ElementPath) -> bool:
+    return path == _DEFINED_NAME
 
 
 def cell_column(address: str) -> int | None:
