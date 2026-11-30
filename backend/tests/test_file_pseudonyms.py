@@ -961,7 +961,9 @@ def _assert_no_private_zip_text(archive: ZipFile, fragments: tuple[str, ...]) ->
         for fragment in fragments:
             assert fragment not in member.filename
             for encoding in ("utf-8", "utf-16-le", "utf-16-be"):
-                assert fragment.encode(encoding) not in raw, (member.filename, fragment, encoding)
+                if fragment.encode(encoding) in raw:
+                    decoded = TOKEN.sub("", raw.decode(encoding, errors="ignore"))
+                    assert fragment not in decoded, (member.filename, fragment, encoding)
     assert not archive.comment
 
 
@@ -2103,7 +2105,7 @@ def test_word_author_comment_and_tracked_change_stay_protected(
             assert private in original.read(name)
 
 
-def test_workbook_grouped_numeric_cell_still_blocks_a_structured_identifier(
+def test_workbook_grouped_numeric_cell_still_protects_a_structured_identifier(
     office_detectors: tuple[Detector, Detector],
 ) -> None:
     data = (_FIXTURES / "master.xlsx").read_bytes()
@@ -2113,9 +2115,12 @@ def test_workbook_grouped_numeric_cell_still_blocks_a_structured_identifier(
     data = _with_office_parts(data, {name: sheet.replace(b">12000<", b">9001011234567<")})
     detector, structure_detector = office_detectors
     vault = Vault()
-    with pytest.raises(FileProtectionError, match="안전하게 바꿀 수 없는"):
-        mask(data, ".xlsx", detect=detector, vault=vault, detect_structure=structure_detector)
-    assert not vault.entries
+    prepared, _ = restore(data, ".xlsx", vault=Vault())
+    copy, report = mask(
+        data, ".xlsx", detect=detector, vault=vault, detect_structure=structure_detector
+    )
+    assert report.changed == 1
+    assert restore(copy, ".xlsx", vault=vault)[0] == prepared
 
 
 def test_hwpx_blocks_private_values_from_uneditable_metadata(
@@ -2898,6 +2903,24 @@ def test_xlsx_catalogue_keeps_product_rules_and_room_terms(
     source = _xlsx_catalogue_sample(part, element, key, value)
     vault = Vault()
     terms = {term: "TERM"} if term is not None else {}
+    if key == "#text":
+        copy, report = service._operate(
+            FileProtectionInput(operation="mask", format="xlsx", data=""), source, vault, terms
+        )
+        assert copy and report.changed == 1
+        service._operate(
+            FileProtectionInput(operation="verify", format="xlsx", data=""), copy, vault, terms
+        )
+        source, _ = restore(source, ".xlsx", vault=Vault())
+        assert restore(copy, ".xlsx", vault=vault)[0] == source
+        with pytest.raises(FileProtectionError, match="가려지지 않은 값"):
+            service._operate(
+                FileProtectionInput(operation="verify", format="xlsx", data=""),
+                source,
+                vault,
+                terms,
+            )
+        return
     with pytest.raises(FileProtectionError, match="안전하게 바꿀 수 없는"):
         service._operate(
             FileProtectionInput(operation="mask", format="xlsx", data=""), source, vault, terms
@@ -3006,3 +3029,158 @@ def test_xlsx_catalogue_scopes_extension_ids_to_the_declared_child(child_uri: st
     else:
         data, _ = mask(source, ".xlsx", detect=general_ner, detect_structure=_find, vault=Vault())
         verify(data, ".xlsx", detect=general_ner, detect_structure=_find, vault=Vault())
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "1012345678",
+        "1098765432",
+        "212345678",
+        "315551234",
+        "7012345678",
+        "123456789012",
+        "20231234",
+        "900101.1234567",
+    ],
+)
+def test_xlsx_numeric_identifier_is_masked_and_restored_as_number(
+    value: str, pinned_ner_manifest: None
+) -> None:
+    source = _xlsx_catalogue_sample(_SHEET, "sheetData/row/c/v", "#text", value)
+    source, _ = restore(source, ".xlsx", vault=Vault())
+    mask_request = FileProtectionInput(operation="mask", format="xlsx", data="")
+    verify_request = FileProtectionInput(operation="verify", format="xlsx", data="")
+    vault = Vault()
+    copy, report = service._operate(mask_request, source, vault, {})
+    assert copy and report.changed == 1
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert value.encode() not in archive.read(_SHEET)
+    service._operate(verify_request, copy, vault, {})
+    with pytest.raises(FileProtectionError):
+        service._operate(verify_request, copy, Vault(), {})
+    with pytest.raises(FileProtectionError):
+        service._operate(verify_request, source, Vault(), {})
+    assert restore(copy, ".xlsx", vault=vault)[0] == source
+
+
+def test_xlsx_numeric_ordinary_seven_digit_value_is_preserved(pinned_ner_manifest: None) -> None:
+    source = _xlsx_catalogue_sample(_SHEET, "sheetData/row/c/v", "#text", "1234567")
+    source, _ = restore(source, ".xlsx", vault=Vault())
+    copy, report = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, Vault(), {}
+    )
+    assert copy == source and report.changed == 0
+
+
+def test_xlsx_telephone_in_typed_window_width_is_blocked(pinned_ner_manifest: None) -> None:
+    source = _xlsx_catalogue_sample(
+        "xl/workbook.xml", "bookViews/workbookView", "windowWidth", "1012345678"
+    )
+    source, _ = restore(source, ".xlsx", vault=Vault())
+    for op in ("mask", "verify"):
+        with pytest.raises(FileProtectionError):
+            service._operate(
+                FileProtectionInput(operation=op, format="xlsx", data=""), source, Vault(), {}
+            )
+
+
+def test_xlsx_catalogue_verify_rejects_unremoved_revision_record() -> None:
+    source, _ = restore(_workbook_revision_sample(), ".xlsx", vault=Vault())
+    with pytest.raises(FileProtectionError, match="새 가명 사본"):
+        verify(source, ".xlsx", detect=_find, detect_structure=_find, vault=Vault())
+
+
+@pytest.mark.parametrize("unsupported", [False, True])
+def test_xlsx_custom_numeric_display_applies_protection(
+    unsupported: bool, pinned_ner_manifest: None
+) -> None:
+    source = _xlsx_catalogue_sample(_SHEET, "sheetData/row/c/v", "#text", "1234567")
+    with ZipFile(io.BytesIO(source)) as archive:
+        styles = etree.fromstring(archive.read("xl/styles.xml"))
+        sheet = etree.fromstring(archive.read(_SHEET))
+    fmt = etree.SubElement(styles.find(_X + "numFmts"), _X + "numFmt")
+    fmt.set("numFmtId", "164")
+    fmt.set("formatCode", "[Red]000-0000-0000" if unsupported else "000-0000-0000")
+    styles.find(f"{_X}cellXfs/{_X}xf[2]").set("numFmtId", "164")
+    next(sheet.iter(_X + "c")).attrib.pop("t")
+    source = _with_office_parts(
+        source, {"xl/styles.xml": etree.tostring(styles), _SHEET: etree.tostring(sheet)}
+    )
+    source, _ = restore(source, ".xlsx", vault=Vault())
+    vault = Vault()
+    request = FileProtectionInput(operation="mask", format="xlsx", data="")
+    if unsupported:
+        with pytest.raises(FileProtectionError):
+            service._operate(request, source, vault, {})
+        return
+    copy, report = service._operate(request, source, vault, {})
+    assert copy and report.changed == 1
+    assert restore(copy, ".xlsx", vault=vault)[0] == source
+
+
+@pytest.mark.parametrize(
+    ("part", "element", "key", "value"),
+    [
+        ("xl/workbook.xml", "sheets/sheet", "sheetId", "499"),
+        ("xl/styles.xml", "borders/border/left", "style", "mediumDashDotDot"),
+        (_SHEET, "sheetData/row", "spans", "1:11"),
+        (_SHEET, "sheetViews/sheetView", "zoomScale", "367"),
+        (_SHEET, "sheetViews/sheetView/selection", "sqref", "B12:G30 C7"),
+    ],
+)
+def test_xlsx_catalogue_r1_additions_use_only_structured_checks(
+    part: str, element: str, key: str, value: str
+) -> None:
+    source = _xlsx_catalogue_sample(part, element, key, value)
+
+    def general(text: str) -> list[tuple[int, int]]:
+        return [(0, len(text))] if text == value else []
+
+    data, _ = mask(source, ".xlsx", detect=general, detect_structure=_find, vault=Vault())
+    verify(data, ".xlsx", detect=general, detect_structure=_find, vault=Vault())
+
+
+@pytest.mark.parametrize("tag", ["stock", "invalid", "unknown"])
+def test_xlsx_theme_only_trusts_registered_shapes_and_font_names(tag: str) -> None:
+    source = (_FIXTURES / "master.xlsx").read_bytes()
+    part = "xl/theme/theme1.xml"
+    drawing = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    root = etree.Element(drawing + "theme")
+    node = root
+    for name in ("themeElements", "fontScheme", "majorFont", "latin"):
+        node = etree.SubElement(node, drawing + name)
+    value = "Tahoma" if tag != "unknown" else "owner@example.test"
+    node.set("typeface", value)
+    node.set("panose", "ffff" if tag == "invalid" else "020b0604020202020204")
+    source = _with_office_parts(source, {part: etree.tostring(root)})
+
+    def general(text: str) -> list[tuple[int, int]]:
+        return [(0, len(text))] if text == value else []
+
+    if tag == "stock":
+        data, _ = mask(source, ".xlsx", detect=general, detect_structure=_find, vault=Vault())
+        verify(data, ".xlsx", detect=general, detect_structure=_find, vault=Vault())
+    else:
+        with pytest.raises(FileProtectionError):
+            mask(source, ".xlsx", detect=general, detect_structure=_find, vault=Vault())
+
+
+def test_xlsx_protection_hash_checks_decoded_printable_payload() -> None:
+    private = b"owner@example.test".ljust(64, b"\x00")
+    digest = base64.b64encode(private).decode()
+    source = _xlsx_catalogue_sample(
+        "xl/workbook.xml", "workbookProtection", "workbookHashValue", digest
+    )
+    part = "xl/workbook.xml"
+    with ZipFile(io.BytesIO(source)) as archive:
+        root = etree.fromstring(archive.read(part))
+    root.find(_X + "workbookProtection").set("workbookAlgorithmName", "SHA-512")
+    source = _with_office_parts(source, {part: etree.tostring(root)})
+
+    def general(text: str) -> list[tuple[int, int]]:
+        needle = "owner@example.test"
+        return [(text.index(needle), text.index(needle) + len(needle))] if needle in text else []
+
+    with pytest.raises(FileProtectionError, match="안전하게 바꿀 수 없는"):
+        mask(source, ".xlsx", detect=general, detect_structure=_find, vault=Vault())
