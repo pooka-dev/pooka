@@ -8,11 +8,14 @@ from uuid import uuid4
 
 from pipeline.file_pseudonyms.editor_terms import EditorTerms, forced_authors
 from pipeline.file_pseudonyms.errors import FileProtectionError, unsupported
+from pipeline.file_pseudonyms.excel_parts import ABS_PATH_FIELD, MAX_PATH_LENGTH, _path_values
 from pipeline.file_pseudonyms.excel_path_terms import ExcelPathTerms
 from pipeline.file_pseudonyms.formats import MAX_BYTES, EditorMetadata, Edits, Span, rewrite
 
 TOKEN = re.compile(r"\[FILE_PII_[0-9a-f]{32}\]")
 RESERVED = re.compile(r"\[\s*file[ _-]*pii", re.IGNORECASE)
+_XLSX_PATH_PREFIX = "pooka-xlsx-path-v1:"
+XLSX_PATH_REFERENCE = re.compile(_XLSX_PATH_PREFIX + r"[0-9a-f]{32}")
 Detector = Callable[[str], Sequence[tuple[int, int]]]
 TermCheck = Callable[[str], bool]
 _MAX_VALUES = 8192
@@ -29,11 +32,23 @@ class Report:
 class Vault:
     """A room-owned mapping. Ciphertext persistence and locking are app responsibilities."""
 
-    def __init__(self, entries: dict[str, str] | None = None) -> None:
+    def __init__(
+        self, entries: dict[str, str] | None = None, *, excel_paths: dict[str, str] | None = None
+    ) -> None:
         self.entries = dict(entries or {})
-        if len(self.entries) > _MAX_VALUES or any(
-            not TOKEN.fullmatch(token) or not value or len(value) > _MAX_TEXT
-            for token, value in self.entries.items()
+        self.excel_paths = dict(excel_paths or {})
+        if (
+            len(self.entries) + len(self.excel_paths) > _MAX_VALUES
+            or any(
+                not TOKEN.fullmatch(token) or not value or len(value) > _MAX_TEXT
+                for token, value in self.entries.items()
+            )
+            or any(
+                not XLSX_PATH_REFERENCE.fullmatch(reference)
+                or not path
+                or len(path) > MAX_PATH_LENGTH
+                for reference, path in self.excel_paths.items()
+            )
         ):
             raise FileProtectionError("잘못된 복원 정보입니다.")
         self._by_value = {value: token for token, value in self.entries.items()}
@@ -41,12 +56,31 @@ class Vault:
     def put(self, value: str) -> str:
         token = self._by_value.get(value)
         if token is None:
-            if len(self.entries) >= _MAX_VALUES:
-                raise FileProtectionError("방의 파일 복원 한도에 도달했습니다.")
+            self._check_capacity()
             token = f"[FILE_PII_{uuid4().hex}]"
             self.entries[token] = value
             self._by_value[value] = token
         return token
+
+    def remember_excel_path(self, path: str) -> bytes:
+        self._check_capacity()
+        reference = _XLSX_PATH_PREFIX + uuid4().hex
+        self.excel_paths[reference] = path
+        return reference.encode("ascii")
+
+    def _check_capacity(self) -> None:
+        if len(self.entries) + len(self.excel_paths) >= _MAX_VALUES:
+            raise FileProtectionError("방의 파일 복원 한도에 도달했습니다.")
+
+
+def _excel_path_terms(comment: bytes, vault: Vault) -> ExcelPathTerms | None:
+    if not comment.startswith(_XLSX_PATH_PREFIX.encode("ascii")):
+        return None
+    reference = comment.decode("ascii", errors="replace")
+    path = vault.excel_paths.get(reference)
+    if path is None:
+        raise unsupported(ABS_PATH_FIELD)
+    return ExcelPathTerms(_path_values(path))
 
 
 def _verified_spans(text: str, detect: Detector) -> Iterable[tuple[int, int]]:
@@ -125,13 +159,14 @@ def mask(
     _check_size(data)
     changed = 0
     inspected = 0
-    working = Vault(vault.entries)
+    working = Vault(vault.entries, excel_paths=vault.excel_paths)
     removed_parts: tuple[str, ...] = ()
     editor_terms: EditorTerms | None = None
     path_terms: ExcelPathTerms | None = None
+    path_reference = b""
 
     def record_metadata(metadata: EditorMetadata) -> None:
-        nonlocal removed_parts, editor_terms, path_terms
+        nonlocal removed_parts, editor_terms, path_terms, path_reference
         removed_parts = tuple(metadata.removed_parts)
         values = forced_authors(
             metadata.removed_authors + metadata.core_authors, metadata.application
@@ -141,6 +176,16 @@ def mask(
             editor_terms = EditorTerms(values)
         if metadata.path_values is not None:
             path_terms = ExcelPathTerms(metadata.path_values)
+            path_reference = working.remember_excel_path(metadata.path_values.paths[0])
+
+    def write_xlsx_reference(comment: bytes) -> bytes:
+        nonlocal path_terms
+        if existing := _excel_path_terms(comment, working):
+            if path_reference:
+                raise unsupported(ABS_PATH_FIELD)
+            path_terms = existing
+            return comment
+        return path_reference
 
     def check_input(text: str) -> None:
         nonlocal inspected
@@ -232,6 +277,7 @@ def mask(
             scan_header=scan_header,
             observe_editor_metadata=record_metadata,
             remove_xlsx_printer_settings=remove_xlsx_printer_settings,
+            xlsx_comment=write_xlsx_reference,
         )
         verify(
             result,
@@ -241,13 +287,13 @@ def mask(
             detect_structure=detect_structure,
             has_protected_term=has_protected_term,
             _editor_terms=editor_terms,
-            _path_terms=path_terms,
         )
     finally:
         if editor_terms is not None:
             editor_terms.close()
     vault.entries = working.entries
     vault._by_value = working._by_value
+    vault.excel_paths = working.excel_paths
     return result, Report(changed, 0, removed_parts)
 
 
@@ -260,11 +306,11 @@ def verify(
     detect_structure: Detector | None = None,
     has_protected_term: TermCheck | None = None,
     _editor_terms: EditorTerms | None = None,
-    _path_terms: ExcelPathTerms | None = None,
 ) -> None:
     """Reparse the exact candidate output and reject residual values and foreign tokens."""
     _check_size(data)
     editor_terms = _editor_terms
+    path_terms: ExcelPathTerms | None = None
 
     def recover_authors(metadata: EditorMetadata) -> None:
         nonlocal editor_terms
@@ -285,6 +331,11 @@ def verify(
             if values := forced_authors(originals, metadata.application):
                 editor_terms = EditorTerms(values)
 
+    def read_xlsx_reference(comment: bytes) -> bytes:
+        nonlocal path_terms
+        path_terms = _excel_path_terms(comment, vault)
+        return comment if path_terms is not None else b""
+
     def check_plain(
         text: str,
         detector: Detector,
@@ -295,8 +346,8 @@ def verify(
     ) -> None:
         if value and editor_terms is not None:
             editor_terms.reject_residue(text)
-        if path_value and _path_terms is not None:
-            _path_terms.reject_residue(text)
+        if path_value and path_terms is not None:
+            path_terms.reject_residue(text)
         _inspect_plain(text, detector, run_boundaries)
 
     def inspect(
@@ -375,6 +426,7 @@ def verify(
             scan_header=scan_header,
             observe_editor_metadata=recover_authors,
             inspect_preview=inspect_preview,
+            xlsx_comment=read_xlsx_reference,
         )
     finally:
         if editor_terms is not None and _editor_terms is None:

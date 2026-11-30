@@ -5,13 +5,14 @@ import hmac
 import json
 import os
 import secrets
+from itertools import chain
 from uuid import UUID
 
 from cryptography.fernet import InvalidToken
 
 from app.core.crypto import decrypt_value, is_encrypted
 from app.core.exceptions import BadRequestError
-from pipeline.file_pseudonyms import TOKEN, Vault
+from pipeline.file_pseudonyms import TOKEN, XLSX_PATH_REFERENCE, Vault
 
 if os.environ.get("POOKA_BUNDLED_VEILKIT") == "1":
     from veilkit._keyset_crypto import _KEY_SALT_BYTES, _KeysetCipher
@@ -44,29 +45,31 @@ def _legacy_entries(ciphertext: str, room: UUID, secret: str) -> dict[str, str]:
     return entries
 
 
-def _open(ciphertext: str, room: UUID, revision: int, secret: str) -> dict[str, str]:
+def _open(ciphertext: str, room: UUID, revision: int, secret: str) -> Vault:
     encoded = ciphertext.removeprefix(_PREFIX)
     data = base64.b64decode(encoded, validate=True)
     salt, payload = data[:_KEY_SALT_BYTES], data[_KEY_SALT_BYTES:]
     entries: dict[str, str] = {}
+    paths: dict[str, str] = {}
     for _, original in _cipher(secret, salt).open(_keyset_id(room, revision), payload):
         match = TOKEN.match(original)
-        if match is None or match[0] in entries:
+        if match is not None and match[0] not in entries:
+            entries[match[0]] = original[match.end() :]
+            continue
+        reference = XLSX_PATH_REFERENCE.match(original)
+        if reference is None or reference[0] in paths:
             raise ValueError
-        entries[match[0]] = original[match.end() :]
-    return entries
+        paths[reference[0]] = original[reference.end() :]
+    return Vault(entries, excel_paths=paths)
 
 
 def load_vault(ciphertext: str, *, room: UUID, revision: int, secret: str) -> Vault:
     try:
         if not is_encrypted(ciphertext) or len(ciphertext) > _MAX_CIPHERTEXT:
             raise ValueError
-        entries = (
-            _open(ciphertext, room, revision, secret)
-            if ciphertext.startswith(_PREFIX)
-            else _legacy_entries(ciphertext, room, secret)
-        )
-        return Vault(entries)
+        if ciphertext.startswith(_PREFIX):
+            return _open(ciphertext, room, revision, secret)
+        return Vault(_legacy_entries(ciphertext, room, secret))
     except (InvalidToken, ValueError, KeyError, TypeError, RecursionError):
         raise BadRequestError(
             message="이 방의 복원 정보를 열 수 없습니다. 앱 저장소를 확인하세요."
@@ -75,9 +78,8 @@ def load_vault(ciphertext: str, *, room: UUID, revision: int, secret: str) -> Va
 
 def seal_vault(vault: Vault, *, room: UUID, revision: int, secret: str) -> str:
     salt = secrets.token_bytes(_KEY_SALT_BYTES)
-    entries = tuple(
-        (ordinal, token + value) for ordinal, (token, value) in enumerate(vault.entries.items(), 1)
-    )
+    records = chain(vault.entries.items(), vault.excel_paths.items())
+    entries = tuple((ordinal, key + value) for ordinal, (key, value) in enumerate(records, 1))
     try:
         payload = _cipher(secret, salt).seal(_keyset_id(room, revision), entries)
     except ValueError:

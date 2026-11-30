@@ -153,6 +153,7 @@ class FilePseudonymService:
             else Vault()
         )
         previous_entries = vault.entries
+        previous_paths = vault.excel_paths
 
         terms, _ = await room_dictionary(self.db, self.room)
         async with _DETECTION_SLOT:
@@ -162,7 +163,9 @@ class FilePseudonymService:
                 raise BadRequestError(message=str(exc), code="FILE_PROTECTION_REJECTED") from exc
         if output is not None and len(output) > _MAX_UPLOAD:
             raise BadRequestError(message="가명 처리한 파일이 저장 한도인 3 MiB를 넘습니다.")
-        if request.operation == "mask" and vault.entries != previous_entries:
+        if request.operation == "mask" and (
+            vault.entries != previous_entries or vault.excel_paths != previous_paths
+        ):
             ciphertext = seal_vault(
                 vault, room=self.room, revision=(revision or 0) + 1, secret=settings.SECRET_KEY
             )

@@ -702,6 +702,7 @@ def _parts(
     observe_editor_metadata: ObserveEditorMetadata | None,
     inspect_preview: Callable[[str], None] | None,
     remove_xlsx_printer_settings: bool,
+    xlsx_comment: Callable[[bytes], bytes] | None,
 ) -> bytes:
     required, part_pattern = _PARTS[suffix]
     output = io.BytesIO()
@@ -780,6 +781,7 @@ def _parts(
         if suffix == ".xlsx":
 
             def read_xlsx_part(name: str) -> bytes:
+                # Resave validation consumes the already-cleaned package declarations.
                 root = roots.get(name)
                 return read_part(name) if root is None else etree.tostring(root, encoding="UTF-8")
 
@@ -787,6 +789,7 @@ def _parts(
                 read_xlsx_part, names, _ID, remove_printers=remove_xlsx_printer_settings
             )
             updated = resave.updated
+            # Resave edits take precedence over cached XML used by the optional-part checks.
             for name in updated:
                 roots.pop(name, None)
             removed_parts.extend(resave.removed)
@@ -825,6 +828,8 @@ def _parts(
                     path_values,
                 )
             )
+        if suffix == ".xlsx" and xlsx_comment is not None:
+            target.comment = xlsx_comment(source.comment)
 
         grouped_styles = (
             _grouped_integer_styles(read_part("xl/styles.xml"))
@@ -2017,6 +2022,7 @@ def rewrite(
     observe_editor_metadata: ObserveEditorMetadata | None = None,
     inspect_preview: Callable[[str], None] | None = None,
     remove_xlsx_printer_settings: bool = True,
+    xlsx_comment: Callable[[bytes], bytes] | None = None,
 ) -> bytes:
     suffix = suffix.lower()
     try:
@@ -2062,6 +2068,7 @@ def rewrite(
                 observe_editor_metadata=observe_editor_metadata,
                 inspect_preview=inspect_preview,
                 remove_xlsx_printer_settings=remove_xlsx_printer_settings,
+                xlsx_comment=xlsx_comment,
             )
     except (
         UnicodeError,

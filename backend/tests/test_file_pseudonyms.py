@@ -38,6 +38,7 @@ from app.services.protected_runtime.ner import active_profile, ner_spans
 from app.services.protected_runtime.ner_bundle import MANIFEST_SHA256
 from pipeline.file_pseudonyms import (
     TOKEN,
+    XLSX_PATH_REFERENCE,
     Detector,
     FileProtectionError,
     Vault,
@@ -348,6 +349,44 @@ def _edit_xlsx_part(data: bytes, part: str, old: bytes, new: bytes) -> bytes:
         contents = archive.read(part)
     assert old in contents
     return _with_office_parts(data, {part: contents.replace(old, new, 1)})
+
+
+def _xlsx_with_residual_account(data: bytes) -> bytes:
+    output = io.BytesIO()
+    with ZipFile(io.BytesIO(data)) as source, ZipFile(output, "w") as target:
+        target.comment = source.comment
+        for name in source.namelist():
+            contents = source.read(name)
+            if name == _SHEET:
+                assert b">public-control<" in contents
+                contents = contents.replace(b">public-control<", b">preQzSyntheticAcct88<")
+            target.writestr(ZipInfo(name), contents, ZIP_DEFLATED)
+    return output.getvalue()
+
+
+def test_standalone_xlsx_verify_checks_a_retained_path_with_no_masked_cells() -> None:
+    source = _native_path_workbook(_MAC_SAVE_PATH, repeats=("public-control",))
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=lambda _: [], vault=vault)
+    assert report.changed == 0 and report.removed_parts == (_ABS_PATH,)
+    assert not vault.entries
+    verify(copy, ".xlsx", detect=lambda _: [], vault=vault)
+    with pytest.raises(FileProtectionError, match=r"가려지지 않은 값.*absPath"):
+        verify(_xlsx_with_residual_account(copy), ".xlsx", detect=lambda _: [], vault=vault)
+    with pytest.raises(FileProtectionError, match="absPath"):
+        verify(copy, ".xlsx", detect=lambda _: [], vault=Vault())
+    restored, _ = restore(copy, ".xlsx", vault=vault)
+    with ZipFile(io.BytesIO(copy)) as protected, ZipFile(io.BytesIO(restored)) as returned:
+        assert _EDITOR_ACCOUNT.encode() not in protected.comment
+        assert not returned.comment and b"absPath" not in returned.read(_WORKBOOK)
+
+    unrelated, _ = mask(
+        _editor_workbook(repeats=("preQzSyntheticAcct88",)),
+        ".xlsx",
+        detect=lambda _: [],
+        vault=vault,
+    )
+    verify(unrelated, ".xlsx", detect=lambda _: [], vault=vault)
 
 
 def _native_path_workbook(path: str, *, repeats: tuple[str, ...] = ()) -> bytes:
@@ -1834,8 +1873,12 @@ def test_excel_resave_masks_path_account_and_core_author_in_cells_and_header() -
         "희령",
     }
     assert TOKEN.sub("[T]", _header_text(copy, "oddHeader")) == "&C[T]&B[T] [T]&I[T]이"
+    (reference,) = vault.excel_paths
+    assert XLSX_PATH_REFERENCE.fullmatch(reference)
     with ZipFile(io.BytesIO(copy)) as archive:
-        _assert_no_private_zip_text(archive, (_EDITOR_ACCOUNT, author, _MAC_SAVE_PATH))
+        _assert_no_private_zip_text(
+            archive, (_EDITOR_ACCOUNT, author, _MAC_SAVE_PATH), comment=reference.encode("ascii")
+        )
         sheet = etree.fromstring(archive.read(_SHEET))
         assert TOKEN.sub("[T]", sheet.findtext(f'.//{_X}c[@r="D4"]/{_X}v')) == "[T] [T]이"
     verify(copy, ".xlsx", detect=no_detection, vault=vault)
@@ -2525,7 +2568,9 @@ def _hwpx_editor_sample(preview: bytes, variant: str = "canonical") -> bytes:
     return _with_office_parts(data, parts)
 
 
-def _assert_no_private_zip_text(archive: ZipFile, fragments: tuple[str, ...]) -> None:
+def _assert_no_private_zip_text(
+    archive: ZipFile, fragments: tuple[str, ...], *, comment: bytes = b""
+) -> None:
     for member in archive.infolist():
         assert not member.comment and not member.extra
         raw = archive.read(member)
@@ -2533,7 +2578,8 @@ def _assert_no_private_zip_text(archive: ZipFile, fragments: tuple[str, ...]) ->
             assert fragment not in member.filename
             for encoding in ("utf-8", "utf-16-le", "utf-16-be"):
                 assert fragment.encode(encoding) not in raw, (member.filename, fragment, encoding)
-    assert not archive.comment
+    assert archive.comment == comment
+    assert all(fragment.encode() not in archive.comment for fragment in fragments)
 
 
 _XLSX_THUMB = "docProps/thumbnail.png"
@@ -4571,6 +4617,37 @@ async def test_pseudonym_http_export_restore_is_encrypted_and_room_scoped(
     assert (await client.delete(f"/api/v1/conversations/{room.id}")).status_code == 204
     with closing(sqlite3.connect(sqlite_db_path)) as connection:
         assert connection.execute("SELECT ciphertext FROM file_pseudonym_vaults").fetchone() is None
+
+
+@pytest.mark.anyio
+async def test_standalone_xlsx_verify_loads_path_terms_from_the_room_keyset(
+    protected_room, sqlite_db_path, monkeypatch
+) -> None:
+    client, room, second, *_ = protected_room
+    route = f"/api/v1/conversations/{room.id}/file-pseudonyms"
+    other_route = f"/api/v1/conversations/{second.id}/file-pseudonyms"
+    monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
+    monkeypatch.setattr(service, "ensure_ner_profile", lambda *_: None)
+    monkeypatch.setattr(service, "_detected_spans", lambda *_, **__: [])
+    source = _native_path_workbook(_MAC_SAVE_PATH, repeats=("public-control",))
+    result = await client.post(route, json={**_body("mask", source), "format": "xlsx"})
+    assert result.status_code == 200, result.text
+    assert result.json()["changed"] == 0
+    copy = base64.b64decode(result.json()["data"])
+
+    with closing(sqlite3.connect(sqlite_db_path)) as connection:
+        row = connection.execute("SELECT ciphertext FROM file_pseudonym_vaults").fetchone()
+        assert row is not None and row[0].startswith("enc:veilkit-v1:")
+        assert _EDITOR_ACCOUNT not in row[0]
+    verified = await client.post(route, json={**_body("verify", copy), "format": "xlsx"})
+    assert verified.status_code == 200, verified.text
+    rejected = await client.post(
+        route, json={**_body("verify", _xlsx_with_residual_account(copy)), "format": "xlsx"}
+    )
+    assert rejected.status_code == 400 and "absPath" in rejected.json()["error"]["message"]
+    assert rejected.json()["error"]["code"] == "FILE_PROTECTION_REJECTED"
+    wrong_room = await client.post(other_route, json={**_body("verify", copy), "format": "xlsx"})
+    assert wrong_room.status_code == 400 and "absPath" in wrong_room.json()["error"]["message"]
 
 
 @pytest.mark.anyio

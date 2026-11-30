@@ -26,6 +26,7 @@ _WORKBOOK_RELS = "xl/_rels/workbook.xml.rels"
 CALC_CHAIN = "xl/calcChain.xml"
 SHEET_METADATA = "xl/metadata.xml"
 ABS_PATH_FIELD = _WORKBOOK + "#absPath"
+MAX_PATH_LENGTH = 1024
 PRINTER = re.compile(r"xl/printerSettings/printerSettings[0-9]{1,8}\.bin")
 SHEET_RELS = re.compile(r"xl/worksheets/_rels/(sheet[0-9]+\.xml)\.rels")
 _SHEET = re.compile(r"xl/worksheets/sheet[0-9]+\.xml")
@@ -287,7 +288,11 @@ def _local_path(url: str) -> tuple[str, list[str]]:
 
 
 def _path_values(url: str) -> EditorPathValues:
-    if len(url) > 1024 or url != url.strip() or any(category(char).startswith("C") for char in url):
+    if (
+        len(url) > MAX_PATH_LENGTH
+        or url != url.strip()
+        or any(category(char).startswith("C") for char in url)
+    ):
         raise unsupported(ABS_PATH_FIELD)
     excluded_components: frozenset[str] = frozenset()
     if url.startswith("https://"):
