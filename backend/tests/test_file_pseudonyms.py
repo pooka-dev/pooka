@@ -7332,6 +7332,7 @@ def _replace_qualified_part(data: bytes, part: str, old: bytes, new: bytes) -> b
     ("fmt", "attribute", "public_value", "detected_value", "invalid_value"),
     [
         ("docx", "w:val", "Footer", "Footer", "Footer Outside"),
+        ("docx", "w:val", "Title", "Title", "Title Outside"),
         ("hwpx", "xmlVersion", "1.4", "1.4", "1.4 Outside"),
         ("hwpx", "buildNumber", "1", "1", "1 Outside"),
     ],
@@ -7418,6 +7419,27 @@ def test_qualification_validates_structural_values_before_skipping_repeats(
         mask(source, suffix, detect=detect_field, detect_structure=detect_field, vault=Vault())
     with pytest.raises(FileProtectionError):
         verify(issued, suffix, detect=detect_field, detect_structure=detect_field, vault=vault)
+
+
+def test_qualification_only_exempts_registered_stock_font() -> None:
+    _require_office_qualification()
+    source = _docx(
+        '<w:p><w:r><w:rPr><w:rFonts w:ascii="Arial"/></w:rPr><w:t>seed Arial</w:t></w:r></w:p>'
+    )
+
+    def detect(text: str) -> list[tuple[int, int]]:
+        return [(5, len(text))] if text == "seed Arial" else []
+
+    vault = Vault()
+    issued, _ = mask(source, ".docx", detect=detect, vault=vault)
+    verify(issued, ".docx", detect=detect, vault=vault)
+    with ZipFile(io.BytesIO(issued)) as archive:
+        assert b'w:ascii="Arial"' in archive.read("word/document.xml")
+    tampered = _replace_qualified_part(
+        issued, "word/document.xml", b'w:ascii="Arial"', b'w:ascii="Arial Outside"'
+    )
+    with pytest.raises(FileProtectionError):
+        verify(tampered, ".docx", detect=detect, vault=vault)
 
 
 @pytest.mark.parametrize(
@@ -7664,6 +7686,28 @@ def test_qualification_rejects_original_in_unlisted_hwpx_version(
             detect=detect,
             vault=vault,
         )
+
+
+def test_qualification_regenerates_colliding_small_hwpx_table_id() -> None:
+    _require_office_qualification()
+    part = "Contents/section0.xml"
+    identifier = "4242"
+    seed = "seed " + identifier
+    source = _hwpx_numeric_attribute("tbl", "id", identifier, seed)
+
+    def detect(value: str) -> list[tuple[int, int]]:
+        return [(5, len(seed))] if value == seed else []
+
+    vault = Vault()
+    issued, _ = mask(source, ".hwpx", detect=detect, vault=vault)
+    verify(issued, ".hwpx", detect=detect, vault=vault)
+    with ZipFile(io.BytesIO(issued)) as archive:
+        alias = etree.fromstring(archive.read(part)).find(".//{*}tbl").attrib["id"]
+        assert alias != identifier and alias.isdecimal()
+    recovered, report = restore(issued, ".hwpx", vault=vault)
+    assert report.unresolved == 0
+    with ZipFile(io.BytesIO(recovered)) as archive:
+        assert etree.fromstring(archive.read(part)).find(".//{*}tbl").get("id") == identifier
 
 
 def test_qualification_verifies_same_copy_originals_and_preserves_old_copies(monkeypatch) -> None:
