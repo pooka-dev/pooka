@@ -33,6 +33,7 @@ from app.services.documents.ooxml import MAIN, WorkbookAdapter, inspect_target, 
 from app.services.documents.sources import source_ir
 from app.services.office import get_office_service
 from app.services.protected_runtime import engines
+from app.services.protected_runtime import preview as protected_preview
 from pipeline import workbook
 from pipeline.contracts import Scalar, Target
 from pipeline.contracts.workbook import WorkbookReader, WorkbookStage
@@ -770,9 +771,11 @@ async def test_remembered_columns_mask_raw_and_display_values_and_block_on_heade
     args["evidence_refs"] = [e["evidence_ref"] for e in newer["evidence"]]
     blocked = await client.post(route + "/preview", json=args)
     assert blocked.json()["error"]["code"] == "COLUMN_SCHEMA_CHANGED"
-    assert (await client.put(rule, json={"kind": "AMT", "header_row": 3})).json()[0][
-        "state"
-    ] == "ACTIVE"
+    assert (
+        await client.put(
+            rule, json={"kind": "AMT", "header_row": 3, "expected_revision": state["revision"]}
+        )
+    ).json()[0]["state"] == "ACTIVE"
     active = (await client.get(route + "/column-rules")).json()[0]
     cleared = await client.request(
         "DELETE", rule, json={"confirm": True, "expected_revision": active["revision"]}
@@ -780,7 +783,9 @@ async def test_remembered_columns_mask_raw_and_display_values_and_block_on_heade
     assert cleared.status_code == 200
     assert cleared.json()["rules"][0]["state"] == "UNSET"
     before_rebinding = cleared.json()["rules"][0]["revision"]
-    rebound = await client.put(rule, json={"kind": "AMT", "header_row": 3})
+    rebound = await client.put(
+        rule, json={"kind": "AMT", "header_row": 3, "expected_revision": before_rebinding}
+    )
     assert rebound.status_code == 200 and rebound.json()[0]["state"] == "ACTIVE"
     assert rebound.json()[0]["revision"] != before_rebinding
 
@@ -1108,7 +1113,7 @@ async def test_filler_only_changed_protected_header_blocks_document(
     await _assert_filler_files_preserved(client, {book: BOOK}, approved)
     rebound = await client.put(
         f"{path}/{run['id']}/column-rules/{run['targets'][0]['target_ref']}",
-        json={"kind": "ORG", "header_row": 3},
+        json={"kind": "ORG", "header_row": 3, "expected_revision": rules[0]["revision"]},
     )
     assert rebound.status_code == 200, rebound.text
     assert rebound.json()[0]["state"] == "ACTIVE"
@@ -1260,6 +1265,7 @@ async def test_empty_protection_term_takes_precedence_over_duplicates(
         pytest.param("\u31641", id="digit"),
         pytest.param("김\uffa0", id="hangul"),
         pytest.param("-\u3164-\uffa0-", id="separators-around-gaps"),
+        pytest.param("\u3164++$~", id="symbols-after-gap"),
     ],
 )
 async def test_filler_with_short_value_is_blocked_before_masking(
@@ -1294,6 +1300,46 @@ async def test_filler_with_short_value_is_blocked_before_masking(
         },
     )
     payload.assert_not_called()
+    assert value not in caplog.text
+    assert all(value not in str(getattr(record, "details", "")) for record in caplog.records)
+    await _assert_filler_files_preserved(client, {book: original}, approved)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("\u3164\U000e0031\U000e007f", id="tag-characters"),
+        pytest.param("\uffa0\ufe0f", id="variation-selector"),
+        pytest.param("가상\u202e값", id="bidi-control-with-content"),
+        pytest.param("\u00ad", id="soft-hyphen-only"),
+    ],
+)
+async def test_protected_cell_with_unsupported_control_characters_is_blocked(
+    workflow, filler_transport, caplog, value
+):
+    client, path, request, _, _ = workflow
+    original = patch(BOOK, inspect_target(BOOK, "Sheet1", "A4"), value)
+    book = await _upload_document(client, "control-value.xlsx", original, XLSX)
+    approved = await _approve_filler_test_baseline(client, path, book)
+    run = await _start_document(client, path, {**request, "workbook_id": book, "cell": "A4"})
+    rule = f"{path}/{run['id']}/column-rules/{run['targets'][0]['target_ref']}"
+    saved = await client.put(rule, json={"kind": "ORG"})
+    assert saved.status_code == 200, saved.text
+    await _assert_filler_blocked(
+        client,
+        path,
+        run,
+        "PROTECTION_BLOCKED",
+        "보호 셀에 확인이 필요한 제어 문자가 있습니다.",
+        "READY",
+        {
+            "reason": "UNSUPPORTED_PROTECTED_CELL_CONTROL",
+            "locations": [_cell_location(run["targets"][0])],
+            "location_count": 1,
+            "guidance": "표시된 셀의 값을 수정하거나 실제로 비운 뒤 새 미리보기를 만드세요.",
+        },
+    )
     assert value not in caplog.text
     assert all(value not in str(getattr(record, "details", "")) for record in caplog.records)
     await _assert_filler_files_preserved(client, {book: original}, approved)
@@ -1458,6 +1504,9 @@ async def test_column_removal_requires_confirmation_and_expires_only_affected_pr
     unaffected = await preview(unrelated_url, unrelated_args)
     saved = await client.put(rule, json={"kind": "ORG"})
     assert saved.status_code == 200, saved.text
+    assert before_rule["preview_id"] not in {
+        entry.identifier for entry in protected_preview._held.values()
+    }
     revision = saved.json()[1]["revision"]
     assert revision
     protected = await preview(url, args)
@@ -1465,7 +1514,7 @@ async def test_column_removal_requires_confirmation_and_expires_only_affected_pr
     confirmation = {"confirm": True, "expected_revision": revision}
     assert (await client.delete(rule)).status_code == 422
     for missing in (
-        {"confirm": False, "expected_revision": revision},
+        {"expected_revision": revision},
         {"confirm": True},
         {"confirm": "true", "expected_revision": revision},
     ):
@@ -1482,6 +1531,8 @@ async def test_column_removal_requires_confirmation_and_expires_only_affected_pr
     removed = await client.request("DELETE", rule, json=confirmation)
     assert removed.status_code == 200, removed.text
     data = removed.json()
+    held_ids = {entry.identifier for entry in protected_preview._held.values()}
+    assert protected["preview_id"] not in held_ids and unaffected["preview_id"] in held_ids
     assert data["rules"][1]["state"] == "UNSET"
     assert data["rules"][1]["revision"] != revision
     assert data["impact"] == {
@@ -1490,6 +1541,7 @@ async def test_column_removal_requires_confirmation_and_expires_only_affected_pr
         "sheet": "Sheet1",
         "column": "A",
         "target_refs": [run["targets"][1]["target_ref"]],
+        "ready_run_count": 2,
         "subsequent_runs": "SAME_WORKBOOK_COLUMN",
         "may_leave_values_unmasked": True,
     }
@@ -1531,6 +1583,52 @@ async def test_column_removal_requires_confirmation_and_expires_only_affected_pr
     assert captured[1:] == [(unaffected["destination"], unaffected["body"].encode())]
     assert (await client.get(edit_url)).content == edit_bytes
     await _assert_filler_files_preserved(client, {book: BOOK}, approved)
+
+
+@pytest.mark.anyio
+async def test_column_removal_wire_contract_used_by_workbench(workflow):
+    client, path, request, _, _ = workflow
+    run = await _start_document(client, path, request)
+    await _start_document(client, path, request)
+    await _start_document(client, path, {**request, "cell": "A4"})
+    route = f"{path}/{run['id']}"
+    rules = route + "/column-rules"
+    rule = rules + "/" + run["targets"][0]["target_ref"]
+    wire_path = Path(__file__).parents[2] / "test-fixtures/column-rule-removal.json"
+    template = wire_path.read_text(encoding="utf-8")
+    spec = json.loads(template)
+    saved = await client.put(rule, json=spec["save"]["request"])
+    assert saved.status_code == 200, saved.text
+    revision = saved.json()[0]["revision"]
+    spec = json.loads(
+        template.replace('"t1"', json.dumps(run["targets"][0]["target_ref"]))
+        .replace(spec["inspect"]["expected_revision"], revision)
+        .replace(spec["impact"]["conversation_id"], path.split("/")[4])
+        .replace(spec["impact"]["workbook_id"], request["workbook_id"])
+    )
+    assert saved.json() == spec["save"]["rules"]
+    inspected = await client.request("DELETE", rule, json=spec["inspect"])
+    assert inspected.status_code == 200, inspected.text
+    assert inspected.json() == {"rules": spec["save"]["rules"], "impact": spec["impact"]}
+    assert (await client.get(rules)).json() == spec["save"]["rules"]
+
+    stale = await client.put(rule, json=spec["save"]["request"])
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "COLUMN_RULE_CHANGED"
+    removed = await client.request("DELETE", rule, json=spec["remove"]["request"])
+    assert removed.status_code == 200, removed.text
+    removed_revision = removed.json()["rules"][0]["revision"]
+    assert removed_revision != revision
+    spec["remove"]["rules"][0]["revision"] = removed_revision
+    assert removed.json() == {"rules": spec["remove"]["rules"], "impact": spec["impact"]}
+
+    stale = await client.put(rule, json={**spec["save"]["request"], "expected_revision": revision})
+    assert stale.status_code == 409
+    assert (await client.get(rules)).json() == spec["remove"]["rules"]
+    rebound = await client.put(
+        rule, json={**spec["save"]["request"], "expected_revision": removed_revision}
+    )
+    assert rebound.status_code == 200 and rebound.json()[0]["state"] == "ACTIVE"
+    assert rebound.json()[0]["revision"] != removed_revision
 
 
 @pytest.mark.anyio

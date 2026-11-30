@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { apiClient } from "@/lib/api-client";
 import { DraftEditor } from "./draft-editor";
 import type { DocumentRun, RuntimeInfo } from "./shared";
+import columnWire from "../../../../test-fixtures/column-rule-removal.json";
 
 const runtime: RuntimeInfo = {
   id: "managed",
@@ -34,7 +35,10 @@ const run: DocumentRun = {
   source_filename: "fixture.txt",
   created_at: "",
 };
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 it("keeps a run-only alias out of SQLite and requires a new preview when its scope changes", async () => {
   vi.spyOn(apiClient, "get").mockImplementation(
     async <T,>(endpoint: string) =>
@@ -84,40 +88,39 @@ it("keeps a run-only alias out of SQLite and requires a new preview when its sco
 });
 
 it("invalidates an approved preview on workbook-column rule changes and blocks a changed header", async () => {
-  const path = "/workbench/conversations/room/documents/runs/unit/column-rules";
-  const target = {
-    target_ref: "t1",
-    column: "B",
-    header_row: 1,
-    header_label: "담당자",
-    kind: null as string | null,
-    state: "UNSET",
-  };
-  let rule = { ...target };
-  vi.spyOn(apiClient, "get").mockImplementation(
-    async <T,>(url: string) =>
-      (url.endsWith("/doctor")
-        ? { runtimes: [runtime], priorities: { document: ["managed"], web: [], chat: [] } }
-        : url === path
-          ? [rule]
-          : []) as T,
-  );
-  vi.spyOn(apiClient, "post").mockResolvedValue({
-    preview_id: "first",
-    expires_in_seconds: 90,
-    payload: { messages: [] },
-    destination: "https://inference.example.test/v1/chat/completions",
-    body: '{"messages":[]}',
-    body_sha256: "0".repeat(64),
-    body_bytes: 15,
-  });
-  const put = vi.spyOn(apiClient, "put").mockImplementation(async <T,>() => {
-    rule = { ...target, kind: "PER", state: "ACTIVE" };
-    return [rule] as T;
-  });
-  const remove = vi.spyOn(apiClient, "delete").mockImplementation(async <T,>() => {
-    rule = { ...target };
-    return [rule] as T;
+  const path = "/api/workbench/conversations/room/documents/runs/unit/column-rules";
+  const saved = columnWire.save.rules[0]!;
+  let rules = [{ ...saved, kind: null as string | null, revision: null as string | null, state: "UNSET" }];
+  const confirmations: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/doctor")) {
+      return Response.json({ runtimes: [runtime], priorities: { document: ["managed"], web: [], chat: [] } });
+    }
+    if (url === "/api/unit/preview") {
+      return Response.json({
+        preview_id: "first",
+        expires_in_seconds: 90,
+        payload: { messages: [] },
+        destination: "https://inference.example.test/v1/chat/completions",
+        body: '{"messages":[]}',
+        body_sha256: "0".repeat(64),
+        body_bytes: 15,
+      });
+    }
+    if (url === path && init.method === "GET") return Response.json(rules);
+    if (url === path + "/t1" && init.method === "PUT") {
+      expect(JSON.parse(String(init.body))).toEqual(columnWire.save.request);
+      rules = columnWire.save.rules;
+      return Response.json(rules);
+    }
+    if (url === path + "/t1" && init.method === "DELETE") {
+      const body = JSON.parse(String(init.body));
+      confirmations.push(body);
+      expect(body).toEqual(body.confirm ? columnWire.remove.request : columnWire.inspect);
+      if (body.confirm) rules = columnWire.remove.rules;
+      return Response.json({ rules, impact: columnWire.impact });
+    }
+    throw new Error(`Unexpected request ${init.method} ${url}`);
   });
   const client = new QueryClient();
   render(
@@ -132,19 +135,31 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
   fireEvent.click(await screen.findByRole("checkbox", { name: /전송하는 데 동의/ }));
   fireEvent.click(screen.getByText("기억할 보호 열", { exact: true }));
   fireEvent.change(screen.getByRole("combobox", { name: "보호 유형" }), {
-    target: { value: "PER" },
+    target: { value: "AMT" },
   });
   fireEvent.click(screen.getByRole("button", { name: "이 방에서 보호 열 기억" }));
   expect(await screen.findByRole("button", { name: "보호 열 해제" })).toBeEnabled();
-  expect(put).toHaveBeenCalledWith(path + "/t1", { kind: "PER", header_row: 1 });
   expect(screen.queryByRole("button", { name: "승인한 내용으로 실행" })).toBeNull();
-  rule = { ...rule, state: "CHANGED", header_label: "금액" };
+  rules = [{ ...saved, state: "CHANGED", header_label: "금액" }];
   await client.refetchQueries();
   expect(await screen.findByText(/머리글을 확인해야 실행/)).toBeVisible();
   expect(screen.getByRole("button", { name: "전송 내용 미리보기" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "보호 열 해제" }));
+  const opener = screen.getByRole("button", { name: "보호 열 해제" });
+  fireEvent.click(opener);
+  expect(await screen.findByRole("alertdialog")).toBeVisible();
+  expect(await screen.findByText(/Sheet1.*B열/)).toBeVisible();
+  expect(screen.getByText(/2개/)).toBeVisible();
+  expect(confirmations).toEqual([columnWire.inspect]);
+  fireEvent.click(screen.getByRole("button", { name: "취소" }));
+  await waitFor(() => expect(opener).toHaveFocus());
+  expect(screen.getByRole("button", { name: "전송 내용 미리보기" })).toBeDisabled();
+  fireEvent.click(opener);
+  const confirm = await screen.findByRole("button", { name: "해제 확인" });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "전송 내용 미리보기" })).toBeEnabled(),
   );
-  expect(remove).toHaveBeenCalledWith(path + "/t1");
+  expect(confirmations).toEqual([columnWire.inspect, columnWire.inspect, columnWire.remove.request]);
 });
