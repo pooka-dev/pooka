@@ -63,3 +63,23 @@ macOS 네트워크 차단 샌드박스와 별도 HOME·TMPDIR에서 고정 한�
 | Office·파일 가명 사본·문서 작업 흐름·보호 실행 회귀 | 1,200개 통과. 로컬 OfficeCLI·kordoc·OCR·네이티브 Claude가 필요한 13개 건너뜀 |
 
 지원 OS의 실제 Excel 개봉·재계산·재저장 및 서명 후보 인수는 별도입니다.
+
+## 배치 및 조건부 서식 후속
+
+병합 `e869806`과 후속 구현 `7536af2`를 같은 고정 NER와 32개 SHA-256으로 대조한 결과 **13/32 → 14/32**였습니다. 이전 발급 회귀는 0건입니다. 아래 두 파일의 결과가 바뀌었고 위 표의 나머지 30개 판정은 같았습니다.
+
+| 파일 | 병합본 첫 차단 | 후속 판정 |
+| --- | --- | --- |
+| `aaa_2.xlsx` | 조건부 서식의 `formula` | 프린터 설정 제거 후 발급·검증·복원. 조건부 서식 수식 3개와 관련 속성, 복원 셀·공유 문자열 유지 |
+| `issue_206.xlsx` | 배열 수식 범위 `f@ref` | 배열 범위·인쇄 배치 및 구조 스타일 검사 통과 뒤 사용자 정의 `cellStyle@name`에서 차단 |
+
+누적 목표 15건에는 한 건이 부족합니다. `issue_206.xlsx`의 사용자 정의 스타일 이름에 전체 탐지를 유지했습니다. 발급된 14개에서 원본의 셀 수식 7개, 조건부 서식 수식 3개 및 조건부 규칙 속성을 대조했습니다. 원본 SHA-256 및 같은 방 복원 결과를 확인했습니다.
+
+```sh
+backend/.venv/bin/python scripts/measure-xlsx-protection.py \
+  --baseline e869806 --candidate 7536af2 \
+  --corpus "$UMYA_TEST_FILES" --ner-manifest "$PINNED_NER_MANIFEST"
+backend/.venv/bin/python scripts/probe-xlsx-p3.py --ner-manifest "$PINNED_NER_MANIFEST"
+```
+
+저장소의 실행기는 백엔드 모듈의 실제 로드 경로를 확인하고 임시 HOME·TMPDIR, 고정 NER 및 네트워크 차단 아래 실행합니다. P3-a q/r 대조 119개와 P2 계정 대조 24개를 재실행했고, P2 결과는 `f39d078`과 일치했습니다. XLDAPR 12개, core 작성자 위장 24개, P1 머리말·바닥말 24개가 통과했습니다. Office 회귀는 1,271건 통과, 실행 환경 의존 13건 건너뜀이었습니다. [보호 프로브 실행기](../../scripts/probe-xlsx-p3.py)
