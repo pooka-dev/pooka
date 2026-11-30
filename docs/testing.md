@@ -326,6 +326,8 @@ XLSX 비교는 실제 사본을 별도로 열어 확인한다. 시트 XML은 허
 
 파일 사본용 영속 금고는 `uv run --directory backend pytest -q tests/test_file_pseudonyms.py`로 검증한다. 합성 자료로 이전 Fernet 대응표의 읽기와 갱신, 토큰의 동일성, 방·리비전 인증, 동시 쓰기의 `409`와 재시도, 방 삭제 후 대응표 제거를 확인한다. 잠금 검증은 별도 SQLite 연결이 쓰기 트랜잭션을 열고 있는 동안 실행한다. [파일 사본 검증](../backend/tests/test_file_pseudonyms.py)
 
+같은 테스트의 Office 사례는 DOCX·XLSX·HWPX 왕복과 개인정보가 있는 메타데이터의 가림·차단을 실제 정형 탐지기로 확인한다. CPU NER까지 검증하려면 고정 프로필을 선택하고 `uv run --directory backend --extra korean-ner pytest -q tests/test_file_pseudonyms.py`를 실행한다. NER 프로필이 없으면 해당 사례를 건너뛴다. [로컬 NER 프로필](specs/protected-runtime.md#선택형-한국어-cpu-ner)
+
 ### L3–L4 발신 미리보기와 앱 관리 전송
 
 `/prepare → /consent → /replay`의 `transport` 경로는 합성 목적지에 `httpx.MockTransport`를 주입한다. JSON 객체 비교에 더해 `Request.content`의 바이트와 목적지를 캡처한다. 보호 외부 추론의 동의는 미리보기의 본문 해시와 목적지에 묶인다. 일반 구독 CLI는 아래 표준 입출력 경계에서 평가한다. [준비·전송 코드](../backend/app/services/protected_runtime/engines.py) · [현행 미리보기](../backend/app/services/protected_runtime/preview.py) · [기존 제품 문서 회귀](../backend/tests/test_document_workflow.py)
@@ -490,6 +492,15 @@ XLSX 비교는 실제 사본을 별도로 열어 확인한다. 시트 XML은 허
 ### CLI와 추론 실환경 케이스
 
 네이티브 검증은 지원 조건과 테스트 데이터를 명시해 별도로 실행한다. 일반 구독 CLI 실제 요청, 보호 CLI 샌드박스·릴레이, 기기 내 실제 모델은 아래 관측 범위로 구분한다. 미지원 플랫폼·실행기 버전·로그인 부재·설치 자산 부재는 검증 미실행 사유다. [기존 opt-in 네이티브 시험](../backend/tests/test_protected_runtime_native.py) · [문서 통합 시험](../backend/tests/test_document_workflow.py)
+
+제외 문자에 대한 고정 한국어 CPU NER 회귀는 아래 명령으로 실행한다. 원문 좌표와 문장 속·단독 인명, TXT·DOCX 사본의 가명 처리·검증·복원을 검사한다. DOCX에서는 본문과 Office 패키지 전체에 제품 판정을 적용한다. Office 365·한컴 합성 표본의 구조 보존과 정규화된 방 사전 값의 구조 검사도 포함한다. [사본과 NER 회귀](../backend/tests/test_file_pseudonyms.py)
+
+```sh
+ORT_DISABLE_TELEMETRY=1 POOKA_PINNED_NER_TEST_MANIFEST=/path/to/manifest.json \
+  uv run --directory backend --extra korean-ner pytest \
+  tests/test_protected_runtime.py tests/test_file_pseudonyms.py \
+  -k 'cpu_ner or pinned_ner or modern_office or room_term_in_excel'
+```
 
 | ID | 입력과 동작 | 기대 결과 |
 | --- | --- | --- |

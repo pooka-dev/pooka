@@ -36,6 +36,8 @@ from app.services.protected_runtime import (
 )
 from app.services.protected_runtime.models import CliTurn, RuntimePriority
 from app.services.protected_runtime.privacy import TOKEN, RestoredStream
+from pipeline.privacy import document
+from pipeline.privacy.normalization import strip_ignorable_with_offsets
 
 
 @pytest.fixture(autouse=True)
@@ -46,11 +48,9 @@ def _isolated_cli_workdirs(monkeypatch, tmp_path):
 
 @pytest.fixture
 def verified_ner(monkeypatch, tmp_path):
-    """A verified NER profile is active, so external sends may carry masked sentences.
-
-    Only the profile selection is replaced; the classifier itself finds no extra spans here.
-    """
+    """Use the synthetic profile and deterministic rules for these wire contract cases."""
     monkeypatch.setattr(engines, "active_profile", lambda: (tmp_path / "manifest.json", "fixture"))
+    monkeypatch.setattr(engines, "ner_spans", lambda _: [])
 
 
 def test_legacy_tool_output_masks_field_names_and_turn_disposes_keys():
@@ -94,6 +94,94 @@ def test_union_mask_priority_crossing_terms_and_nfkc_offsets():
         assert len(TOKEN.findall(masked)) == 2
         assert vault.restore(masked) == raw
         assert vault.restore(vault.mask("검토자: 가람", header=" 담당자 ")) == "검토자: 가람"
+
+
+@pytest.mark.parametrize(
+    ("prefix", "value", "suffix", "kind"),
+    [
+        pytest.param("", "010-1234-5678", "\u3164123", "T", id="phone-before-hangul-filler"),
+        pytest.param("", "010-1234-5678", "\uffa0123", "T", id="phone-before-halfwidth-filler"),
+        pytest.param("7\u3164", "010-1234-5678", "", "T", id="phone-after-hangul-filler"),
+        pytest.param("", "900101-1234567", "\u31649", "R", id="resident-number"),
+        pytest.param("", "010-1234-5678", "\u200b123", "T", id="zero-width-space"),
+        pytest.param("", "4111-1111-1111-1111", "\u31649", "C", id="payment-card"),
+        pytest.param(
+            "\ufb03!", "０１０-１２\u200b３４-５６７８", "\uffa0123", "T", id="mixed-ignorable"
+        ),
+        pytest.param(
+            "", "010-12\u316434-5678", "\u3164123", "T", id="mixed-boundaries-hangul-filler"
+        ),
+        pytest.param(
+            "", "010-12\u200b34-5678", "\u200b123", "T", id="mixed-boundaries-zero-width-space"
+        ),
+        pytest.param(
+            "", "010-12\u316434-5678", "\u200b123", "T", id="mixed-boundaries-filler-and-space"
+        ),
+        pytest.param(
+            "", "010-12\ufe0f34-5678", "\u200b123", "T", id="mixed-boundaries-selector-and-space"
+        ),
+        pytest.param("7\u3164", "010-12\u200b34-5678", "", "T", id="mixed-boundaries-left-only"),
+        pytest.param(
+            "", "4111-11\u316411-1111-1111", "\u31649", "C", id="mixed-boundaries-payment-card"
+        ),
+        pytest.param(
+            "\ufb03 7\u200b",
+            "９００１\ufe000１-１２３４５６７",
+            "\u3164986",
+            "R",
+            id="mixed-boundaries-resident-number",
+        ),
+    ],
+)
+def test_rule_matches_keep_numeric_boundaries_and_source_offsets(
+    prefix: str, value: str, suffix: str, kind: str
+) -> None:
+    original = prefix + value + suffix
+    replacements = []
+
+    def record(start: int, end: int, token: str) -> None:
+        replacements.append((start, end, token))
+
+    with DocumentVault() as vault:
+        masked = vault.mask(original, on_replacement=record)
+        (token,) = TOKEN.findall(masked)
+        assert token.startswith(f"[{kind}1#")
+        assert replacements == [(len(prefix), len(prefix + value), token)]
+        assert masked == prefix + token + suffix
+        assert vault.restore(masked) == original
+
+
+@pytest.mark.parametrize(
+    "public",
+    ["2026-1\u31641-30\u200b12", "12,3\u200b45\u3164원", "999\u3164999\u200b99999"],
+)
+def test_mixed_numeric_boundaries_preserve_public_values(public: str) -> None:
+    with DocumentVault() as vault:
+        assert vault.mask(public) == public
+
+
+def test_numeric_comparison_budget_fails_closed(monkeypatch) -> None:
+    monkeypatch.setattr(document, "_MAX_NUMERIC_COMPARISONS", 1)
+    replacements = []
+    with (
+        DocumentVault() as vault,
+        pytest.raises(ProtectionError, match="정형값 경계 비교"),
+    ):
+        vault.mask(
+            "7\u200b010-12\u316434-5678\ufe0f123",
+            on_replacement=lambda *span: replacements.append(span),
+        )
+    assert replacements == []
+
+
+def test_rule_matches_cover_an_email_that_may_continue_across_an_ignorable() -> None:
+    original = "합성 abc\u3164alias@example.test 공개"
+    with DocumentVault() as vault:
+        masked = vault.mask(original)
+        (token,) = TOKEN.findall(masked)
+        assert token.startswith("[E1#")
+        assert masked == f"합성 {token} 공개"
+        assert vault.restore(masked) == original
 
 
 def test_alias_review_only_and_vault_scope_collision_ttl_cleanup():
@@ -251,7 +339,8 @@ async def test_required_ner_digest_mismatch_blocks_before_request(tmp_path, monk
     call.assert_not_awaited()
 
 
-def test_pinned_cpu_ner_real_inference_and_reload(tmp_path, monkeypatch):
+@pytest.fixture
+def synthetic_cpu_ner_profile(tmp_path, monkeypatch):
     pytest.importorskip("onnxruntime")
     tokenizers = pytest.importorskip("tokenizers")
     # ONNX OneHot(input_ids, depth=2, [0,1]); a synthetic classifier with no learned weights.
@@ -276,13 +365,76 @@ def test_pinned_cpu_ner_real_inference_and_reload(tmp_path, monkeypatch):
         )
     )
     monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST", profile)
-    monkeypatch.setattr(
-        settings, "DOCUMENT_NER_MANIFEST_SHA256", hashlib.sha256(profile.read_bytes()).hexdigest()
-    )
+    digest = hashlib.sha256(profile.read_bytes()).hexdigest()
+    monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST_SHA256", digest)
+    yield profile, digest
+    ner._expire(ner._GENERATION)
+
+
+def test_cpu_ner_profile_cache_requires_same_path(tmp_path, synthetic_cpu_ner_profile) -> None:
+    profile, digest = synthetic_cpu_ner_profile
+    ner.ensure_ner_profile(profile, digest)
+    other = tmp_path / "other" / "manifest.json"
+    other.parent.mkdir()
+    other.write_bytes(profile.read_bytes())
+    with pytest.raises(ProtectionError, match="필수 NER 검사"):
+        ner.ensure_ner_profile(other, digest)
+
+
+def test_pinned_cpu_ner_real_inference_and_reload(synthetic_cpu_ner_profile):
     for _ in range(2):
         assert ner.ner_spans("계약 청명 검토") == [(3, 5, "ORG")]
         ner._expire(ner._GENERATION)
         assert ner._STATE is None
+
+
+@pytest.mark.parametrize(
+    "ignored", ["\uffa0", "\u3164", "\u200b", "\u00ad", "\u2060", "\u034f", "\U000e0100"]
+)
+def test_cpu_ner_maps_normalized_word_spans(synthetic_cpu_ner_profile, ignored: str) -> None:
+    value = f"청{ignored}명"
+    prefix, separator = "계약 \u200b", "\uffa0, 검토 "
+    second_start = len(prefix + value + separator)
+    original = prefix + value + separator + value + "."
+    expected = [
+        (len(prefix), len(prefix + value), "ORG"),
+        (second_start, second_start + len(value), "ORG"),
+    ]
+    assert ner.ner_spans(original) == expected
+    assert ner.ner_spans(value) == [(0, len(value), "ORG")]
+
+
+def test_cpu_ner_maps_overflowing_token_windows(synthetic_cpu_ner_profile) -> None:
+    prefix = "검토 " * 600
+    value = "청\uffa0명"
+    assert ner.ner_spans(prefix + value + " 확인") == [(len(prefix), len(prefix + value), "ORG")]
+
+
+@pytest.mark.parametrize(
+    ("gap_position", "expected_words"),
+    [
+        pytest.param(448 * 3, (300, 600), id="before-overflow-window"),
+        pytest.param(703 * 3 + 2, (600, 800), id="after-overflow-window"),
+    ],
+)
+def test_cpu_ner_compares_only_windows_touching_an_ignored_character(
+    synthetic_cpu_ner_profile, gap_position: int, expected_words: tuple[int, ...]
+) -> None:
+    # The middle overflow window covers words 448 through 703.
+    words = ["검토"] * 940
+    for index in (100, 300, 600, 800, 935):
+        words[index] = "청명"
+    text = " ".join(words)
+    original = text[:gap_position] + "\uffa0" + text[gap_position:]
+    comparable, offsets = strip_ignorable_with_offsets(original)
+    path, digest = ner.active_profile()
+    assert path is not None
+    session, tokenizer, labels = ner._load(path, digest)
+
+    spans = ner._infer_spans(
+        comparable, session, tokenizer, labels, None, source_edges=[-1, *offsets, len(original)]
+    )
+    assert spans == [(index * 3, index * 3 + 2, "ORG") for index in expected_words]
 
 
 @pytest.mark.anyio
@@ -323,7 +475,12 @@ async def test_real_sqlite_room_alias_and_priorities_survive_restart_and_do_not_
                 db, a.id, PriorityUpdate(task="document", order=["claude", "local"])
             )
         async with sessions.begin() as db:
-            assert await room_dictionary(db, room.id) == ({"가람": "ORG"}, {"가람": "가람기업"})
+            terms, aliases = await room_dictionary(db, room.id)
+            assert (terms, aliases) == ({"가람": "ORG"}, {"가람": "가람기업"})
+            with DocumentVault(terms, aliases) as vault:
+                token = vault.mask("가\u180b람")
+                assert TOKEN.fullmatch(token)
+                assert vault.restore(token) == "가람기업"
             assert await room_dictionary(db, other.id) == ({}, {})
             assert (await read_priorities(db, a.id))["document"] == ["claude", "local"]
             assert (await read_priorities(db, b.id))["document"][0] == "local"
@@ -987,6 +1144,7 @@ async def test_rules_only_profile_sends_no_free_text_to_external_engines(
     monkeypatch.setattr(settings, "MEDIA_DIR", tmp_path)
     monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST", None)
     monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST_SHA256", "")
+    monkeypatch.delenv("POOKA_BUNDLED_NER_MANIFEST", raising=False)
     monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "gpt-6.2-astra")
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "unit-test-key")
     monkeypatch.setattr(settings, "DOCUMENT_COMPANY_MODEL", "private-vllm")
@@ -1037,6 +1195,7 @@ async def test_rules_only_check_skips_only_exact_app_authored_text(monkeypatch, 
     monkeypatch.setattr(settings, "MEDIA_DIR", tmp_path)
     monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST", None)
     monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST_SHA256", "")
+    monkeypatch.delenv("POOKA_BUNDLED_NER_MANIFEST", raising=False)
     monkeypatch.setattr(settings, "DOCUMENT_EXTERNAL_MODEL", "gpt-6.2-astra")
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "unit-test-key")
     seen: list[httpx.Request] = []
@@ -1448,9 +1607,7 @@ def test_prompts_describe_tokens_without_a_shape_that_restore_rejects(monkeypatc
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("preview", [True, False])
-async def test_unencodable_request_closes_the_vault_and_fails_as_an_executor_error(
-    preview, monkeypatch
-):
+async def test_unencodable_request_closes_the_vault_without_sending(preview, monkeypatch):
     from app.services.protected_runtime import preview_protected_document, privacy
 
     monkeypatch.setattr(settings, "DOCUMENT_LOCAL_MODEL", "fixture")
@@ -1473,7 +1630,12 @@ async def test_unencodable_request_closes_the_vault_and_fails_as_an_executor_err
         "proposal_schema": {},
         "terms": {"김가람": "PER"},
     }
-    with pytest.raises(ExternalServiceError, match="요청 본문"):
+    error, message = (
+        (ExternalServiceError, "요청 본문")
+        if ner.active_profile()[0] is None
+        else (ProtectionError, "필수 NER 검사")
+    )
+    with pytest.raises(error, match=message):
         if preview:
             await preview_protected_document(scope="room/surrogate", **args)
         else:

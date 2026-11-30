@@ -586,7 +586,7 @@ def test_ctr07_pipeline_sources_import_only_declared_dependencies():
         "workbook": {"lxml", "pydantic"},
         "file_pseudonyms": {"lxml"},
         "proposal": set(),
-        "privacy": {"ahocorasick", "rapidfuzz"},
+        "privacy": {"ahocorasick", "rapidfuzz", "regex"},
     }
     offenders = []
     root = BACKEND / "pipeline"

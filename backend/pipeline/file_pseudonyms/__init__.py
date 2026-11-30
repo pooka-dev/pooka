@@ -1,15 +1,29 @@
 """Byte-in, byte-out file pseudonyms. Trust in the supplied detector belongs to the caller."""
 
 import re
+from bisect import bisect_right
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from uuid import uuid4
 
-from pipeline.file_pseudonyms.formats import MAX_BYTES, Edits, FileProtectionError, rewrite
+from pipeline.file_pseudonyms.editor_terms import EditorTerms, forced_authors
+from pipeline.file_pseudonyms.errors import FileProtectionError, unsupported
+from pipeline.file_pseudonyms.excel_numbers import (
+    FILE_TOKEN,
+    NUMBER_TOKEN,
+    NumberAction,
+    NumericCell,
+)
+from pipeline.file_pseudonyms.excel_parts import ABS_PATH_FIELD, MAX_PATH_LENGTH, _path_values
+from pipeline.file_pseudonyms.excel_path_terms import ExcelPathTerms
+from pipeline.file_pseudonyms.formats import MAX_BYTES, EditorMetadata, Edits, Span, rewrite
 
-TOKEN = re.compile(r"\[FILE_PII_[0-9a-f]{32}\]")
+TOKEN = FILE_TOKEN
 RESERVED = re.compile(r"\[\s*file[ _-]*pii", re.IGNORECASE)
+_XLSX_PATH_PREFIX = "pooka-xlsx-path-v1:"
+XLSX_PATH_REFERENCE = re.compile(_XLSX_PATH_PREFIX + r"[0-9a-f]{32}")
 Detector = Callable[[str], Sequence[tuple[int, int]]]
+TermCheck = Callable[[str], bool]
 _MAX_VALUES = 8192
 _MAX_TEXT = 400_000
 
@@ -18,29 +32,66 @@ _MAX_TEXT = 400_000
 class Report:
     changed: int
     unresolved: int
+    removed_parts: tuple[str, ...] = ()
 
 
 class Vault:
     """A room-owned mapping. Ciphertext persistence and locking are app responsibilities."""
 
-    def __init__(self, entries: dict[str, str] | None = None) -> None:
+    def __init__(
+        self, entries: dict[str, str] | None = None, *, excel_paths: dict[str, str] | None = None
+    ) -> None:
         self.entries = dict(entries or {})
-        if len(self.entries) > _MAX_VALUES or any(
-            not TOKEN.fullmatch(token) or not value or len(value) > _MAX_TEXT
-            for token, value in self.entries.items()
+        self.excel_paths = dict(excel_paths or {})
+        if (
+            len(self.entries) + len(self.excel_paths) > _MAX_VALUES
+            or any(
+                not TOKEN.fullmatch(token) or not value or len(value) > _MAX_TEXT
+                for token, value in self.entries.items()
+            )
+            or any(
+                not XLSX_PATH_REFERENCE.fullmatch(reference)
+                or not path
+                or len(path) > MAX_PATH_LENGTH
+                for reference, path in self.excel_paths.items()
+            )
         ):
             raise FileProtectionError("잘못된 복원 정보입니다.")
-        self._by_value = {value: token for token, value in self.entries.items()}
+        self._by_value = {
+            (number[1] if (number := NUMBER_TOKEN.fullmatch(token)) else "", value): token
+            for token, value in self.entries.items()
+        }
 
-    def put(self, value: str) -> str:
-        token = self._by_value.get(value)
+    def put(self, value: str, *, number_kind: str = "") -> str:
+        key = (number_kind, value)
+        token = self._by_value.get(key)
         if token is None:
-            if len(self.entries) >= _MAX_VALUES:
-                raise FileProtectionError("방의 파일 복원 한도에 도달했습니다.")
-            token = f"[FILE_PII_{uuid4().hex}]"
+            self._check_capacity()
+            qualifier = f"XLSX{number_kind}_" if number_kind else ""
+            token = f"[FILE_PII_{qualifier}{uuid4().hex}]"
             self.entries[token] = value
-            self._by_value[value] = token
+            self._by_value[key] = token
         return token
+
+    def remember_excel_path(self, path: str) -> bytes:
+        self._check_capacity()
+        reference = _XLSX_PATH_PREFIX + uuid4().hex
+        self.excel_paths[reference] = path
+        return reference.encode("ascii")
+
+    def _check_capacity(self) -> None:
+        if len(self.entries) + len(self.excel_paths) >= _MAX_VALUES:
+            raise FileProtectionError("방의 파일 복원 한도에 도달했습니다.")
+
+
+def _excel_path_terms(comment: bytes, vault: Vault) -> ExcelPathTerms | None:
+    if not comment.startswith(_XLSX_PATH_PREFIX.encode("ascii")):
+        return None
+    reference = comment.decode("ascii", errors="replace")
+    path = vault.excel_paths.get(reference)
+    if path is None:
+        raise unsupported(ABS_PATH_FIELD)
+    return ExcelPathTerms(_path_values(path))
 
 
 def _verified_spans(text: str, detect: Detector) -> Iterable[tuple[int, int]]:
@@ -52,68 +103,463 @@ def _verified_spans(text: str, detect: Detector) -> Iterable[tuple[int, int]]:
         yield start, end
 
 
+def _spans_across_runs(
+    text: str,
+    detect: Detector,
+    run_boundaries: tuple[int, ...],
+    raw_spans: Sequence[Span] = (),
+    *,
+    view_boundaries: tuple[int, ...] = (),
+) -> Iterable[tuple[int, int]]:
+    if not run_boundaries and not raw_spans and not view_boundaries:
+        return _verified_spans(text, detect)
+
+    candidates = [*raw_spans, *_verified_spans(text, detect)]
+    for boundaries in (run_boundaries, view_boundaries):
+        if not boundaries:
+            continue
+        offset = 0
+        # Joining runs can hide a boundary used by a detector, for example digits after &P.
+        for limit in (*boundaries, len(text)):
+            candidates.extend(
+                (start + offset, end + offset)
+                for start, end in _verified_spans(text[offset:limit], detect)
+            )
+            offset = limit
+
+    return _merge_spans(candidates)
+
+
 def _check_size(data: bytes) -> None:
     if not data or len(data) > MAX_BYTES:
         raise FileProtectionError("파일이 비어 있거나 보호 크기 한도를 초과했습니다.")
 
 
+def _skip_text(
+    text: str,
+    mutable: bool,
+    *,
+    run_boundaries: tuple[int, ...] = (),
+    view_boundaries: tuple[int, ...] = (),
+    raw_spans: Sequence[Span] = (),
+    path_value: bool = True,
+    number_token: bool = False,
+    whole_value_views: tuple[str, ...] | None = None,
+) -> Edits:
+    return []
+
+
+def _merge_spans(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if merged and start < merged[-1][1]:
+            first, last = merged[-1]
+            merged[-1] = (first, max(last, end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
 def validate(data: bytes, suffix: str) -> None:
     """Validate the supported file representation before other local operations."""
     _check_size(data)
-    rewrite(data, suffix, lambda text, mutable: [])
+    rewrite(data, suffix, _skip_text)
 
 
-def mask(data: bytes, suffix: str, *, detect: Detector, vault: Vault) -> tuple[bytes, Report]:
+def mask(
+    data: bytes,
+    suffix: str,
+    *,
+    detect: Detector,
+    vault: Vault,
+    detect_structure: Detector | None = None,
+    has_protected_term: TermCheck | None = None,
+    remove_xlsx_printer_settings: bool = True,
+) -> tuple[bytes, Report]:
+    """Mask editable content and reject protected values in immutable fields."""
     _check_size(data)
     changed = 0
     inspected = 0
-    working = Vault(vault.entries)
+    working = Vault(vault.entries, excel_paths=vault.excel_paths)
+    removed_parts: tuple[str, ...] = ()
+    editor_terms: EditorTerms | None = None
+    path_terms: ExcelPathTerms | None = None
+    path_reference = b""
 
-    def transform(text: str, mutable: bool) -> Edits:
-        nonlocal changed, inspected
+    def record_metadata(metadata: EditorMetadata) -> None:
+        nonlocal removed_parts, editor_terms, path_terms, path_reference
+        removed_parts = tuple(metadata.removed_parts)
+        values = forced_authors(
+            metadata.removed_authors + metadata.core_authors, metadata.application
+        )
+        values.extend(value for value in metadata.account_ids if value)
+        values.extend(metadata.revision_ids)
+        if values:
+            editor_terms = EditorTerms(values)
+        if metadata.path_values is not None:
+            path_terms = ExcelPathTerms(metadata.path_values)
+            path_reference = working.remember_excel_path(metadata.path_values.paths[0])
+
+    def write_xlsx_reference(comment: bytes) -> bytes:
+        nonlocal path_terms
+        if existing := _excel_path_terms(comment, working):
+            if path_reference:
+                raise unsupported(ABS_PATH_FIELD)
+            path_terms = existing
+            return comment
+        return path_reference
+
+    def check_input(text: str) -> None:
+        nonlocal inspected
         inspected += len(text)
         if inspected > _MAX_TEXT:
             raise FileProtectionError("검사할 텍스트가 파일당 한도를 초과했습니다.")
         if RESERVED.search(text):
             raise FileProtectionError("문서에 예약된 파일 가명 표기가 있습니다.")
+
+    def transform(
+        text: str,
+        mutable: bool,
+        detector: Detector = detect,
+        *,
+        value: bool = True,
+        run_boundaries: tuple[int, ...] = (),
+        view_boundaries: tuple[int, ...] = (),
+        raw_spans: Sequence[Span] = (),
+        path_value: bool = True,
+        number_token: bool = False,
+        whole_value_views: tuple[str, ...] | None = None,
+    ) -> Edits:
+        nonlocal changed
+        check_input(text)
+        if path_value and path_terms is not None:
+            if not mutable:
+                path_terms.reject_residue(text)
+            else:
+                raw_spans = (*raw_spans, *path_terms.spans(text))
         edits = []
-        for start, end in _verified_spans(text, detect):
+        detected = _spans_across_runs(
+            text, detector, run_boundaries, raw_spans, view_boundaries=view_boundaries
+        )
+        if value and editor_terms is not None:
+            detected = _merge_spans([*detected, *editor_terms.spans(text)])
+        if whole_value_views is not None:
+            protected = bool(list(detected))
+            for view in whole_value_views:
+                check_input(view)
+                protected |= (
+                    any(_verified_spans(view, detector))
+                    or bool(editor_terms is not None and editor_terms.spans(view))
+                    or bool(path_terms is not None and path_terms.spans(view))
+                )
+            detected = [(0, len(text))] if protected else []
+        for start, end in detected:
             if not mutable:
                 raise FileProtectionError("안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.")
-            edits.append((start, end, working.put(text[start:end])))
-            changed += 1
+            # Each original run needs an independently restorable replacement.
+            first = bisect_right(run_boundaries, start)
+            last = bisect_right(run_boundaries, end - 1)
+            for limit in (*run_boundaries[first:last], end):
+                edits.append((start, limit, working.put(text[start:limit])))
+                start = limit
+                changed += 1
         return edits
 
-    result = rewrite(data, suffix, transform)
-    verify(result, suffix, detect=detect, vault=working)
+    def inspect_structure(
+        text: str,
+        *,
+        sequence: str | None = None,
+        term_only: bool = False,
+        value: bool = False,
+        unrecognized: bool = False,
+        exact: bool = False,
+        path_value: bool = False,
+        sensitive: bool = False,
+    ) -> None:
+        nonlocal inspected
+        if (
+            (term_only or sequence is not None)
+            and has_protected_term is not None
+            and has_protected_term(text)
+        ):
+            raise FileProtectionError("안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.")
+        if editor_terms is not None:
+            if exact:
+                editor_terms.reject_exact(text)
+            elif value and (term_only or sequence is not None):
+                editor_terms.reject_residue(text)
+        if path_value and (term_only or sequence is not None) and path_terms is not None:
+            path_terms.reject_residue(text)
+        if term_only:
+            check_input(text)
+            return
+        if sequence is not None and has_protected_term is not None:
+            inspected += len(text) - len(sequence)
+            text = sequence
+        detector = detect if unrecognized else detect_structure or detect
+        spans = ((0, len(text)),) if sensitive else ()
+        transform(
+            text, False, detector, value=value and not exact, path_value=path_value, raw_spans=spans
+        )
+
+    def transform_number(number: NumericCell) -> NumberAction | None:
+        nonlocal changed
+        matched = number.has_identifier
+        for views, detector in (
+            (number.rules, detect_structure or detect),
+            (number.general, detect),
+        ):
+            for text in views:
+                check_input(text)
+                matched |= next(iter(_verified_spans(text, detector)), None) is not None
+                if editor_terms is not None:
+                    matched |= bool(editor_terms.spans(text))
+                if path_terms is not None:
+                    matched |= bool(path_terms.spans(text))
+        if number.cache and (matched or number.opaque_display):
+            changed += 1
+            return NumberAction(clear_cache=True)
+        if number.opaque_display:
+            raise FileProtectionError("숫자 셀의 표시 서식을 검사할 수 없습니다.")
+        if matched and not number.editable:
+            raise FileProtectionError("안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.")
+        if matched:
+            changed += 1
+            return NumberAction(
+                token=working.put(number.raw, number_kind="N" if number.explicit else "D")
+            )
+        return None
+
+    def scan_header(text: str) -> Iterable[Span]:
+        check_input(text)
+        detected = _verified_spans(text, detect_structure or detect)
+        if path_terms is not None:
+            detected = _merge_spans([*detected, *path_terms.spans(text)])
+        if editor_terms is not None:
+            return _merge_spans([*detected, *editor_terms.spans(text)])
+        return detected
+
+    try:
+        result = rewrite(
+            data,
+            suffix,
+            transform,
+            inspect_structure=inspect_structure,
+            scan_header=scan_header,
+            observe_editor_metadata=record_metadata,
+            remove_xlsx_printer_settings=remove_xlsx_printer_settings,
+            xlsx_comment=write_xlsx_reference,
+            omit_excel_revision=True,
+            transform_number=transform_number,
+        )
+        verify(
+            result,
+            suffix,
+            detect=detect,
+            vault=working,
+            detect_structure=detect_structure,
+            has_protected_term=has_protected_term,
+            _editor_terms=editor_terms,
+        )
+    finally:
+        if editor_terms is not None:
+            editor_terms.close()
     vault.entries = working.entries
     vault._by_value = working._by_value
-    return result, Report(changed, 0)
+    vault.excel_paths = working.excel_paths
+    return result, Report(changed, 0, removed_parts)
 
 
-def verify(data: bytes, suffix: str, *, detect: Detector, vault: Vault) -> None:
+def verify(
+    data: bytes,
+    suffix: str,
+    *,
+    detect: Detector,
+    vault: Vault,
+    detect_structure: Detector | None = None,
+    has_protected_term: TermCheck | None = None,
+    _editor_terms: EditorTerms | None = None,
+) -> None:
     """Reparse the exact candidate output and reject residual values and foreign tokens."""
     _check_size(data)
+    editor_terms = _editor_terms
+    path_terms: ExcelPathTerms | None = None
 
-    def inspect(text: str, mutable: bool) -> Edits:
+    def recover_authors(metadata: EditorMetadata) -> None:
+        nonlocal editor_terms
+        if suffix.lower() == ".xlsx" and metadata.removed_parts:
+            raise unsupported(metadata.removed_parts[0])
+        if _editor_terms is None and metadata.core_authors:
+            remaining = _MAX_TEXT
+
+            def original(match: re.Match[str]) -> str:
+                nonlocal remaining
+                value = vault.entries.get(match[0], match[0])
+                remaining -= len(value)
+                if remaining < 0:
+                    raise FileProtectionError("검사할 텍스트가 파일당 한도를 초과했습니다.")
+                return value
+
+            originals = [TOKEN.sub(original, value) for value in metadata.core_authors]
+            if values := forced_authors(originals, metadata.application):
+                editor_terms = EditorTerms(values)
+
+    def read_xlsx_reference(comment: bytes) -> bytes:
+        nonlocal path_terms
+        path_terms = _excel_path_terms(comment, vault)
+        return comment if path_terms is not None else b""
+
+    def check_plain(
+        text: str,
+        detector: Detector,
+        *,
+        value: bool = True,
+        run_boundaries: tuple[int, ...] = (),
+        view_boundaries: tuple[int, ...] = (),
+        path_value: bool = True,
+    ) -> None:
+        if value and editor_terms is not None:
+            editor_terms.reject_residue(text)
+        if path_value and path_terms is not None:
+            path_terms.reject_residue(text)
+        _inspect_plain(text, detector, run_boundaries, view_boundaries=view_boundaries)
+
+    def inspect(
+        text: str,
+        mutable: bool,
+        detector: Detector = detect,
+        *,
+        run_boundaries: tuple[int, ...] = (),
+        view_boundaries: tuple[int, ...] = (),
+        raw_spans: Sequence[Span] = (),
+        path_value: bool = True,
+        number_token: bool = False,
+        whole_value_views: tuple[str, ...] | None = None,
+    ) -> Edits:
+        def inspect_gap(start: int, end: int) -> None:
+            boundaries = tuple(offset - start for offset in run_boundaries if start < offset < end)
+            views = tuple(offset - start for offset in view_boundaries if start < offset < end)
+            check_plain(
+                text[start:end],
+                detector,
+                run_boundaries=boundaries,
+                view_boundaries=views,
+                path_value=path_value,
+            )
+
+        for view in whole_value_views or ():
+            check_plain(view, detector, path_value=path_value)
         cursor = 0
         for match in TOKEN.finditer(text):
-            if not mutable or match[0] not in vault.entries:
+            if (
+                not mutable
+                or match[0] not in vault.entries
+                or bool(NUMBER_TOKEN.fullmatch(match[0])) != number_token
+                or _crosses_boundary(match, run_boundaries)
+            ):
                 raise FileProtectionError("검사할 수 없는 가명 표기가 있습니다.")
-            _inspect_plain(text[cursor : match.start()], detect)
+            inspect_gap(cursor, match.start())
             cursor = match.end()
-        _inspect_plain(text[cursor:], detect)
+        inspect_gap(cursor, len(text))
         return []
 
-    if rewrite(data, suffix, inspect) != data:
+    def inspect_structure(
+        text: str,
+        *,
+        sequence: str | None = None,
+        term_only: bool = False,
+        value: bool = False,
+        unrecognized: bool = False,
+        exact: bool = False,
+        path_value: bool = False,
+        sensitive: bool = False,
+    ) -> None:
+        if (
+            (term_only or sequence is not None)
+            and has_protected_term is not None
+            and has_protected_term(text)
+        ):
+            raise FileProtectionError("가명 사본에 가려지지 않은 값이 남아 있습니다.")
+        if editor_terms is not None:
+            if exact:
+                editor_terms.reject_exact(text)
+            elif value and (term_only or sequence is not None):
+                editor_terms.reject_residue(text)
+        if path_value and (term_only or sequence is not None) and path_terms is not None:
+            path_terms.reject_residue(text)
+        if term_only:
+            return
+        if sequence is not None and has_protected_term is not None:
+            text = sequence
+        if TOKEN.search(text):
+            raise FileProtectionError("검사할 수 없는 가명 표기가 있습니다.")
+        if sensitive:
+            raise FileProtectionError("가명 사본에 가려지지 않은 값이 남아 있습니다.")
+        detector = detect if unrecognized else detect_structure or detect
+        check_plain(text, detector, value=value and not exact, path_value=path_value)
+
+    def scan_header(text: str) -> Iterable[Span]:
+        cursor = 0
+        for match in TOKEN.finditer(text):
+            check_plain(text[cursor : match.start()], detect_structure or detect)
+            cursor = match.end()
+        check_plain(text[cursor:], detect_structure or detect)
+        return ()
+
+    def verify_number(number: NumericCell) -> None:
+        if number.opaque_display:
+            raise FileProtectionError("숫자 셀의 표시 서식을 검사할 수 없습니다.")
+        if number.has_identifier:
+            raise FileProtectionError("가명 사본에 가려지지 않은 값이 남아 있습니다.")
+        for views, detector in (
+            (number.rules, detect_structure or detect),
+            (number.general, detect),
+        ):
+            for text in views:
+                check_plain(text, detector)
+
+    def inspect_preview(text: str) -> None:
+        inspect(text, True, detect_structure or detect)
+
+    try:
+        result = rewrite(
+            data,
+            suffix,
+            inspect,
+            inspect_structure=inspect_structure,
+            scan_header=scan_header,
+            observe_editor_metadata=recover_authors,
+            inspect_preview=inspect_preview,
+            xlsx_comment=read_xlsx_reference,
+            omit_excel_revision=True,
+            transform_number=verify_number,
+        )
+    finally:
+        if editor_terms is not None and _editor_terms is None:
+            editor_terms.close()
+    if result != data:
         # A stripped comment, extra field, trailing payload or uninspected metadata must
         # not turn an arbitrary uploaded document into an apparently verified original.
         raise FileProtectionError("검사한 형식의 가명 사본이 아닙니다. 새 가명 사본을 만드세요.")
 
 
-def _inspect_plain(text: str, detect: Detector) -> None:
-    if RESERVED.search(text) or any(_verified_spans(text, detect)):
+def _inspect_plain(
+    text: str,
+    detect: Detector,
+    run_boundaries: tuple[int, ...] = (),
+    *,
+    view_boundaries: tuple[int, ...] = (),
+) -> None:
+    if RESERVED.search(text) or any(
+        _spans_across_runs(text, detect, run_boundaries, view_boundaries=view_boundaries)
+    ):
         raise FileProtectionError("가명 사본에 가려지지 않은 값이 남아 있습니다.")
+
+
+def _crosses_boundary(match: re.Match[str], run_boundaries: tuple[int, ...]) -> bool:
+    return bisect_right(run_boundaries, match.start()) < bisect_right(
+        run_boundaries, match.end() - 1
+    )
 
 
 def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
@@ -121,23 +567,48 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
     _check_size(data)
     changed = 0
     unresolved = 0
+    removed_parts: list[str] = []
 
-    def transform(text: str, mutable: bool) -> Edits:
+    def transform(
+        text: str,
+        mutable: bool,
+        *,
+        run_boundaries: tuple[int, ...] = (),
+        view_boundaries: tuple[int, ...] = (),
+        raw_spans: Sequence[Span] = (),
+        path_value: bool = True,
+        number_token: bool = False,
+        whole_value_views: tuple[str, ...] | None = None,
+    ) -> Edits:
         nonlocal changed, unresolved
         unresolved += len(RESERVED.findall(TOKEN.sub("", text)))
         edits = []
         for match in TOKEN.finditer(text):
             value = vault.entries.get(match[0]) if mutable else None
-            if value is None:
+            if value is None or _crosses_boundary(match, run_boundaries):
                 unresolved += 1
             else:
                 changed += 1
                 edits.append((match.start(), match.end(), value))
         return edits
 
-    result = rewrite(data, suffix, transform)
+    def skip_header_edit() -> None:
+        nonlocal changed, unresolved
+        changed -= 1
+        unresolved += 1
+
+    def record_removals(metadata: EditorMetadata) -> None:
+        removed_parts.extend(metadata.removed_parts)
+
+    result = rewrite(
+        data,
+        suffix,
+        transform,
+        skip_header_edit=skip_header_edit,
+        observe_editor_metadata=record_removals,
+    )
     _check_size(result)
-    return result, Report(changed, unresolved)
+    return result, Report(changed, unresolved, tuple(removed_parts))
 
 
 __all__ = [

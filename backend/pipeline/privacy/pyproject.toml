@@ -1,11 +1,11 @@
 [project]
 name = "pooka-pipeline-privacy"
-version = "0.1.0"
+version = "0.1.2"
 description = "Local text masking, per-execution vault and restoration for POOKA"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["VEILKIT-LICENSE.txt"]
-dependencies = ["pyahocorasick>=2.1", "rapidfuzz>=3.10"]
+dependencies = ["pyahocorasick>=2.1", "rapidfuzz>=3.10", "regex>=2023.10.3"]
 
 [build-system]
 requires = ["hatchling"]
@@ -20,5 +20,6 @@ bypass-selection = true
 [tool.hatch.build.targets.wheel.force-include]
 "__init__.py" = "pipeline/privacy/__init__.py"
 "document.py" = "pipeline/privacy/document.py"
+"normalization.py" = "pipeline/privacy/normalization.py"
 "rules.py" = "pipeline/privacy/rules.py"
 "_veilkit_detection.py" = "pipeline/privacy/_veilkit_detection.py"

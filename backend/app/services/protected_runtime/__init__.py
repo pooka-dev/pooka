@@ -7,6 +7,7 @@ from app.services.protected_runtime.engines import (
     preview_protected_document,
     run_protected_document,
 )
+from app.services.protected_runtime.outbound_guard import KnownValueError
 from app.services.protected_runtime.preferences import (
     AliasChoice,
     PriorityUpdate,
@@ -33,6 +34,7 @@ __all__ = [
     "CliRequest",
     "DoctorReport",
     "DocumentVault",
+    "KnownValueError",
     "LocalModelConfig",
     "PreviewExpiredError",
     "PriorityUpdate",

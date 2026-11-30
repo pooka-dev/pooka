@@ -17,7 +17,7 @@ from app.schemas.file_pseudonyms import FileProtectionInput, FileProtectionResul
 from app.services.conversation import ConversationService
 from app.services.pii.file_keysets import load_vault, seal_vault
 from app.services.protected_runtime import DocumentVault, room_dictionary
-from app.services.protected_runtime.ner import active_profile, ner_spans
+from app.services.protected_runtime.ner import active_profile, ensure_ner_profile, ner_spans
 from app.services.protected_runtime.privacy import TOKEN
 from pipeline.file_pseudonyms import (
     MAX_BYTES,
@@ -47,11 +47,13 @@ def _decode(value: str) -> bytes:
     return data
 
 
-def _detected_spans(text: str, detector: DocumentVault) -> list[tuple[int, int]]:
+def _detected_spans(
+    text: str, detector: DocumentVault, *, use_ner: bool = True
+) -> list[tuple[int, int]]:
     """Recover exact source offsets from the shared detector's guarded masking output."""
     if not text.strip():
         return []
-    masked = detector.mask(text, entities=ner_spans(text))
+    masked = detector.mask(text, entities=ner_spans(text) if use_ner else ())
     original_offset = masked_offset = 0
     spans = []
     for token in TOKEN.finditer(masked):
@@ -86,26 +88,47 @@ def _operate(
             code="FILE_NER_REQUIRED",
         )
     deadline = time.monotonic() + 15.0
-    cached: dict[str, list[tuple[int, int]]] = {}
+    cached: dict[tuple[str, bool], list[tuple[int, int]]] = {}
+    ensure_ner_profile(profile[0], profile[1])
 
-    def detect(text: str) -> list[tuple[int, int]]:
+    def detect(text: str, *, use_ner: bool = True) -> list[tuple[int, int]]:
         if time.monotonic() > deadline:
             raise FileProtectionError("파일의 개인정보 검사 시간이 초과되었습니다.")
-        if text not in cached:
+        key = (text, use_ner)
+        if key not in cached:
             # No alias expansion here: restoring a file must recover the exact source spelling.
             with DocumentVault(terms) as detector:
                 if active_profile() != profile:
                     raise FileProtectionError("파일 검사 중 개인정보 탐지 프로필이 바뀌었습니다.")
-                cached[text] = _detected_spans(text, detector)
+                cached[key] = _detected_spans(text, detector, use_ner=use_ner)
                 if active_profile() != profile:
                     raise FileProtectionError("파일 검사 중 개인정보 탐지 프로필이 바뀌었습니다.")
-        return cached[text]
+        return cached[key]
+
+    def detect_structure(text: str) -> list[tuple[int, int]]:
+        return detect(text, use_ner=False)
 
     guarded_detector: Detector = detect
-    if request.operation == "verify":
-        verify(data, suffix, detect=guarded_detector, vault=vault)
-        return None, Report(0, 0)
-    return mask(data, suffix, detect=guarded_detector, vault=vault)
+    with DocumentVault(terms) as term_guard:
+        if request.operation == "verify":
+            verify(
+                data,
+                suffix,
+                detect=guarded_detector,
+                vault=vault,
+                detect_structure=detect_structure,
+                has_protected_term=term_guard.has_protected_term,
+            )
+            return None, Report(0, 0)
+        return mask(
+            data,
+            suffix,
+            detect=guarded_detector,
+            vault=vault,
+            detect_structure=detect_structure,
+            has_protected_term=term_guard.has_protected_term,
+            remove_xlsx_printer_settings=settings.FILE_PSEUDONYMS_REMOVE_XLSX_PRINTER_SETTINGS,
+        )
 
 
 class FilePseudonymService:
@@ -130,6 +153,7 @@ class FilePseudonymService:
             else Vault()
         )
         previous_entries = vault.entries
+        previous_paths = vault.excel_paths
 
         terms, _ = await room_dictionary(self.db, self.room)
         async with _DETECTION_SLOT:
@@ -139,7 +163,9 @@ class FilePseudonymService:
                 raise BadRequestError(message=str(exc), code="FILE_PROTECTION_REJECTED") from exc
         if output is not None and len(output) > _MAX_UPLOAD:
             raise BadRequestError(message="가명 처리한 파일이 저장 한도인 3 MiB를 넘습니다.")
-        if request.operation == "mask" and vault.entries != previous_entries:
+        if request.operation == "mask" and (
+            vault.entries != previous_entries or vault.excel_paths != previous_paths
+        ):
             ciphertext = seal_vault(
                 vault, room=self.room, revision=(revision or 0) + 1, secret=settings.SECRET_KEY
             )
@@ -167,5 +193,6 @@ class FilePseudonymService:
             sha256=hashlib.sha256(output if output is not None else data).hexdigest(),
             changed=report.changed,
             unresolved=report.unresolved,
+            removed_parts=report.removed_parts,
             data=base64.b64encode(output).decode() if output is not None else None,
         )

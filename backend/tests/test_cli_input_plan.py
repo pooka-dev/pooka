@@ -20,8 +20,28 @@ from app.db.models import User
 from app.db.session import create_sqlite_engine
 from app.main import app
 from app.repositories import conversation as conversation_repo
-from app.services.protected_runtime import cli
-from app.services.protected_runtime.input_plan import CLI_TEXT_LIMIT, HISTORY_PREAMBLE
+from app.services.protected_runtime import DocumentVault, cli
+from app.services.protected_runtime.input_plan import CLI_TEXT_LIMIT, HISTORY_PREAMBLE, draft_parts
+
+
+@pytest.mark.parametrize(
+    "ignored",
+    [
+        pytest.param("\u3164", id="hangul-filler"),
+        pytest.param("\uffa0", id="halfwidth-filler"),
+        pytest.param("\u034f", id="combining-grapheme-joiner"),
+        pytest.param("\ufe0f", id="variation-selector"),
+        pytest.param("\u200b", id="zero-width-space"),
+        pytest.param("\u0600", id="format-only"),
+    ],
+)
+@pytest.mark.parametrize("position", [CLI_TEXT_LIMIT - 1, CLI_TEXT_LIMIT], ids=["left", "right"])
+def test_long_cli_input_does_not_split_next_to_ignorable(ignored: str, position: int) -> None:
+    text = "a" * position + ignored + "bbb"
+    with DocumentVault() as vault:
+        first, second = draft_parts(vault, text, [], entities=[])
+    assert first["end"] == second["start"] == position - 1
+    assert first["preview"] + second["preview"] == text
 
 
 @pytest.mark.anyio

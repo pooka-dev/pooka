@@ -26,7 +26,8 @@ from app.services.protected_runtime.live_input import (
 
 
 @pytest.mark.anyio
-async def test_live_text_and_question_use_one_run_and_vault(tmp_path, monkeypatch):
+@pytest.mark.parametrize("ignored", ["", "\u034f"], ids=["plain", "combining-grapheme-joiner"])
+async def test_live_text_and_question_use_one_run_and_vault(tmp_path, monkeypatch, ignored: str):
     binary = tmp_path / "synthetic-claude"
     wire = tmp_path / "inputs"
     model = cli.CLI_MODELS["claude"]
@@ -83,6 +84,7 @@ async def test_live_text_and_question_use_one_run_and_vault(tmp_path, monkeypatc
     sessions = async_sessionmaker(db, expire_on_commit=False)
     monkeypatch.setattr(cli, "get_db_context", sessions.begin)
     name = "김해온"
+    followup_name = name[0] + ignored + name[1:]
     monkeypatch.setattr(cli, "ner_spans", lambda text: [(0, len(name), "PER")])
     monkeypatch.setattr(live_input, "ner_spans", lambda text: [])
     owner, room = uuid4(), uuid4()
@@ -115,7 +117,7 @@ async def test_live_text_and_question_use_one_run_and_vault(tmp_path, monkeypatc
                     "보내지 않을 자료 "
                     + "x" * 11_980
                     + "\n"
-                    + name
+                    + followup_name
                     + " 010-0000-1234 다음으로 010-0000-4321 확인"
                 )
                 plan = await live.plan(FollowupPlanRequest(text=source))
@@ -140,7 +142,10 @@ async def test_live_text_and_question_use_one_run_and_vault(tmp_path, monkeypatc
             assert event["question"]["items"][0]["choices"][0] == name
             answer = AnswerInput(
                 question=event["question"]["id"],
-                answers=[{"choice": 0}, {"text": f"{name} 010-0000-1234 또는 010-0000-9876"}],
+                answers=[
+                    {"choice": 0},
+                    {"text": f"{followup_name} 010-0000-1234 또는 010-0000-9876"},
+                ],
             )
             with pytest.raises(BadRequestError):
                 await live.answer(answer.model_copy(update={"question": cancelled["id"]}))
@@ -157,7 +162,8 @@ async def test_live_text_and_question_use_one_run_and_vault(tmp_path, monkeypatc
         assert len(process_inputs) == 3
         encoded = json.dumps(process_inputs, ensure_ascii=False)
         assert "010-0000-" not in encoded
-        assert name not in encoded and "보내지 않을 자료" not in encoded
+        assert name not in encoded and followup_name not in encoded
+        assert "보내지 않을 자료" not in encoded
         assert encoded.count("[P1#") >= 5
         assert encoded.count("[T1#") == 5  # start, follow-up, question text/key and reply
         async with sessions() as session:

@@ -7,6 +7,7 @@ import re
 import threading
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from typing import Any
 
 import httpx
@@ -17,6 +18,12 @@ from app.services.protected_runtime.chat_models import CLI_MODELS
 from app.services.protected_runtime.connection import LocalModelConfig, loopback
 from app.services.protected_runtime.isolated_claude import NotSent, run_isolated
 from app.services.protected_runtime.ner import active_profile, ner_spans
+from app.services.protected_runtime.outbound_guard import (
+    MaskedField,
+    checked_body_digest,
+    require_checked_body,
+    verify_masked_fields,
+)
 from app.services.protected_runtime.preview import (
     Approved,
     PreviewExpiredError,
@@ -125,28 +132,36 @@ def _mask_fields(
     instruction: str,
     underlying: str,
 ) -> dict[str, Any]:
-    def mask(value: str) -> str:
-        return vault.mask(value, entities=ner_spans(value))
+    external = underlying in _EXTERNAL
+    fields: list[tuple[MaskedField, str]] = []
+
+    def mask(value: str, **location: str) -> str:
+        entities = ner_spans(value)
+        if not external:
+            return vault.mask(value, entities=entities)
+        field = MaskedField(value, entities, location)
+        projected = vault.mask(value, entities=entities, on_replacement=field.record_replacement)
+        fields.append((field, projected))
+        return projected
 
     projection: dict[str, Any] = {
-        "instruction": mask(instruction),
-        "targets": [{"target_ref": k, "text": mask(v)} for k, v in targets.items()],
-        "evidence": [{"evidence_ref": k, "text": mask(v)} for k, v in evidence.items()],
+        "instruction": mask(instruction, field="instruction"),
+        "targets": [{"target_ref": k, "text": mask(v, target_ref=k)} for k, v in targets.items()],
+        "evidence": [
+            {"evidence_ref": k, "text": mask(v, evidence_ref=k)} for k, v in evidence.items()
+        ],
     }
+    if external:
+        verify_masked_fields(vault, fields)
     # Rules alone miss unmarked names, so free text requires verified NER before external dispatch.
-    if underlying in _EXTERNAL and active_profile()[0] is None:
-        originals = [instruction, *targets.values(), *evidence.values()]
-        texts = [
-            projection["instruction"],
-            *(item["text"] for item in projection["targets"]),
-            *(item["text"] for item in projection["evidence"]),
-        ]
-        if any(
-            vault.free_text(text)
-            for original, text in zip(originals, texts, strict=True)
-            if original not in _APP_AUTHORED
-        ):
-            raise ProtectionError(message=_RULES_ONLY)
+    if (
+        external
+        and active_profile()[0] is None
+        and any(
+            vault.free_text(text) for field, text in fields if field.original not in _APP_AUTHORED
+        )
+    ):
+        raise ProtectionError(message=_RULES_ONLY)
     return projection
 
 
@@ -270,7 +285,7 @@ async def _document_payload(
     proposal_schema: dict[str, Any],
     terms: dict[str, str] | None,
     aliases: dict[str, str] | None,
-) -> tuple[DocumentVault, dict[str, Any], bytes]:
+) -> tuple[DocumentVault, dict[str, Any], bytes, bytes | None]:
     """Mask the fields in a new run vault and serialize the request once.
 
     The vault is closed on every failure after it exists, so no mapping outlives the call.
@@ -303,7 +318,13 @@ async def _document_payload(
                 {"role": "user", "content": json.dumps(projection, ensure_ascii=False)},
             ],
         }
-        body = encode_body(data)
+        if underlying in _EXTERNAL:
+            # Keep the checked projection intact for the wire comparison.
+            body = encode_body(deepcopy(data))
+            checked_digest = checked_body_digest(data, body)
+        else:
+            body = encode_body(data)
+            checked_digest = None
     except BaseException as exc:
         vault.close()
         if isinstance(exc, (ValueError, TypeError)):
@@ -311,7 +332,7 @@ async def _document_payload(
                 message="요청 본문을 만들 수 없습니다. 자료에 깨진 문자가 있는지 확인하세요."
             ) from None
         raise
-    return vault, data, body
+    return vault, data, body, checked_digest
 
 
 def restore_proposal(vault: DocumentVault, answer: str) -> dict[str, Any]:
@@ -351,10 +372,12 @@ async def preview_protected_document(
     binding = _binding(
         engine, url, model, targets, evidence, instruction, proposal_schema, terms, aliases
     )
-    vault, _, body = await _document_payload(
+    vault, _, body, checked_digest = await _document_payload(
         underlying, model, targets, evidence, instruction, proposal_schema, terms, aliases
     )
-    return remember(scope, binding, vault, body, endpoint(url))
+    return remember(
+        scope, binding, vault, body, endpoint(url), checked_document_digest=checked_digest
+    )
 
 
 async def run_protected_document(
@@ -383,12 +406,20 @@ async def run_protected_document(
         )
         approved = consume(scope or "", preview_id, binding)
     else:
-        vault, data, body = await _document_payload(
+        vault, data, body, checked_digest = await _document_payload(
             underlying, model, targets, evidence, instruction, proposal_schema, terms, aliases
         )
-        approved = Approved(vault, data, body, consent_binding(endpoint(url), body))
+        approved = Approved(
+            vault,
+            data,
+            body,
+            consent_binding(endpoint(url), body),
+            checked_document_digest=checked_digest,
+        )
     with approved.vault as vault:
         verify_consent(endpoint(url), approved.body, approved.consent)
+        if underlying in _EXTERNAL:
+            require_checked_body(approved.body, approved.checked_document_digest)
         try:
 
             async def infer() -> str:
@@ -412,7 +443,9 @@ async def run_protected_document(
                 return await send_approved(url, headers, approved.body, approved.consent)
 
             answer = (
-                await run_isolated(prompt=approved.payload["messages"][1]["content"], infer=infer)
+                await run_isolated(
+                    prompt=json.loads(approved.body)["messages"][1]["content"], infer=infer
+                )
                 if isolated
                 else await infer()
             )

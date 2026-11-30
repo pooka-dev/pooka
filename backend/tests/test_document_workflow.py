@@ -939,9 +939,24 @@ async def test_multiple_selected_targets_apply_as_one_approval(workflow):
 
 
 @pytest.mark.anyio
-async def test_local_rapidocr_redacts_actual_pixels_and_returns_reusable_evidence(workflow):
+@pytest.mark.parametrize("pinned_ner", [False, True], ids=["rules", "korean-ner"])
+async def test_local_rapidocr_redacts_actual_pixels_and_returns_reusable_evidence(
+    workflow, pinned_ner, monkeypatch
+):
     pytest.importorskip("rapidocr")
     from PIL import Image
+
+    from app.services.protected_runtime.ner import active_profile
+    from app.services.protected_runtime.ner_bundle import MANIFEST_SHA256
+
+    if pinned_ner:
+        path, digest = active_profile()
+        if path is None or digest != MANIFEST_SHA256:
+            pytest.skip("Configure the pinned Korean NER profile to exercise OCR with NER.")
+    else:
+        monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST", None)
+        monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST_SHA256", "")
+        monkeypatch.delenv("POOKA_BUNDLED_NER_MANIFEST", raising=False)
 
     client, path, request, _, _ = workflow
     source = (FIXTURES / "notice-image.png").read_bytes()
@@ -953,13 +968,14 @@ async def test_local_rapidocr_redacts_actual_pixels_and_returns_reusable_evidenc
     )
     assert r.status_code == 201, r.text
     report = r.json()
-    assert (report["total_lines"], report["redacted_lines"]) == (2, 1)
+    assert (report["total_lines"], report["redacted_lines"]) == (2, 2 if pinned_ner else 1)
     result = await client.get("/api/v1/files/" + report["redacted_file_id"])
     redacted = Image.open(io.BytesIO(result.content))
     assert redacted.getpixel((130, 145)) == (0, 0, 0)
     assert "Comment" not in redacted.info
     text = (await client.get("/api/v1/files/" + report["source_file_id"])).text
-    assert "15000" in text and "010" not in text and "[가림]" in text
+    assert ("15000" in text) == (not pinned_ner)
+    assert "010" not in text and "[가림]" in text
     run = await client.post(path, json={**request, "source_id": report["source_file_id"]})
     assert run.status_code == 201 and run.json()["evidence"][0]["text"] in text
 
@@ -1242,7 +1258,9 @@ async def test_hancom_page_is_an_isolated_local_image(workflow):
 
 
 @pytest.mark.anyio
-async def test_workbook_editor_restores_a_room_vault_and_keeps_the_upload(workflow, monkeypatch):
+async def test_workbook_editor_restores_a_room_vault_and_keeps_the_upload(
+    workflow, monkeypatch, workbook_with_empty_core_authors
+):
     from types import SimpleNamespace
 
     from app.repositories import file_pseudonym
@@ -1251,7 +1269,8 @@ async def test_workbook_editor_restores_a_room_vault_and_keeps_the_upload(workfl
 
     client, path, request, _, other_room = workflow
     phone = "010-1234-5678"
-    raw = patch(BOOK, inspect_target(BOOK, "Sheet1", "A4"), phone)
+    book_source = workbook_with_empty_core_authors
+    raw = patch(book_source, inspect_target(book_source, "Sheet1", "A4"), phone)
     room_url = path.removesuffix("/documents/runs")
     room_id = UUID(room_url.rsplit("/", 1)[1])
     vault = Vault()

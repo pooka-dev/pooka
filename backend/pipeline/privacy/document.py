@@ -8,14 +8,16 @@ import secrets
 import time
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from copy import copy
+from functools import lru_cache
 from typing import Self
 
 import ahocorasick
 from rapidfuzz.fuzz import ratio
 
-from pipeline.privacy.rules import detect
+from pipeline.privacy.normalization import mark_ignorable_boundaries, strip_ignorable_with_offsets
+from pipeline.privacy.rules import Match, detect
 
 HEADERS = {
     "성명": "PER",
@@ -92,6 +94,14 @@ _TITLE_NAME = re.compile(
     r"(?<![가-힣])([가-힣](?:[ \t]?[가-힣]){1,3})[ \t]+(?:대리|과장|팀장|부장)(?=님|에게|[은는이가을를과와도]|[^가-힣]|$)"
 )
 _MAX_FIELD = 32000
+_MAX_NUMERIC_COMPARISONS = 8192
+_MAX_NUMERIC_RULE_WIDTH = 37
+_MAX_NUMERIC_RULE_DIGITS = 19
+_RULE_LEFT_CONTEXT = 26
+_RULE_RIGHT_CONTEXT = 2
+_NUMERIC_LEFT_GAP = re.compile(r"[\d+\-.A-Z][\d+(MSROD]")
+_NUMERIC_RIGHT_GAP = re.compile(r"\d[\d.A-Z]")
+_NUMERIC_RULE_BODY = re.compile(r"[\d+().\sA-Z-]+")
 
 
 class ProtectionError(ValueError):
@@ -122,9 +132,10 @@ def token_parts(token: str) -> tuple[str, int, str] | None:
 def token_shaped(text: str) -> bool:
     """Whether text holds a token shape that no restore can account for, without a vault.
 
-    Checked on NFKC text without format characters: a bracketed token in any casing, width or
-    spacing, the earlier `[PII` form, a token head `[P1#` or a tail with its index `1#d4]`. A
-    vault's restore also rejects its own tokens' inner parts left without brackets.
+    Checked on NFKC text after excluding format and default-ignorable characters: a bracketed
+    token in any casing, width or spacing, the earlier `[PII` form, a token head `[P1#` or a
+    tail with its index `1#d4]`. A vault's restore also rejects its own tokens' inner parts
+    left without brackets.
     """
     normalized = _shadow(text)[0]
     return bool(_RESERVED.search(normalized) or _TOKEN_FRAGMENT.search(normalized))
@@ -154,15 +165,109 @@ def alias_candidates(text: str, masters: Iterable[str], kind: str) -> list[tuple
     return sorted(ranked, key=lambda match: (-match[1], match[0]))[:10]
 
 
-def _shadow(text: str) -> tuple[str, list[int]]:
+def _normalize_with_offsets(source: Iterable[tuple[int, str]]) -> tuple[str, list[int]]:
     chars, indices = [], []
-    for i, char in enumerate(text):
-        if unicodedata.category(char) == "Cf":
-            continue
+    for i, char in source:
         normalized = unicodedata.normalize("NFKC", char)
         chars.append(normalized)
         indices.extend([i] * len(normalized))
     return "".join(chars), indices
+
+
+def _shadow(text: str) -> tuple[str, list[int]]:
+    comparable, source_indices = strip_ignorable_with_offsets(text)
+    return _normalize_with_offsets(zip(source_indices, comparable, strict=True))
+
+
+def protected_term_key(text: str) -> str:
+    return _shadow(text)[0]
+
+
+def _mixed_numeric_spans(
+    compact: str, indices: list[int], protection_error: Callable[..., Exception]
+) -> Iterator[tuple[int, int, str]]:
+    gaps = [i for i in range(1, len(indices)) if indices[i] > indices[i - 1] + 1]
+    remaining = _MAX_NUMERIC_COMPARISONS
+
+    @lru_cache(maxsize=256)
+    def compare(view: str) -> list[Match]:
+        nonlocal remaining
+        if remaining == 0:
+            raise protection_error(message="한 발췌의 정형값 경계 비교가 너무 많습니다.")
+        remaining -= 1
+        return detect(view)
+
+    for i, edge in enumerate(gaps):
+        if i > 0 and _NUMERIC_RIGHT_GAP.fullmatch(compact, edge - 1, edge + 1):
+            interior = gaps[i - 1]
+            digits_begin = edge - _MAX_NUMERIC_RULE_DIGITS - 1
+            long_digit_run = digits_begin >= 0 and compact[digits_begin:edge].isdecimal()
+            if edge - interior < _MAX_NUMERIC_RULE_WIDTH and not long_digit_run:
+                begin = max(0, edge - _MAX_NUMERIC_RULE_WIDTH - _RULE_LEFT_CONTEXT)
+                for match in compare(compact[begin:edge]):
+                    start = begin + match.start
+                    if edge == begin + match.end and start < interior and match.kind != "EMAIL":
+                        yield start, edge, match.kind
+
+        if i + 1 == len(gaps) or not _NUMERIC_LEFT_GAP.fullmatch(compact, edge - 1, edge + 1):
+            continue
+        interior = gaps[i + 1]
+        if interior - edge >= _MAX_NUMERIC_RULE_WIDTH:
+            continue
+        context = compact[max(0, edge - _RULE_LEFT_CONTEXT) : edge] + "\0"
+        limit = edge + _MAX_NUMERIC_RULE_WIDTH
+        digits_end = edge + _MAX_NUMERIC_RULE_DIGITS
+        if len(compact) > digits_end and compact[edge : digits_end + 1].isdecimal():
+            limit = digits_end
+        else:
+            for match in compare(context + compact[edge : limit + _RULE_RIGHT_CONTEXT]):
+                end = edge + match.end - len(context)
+                if (
+                    match.start == len(context)
+                    and interior < end <= limit
+                    and match.kind != "EMAIL"
+                ):
+                    yield edge, end, match.kind
+
+        for j in range(i + 2, len(gaps)):
+            end = gaps[j]
+            if end > limit:
+                break
+            if end - edge < 7 or not _NUMERIC_RIGHT_GAP.fullmatch(compact, end - 1, end + 1):
+                continue
+            if _NUMERIC_RULE_BODY.fullmatch(compact, edge, end):
+                for match in compare(context + compact[edge:end]):
+                    if match.start == len(context) and match.end == len(context) + end - edge:
+                        yield edge, end, match.kind
+
+
+def _rule_spans(
+    text: str, compact: str, indices: list[int], protection_error: Callable[..., Exception]
+) -> Iterator[tuple[int, int, str]]:
+    views = [(compact, indices)]
+    bounded = mark_ignorable_boundaries(text)
+    if bounded != text:
+        views.append(_normalize_with_offsets(enumerate(bounded)))
+        # Preserve matches with an embedded Cf and a non-Cf ignorable separator at the edge.
+        legacy = _normalize_with_offsets(
+            (i, char) for i, char in enumerate(text) if unicodedata.category(char) != "Cf"
+        )
+        if legacy not in views:
+            views.append(legacy)
+
+    seen: set[tuple[int, int]] = set()
+    for comparison, offsets in views:
+        for match in detect(comparison):
+            start, end = offsets[match.start], offsets[match.end - 1] + 1
+            if (start, end) not in seen:
+                seen.add((start, end))
+                yield start, end, _KINDS.get(match.kind, match.kind)
+    if bounded != text:
+        for first, last, kind in _mixed_numeric_spans(compact, indices, protection_error):
+            start, end = indices[first], indices[last - 1] + 1
+            if (start, end) not in seen:
+                seen.add((start, end))
+                yield start, end, _KINDS.get(kind, kind)
 
 
 class DocumentVault:
@@ -212,7 +317,7 @@ class DocumentVault:
     def _bare_inner(self, normalized: str) -> bool:
         """Whether a registered token's inner part (`P1#55`) appears without its brackets.
 
-        ``normalized`` is NFKC text without format characters and without the exact tokens.
+        ``normalized`` is NFKC text after excluding ignorable characters and exact tokens.
         Whitespace is ignored and the minted casing is required, so ordinary text such as a
         lowercase URL fragment (`/p1#ab`) or an issue number (`#12`) does not match.
         """
@@ -232,7 +337,7 @@ class DocumentVault:
             return None
         index = ahocorasick.Automaton()
         for term in self._terms:
-            word = _shadow(term)[0]
+            word = protected_term_key(term)
             if not word or word in index:
                 raise self._protection_error(message="정규화된 보호 용어가 비어 있거나 중복됩니다.")
             index.add_word(word, (len(word), term))
@@ -245,6 +350,22 @@ class DocumentVault:
 
     def __exit__(self, *args: object) -> None:
         self.close()
+
+    def has_protected_term(self, text: str) -> bool:
+        self._check()
+        return (
+            self._dictionary is not None
+            and next(self._dictionary.iter(protected_term_key(text)), None) is not None
+        )
+
+    def _dictionary_spans(self, shadow: str, indices: list[int]) -> Iterator[tuple[int, int, str]]:
+        if self._dictionary is not None:
+            for last, (length, term) in self._dictionary.iter(shadow):
+                yield indices[last - length + 1], indices[last] + 1, term
+
+    def protected_term_spans(self, text: str) -> Iterator[tuple[int, int, str]]:
+        self._check()
+        yield from self._dictionary_spans(*_shadow(text))
 
     def _check(self) -> None:
         if self._closed or time.monotonic() >= self._expires:
@@ -290,12 +411,8 @@ class DocumentVault:
         for start, end, kind in entities:
             add(start, end, 4, kind)
         if shadow:
-            if self._dictionary:
-                for last, (length, term) in self._dictionary.iter(shadow):
-                    start, end = indices[last - length + 1], indices[last] + 1
-                    add(
-                        start, end, 0, self._terms[term], self._aliases.get(term) or text[start:end]
-                    )
+            for start, end, term in self._dictionary_spans(shadow, indices):
+                add(start, end, 0, self._terms[term], self._aliases.get(term) or text[start:end])
             if include_known and self._tokens:
                 known: dict[str, tuple[str, str]] = {}
                 for kind, value in self._tokens:
@@ -310,13 +427,8 @@ class DocumentVault:
                     for last, (width, kind, value) in index.iter(shadow):
                         start, end = indices[last - width + 1], indices[last] + 1
                         add(start, end, 1, kind, value)
-            for match in detect(shadow):
-                add(
-                    indices[match.start],
-                    indices[match.end - 1] + 1,
-                    2,
-                    _KINDS.get(match.kind, match.kind),
-                )
+            for start, end, kind in _rule_spans(text, shadow, indices, self._protection_error):
+                add(start, end, 2, kind)
             for name in _TITLE_NAME.finditer(shadow):
                 add(indices[name.start(1)], indices[name.end(1) - 1] + 1, 3, "PER")
         header_kind = HEADERS.get(canonical_key(header or "", ""))

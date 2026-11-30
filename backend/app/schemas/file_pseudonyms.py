@@ -19,4 +19,5 @@ class FileProtectionResult(BaseModel):
     sha256: str
     changed: int
     unresolved: int
+    removed_parts: tuple[str, ...] = ()
     data: str | None = None

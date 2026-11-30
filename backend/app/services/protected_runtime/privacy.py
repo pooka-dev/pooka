@@ -44,6 +44,10 @@ class ProtectionError(ValidationError):
 class DocumentVault(LocalDocumentVault):
     _protection_error = ProtectionError
 
+    def protection_snapshot(self) -> tuple[set[str], dict[str, str]]:
+        self._check()
+        return set(self._terms), self._values.copy()
+
     @staticmethod
     def _new_scope() -> str:
         return secrets.token_hex(6)

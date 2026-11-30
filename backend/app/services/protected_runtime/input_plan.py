@@ -16,6 +16,7 @@ from app.services.protected_runtime.engines import _prepare_projection
 from app.services.protected_runtime.ner import active_profile, ner_spans
 from app.services.protected_runtime.preview import PreviewExpiredError, consume, remember
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
+from pipeline.privacy.normalization import is_ignorable_gap
 
 CLI_TEXT_LIMIT = 12_000
 FULL_DRAFT_LIMIT = 32_000
@@ -71,9 +72,7 @@ def _safe_boundary(text: str, end: int) -> bool:
     before, after = text[end - 1], text[end]
     if before == "\r" and after == "\n":
         return False
-    if unicodedata.category(after)[0] == "M" or any(
-        unicodedata.category(char) == "Cf" for char in (before, after)
-    ):
+    if unicodedata.category(after)[0] == "M" or is_ignorable_gap(before) or is_ignorable_gap(after):
         return False
     if "\U0001f3fb" <= after <= "\U0001f3ff":
         return False
