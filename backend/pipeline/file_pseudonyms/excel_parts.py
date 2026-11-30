@@ -24,6 +24,7 @@ _ABS_PATH = "{" + X15AC + "}absPath"
 _WORKBOOK = "xl/workbook.xml"
 _WORKBOOK_RELS = "xl/_rels/workbook.xml.rels"
 CALC_CHAIN = "xl/calcChain.xml"
+SHEET_METADATA = "xl/metadata.xml"
 ABS_PATH_FIELD = _WORKBOOK + "#absPath"
 PRINTER = re.compile(r"xl/printerSettings/printerSettings[0-9]{1,8}\.bin")
 SHEET_RELS = re.compile(r"xl/worksheets/_rels/(sheet[0-9]+\.xml)\.rels")
@@ -40,6 +41,7 @@ _SHEET_ID = re.compile(r"[1-9][0-9]{0,9}")
 _BOOL = {"0", "1", "false", "true"}
 _TRUE = {"1", "true"}
 _MAX_ARRAY_RANGE_CHECKS = 1_000_000
+_DYNAMIC_MASTER_ROLES = {(True, False, True), (False, False, False)}
 _PAGE_SETUP_ATTRS = {
     "paperSize",
     "paperHeight",
@@ -462,7 +464,7 @@ class _ArrayRange:
         return self.left <= column <= self.right and self.top <= row <= self.bottom
 
 
-def _array_range(address: str, formula: etree._Element) -> _ArrayRange:
+def _array_range(address: str, formula: etree._Element, *, part: str = CALC_CHAIN) -> _ArrayRange:
     first, separator, last = formula.get("ref", "").partition(":")
     start = _cell_coordinates(first)
     end = _cell_coordinates(last) if separator else start
@@ -479,14 +481,43 @@ def _array_range(address: str, formula: etree._Element) -> _ArrayRange:
             for key, value in formula.attrib.items()
         )
     ):
-        raise unsupported(CALC_CHAIN)
+        raise unsupported(part)
     return _ArrayRange(*start, *end)
+
+
+def validate_sheet_metadata_cell(cell: etree._Element, *, dynamic: bool) -> None:
+    root = cell.getroottree().getroot()
+    row = cell.getparent()
+    sheet_data = row.getparent() if row is not None else None
+    address = cell.get("r", "")
+    position = _cell_coordinates(address)
+    if (
+        cell.tag != _X + "c"
+        or cell.get("cm") != "1"
+        or cell.get("t", "n") not in {"n", "s", "str", "b", "e", "d"}
+        or row is None
+        or row.tag != _X + "row"
+        or position is None
+        or (row.get("r") is not None and row.get("r") != str(position[1]))
+        or sheet_data is None
+        or sheet_data.tag != _X + "sheetData"
+        or sheet_data.getparent() is not root
+        or root.tag != _X + "worksheet"
+    ):
+        raise unsupported(SHEET_METADATA)
+    children = tuple(child.tag for child in cell)
+    if dynamic:
+        if children not in {(_X + "f",), (_X + "f", _X + "v")} or cell[0].get("t") != "array":
+            raise unsupported(SHEET_METADATA)
+        _array_range(address, cell[0], part=SHEET_METADATA)
+    elif children != (_X + "v",):
+        raise unsupported(SHEET_METADATA)
 
 
 def _check_calculated_cells(
     read: Callable[[str], bytes],
     name: str,
-    references: dict[str, set[tuple[bool, bool]]],
+    references: dict[str, set[tuple[bool, bool, bool]]],
     remaining_checks: int,
 ) -> int:
     root = _open_part(read, name, _X + "worksheet")
@@ -511,7 +542,8 @@ def _check_calculated_cells(
             or address in found
             or len(formulas) > 1
             or (row is not None and str(position[1]) != row)
-            or (any(is_array for is_array, _ in roles) and array is None)
+            or (any(is_array for is_array, _, _ in roles) and array is None)
+            or (roles == _DYNAMIC_MASTER_ROLES and cell.get("cm") != "1")
         ):
             raise unsupported(CALC_CHAIN)
         if not formulas:
@@ -537,7 +569,7 @@ def _calc_chain(read: Callable[[str], bytes], sheets: dict[str, str]) -> None:
     ):
         raise unsupported(CALC_CHAIN)
     sheet_id = ""
-    references: dict[str, dict[str, set[tuple[bool, bool]]]] = {}
+    references: dict[str, dict[str, set[tuple[bool, bool, bool]]]] = {}
     for node in root:
         address = node.get("r", "")
         sheet_id = node.get("i", sheet_id)
@@ -556,10 +588,19 @@ def _calc_chain(read: Callable[[str], bytes], sheets: dict[str, str]) -> None:
         ):
             raise unsupported(CALC_CHAIN)
         roles = references.setdefault(sheets[sheet_id], {}).setdefault(address, set())
-        role = (node.get("a") in _TRUE, node.get("s") in _TRUE)
-        # Excel can list the array master on both the main and child chains.
-        if roles and (role in roles or roles | {role} != {(True, False), (False, True)}):
-            raise unsupported(CALC_CHAIN)
+        role = (node.get("a") in _TRUE, node.get("s") in _TRUE, node.get("l") in _TRUE)
+        if roles:
+            flags = roles | {role}
+            main_child = {(array, child) for array, child, _ in flags} == {
+                (True, False),
+                (False, True),
+            }
+            if (
+                len(roles) != 1
+                or role in roles
+                or not (main_child or flags == _DYNAMIC_MASTER_ROLES)
+            ):
+                raise unsupported(CALC_CHAIN)
         roles.add(role)
 
     remaining_checks = _MAX_ARRAY_RANGE_CHECKS
@@ -602,7 +643,12 @@ def _worksheet_relationships(
             if value not in {"/" + target, "../" + target.removeprefix("xl/")}:
                 raise unsupported(name)
             unclaimed_printers.remove(target)
-            del node.attrib[_R + "id"]
+            setup = etree.Element(
+                node.tag,
+                attrib={key: value for key, value in node.attrib.items() if key != _R + "id"},
+            )
+            setup.tail = node.tail
+            sheet.replace(node, setup)
             root.remove(entry)
             changed = True
         else:
@@ -724,13 +770,18 @@ def prepare_xlsx(
         chain_relationships = []
     sheet_rel_parts = sorted(name for name in names if SHEET_RELS.fullmatch(name))
     has_chain = CALC_CHAIN in names or bool(chain_relationships)
+    has_metadata = SHEET_METADATA in names
     sheets: dict[str, str] = {}
-    if has_chain or sheet_rel_parts:
-        error_part = CALC_CHAIN if has_chain else sheet_rel_parts[0]
+    if has_chain or has_metadata or sheet_rel_parts:
+        error_part = (
+            CALC_CHAIN if has_chain else SHEET_METADATA if has_metadata else sheet_rel_parts[0]
+        )
         if root is None:
             raise unsupported(error_part)
         relationships = _relationships(root, _WORKBOOK_RELS, valid_id)
         sheets = _sheet_parts(book, relationships, names, error_part)
+    if has_metadata and set(sheets.values()) != {name for name in names if _SHEET.fullmatch(name)}:
+        raise unsupported(SHEET_METADATA)
     if has_chain:
         if len(chain_relationships) != 1 or CALC_CHAIN not in names:
             raise unsupported(CALC_CHAIN)

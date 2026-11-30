@@ -152,7 +152,7 @@ class Settings(BaseSettings):
     DOCUMENT_COMPANY_API_KEY: str = ""
     DOCUMENT_NER_MANIFEST: Path | None = None
     DOCUMENT_NER_MANIFEST_SHA256: str = ""
-    FILE_PSEUDONYMS_REMOVE_XLSX_PRINTER_SETTINGS: bool = False
+    FILE_PSEUDONYMS_REMOVE_XLSX_PRINTER_SETTINGS: bool = True
     PII_PROXY_TOKEN: str = ""
 
     PII_MODE: Literal["off", "rules", "local"] = "off"

@@ -119,7 +119,7 @@ def mask(
     vault: Vault,
     detect_structure: Detector | None = None,
     has_protected_term: TermCheck | None = None,
-    remove_xlsx_printer_settings: bool = False,
+    remove_xlsx_printer_settings: bool = True,
 ) -> tuple[bytes, Report]:
     """Mask editable content and reject protected values in immutable fields."""
     _check_size(data)

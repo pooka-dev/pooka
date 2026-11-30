@@ -527,6 +527,7 @@ def test_excel_resave_preserves_array_chain_master_child_and_cached_member() -> 
         ('<c r="C4" i="1" a="1"/><c r="E4"/>', "C4:E4"),
         ('<c r="C4" i="1" a="1"/><c r="D4" a="1"/>', "C4:D4"),
         ('<c r="C4" i="1" a="1"/><c r="D4"/>', "C4:D4,PRIVATE"),
+        ('<c r="C4" i="1" a="1" l="1"/><c r="C4" i="1"/>', "C4:D4"),
     ],
 )
 def test_excel_resave_rejects_ambiguous_array_chain_entries(chain: str, ref: str) -> None:
@@ -951,23 +952,27 @@ def test_excel_resave_rejects_path_repetitions_outside_editable_fields(
         mask(source, ".xlsx", detect=lambda _: [], vault=Vault())
 
 
-def test_excel_resave_rejects_printer_by_default_with_exact_part() -> None:
+def test_excel_resave_rejects_printer_when_removal_is_disabled() -> None:
     with pytest.raises(FileProtectionError) as error:
-        mask(_editor_workbook(printer="default"), ".xlsx", detect=_find, vault=Vault())
+        mask(
+            _editor_workbook(printer="default"),
+            ".xlsx",
+            detect=_find,
+            vault=Vault(),
+            remove_xlsx_printer_settings=False,
+        )
     assert str(error.value) == f"지원하지 않거나 검사할 수 없는 파일 구성이 있습니다. [{_PRINTER}]"
 
 
 @pytest.mark.parametrize("declaration, retained_link", [("default", True), ("override", False)])
-def test_excel_resave_can_strip_all_printer_references(
+def test_excel_resave_strips_all_printer_references_by_default(
     declaration: str, retained_link: bool
 ) -> None:
     source = _editor_workbook(
         printer=declaration, hyperlink="sheet1.xml" if retained_link else None
     )
     vault = Vault()
-    copy, report = mask(
-        source, ".xlsx", detect=_find, vault=vault, remove_xlsx_printer_settings=True
-    )
+    copy, report = mask(source, ".xlsx", detect=_find, vault=vault)
     verify(copy, ".xlsx", detect=_find, vault=vault)
     restored, _ = restore(copy, ".xlsx", vault=vault)
     assert report.removed_parts == (_PRINTER,)
@@ -1057,15 +1062,15 @@ async def test_excel_resave_api_roundtrips_without_modifying_stored_workbooks(
     source = _editor_workbook(
         chain='<c r="C4" i="1"/>', path=_MAC_SAVE_PATH, repeats=(_EDITOR_ACCOUNT,)
     )
-    blocked = await client.post(
+    masked_printer = await client.post(
         route, json={**_body("mask", _editor_workbook(printer="default")), "format": "xlsx"}
     )
-    assert blocked.status_code == 400 and "data" not in blocked.json()
-    assert blocked.json()["error"] == {
-        "code": "FILE_PROTECTION_REJECTED",
-        "message": f"지원하지 않거나 검사할 수 없는 파일 구성이 있습니다. [{_PRINTER}]",
-        "details": None,
-    }
+    assert masked_printer.status_code == 200, masked_printer.text
+    assert masked_printer.json()["removed_parts"] == [_PRINTER]
+    with ZipFile(io.BytesIO(base64.b64decode(masked_printer.json()["data"]))) as archive:
+        assert _PRINTER not in archive.namelist()
+        assert _SHEET_RELS not in archive.namelist()
+        assert _PRINT_MIME.encode() not in archive.read(_TYPES)
 
     submitted = await client.post("/api/v1/files/upload", files={"file": ("source.xlsx", source)})
     assert submitted.status_code == 201, submitted.text
@@ -2635,6 +2640,22 @@ def _xlsx_optional_sample(book: bytes, parts: tuple[str, ...], variant: str = ""
         contents[_XLSX_METADATA] = contents[_XLSX_METADATA].replace(
             b'fDynamic="0"', b'fDynamic="1"'
         )
+    if variant in {"array-cm", "array-cm-wrong-start", "array-duplicate-cell"}:
+        contents[_XLSX_METADATA] = (
+            contents[_XLSX_METADATA]
+            .replace(
+                b'fDynamic="0"',
+                b'fDynamic="1"',
+            )
+            .replace(b"<metadata ", b'<metadata xmlns:hidden="urn:synthetic-namespace-private" ', 1)
+        )
+        formula.set("cm", "1")
+        array = formula.find(_X + "f")
+        assert array is not None
+        array.set("t", "array")
+        array.set("ref", "B4:C4" if variant == "array-cm-wrong-start" else "C4")
+        if variant == "array-duplicate-cell":
+            formula.getparent().append(etree.fromstring(etree.tostring(formula)))
     if variant == "formula-cm":
         formula.set("cm", "1")
     if variant == "foreign-cm":
@@ -2703,7 +2724,7 @@ def _xlsx_optional_sample(book: bytes, parts: tuple[str, ...], variant: str = ""
         ((_XLSX_THUMB, _XLSX_METADATA, _XLSX_LABEL), "cm"),
     ],
 )
-def test_xlsx_optional_parts_are_removed_and_cells_roundtrip(
+def test_xlsx_optional_parts_and_cells_roundtrip(
     workbook_with_empty_core_authors: bytes, parts: tuple[str, ...], variant: str
 ) -> None:
     source = _xlsx_optional_sample(workbook_with_empty_core_authors, parts, variant)
@@ -2711,7 +2732,8 @@ def test_xlsx_optional_parts_are_removed_and_cells_roundtrip(
     with pytest.raises(FileProtectionError):
         verify(source, ".xlsx", detect=lambda _: [], vault=vault)
     copy, report = mask(source, ".xlsx", detect=_find, vault=vault)
-    assert set(report.removed_parts) == set(parts)
+    removed = set(parts) - {_XLSX_METADATA}
+    assert set(report.removed_parts) == removed
     assert report.changed == 1
     assert list(vault.entries.values()) == [_PHONE.decode()]
     verify(copy, ".xlsx", detect=_find, vault=vault)
@@ -2720,13 +2742,12 @@ def test_xlsx_optional_parts_are_removed_and_cells_roundtrip(
     with ZipFile(io.BytesIO(source)) as original:
         for output in (copy, restored):
             with ZipFile(io.BytesIO(output)) as archive:
-                assert set(archive.namelist()) == set(original.namelist()) - set(parts)
+                assert set(archive.namelist()) == set(original.namelist()) - removed
                 _assert_no_private_zip_text(
                     archive,
                     (
-                        *parts,
+                        *removed,
                         _XLSX_THUMB_REL,
-                        _XLSX_METADATA_REL,
                         _XLSX_LABEL_REL,
                         _XLSX_LABEL_GUID,
                         _XLSX_SITE_GUID,
@@ -2742,7 +2763,17 @@ def test_xlsx_optional_parts_are_removed_and_cells_roundtrip(
                         not in archive.read(_TYPES)
                     )
                 raw = archive.read(_SHEET)
-                assert b" cm=" not in raw and b" vm=" not in raw
+                assert (b' cm="1"' in raw) == (variant == "cm")
+                assert b" vm=" not in raw
+                if _XLSX_METADATA in parts:
+                    metadata = etree.fromstring(archive.read(_XLSX_METADATA))
+                    properties = metadata.find(".//{*}dynamicArrayProperties")
+                    assert properties is not None
+                    assert properties.get("fDynamic") == (
+                        "1" if variant == "unreferenced-dynamic" else "0"
+                    )
+                    assert _XLSX_METADATA_TYPE.encode() in archive.read(_TYPES)
+                    assert _XLSX_METADATA_REL.encode() in archive.read(_WORKBOOK_RELS)
                 sheet = etree.fromstring(raw)
                 assert sheet.findtext(f".//{_X}c[@r='B4']/{_X}v") == "12000"
                 assert sheet.findtext(f".//{_X}c[@r='C4']/{_X}f") == "B4*1.1"
@@ -2783,6 +2814,8 @@ def test_xlsx_optional_parts_are_removed_and_cells_roundtrip(
                 "explicit-reference",
                 "dynamic-cm",
                 "formula-cm",
+                "array-cm-wrong-start",
+                "array-duplicate-cell",
                 "foreign-cm",
                 "bad-index",
                 "rich-vm",
@@ -2839,7 +2872,9 @@ def test_xlsx_thumbnail_rejects_windows_normalized_member_name(
     with ZipFile(io.BytesIO(source)) as archive, ZipFile(output, "w") as target:
         for name in archive.namelist():
             written_name = name.replace("/", "\\") if name == _XLSX_THUMB else name
-            target.writestr(written_name, archive.read(name))
+            info = ZipInfo(written_name)
+            info.filename = written_name
+            target.writestr(info, archive.read(name))
 
     class WindowsZipFile(ZipFile):
         def __init__(self, stream: io.BytesIO, mode: str = "r") -> None:
@@ -2869,6 +2904,43 @@ def test_xlsx_thumbnail_count_is_validated_before_relationships(
     monkeypatch.setattr(file_formats, "_xlsx_optional_relationship", unexpected_relationship)
     with pytest.raises(FileProtectionError):
         mask(source, ".xlsx", detect=_find, vault=Vault())
+
+
+@pytest.mark.parametrize(
+    "chain", ['<c r="C4" i="1" a="1"/>', '<c r="C4" i="1" l="1" a="1"/><c r="C4" i="1"/>']
+)
+def test_xlsx_preserves_validated_dynamic_array_and_calc_chain(chain: str) -> None:
+    source = _xlsx_optional_sample(
+        _editor_workbook(chain=chain, printer="default"),
+        (_XLSX_METADATA, _XLSX_THUMB),
+        "array-cm",
+    )
+    vault = Vault()
+    copy, report = mask(source, ".xlsx", detect=_find, vault=vault)
+    assert set(report.removed_parts) == {_PRINTER, _XLSX_THUMB}
+    verify(copy, ".xlsx", detect=_find, vault=vault)
+    restored, _ = restore(copy, ".xlsx", vault=vault)
+    with ZipFile(io.BytesIO(source)) as original:
+        previous_sheet = etree.fromstring(original.read(_SHEET))
+        previous_array = previous_sheet.find(f".//{_X}c[@r='C4']")
+        for content in (copy, restored):
+            with ZipFile(io.BytesIO(content)) as result:
+                assert _CALC_CHAIN in result.namelist() and _XLSX_METADATA in result.namelist()
+                assert _PRINTER not in result.namelist() and _XLSX_THUMB not in result.namelist()
+                assert _SHEET_RELS not in result.namelist()
+                _assert_no_private_zip_text(
+                    result, ("urn:synthetic-namespace-private", _XLSX_THUMB_MARKER)
+                )
+                sheet = etree.fromstring(result.read(_SHEET))
+                array = sheet.find(f".//{_X}c[@r='C4']")
+                assert array is not None and previous_array is not None
+                assert dict(array.attrib) == dict(previous_array.attrib)
+                assert [(c.tag, dict(c.attrib), c.text) for c in array] == [
+                    (c.tag, dict(c.attrib), c.text) for c in previous_array
+                ]
+                metadata = etree.fromstring(result.read(_XLSX_METADATA))
+                properties = metadata.find(".//{*}dynamicArrayProperties")
+                assert properties is not None and properties.attrib["fDynamic"] == "1"
 
 
 @pytest.mark.parametrize("variant", ["canonical", "absolute"])
@@ -4335,7 +4407,7 @@ async def test_editor_file_copy_leaves_stored_origin_and_approved_workbook_uncha
     assert masked.status_code == 200, masked.text
     assert masked.json()["removed_parts"]
     if suffix == "xlsx":
-        assert set(masked.json()["removed_parts"]) == {_XLSX_THUMB, _XLSX_METADATA, _XLSX_LABEL}
+        assert set(masked.json()["removed_parts"]) == {_XLSX_THUMB, _XLSX_LABEL}
     copy = base64.b64decode(masked.json()["data"])
     verified = await run_operation("verify", copy)
     assert verified.status_code == 200, verified.text
