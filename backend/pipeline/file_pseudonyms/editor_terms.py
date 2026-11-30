@@ -1,4 +1,4 @@
-"""Protect repetitions of values removed from Office editor metadata."""
+"""Protect repetitions of values from Office editor metadata."""
 
 from collections.abc import Iterator
 from functools import lru_cache
@@ -156,7 +156,7 @@ class EditorTerms:
 
     @staticmethod
     def _unsupported() -> FileProtectionError:
-        return FileProtectionError("삭제할 편집기 메타데이터의 보호 값을 확인할 수 없습니다.")
+        return FileProtectionError("편집기 메타데이터의 보호 값을 확인할 수 없습니다.")
 
     def _whole_spans(self, text: str) -> Iterator[tuple[int, int]]:
         positions = [index for index, char in enumerate(text) if not char.isspace()]

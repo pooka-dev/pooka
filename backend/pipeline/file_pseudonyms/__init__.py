@@ -125,10 +125,12 @@ def mask(
     removed_parts: tuple[str, ...] = ()
     editor_terms: EditorTerms | None = None
 
-    def record_removals(removed: dict[str, tuple[str, ...]]) -> None:
+    def record_metadata(removed: dict[str, tuple[str, ...]], authors: list[str]) -> None:
         nonlocal removed_parts, editor_terms
         removed_parts = tuple(removed)
-        if values := [value for part_values in removed.values() for value in part_values if value]:
+        values = [value for part_values in removed.values() for value in part_values if value]
+        values.extend(authors)
+        if values:
             editor_terms = EditorTerms(values)
 
     def check_input(text: str) -> None:
@@ -181,6 +183,8 @@ def mask(
             and has_protected_term(text)
         ):
             raise FileProtectionError("안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.")
+        if value and editor_terms is not None and (term_only or sequence is not None):
+            editor_terms.reject_residue(text)
         if term_only:
             check_input(text)
             return
@@ -192,7 +196,10 @@ def mask(
 
     def scan_header(text: str) -> Iterable[Span]:
         check_input(text)
-        return _verified_spans(text, detect_structure or detect)
+        detected = _verified_spans(text, detect_structure or detect)
+        if editor_terms is not None:
+            return _merge_spans([*detected, *editor_terms.spans(text)])
+        return detected
 
     try:
         result = rewrite(
@@ -201,7 +208,7 @@ def mask(
             transform,
             inspect_structure=inspect_structure,
             scan_header=scan_header,
-            observe_removals=record_removals,
+            observe_editor_metadata=record_metadata,
         )
         verify(
             result,
@@ -232,12 +239,28 @@ def verify(
 ) -> None:
     """Reparse the exact candidate output and reject residual values and foreign tokens."""
     _check_size(data)
+    editor_terms = _editor_terms
+
+    def recover_authors(_removed: dict[str, tuple[str, ...]], authors: list[str]) -> None:
+        nonlocal editor_terms
+        if authors:
+            remaining = _MAX_TEXT
+
+            def original(match: re.Match[str]) -> str:
+                nonlocal remaining
+                value = vault.entries.get(match[0], match[0])
+                remaining -= len(value)
+                if remaining < 0:
+                    raise FileProtectionError("검사할 텍스트가 파일당 한도를 초과했습니다.")
+                return value
+
+            editor_terms = EditorTerms([TOKEN.sub(original, value) for value in authors])
 
     def check_plain(
         text: str, detector: Detector, *, value: bool = True, run_boundaries: tuple[int, ...] = ()
     ) -> None:
-        if value and _editor_terms is not None:
-            _editor_terms.reject_residue(text)
+        if value and editor_terms is not None:
+            editor_terms.reject_residue(text)
         _inspect_plain(text, detector, run_boundaries)
 
     def inspect(
@@ -279,6 +302,8 @@ def verify(
             and has_protected_term(text)
         ):
             raise FileProtectionError("가명 사본에 가려지지 않은 값이 남아 있습니다.")
+        if value and editor_terms is not None and (term_only or sequence is not None):
+            editor_terms.reject_residue(text)
         if term_only:
             return
         if sequence is not None and has_protected_term is not None:
@@ -291,25 +316,28 @@ def verify(
     def scan_header(text: str) -> Iterable[Span]:
         cursor = 0
         for match in TOKEN.finditer(text):
-            _inspect_plain(text[cursor : match.start()], detect_structure or detect)
+            check_plain(text[cursor : match.start()], detect_structure or detect)
             cursor = match.end()
-        _inspect_plain(text[cursor:], detect_structure or detect)
+        check_plain(text[cursor:], detect_structure or detect)
         return ()
 
     def inspect_preview(text: str) -> None:
         inspect(text, True, detect_structure or detect)
 
-    if (
-        rewrite(
+    try:
+        result = rewrite(
             data,
             suffix,
             inspect,
             inspect_structure=inspect_structure,
             scan_header=scan_header,
+            observe_editor_metadata=recover_authors if _editor_terms is None else None,
             inspect_preview=inspect_preview,
         )
-        != data
-    ):
+    finally:
+        if editor_terms is not None and _editor_terms is None:
+            editor_terms.close()
+    if result != data:
         # A stripped comment, extra field, trailing payload or uninspected metadata must
         # not turn an arbitrary uploaded document into an apparently verified original.
         raise FileProtectionError("검사한 형식의 가명 사본이 아닙니다. 새 가명 사본을 만드세요.")
@@ -357,11 +385,15 @@ def restore(data: bytes, suffix: str, *, vault: Vault) -> tuple[bytes, Report]:
         changed -= 1
         unresolved += 1
 
-    def record_removals(removed: dict[str, tuple[str, ...]]) -> None:
+    def record_removals(removed: dict[str, tuple[str, ...]], _authors: list[str]) -> None:
         removed_parts.extend(removed)
 
     result = rewrite(
-        data, suffix, transform, skip_header_edit=skip_header_edit, observe_removals=record_removals
+        data,
+        suffix,
+        transform,
+        skip_header_edit=skip_header_edit,
+        observe_editor_metadata=record_removals,
     )
     _check_size(result)
     return result, Report(changed, unresolved, tuple(removed_parts))

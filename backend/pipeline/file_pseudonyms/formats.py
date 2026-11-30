@@ -92,6 +92,10 @@ _OOXML = "http://schemas.openxmlformats.org/"
 _OFFICE_REL = _OOXML + "officeDocument/2006/relationships"
 _PACKAGE_REL = _OOXML + "package/2006/relationships"
 _CONTENT_TYPES = _OOXML + "package/2006/content-types"
+_CORE_NS = _OOXML + "package/2006/metadata/core-properties"
+_DC = "http://purl.org/dc/elements/1.1/"
+_CORE_PART = "docProps/core.xml"
+_CORE_AUTHOR_FIELDS = ("{" + _DC + "}creator", "{" + _CORE_NS + "}lastModifiedBy")
 _CUSTOM_PROPS = _OOXML + "officeDocument/2006/custom-properties"
 _MARKUP_COMPAT = _OOXML + "markup-compatibility/2006"
 _MS_OFFICE = "http://schemas.microsoft.com/office/"
@@ -125,7 +129,7 @@ _NAMESPACES = {
     _OFFICE_REL: {"r"},
     _PACKAGE_REL: {"pr"},
     _CONTENT_TYPES: {"ct"},
-    _OOXML + "package/2006/metadata/core-properties": {"cp"},
+    _CORE_NS: {"cp"},
     _OOXML + "officeDocument/2006/extended-properties": {"ap", "ep"},
     _CUSTOM_PROPS: {"op"},
     _OOXML + "officeDocument/2006/docPropsVTypes": {"vt"},
@@ -404,6 +408,7 @@ _REQUIRED_ROOTS = {
     _HWPX_CONTAINER: "{" + _OCF + "}container",
     "[Content_Types].xml": "{" + _CONTENT_TYPES + "}Types",
     "_rels/.rels": "{" + _PACKAGE_REL + "}Relationships",
+    _CORE_PART: "{" + _CORE_NS + "}coreProperties",
 }
 _OPC = r"(?:\[Content_Types\]\.xml|_rels/\.rels|docProps/(?:app|core|custom)\.xml)"
 _UNSAFE_TAGS = {
@@ -454,7 +459,7 @@ _GROUPS = {
 Edits = list[tuple[int, int, str]]
 Span = tuple[int, int]
 ScanHeader = Callable[[str], Iterable[Span]]
-ObserveRemovals = Callable[[dict[str, tuple[str, ...]]], None]
+ObserveEditorMetadata = Callable[[dict[str, tuple[str, ...]], list[str]], None]
 
 
 class Transform(Protocol):
@@ -595,7 +600,7 @@ def _parts(
     inspect_structure: InspectStructure,
     *,
     replace_header: Callable[[str], str],
-    observe_removals: ObserveRemovals | None,
+    observe_editor_metadata: ObserveEditorMetadata | None,
     inspect_preview: Callable[[str], None] | None,
 ) -> bytes:
     required, part_pattern = _PARTS[suffix]
@@ -653,8 +658,12 @@ def _parts(
                 removed[discarded] = ()
         if discarded is not None:
             names.remove(discarded)
-        if removed and observe_removals is not None:
-            observe_removals(removed)
+        authors: list[str] = []
+        if _CORE_PART in names:
+            properties = roots[_CORE_PART] = _parse_xml(source.read(_CORE_PART), _CORE_PART)
+            authors = _core_author_values(properties)
+        if (removed or authors) and observe_editor_metadata is not None:
+            observe_editor_metadata(removed, authors)
 
         grouped_styles = (
             _grouped_integer_styles(source.read("xl/styles.xml"))
@@ -845,6 +854,16 @@ def _parse_xml(raw: bytes, name: str) -> etree._Element:
     if root.getroottree().docinfo.doctype or (expected is not None and root.tag != expected):
         raise _unsupported()
     return root
+
+
+def _core_author_values(properties: etree._Element) -> list[str]:
+    authors = []
+    for node in properties.iter(*_CORE_AUTHOR_FIELDS):
+        if node.getparent() is not properties or len(node):
+            raise _unsupported()
+        if value := (node.text or "").strip():
+            authors.append(value)
+    return authors
 
 
 def _require_metadata_leaf(
@@ -1171,7 +1190,7 @@ def _inspect_header_font(
     for value, allowed in ((name, _EXCEL_HEADER_FONTS), (style, _EXCEL_HEADER_FONT_STYLES)):
         if value:
             if normalize("NFKC", value).strip().casefold() in allowed:
-                inspect_structure(value)
+                inspect_structure(value, value=True)
             else:
                 transform(value, False)
 
@@ -1235,7 +1254,7 @@ def _replace_excel_header(
             if font := code["font"]:
                 _inspect_header_font(font, transform, inspect_structure)
             elif number := code["number"] or code["offset"] or code["color"]:
-                inspect_structure(number)
+                inspect_structure(number, value=True)
             continue
         sections.setdefault(section, []).append(_HeaderRun(char, code.start()))
     if cursor < len(text):
@@ -1386,12 +1405,11 @@ def _xml(
             attribute = qname.localname
             inspect_name(qname)
             if custom_view and key == "guid":
-                inspect_structure(val, term_only=True)
+                inspect_structure(val, term_only=True, value=True)
             elif attribute == "TargetMode":
                 if val != "Internal":
                     raise _unsupported()
-                if inspect_target_mode:
-                    inspect_structure(val, value=True)
+                inspect_structure(val, term_only=not inspect_target_mode, value=True)
             elif (
                 (attribute in _REFERENCE_ATTRS and _reference(val, attribute, name, names))
                 or _structural_value(node, key, val)
@@ -1441,7 +1459,7 @@ def rewrite(
     inspect_structure: InspectStructure | None = None,
     scan_header: ScanHeader | None = None,
     skip_header_edit: Callable[[], None] | None = None,
-    observe_removals: ObserveRemovals | None = None,
+    observe_editor_metadata: ObserveEditorMetadata | None = None,
     inspect_preview: Callable[[str], None] | None = None,
 ) -> bytes:
     suffix = suffix.lower()
@@ -1481,7 +1499,7 @@ def rewrite(
                 transform,
                 inspect,
                 replace_header=replace_header,
-                observe_removals=observe_removals,
+                observe_editor_metadata=observe_editor_metadata,
                 inspect_preview=inspect_preview,
             )
     except (
