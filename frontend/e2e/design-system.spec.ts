@@ -183,10 +183,16 @@ for (const theme of ["light", "dark"] as const) {
     await expect(send).toBeEnabled();
     await expect(input).toHaveAccessibleDescription(/External processing · claude-opus-5-5/);
     const composer = input.locator("xpath=ancestor::form");
-    await expect(composer).toHaveCSS("padding-top", "6px");
+    await expect(composer).toHaveCSS("padding-top", "8px");
     await expect(composer).toHaveCSS("border-top-left-radius", "12px");
     await expect.poll(async () => Math.round((await send.boundingBox())!.height)).toBe(36);
-    const initials = page.getByText("DE", { exact: true });
+    await expectNoHorizontalOverflow(page.locator("html"));
+    await page.screenshot({ path: testInfo.outputPath("chat.png") });
+
+    const conversations = page.getByRole("button", { name: "Open conversations" });
+    await conversations.click();
+    const drawer = page.getByRole("dialog", { name: "Conversations" });
+    const initials = drawer.getByText("DE", { exact: true });
     await expect(initials).toBeVisible();
     expect(
       await initials.evaluate((node) => {
@@ -194,8 +200,9 @@ for (const theme of ["light", "dark"] as const) {
         return style.color !== style.backgroundColor;
       }),
     ).toBe(true);
-    await expectNoHorizontalOverflow(page.locator("html"));
-    await page.screenshot({ path: testInfo.outputPath("chat.png") });
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+    await expect(conversations).toBeFocused();
 
     const workbench = page.getByRole("button", { name: "Open document work" });
     await workbench.click();
