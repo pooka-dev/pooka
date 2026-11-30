@@ -2,6 +2,7 @@
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { HttpAgent, type Message } from "@ag-ui/client";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import {
@@ -46,6 +47,7 @@ import {
   type InitialInputPlan,
 } from "./cli-input-plan";
 import { useCliFollowup } from "./cli-followup";
+import { CliOutboundReview, type CliInputComparison } from "./cli-outbound-review";
 import { CliQuestion } from "./cli-question";
 import { isScheduleComposerCandidate, ordinaryScheduleNotice, useScheduleComposer, useScheduleFallback } from "./schedule-proposal";
 import {
@@ -83,6 +85,7 @@ interface CliThreadProps {
   createRoom: CreateRoom;
   /** Shown in the session view as "<room> · 읽기 전용". */
   roomTitle?: string;
+  toolbar?: HTMLElement | null;
   detailOpen?: boolean;
   children?: ReactNode;
   savedMessages?: ChatMessage[];
@@ -104,6 +107,8 @@ interface CurrentRun {
   recovery?: { text: string; submitted: string; remainder?: string; deliveryUnknown: boolean; detail?: string };
   followup?: boolean;
   question?: CliQuestionData;
+  comparison?: CliInputComparison;
+  inputDisplayLimited?: boolean;
 }
 const LIVE: ReadonlySet<ChatPhase> = new Set(["accepted", "connecting", "running", "stopping"]);
 /** Leaving or stopping now ends this attempt (saving included: the answer is not stored yet). */
@@ -121,6 +126,7 @@ export function CliThread({
   initialRoom,
   createRoom,
   roomTitle,
+  toolbar,
   detailOpen,
   children,
   savedMessages = EMPTY_ROOM_MESSAGES,
@@ -164,6 +170,7 @@ export function CliThread({
       initialRoom={openedRoom}
       createRoom={createRoom}
       roomTitle={roomTitle}
+      toolbar={toolbar}
       detailOpen={detailOpen}
       savedMessages={savedMessages}
       history={history.data?.messages ?? EMPTY_HISTORY}
@@ -186,6 +193,7 @@ function InteractiveThread({
   engines,
   createRoom,
   roomTitle,
+  toolbar,
   detailOpen,
   children,
   checking,
@@ -338,6 +346,12 @@ function InteractiveThread({
                     run: status.run,
                     phase: "connecting",
                     followup: status.followup,
+                    comparison: status.preparedInput === undefined ? undefined : {
+                      id: attempt,
+                      original: pick.text,
+                      masked: status.preparedInput,
+                    },
+                    inputDisplayLimited: status.inputDisplayLimited,
                   };
                 case "text":
                   return { ...run, phase: "running" };
@@ -573,8 +587,21 @@ function InteractiveThread({
   useLayoutEffect(() => setBusy(busy), [busy, setBusy]);
   useEffect(() => () => setBusy(false), [setBusy]);
 
+  function showQueuedInput(run: string, comparison: CliInputComparison) {
+    setCurrent((current) => current?.run === run ? { ...current, comparison } : current);
+  }
+
   return (
     <AssistantRuntimeProvider runtime={runtime}>
+      {toolbar && createPortal(
+        <CliOutboundReview
+          comparison={current?.comparison}
+          limited={current?.inputDisplayLimited}
+          preparing={current?.phase === "accepted"}
+          engine={current ? runnerLabel(current.engine) : undefined}
+        />,
+        toolbar,
+      )}
       <ThreadPrimitive.Root className="flex min-h-0 min-w-0 flex-1 flex-col">
         <ThreadPrimitive.Viewport
           ref={viewport}
@@ -794,6 +821,7 @@ function InteractiveThread({
               onClosePlan={() => setPlan(null)}
               onConfirmFragment={confirmFragment}
               onSubmit={prepareInput}
+              onQueued={showQueuedInput}
             />
           </div>
         </div>
@@ -825,6 +853,7 @@ function Composer({
   onClosePlan,
   onConfirmFragment,
   onSubmit,
+  onQueued,
 }: {
   engines: RuntimeInfo[];
   engine: string;
@@ -848,6 +877,7 @@ function Composer({
   onClosePlan: () => void;
   onConfirmFragment: (index: number) => void;
   onSubmit: (onOrdinary: () => void, explicitMessage?: string) => Promise<void>;
+  onQueued: (run: string, comparison: CliInputComparison) => void;
 }) {
   const ui = useWorkspaceText();
   const aui = useAui();
@@ -865,6 +895,9 @@ function Composer({
     getText: () => aui.composer.getState().text,
     setText: (value) => aui.composer.setText(value),
     onSchedule: (source, clear) => current ? onSchedule(current.room, source, clear) : Promise.resolve(false),
+    onQueued: (id, original, masked) => {
+      if (current?.run) onQueued(current.run, { id, original, masked, queued: true });
+    },
   });
   const fallback = useScheduleFallback(text);
   const localSchedule = isScheduleComposerCandidate(text) && !fallback.ordinary;

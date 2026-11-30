@@ -6,13 +6,14 @@ import { CLI_TEXT_LIMIT, FULL_DRAFT_LIMIT, planCliFollowup, selectedInput, type 
 import { isScheduleComposerCandidate } from "./schedule-proposal";
 
 export function useCliFollowup({
-  endpoint, enabled, getText, setText, onSchedule,
+  endpoint, enabled, getText, setText, onSchedule, onQueued,
 }: {
   endpoint?: string;
   enabled: boolean;
   getText: () => string;
   setText: (text: string) => void;
   onSchedule: (text: string, clearConfirmedInput: () => void) => Promise<boolean>;
+  onQueued?: (id: string, original: string, masked: string) => void;
 }) {
   const ui = useWorkspaceText();
   const [waiting, setWaiting] = useState(false);
@@ -58,10 +59,12 @@ export function useCliFollowup({
           attempt.current.selection !== selectionKey) {
         attempt.current = { endpoint, draft, selection: selectionKey, id: crypto.randomUUID() };
       }
+      const id = attempt.current.id;
+      const original = chosen?.text ?? draft;
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: chosen?.text ?? draft, attempt: attempt.current.id, selection }),
+        body: JSON.stringify({ text: original, attempt: id, selection }),
       });
       const result = await response.json();
       if (!response.ok || result.queued !== true || typeof result.preview !== "string") {
@@ -73,6 +76,7 @@ export function useCliFollowup({
       if (current.startsWith(draft)) setText((chosen?.remainder ?? "") + current.slice(draft.length));
       setPlan(undefined);
       setReceipt({ endpoint, preview: result.preview });
+      onQueued?.(id, original, result.preview);
       attempt.current = null;
     } catch (reason) {
       setError({

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { apiClient } from "@/lib/api-client";
 import { readCliChat, saveCliChatPreference } from "@/lib/cli-chat-preferences";
@@ -8,6 +8,7 @@ import { CliThread } from "./cli-thread";
 
 const room = "ded1c777-dfe9-44c8-9198-90d437ef4189";
 const run = "0f1e2d3c-4b5a-4968-8776-655443322110";
+const preparedInput = 'Answer the final user message in this conversation.\n[{"role":"user","content":"[P1#ab] 확인"}]';
 const doctor = {
   runtimes: [
     {
@@ -74,7 +75,8 @@ beforeEach(() => {
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
           chat = controller;
-          controller.enqueue(line({ type: "start", text: "", run, engine: "claude", ...(liveInput ? { followup: "queued" } : {}) }));
+          controller.enqueue(line({ type: "start", text: "", run, engine: "claude",
+            prepared_input: preparedInput, ...(liveInput ? { followup: "queued" } : {}) }));
           controller.enqueue(line({ type: "text", text: "납품 예정일은 " }));
         },
       });
@@ -120,7 +122,7 @@ beforeEach(() => {
 
 it("queues a follow-up from the same composer and preserves text added while sending", async () => {
   liveInput = true;
-  await send();
+  await send(document.createElement("div"));
   const input = screen.getByLabelText("CLI 입력");
   const action = await screen.findByRole("button", { name: "추가 입력 보내기" });
   expect(screen.queryByLabelText("실행에 입력 덧붙이기")).toBeNull();
@@ -136,6 +138,11 @@ it("queues a follow-up from the same composer and preserves text added while sen
   await act(async () => acknowledge?.());
   expect(input).toHaveValue("\n다음 초안");
   expect(screen.getByText("추가 입력을 받았습니다 · 가명 본문")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "전송 내용 확인" }));
+  const comparison = within(await screen.findByRole("dialog", { name: "전송 내용" }));
+  expect(comparison.getByRole("region", { name: "가명 전송값" }).textContent).toBe("가명 처리한 추가 입력");
+  fireEvent.click(comparison.getByRole("button", { name: "원문" }));
+  expect(comparison.getByRole("region", { name: "원문" }).textContent).toBe("추가로 정리해 주세요");
 });
 
 it.each(["done", "error"])("keeps a split draft editable while the first part settles (%s)", async (status) => {
@@ -149,7 +156,11 @@ it.each(["done", "error"])("keeps a split draft editable while the first part se
   const remainder = "나".repeat(20);
   fireEvent.change(input, { target: { value: fragment + remainder } });
   fireEvent.click(screen.getByRole("button", { name: "Claude Code로 보내기" }));
-  fireEvent.click(await screen.findByRole("button", { name: "이 범위를 Claude Code로 보내기" }));
+  const confirm = await screen.findByRole("button", { name: "이 범위를 Claude Code로 보내기" });
+  fireEvent.click(screen.getByRole("button", { name: "원문" }));
+  expect(screen.getByRole("region", { name: "원문" }).textContent).toBe(fragment);
+  expect(posts).toBe(0);
+  fireEvent.click(confirm);
   await waitFor(() => expect(input).toHaveValue(remainder));
   const edited = remainder + "\n다음 문장";
   fireEvent.change(input, { target: { value: edited } });
@@ -178,19 +189,38 @@ async function openRecentContext(turns: number) {
   return { settings, option };
 }
 
-async function send() {
-  render(
+async function send(toolbar?: HTMLElement) {
+  const { container } = render(
     <QueryClientProvider client={new QueryClient()}>
-      <CliThread initialRoom={room} createRoom={vi.fn()} roomTitle="납품 공지 확인">
+      <CliThread initialRoom={room} createRoom={vi.fn()} roomTitle="납품 공지 확인" toolbar={toolbar}>
         {null}
       </CliThread>
     </QueryClientProvider>,
   );
+  if (toolbar) container.prepend(toolbar);
   const input = await screen.findByLabelText("CLI 입력");
   fireEvent.change(input, { target: { value: "공지 일정을 정리해 줘" } });
   fireEvent.click(await screen.findByRole("button", { name: "Claude Code로 보내기" }));
   return screen.findByRole("button", { name: "Claude Code 세션 보기" });
 }
+
+it("switches between the exact runner input and the original without resending", async () => {
+  const toolbar = document.createElement("div");
+  await send(toolbar);
+  const trigger = within(toolbar).getByRole("button", { name: "전송 내용 확인" });
+  fireEvent.click(trigger);
+  const comparison = within(await screen.findByRole("dialog", { name: "전송 내용" }));
+  expect(comparison.getByRole("region", { name: "가명 전송값" }).textContent).toBe(preparedInput);
+  fireEvent.click(comparison.getByRole("button", { name: "원문" }));
+  expect(comparison.getByRole("region", { name: "원문" }).textContent).toBe("공지 일정을 정리해 줘");
+  expect(comparison.queryByText(preparedInput)).toBeNull();
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(trigger).toHaveFocus());
+  fireEvent.click(trigger);
+  expect(await screen.findByRole("button", { name: "가명 전송값" })).toHaveAttribute("aria-pressed", "true");
+  expect(posts).toBe(1);
+  expect(views).toHaveLength(0);
+});
 
 it("opens, closes and reopens the same attempt's output without sending again", async () => {
   const opener = await send();

@@ -8,7 +8,14 @@ export type CliQuestionData = {
 class ReportedFailure extends Error {}
 
 export type CliStatus =
-  | { type: "start"; run: string | null; engine: string | null; followup?: boolean }
+  | {
+      type: "start";
+      run: string | null;
+      engine: string | null;
+      followup?: boolean;
+      preparedInput?: string;
+      inputDisplayLimited?: boolean;
+    }
   | { type: "text" }
   | { type: "question"; question: CliQuestionData }
   | { type: "question_cancelled"; id: string }
@@ -43,6 +50,8 @@ export function cliEventStream(
             run: typeof item.run === "string" ? item.run : null,
             engine: typeof item.engine === "string" ? item.engine : null,
             ...(item.followup === "queued" ? { followup: true } : {}),
+            ...(typeof item.prepared_input === "string" ? { preparedInput: item.prepared_input } : {}),
+            ...(item.input_display_limited === true ? { inputDisplayLimited: true } : {}),
           });
           return;
         }

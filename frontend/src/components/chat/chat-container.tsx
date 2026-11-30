@@ -81,6 +81,7 @@ export function ChatContainer({
   const chatHeading = useRef<HTMLHeadingElement>(null);
   const showedStartupReview = useRef(false);
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  const [cliToolbar, setCliToolbar] = useState<HTMLDivElement | null>(null);
   const [documentTarget, setDocumentTarget] = useState<DocumentTarget>();
   const scheduleOpen = useChatSidebarStore((state) => state.scheduleOpen);
   const setScheduleOpen = useChatSidebarStore((state) => state.setScheduleOpen);
@@ -346,6 +347,7 @@ export function ChatContainer({
                           <span className={styles.toolbarLabel}>{ui("문서 작업")}</span>
                         </Button>
                         )}
+                        {!scriptedDemo && <div ref={setCliToolbar} className="contents" />}
                         <AppearanceSettingsButton />
                         {currentConversationId && <Button type="button" size="icon-sm" variant="ghost"
                           ref={workspaceFilesButton} aria-label={ui("작업 파일")} title={ui("작업 파일")}
@@ -362,6 +364,7 @@ export function ChatContainer({
                         initialRoom={currentConversationId}
                         createRoom={createRoom}
                         roomTitle={title || (currentConversationId ? ui("대화") : ui("새 대화"))}
+                        toolbar={cliToolbar}
                         detailOpen={detailOpen || sourcesOpen || workspaceFilesOpen}
                         savedMessages={saved}
                       >
