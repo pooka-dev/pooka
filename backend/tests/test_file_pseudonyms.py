@@ -3056,7 +3056,22 @@ def test_xlsx_masks_numeric_identity_with_lost_zeros(
 
 
 @pytest.mark.parametrize(
-    "value", ["12000000", "100000000000", "20261201", "123456789012", "203199012345"]
+    "value",
+    [
+        "12000000",
+        "100000000000",
+        "20261201",
+        "123456789012",
+        "203199012345",
+        "3012123456",
+        "10301234567",
+        "105151123456",
+        "10500000000",
+        "7312345678",
+        "931234567890",
+        "31555123",
+        "45291",
+    ],
 )
 def test_xlsx_keeps_public_amounts_dates_and_invalid_registration_shapes(
     value: str, pinned_ner_manifest: None
@@ -3066,6 +3081,83 @@ def test_xlsx_keeps_public_amounts_dates_and_invalid_registration_shapes(
         FileProtectionInput(operation="mask", format="xlsx", data=""), source, Vault(), {}
     )
     assert _xlsx_cell_value(copy, "A2") == ("n", value)
+
+
+@pytest.mark.parametrize(
+    ("value", "header"),
+    [
+        ("3012123456", "주민 등록 번호"),
+        ("105151123456", "RRN"),
+        ("10500000000", "전화 번호"),
+        ("10500000000", "Contact phone"),
+        ("931234567890", "운전면허 번호"),
+        ("931234567890", "Driver's license"),
+        ("780123456789", "통장 번호"),
+    ],
+)
+def test_xlsx_number_labels_keep_broader_detection(
+    value: str, header: str, pinned_ner_manifest: None
+) -> None:
+    source = _xlsx_with_cells({1: [("A1", "str", header, "")], 45: [("A45", "n", value, "")]})
+    vault = Vault()
+    copy, _ = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, vault, {}
+    )
+    assert _xlsx_cell_value(copy, "A45")[0] == "str"
+    restored, _ = restore(copy, ".xlsx", vault=vault)
+    assert _xlsx_cell_value(restored, "A45") == ("n", value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "1012345678",
+        "1098765432",
+        "111234567",
+        "1612345678",
+        "21234567",
+        "212345678",
+        "315551234",
+        "645551234",
+        "7012345678",
+        "805551234",
+        "5051234567",
+        "821012345678",
+        "8201012345678",
+    ],
+)
+def test_xlsx_strict_phone_rules_preserve_valid_prefix_and_length_pairs(
+    value: str, pinned_ner_manifest: None
+) -> None:
+    source = _xlsx_with_cells({4: [("B4", "n", value, "")]})
+    vault = Vault()
+    copy, _ = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, vault, {}
+    )
+    assert _xlsx_cell_value(copy, "B4")[0] == "str"
+    restored, _ = restore(copy, ".xlsx", vault=vault)
+    assert _xlsx_cell_value(restored, "B4") == ("n", value)
+
+
+def test_xlsx_keeps_sum_cache_for_amounts_outside_identifier_shapes(
+    pinned_ner_manifest: None,
+) -> None:
+    source = _xlsx_with_cells(
+        {
+            4: [
+                ("A4", "n", "10000000000", ""),
+                ("B4", "n", "500000000", ""),
+                ("D4", "n", "10500000000", "SUM(A4:B4)"),
+            ]
+        }
+    )
+    copy, _ = service._operate(
+        FileProtectionInput(operation="mask", format="xlsx", data=""), source, Vault(), {}
+    )
+    assert _xlsx_cell_value(copy, "A4") == ("n", "10000000000")
+    assert _xlsx_cell_value(copy, "D4") == ("n", "10500000000")
+    with ZipFile(io.BytesIO(copy)) as archive:
+        assert b"SUM(A4:B4)" in archive.read(_SHEET)
 
 
 @pytest.mark.parametrize(

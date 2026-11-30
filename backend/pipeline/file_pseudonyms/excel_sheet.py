@@ -7,14 +7,13 @@ from itertools import product
 from lxml import etree
 
 from .excel_catalogue import X, cell_coordinates
-from .excel_numbers import FILE_TOKEN, identifier_labels
+from .excel_numbers import FILE_TOKEN, IdentifierLabel, identifier_labels
 from .excel_syntax import FormulaText, Reference, formula_text
 
 _INDEX = re.compile(r"[0-9]{1,7}")
 _MAX_DEPENDENCIES = 4096
 _LABEL_DISTANCE = 8
 Position = tuple[int, int]
-Labels = tuple[bool, bool]
 
 
 def _string_runs(element: etree._Element) -> str:
@@ -65,14 +64,18 @@ class Worksheet:
     def __init__(self, root: etree._Element, shared_strings: tuple[str, ...]) -> None:
         self.positions: dict[etree._Element, Position] = {}
         self.cells: dict[Position, etree._Element | None] = {}
-        label_rows: list[dict[int, int]] = [{}, {}]
-        row_labels: list[set[Position]] = [set(), set()]
+        self.header_rows: dict[IdentifierLabel, dict[int, int]] = {
+            label: {} for label in IdentifierLabel
+        }
+        self.row_labels: dict[IdentifierLabel, set[Position]] = {
+            label: set() for label in IdentifierLabel
+        }
         anchors = {}
         for position, cell in _positions(root):
             self.positions[cell] = position
             self.cells[position] = cell if position not in self.cells else None
             flags = identifier_labels(_string_value(cell, shared_strings))
-            if any(flags):
+            if flags:
                 anchors[position] = flags
         merged = {}
         for item in root.iterfind(f"{X}mergeCells/{X}mergeCell"):
@@ -89,13 +92,12 @@ class Worksheet:
             ):
                 merged[start] = max(merged.get(start, start[0]), end[0])
         ordered = sorted(anchors.items(), key=lambda item: item[0][1])
-        for index in range(2):
-            assigned = label_rows[index]
+        for label, assigned in self.header_rows.items():
             next_column: dict[int, int] = {}
             for (column, row), flags in ordered:
-                if not flags[index]:
+                if label not in flags:
                     continue
-                row_labels[index].add((column, row))
+                self.row_labels[label].add((column, row))
                 last = merged.get((column, row), column)
                 expanded = _unassigned_column(column, next_column)
                 while expanded <= last:
@@ -103,23 +105,21 @@ class Worksheet:
                     following = _unassigned_column(expanded + 1, next_column)
                     next_column[expanded] = following
                     expanded = following
-        self.header_rows = label_rows
-        self.row_labels = row_labels
 
-    def labels(self, cell: etree._Element) -> Labels:
+    def labels(self, cell: etree._Element) -> IdentifierLabel:
         position = self.positions.get(cell)
         if position is None:
-            return False, False
+            return IdentifierLabel.NONE
         column, row = position
-
-        def matches(index: int) -> bool:
-            header = self.header_rows[index].get(column)
-            return (header is not None and header <= row) or any(
-                (nearby, row) in self.row_labels[index]
+        labels = IdentifierLabel.NONE
+        for label, headers in self.header_rows.items():
+            header = headers.get(column)
+            if (header is not None and header <= row) or any(
+                (nearby, row) in self.row_labels[label]
                 for nearby in range(column - _LABEL_DISTANCE, column + _LABEL_DISTANCE + 1)
-            )
-
-        return matches(0), matches(1)
+            ):
+                labels |= label
+        return labels
 
 
 def _unassigned_column(column: int, successors: dict[int, int]) -> int:

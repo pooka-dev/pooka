@@ -887,7 +887,7 @@ def _inspect_numeric_cell(
     column_style: str | None,
     excel: _ExcelPackage,
     part: str,
-    labels: excel_sheet.Labels,
+    labels: excel_numbers.IdentifierLabel,
 ) -> None:
     parent = node.getparent()
     if len(node) or len(parent.findall(_X + "v")) != 1 or parent.find(_X + "is") is not None:
@@ -915,8 +915,7 @@ def _inspect_numeric_cell(
         grouped=style in grouped_styles,
         editable=_standalone_cell_value(node, parent),
         explicit="t" in parent.attrib,
-        account=labels[0],
-        resident=labels[1],
+        labels=labels,
         cache=cache,
     )
     if (action := transform_number(number)) and (action.clear_cache or action.token):
@@ -933,13 +932,14 @@ def _inspect_text_cache(
     transform_number: excel_numbers.NumberTransform,
     excel: _ExcelPackage,
     part: str,
+    labels: excel_numbers.IdentifierLabel,
 ) -> None:
     if len(node) or node.attrib:
         raise _unsupported()
     excel.cached_values.append(node)
     if not node.text:
         return
-    alternatives, identifier = excel_numbers.identifier_views(node.text.strip())
+    alternatives, identifier = excel_numbers.identifier_views(node.text.strip(), labels=labels)
     action = transform_number(
         excel_numbers.NumericCell(
             node.text, alternatives, (node.text,), identifier, False, False, False, True
@@ -1932,11 +1932,14 @@ def _xml(
                     column_styles.get(column),
                     excel,
                     name,
-                    worksheet.labels(cell) if worksheet else (False, False),
+                    worksheet.labels(cell) if worksheet else excel_numbers.IdentifierLabel.NONE,
                 )
             elif transform_number is not None and cell.find(_X + "f") is not None:
                 if cell.get("t") == "str":
-                    _inspect_text_cache(node, transform_number, excel, name)
+                    labels = (
+                        worksheet.labels(cell) if worksheet else excel_numbers.IdentifierLabel.NONE
+                    )
+                    _inspect_text_cache(node, transform_number, excel, name, labels)
                 else:
                     excel.cached_values.append(node)
                     if node.text and node.text.strip():
