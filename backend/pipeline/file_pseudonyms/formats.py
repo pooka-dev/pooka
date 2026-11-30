@@ -133,6 +133,52 @@ _XL_AC = _MS_OFFICE + "spreadsheetml/2009/9/ac"
 _XL_REVISION = _MS_OFFICE + "spreadsheetml/2014/revision"
 _XL_REVISION_2 = _MS_OFFICE + "spreadsheetml/2015/revision2"
 _XL_REVISION_3 = _MS_OFFICE + "spreadsheetml/2016/revision3"
+_XLSX_METADATA = "xl/metadata.xml"
+_XLSX_METADATA_REL = _OFFICE_REL + "/sheetMetadata"
+_XLSX_METADATA_TYPE = (
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml"
+)
+_XLSX_LABEL = "docMetadata/LabelInfo.xml"
+_XLSX_LABEL_REL = _MS_OFFICE + "2020/02/relationships/classificationlabels"
+_XLSX_LABEL_TYPE = "application/vnd.ms-office.classificationlabels+xml"
+_XLSX_LABEL_NS = "{" + _MS_OFFICE + "2020/mipLabelMetadata}"
+_XLSX_DYNAMIC = "{" + _MS_OFFICE + "spreadsheetml/2017/dynamicarray}dynamicArrayProperties"
+_XLSX_THUMB_REL = _PACKAGE_REL + "/metadata/thumbnail"
+_XLSX_THUMB_TYPES = {
+    "emf": "image/x-emf",
+    "jpeg": "image/jpeg",
+    "jpg": "image/jpeg",
+    "png": "image/png",
+    "wmf": "image/x-wmf",
+}
+_XLSX_OPTIONAL_PARTS = {
+    **{
+        f"docProps/thumbnail.{ext}": ("_rels/.rels", _XLSX_THUMB_REL, mime)
+        for ext, mime in _XLSX_THUMB_TYPES.items()
+    },
+    _XLSX_METADATA: ("xl/_rels/workbook.xml.rels", _XLSX_METADATA_REL, _XLSX_METADATA_TYPE),
+    _XLSX_LABEL: ("_rels/.rels", _XLSX_LABEL_REL, _XLSX_LABEL_TYPE),
+}
+_XLSX_OPTIONAL_RELS = {rel.casefold() for _, rel, _ in _XLSX_OPTIONAL_PARTS.values()}
+_XLSX_OPTIONAL_TYPES = {mime.casefold() for _, _, mime in _XLSX_OPTIONAL_PARTS.values()}
+_XLSX_DYNAMIC_TYPE_FLAGS = {
+    "copy",
+    "pasteAll",
+    "pasteFormulas",
+    "pasteValues",
+    "pasteFormats",
+    "merge",
+    "splitFirst",
+    "splitAll",
+    "rowColShift",
+    "clearFormats",
+    "clearComments",
+    "assign",
+    "coerce",
+    "adjust",
+}
+_XML_BOOL = {"0", "1", "false", "true"}
+_XML_FALSE = {"0", "false"}
 _DRAW = "{" + _OOXML + "drawingml/2006/main}"
 _OPF = "http://www.idpf.org/2007/opf/"
 _OCF = "urn:oasis:names:tc:opendocument:xmlns:container"
@@ -272,6 +318,7 @@ _EXCEL_INTEGER = re.compile(r"-?(?:0|[1-9][0-9]{0,14})")
 _HEX_COLOR = re.compile(r"[0-9a-fA-F]{6}")
 _HEX_ID = re.compile(r"[0-9a-fA-F]{8}")
 _GUID = re.compile(r"\{[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\}")
+_LABEL_GUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _EXCEL_SEQUENCE_UID = re.compile(r"\{00000000-([0-9a-fA-F]{4})-0000-0000-000000000000\}")
 _EXCEL_UID_ELEMENTS = {
     "{" + _XL_REVISION + "}uid": {_X + local for local in ("worksheet", "sheet", "dataValidation")},
@@ -655,6 +702,7 @@ def _parts(
         if suffix == ".hwpx" and not {"mimetype", _HWPX_CONTAINER} <= names:
             raise _unsupported()
         discarded = _DISCARDED_PARTS.get(suffix)
+        xlsx_parts = names & _XLSX_OPTIONAL_PARTS.keys() if suffix == ".xlsx" else set()
         checked_items = []
         for part in items:
             name = part.filename
@@ -666,10 +714,12 @@ def _parts(
                 continue
             if (
                 part.flag_bits & 1
+                or (name in xlsx_parts and part.orig_filename != name)
                 or part.compress_type not in {ZIP_STORED, ZIP_DEFLATED}
                 or part.external_attr >> 28 == 0xA
                 or not (
                     name == discarded
+                    or name in xlsx_parts
                     or re.fullmatch(part_pattern, name)
                     or (suffix != ".hwpx" and re.fullmatch(_OPC, name))
                 )
@@ -682,6 +732,11 @@ def _parts(
         removed_authors: list[str] = []
         account_ids: list[str] = []
         preview_id = None
+        xlsx_removals = _XlsxRemovals()
+        if xlsx_parts:
+            xlsx_removals = _remove_xlsx_optional_parts(source, names, roots, xlsx_parts)
+            removed_parts.extend(sorted(xlsx_parts))
+            names.difference_update(xlsx_parts)
         if discarded not in names:
             discarded = None
         if suffix == ".docx" and discarded is not None:
@@ -721,7 +776,7 @@ def _parts(
         for part in checked_items:
             name = part.filename
             inspect_structure(name)
-            if name == discarded:
+            if name == discarded or name in xlsx_parts:
                 continue
             if name == _HWPX_PREVIEW_TEXT:
                 raw = source.read(part)
@@ -756,6 +811,10 @@ def _parts(
                 for node in root.iter()
             ):
                 raise _unsupported()
+            if suffix == ".xlsx":
+                _check_xlsx_removed_references(root, name, xlsx_removals)
+                if xlsx_removals.label_ids:
+                    xlsx_removals.check_label_ids(etree.tostring(root, encoding="UTF-8"), root)
             changed = _xml(
                 root,
                 name,
@@ -766,6 +825,7 @@ def _parts(
                 replace_header=replace_header,
                 inspect_target_mode=suffix != ".xlsx",
             )
+            xlsx_removals.check_label_ids(changed, root)
             target.writestr(ZipInfo(name), changed, ZIP_DEFLATED)
     return output.getvalue()
 
@@ -940,6 +1000,244 @@ def _require_metadata_leaf(
         or any(parent.get(_XML_BASE) is not None for parent in node.iterancestors())
     ):
         raise _unsupported()
+
+
+class _XlsxRemovals(NamedTuple):
+    cell_metadata_id: str | None = None
+    inert_cell_metadata: bool = False
+    label_ids: frozenset[str] = frozenset()
+
+    def check_label_ids(self, xml: bytes, root: etree._Element) -> None:
+        if not self.label_ids:
+            return
+        for view in (xml.decode("utf-8"), "".join(root.itertext())):
+            if any(match[0] in self.label_ids for match in _LABEL_GUID.finditer(view.casefold())):
+                raise _unsupported()
+
+
+def _xlsx_optional_relationship(
+    root: etree._Element, targets: set[str], relation_type: str
+) -> etree._Element:
+    candidates = [
+        entry
+        for entry in root
+        if entry.get("Type") == relation_type or entry.get("Target") in targets
+    ]
+    if root.tag != "{" + _PACKAGE_REL + "}Relationships" or len(candidates) != 1:
+        raise _unsupported()
+    relationship = candidates[0]
+    _require_metadata_leaf(relationship, {"Type", "Target", "TargetMode", "Id"})
+    rel_id = relationship.get("Id", "")
+    if (
+        relationship.tag != "{" + _PACKAGE_REL + "}Relationship"
+        or relationship.get("Type") != relation_type
+        or relationship.get("Target") not in targets
+        or relationship.get("TargetMode", "Internal") != "Internal"
+        or not _ID.fullmatch(rel_id)
+        or any(entry is not relationship and entry.get("Id") == rel_id for entry in root.iter())
+    ):
+        raise _unsupported()
+    return relationship
+
+
+def _xlsx_optional_declaration(
+    root: etree._Element, name: str, content_type: str, extension: str | None
+) -> etree._Element:
+    part_name = "/" + name
+    candidates = [
+        entry
+        for entry in root
+        if entry.get("PartName") == part_name
+        or entry.get("ContentType") == content_type
+        or (extension is not None and entry.get("Extension") == extension)
+    ]
+    if len(candidates) != 1:
+        raise _unsupported()
+    declaration = candidates[0]
+    content_ns = "{" + _CONTENT_TYPES + "}"
+    if declaration.tag == content_ns + "Default" and extension is not None:
+        _require_metadata_leaf(declaration, {"Extension", "ContentType"})
+        if declaration.get("Extension") != extension:
+            raise _unsupported()
+    elif declaration.tag == content_ns + "Override":
+        _require_metadata_leaf(declaration, {"PartName", "ContentType"})
+        if declaration.get("PartName") != part_name:
+            raise _unsupported()
+    else:
+        raise _unsupported()
+    if declaration.get("ContentType") != content_type:
+        raise _unsupported()
+    return declaration
+
+
+def _xlsx_thumbnail_matches(raw: bytes, extension: str) -> bool:
+    match extension:
+        case "png":
+            return raw.startswith(b"\x89PNG\r\n\x1a\n")
+        case "jpeg" | "jpg":
+            return raw.startswith(b"\xff\xd8\xff") and raw.endswith(b"\xff\xd9")
+        case "emf":
+            return len(raw) >= 88 and raw[:4] == b"\x01\x00\x00\x00" and raw[40:44] == b" EMF"
+        case "wmf":
+            header = raw[22:] if raw.startswith(b"\xd7\xcd\xc6\x9a") else raw
+            return len(header) >= 18 and header[:4] in {b"\x01\x00\x09\x00", b"\x02\x00\x09\x00"}
+    return False
+
+
+def _xlsx_metadata_children(
+    element: etree._Element, attributes: dict[str, str], *children: str
+) -> list[etree._Element]:
+    if (
+        dict(element.attrib) != attributes
+        or (element.text or "").strip()
+        or (element.tail or "").strip()
+        or tuple(child.tag for child in element) != children
+    ):
+        raise _unsupported()
+    return list(element)
+
+
+def _xlsx_inert_cell_metadata(root: etree._Element) -> bool:
+    if root.tag != _X + "metadata":
+        raise _unsupported()
+    if len(root) == 0:
+        _xlsx_metadata_children(root, {})
+        return False
+    types, future, records = _xlsx_metadata_children(
+        root, {}, _X + "metadataTypes", _X + "futureMetadata", _X + "cellMetadata"
+    )
+    (metadata_type,) = _xlsx_metadata_children(types, {"count": "1"}, _X + "metadataType")
+    required = {"name": "XLDAPR", "minSupportedVersion": "120000", "cellMeta": "1"}
+    attributes = dict(metadata_type.attrib)
+    if any(attributes.pop(key, None) != value for key, value in required.items()) or any(
+        key not in _XLSX_DYNAMIC_TYPE_FLAGS or value not in _XML_BOOL
+        for key, value in attributes.items()
+    ):
+        raise _unsupported()
+    _require_metadata_leaf(metadata_type, set(metadata_type.attrib))
+    (future_record,) = _xlsx_metadata_children(future, {"name": "XLDAPR", "count": "1"}, _X + "bk")
+    (extensions,) = _xlsx_metadata_children(future_record, {}, _X + "extLst")
+    (extension,) = _xlsx_metadata_children(extensions, {}, _X + "ext")
+    (properties,) = _xlsx_metadata_children(
+        extension, {"uri": "{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"}, _XLSX_DYNAMIC
+    )
+    _require_metadata_leaf(properties, {"fDynamic", "fCollapsed"})
+    dynamic, collapsed = properties.get("fDynamic"), properties.get("fCollapsed")
+    if dynamic not in _XML_BOOL or collapsed not in _XML_BOOL:
+        raise _unsupported()
+    (record,) = _xlsx_metadata_children(records, {"count": "1"}, _X + "bk")
+    (reference,) = _xlsx_metadata_children(record, {}, _X + "rc")
+    _xlsx_metadata_children(reference, {"t": "1", "v": "0"})
+    return dynamic in _XML_FALSE and collapsed in _XML_FALSE
+
+
+def _xlsx_inactive_label_ids(root: etree._Element) -> frozenset[str]:
+    if root.tag != _XLSX_LABEL_NS + "labelList" or root.attrib or (root.text or "").strip():
+        raise _unsupported()
+    identifiers = set()
+    for label in root:
+        if label.tag != _XLSX_LABEL_NS + "label":
+            raise _unsupported()
+        _require_metadata_leaf(label, {"id", "siteId", "enabled", "method", "removed"})
+        if (
+            label.get("enabled") not in _XML_FALSE
+            or label.get("method") not in {"Standard", "Privileged"}
+            or label.get("removed") not in _XML_BOOL
+        ):
+            raise _unsupported()
+        for field in ("id", "siteId"):
+            value = label.get(field, "")
+            if not _GUID.fullmatch(value):
+                raise _unsupported()
+            identifiers.add(value[1:-1].casefold())
+    return frozenset(identifiers)
+
+
+def _remove_xlsx_optional_parts(
+    source: ZipFile, names: set[str], roots: dict[str, etree._Element], parts: set[str]
+) -> _XlsxRemovals:
+    if len(parts - {_XLSX_METADATA, _XLSX_LABEL}) > 1:
+        raise _unsupported()
+    types = roots["[Content_Types].xml"] = _parse_xml(
+        source.read("[Content_Types].xml"), "[Content_Types].xml"
+    )
+    cell_metadata_id = None
+    inert_cell_metadata = False
+    label_ids: frozenset[str] = frozenset()
+    for name in sorted(parts):
+        rels_name, relation_type, content_type = _XLSX_OPTIONAL_PARTS[name]
+        if rels_name not in names:
+            raise _unsupported()
+        if rels_name not in roots:
+            roots[rels_name] = _parse_xml(source.read(rels_name), rels_name)
+        rels = roots[rels_name]
+        relative = name.removeprefix("xl/") if name == _XLSX_METADATA else name
+        relationship = _xlsx_optional_relationship(rels, {relative, "/" + name}, relation_type)
+        extension = name.rsplit(".", 1)[1] if relation_type == _XLSX_THUMB_REL else None
+        declaration = _xlsx_optional_declaration(types, name, content_type, extension)
+        raw = source.read(name)
+        if name == _XLSX_METADATA:
+            cell_metadata_id = relationship.attrib["Id"]
+            inert_cell_metadata = _xlsx_inert_cell_metadata(_parse_xml(raw, name))
+        elif name == _XLSX_LABEL:
+            label_ids = _xlsx_inactive_label_ids(_parse_xml(raw, name))
+        elif extension is None or not _xlsx_thumbnail_matches(raw, extension):
+            raise _unsupported()
+        rels.remove(relationship)
+        types.remove(declaration)
+    return _XlsxRemovals(cell_metadata_id, inert_cell_metadata, label_ids)
+
+
+def _check_xlsx_removed_references(
+    root: etree._Element, name: str, removals: _XlsxRemovals
+) -> None:
+    if name.endswith(".rels"):
+        if any(node.get("Type", "").casefold() in _XLSX_OPTIONAL_RELS for node in root.iter()):
+            raise _unsupported()
+    elif name == "[Content_Types].xml":
+        if any(
+            node.get("ContentType", "").casefold() in _XLSX_OPTIONAL_TYPES
+            or node.get("Extension", "").casefold() in _XLSX_THUMB_TYPES
+            for node in root.iter()
+        ):
+            raise _unsupported()
+    elif name == "xl/workbook.xml" and removals.cell_metadata_id is not None:
+        if any(
+            key.startswith("{" + _OFFICE_REL + "}") and removals.cell_metadata_id in value.split()
+            for node in root.iter()
+            for key, value in node.attrib.items()
+        ):
+            raise _unsupported()
+    elif name == "docProps/custom.xml":
+        if any(
+            normalize("NFKC", node.get("name", "")).strip().casefold().startswith("msip_label_")
+            for node in root.iter()
+        ):
+            raise _unsupported()
+    elif name.startswith("xl/worksheets/"):
+        for cell in root.iter():
+            metadata_attrs = {key for key in cell.attrib if key.rsplit("}", 1)[-1] in {"cm", "vm"}}
+            if not metadata_attrs:
+                continue
+            # An active array or metadata attached to a formula can affect recalculation.
+            row = cell.getparent()
+            sheet_data = row.getparent() if row is not None else None
+            if (
+                not removals.inert_cell_metadata
+                or cell.tag != _X + "c"
+                or metadata_attrs != {"cm"}
+                or cell.get("cm") != "1"
+                or tuple(child.tag for child in cell) != (_X + "v",)
+                or cell.get("t", "n") not in {"n", "s", "str", "b", "e", "d"}
+                or row is None
+                or row.tag != _X + "row"
+                or sheet_data is None
+                or sheet_data.tag != _X + "sheetData"
+                or sheet_data.getparent() is not root
+                or root.tag != _X + "worksheet"
+            ):
+                raise _unsupported()
+            del cell.attrib["cm"]
 
 
 def _remove_word_people(
