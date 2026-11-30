@@ -63,10 +63,49 @@ _PAGE_SETUP_ATTRS = {
 }
 _XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
 _SHAREPOINT = re.compile(r"([a-z0-9](?:[a-z0-9-]{0,59}[a-z0-9])?)\.sharepoint\.com")
+_SHAREPOINT_DOMAIN_COMPONENTS = frozenset(
+    {
+        "ac",
+        "biz",
+        "co",
+        "com",
+        "de",
+        "edu",
+        "eu",
+        "gov",
+        "info",
+        "io",
+        "jp",
+        "kr",
+        "mil",
+        "my",
+        "net",
+        "org",
+        "sharepoint",
+        "uk",
+        "us",
+    }
+)
 _NETWORK_DEFAULTS = {"fileserver", "server", "localhost", "share", "shared", "common", "public"}
 _ACCOUNT_DIRECTORIES = {"users", "home", "documents and settings"}
 _UNC_HOME_SHARES = {"home", "home$", "profiles", "users"}
 _FILE_SYSTEM_ROOTS = {"private", "var", "tmp", "srv", "opt", "mnt", "media", "network"}
+_WORKSPACE_ROOT_FOLDERS = {
+    "work",
+    "workspace",
+    "workspaces",
+    "project",
+    "projects",
+    "shared",
+    "data",
+    "temp",
+    "dev",
+    "src",
+    "업무",
+    "프로젝트",
+    "공유",
+    "자료",
+}
 _SYSTEM_FOLDERS = {
     "users",
     "home",
@@ -105,6 +144,7 @@ _SYSTEM_FOLDERS = {
 class EditorPathValues:
     paths: tuple[str, ...]
     identities: tuple[str, ...]
+    excluded_components: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -166,7 +206,7 @@ def _uri_path(encoded: str) -> str:
         raise unsupported(ABS_PATH_FIELD) from error
 
 
-def _cloud_path(url: str) -> tuple[str, list[str]]:
+def _cloud_path(url: str) -> tuple[str, list[str], frozenset[str]]:
     try:
         parsed = urlsplit(url)
     except ValueError as error:
@@ -176,6 +216,7 @@ def _cloud_path(url: str) -> tuple[str, list[str]]:
     path = _uri_path(parsed.path)
     components = _path_components(path[1:])
     host = parsed.netloc.casefold()
+    excluded_components: frozenset[str] = frozenset()
     if host == "d.docs.live.net" and re.fullmatch(r"[0-9a-f]{16}", components[0], re.IGNORECASE):
         identities = [components[0]]
     elif (
@@ -184,9 +225,10 @@ def _cloud_path(url: str) -> tuple[str, list[str]]:
         and components[0] == "personal"
     ):
         identities = [tenant[1].removesuffix("-my"), components[1]]
+        excluded_components = _SHAREPOINT_DOMAIN_COMPONENTS
     else:
         raise unsupported(ABS_PATH_FIELD)
-    return f"https://{host}{path}", identities
+    return f"https://{host}{path}", identities, excluded_components
 
 
 def _local_path(url: str) -> tuple[str, list[str]]:
@@ -235,6 +277,7 @@ def _local_path(url: str) -> tuple[str, list[str]]:
         if (
             candidate < len(keys)
             and keys[candidate] not in _FILE_SYSTEM_ROOTS
+            and keys[candidate] not in _WORKSPACE_ROOT_FOLDERS
             and not keys[candidate].isdecimal()
         ):
             identities.append(components[candidate])
@@ -244,13 +287,19 @@ def _local_path(url: str) -> tuple[str, list[str]]:
 def _path_values(url: str) -> EditorPathValues:
     if len(url) > 1024 or url != url.strip() or any(category(char).startswith("C") for char in url):
         raise unsupported(ABS_PATH_FIELD)
-    path, identities = _cloud_path(url) if url.startswith("https://") else _local_path(url)
+    excluded_components: frozenset[str] = frozenset()
+    if url.startswith("https://"):
+        path, identities, excluded_components = _cloud_path(url)
+    else:
+        path, identities = _local_path(url)
     accounts = []
     for identity in identities:
         key = normalize("NFKC", identity).casefold()
         if key not in _SYSTEM_FOLDERS:
             accounts.append(identity)
-    return EditorPathValues((url, url.rstrip("/\\"), path, path.rstrip("/\\")), tuple(accounts))
+    return EditorPathValues(
+        (url, url.rstrip("/\\"), path, path.rstrip("/\\")), tuple(accounts), excluded_components
+    )
 
 
 def _remove_abs_path(root: etree._Element, result: ResaveParts) -> None:

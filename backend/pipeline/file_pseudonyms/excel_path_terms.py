@@ -12,6 +12,7 @@ _IGNORABLE = re.compile(
     r"[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]"
 )
 _COMPONENT = re.compile(r"[^\W_]+")
+_MIN_NUMERIC_ACCOUNT_DIGITS = 4
 
 
 def _ignored(char: str) -> bool:
@@ -60,16 +61,23 @@ def _embedded_identity(key: str) -> bool:
 class ExcelPathTerms:
     def __init__(self, values: EditorPathValues) -> None:
         paths = {"".join(_shadow(path)[0].split()) for path in values.paths}
-        identities = [_shadow(value)[0] for value in values.identities]
-        accounts = {"".join(value.split()) for value in identities}
-        if "" in paths or "" in accounts:
+        if "" in paths:
             raise _residue()
-        components = {
-            part
-            for value in identities
-            for part in _COMPONENT.findall(value)
-            if _embedded_identity(part)
-        }
+        accounts = set()
+        components = set()
+        for value in values.identities:
+            folded, _ = _shadow(value)
+            account = "".join(folded.split())
+            if not account:
+                raise _residue()
+            if account.isdecimal() and len(account) < _MIN_NUMERIC_ACCOUNT_DIGITS:
+                continue
+            accounts.add(account)
+            components.update(
+                part
+                for part in _COMPONENT.findall(folded)
+                if part not in values.excluded_components and _embedded_identity(part)
+            )
         self._embedded = paths | {account for account in accounts if _embedded_identity(account)}
         ordered = sorted(paths | accounts | components, key=lambda key: (-len(key), key))
         self._pattern = re.compile("|".join(map(re.escape, ordered)))
