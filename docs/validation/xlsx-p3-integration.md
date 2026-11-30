@@ -83,3 +83,22 @@ backend/.venv/bin/python scripts/probe-xlsx-p3.py --ner-manifest "$PINNED_NER_MA
 ```
 
 저장소의 실행기는 백엔드 모듈의 실제 로드 경로를 확인하고 임시 HOME·TMPDIR, 고정 NER 및 네트워크 차단 아래 실행합니다. P3-a q/r 대조 119개와 P2 계정 대조 24개를 재실행했고, P2 결과는 `f39d078`과 일치했습니다. XLDAPR 12개, core 작성자 위장 24개, P1 머리말·바닥말 24개가 통과했습니다. Office 회귀는 1,271건 통과, 실행 환경 의존 13건 건너뜀이었습니다. [보호 프로브 실행기](../../scripts/probe-xlsx-p3.py)
+
+## 공유 수식과 셀 스타일 후속
+
+같은 고정 NER와 SHA-256 고정 표본에서 `d4c2921`의 **14/32**가 `e1e2418`의 **16/32**로 늘었습니다. 기존 발급 회귀는 0건이고 나머지 30개 파일의 판정과 첫 차단 사유는 같습니다. 셀 수식 13개와 조건부 서식 수식 3개, 공유 문자열 및 복원된 셀 스타일 이름과 참조를 원본과 대조했습니다.
+
+| 파일 | 이전 첫 차단 | 후속 판정 |
+| --- | --- | --- |
+| `issue_206.xlsx` | 사용자 정의 `cellStyle@name` | 셀 스타일 이름 가림과 WMF 썸네일·프린터 설정 제거 후 발급·검증·복원. 원본의 셀 스타일 레코드 827개와 배열 수식·캐시 유지 |
+| `issue_268.xlsx` | 수식 안의 보호값 후보 | 조건식의 분기를 개별 검사한 뒤 발급·검증·복원. 공유·배열 수식 5개 유지 |
+
+`functions-excel-2010.xlsx`는 `numFmt@formatCode`의 리터럴 검사에서 계속 차단됩니다. 별도 대조에서는 공유 범위 `C17:N19`의 마스터 `D17`과 자동 인쇄 배율을 허용했고, 범위 밖 마스터와 유효하지 않은 배율은 차단했습니다. 숫자 규칙을 적용하지 않는 구조 GUID의 예외는 이 변경에서 추가한 셀 스타일 UID에 한합니다. [구조 검증 사양](../specs/xlsx-structure-catalogue.md#워크시트-배치와-조건부-서식)
+
+```sh
+backend/.venv/bin/python scripts/measure-xlsx-protection.py \
+  --baseline d4c2921 --candidate e1e2418 \
+  --corpus "$UMYA_TEST_FILES" --ner-manifest "$PINNED_NER_MANIFEST"
+```
+
+저장소 보호 프로브를 같은 오프라인 환경에서 다시 실행했습니다. P3-a q/r 119개, P2 계정 24개 및 XLDAPR·core 작성자·P1 60개가 기대 결과와 일치했습니다. Office 회귀는 1,300건 통과, 실행 환경 의존 13건 건너뜀이었습니다.
