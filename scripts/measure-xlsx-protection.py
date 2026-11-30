@@ -50,25 +50,106 @@ def _require(condition: bool, name: str, expectation: str) -> None:
         raise RuntimeError(f"{name} failed the {expectation} check.")
 
 
-def _cells(archive: ZipFile) -> dict[str, list]:
+def _read_xml(archive: ZipFile, name: str):
     from lxml import etree
 
+    parser = etree.XMLParser(
+        resolve_entities=False, no_network=True, remove_comments=True, remove_pis=True
+    )
+    return etree.fromstring(archive.read(name), parser)
+
+
+def _xml_snapshot(element) -> tuple:
+    return (
+        element.tag,
+        dict(element.attrib),
+        element.text,
+        tuple(_xml_snapshot(child) for child in element),
+    )
+
+
+def _cells(archive: ZipFile) -> dict[str, list[tuple]]:
     return {
         name: [
-            (
-                dict(cell.attrib),
-                [(child.tag, dict(child.attrib), child.text) for child in cell],
-            )
-            for cell in etree.fromstring(archive.read(name)).iter(_SPREADSHEET + "c")
+            _xml_snapshot(cell)
+            for cell in _read_xml(archive, name).iter(_SPREADSHEET + "c")
         ]
         for name in archive.namelist()
         if _WORKSHEET.fullmatch(name)
     }
 
 
+def _check_cells(
+    name: str, original: ZipFile, issued: ZipFile, recovered: ZipFile
+) -> dict:
+    source, masked, restored = (
+        _cells(archive) for archive in (original, issued, recovered)
+    )
+    _require(source.keys() == masked.keys() == restored.keys(), name, "worksheet names")
+    formulas = cleared_caches = 0
+    for sheet, cells in source.items():
+        _require(
+            len(cells) == len(masked[sheet]) == len(restored[sheet]), name, "cell count"
+        )
+        for before, copy, after in zip(
+            cells, masked[sheet], restored[sheet], strict=True
+        ):
+            formula = [child for child in before[3] if child[0] == _SPREADSHEET + "f"]
+            _require(
+                before[1].get("r") == copy[1].get("r")
+                and formula
+                == [child for child in copy[3] if child[0] == _SPREADSHEET + "f"],
+                name,
+                "issued cell position and formulas",
+            )
+            formulas += len(formula)
+            if before == after:
+                continue
+            without_cache = tuple(
+                child for child in before[3] if child[0] != _SPREADSHEET + "v"
+            )
+            _require(
+                len(formula) == 1
+                and len(without_cache) + 1 == len(before[3])
+                and after == (*before[:3], without_cache)
+                and all(child[0] != _SPREADSHEET + "v" for child in copy[3]),
+                name,
+                "restored cell equality apart from a discarded formula cache",
+            )
+            cleared_caches += 1
+    if cleared_caches:
+        for archive in (issued, recovered):
+            calc = _read_xml(archive, "xl/workbook.xml").findall(
+                _SPREADSHEET + "calcPr"
+            )
+            _require(
+                len(calc) == 1 and calc[0].get("fullCalcOnLoad") == "1",
+                name,
+                "workbook recalc after cache removal",
+            )
+    shared_strings = "xl/sharedStrings.xml"
+    if shared_strings in original.namelist() or shared_strings in recovered.namelist():
+        _require(
+            shared_strings in original.namelist()
+            and shared_strings in recovered.namelist()
+            and _xml_snapshot(_read_xml(original, shared_strings))
+            == _xml_snapshot(_read_xml(recovered, shared_strings)),
+            name,
+            "restored shared strings",
+        )
+    return {"formulas": formulas, "cleared_formula_caches": cleared_caches}
+
+
 def _blocked_at(error: Exception) -> str:
-    if part := _SAFE_PART.search(str(error)):
+    message = str(error)
+    if part := _SAFE_PART.search(message):
         return part[1]
+    if message == "검사할 텍스트가 파일당 한도를 초과했습니다.":
+        return "inspection text limit"
+    if message == "파일의 개인정보 검사 시간이 초과되었습니다.":
+        return "inspection time limit"
+    if message == "편집기 메타데이터의 보호 값을 확인할 수 없습니다.":
+        return "unsupported editor identity"
     reasons = []
     trace = error.__traceback__
     while trace is not None:
@@ -91,6 +172,12 @@ def _blocked_at(error: Exception) -> str:
                 attribute = etree.QName(key).localname if key in node.attrib else None
                 location = etree.QName(node).localname
                 reasons.append(f"{location}@{attribute}" if attribute else location)
+        elif function == "_inspect_formula":
+            return (
+                "unsupported formula syntax"
+                if message == "지원하지 않거나 검사할 수 없는 파일 구성이 있습니다."
+                else "protected content in formula"
+            )
         elif function in {
             "_check_xlsx_optional_references",
             "_prepare_xlsx_optional_parts",
@@ -109,12 +196,13 @@ def _check_roundtrip(
     restored: bytes,
     removed: tuple[str, ...],
     path_references: dict[str, str],
-) -> None:
+) -> dict:
     with (
         ZipFile(io.BytesIO(source)) as original,
+        ZipFile(io.BytesIO(copy)) as issued,
         ZipFile(io.BytesIO(restored)) as recovered,
     ):
-        _require(_cells(original) == _cells(recovered), name, "restored cell equality")
+        cell_counts = _check_cells(name, original, issued, recovered)
         discarded = {name for name in removed if name in original.namelist()}
         original_binaries = [
             raw
@@ -155,6 +243,7 @@ def _check_roundtrip(
                     name,
                     "discarded binary residue",
                 )
+    return cell_counts
 
 
 def _measure(scratch: Path, manifest: Path, *, printer_policy: str) -> dict:
@@ -203,12 +292,7 @@ def _measure(scratch: Path, manifest: Path, *, printer_policy: str) -> dict:
             recovered, recovery = _operate(operations["restore"], copy, vault, {})
             if not recovered:
                 raise RuntimeError(f"{name} returned no bytes from restore.")
-            _require(
-                recovery.unresolved == 0 and report.changed == recovery.changed,
-                name,
-                "same-room token recovery",
-            )
-            _check_roundtrip(
+            cell_counts = _check_roundtrip(
                 name,
                 data,
                 copy,
@@ -216,7 +300,19 @@ def _measure(scratch: Path, manifest: Path, *, printer_policy: str) -> dict:
                 report.removed_parts,
                 getattr(vault, "excel_paths", {}),
             )
-            results[name] = {"issued": True, "removed_parts": report.removed_parts}
+            _require(
+                recovery.unresolved == 0
+                and 0
+                <= report.changed - recovery.changed
+                <= cell_counts["cleared_formula_caches"],
+                name,
+                "same-room token recovery with formula cache accounting",
+            )
+            results[name] = {
+                "issued": True,
+                "removed_parts": report.removed_parts,
+                **cell_counts,
+            }
         except FileProtectionError as error:
             if stage != "mask":
                 raise

@@ -2922,6 +2922,35 @@ def test_xlsx_optional_parts_reject_unproven_removal(
     assert not vault.entries
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param(b"<!-- synthetic-private -->", id="comment"),
+        pytest.param(b"<?editor synthetic-private?>", id="processing-instruction"),
+    ],
+)
+def test_xlsx_metadata_rebuild_discards_nonstructural_xml(
+    workbook_with_empty_core_authors: bytes, payload: bytes
+) -> None:
+    clean = _xlsx_optional_sample(workbook_with_empty_core_authors, (_XLSX_METADATA,), "array-cm")
+    source = _edit_xlsx_part(clean, _XLSX_METADATA, b"<metadataTypes", payload + b"<metadataTypes")
+    vault = Vault()
+    with pytest.raises(FileProtectionError):
+        verify(source, ".xlsx", detect=_find, vault=vault)
+    copy, report = mask(source, ".xlsx", detect=_find, vault=vault)
+    verify(copy, ".xlsx", detect=_find, vault=vault)
+    restored, recovery = restore(copy, ".xlsx", vault=vault)
+    assert recovery.unresolved == 0
+    assert _XLSX_METADATA not in report.removed_parts
+    assert all("synthetic-private" not in value for value in vault.entries.values())
+    for artifact in (copy, restored):
+        with ZipFile(io.BytesIO(artifact)) as archive:
+            _assert_no_private_zip_text(archive, ("synthetic-private",))
+            metadata = etree.fromstring(archive.read(_XLSX_METADATA))
+            properties = metadata.find(".//{*}dynamicArrayProperties")
+            assert properties is not None and properties.get("fDynamic") == "1"
+
+
 @pytest.mark.parametrize("parts", [(), (_XLSX_THUMB,), (_XLSX_THUMB_JPEG,)])
 def test_xlsx_retains_unmatched_image_defaults(
     workbook_with_empty_core_authors: bytes, parts: tuple[str, ...]
