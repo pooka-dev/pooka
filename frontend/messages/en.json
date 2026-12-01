@@ -140,7 +140,10 @@
     },
     "textSize": {
       "title": "Text size by area",
-      "description": "Each area keeps its own size. Interface size scales all of them.",
+      "description": "Each area keeps its own size. Interface size scales all of them. A preset also sets the chat and composer sizes.",
+      "presets": "Text preset",
+      "compact": "Compact",
+      "comfortable": "Easier to read",
       "roomList": "Room list",
       "fileList": "Work file list",
       "panel": "Work panels",

@@ -32,6 +32,8 @@ import { ConversationSidebar } from "./conversation-sidebar";
 import { PaneDivider } from "./pane-divider";
 import { useWorkspacePanels, type WorkspacePane } from "./workspace-panels";
 import { RoomListToggle } from "./room-list-toggle";
+import { WorkspaceFrontSwitch } from "./workspace-front-switch";
+import { useWorkspaceLayout, WorkspaceChatSlotScope } from "@/components/layout/workspace-grid";
 import { WorkspaceBackButton } from "./workspace-back-button";
 import { useChatHistory } from "./use-chat-history";
 import { AppearanceSettingsButton } from "@/components/settings/appearance-settings-button";
@@ -269,6 +271,7 @@ export function ChatContainer({
   );
   const title = conversations.find((c) => c.id === currentConversationId)?.title;
   const workspace = useRef<HTMLDivElement>(null);
+  const workspaceLayout = useWorkspaceLayout();
   const compactRoomsOpen = useChatSidebarStore((state) => state.isOpen);
   const panels = useWorkspacePanels(workspace, {
     rooms: true, preview: detailOpen && !scheduleOpen, files: workspaceFilesOpen && !scheduleOpen,
@@ -324,9 +327,12 @@ export function ChatContainer({
                 onBack={history.previous ? goBack : undefined}
               />
             )}
+            <WorkspaceChatSlotScope value={!scheduleOpen}>
             <section
               aria-label={ui("에이전트 대화")}
               data-reading-width={readingWidth}
+              data-workspace-arrangement={workspaceLayout.arrangement}
+              data-workspace-front={workspaceLayout.front}
               className={`${styles.readingRegion} ${scheduleOpen ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 flex-col`}
             >
               <header data-workspace-toolbar="chat" data-native-primary-toolbar={!!roomListAction || undefined}
@@ -353,6 +359,7 @@ export function ChatContainer({
                   </h1>
                 </div>
                 <div className={`${styles.toolbarActions} text-muted-foreground flex shrink-0 items-center justify-end gap-0.5`}>
+                  <WorkspaceFrontSwitch />
                   {currentConversationId && (
                     <ControlTooltip label={ui("문서 작업 열기")}>
                       <Button
@@ -399,6 +406,7 @@ export function ChatContainer({
                 </CliThread>
               )}
             </section>
+            </WorkspaceChatSlotScope>
             <DocumentDialog
               target={documentTarget}
               createRoom={createRoom}

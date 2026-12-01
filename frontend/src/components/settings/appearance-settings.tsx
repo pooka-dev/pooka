@@ -37,6 +37,18 @@ const areaSizes = [
   ["widget", "widgetSize"], ["status", "statusSize"], ["code", "codeSize"],
 ] as const;
 const areaDefaults = Object.fromEntries(areaSizes.map(([, key]) => [key, defaults[key]]));
+const textPresets = {
+  compact: {
+    chatSize: defaults.chatSize, composerSize: defaults.composerSize, roomListSize: defaults.roomListSize,
+    fileListSize: defaults.fileListSize, panelSize: defaults.panelSize, widgetSize: defaults.widgetSize,
+    statusSize: defaults.statusSize, codeSize: defaults.codeSize,
+  },
+  // Reading text one step larger; status text and the layout stay as they are.
+  comfortable: {
+    chatSize: 14, composerSize: 13, roomListSize: 13, fileListSize: 13,
+    panelSize: 13, widgetSize: 13, statusSize: defaults.statusSize, codeSize: 13,
+  },
+};
 const listDefaults = {
   roomWidth: defaults.roomWidth, density: defaults.density,
   previewWidth: defaults.previewWidth, filesWidth: defaults.filesWidth,
@@ -168,6 +180,19 @@ export function AppearanceSettings() {
         action={reset(areaDefaults, t("textSize.reset"))}
       >
         <div className="grid gap-3">
+          <div role="group" aria-label={t("textSize.presets")} className="flex flex-wrap gap-2">
+            {(Object.keys(textPresets) as (keyof typeof textPresets)[]).map((preset) => {
+              const values = textPresets[preset];
+              const active = Object.entries(values).every(([key, value]) => view[key as keyof typeof values] === value);
+              return (
+                <Button key={preset} type="button" size="compact" variant={active ? "secondary" : "outline"}
+                  className="pointer-coarse:min-h-11" aria-pressed={active} disabled={!ready}
+                  onClick={() => setView(values)}>
+                  {t(`textSize.${preset}`)}
+                </Button>
+              );
+            })}
+          </div>
           {areaSizes.map(([label, key]) => (
             <AppearanceRange key={key} label={t(`textSize.${label}`)} {...ranges[key]} value={view[key]}
               unit=" px" onChange={(size) => setView({ [key]: size })} disabled={!ready} />

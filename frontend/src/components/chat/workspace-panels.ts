@@ -2,6 +2,7 @@
 
 import { useLayoutEffect, useState, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { useWorkspaceGridHost } from "@/components/layout/workspace-grid";
 import { useWorkspaceViewStore, workspaceViewDefaults, workspaceViewRanges } from "@/stores/workspace-view-store";
 
 const CHAT_MIN = 480;
@@ -61,6 +62,7 @@ export function useWorkspacePanels(
   })));
   const [{ mainWidth, dockWidth }, setWidth] = useState({ mainWidth: 0, dockWidth: 0 });
   const [nativeTitlebar, setNativeTitlebar] = useState(false);
+  const grid = useWorkspaceGridHost();
   useLayoutEffect(() => {
     const element = root.current;
     if (!element) return;
@@ -68,7 +70,6 @@ export function useWorkspacePanels(
       agentKitDesktop?: { nativeTitlebar?: boolean };
     }).agentKitDesktop?.nativeTitlebar === true);
     const frame = element.closest<HTMLElement>("[data-workspace-grid-frame]");
-    const grid = frame?.querySelector("[data-workspace-grid]");
     const measure = () => {
       const hasOtherTools = grid && Array.from(grid.children).some(
         (panel) => panel.id !== "workspace-file-preview" && panel.id !== "workspace-files",
@@ -86,7 +87,7 @@ export function useWorkspacePanels(
     const tools = grid && new MutationObserver(measure);
     if (grid) tools?.observe(grid, { childList: true });
     return () => { observer?.disconnect(); tools?.disconnect(); };
-  }, [root]);
+  }, [root, grid]);
 
   const { scale } = view;
   const roomsRequested = requested.rooms && !view.collapsed;

@@ -22,6 +22,7 @@ import layout from "@/components/chat/conversation-layout.module.css";
 import { ChatControls } from "@/components/chat/chat-controls";
 import { MessageList } from "@/components/chat/message-list";
 import { Button } from "@/components/ui/button";
+import { WorkspaceChatSlot } from "@/components/layout/workspace-grid";
 import { ChatDetailPanel } from "@/components/chat/chat-detail-panel";
 import { cliEventStream, type CliQuestionData, type CliStatus } from "@/lib/cli-agui";
 import {
@@ -681,6 +682,7 @@ function InteractiveThread({
         <ThreadPrimitive.Viewport
           ref={viewport}
           role="region"
+          data-workspace-messages
           aria-label={ui("채팅 메시지")}
           tabIndex={0}
           scrollToBottomOnRunStart={false}
@@ -707,6 +709,7 @@ function InteractiveThread({
             memory={memory}
           />
         )}
+        <WorkspaceChatSlot />
         <footer ref={composerViewport} data-workspace-footer="chat"
           className={`${empty ? "max-h-full" : `${layout.chatFooter} max-h-[65%]`} ${layout.scrollGutter} shrink-0 overflow-y-auto overscroll-contain`}>
           <div data-reading-column="composer" className={`${layout.readingColumn} min-w-0 space-y-2 py-2`}>
