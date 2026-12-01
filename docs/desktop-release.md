@@ -24,7 +24,7 @@ In the `pooka-dev` organization's **Installed GitHub Apps**, include `pooka-down
 
 Build on a clean Git checkout so the installed runtime records the tag's source commit. On each signing host, scan the installed application directory to collect a CycloneDX inventory. Use the same Syft version for both platforms and the matching source name `pooka-macos-arm64` or `pooka-windows-x64`. For example, Syft 1.57.2 can scan the copied Mac app with `syft scan 'dir:/Applications/pooka.app' --source-name pooka-macos-arm64 --source-version "$APP_VERSION" -o cyclonedx-json=macos-sbom.json`. The checked-in notice also covers bundled binaries and weights that have no package-manager metadata. [Syft releases](https://github.com/anchore/syft/releases/tag/v1.57.2)
 
-For an unsigned test build of an existing tag, run **Local desktop installers** with `source_tag` set to the tag. The installer embeds that tag's source commit, and the checks use the desktop runtime test and smoke test from the workflow revision.
+For an unsigned test build of an existing tag, run **Local desktop installers** with `source_tag` set to the tag. The installer embeds that tag's source commit, and the checks use the desktop runtime test and smoke test from the workflow revision. If Windows installs the expected version but a later check fails, the failed run saves the installer and checksum in a test artifact for diagnosis.
 
 ## Attachments
 

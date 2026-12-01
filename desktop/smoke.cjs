@@ -178,7 +178,11 @@ async function approveWorkbook(app, page, root) {
   await page.getByText("변경 값 직접 입력", { exact: true }).click();
   await page.getByLabel("자료형").selectOption("number");
   await page.getByLabel("새 값").fill("15000");
-  await page.getByRole("button", { name: "로컬 초안 생성" }).click();
+  const [draft] = await Promise.all([
+    page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/propose")),
+    page.getByRole("button", { name: "로컬 초안 생성" }).click(),
+  ]);
+  if (!draft.ok()) assert.fail(`Workbook draft returned HTTP ${draft.status()}: ${await draft.text()}`);
   await page.getByRole("button", { name: "변경안 검토" }).waitFor();
   const listState = await page.evaluate(async () => (await fetch("/api/conversations?include_workspace_status=true")).json());
   assert.ok(listState.attention_count > 0);

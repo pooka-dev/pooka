@@ -99,7 +99,7 @@ jobs:
           "$runtime/python/bin/python3" -I -c 'from importlib.util import find_spec; assert not find_spec("pip") and not find_spec("ensurepip")'
           POOKA_SMOKE_EXECUTABLE="$executable" npm run test:smoke
           (cd dist && shasum -a 256 "${image#dist/}" > SHA256SUMS)
-      - name: Smoke-test the Windows app
+      - name: Verify the unpacked Windows runtime
         if: runner.os == 'Windows'
         working-directory: desktop
         env:
@@ -115,8 +115,7 @@ jobs:
           if ($build.source_commit -ne $env:PACKAGE_COMMIT) { throw 'Bundled source commit does not match' }
           & "$runtime/backend/.bin/officecli.exe" --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm run test:smoke
-      - name: Create the Windows installer from the tested app
+      - name: Create the Windows installer
         if: runner.os == 'Windows'
         working-directory: desktop
         run: |
@@ -151,6 +150,11 @@ jobs:
           if ($process.ExitCode -ne 0) { throw "Installer returned $($process.ExitCode)" }
           $executable = Join-Path $installed 'pooka.exe'
           if (-not (Test-Path $executable -PathType Leaf)) { throw 'The installer did not install pooka.exe' }
+          $version = node -p 'require("./package.json").version'
+          $manifest = Get-Content (Join-Path $installed 'resources/runtime/desktop-release.json') -Raw | ConvertFrom-Json
+          if ($manifest.source_commit -ne $env:PACKAGE_COMMIT -or $manifest.app_version -ne $version) {
+            throw 'The installed runtime does not match the packaged source commit and version'
+          }
           "POOKA_SMOKE_EXECUTABLE=$executable" >> $env:GITHUB_ENV
           "POOKA_WINDOWS_TEST_PROFILES=$profiles" >> $env:GITHUB_ENV
       - name: Run the existing smoke against installed pooka.exe
@@ -243,7 +247,8 @@ jobs:
             ${{ runner.temp }}/pooka-windows-memory/summary.json
           if-no-files-found: error
       - name: Write the verified Windows installer checksum
-        if: runner.os == 'Windows'
+        id: windows-checksum
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.windows-install.outcome == 'success' }}
         shell: pwsh
         working-directory: desktop
         run: |
@@ -254,8 +259,9 @@ jobs:
           if ($sum -ne $run.installerSha256) { throw 'The Windows installer checksum changed after verification' }
           [IO.File]::WriteAllText((Join-Path $PWD.Path 'dist/SHA256SUMS'), "$sum  $($installer.Name)`n")
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && (success() || (inputs.source_tag != '' && steps.windows-checksum.outcome == 'success')) }}
         with:
-          name: pooka-${{ runner.os }}-${{ runner.arch }}
+          name: pooka-${{ runner.os }}-${{ runner.arch }}${{ failure() && '-test' || '' }}
           path: |
             desktop/dist/*.dmg
             desktop/dist/*.exe
