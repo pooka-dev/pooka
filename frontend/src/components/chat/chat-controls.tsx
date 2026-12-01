@@ -81,9 +81,10 @@ export function ChatControls({
           disabled={(disabled || !engines.length) && (!recent || recent.disabled)}
         >
           <span className="sr-only">{ui("실행기 설정")}</span>
-          {caption ? `${caption} · ${ui(EFFORT_LABEL[effort])}` : ui("실행기 선택")}
+          {caption
+            ? [caption, ui(EFFORT_LABEL[effort]), recent?.included && ui("최근 대화 포함")].filter(Boolean).join(" · ")
+            : ui("실행기 선택")}
           {fast && <Zap aria-label="Fast" />}
-          {recent?.included && <span className="text-muted-foreground">{ui("· 최근 대화 포함")}</span>}
           <ChevronDown aria-hidden="true" />
         </Button>
       </PopoverTrigger>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
-import type { MouseEventHandler } from "react";
+import { useState, type MouseEventHandler, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import type { ChatMessage, ChatMessageFile, ToolCall } from "@/types";
@@ -218,8 +218,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                 : (message.fileIds ?? []).map((id) => ({ kind: "unknown" as const, id }));
             if (attachments.length === 0) return null;
             return (
-              <div className="flex max-w-full flex-wrap gap-2">
-                {attachments.map((att) =>
+              <AttachmentOverflow items={attachments.map((att) =>
                   att.kind === "image" ? (
                     <button
                       type="button"
@@ -247,8 +246,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                   ) : (
                     <FileChip key={att.id} filename="Attached file" href={getFileUrl(att.id)} />
                   ),
-                )}
-              </div>
+                )} />
             );
           })()}
 
@@ -481,5 +479,24 @@ function FileChip({
     >
       {inner}
     </a>
+  );
+}
+
+const VISIBLE_ATTACHMENTS = 2;
+
+/** A message shows two attachments; the rest stay one keyboard step away. */
+function AttachmentOverflow({ items }: { items: ReactNode[] }) {
+  const ui = useWorkspaceText();
+  const [open, setOpen] = useState(false);
+  const hidden = items.length - VISIBLE_ATTACHMENTS;
+  return (
+    <div className="flex max-w-full flex-wrap justify-end gap-2">
+      {open || hidden <= 0 ? items : items.slice(0, VISIBLE_ATTACHMENTS)}
+      {hidden > 0 && (
+        <Button type="button" size="compact" variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? ui("파일 접기") : ui("파일 {0}개 더 보기", [hidden])}
+        </Button>
+      )}
+    </div>
   );
 }

@@ -225,7 +225,7 @@ async function approveWorkbook(app, page, root) {
   const nextApproval = new URL(draftResponse.url()).pathname.replace(/\/propose$/, "/approve");
 
   await page.getByRole("complementary", { name: "문서 작업", exact: true }).getByRole("button", { name: "닫기", exact: true }).click();
-  await page.getByRole("button", { name: "채팅의 확정본 보기", exact: true }).click();
+  await page.locator('[data-status-widget="document"]').getByRole("button", { name: "확정본 열기", exact: true }).click();
   await app.evaluate(({ dialog }) => {
     const original = dialog.showSaveDialog;
     globalThis.smokeApprovedDialog = new Promise((opened) => {
@@ -958,7 +958,7 @@ async function checkCliQueue(page) {
     const now = queue.getByRole("button", { name: "지금 보내기" });
     await now.waitFor();
     assert.ok((await queue.boundingBox()).y < (await input.boundingBox()).y);
-    const fold = queue.getByRole("button", { name: "대기 중", exact: true });
+    const fold = queue.getByRole("button", { name: "대기 1건", exact: true });
     await fold.press("Enter");
     assert.equal(await now.isVisible(), false);
     await fold.press("Enter");

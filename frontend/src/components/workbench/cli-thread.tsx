@@ -5,7 +5,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from "react-dom";
 import { HttpAgent, type Message } from "@ag-ui/client";
 import { skipToken, useQuery } from "@tanstack/react-query";
-import { ArrowUp, LoaderCircle, ShieldCheck, Square, Terminal } from "lucide-react";
+import { ArrowUp, LoaderCircle, ShieldCheck, Square } from "lucide-react";
 import {
   AssistantRuntimeProvider,
   ComposerPrimitive,
@@ -23,6 +23,7 @@ import { ChatControls } from "@/components/chat/chat-controls";
 import { MessageList } from "@/components/chat/message-list";
 import { Button } from "@/components/ui/button";
 import { WorkspaceChatSlot } from "@/components/layout/workspace-grid";
+import { RunActivity, type RunStep } from "./run-activity";
 import { ChatDetailPanel } from "@/components/chat/chat-detail-panel";
 import { cliEventStream, type CliQuestionData, type CliStatus } from "@/lib/cli-agui";
 import {
@@ -91,6 +92,8 @@ interface CliThreadProps {
   roomTitle?: string;
   toolbar?: HTMLElement | null;
   children?: ReactNode;
+  /** Status cards for this room's work, after the latest message. */
+  widgets?: ReactNode;
   savedMessages?: ChatMessage[];
 }
 
@@ -113,10 +116,17 @@ interface CurrentRun {
   question?: CliQuestionData;
   comparison?: CliInputComparison;
   inputDisplayLimited?: boolean;
+  startedAt?: number;
 }
 const LIVE: ReadonlySet<ChatPhase> = new Set(["accepted", "connecting", "running", "stopping"]);
 /** Leaving or stopping now ends this attempt (saving included: the answer is not stored yet). */
 const BUSY: ReadonlySet<ChatPhase> = new Set([...LIVE, "saving"]);
+
+function runStep(run: CurrentRun): RunStep {
+  if (run.unconfirmed) return "unconfirmed";
+  if (run.recovery?.deliveryUnknown) return "unknown";
+  return run.phase;
+}
 
 function chatLabel(run: CurrentRun) {
   if (run.phase === "accepted") return "요청을 보내는 중";
@@ -133,6 +143,7 @@ export function CliThread({
   roomTitle,
   toolbar,
   children,
+  widgets,
   savedMessages = EMPTY_ROOM_MESSAGES,
 }: CliThreadProps) {
   const ui = useWorkspaceText();
@@ -188,6 +199,7 @@ export function CliThread({
       checking={doctor.isPending || doctor.isFetching}
       doctorError={doctor.error}
       refresh={() => doctor.refetch()}
+      widgets={widgets}
     >
       {children}
     </InteractiveThread>
@@ -206,6 +218,7 @@ function InteractiveThread({
   roomTitle,
   toolbar,
   children,
+  widgets,
   checking,
   doctorError,
   refresh,
@@ -337,7 +350,10 @@ function InteractiveThread({
           });
           runKey.current = attempt;
           const { engine, effort, model, fast, recentLimit } = pick;
-          setCurrent({ room, run: null, engine, destination: { engine, effort, model, fast, recentLimit }, phase: "accepted" });
+          setCurrent({
+            room, run: null, engine, destination: { engine, effort, model, fast, recentLimit }, phase: "accepted",
+            startedAt: Date.now(),
+          });
           init.signal?.addEventListener("abort", () => {
             update((run) =>
               BUSY.has(run.phase) && run.phase !== "stopping" ? { ...run, phase: "stopping" } : run,
@@ -642,28 +658,18 @@ function InteractiveThread({
       <p ref={title} tabIndex={-1} className="min-w-0 truncate" title={ui(chatLabel(current))}>
         {ui(chatLabel(current))}
       </p>
-      {canOpen && (
-        <Button
-          ref={opener}
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={ui("{0} 세션 보기", [runnerLabel(current.engine)])}
-          title={ui("{0} 세션 보기", [runnerLabel(current.engine)])}
-          aria-controls="cli-session-panel"
-          aria-expanded={viewing}
-          onClick={() => {
-            useFilePreviewStore.getState().guard(() => {
-              useFilePreviewStore.getState().reset();
-              useSourcesPanelStore.getState().close();
-              setViewing(true);
-            });
-          }}
-        >
-          <Terminal aria-hidden="true" />
-        </Button>
-      )}
     </div>
+  );
+  const activity = current && (
+    <RunActivity key={current.startedAt ?? "run"} runner={runnerLabel(current.engine)} step={runStep(current)}
+      startedAt={current.startedAt ?? 0} canOpen={canOpen} viewing={viewing} opener={opener}
+      onOpen={() => {
+        useFilePreviewStore.getState().guard(() => {
+          useFilePreviewStore.getState().reset();
+          useSourcesPanelStore.getState().close();
+          setViewing(true);
+        });
+      }} />
   );
 
   const empty = !activeRoom.current && !current && !savedMessages.length;
@@ -691,7 +697,8 @@ function InteractiveThread({
         >
           <div data-reading-column="messages" className={`${layout.readingColumn} space-y-4`}>
             {!empty && children}
-            <RoomTimeline saved={savedMessages} historyTimes={historyTimes} />
+            <RoomTimeline saved={savedMessages} historyTimes={historyTimes} activity={activity} />
+            {widgets}
           </div>
         </ThreadPrimitive.Viewport>
         <p className="sr-only" role="status" aria-atomic="true">
@@ -1054,23 +1061,28 @@ function Composer({
           />
         )}
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-1 pb-1">
-          <ChatControls
-            engines={engines}
-            engine={engine}
-            engineLabel={label}
-            model={model}
-            defaultSelected={defaultSelected}
-            onModelChange={onModel}
-            effort={effort}
-            fast={fast}
-            onFastChange={onFast}
-            disabled={active || checking || pending}
-            onEngineChange={onEngine}
-            onEffortChange={onEffort}
-            recent={recentTurns > 0 ? {
-              turns: recentTurns, included: includeRecent, disabled: active || pending, onChange: onRecent,
-            } : undefined}
-          />
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <ChatControls
+              engines={engines}
+              engine={engine}
+              engineLabel={label}
+              model={model}
+              defaultSelected={defaultSelected}
+              onModelChange={onModel}
+              effort={effort}
+              fast={fast}
+              onFastChange={onFast}
+              disabled={active || checking || pending}
+              onEngineChange={onEngine}
+              onEffortChange={onEffort}
+              recent={recentTurns > 0 ? {
+                turns: recentTurns, included: includeRecent, disabled: active || pending, onChange: onRecent,
+              } : undefined}
+            />
+            {protection && <p id="cli-composer-protection" className="text-status-success text-meta flex min-w-0 items-center gap-1">
+              <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />{ui("탐지한 개인정보를 기기에서 가명처리")}
+            </p>}
+          </div>
           <div className="ml-auto flex items-center gap-1">
             <Button type="button" variant="ghost" size="compact"
               aria-expanded={showFilePanel} aria-controls={filePanelId}
@@ -1100,9 +1112,6 @@ function Composer({
             )}
           </div>
         </div>
-        {protection && <p id="cli-composer-protection" className="text-status-success bg-status-success/10 text-meta mx-1 mb-0.5 flex w-fit max-w-full items-center gap-1.5 rounded-md px-2 py-1">
-          <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />{ui("탐지한 개인정보를 기기에서 가명처리")}
-        </p>}
         <div id={filePanelId} hidden={!showFilePanel} className="border-workspace-divider border-t px-2 pt-2">
           <FilePseudonymPanel resolveRoom={resolveFileRoom} />
         </div>

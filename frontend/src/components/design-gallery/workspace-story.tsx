@@ -105,8 +105,10 @@ export function WorkspaceStory({ locale }: { locale: keyof typeof copy }) {
         <div className="bg-background max-w-md space-y-2 rounded-md border p-2">
           <div className="bg-card space-y-2 rounded-md border p-2">
             <p className="text-meta text-muted-foreground">{t.draft}</p>
-            <p className="text-meta">{t.runner}</p>
-            <p className="bg-status-success/10 text-status-success w-fit max-w-full rounded-md px-2 py-1 text-xs">{t.protection}</p>
+            <p className="text-meta flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>{t.runner}</span>
+              <span className="text-status-success">{t.protection}</span>
+            </p>
           </div>
           <ul className="text-meta flex flex-wrap gap-1">
             {t.shortcuts.map((label) => <li className="rounded-md border px-2 py-1" key={label}>{label}</li>)}

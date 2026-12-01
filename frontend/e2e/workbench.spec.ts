@@ -234,7 +234,7 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   expect(restoredUrl).not.toBe(secondFile);
   expect(await (await page.request.get(restoredUrl!)).body()).toEqual(await copy.body());
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "채팅의 확정본 보기" }).click();
+  await page.locator('[data-status-widget="document"]').getByRole("button", { name: "확정본 열기" }).click();
   await expect(dialog.getByRole("link", { name: "사본 저장", exact: true })).toHaveAttribute("href", restoredUrl);
   await page.reload();
   await page.getByRole("button", { name: "문서 작업 열기", exact: true }).click();

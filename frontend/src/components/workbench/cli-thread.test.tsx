@@ -543,10 +543,12 @@ it("does not stay busy when the user stops before the server accepted the attemp
   );
   fireEvent.change(await screen.findByLabelText("CLI 입력"), { target: { value: "합성" } });
   fireEvent.click(await screen.findByRole("button", { name: "Claude Code로 보내기" }));
-  await screen.findByText("요청을 보내는 중");
+  const runCard = await screen.findByRole("group", { name: "요청을 보내는 중" });
+  expect(runCard).toHaveAttribute("data-status-widget", "run");
   expect(useCliRunGuardStore.getState().busy).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "실행 중지" }));
-  await screen.findByText("중지 요청 후 결과를 확인하지 못했습니다");
+  expect(await screen.findByRole("group", { name: "중지 요청 후 결과를 확인하지 못했습니다" }))
+    .toHaveTextContent(/마지막 확인/);
   expect(useCliRunGuardStore.getState().busy).toBe(false);
 });
 

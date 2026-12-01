@@ -458,6 +458,9 @@
   [data-text-area="code"] {
     --text-body: var(--pooka-code-size);
   }
+  [data-text-area="widget"] {
+    --text-body: var(--pooka-widget-size);
+  }
   .font-accent {
     font-family: var(--font-accent);
     font-style: italic;

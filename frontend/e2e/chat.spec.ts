@@ -130,7 +130,7 @@ test("a disconnected response preserves a draft with an unconfirmed delivery not
   await input.fill("잘린 연결의 합성 초안");
   await input.press("Enter");
   await expect(page.getByRole("alert").getByText("전송 또는 완료 여부를 확인하지 못했습니다")).toBeVisible();
-  await expect(page.getByText("전송 또는 완료 확인 불가", { exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "전송 또는 완료 확인 불가" })).toContainText("마지막 확인");
   await page.getByRole("button", { name: "초안으로 돌아가기" }).click();
   await expect(input).toHaveValue("잘린 연결의 합성 초안");
   expect(posts).toBe(1);
