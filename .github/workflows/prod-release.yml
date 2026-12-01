@@ -1,7 +1,8 @@
 name: Production Release
 
 # Tag the stable version and publish the GitHub Release directly (.claude/rules/branch-workflow.md).
-# Desktop installers are optional: run "Publish verified desktop stable" manually when signed assets exist.
+# Publishing starts "Attach desktop installers" (release-installers.yml) for unsigned test installers; it does not gate this run.
+# Signed public downloads stay manual: run "Publish verified desktop stable" when signed assets exist.
 
 on:
   workflow_dispatch:

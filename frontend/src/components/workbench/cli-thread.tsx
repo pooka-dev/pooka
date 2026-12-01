@@ -5,7 +5,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from "react-dom";
 import { HttpAgent, type Message } from "@ag-ui/client";
 import { skipToken, useQuery } from "@tanstack/react-query";
-import { ArrowUp, LoaderCircle, ShieldCheck, Square, Terminal } from "lucide-react";
+import { ArrowUp, LoaderCircle, ShieldCheck, Square } from "lucide-react";
 import {
   AssistantRuntimeProvider,
   ComposerPrimitive,
@@ -22,7 +22,17 @@ import layout from "@/components/chat/conversation-layout.module.css";
 import { ChatControls } from "@/components/chat/chat-controls";
 import { MessageList } from "@/components/chat/message-list";
 import { Button } from "@/components/ui/button";
-import { ChatDetailPanel } from "@/components/chat/chat-detail-panel";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import type { CliAccountEngine } from "@/api/cli-accounts";
+import { CliConnect, isCliAccount } from "./cli-connect";
+import { WorkspaceChatSlot } from "@/components/layout/workspace-grid";
+import { RunActivity, type RunStep } from "./run-activity";
+import {
+  AttachmentChips, AttachmentPicker, draftUrls, PageSuggestions, ScreenDropOverlay, useComposerAttachments,
+  useScreenFileInput, type WebSourceResult,
+} from "./cli-attachments";
+import { apiClient } from "@/lib/api-client";
+
 import { cliEventStream, type CliQuestionData, type CliStatus } from "@/lib/cli-agui";
 import {
   DEFAULT_CLI_MODEL_PREFERENCE,
@@ -66,6 +76,12 @@ import {
   type RuntimeInfo,
 } from "./shared";
 
+/** The typed message followed by its attachment blocks, or the blocks alone. */
+function withAttachments(text: string, attachments: string) {
+  if (!attachments) return text;
+  return text.trim() ? `${text.trim()}\n\n${attachments}` : attachments;
+}
+
 type CliMessage = { role: "user" | "assistant"; content: string; started_at?: string };
 type CliTranscript = { messages: CliMessage[]; preferences?: CliChatPreference | null };
 type Submission = InputDestination & {
@@ -90,6 +106,8 @@ interface CliThreadProps {
   roomTitle?: string;
   toolbar?: HTMLElement | null;
   children?: ReactNode;
+  /** Status cards for this room's work, after the latest message. */
+  widgets?: ReactNode;
   savedMessages?: ChatMessage[];
 }
 
@@ -112,10 +130,17 @@ interface CurrentRun {
   question?: CliQuestionData;
   comparison?: CliInputComparison;
   inputDisplayLimited?: boolean;
+  startedAt?: number;
 }
 const LIVE: ReadonlySet<ChatPhase> = new Set(["accepted", "connecting", "running", "stopping"]);
 /** Leaving or stopping now ends this attempt (saving included: the answer is not stored yet). */
 const BUSY: ReadonlySet<ChatPhase> = new Set([...LIVE, "saving"]);
+
+function runStep(run: CurrentRun): RunStep {
+  if (run.unconfirmed) return "unconfirmed";
+  if (run.recovery?.deliveryUnknown) return "unknown";
+  return run.phase;
+}
 
 function chatLabel(run: CurrentRun) {
   if (run.phase === "accepted") return "요청을 보내는 중";
@@ -132,6 +157,7 @@ export function CliThread({
   roomTitle,
   toolbar,
   children,
+  widgets,
   savedMessages = EMPTY_ROOM_MESSAGES,
 }: CliThreadProps) {
   const ui = useWorkspaceText();
@@ -187,6 +213,7 @@ export function CliThread({
       checking={doctor.isPending || doctor.isFetching}
       doctorError={doctor.error}
       refresh={() => doctor.refetch()}
+      widgets={widgets}
     >
       {children}
     </InteractiveThread>
@@ -205,6 +232,7 @@ function InteractiveThread({
   roomTitle,
   toolbar,
   children,
+  widgets,
   checking,
   doctorError,
   refresh,
@@ -336,7 +364,10 @@ function InteractiveThread({
           });
           runKey.current = attempt;
           const { engine, effort, model, fast, recentLimit } = pick;
-          setCurrent({ room, run: null, engine, destination: { engine, effort, model, fast, recentLimit }, phase: "accepted" });
+          setCurrent({
+            room, run: null, engine, destination: { engine, effort, model, fast, recentLimit }, phase: "accepted",
+            startedAt: Date.now(),
+          });
           init.signal?.addEventListener("abort", () => {
             update((run) =>
               BUSY.has(run.phase) && run.phase !== "stopping" ? { ...run, phase: "stopping" } : run,
@@ -525,13 +556,16 @@ function InteractiveThread({
     return true;
   }
 
-  async function prepareInput(onOrdinary: () => void, explicitMessage?: string) {
+  async function prepareInput(
+    onOrdinary: () => void, explicitMessage?: string, attachments = "",
+  ): Promise<"sent" | "plan" | void> {
     const composer = runtime.thread.composer;
-    const source = composer.getState().text;
-    const scheduleCandidate = explicitMessage === undefined && isScheduleComposerCandidate(source);
+    const typed = composer.getState().text;
+    const source = withAttachments(typed, attachments);
+    const scheduleCandidate = !attachments && explicitMessage === undefined && isScheduleComposerCandidate(source);
     const running = busy || submitted.current || runtime.thread.getState().isRunning;
     if (!source.trim() || preparingNow.current || (running && !scheduleCandidate)) return;
-    if (explicitMessage !== undefined && explicitMessage !== source) return;
+    if (explicitMessage !== undefined && explicitMessage !== typed) return;
     preparingNow.current = true;
     setPreparing(true);
     setInputError(null);
@@ -547,14 +581,15 @@ function InteractiveThread({
         if (!intercepted) onOrdinary();
         return;
       }
-      if (composer.getState().text !== source || !ready) return;
+      if (composer.getState().text !== typed || !ready) return;
       const destination = { engine, effort, model, fast, recentLimit: includeRecent ? recentTurns : 0 };
       if (length <= CLI_TEXT_LIMIT) {
         send(source.trim(), destination, undefined, source);
-        return;
+        return "sent";
       }
       const preview = await planCliInput(await roomForInput(), source, destination);
       if (composer.getState().text === source) setPlan(preview);
+      return "plan";
     } catch (reason) {
       setInputError(reason instanceof Error ? reason : new Error("입력을 확인하지 못했습니다."));
     } finally {
@@ -641,28 +676,18 @@ function InteractiveThread({
       <p ref={title} tabIndex={-1} className="min-w-0 truncate" title={ui(chatLabel(current))}>
         {ui(chatLabel(current))}
       </p>
-      {canOpen && (
-        <Button
-          ref={opener}
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={ui("{0} 세션 보기", [runnerLabel(current.engine)])}
-          title={ui("{0} 세션 보기", [runnerLabel(current.engine)])}
-          aria-controls="cli-session-panel"
-          aria-expanded={viewing}
-          onClick={() => {
-            useFilePreviewStore.getState().guard(() => {
-              useFilePreviewStore.getState().reset();
-              useSourcesPanelStore.getState().close();
-              setViewing(true);
-            });
-          }}
-        >
-          <Terminal aria-hidden="true" />
-        </Button>
-      )}
     </div>
+  );
+  const activity = current && (
+    <RunActivity key={current.startedAt ?? "run"} runner={runnerLabel(current.engine)} step={runStep(current)}
+      startedAt={current.startedAt ?? 0} canOpen={canOpen} viewing={viewing} opener={opener}
+      onOpen={() => {
+        useFilePreviewStore.getState().guard(() => {
+          useFilePreviewStore.getState().reset();
+          useSourcesPanelStore.getState().close();
+          setViewing(true);
+        });
+      }} />
   );
 
   const empty = !activeRoom.current && !current && !savedMessages.length;
@@ -681,6 +706,7 @@ function InteractiveThread({
         <ThreadPrimitive.Viewport
           ref={viewport}
           role="region"
+          data-workspace-messages
           aria-label={ui("채팅 메시지")}
           tabIndex={0}
           scrollToBottomOnRunStart={false}
@@ -689,7 +715,8 @@ function InteractiveThread({
         >
           <div data-reading-column="messages" className={`${layout.readingColumn} space-y-4`}>
             {!empty && children}
-            <RoomTimeline saved={savedMessages} historyTimes={historyTimes} />
+            <RoomTimeline saved={savedMessages} historyTimes={historyTimes} activity={activity} />
+            {widgets}
           </div>
         </ThreadPrimitive.Viewport>
         <p className="sr-only" role="status" aria-atomic="true">
@@ -707,6 +734,7 @@ function InteractiveThread({
             memory={memory}
           />
         )}
+        <WorkspaceChatSlot />
         <footer ref={composerViewport} data-workspace-footer="chat"
           className={`${empty ? "max-h-full" : `${layout.chatFooter} max-h-[65%]`} ${layout.scrollGutter} shrink-0 overflow-y-auto overscroll-contain`}>
           <div data-reading-column="composer" className={`${layout.readingColumn} min-w-0 space-y-2 py-2`}>
@@ -718,20 +746,20 @@ function InteractiveThread({
               <Button size="compact" variant="outline" className="mx-auto flex disabled:hidden">{ui("최신 메시지로 이동")}
               </Button>
             </ThreadPrimitive.ScrollToBottom>
-            {pending && <ChatDetailPanel title={ui("실행을 중단하고 이동")} closeLabel={ui("닫기")}
-              onClose={stay}>
-              <div className="min-h-0 space-y-3 overflow-y-auto p-3">
-                <p className="text-body">{ui("이 채팅을 나가면 실행 연결이 종료됩니다.")}</p>
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" variant="outline" onClick={stay}>{ui("이 방에 머물기")}</Button>
-                  <Button type="button" onClick={() => {
-                    const navigate = take();
-                    runtime.thread.cancelRun();
-                    navigate?.();
-                  }}>{ui("실행을 중단하고 이동")}</Button>
-                </div>
-              </div>
-            </ChatDetailPanel>}
+            <ConfirmDialog
+              open={!!pending}
+              onOpenChange={(open) => { if (!open) stay(); }}
+              title={ui("실행을 중단하고 이동")}
+              description={ui("이 채팅을 나가면 실행 연결이 종료됩니다.")}
+              cancelLabel={ui("이 방에 머물기")}
+              confirmLabel={ui("실행을 중단하고 이동")}
+              destructive
+              onConfirm={() => {
+                const navigate = take();
+                runtime.thread.cancelRun();
+                navigate?.();
+              }}
+            />
             <Notice error={inputError || doctorError || (current?.recovery ? null : error)} />
             {current?.recovery && (
               <section role="alert" className="bg-card rounded-card text-body space-y-2 border p-3">
@@ -774,11 +802,16 @@ function InteractiveThread({
                         ? ui("실행 환경을 확인하지 못했습니다.")
                         : engine
                           ? ui("{0}를 사용할 수 없습니다.", [runnerLabel(engine)])
-                          : ui("이 컴퓨터에 Claude Code 또는 Codex를 설치하고 해당 계정으로 로그인하세요.")}
+                          : ui("Claude Code 또는 Codex를 연결하면 채팅을 시작할 수 있습니다.")}
                     </p>
                     {engines
                       .filter((r) => !r.available)
-                      .map((r) => (
+                      .map((r) => isCliAccount(r.id) ? (
+                        <div className="mt-1 flex min-w-0 flex-wrap items-baseline gap-x-2" key={r.id}>
+                          <span className="text-foreground font-medium">{r.label}</span>
+                          <CliConnect runtime={{ ...r, id: r.id }} className="text-meta flex-1" />
+                        </div>
+                      ) : (
                         <p className="mt-1" key={r.id}>
                           {r.label} · {r.detail}{" "}
                           {safeLink(r.install_url) && (
@@ -826,6 +859,8 @@ function InteractiveThread({
             )}
             <Composer
               engines={available}
+              connectable={engines.filter((r): r is RuntimeInfo & { id: CliAccountEngine } =>
+                !r.available && r.installed && isCliAccount(r.id))}
               engine={engine}
               model={model}
               defaultSelected={defaultSelected}
@@ -838,6 +873,7 @@ function InteractiveThread({
               current={current}
               room={activeRoom.current}
               resolveFileRoom={() => ensureRoom(ui("파일 가명 사본과 복원"))}
+              resolveWebRoom={() => ensureRoom(runtime.thread.composer.getState().text.slice(0, 80) || ui("웹 페이지 확인"))}
               queueMemory={queueMemory}
               canStartQueued={canStartQueued}
               sendQueued={sendQueued}
@@ -877,6 +913,7 @@ function InteractiveThread({
 
 function Composer({
   engines,
+  connectable,
   engine,
   model,
   defaultSelected,
@@ -889,6 +926,7 @@ function Composer({
   current,
   room,
   resolveFileRoom,
+  resolveWebRoom,
   queueMemory,
   canStartQueued,
   sendQueued,
@@ -908,6 +946,7 @@ function Composer({
   runStatus,
 }: {
   engines: RuntimeInfo[];
+  connectable: (RuntimeInfo & { id: CliAccountEngine })[];
   engine: string;
   model?: string;
   defaultSelected: boolean;
@@ -920,6 +959,7 @@ function Composer({
   current: CurrentRun | null;
   room: string | null;
   resolveFileRoom: () => Promise<string>;
+  resolveWebRoom: () => Promise<string>;
   queueMemory?: CliQueueMemory;
   canStartQueued: (destination: InputDestination) => boolean;
   sendQueued: (item: QueuedCliMessage, text: string, selection?: Submission["selection"]) => boolean;
@@ -934,7 +974,7 @@ function Composer({
   plan: InitialInputPlan | null;
   onClosePlan: () => void;
   onConfirmFragment: (index: number) => void;
-  onSubmit: (onOrdinary: () => void, explicitMessage?: string) => Promise<void>;
+  onSubmit: (onOrdinary: () => void, explicitMessage?: string, attachments?: string) => Promise<"sent" | "plan" | void>;
   onQueued: (run: string, comparison: CliInputComparison) => void;
   runStatus: ReactNode;
 }) {
@@ -942,6 +982,15 @@ function Composer({
   const aui = useAui();
   const filePanelId = useId();
   const [showFilePanel, setShowFilePanel] = useState(false);
+  const readPage = useCallback(async (url: string) => {
+    const target = await resolveWebRoom();
+    return apiClient.post<WebSourceResult>(`/workbench/runtime/rooms/${target}/web-sources`, { url });
+  }, [resolveWebRoom]);
+  const attachments = useComposerAttachments(readPage);
+  const dragging = useScreenFileInput(attachments.add, () => document.getElementById("cli-message-input"));
+  const [askPages, setAskPages] = useState(false);
+  const [plainUrls, setPlainUrls] = useState<string | null>(null);
+  const [sendAfterRead, setSendAfterRead] = useState(false);
   const running = useAuiState((s) => s.thread.isRunning);
   const text = useAuiState((s) => s.composer.text);
   const composerCanSend = useAuiState((s) => s.composer.canSend);
@@ -964,7 +1013,7 @@ function Composer({
     stop: stopRun,
     onQueued,
   });
-  const readyToSend = active ? canEnqueue : composerCanSend && (ready || localSchedule);
+  const readyToSend = active ? canEnqueue : (composerCanSend || attachments.ready) && (ready || localSchedule);
   const pending = preparing || queue.sendingId !== null;
   const selectedEngine = engines.find((item) => item.id === engine);
   const review =
@@ -980,7 +1029,22 @@ function Composer({
       : null;
   const label = runnerLabel(active && current ? current.engine : engine);
   const inputReview = queue.review?.plan ?? review;
-  const canSubmit = Boolean(text.trim() && readyToSend && !pending && !inputReview);
+  const canSubmit = Boolean((text.trim() || attachments.ready) && !attachments.blocked &&
+    readyToSend && !pending && !inputReview);
+  const unreadUrls = draftUrls(text).filter((url) => !attachments.items.some((item) => item.url === url));
+  const submitLatest = useRef<(explicitMessage?: string, withoutPages?: boolean) => void>(() => {});
+  useEffect(() => {
+    submitLatest.current = submit;
+  });
+  // "Read and send" sends once every page is read; a failed read hands the decision back to the user.
+  useEffect(() => {
+    if (!sendAfterRead) return;
+    if (attachments.items.some((item) => item.status === "error")) setSendAfterRead(false);
+    else if (attachments.ready && canSubmit) {
+      setSendAfterRead(false);
+      submitLatest.current(undefined, true);
+    }
+  }, [sendAfterRead, attachments.items, attachments.ready, canSubmit]);
   const sendLabel = pending ? ui("입력 확인 중…")
     : localSchedule ? ui("예약 제안 보기")
     : canEnqueue ? ui("대기열에 추가")
@@ -991,47 +1055,92 @@ function Composer({
     : canEnqueue ? ui("대기 메시지는 현재 응답을 저장한 뒤 순서대로 보냅니다.")
     : "";
 
-  function submit(explicitMessage?: string) {
+  function submit(explicitMessage?: string, withoutPages = false) {
     if (!canSubmit) return;
+    // A message that only names a page would reach the runner without it, so offer to read it first.
+    if (!canEnqueue && !localSchedule && !withoutPages && plainUrls !== text && unreadUrls.length > 0) {
+      setAskPages(true);
+      return;
+    }
     if (canEnqueue && !localSchedule) {
       const source = aui.composer.getState().text;
       if (source !== text || (explicitMessage !== undefined && explicitMessage !== source)) return;
-      const added = queue.add(source, {
+      const added = queue.add(withAttachments(source, attachments.text), {
         engine, model, effort, fast,
         recentLimit: includeRecent ? Math.min(RECENT_LIMIT, recentTurns + 1) : 0,
       });
-      if (added) aui.composer.setText("");
+      if (added) {
+        aui.composer.setText("");
+        attachments.removeMany(attachments.ids);
+      }
       return;
     }
-    void onSubmit(fallback.onOrdinary(), explicitMessage);
+    const sending = attachments.ids;
+    const extra = attachments.text;
+    // A long draft is reviewed by range, so its attachments move into the visible draft first.
+    if (extra && Array.from(withAttachments(text, extra)).length > CLI_TEXT_LIMIT) {
+      aui.composer.setText(withAttachments(text, extra));
+      attachments.removeMany(sending);
+      void onSubmit(fallback.onOrdinary());
+      return;
+    }
+    void onSubmit(fallback.onOrdinary(), explicitMessage, extra).then((outcome) => {
+      if (outcome) attachments.removeMany(sending);
+    });
   }
   return (
     <div className="grid gap-1">
       <CliQueuePanel items={queue.items} sendingId={queue.sendingId} canSend={queue.canSend}
         onSend={queue.sendNow} onDrop={queue.drop} />
-      {queue.interrupt && <ChatDetailPanel title={ui("현재 실행을 중단하고 보낼까요?")}
-        closeLabel={ui("닫기")} invoker={queue.interruptOpener} onClose={queue.cancelInterrupt}>
-        <div className="min-h-0 space-y-3 overflow-y-auto p-3">
-          <p className="text-body">{ui("중단이 확인되면 선택한 메시지를 새 요청으로 보냅니다.")}</p>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" onClick={queue.cancelInterrupt}>{ui("대기 유지")}</Button>
-            <Button type="button" onClick={queue.confirmInterrupt}>{ui("중단하고 보내기")}</Button>
-          </div>
-        </div>
-      </ChatDetailPanel>}
+      <ConfirmDialog
+        open={!!queue.interrupt}
+        onOpenChange={(open) => { if (!open) queue.cancelInterrupt(); }}
+        title={ui("현재 실행을 중단하고 보낼까요?")}
+        description={ui("중단이 확인되면 선택한 메시지를 새 요청으로 보냅니다.")}
+        cancelLabel={ui("대기 유지")}
+        confirmLabel={ui("중단하고 보내기")}
+        onConfirm={queue.confirmInterrupt}
+      />
       <ComposerPrimitive.Root
-        className={`${layout.composer} grid min-w-0 gap-1 rounded-lg border p-2`}
+        className={`${layout.composer} relative grid min-w-0 gap-1 rounded-lg border p-2 ${dragging ? "ring-ring ring-2" : ""}`}
         onSubmit={(event) => {
           event.preventDefault();
           if (!fallback.ordinary) submit();
         }}
       >
+        <ScreenDropOverlay visible={dragging} />
+        {askPages && unreadUrls.length > 0 && (
+          <div role="group" aria-label={ui("웹 페이지 함께 보내기")}
+            className="bg-muted flex flex-wrap items-center gap-2 rounded-md px-2 py-1.5">
+            <p className="text-meta min-w-0 flex-1">
+              {ui("메시지의 웹 페이지 {0}개를 내 브라우저에서 읽어 함께 보낼까요?", [unreadUrls.length])}
+            </p>
+            <Button type="button" size="compact" onClick={() => {
+              unreadUrls.forEach((url) => attachments.addPage(url));
+              setAskPages(false);
+              setSendAfterRead(true);
+            }}>{ui("읽고 보내기")}</Button>
+            <Button type="button" size="compact" variant="ghost" onClick={() => {
+              setPlainUrls(text);
+              setAskPages(false);
+              submit(undefined, true);
+            }}>{ui("주소만 보내기")}</Button>
+          </div>
+        )}
+        <PageSuggestions text={text} attachments={attachments} disabled={pending} />
+        <AttachmentChips attachments={attachments} />
         <ComposerPrimitive.Input
           id="cli-message-input"
           className="text-composer-content placeholder:text-muted-foreground focus-visible:outline-ring min-h-10 max-h-36 w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2"
           aria-label={ui("CLI 입력")}
           aria-describedby={[protection ? "cli-composer-protection" : "", scope ? "cli-composer-scope" : ""].filter(Boolean).join(" ") || undefined}
           cancelOnEscape={false}
+          onPaste={(event) => {
+            const files = Array.from(event.clipboardData?.files ?? []);
+            if (!files.length) return;
+            event.preventDefault();
+            attachments.add(files);
+          }}
           placeholder={ui("에이전트에게 보낼 메시지")}
           submitMode={!active && !fallback.ordinary && canSubmit ? "enter" : "none"}
           onKeyDown={(event) => {
@@ -1051,24 +1160,31 @@ function Composer({
           />
         )}
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-1 pb-1">
-          <ChatControls
-            engines={engines}
-            engine={engine}
-            engineLabel={label}
-            model={model}
-            defaultSelected={defaultSelected}
-            onModelChange={onModel}
-            effort={effort}
-            fast={fast}
-            onFastChange={onFast}
-            disabled={active || checking || pending}
-            onEngineChange={onEngine}
-            onEffortChange={onEffort}
-            recent={recentTurns > 0 ? {
-              turns: recentTurns, included: includeRecent, disabled: active || pending, onChange: onRecent,
-            } : undefined}
-          />
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <ChatControls
+              engines={engines}
+              connectable={connectable}
+              engine={engine}
+              engineLabel={label}
+              model={model}
+              defaultSelected={defaultSelected}
+              onModelChange={onModel}
+              effort={effort}
+              fast={fast}
+              onFastChange={onFast}
+              disabled={active || checking || pending}
+              onEngineChange={onEngine}
+              onEffortChange={onEffort}
+              recent={recentTurns > 0 ? {
+                turns: recentTurns, included: includeRecent, disabled: active || pending, onChange: onRecent,
+              } : undefined}
+            />
+            {protection && <p id="cli-composer-protection" className="text-status-success text-meta flex min-w-0 items-center gap-1">
+              <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />{ui("탐지한 개인정보를 기기에서 가명처리")}
+            </p>}
+          </div>
           <div className="ml-auto flex items-center gap-1">
+            <AttachmentPicker onFiles={attachments.add} disabled={pending} compact />
             <Button type="button" variant="ghost" size="compact"
               aria-expanded={showFilePanel} aria-controls={filePanelId}
               onClick={() => setShowFilePanel((open) => !open)}>
@@ -1097,9 +1213,6 @@ function Composer({
             )}
           </div>
         </div>
-        {protection && <p id="cli-composer-protection" className="text-status-success bg-status-success/10 text-meta mx-1 mb-0.5 flex w-fit max-w-full items-center gap-1.5 rounded-md px-2 py-1">
-          <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />{ui("탐지한 개인정보를 기기에서 가명처리")}
-        </p>}
         <div id={filePanelId} hidden={!showFilePanel} className="border-workspace-divider border-t px-2 pt-2">
           <FilePseudonymPanel resolveRoom={resolveFileRoom} />
         </div>

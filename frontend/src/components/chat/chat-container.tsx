@@ -23,7 +23,7 @@ import { A2uiHostProvider } from "@/components/a2ui";
 import { CliThread } from "@/components/workbench/cli-thread";
 import { createCliQueueMemory } from "@/components/workbench/cli-message-queue";
 import { MissedSchedules, useMissedSchedules } from "@/components/workbench/missed-schedules";
-import { FilePreviewPanel, WorkspaceDiscardPanel } from "./file-preview-panel";
+import { FilePreviewPanel, WorkspaceDiscardDialog } from "./file-preview-panel";
 import { WorkspaceFiles } from "./workspace-files";
 import { SourcesPanel } from "./sources-panel";
 import { DesktopSetupGuide } from "@/components/workbench/desktop-setup-guide";
@@ -32,6 +32,9 @@ import { ConversationSidebar } from "./conversation-sidebar";
 import { PaneDivider } from "./pane-divider";
 import { useWorkspacePanels, type WorkspacePane } from "./workspace-panels";
 import { RoomListToggle } from "./room-list-toggle";
+import { WorkspaceFrontSwitch } from "./workspace-front-switch";
+import { RoomWorkWidgets, WORKING_RUN } from "./room-work-widgets";
+import { useWorkspaceLayout, WorkspaceChatSlotScope } from "@/components/layout/workspace-grid";
 import { WorkspaceBackButton } from "./workspace-back-button";
 import { useChatHistory } from "./use-chat-history";
 import { AppearanceSettingsButton } from "@/components/settings/appearance-settings-button";
@@ -50,6 +53,9 @@ const ScheduleView = dynamic(() =>
 const ScriptedDemoThread = dynamic(() =>
   import("./scripted-demo-thread").then((mod) => mod.ScriptedDemoThread),
 );
+
+/** Waiting checks open in the order the room list ranks them. */
+const ATTENTION_ORDER: AttentionItem["kind"][] = ["login", "captcha", "consent", "notice", "document"];
 
 export function ChatContainer({
   scriptedDemo = false,
@@ -106,6 +112,43 @@ export function ChatContainer({
     false,
     !!currentConversationId,
   );
+
+  const attention = useWorkbenchData<AttentionItem[]>("attention", 10_000, !!currentConversationId);
+  const roomAttention = (attention.data ?? []).filter((item) => item.room_id === currentConversationId);
+  const latestRuns = useWorkbenchData<DocumentRun[]>(
+    roomPath(currentConversationId ?? "") + "/documents/runs?limit=1",
+    // The document panel changes runs without telling the chat, so follow it closely while it is open.
+    (runs) => (workbenchOpen || (runs?.[0] && WORKING_RUN.has(runs[0].status)) ? 3_000 : 10_000),
+    !!currentConversationId,
+  );
+  const latestRun = latestRuns.data?.[0];
+  const runSignal = latestRun ? `${latestRun.id}:${latestRun.status}` : "";
+  const [runSeen, setRunSeen] = useState({ signal: "", at: 0 });
+  if (runSeen.signal !== runSignal) setRunSeen({ signal: runSignal, at: Date.now() });
+  const refetchAttention = attention.refetch;
+  useEffect(() => {
+    if (runSignal) void refetchAttention();
+  }, [runSignal, refetchAttention]);
+  const attentionFresh = attention.isSuccess && attention.dataUpdatedAt >= runSeen.at;
+
+  /** Same check as the attention panel: the item may have been handled since the last poll. */
+  async function openCheckedAttention(item: AttentionItem, stay: (message?: string) => void) {
+    const latest = await refetchAttention();
+    if (latest.isError) return stay("확인 필요 항목을 다시 읽지 못했습니다.");
+    if (!latest.data?.some((row) => row.run_id === item.run_id && row.kind === item.kind))
+      return stay("이미 처리됐거나 더 이상 볼 수 없는 항목입니다.");
+    openAttention(item, stay);
+  }
+
+  function openRunFromChat(runId: string, invoker: HTMLButtonElement) {
+    if (!currentConversationId) return;
+    const roomId = currentConversationId;
+    useFilePreviewStore.getState().guard(() => {
+      workbenchOpener.current = invoker;
+      setDocumentTarget({ roomId, runId });
+      setWorkbenchOpen(true);
+    }, undefined, "workbench");
+  }
 
   function openWorkbench(event: MouseEvent<HTMLButtonElement>) {
     const opener = event.currentTarget;
@@ -242,14 +285,15 @@ export function ChatContainer({
   const workbenchMessages =
     demoMessages?.filter((message) => message.conversationId === currentConversationId) ?? saved;
   const latestApproved = approved.data?.find((run) => run.is_current && run.status === "APPROVED");
-  const documentEntry = !currentConversationId ? (
+  const emptyState = !currentConversationId && (
     <ChatEmptyState onOpenWorkbench={openWorkbench} onOpenSchedules={() => showSchedules()}
       approvedName={recentApproved?.filename} onOpenApproved={recentApproved ? () => {
         openDocument({ roomId: recentApproved.room_id, runId: recentApproved.run_id }, (message) => {
           if (message) toast.error(ui(message));
         });
       } : undefined} />
-  ) : latestApproved && (
+  );
+  const documentEntry = emptyState || (currentConversationId && latestApproved && (
     <div className="border-workspace-divider flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b py-2">
       <FileSpreadsheet className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
       <p className="text-body min-w-0 flex-1 wrap-anywhere">
@@ -266,9 +310,10 @@ export function ChatContainer({
         }}>{ui("채팅의 확정본 보기")}
       </Button>
     </div>
-  );
+  ));
   const title = conversations.find((c) => c.id === currentConversationId)?.title;
   const workspace = useRef<HTMLDivElement>(null);
+  const workspaceLayout = useWorkspaceLayout();
   const compactRoomsOpen = useChatSidebarStore((state) => state.isOpen);
   const panels = useWorkspacePanels(workspace, {
     rooms: true, preview: detailOpen && !scheduleOpen, files: workspaceFilesOpen && !scheduleOpen,
@@ -324,9 +369,12 @@ export function ChatContainer({
                 onBack={history.previous ? goBack : undefined}
               />
             )}
+            <WorkspaceChatSlotScope value={!scheduleOpen}>
             <section
               aria-label={ui("에이전트 대화")}
               data-reading-width={readingWidth}
+              data-workspace-arrangement={workspaceLayout.arrangement}
+              data-workspace-front={workspaceLayout.front}
               className={`${styles.readingRegion} ${scheduleOpen ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 flex-col`}
             >
               <header data-workspace-toolbar="chat" data-native-primary-toolbar={!!roomListAction || undefined}
@@ -353,6 +401,18 @@ export function ChatContainer({
                   </h1>
                 </div>
                 <div className={`${styles.toolbarActions} text-muted-foreground flex shrink-0 items-center justify-end gap-0.5`}>
+                  {roomAttention.length > 0 && (
+                    <Button type="button" size="compact" variant="secondary" data-room-attention
+                      onClick={(event) => {
+                        const first = [...roomAttention].sort((a, b) =>
+                          ATTENTION_ORDER.indexOf(a.kind) - ATTENTION_ORDER.indexOf(b.kind))[0]!;
+                        workbenchOpener.current = event.currentTarget;
+                        void openCheckedAttention(first, (message) => { if (message) toast.error(ui(message)); });
+                      }}>
+                      {ui("확인 필요 {0}건", [roomAttention.length])}
+                    </Button>
+                  )}
+                  <WorkspaceFrontSwitch />
                   {currentConversationId && (
                     <ControlTooltip label={ui("문서 작업 열기")}>
                       <Button
@@ -394,11 +454,20 @@ export function ChatContainer({
                   roomTitle={title || (currentConversationId ? ui("대화") : ui("새 대화"))}
                   toolbar={cliToolbar}
                   savedMessages={saved}
+                  widgets={currentConversationId && (
+                    <RoomWorkWidgets latest={latestRun} approved={latestApproved}
+                      attention={roomAttention} attentionFresh={attentionFresh} onDocument={openRunFromChat}
+                      onAttention={(item, invoker, stay) => {
+                        workbenchOpener.current = invoker;
+                        void openCheckedAttention(item, stay);
+                      }} />
+                  )}
                 >
-                  {documentEntry}
+                  {emptyState}
                 </CliThread>
               )}
             </section>
+            </WorkspaceChatSlotScope>
             <DocumentDialog
               target={documentTarget}
               createRoom={createRoom}
@@ -407,7 +476,11 @@ export function ChatContainer({
               open={workbenchOpen}
               onOpenChange={(open) => {
                 setWorkbenchOpen(open);
-                if (!open && currentConversationId) void approved.refetch();
+                if (!open && currentConversationId) {
+                  void approved.refetch();
+                  void latestRuns.refetch();
+                  void attention.refetch();
+                }
               }}
               onOpenNotice={item=>{setWorkbenchOpen(false);showSchedules(item);}}
               invoker={workbenchOpener.current ?? headerWorkbenchButton.current}
@@ -432,7 +505,7 @@ export function ChatContainer({
                 useFilePreviewStore.getState().openWorkspace({ roomId: currentConversationId, filename }, invoker);
               }} />}
             <SourcesPanel />
-            <WorkspaceDiscardPanel />
+            <WorkspaceDiscardDialog />
           </div>
         </A2uiHostProvider>
       </div>

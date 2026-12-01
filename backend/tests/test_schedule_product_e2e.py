@@ -21,6 +21,7 @@ from app.services.documents import DocumentService
 from app.services.documents.facade import XLSX
 from app.services.file_upload import FileUploadService
 from app.services.monitoring import service
+from app.services.monitoring.browser import Capture
 from tests.test_monitoring import database  # noqa: F401
 
 
@@ -38,6 +39,39 @@ async def schedule_api(database, monkeypatch):  # noqa: F811
     )
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         yield factory, room, client, f"{settings.API_V1_STR}/conversations/{room.id}/monitors"
+
+
+@pytest.mark.anyio
+async def test_web_rule_pins_browser_at_preview_and_passes_owner_to_worker(schedule_api):
+    factory, room, client, path = schedule_api
+    async with factory.begin() as db:
+        owner = await db.get(User, room.user_id)
+        owner.monitor_browser = "chrome"
+    data = {"name": "Portal", "url": "https://example.test/news"}
+    proposed = await client.post(path + "/proposals", json=data)
+    assert proposed.is_success
+    async with factory.begin() as db:
+        (await db.get(User, room.user_id)).monitor_browser = "ego-lite"
+    rule = (await client.post(path + "/proposals/" + proposed.json()["id"] + "/confirm")).json()
+    assert rule["browser"] == "chrome"
+    async with factory.begin() as db:
+        current = await db.get(MonitorRule, UUID(rule["id"]))
+        await service.act(db, current, "run")
+        job = await service.claim_job(db, datetime.now(UTC))
+
+    async def capture(*args, chrome_owner):
+        assert chrome_owner == room.user_id
+        return Capture("WAITING_AUTH", space=123)
+
+    await service.run_job(job, factory.begin, capture)
+    resumed = await client.post(
+        path + "/" + rule["id"] + "/resume", params={"expected_run": str(job[0])}
+    )
+    assert resumed.is_success
+    async with factory.begin() as db:
+        continued = await service.claim_job(db, datetime.now(UTC))
+        assert continued[0] == job[0] and continued[3] == 123
+        assert (await db.get(MonitorRun, job[0])).browser == "chrome"
 
 
 def reminder():

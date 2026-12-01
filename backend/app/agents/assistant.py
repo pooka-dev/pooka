@@ -47,6 +47,7 @@ from app.services.diagram import (
     DiagramUnavailableError,
     get_diagram_service,
 )
+from app.services.monitoring import chrome
 from app.services.office import get_office_service
 from app.services.pii import PiiGuard
 
@@ -112,7 +113,7 @@ def _hidden_skills(skills_dir: Path) -> list[str]:
     hidden: list[str] = []
     if not settings.KORDOC_ENABLED:
         hidden.append("kordoc")
-    if not shutil.which("ego-browser"):
+    if not shutil.which("ego-browser") and not chrome.executable():
         hidden.append("ego-browser")
     if not _office_on():
         hidden += [n for n in names if n.startswith("officecli")]

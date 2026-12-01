@@ -1,0 +1,128 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { CliAccountEngine } from "@/api/cli-accounts";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Input } from "@/components/ui/input";
+import { useCliAccount } from "@/domain/runtime/use-cli-account";
+import { useWorkspaceText } from "@/lib/workspace-copy";
+import { cn } from "@/lib/utils";
+import { Notice, safeLink, type RuntimeInfo } from "./shared";
+
+export function isCliAccount(id: string): id is CliAccountEngine {
+  return id === "codex" || id === "claude";
+}
+
+/**
+ * Connects one installed CLI to the user's subscription account. The CLI's own sign-in opens the
+ * browser; this shows progress, a fallback link to the sign-in page and, in settings, disconnect.
+ */
+export function CliConnect({ runtime, allowDisconnect = false, className }: {
+  runtime: RuntimeInfo & { id: CliAccountEngine };
+  allowDisconnect?: boolean;
+  className?: string;
+}) {
+  const ui = useWorkspaceText();
+  const account = useCliAccount(runtime.id);
+  const [confirming, setConfirming] = useState(false);
+  const [code, setCode] = useState("");
+  const connectButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const disconnectButton = useRef<HTMLButtonElement>(null);
+  const login = account.status;
+  const waiting = login?.state === "waiting";
+  const signInUrl = waiting ? safeLink(login.url) : undefined;
+  const installUrl = safeLink(runtime.install_url);
+  const unsupported = runtime.protocol === "unsupported";
+  const busy = account.start.isPending || account.cancel.isPending || account.submitCode.isPending
+    || account.disconnect.isPending;
+  // The replacing button renders after the query update, so focus moves once it exists.
+  const focusNext = useRef<{ current: HTMLButtonElement | null } | null>(null);
+  const focusSoon = (target: { current: HTMLButtonElement | null }) => { focusNext.current = target; };
+  useEffect(() => {
+    const target = focusNext.current?.current;
+    if (!target) return;
+    focusNext.current = null;
+    target.focus({ preventScroll: true });
+  });
+
+  let message: string;
+  if (waiting) message = ui("브라우저에서 {0} 로그인을 마치면 자동으로 연결됩니다.", [runtime.label]);
+  else if (runtime.available) message = ui("계정 연결됨");
+  else if (!runtime.installed || unsupported) message = runtime.detail ? ui(runtime.detail) : ui("미감지");
+  else if (login?.state === "failed" && login.detail) message = ui(login.detail);
+  else message = ui("{0} 계정 연결이 필요합니다.", [runtime.label]);
+
+  return (
+    <div className={cn("text-body min-w-0 space-y-1", className)}>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <span role="status" className="min-w-0 wrap-anywhere">{message}</span>
+        {waiting ? (
+          <>
+            {signInUrl && (
+              <a href={signInUrl} target="_blank" rel="noreferrer"
+                className="text-link focus-visible:outline-ring underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2">
+                {ui("로그인 페이지 열기")}
+              </a>
+            )}
+            <Button ref={cancelButton} type="button" size="compact" variant="ghost" disabled={busy}
+              onClick={() => account.cancel.mutate(undefined, { onSuccess: () => focusSoon(connectButton) })}>
+              {ui("연결 취소")}
+            </Button>
+          </>
+        ) : runtime.available ? (
+          allowDisconnect && (
+            <Button ref={disconnectButton} type="button" size="compact" variant="ghost" disabled={busy}
+              onClick={() => { account.disconnect.reset(); setConfirming(true); }}>
+              {ui("연결 해제")}
+            </Button>
+          )
+        ) : runtime.installed && !unsupported ? (
+          <Button ref={connectButton} type="button" size="compact" variant="outline" disabled={busy}
+            onClick={() => account.start.mutate(undefined, { onSuccess: () => focusSoon(cancelButton) })}>
+            {login?.state === "failed" ? ui("다시 연결") : ui("{0} 연결", [runtime.label])}
+          </Button>
+        ) : installUrl && (
+          <a href={installUrl} target="_blank" rel="noreferrer"
+            className="text-link focus-visible:outline-ring underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2">
+            {unsupported ? ui("업데이트 안내") : ui("설치 안내")}
+          </a>
+        )}
+      </div>
+      {waiting && runtime.id === "claude" && (
+        <details className="text-meta">
+          <summary className="cursor-pointer">{ui("브라우저에 로그인 코드가 표시되나요?")}</summary>
+          <form className="mt-1 flex min-w-0 flex-wrap items-center gap-2" onSubmit={(event) => {
+            event.preventDefault();
+            const value = code.trim();
+            if (value) account.submitCode.mutate(value, { onSuccess: () => setCode("") });
+          }}>
+            <Input aria-label={ui("로그인 코드")} value={code} autoComplete="off" spellCheck={false}
+              className="h-8 w-56 max-w-full" onChange={(event) => setCode(event.target.value)} />
+            <Button type="submit" size="compact" variant="outline" disabled={!code.trim() || busy}>
+              {ui("코드 보내기")}
+            </Button>
+          </form>
+        </details>
+      )}
+      {!confirming && <Notice error={account.error} />}
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={(open) => { if (!account.disconnect.isPending) setConfirming(open); }}
+        title={ui("{0} 연결을 해제할까요?", [runtime.label])}
+        description={ui("이 기기의 {0} 로그인이 해제됩니다. 터미널과 다른 앱에서 {0}를 쓰려면 다시 로그인해야 합니다.", [runtime.label])}
+        cancelLabel={ui("취소")}
+        confirmLabel={ui("연결 해제")}
+        destructive
+        loading={account.disconnect.isPending}
+        returnFocus={disconnectButton.current}
+        onConfirm={() => account.disconnect.mutate(undefined, {
+          onSuccess: () => { setConfirming(false); focusSoon(connectButton); },
+        })}
+      >
+        <Notice error={account.disconnect.error} />
+      </ConfirmDialog>
+    </div>
+  );
+}

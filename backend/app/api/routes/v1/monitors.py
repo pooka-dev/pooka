@@ -92,7 +92,7 @@ async def search(room: UUID, body: SearchRequest, db: DBSession, user: CurrentUs
 @room_router.post("/preview", response_model=MonitorInput)
 async def preview_definition(room: UUID, body: YamlInput, db: DBSession, user: CurrentUser) -> Any:
     await service.check_room(db, room, user.id)
-    return preview(body.content)
+    return preview(body.content, default_browser=await service.default_browser(db, room))
 
 
 @room_router.post("/schedule-intent", response_model=ScheduleIntentRead | None)

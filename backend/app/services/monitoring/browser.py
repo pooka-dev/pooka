@@ -1,4 +1,4 @@
-"""Bounded, read-only ego-lite adapter. Keep authenticated sessions inside the browser."""
+"""Bounded, read-only scheduled browser adapters. Keep authenticated sessions inside the browser."""
 
 import asyncio
 import base64
@@ -10,6 +10,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
+from app.core.config import settings
+from app.services.monitoring import chrome
+
 
 @dataclass(frozen=True)
 class Capture:
@@ -17,6 +20,8 @@ class Capture:
     text: str = ""
     space: int | None = None
     image: bytes | None = None
+    truncated: bool = False
+    final_url: str | None = None
 
 
 # Seconds the adapter waits for the browser child before killing it. Part of the run lease.
@@ -51,26 +56,62 @@ def child_environment() -> dict[str, str]:
 
 
 async def capture_page(
-    run_id: UUID, url: str, selector: str, space: int | None, response_scope: dict | None = None
+    run_id: UUID,
+    url: str,
+    selector: str,
+    space: int | None,
+    response_scope: dict | None = None,
+    *,
+    skip_captcha: bool = False,
+    chrome_owner: UUID | None = None,
+    chat: bool = False,
 ) -> Capture:
+    request = {
+        "run": str(run_id),
+        "url": url,
+        "selector": selector,
+        "space": space,
+        "skipCaptcha": skip_captcha,
+        "responseScope": response_scope,
+        **({"mode": "chat"} if chat else {}),
+    }
+    if chrome_owner is not None:
+        return await _chrome_request(chrome_owner, request, response_scope, skip_captcha)
     binary = shutil.which("ego-browser")
     if not binary:
         return Capture("BROWSER_MISSING")
+    shared = Path(__file__).with_name("inspect-page.mjs").read_text(encoding="utf8")
+    # ego-browser executes an inline script; the Chrome driver imports the same ES module.
+    shared = shared.removesuffix("export { inspectPage };\n")
     script = Path(__file__).with_name("read-page.mjs").read_text(encoding="utf8")
-    request = json.dumps(
-        {
-            "run": str(run_id),
-            "url": url,
-            "selector": selector,
-            "space": space,
-            "responseScope": response_scope,
-        },
-        ensure_ascii=True,
-    )
+    body = "const input = " + json.dumps(request) + ";\n" + shared + script
+    return await _child((binary, "nodejs"), body, response_scope, skip_captcha)
+
+
+async def open_chrome_profile(owner: UUID) -> Capture:
+    return await _chrome_request(owner, {"operation": "open"}, None, False)
+
+
+async def _chrome_request(
+    owner: UUID, request: dict, response_scope: dict | None, skip_captcha: bool
+) -> Capture:
+    executable = chrome.executable()
+    if not executable:
+        return Capture("CHROME_MISSING")
+    node = shutil.which(settings.NODE_BIN)
+    if not node:
+        return Capture("BROWSER_ERROR")
+    script = Path(__file__).with_name("chrome-client.mjs")
+    body = json.dumps({**request, "profile": str(chrome.profile(owner)), "executable": executable})
+    return await _child((node, str(script)), body, response_scope, skip_captcha)
+
+
+async def _child(
+    command: tuple[str, str], body: str, response_scope: dict | None, skip_captcha: bool
+) -> Capture:
     try:
         proc = await asyncio.create_subprocess_exec(
-            binary,
-            "nodejs",
+            *command,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
@@ -81,7 +122,7 @@ async def capture_page(
     try:
         assert proc.stdin is not None and proc.stdout is not None
         async with asyncio.timeout(CAPTURE_TIMEOUT):
-            proc.stdin.write(("const input = " + request + ";\n" + script).encode())
+            proc.stdin.write(body.encode())
             await proc.stdin.drain()
             proc.stdin.close()
             output = bytearray()
@@ -110,15 +151,23 @@ async def capture_page(
                 raw = base64.b64decode(value.removeprefix("data:image/png;base64,"), validate=True)
                 if len(raw) <= 1_050_000 and raw.startswith(b"\x89PNG\r\n\x1a\n"):
                     return Capture("CANVAS_READY", image=raw)
-        if status == "WAITING_AUTH" and type(result.get("space")) is int:
-            return Capture("WAITING_AUTH", space=result["space"])
+        if status in {"WAITING_AUTH", "WAITING_CAPTCHA"} and type(result.get("space")) is int:
+            return Capture(status, space=result["space"])
         if (
             status == "COLLECTED"
             and isinstance(result.get("text"), str)
             and 0 < len(result["text"]) <= 32000
         ):
-            return Capture("COLLECTED", result["text"])
-        if status in {"INCOMPLETE", "SCOPE_MISMATCH"}:
+            final_url = result.get("finalUrl")
+            return Capture(
+                "COLLECTED",
+                result["text"],
+                truncated=result.get("truncated") is True,
+                final_url=final_url if isinstance(final_url, str) else None,
+            )
+        if status == "SKIPPED_CAPTCHA" and skip_captcha:
+            return Capture(status)
+        if status in {"INCOMPLETE", "SCOPE_MISMATCH", "CHROME_TAB_CLOSED", "CHROME_OPEN"}:
             return Capture(status)
     except (OSError, TimeoutError, ValueError, TypeError, binascii.Error):
         return Capture("BROWSER_ERROR")

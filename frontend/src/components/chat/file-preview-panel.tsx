@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { Download, PanelRight, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Notice } from "@/components/workbench/shared";
 import { draftDownload } from "@/api/document-editor";
 import { useWorkspaceWorkbook } from "@/domain/documents/editor";
@@ -161,35 +162,29 @@ function Artifact({ roomId, file, workspace, invoker, onShowFiles, ...placement 
   );
 }
 
-export function WorkspaceDiscardPanel() {
+export function WorkspaceDiscardDialog() {
   const ui = useWorkspaceText();
   const pending = useFilePreviewStore((state) => state.pending);
   const invoker = useFilePreviewStore((state) => state.pendingFocus);
-  if (!pending) return null;
   const stay = () => {
     useFilePreviewStore.getState().stay();
     requestAnimationFrame(() => {
-      if (invoker?.getClientRects().length) {
-        invoker.focus({ preventScroll: true });
-        return;
-      }
       const editor = Array.from(document.querySelectorAll<HTMLElement>("#workspace-file-preview h2, #workspace-document h2"))
         .find((node) => node.getClientRects().length);
-      (editor ?? document.querySelector<HTMLElement>("[data-chat-room-heading]"))?.focus({ preventScroll: true });
+      const target = editor ?? (invoker?.getClientRects().length ? invoker : null);
+      (target ?? document.querySelector<HTMLElement>("[data-chat-room-heading]"))?.focus({ preventScroll: true });
     });
   };
   return (
-    <ChatDetailPanel title={ui("저장하지 않은 입력이 있습니다.")} closeLabel={ui("닫기")}
-      invoker={invoker} onClose={stay}>
-      <div className="min-h-0 space-y-3 overflow-y-auto p-3">
-        <p className="text-body">{ui("지금 화면을 벗어나면 저장 전 셀 변경이 사라집니다.")}</p>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={stay}>{ui("계속 수정")}</Button>
-          <Button onClick={() => useFilePreviewStore.getState().discard()}>
-            {ui("저장하지 않고 닫기")}
-          </Button>
-        </div>
-      </div>
-    </ChatDetailPanel>
+    <ConfirmDialog
+      open={!!pending}
+      onOpenChange={(open) => { if (!open) stay(); }}
+      title={ui("저장하지 않은 입력이 있습니다.")}
+      description={ui("지금 화면을 벗어나면 저장 전 셀 변경이 사라집니다.")}
+      cancelLabel={ui("계속 수정")}
+      confirmLabel={ui("저장하지 않고 닫기")}
+      destructive
+      onConfirm={() => useFilePreviewStore.getState().discard()}
+    />
   );
 }

@@ -146,6 +146,7 @@ class RunCreate(CellAddress):
 class RunApprove(Contract):
     base_version_id: UUID
     confirm_unverified: StrictBool = False
+    selected_targets: list[Reference] | None = Field(default=None, min_length=1, max_length=32)
 
 
 class TextReviewRange(Contract):
@@ -280,6 +281,19 @@ class ColumnRuleRemovalRead(Contract):
 
 class RunRestore(Contract):
     base_version_id: UUID
+    expected_edit_revision_id: UUID | None = None
+
+
+class CheckpointCell(CellAddress):
+    current_value: Scalar
+    restored_value: Scalar
+
+
+class CheckpointPreview(Contract):
+    base_version_id: UUID
+    edit_revision_id: UUID | None
+    cells: list[CheckpointCell]
+    truncated: bool
 
 
 class RunRead(Contract):
@@ -296,8 +310,12 @@ class RunRead(Contract):
     targets: list[Target]
     evidence: list[Evidence]
     changes: list[ReviewedChange]
+    excluded_changes: list[ReviewedChange] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     diagnostics: list[str]
     draft_file_id: UUID | None
+    proposal_file_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     is_current: bool
     a2ui: list[dict[str, Any]]
     created_at: datetime

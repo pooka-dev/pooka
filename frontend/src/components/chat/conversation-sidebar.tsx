@@ -4,8 +4,7 @@ import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { useConversations } from "@/hooks";
-import { Button, Input, Skeleton } from "@/components/ui";
-import { ChatDetailPanel } from "./chat-detail-panel";
+import { Button, ConfirmDialog, Input, Skeleton } from "@/components/ui";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -92,7 +91,7 @@ function ConversationItem({
   const cells = activity?.changed_cells ?? 0;
   const status = pending === "document"
     ? cells ? ui("셀 {0}개 변경안 대기", [cells]) : ui("문서 검토 대기")
-    : pending === "login" ? ui("포털 로그인 대기") : pending === "consent" ? ui("외부 전송 확인")
+    : pending === "captcha" ? ui("CAPTCHA 확인 대기") : pending === "login" ? ui("포털 로그인 대기") : pending === "consent" ? ui("외부 전송 확인")
     : pending === "notice" ? ui("공지 확인 대기") : running ? ui("실행 중") : "";
 
   useEffect(() => {
@@ -215,23 +214,17 @@ function ConversationItem({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      {confirmDelete && <ChatDetailPanel title={t("deleteConversation")} closeLabel={ui("닫기")}
-        invoker={menu.current} onClose={() => setConfirmDelete(false)}>
-        <div className="min-h-0 space-y-3 overflow-y-auto p-3">
-          <p className="text-body wrap-anywhere">
-            {ko ? ui("‘{0}’ 채팅방을 삭제합니다.", [displayTitle]) : `Delete “${displayTitle}”?`}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="outline" onClick={() => {
-              setConfirmDelete(false);
-              requestAnimationFrame(() => menu.current?.focus());
-            }}>{ko ? ui("취소") : "Cancel"}</Button>
-            <Button variant="destructive" onClick={() => { setConfirmDelete(false); onDelete(); }}>
-              {t("delete")}
-            </Button>
-          </div>
-        </div>
-      </ChatDetailPanel>}
+      <ConfirmDialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title={t("deleteConversation")}
+        description={ko ? ui("‘{0}’ 채팅방을 삭제합니다.", [displayTitle]) : `Delete “${displayTitle}”?`}
+        cancelLabel={ko ? ui("취소") : "Cancel"}
+        confirmLabel={t("delete")}
+        destructive
+        returnFocus={menu.current}
+        onConfirm={() => { setConfirmDelete(false); onDelete(); }}
+      />
     </div>
   );
 }
@@ -503,7 +496,7 @@ export function ConversationSidebar({ className, width, docked = true, compactMo
 
   return (
     <aside id="workspace-conversations" ref={aside} aria-label={t("conversations")}
-      data-room-width={roomWidth} data-density={density} hidden={!visible}
+      data-room-width={roomWidth} data-density={density} data-text-area="room-list" hidden={!visible}
       style={{ width: compact ? "min(42%, 15rem)" : width }}
       className={cn(styles.roomList, styles.sidebarSurface, "shrink-0 flex-col",
         compact && "border-workspace-divider border-r", visible && "flex", className)}>

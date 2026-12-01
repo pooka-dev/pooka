@@ -59,6 +59,11 @@ only docs or CI commits landed since the previous tag, or when the commit
 already has a canary tag. A manual
 `prod-release.yml` run creates the stable `vX.Y.Z` release. Both write their
 notes from the commits since the previous tag, grouped by Conventional Commits
-type (`.github/scripts/release.mjs`). Neither workflow builds installers; run
-`desktop-package.yml` for the tag. `docs/releases/` keeps hand-written notes
+type (`.github/scripts/release.mjs`). Neither workflow builds installers. When a
+stable release is published, `release-installers.yml` builds unsigned test
+installers from the tag with the `desktop-package.yml` checks and attaches them
+to the release without gating it.
+[Unsigned test installers](desktop-release.md#unsigned-test-installers-on-each-stable-release)
+
+`docs/releases/` keeps hand-written notes
 for installer test candidates such as `v0.1.0-rc.2`.

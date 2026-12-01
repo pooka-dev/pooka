@@ -291,3 +291,60 @@
     outline-color: Highlight;
   }
 }
+
+/* Workspace flow prototype: each area reads its own text size so the defaults can be compared. */
+[data-flow-frame] {
+  font-size: var(--flow-panel);
+  line-height: 1.5;
+}
+
+[data-flow-frame] .flow-chat {
+  font-size: var(--flow-chat);
+}
+
+[data-flow-frame] .flow-composer {
+  font-size: var(--flow-composer);
+}
+
+[data-flow-frame] .flow-rooms {
+  font-size: var(--flow-rooms);
+  line-height: 1.4;
+}
+
+[data-flow-frame] .flow-files {
+  font-size: var(--flow-files);
+  line-height: 1.4;
+}
+
+[data-flow-frame] .flow-panel {
+  font-size: var(--flow-panel);
+}
+
+[data-flow-frame] .flow-widget {
+  font-size: var(--flow-widget);
+}
+
+/* Panel and widget titles are one pixel larger than their area's body text. */
+[data-flow-frame] .flow-heading {
+  font-size: calc(1em + 1px);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+[data-flow-frame] .flow-status {
+  font-size: var(--flow-status);
+  line-height: 1.4;
+}
+
+/* Times and counts sit one pixel under the status text, never below 11px. */
+[data-flow-frame] .flow-meta {
+  color: var(--color-muted-foreground);
+  font-size: max(11px, calc(var(--flow-status) - 1px));
+  line-height: 1.4;
+}
+
+[data-flow-frame] .flow-code {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: var(--flow-code);
+  line-height: 1.4;
+}

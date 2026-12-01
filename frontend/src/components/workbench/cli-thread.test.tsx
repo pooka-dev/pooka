@@ -35,6 +35,9 @@ const doctor = {
   priorities: { chat: ["claude", "codex"], document: [], web: [] },
 };
 
+const upload = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/file-api", () => ({ uploadFile: upload, getFileUrl: (id: string) => `/api/files/${id}` }));
+
 vi.mock("@/lib/api-client", () => ({
   apiClient: {
     get: vi.fn(async (path: string) => (path.includes("doctor") ? doctor : { messages: [] })),
@@ -231,12 +234,12 @@ it("asks before interrupting a runner without live input and sends the chosen me
   const now = within(row).getByRole("button", { name: "지금 보내기" });
   now.focus();
   fireEvent.click(now);
-  let dialog = await screen.findByRole("complementary", { name: "현재 실행을 중단하고 보낼까요?" });
+  let dialog = await screen.findByRole("dialog", { name: "현재 실행을 중단하고 보낼까요?" });
   fireEvent.click(within(dialog).getByRole("button", { name: "대기 유지" }));
   await waitFor(() => expect(now).toHaveFocus());
   expect(posts).toBe(1);
   fireEvent.click(within(row).getByRole("button", { name: "지금 보내기" }));
-  dialog = await screen.findByRole("complementary", { name: "현재 실행을 중단하고 보낼까요?" });
+  dialog = await screen.findByRole("dialog", { name: "현재 실행을 중단하고 보낼까요?" });
   fireEvent.click(within(dialog).getByRole("button", { name: "중단하고 보내기" }));
   await waitFor(() => expect(posts).toBe(2));
   expect(sent[1]?.text).toBe("지금 보내려는 메시지");
@@ -312,7 +315,7 @@ it("offers the confirmed interrupt path once a live runner reports that its inpu
   followupResponse = Response.json({ queued: true, preview: "가명 본문", available: false });
   await act(async () => acknowledge?.());
   fireEvent.click(screen.getByRole("button", { name: "지금 보내기" }));
-  expect(await screen.findByRole("complementary", { name: "현재 실행을 중단하고 보낼까요?" })).toBeVisible();
+  expect(await screen.findByRole("dialog", { name: "현재 실행을 중단하고 보낼까요?" })).toBeVisible();
   expect(replies).toHaveLength(1);
 });
 
@@ -478,7 +481,8 @@ it("asks before leaving a room with a running attempt", async () => {
   expect(
     await screen.findByText("이 채팅을 나가면 실행 연결이 종료됩니다."),
   ).toBeVisible();
-  expect(screen.getByRole("heading", { name: "실행을 중단하고 이동" })).toHaveFocus();
+  expect(screen.getByRole("dialog", { name: "실행을 중단하고 이동" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "이 방에 머물기" })).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: "이 방에 머물기" }));
   expect(leave).not.toHaveBeenCalled();
   act(() => useCliRunGuardStore.getState().guard(leave));
@@ -543,10 +547,12 @@ it("does not stay busy when the user stops before the server accepted the attemp
   );
   fireEvent.change(await screen.findByLabelText("CLI 입력"), { target: { value: "합성" } });
   fireEvent.click(await screen.findByRole("button", { name: "Claude Code로 보내기" }));
-  await screen.findByText("요청을 보내는 중");
+  const runCard = await screen.findByRole("group", { name: "요청을 보내는 중" });
+  expect(runCard).toHaveAttribute("data-status-widget", "run");
   expect(useCliRunGuardStore.getState().busy).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "실행 중지" }));
-  await screen.findByText("중지 요청 후 결과를 확인하지 못했습니다");
+  expect(await screen.findByRole("group", { name: "중지 요청 후 결과를 확인하지 못했습니다" }))
+    .toHaveTextContent(/마지막 확인/);
   expect(useCliRunGuardStore.getState().busy).toBe(false);
 });
 
@@ -910,4 +916,166 @@ it("orders a live checklist between earlier CLI turns and the next send without 
     chat?.enqueue(line({ type: "done", text: "" }));
     chat?.close();
   });
+});
+
+function renderThread() {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TooltipProvider>
+        <CliThread initialRoom={room} createRoom={vi.fn()} roomTitle="납품 공지 확인">{null}</CliThread>
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+}
+
+function textFile(name: string) {
+  return new File(["fixture"], name, { type: "text/plain" });
+}
+
+it("sends pasted files as text blocks after the message and keeps them out of the draft", async () => {
+  upload.mockImplementation(async (file: File) => ({
+    id: file.name, filename: file.name, mime_type: "text/plain", size: file.size, file_type: "text",
+    parsed_text: "A-102 납기 12/18",
+  }));
+  renderThread();
+  const input = await screen.findByLabelText("CLI 입력");
+  fireEvent.change(input, { target: { value: "공지 요약해 줘" } });
+  fireEvent.paste(input, { clipboardData: { files: [textFile("공지.txt")] } });
+  const chips = await screen.findByRole("list", { name: "보낼 첨부 1개" });
+  await within(chips).findByText("14자");
+  expect(input).toHaveValue("공지 요약해 줘");
+
+  fireEvent.click(screen.getByRole("button", { name: "Claude Code로 보내기" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toMatchObject({ text: '공지 요약해 줘\n\n<첨부 이름="공지.txt">\nA-102 납기 12/18\n</첨부>' });
+  await waitFor(() => expect(screen.queryByRole("list", { name: "보낼 첨부 1개" })).toBeNull());
+  const sentFiles = await screen.findByRole("list", { name: "첨부 파일 1개" });
+  expect(within(sentFiles).getByText("공지.txt")).toBeInTheDocument();
+});
+
+it("accepts ten dropped files at a time and blocks sending a file without text", async () => {
+  upload.mockReset();
+  upload.mockImplementation(async (file: File) => ({
+    id: file.name, filename: file.name, mime_type: "text/plain", size: file.size, file_type: "text",
+    parsed_text: file.name === "scan.png" ? null : "본문",
+  }));
+  renderThread();
+  const input = await screen.findByLabelText("CLI 입력");
+  const form = input.closest("form")!;
+  const files = Array.from({ length: 11 }, (_, index) => textFile(`자료-${index + 1}.txt`));
+  fireEvent.drop(form, { dataTransfer: { files, types: ["Files"] } });
+  expect(await screen.findByRole("list", { name: "보낼 첨부 10개" })).toBeInTheDocument();
+  expect(screen.getByText("한 번에 10개까지 첨부할 수 있습니다.")).toHaveAttribute("role", "status");
+  expect(upload).toHaveBeenCalledTimes(10);
+
+  fireEvent.click(screen.getByRole("button", { name: "자료-10.txt 첨부 빼기" }));
+  fireEvent.paste(input, { clipboardData: { files: [new File(["png"], "scan.png", { type: "image/png" })] } });
+  expect(await screen.findByText("이 파일에서 보낼 수 있는 텍스트를 찾지 못했습니다.")).toBeInTheDocument();
+  fireEvent.change(input, { target: { value: "확인" } });
+  expect(screen.getByRole("button", { name: "Claude Code로 보내기" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "scan.png 첨부 빼기" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Claude Code로 보내기" })).toBeEnabled());
+  expect(sent).toHaveLength(0);
+});
+
+
+it("reads a page in the user's browser, reads it again after sign-in, and sends its text", async () => {
+  const gmail = "https://mail.google.com/mail/u/0/?tab=rm&ogbl#inbox";
+  const reads: unknown[] = [];
+  vi.mocked(apiClient.post).mockImplementation(async (path: string, body?: unknown) => {
+    if (!path.endsWith("/web-sources")) return {};
+    reads.push(body);
+    return reads.length === 1
+      ? { status: "WAITING_AUTH", url: gmail, browser: "ego-lite" }
+      : { status: "COLLECTED", url: gmail, browser: "ego-lite", text: "참가 확정 · 12월 10일 POOKA 밋업", truncated: false };
+  });
+  renderThread();
+  const input = await screen.findByLabelText("CLI 입력");
+  fireEvent.change(input, { target: { value: `${gmail} 를 확인해서 참가하기로 한 행사를 알려줘` } });
+  fireEvent.click(await screen.findByRole("button", { name: "mail.google.com/mail/u/0/ 페이지를 기기에서 읽어 첨부" }));
+
+  expect(await screen.findByText("로그인 필요 · ego lite 창에서 로그인한 뒤 다시 읽으세요.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Claude Code로 보내기" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "다시 읽기" }));
+  const chips = screen.getByRole("list", { name: "보낼 첨부 1개" });
+  await within(chips).findByText("24자");
+  expect(reads).toEqual([{ url: gmail }, { url: gmail }]);
+  expect(screen.queryByRole("list", { name: "읽을 수 있는 웹 페이지" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Claude Code로 보내기" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toMatchObject({
+    text: `${gmail} 를 확인해서 참가하기로 한 행사를 알려줘\n\n<첨부 이름="웹 페이지 ${gmail}">\n참가 확정 · 12월 10일 POOKA 밋업\n</첨부>`,
+  });
+});
+
+it("moves long attachments into the reviewed draft once, so a failed review never sends them twice", async () => {
+  upload.mockReset();
+  upload.mockImplementation(async (file: File) => ({
+    id: file.name, filename: file.name, mime_type: "text/plain", size: file.size, file_type: "text",
+    parsed_text: "가".repeat(12_100),
+  }));
+  renderThread();
+  const input = await screen.findByLabelText("CLI 입력");
+  fireEvent.change(input, { target: { value: "요약" } });
+  fireEvent.paste(input, { clipboardData: { files: [textFile("긴 공지.txt")] } });
+  await within(await screen.findByRole("list", { name: "보낼 첨부 1개" })).findByText("12,100자");
+  fireEvent.click(screen.getByRole("button", { name: "Claude Code로 보내기" }));
+
+  await waitFor(() => expect(screen.queryByRole("list", { name: "보낼 첨부 1개" })).toBeNull());
+  expect((input as HTMLTextAreaElement).value.match(/<첨부 이름=/gu)).toHaveLength(1);
+  expect((input as HTMLTextAreaElement).value.startsWith('요약\n\n<첨부 이름="긴 공지.txt">\n')).toBe(true);
+  expect(sent).toHaveLength(0);
+});
+
+
+it("attaches files pasted or dropped anywhere on the screen, but not into another field", async () => {
+  upload.mockReset();
+  upload.mockImplementation(async (file: File) => ({
+    id: file.name, filename: file.name, mime_type: "text/plain", size: file.size, file_type: "text", parsed_text: "본문",
+  }));
+  renderThread();
+  const input = await screen.findByLabelText("CLI 입력");
+  fireEvent.paste(document.body, { clipboardData: { files: [textFile("붙여넣기.txt")] } });
+  expect(await screen.findByRole("list", { name: "보낼 첨부 1개" })).toBeInTheDocument();
+  await waitFor(() => expect(input).toHaveFocus());
+
+  fireEvent.drop(screen.getByRole("region", { name: "채팅 메시지" }),
+    { dataTransfer: { files: [textFile("끌어오기.txt")], types: ["Files"] } });
+  expect(await screen.findByRole("list", { name: "보낼 첨부 2개" })).toBeInTheDocument();
+
+  const other = document.createElement("input");
+  document.body.append(other);
+  fireEvent.paste(other, { clipboardData: { files: [textFile("다른 칸.txt")] } });
+  expect(screen.queryByText("다른 칸.txt")).toBeNull();
+  other.remove();
+});
+
+it("asks before sending a page address without its content, and sends either way", async () => {
+  const page = "https://example.com/notice";
+  vi.mocked(apiClient.post).mockImplementation(async (path: string) => path.endsWith("/web-sources")
+    ? { status: "COLLECTED", url: page, browser: "ego-lite", text: "공지 본문" } : {});
+  renderThread();
+  const input = await screen.findByLabelText("CLI 입력");
+  fireEvent.change(input, { target: { value: `${page} 요약해 줘` } });
+  fireEvent.click(screen.getByRole("button", { name: "Claude Code로 보내기" }));
+  const ask = await screen.findByRole("group", { name: "웹 페이지 함께 보내기" });
+  expect(sent).toHaveLength(0);
+
+  fireEvent.click(within(ask).getByRole("button", { name: "읽고 보내기" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toMatchObject({
+    text: `${page} 요약해 줘\n\n<첨부 이름="웹 페이지 ${page}">\n공지 본문\n</첨부>`,
+  });
+});
+
+it("sends only the address when the user declines the page read", async () => {
+  renderThread();
+  const input = await screen.findByLabelText("CLI 입력");
+  fireEvent.change(input, { target: { value: "https://example.com/a 링크만 전달" } });
+  fireEvent.click(screen.getByRole("button", { name: "Claude Code로 보내기" }));
+  fireEvent.click(within(await screen.findByRole("group", { name: "웹 페이지 함께 보내기" }))
+    .getByRole("button", { name: "주소만 보내기" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toMatchObject({ text: "https://example.com/a 링크만 전달" });
 });

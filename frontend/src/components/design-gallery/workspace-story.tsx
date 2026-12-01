@@ -30,7 +30,7 @@ const copy = {
     batch: ["모두 순차 실행", "모두 동시 실행"],
     scheduleRule: "개별 조작은 28px, 목록 아래 일괄 실행은 36px입니다. UI 크기 100% 기준입니다.",
     appearance: "색, 글자와 AI 결과",
-    appearanceRule: "기본 다크는 중립 팔레트입니다. 기본 작성란은 Pretendard 계열을 사용하며 UI 크기 100%에서 최대 12px입니다. 일반 도구 호출은 접을 수 있는 한 줄에 묶습니다.",
+    appearanceRule: "기본 다크는 중립 팔레트입니다. 채팅 본문은 12px, 작성란은 Pretendard 계열 11px로 시작하며 영역별 글자 크기를 따로 조절합니다. 일반 도구 호출은 접을 수 있는 한 줄에 묶습니다.",
     assistant: "AI가 만든 화면",
     assistantExample: "에이전트가 생성한 결과를 이 영역에 표시합니다.",
   },
@@ -61,7 +61,7 @@ const copy = {
     batch: ["Run all in order", "Run all concurrently"],
     scheduleRule: "Use 28px controls within a card and 36px controls for batch actions below the list, at 100% interface size.",
     appearance: "Color, type, and assistant output",
-    appearanceRule: "Use the neutral default dark palette. The composer uses Pretendard with a maximum of 12px at 100% interface size. Group consecutive routine tool calls in a collapsible line.",
+    appearanceRule: "Use the neutral default dark palette. Chat text starts at 12px and the Pretendard composer at 11px; each area has its own text size. Group consecutive routine tool calls in a collapsible line.",
     assistant: "Built by the assistant",
     assistantExample: "This area contains assistant-generated output.",
   },
@@ -105,8 +105,10 @@ export function WorkspaceStory({ locale }: { locale: keyof typeof copy }) {
         <div className="bg-background max-w-md space-y-2 rounded-md border p-2">
           <div className="bg-card space-y-2 rounded-md border p-2">
             <p className="text-meta text-muted-foreground">{t.draft}</p>
-            <p className="text-meta">{t.runner}</p>
-            <p className="bg-status-success/10 text-status-success w-fit max-w-full rounded-md px-2 py-1 text-xs">{t.protection}</p>
+            <p className="text-meta flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>{t.runner}</span>
+              <span className="text-status-success">{t.protection}</span>
+            </p>
           </div>
           <ul className="text-meta flex flex-wrap gap-1">
             {t.shortcuts.map((label) => <li className="rounded-md border px-2 py-1" key={label}>{label}</li>)}

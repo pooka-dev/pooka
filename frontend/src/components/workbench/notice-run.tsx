@@ -1,7 +1,8 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { getFileUrl } from "@/lib/file-api";
 import { apiClient } from "@/lib/api-client";
 import type { NoticeReview, NoticeScope } from "@/lib/schedule/contract";
@@ -64,10 +65,6 @@ export function NoticeRun({
   );
   const action = useWorkbenchAction(refresh);
   const [confirmation, setConfirmation] = useState<{ id: string; dismiss: boolean } | null>(null);
-  const preview = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
-    if (confirmation) preview.current?.focus();
-  }, [confirmation]);
   const register = useWorkbenchAction(async () => {
     setConfirmation(null);
     await refresh();
@@ -107,65 +104,24 @@ export function NoticeRun({
                   enabled &&
                   (c.reason === "OVERSIZED" ||
                     (c.reason === "REGISTRATION_REQUIRED" && !scope.source_ids.includes(c.id))) &&
-                  (confirmation?.id === c.id ? (
-                    <div>
-                      <p ref={preview} tabIndex={-1}>
-                        {ui(
-                          confirmation.dismiss
-                            ? "이 예약은 다시 등록할 때까지 같은 내용의 첨부를 비교 대상에서 제외합니다."
-                            : "이 원본의 발행처를 확인하고 예약에 등록합니다.",
-                        )}
-                      </p>
-                      <Button
-                        disabled={register.isPending}
-                        onClick={() =>
-                          register.mutate(async () => {
-                            await apiClient.patch(rulePath + "/notices", {
-                              confirmed: true,
-                              register_ids: confirmation.dismiss ? [] : [c.id],
-                              remove_ids: confirmation.dismiss ? [c.id] : [],
-                            });
-                            if (confirmation.dismiss) {
-                              setConfirmation(null);
-                              await apiClient.post(path + "/notice-review", {
-                                version: review.version,
-                              });
-                            }
-                          })
-                        }
-                      >
-                        {ui(
-                          confirmation.dismiss
-                            ? "제외하고 이 회차 다시 준비"
-                            : "공지 등록 변경 확정",
-                        )}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        disabled={register.isPending}
-                        onClick={() => setConfirmation(null)}
-                      >
-                        {ui("취소")}
-                      </Button>
-                    </div>
-                  ) : (
+                  (
                     <div className="flex flex-wrap gap-2">
                       {c.reason === "REGISTRATION_REQUIRED" && (
                         <Button
                           variant="outline"
-                          onClick={() => setConfirmation({ id: c.id, dismiss: false })}
+                          onClick={() => { register.reset(); setConfirmation({ id: c.id, dismiss: false }); }}
                         >
                           {ui("공지 등록")}
                         </Button>
                       )}
                       <Button
                         variant="outline"
-                        onClick={() => setConfirmation({ id: c.id, dismiss: true })}
+                        onClick={() => { register.reset(); setConfirmation({ id: c.id, dismiss: true }); }}
                       >
                         {ui("이 예약에서 제외")}
                       </Button>
                     </div>
-                  ))}
+                  )}
                 {c.posted && <p className={hintClass}>{ui("게시일 · {0}", [c.posted])}</p>}
                 {c.replaces && <p className={hintClass}>{ui("대체 개정 · {0}", [c.replaces])}</p>}
                 {c.reason && <p>{ui(reasons[c.reason] ?? c.reason)}</p>}
@@ -220,7 +176,37 @@ export function NoticeRun({
           </Button>
         </>
       )}
-      <Notice error={action.error ?? register.error} />
+      <Notice error={action.error ?? (confirmation ? null : register.error)} />
+      <ConfirmDialog
+        open={!!confirmation}
+        onOpenChange={(open) => { if (!open && !register.isPending) setConfirmation(null); }}
+        title={ui(confirmation?.dismiss ? "이 예약에서 제외할까요?" : "공지를 등록할까요?")}
+        description={ui(
+          confirmation?.dismiss
+            ? "이 예약은 다시 등록할 때까지 같은 내용의 첨부를 비교 대상에서 제외합니다."
+            : "이 원본의 발행처를 확인하고 예약에 등록합니다.",
+        )}
+        cancelLabel={ui("취소")}
+        confirmLabel={ui(confirmation?.dismiss ? "제외하고 이 회차 다시 준비" : "공지 등록 변경 확정")}
+        loading={register.isPending}
+        onConfirm={() => {
+          if (!confirmation) return;
+          const { id, dismiss } = confirmation;
+          register.mutate(async () => {
+            await apiClient.patch(rulePath + "/notices", {
+              confirmed: true,
+              register_ids: dismiss ? [] : [id],
+              remove_ids: dismiss ? [id] : [],
+            });
+            if (dismiss) {
+              setConfirmation(null);
+              await apiClient.post(path + "/notice-review", { version: review.version });
+            }
+          });
+        }}
+      >
+        <Notice error={register.error} />
+      </ConfirmDialog>
     </section>
   );
 }

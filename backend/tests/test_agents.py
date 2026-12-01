@@ -94,6 +94,7 @@ class TestAssistantAgent:
         monkeypatch.setattr(assistant, "WindowsWorkspaceBackend", construct_workspace)
         monkeypatch.setattr(assistant, "_build_model", lambda: model)
         monkeypatch.setattr(assistant, "shutil", SimpleNamespace(which=lambda _: None))
+        monkeypatch.setattr(assistant.chrome, "executable", lambda: None)
         monkeypatch.setattr(settings, "OFFICE_TOOLS_ENABLED", False)
         monkeypatch.setattr(settings, "ARCHIFY_ENABLED", False)
         monkeypatch.setattr(settings, "KORDOC_ENABLED", True)

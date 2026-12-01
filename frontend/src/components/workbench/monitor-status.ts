@@ -16,6 +16,8 @@ const labels: Record<string, string> = {
   SUMMARIZING: "변경분 요약 중",
   BASELINE_SAVED: "기준 페이지 저장",
   CHANGED: "변경 감지",
+  CHROME_MISSING: "Chrome 설치 필요",
+  CHROME_TAB_CLOSED: "Chrome 작업 탭이 닫힘",
   BROWSER_MISSING: "ego-lite 설치 필요",
   BROWSER_ERROR: "브라우저 연결 오류",
   INCOMPLETE: "읽기 범위 확인 필요",
@@ -24,6 +26,8 @@ const labels: Record<string, string> = {
   EXPIRED: "확인 시간 만료",
   QUEUED: "실행 대기",
   PROTECTION_BLOCKED: "개인정보 검사로 중단",
+  WAITING_CAPTCHA: "CAPTCHA 확인 대기",
+  SKIPPED_CAPTCHA: "CAPTCHA로 건너뜀",
   WAITING_AUTH: "로그인 대기",
   READY: "예약 대기",
   COLLECTED: "수집 완료",
@@ -44,6 +48,7 @@ const labels: Record<string, string> = {
 
 /** What the user can do next. These runs sent nothing and kept the previous baseline. */
 const guidance: Record<string, string> = {
+  CHROME_TAB_CLOSED: "원래 Chrome 탭을 찾을 수 없습니다. 새 회차를 실행하세요.",
   SCOPE_MISMATCH:
     "계정 또는 읽기 범위를 확인하지 못해 비교를 중단했습니다. 예상 계정으로 다시 로그인하세요. 읽기 범위가 바뀌었다면 예약을 수정해 확인하세요.",
   EXTERNAL_CONSENT_REQUIRED:

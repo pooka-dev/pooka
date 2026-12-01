@@ -23,4 +23,4 @@
 
 기본 개발 실행에서는 `MEDIA_DIR/pooka.sqlite3`에 기록을 보관하며 `SQLITE_DB_PATH`로 파일을 지정할 수 있습니다. 첨부 원본과 생성한 결과물은 기기의 저장 경로에서 조회합니다. 플랫폼·계정·품질 검증 범위는 [Known limitations](../known-limitations.md)에서 확인합니다.
 
-동작을 바꿀 때 해당 사양의 진입점, 입력과 출력, 실패 시 동작을 갱신합니다. 실제 방 작업에서 HWPX 근거 확인부터 Excel 승인까지의 흐름을 [15초 화면 기록](../../frontend/public/document-workflow.gif)에서 볼 수 있습니다.
+동작을 바꿀 때 해당 사양의 진입점, 입력과 출력, 실패 시 동작을 갱신합니다. 문서 작업에서 HWPX 근거 선택부터 Excel 확정과 채팅 상태 카드까지의 흐름을 [15초 화면 기록](../../frontend/public/document-workflow.gif)에서 볼 수 있습니다.

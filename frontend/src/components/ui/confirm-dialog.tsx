@@ -31,6 +31,10 @@ export interface ConfirmDialogProps {
   confirmText?: string;
   /** Show a busy state on the confirm button while the action runs. */
   loading?: boolean;
+  /** Where focus goes after closing when the element that opened the dialog is gone, such as a menu item. */
+  returnFocus?: HTMLElement | null;
+  /** Extra content under the description, such as an error from the last attempt. */
+  children?: React.ReactNode;
   onConfirm: () => void | Promise<void>;
 }
 
@@ -49,6 +53,8 @@ export function ConfirmDialog({
   destructive,
   confirmText,
   loading,
+  returnFocus,
+  children,
   onConfirm,
 }: ConfirmDialogProps) {
   const ui = useWorkspaceText();
@@ -62,11 +68,16 @@ export function ConfirmDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md" onCloseAutoFocus={(event) => {
+        if (!returnFocus?.isConnected) return;
+        event.preventDefault();
+        returnFocus.focus({ preventScroll: true });
+      }}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
+        {children}
 
         {confirmText && (
           <div className="space-y-1.5">

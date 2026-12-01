@@ -125,6 +125,7 @@ export interface RuntimeInfo {
   models?: RuntimeModel[];
   legacy_model?: string | null;
   auth: "unknown" | "not_required" | "not_configured" | "configured";
+  protocol?: "ready" | "unsupported" | "unknown";
   protected: boolean;
   available: boolean;
   location: "local" | "external";

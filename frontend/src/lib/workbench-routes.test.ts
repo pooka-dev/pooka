@@ -23,6 +23,22 @@ describe("authenticated workbench forwarding", () => {
       workbenchBackendPath("PUT", ["runtime", "rooms", "room", "cli-preferences"]),
     ).toBeUndefined();
   });
+  it("lets the app connect and disconnect only the supported CLI accounts", () => {
+    for (const engine of ["codex", "claude"]) {
+      const login = ["runtime", "cli-accounts", engine, "login"];
+      for (const method of ["GET", "POST", "DELETE"]) {
+        expect(workbenchBackendPath(method, login)).toBe("/api/v1/" + login.join("/"));
+      }
+      const account = ["runtime", "cli-accounts", engine];
+      expect(workbenchBackendPath("DELETE", account)).toBe("/api/v1/" + account.join("/"));
+      expect(workbenchBackendPath("POST", account)).toBeUndefined();
+    }
+    expect(workbenchBackendPath("POST", ["runtime", "cli-accounts", "gemini", "login"])).toBeUndefined();
+    expect(workbenchBackendPath("POST", ["runtime", "cli-accounts", "claude", "login", "code"])).toBe(
+      "/api/v1/runtime/cli-accounts/claude/login/code",
+    );
+    expect(workbenchBackendPath("POST", ["runtime", "cli-accounts", "codex", "login", "code"])).toBeUndefined();
+  });
   it("exposes room schedule posts read-only", () => {
     const path = ["conversations", id, "monitors", "posts"];
     expect(workbenchBackendPath("GET", path)).toBe("/api/v1/" + path.join("/"));

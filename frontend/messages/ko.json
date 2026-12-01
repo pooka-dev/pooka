@@ -127,6 +127,7 @@
       "systemSans": "시스템 고딕",
       "systemSerif": "시스템 명조",
       "size": "채팅 글자 크기",
+      "composerSize": "입력창 글자 크기",
       "lineHeight": "채팅 줄 간격",
       "customFont": "사용자 지정 글꼴",
       "localFont": "설치된 글꼴 이름",
@@ -136,6 +137,20 @@
       "preview": "텍스트 미리보기",
       "previewSentence": "거래처 공지에서 바뀐 납기일을 확인했습니다.",
       "reset": "채팅 기본값 복원"
+    },
+    "textSize": {
+      "title": "영역별 글자 크기",
+      "description": "영역마다 크기를 따로 저장합니다. 인터페이스 크기는 모든 영역에 함께 적용됩니다. 프리셋은 채팅과 입력창 크기도 함께 바꿉니다.",
+      "presets": "글자 프리셋",
+      "compact": "촘촘하게",
+      "comfortable": "읽기 편하게",
+      "roomList": "대화 목록",
+      "fileList": "작업 파일 목록",
+      "panel": "작업 패널",
+      "widget": "인라인 위젯",
+      "status": "채팅 상태·보조 정보",
+      "code": "CLI·코드 출력",
+      "reset": "글자 크기 기본값 복원"
     },
     "workspaceLayout": {
       "title": "대화 목록",

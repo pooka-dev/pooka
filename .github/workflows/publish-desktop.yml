@@ -27,12 +27,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Exact signed names: unsigned "-test" installers on the same release stay out of verification.
           - platform: macos
             os: macos-15
-            pattern: '*.dmg'
+            pattern: 'pooka-*-macos-arm64.dmg'
           - platform: windows
             os: windows-latest
-            pattern: '*.exe'
+            pattern: 'pooka-*-windows-x64.exe'
     runs-on: ${{ matrix.os }}
     env:
       PLATFORM: ${{ matrix.platform }}
@@ -130,7 +131,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = false
-          gh release download "$TAG" --dir candidate --pattern '*.dmg' --pattern '*.exe' --pattern '*-acceptance.json' --pattern 'THIRD_PARTY_NOTICES.md' --pattern '*-sbom.json'
+          gh release download "$TAG" --dir candidate --pattern 'pooka-*-macos-arm64.dmg' --pattern 'pooka-*-windows-x64.exe' --pattern '*-acceptance.json' --pattern 'THIRD_PARTY_NOTICES.md' --pattern '*-sbom.json'
           test -s candidate/macos-sbom.json && test -s candidate/windows-sbom.json
           cmp THIRD_PARTY_NOTICES.md candidate/THIRD_PARTY_NOTICES.md
           node .github/scripts/verify-desktop-release.mjs "$TAG" candidate > SHA256SUMS
@@ -141,7 +142,7 @@ jobs:
           else
             gh release upload "$TAG" SHA256SUMS
           fi
-          gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Ei '\.(dmg|exe)$' | sort > installer-names.txt
+          gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Ei '\.(dmg|exe)$' | grep -Eiv -- '-test\.(dmg|exe)$' | sort > installer-names.txt
           printf '%s\n' "pooka-${TAG#v}-macos-arm64.dmg" "pooka-${TAG#v}-windows-x64.exe" | sort | diff - installer-names.txt
       - uses: actions/checkout@v7
         with:

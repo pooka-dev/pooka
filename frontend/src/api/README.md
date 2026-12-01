@@ -7,6 +7,7 @@
 | [`getHealth`](health.ts) | `GET /api/health` | `HealthResponse` |
 | [`listConversations`](conversations.ts) | `GET /api/conversations?limit=<limit>` | `ConversationListResponse` 전체 (`items`, `total`) |
 | [시작 가이드 완료](desktop-setup.ts) | `PATCH /api/users/me` | 완료 시각을 저장한 사용자 프로필 |
+| [CLI 계정 연결](cli-accounts.ts) | `/api/workbench/runtime/cli-accounts/{codex\|claude}/login`의 `GET`·`POST`·`DELETE`, Claude 코드 `POST …/login/code`, 연결 해제 `DELETE …/{engine}` | 로그인 상태(`idle`·`waiting`·`connected`·`failed`), 로그인 페이지 주소와 실패 이유 |
 
 | [장부 편집 요청](document-editor.ts) | 방의 XLSX 조회와 초안 생성 | 원문 셀·기준판·편집 리비전 또는 작업 응답 전체 |
 

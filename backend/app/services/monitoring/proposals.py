@@ -22,6 +22,8 @@ async def propose(
 ) -> ScheduleProposalRead:
     await validate_task(db, room, data.task)
     payload = data.model_dump(mode="json")
+    if "browser" not in data.model_fields_set and (data.task is None or data.task.kind == "web"):
+        payload["browser"] = await service.default_browser(db, room)
     pins = {}
     if data.task and data.task.notice_scope:
         pins = {
@@ -93,6 +95,7 @@ async def confirm(db: AsyncSession, room: UUID, owner: UUID, proposal_id: UUID) 
     if proposal.cancelled or proposal.confirmed or proposal.deadline <= now:
         raise AlreadyExistsError("만료되거나 취소된 제안입니다. 새 예약을 검토하세요.")
     rule_data = proposal.data.copy()
+    rule_data.setdefault("browser", "ego-lite")
     preview_pins = rule_data.pop("preview_pins", None)
     preview_due = rule_data.pop("preview_next_due", None)
     first_due = datetime.fromisoformat(preview_due) if preview_due is not None else None

@@ -20,6 +20,7 @@ from app.repositories import document as repo
 from app.schemas.documents import (
     BoundRow,
     CellChange,
+    CheckpointPreview,
     ColumnRuleInput,
     ColumnRuleRead,
     ColumnRuleRemovalImpact,
@@ -52,6 +53,7 @@ from app.services.documents.entities import identifier_key, label_key
 from app.services.documents.ooxml import (
     DEFAULT_WORKBOOK,
     WorkbookAdapter,
+    checkpoint_changes,
     coordinate,
     digest,
 )
@@ -352,8 +354,10 @@ class DocumentService:
             targets=run.workbook_ir["units"],
             evidence=run.evidence_ir["units"],
             changes=run.changes,
+            excluded_changes=run.excluded_changes or [],
             diagnostics=diagnostics,
             draft_file_id=run.draft_file_id,
+            proposal_file_id=run.proposal_file_id,
             is_current=run.status == "APPROVED" and current == run.draft_file_id,
             created_at=run.created_at,
         )
@@ -372,8 +376,9 @@ class DocumentService:
         run = await repo.get(self.db, self.room, run_id)
         if run.status not in {"DRAFT_READY", "APPROVED"} or not run.draft_file_id:
             raise NotFoundError(message="Workbook draft not found.")
-        _, data = await self.load(run.draft_file_id)
-        if digest(data) != run.draft_sha256:
+        _, data = await self.load(run.proposal_file_id or run.draft_file_id)
+        expected_sha = run.proposal_sha256 if run.proposal_file_id else run.draft_sha256
+        if digest(data) != expected_sha:
             raise repo.conflict()
         return f"draft-{str(run.id)[:8]}-{run.workbook_filename}", data
 
@@ -965,8 +970,22 @@ class DocumentService:
             await repo.lock_notice_draft(self.db, self.room, run)
         if run.base_version_id != request.base_version_id:
             raise repo.conflict()
+        proposed = {change["target_ref"]: change for change in run.changes}
+        selected = (
+            proposed.keys() if request.selected_targets is None else set(request.selected_targets)
+        )
+        if request.selected_targets is not None and (
+            len(selected) != len(request.selected_targets) or not selected <= proposed.keys()
+        ):
+            raise repo.conflict()
+        partial = selected != proposed.keys()
         if run.status == "APPROVED":
+            if partial:
+                raise repo.conflict()
             return await self.get(run_id)
+        if partial and (run.notice_run_id or run.edit_revision_id):
+            raise ValidationError(message="This document draft must be approved as a group.")
+        changes = [change for ref, change in proposed.items() if ref in selected]
         if (
             run.notice_run_id
             and run.status == "REJECTED"
@@ -980,7 +999,7 @@ class DocumentService:
             from app.services.monitoring.notice_review import validate_approval
 
             await validate_approval(self, run)
-        evidence_refs = {ref for change in run.changes for ref in change["evidence_refs"]}
+        evidence_refs = {ref for change in changes for ref in change["evidence_refs"]}
         snapshots = {
             UUID(unit["web_snapshot_id"])
             for unit in run.evidence_ir["units"]
@@ -990,12 +1009,19 @@ class DocumentService:
             await repo.lock_current_snapshot(self.db, self.room, snapshot)
         base = await self._base(run)
         file_id, sha = run.draft_file_id, run.draft_sha256
-        if run.status == "REVIEW_REQUIRED":
-            if not request.confirm_unverified:
-                raise ValidationError(
-                    message="Explicitly confirm the value that requires review.",
-                    code="REVIEW_REQUIRED",
-                )
+        needs_confirmation = run.status == "REVIEW_REQUIRED" and (
+            not partial or any(change.get("grounding") == "unsupported" for change in changes)
+        )
+        if needs_confirmation and not request.confirm_unverified:
+            raise ValidationError(
+                message="Explicitly confirm the value that requires review.",
+                code="REVIEW_REQUIRED",
+            )
+        if partial:
+            file_id, sha = await self._draft(
+                run, base, [ReviewedChange.model_validate(change) for change in changes]
+            )
+        if not partial and run.status == "REVIEW_REQUIRED":
             inherited = set()
             if run.edit_revision_id and run.edit_revision_id != run.id:
                 prior = await repo.get(self.db, self.room, run.edit_revision_id)
@@ -1021,7 +1047,18 @@ class DocumentService:
             file_id,
             edit_id=run.edit_revision_id,
         )
-        await repo.transition(self.db, run, state, draft_file_id=file_id, draft_sha256=sha)
+        await repo.transition(
+            self.db,
+            run,
+            state,
+            draft_file_id=file_id,
+            draft_sha256=sha,
+            changes=changes,
+            proposal_file_id=run.draft_file_id if partial else None,
+            proposal_sha256=run.draft_sha256 if partial else None,
+            excluded_changes=[change for ref, change in proposed.items() if ref not in selected]
+            or None,
+        )
         return self.read(run, file_id)
 
     async def reject(self, run_id: UUID) -> RunRead:
@@ -1029,6 +1066,20 @@ class DocumentService:
         if run.status != "REJECTED":
             await repo.transition(self.db, run, workflow.advance(run.status, "rejected"))
         return await self.get(run_id)
+
+    async def preview_restore(self, run_id: UUID) -> CheckpointPreview:
+        old = await repo.get(self.db, self.room, run_id)
+        if old.status != "APPROVED" or not old.draft_file_id:
+            raise repo.conflict()
+        current, edit = await repo.head_state(self.db, self.room, old.workbook_id)
+        _, before = await self.load(current)
+        _, after = await self.load(old.draft_file_id)
+        if digest(after) != old.draft_sha256:
+            raise repo.conflict()
+        cells, truncated = await asyncio.to_thread(checkpoint_changes, before, after)
+        return CheckpointPreview(
+            base_version_id=current, edit_revision_id=edit, cells=cells, truncated=truncated
+        )
 
     async def restore(self, run_id: UUID, request: RunRestore) -> RunRead:
         old = await repo.get(self.db, self.room, run_id)
@@ -1042,7 +1093,15 @@ class DocumentService:
             raise repo.conflict()
         _, base = await self.load(current)
         copy = await self._copy(old.workbook_filename, snapshot)
-        await repo.publish(self.db, self.room, old.workbook_id, current, copy.id)
+        await repo.publish(
+            self.db,
+            self.room,
+            old.workbook_id,
+            current,
+            copy.id,
+            edit_id=request.expected_edit_revision_id,
+            check_edit="expected_edit_revision_id" in request.model_fields_set,
+        )
         restore_ir = dict(
             old.workbook_ir,
             source_version_id=str(current),

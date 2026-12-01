@@ -1,13 +1,20 @@
 "use client";
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
-import { useMemo } from "react";
+import { Fragment, useMemo, type ReactNode } from "react";
 import { MessagePrimitive, ThreadPrimitive, useAuiState } from "@assistant-ui/react";
 import { MarkdownContent } from "@/components/chat/markdown-content";
 import { MessageList } from "@/components/chat/message-list";
+import { SentAttachments, splitAttachments } from "./cli-attachments";
 import type { ChatMessage } from "@/types";
 
 const markdownParts = { Text: ({ text }: { text: string }) => <MarkdownContent content={text} /> };
+
+function UserText({ text }: { text: string }) {
+  const { text: typed, files } = splitAttachments(text);
+  return <>{typed}<SentAttachments files={files} /></>;
+}
+const userParts = { Text: UserText };
 
 function CliMessageRow() {
   const ui = useWorkspaceText();
@@ -22,7 +29,7 @@ function CliMessageRow() {
     >
       <span className="sr-only">{role === "user" ? ui("나") : ui("에이전트")}</span>
       <div className="text-chat-content wrap-anywhere whitespace-pre-wrap">
-        <MessagePrimitive.Parts components={role === "assistant" ? markdownParts : undefined} />
+        <MessagePrimitive.Parts components={role === "assistant" ? markdownParts : userParts} />
       </div>
     </MessagePrimitive.Root>
   );
@@ -39,9 +46,12 @@ type Row = { key: string; time: number } & (
 export function RoomTimeline({
   saved,
   historyTimes,
+  activity,
 }: {
   saved: ChatMessage[];
   historyTimes: ReadonlyMap<string, number | null>;
+  /** The current run's card, placed where its reply starts (or last while no reply exists yet). */
+  activity?: ReactNode;
 }) {
   const messages = useAuiState((state) => state.thread.messages);
   const rows = useMemo(() => {
@@ -61,11 +71,19 @@ export function RoomTimeline({
     return ordered.sort((left, right) => left.time - right.time);
   }, [messages, saved, historyTimes]);
 
-  return rows.map((row) =>
+  const lastUser = messages.findLastIndex((message) => message.role === "user");
+  const reply = lastUser >= 0 && messages[lastUser + 1]?.role === "assistant" ? lastUser + 1 : -1;
+  const items: ReactNode[] = rows.map((row) =>
     row.kind === "cli" ? (
       <ThreadPrimitive.MessageByIndex key={row.key} index={row.index} components={cliComponents} />
     ) : (
       <MessageList key={row.key} messages={[row.message]} />
     ),
   );
+  if (activity) {
+    // One keyed sibling: the reply is inserted after the card, so the card keeps its node and focus.
+    const at = rows.findIndex((row) => row.kind === "cli" && row.index === reply);
+    items.splice(at >= 0 ? at : items.length, 0, <Fragment key="run-activity">{activity}</Fragment>);
+  }
+  return items;
 }

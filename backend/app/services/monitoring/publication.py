@@ -42,10 +42,12 @@ async def publish(
         return
     rule = await db.get(MonitorRule, valid)
     assert rule is not None
-    if result.status == "WAITING_AUTH":
-        run.checkpoint = "browser-login"
+    if result.status in {"WAITING_AUTH", "WAITING_CAPTCHA"}:
+        run.checkpoint = (
+            "browser-captcha" if result.status == "WAITING_CAPTCHA" else "browser-login"
+        )
         run.space_id = result.space
-        rule.last_status = run.status = "WAITING_AUTH"
+        rule.last_status = run.status = result.status
         run.lease_until = now + timedelta(hours=1)
         return
     rule.active_id = run.lease_until = None

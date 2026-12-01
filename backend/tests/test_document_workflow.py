@@ -549,8 +549,31 @@ async def _protected_local_run_and_version_history(workflow, monkeypatch):
     newer_copy = await client.get(c + "/approved-file")
     assert earlier_copy.content == data.content
     assert inspect_target(newer_copy.content, "Sheet1", "B4").expected_value == 16000
+    checkpoint = (await client.get(a + "/restore-preview")).json()
+    assert checkpoint == {
+        "base_version_id": changed["draft_file_id"],
+        "edit_revision_id": None,
+        "cells": [
+            {"sheet": "Sheet1", "cell": "B4", "current_value": 16000, "restored_value": 15000}
+        ],
+        "truncated": False,
+    }
+    rejected = await client.post(
+        a + "/restore",
+        json={
+            "base_version_id": checkpoint["base_version_id"],
+            "expected_edit_revision_id": str(uuid4()),
+        },
+    )
+    assert rejected.status_code == 409
     restored = (
-        await client.post(a + "/restore", json={"base_version_id": changed["draft_file_id"]})
+        await client.post(
+            a + "/restore",
+            json={
+                "base_version_id": checkpoint["base_version_id"],
+                "expected_edit_revision_id": checkpoint["edit_revision_id"],
+            },
+        )
     ).json()
     assert restored["is_current"] and restored["draft_file_id"] != ready["draft_file_id"]
     assert (await client.get("/api/v1/files/" + restored["draft_file_id"])).content == data.content
@@ -2007,8 +2030,20 @@ def test_direct_numeric_evidence_is_a_complete_field(excerpt, value, direct):
 
 
 @pytest.mark.anyio
-async def test_multiple_selected_targets_apply_as_one_approval(workflow):
+@pytest.mark.parametrize("mode", ["all", "review_subset", "draft_subset"])
+async def test_multiple_selected_targets_apply_as_one_approval(workflow, mode):
     client, path, request, _, _ = workflow
+    select_subset = mode != "all"
+    draft_ready = mode == "draft_subset"
+    if draft_ready:
+        upload = await client.post(
+            "/api/v1/files/upload",
+            files={
+                "file": ("notice.txt", "15000\n새 가상거래처".encode(), "text/plain"),
+            },
+        )
+        assert upload.status_code == 201
+        request = {**request, "source_id": upload.json()["id"]}
     extra = {"sheet": "Sheet1", "cell": "A4"}
     r = await client.post(path, json={**request, "additional_targets": [extra]})
     run = r.json()
@@ -2031,6 +2066,9 @@ async def test_multiple_selected_targets_apply_as_one_approval(workflow):
             "basis": "derived",
         },
     ]
+    if draft_ready:
+        name_evidence = next(unit for unit in run["evidence"] if unit["text"] == "새 가상거래처")
+        changes[1].update(evidence_refs=[name_evidence["evidence_ref"]], basis="direct")
     route = path + "/" + run["id"]
     assert (
         await client.post(
@@ -2040,17 +2078,42 @@ async def test_multiple_selected_targets_apply_as_one_approval(workflow):
     review = (
         await client.post(route + "/propose", json={"schema_version": 1, "changes": changes})
     ).json()
-    assert review["status"] == "REVIEW_REQUIRED" and review["draft_file_id"] is None
+    assert review["status"] == ("DRAFT_READY" if draft_ready else "REVIEW_REQUIRED")
     assert len(review["a2ui"]) == 4
-    approved = (
-        await client.post(
-            route + "/approve",
-            json={"base_version_id": run["base_version_id"], "confirm_unverified": True},
-        )
-    ).json()
+    decision = {"base_version_id": run["base_version_id"], "confirm_unverified": True}
+    if select_subset:
+        ref = changes[0]["target_ref"]
+        for invalid in ([], [ref, ref], ["unknown"]):
+            refused = await client.post(
+                route + "/approve", json={**decision, "selected_targets": invalid}
+            )
+            assert refused.status_code in {409, 422}
+        decision = {"base_version_id": run["base_version_id"], "selected_targets": [ref]}
+    response = await client.post(route + "/approve", json=decision)
+    assert response.is_success, response.text
+    approved = response.json()
     output = (await client.get("/api/v1/files/" + approved["draft_file_id"])).content
     assert inspect_target(output, "Sheet1", "B4").expected_value == 15000
-    assert inspect_target(output, "Sheet1", "A4").expected_value == "새 가상거래처"
+    if select_subset:
+        assert (
+            inspect_target(output, "Sheet1", "A4").expected_value
+            == inspect_target(BOOK, "Sheet1", "A4").expected_value
+        )
+        assert [item["target_ref"] for item in approved["changes"]] == [changes[0]["target_ref"]]
+        assert [item["target_ref"] for item in approved["excluded_changes"]] == [
+            changes[1]["target_ref"]
+        ]
+        assert (await client.post(route + "/approve", json=decision)).json()[
+            "draft_file_id"
+        ] == approved["draft_file_id"]
+    else:
+        assert inspect_target(output, "Sheet1", "A4").expected_value == "새 가상거래처"
+    if draft_ready:
+        assert approved["proposal_file_id"] == review["draft_file_id"]
+        full_proposal = await client.get(route + "/draft-file")
+        assert (
+            inspect_target(full_proposal.content, "Sheet1", "A4").expected_value == "새 가상거래처"
+        )
     assert len((await client.get(path + "?current_only=true")).json()) == 1
 
 

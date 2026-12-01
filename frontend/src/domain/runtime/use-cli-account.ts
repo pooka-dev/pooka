@@ -1,0 +1,65 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+import {
+  cancelCliLogin,
+  disconnectCliAccount,
+  readCliLogin,
+  startCliLogin,
+  submitCliLoginCode,
+  type CliAccountEngine,
+  type CliAccountStatus,
+} from "@/api/cli-accounts";
+import { useAuthStore } from "@/stores";
+
+const WAITING_POLL_MS = 1500;
+
+/** Sign-in state of one device CLI. A finished sign-in or disconnect rereads the runtime doctor. */
+export function useCliAccount(engine: CliAccountEngine) {
+  const userId = useAuthStore((state) => state.user?.id);
+  const client = useQueryClient();
+  const key = ["cli-account", userId, engine];
+  const doctor = ["workbench", userId, "runtime/doctor"];
+  const status = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => readCliLogin(engine, signal),
+    refetchInterval: (query) => (query.state.data?.state === "waiting" ? WAITING_POLL_MS : false),
+    staleTime: 0,
+    retry: false,
+  });
+  const state = status.data?.state;
+  const previous = useRef(state);
+  useEffect(() => {
+    if (previous.current === "waiting" && state === "connected") {
+      void client.invalidateQueries({ queryKey: doctor });
+    }
+    previous.current = state;
+  });
+  // A status read that started before the change must not overwrite its result.
+  const store = async (data: CliAccountStatus) => {
+    await client.cancelQueries({ queryKey: key });
+    client.setQueryData(key, data);
+  };
+  const start = useMutation({ mutationFn: () => startCliLogin(engine), onSuccess: store });
+  const cancel = useMutation({ mutationFn: () => cancelCliLogin(engine), onSuccess: store });
+  const submitCode = useMutation({
+    mutationFn: (code: string) => submitCliLoginCode(engine, code),
+    onSuccess: store,
+  });
+  const disconnect = useMutation({
+    mutationFn: () => disconnectCliAccount(engine),
+    onSuccess: async (data) => {
+      await store(data);
+      await client.invalidateQueries({ queryKey: doctor });
+    },
+  });
+  return {
+    status: status.data,
+    error: start.error ?? cancel.error ?? submitCode.error ?? disconnect.error ?? status.error,
+    start,
+    cancel,
+    submitCode,
+    disconnect,
+  };
+}

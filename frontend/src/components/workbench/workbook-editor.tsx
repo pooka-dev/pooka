@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { draftDownload } from "@/api/document-editor";
 import { useDiscardEditor, useEditor, useSaveEditor } from "@/domain/documents/editor";
 import { getFileUrl } from "@/lib/file-api";
@@ -101,11 +102,16 @@ export function WorkbookEditor({ room, workbook, reload, headChanging, onSaved, 
           else onClose?.();
         }}>{ui("닫기")}</Button>
       </div>}
-      {closing && <div role="alert" className="flex flex-wrap items-center gap-2">
-        <span>{ui("저장하지 않은 입력이 있습니다.")}</span>
-        <Button type="button" variant="outline" onClick={() => setClosing(false)}>{ui("계속 수정")}</Button>
-        <Button type="button" variant="ghost" onClick={onClose}>{ui("저장하지 않고 닫기")}</Button>
-      </div>}
+      <ConfirmDialog
+        open={closing}
+        onOpenChange={setClosing}
+        title={ui("저장하지 않은 입력이 있습니다.")}
+        description={ui("지금 화면을 벗어나면 저장 전 셀 변경이 사라집니다.")}
+        cancelLabel={ui("계속 수정")}
+        confirmLabel={ui("저장하지 않고 닫기")}
+        destructive
+        onConfirm={() => { setClosing(false); onClose?.(); }}
+      />
       <Notice error={error ?? query.error} />
       {query.isPending && <p role="status">{ui("장부를 불러오는 중…")}</p>}
       {data && <div inert={busy}>

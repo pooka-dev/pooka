@@ -24,6 +24,13 @@ export type WorkspaceView = {
   composerFont: string;
   chatSize: number;
   chatLineHeight: number;
+  composerSize: number;
+  roomListSize: number;
+  fileListSize: number;
+  panelSize: number;
+  widgetSize: number;
+  statusSize: number;
+  codeSize: number;
 };
 
 type WorkspaceViewState = WorkspaceView & {
@@ -55,8 +62,8 @@ function desktopPreferences() {
   ) return bridge as DesktopPreferences;
 }
 
-function parseView(values: unknown): WorkspaceView {
-  return readValues(values) as WorkspaceView;
+function parseView(values: unknown, existing?: boolean): WorkspaceView {
+  return readValues(values, existing) as WorkspaceView;
 }
 
 function legacyTheme(): WorkspaceView["theme"] | undefined {
@@ -86,11 +93,9 @@ function readBrowserView(initialLocale?: Locale) {
   const values = Object.fromEntries(fields.map((field) => [
     field, localStorage.getItem(legacyPrefix + field),
   ]));
-  return parseView({
-    ...values,
-    locale,
-    theme: values.theme ?? legacyTheme(),
-  });
+  const theme = values.theme ?? legacyTheme();
+  const existing = theme != null || Object.values(values).some((value) => value !== null);
+  return parseView({ ...values, locale, theme }, existing);
 }
 
 function onBrowserStorage(event: StorageEvent) {

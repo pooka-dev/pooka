@@ -50,6 +50,17 @@ async def head(db: AsyncSession, room: UUID, book: UUID) -> UUID:
     return result.scalar_one()
 
 
+async def head_state(db: AsyncSession, room: UUID, book: UUID) -> tuple[UUID, UUID | None]:
+    row = (
+        await db.execute(
+            select(WorkbookHead.current_file_id, WorkbookHead.edit_draft_id).where(
+                WorkbookHead.conversation_id == room, WorkbookHead.workbook_id == book
+            )
+        )
+    ).one()
+    return row.current_file_id, row.edit_draft_id
+
+
 async def publish(
     db: AsyncSession,
     room: UUID,
@@ -58,13 +69,14 @@ async def publish(
     version: UUID,
     *,
     edit_id: UUID | None = None,
+    check_edit: bool = True,
 ) -> None:
     query = update(WorkbookHead).where(
         WorkbookHead.conversation_id == room,
         WorkbookHead.workbook_id == book,
         WorkbookHead.current_file_id == expected,
     )
-    if edit_id is not None:
+    if check_edit:
         query = query.where(WorkbookHead.edit_draft_id == edit_id)
     result = await db.execute(
         query.values(current_file_id=version, edit_draft_id=None).returning(
@@ -110,6 +122,7 @@ async def has_other_room_file(db: AsyncSession, room: UUID, file: UUID) -> bool:
                 DocumentRun.source_id == file,
                 DocumentRun.base_version_id == file,
                 DocumentRun.draft_file_id == file,
+                DocumentRun.proposal_file_id == file,
             )
         )
         .union(
@@ -291,6 +304,7 @@ async def detach_room_files(db: AsyncSession, room: UUID) -> set[UUID]:
             DocumentRun.source_id,
             DocumentRun.base_version_id,
             DocumentRun.draft_file_id,
+            DocumentRun.proposal_file_id,
         ).where(DocumentRun.conversation_id == room)
     )
     for row in versions:
@@ -327,6 +341,7 @@ async def remove_unused_files(db: AsyncSession, candidates: set[UUID]) -> list[s
                     DocumentRun.workbook_id == ChatFile.id,
                     DocumentRun.base_version_id == ChatFile.id,
                     DocumentRun.draft_file_id == ChatFile.id,
+                    DocumentRun.proposal_file_id == ChatFile.id,
                 )
             )
             .exists(),

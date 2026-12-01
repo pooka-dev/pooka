@@ -225,7 +225,12 @@ function bundledSkills(root, { bundleArchify = true } = {}) {
       source: { repository: pookaSource, path: "backend/skills/ego-browser" },
       appTools: [],
       integration: "Room web monitoring",
-      appFiles: ["backend/app/services/monitoring/read-page.mjs"],
+      appFiles: [
+        "backend/app/services/monitoring/read-page.mjs",
+        "backend/app/services/monitoring/inspect-page.mjs",
+        "backend/app/services/monitoring/chrome-client.mjs",
+        "backend/app/services/monitoring/chrome-host.mjs",
+      ],
       instructions: [skill("ego-browser")],
       runtime: {
         name: "ego lite",

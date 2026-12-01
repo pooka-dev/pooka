@@ -1,0 +1,108 @@
+name: Attach desktop installers
+
+# When a stable GitHub Release is published, build the macOS DMG and Windows NSIS installer from its tag
+# with the "Local desktop installers" checks and attach them as unsigned test builds.
+# This runs after publication and never blocks or replaces the release (.claude/rules/branch-workflow.md).
+# Signed public downloads stay with "Publish verified desktop stable".
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable release tag (vX.Y.Z)
+        required: true
+        type: string
+
+concurrency:
+  group: release-installers-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    # Canary pre-releases keep the previous stable version in package.json, so only stable tags are built.
+    if: vars.RELEASE_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' || !github.event.release.prerelease)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Check the release tag
+        id: tag
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a stable tag vX.Y.Z: $TAG" >&2; exit 1; }
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)" = false
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  package:
+    needs: plan
+    uses: ./.github/workflows/desktop-package.yml
+    with:
+      platform: all
+      source_tag: ${{ needs.plan.outputs.tag }}
+
+  attach:
+    needs: [plan, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pooka-*-test
+          path: built
+      - name: Check the verified installers and name them as test builds
+        run: |
+          set -euo pipefail
+          shopt -s globstar nullglob
+          version="${TAG#v}"
+          for sums in built/*/desktop/dist/SHA256SUMS; do
+            (cd "$(dirname "$sums")" && sha256sum --check --strict SHA256SUMS)
+          done
+          dmg=(built/**/desktop/dist/*.dmg)
+          exe=(built/**/desktop/dist/*.exe)
+          notices=(built/**/THIRD_PARTY_NOTICES.md)
+          if [[ ${#dmg[@]} -ne 1 || ${#exe[@]} -ne 1 || ${#notices[@]} -lt 1 ]]; then
+            echo "Expected one verified DMG, one verified EXE and the notices" >&2
+            exit 1
+          fi
+          for file in "${dmg[0]}" "${exe[0]}"; do
+            [[ "$(basename "$file")" == *"$version"* ]] || { echo "Installer version differs from $TAG: $file" >&2; exit 1; }
+          done
+          mkdir upload
+          cp "${dmg[0]}" "upload/pooka-$version-macos-arm64-test.dmg"
+          cp "${exe[0]}" "upload/pooka-$version-windows-x64-test.exe"
+          cp "${notices[0]}" upload/THIRD_PARTY_NOTICES.md
+          (cd upload && sha256sum "pooka-$version-macos-arm64-test.dmg" "pooka-$version-windows-x64-test.exe" > SHA256SUMS-test)
+          cat upload/SHA256SUMS-test
+      - name: Attach to the release
+        run: gh release upload "$TAG" upload/* --clobber --repo "$GITHUB_REPOSITORY"
+      - name: Note the unsigned installers in the release
+        env:
+          GUIDE: ${{ github.server_url }}/${{ github.repository }}#install-the-desktop-app
+        run: |
+          set -euo pipefail
+          marker='<!-- desktop-test-installers -->'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
+          if ! grep -qF "$marker" notes.md; then
+            {
+              printf '\n%s\n### Desktop installers (unsigned test builds)\n\n' "$marker"
+              printf -- '- macOS Apple Silicon: `pooka-%s-macos-arm64-test.dmg`\n' "${TAG#v}"
+              printf -- '- Windows x64: `pooka-%s-windows-x64-test.exe`\n\n' "${TAG#v}"
+              printf 'These files are not signed with an Apple Developer ID or a Windows code-signing certificate yet. '
+              printf 'macOS and Windows ask for confirmation on the first launch. Checksums are in `SHA256SUMS-test`. '
+              printf '[Installation steps](%s)\n' "$GUIDE"
+            } >> notes.md
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+          fi

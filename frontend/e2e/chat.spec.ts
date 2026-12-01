@@ -130,7 +130,7 @@ test("a disconnected response preserves a draft with an unconfirmed delivery not
   await input.fill("잘린 연결의 합성 초안");
   await input.press("Enter");
   await expect(page.getByRole("alert").getByText("전송 또는 완료 여부를 확인하지 못했습니다")).toBeVisible();
-  await expect(page.getByText("전송 또는 완료 확인 불가", { exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "전송 또는 완료 확인 불가" })).toContainText("마지막 확인");
   await page.getByRole("button", { name: "초안으로 돌아가기" }).click();
   await expect(input).toHaveValue("잘린 연결의 합성 초안");
   expect(posts).toBe(1);
@@ -176,9 +176,9 @@ test("narrow navigation asks before leaving an active CLI, and staying keeps it 
     await page.getByRole("button", { name: "채팅방 목록 열기" }).click();
     await page.getByRole("button", { name: "계정" }).click();
     await page.getByRole("menuitem", { name: "프로필" }).click();
-    const guard = page.getByRole("complementary", { name: "실행을 중단하고 이동" });
-    await expect(guard.getByRole("heading")).toBeFocused();
-    await expect(page.getByRole("dialog")).toHaveCount(0);
+    const guard = page.getByRole("dialog", { name: "실행을 중단하고 이동" });
+    await expect(guard.getByRole("button", { name: "이 방에 머물기" })).toBeFocused();
+    await expect(page.getByRole("dialog")).toHaveCount(1);
     await guard.getByRole("button", { name: "이 방에 머물기" }).click();
     await expect(page).toHaveURL(/\/chat(?:\?|$)/);
     await page.getByRole("button", { name: "대화 사이드바 닫기" }).click();

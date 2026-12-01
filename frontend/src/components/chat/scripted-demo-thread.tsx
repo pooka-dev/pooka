@@ -11,6 +11,7 @@ import styles from "./conversation-layout.module.css";
 import { MessageList } from "./message-list";
 import { PendingMessages } from "./pending-messages";
 import { ToolApprovalDialog } from "./tool-approval-dialog";
+import { WorkspaceChatSlot } from "@/components/layout/workspace-grid";
 
 // Isolated from the ordinary CLI chat. The backend also requires the local scripted model.
 export function ScriptedDemoThread({ children }: { children: ReactNode }) {
@@ -65,6 +66,7 @@ export function ScriptedDemoThread({ children }: { children: ReactNode }) {
     >
       <div
         ref={viewport}
+        data-workspace-messages
         className={`${styles.scrollGutter} min-h-0 flex-1 overflow-y-auto py-4`}
         onScroll={(event) => {
           const box = event.currentTarget;
@@ -82,6 +84,7 @@ export function ScriptedDemoThread({ children }: { children: ReactNode }) {
           )}
         </div>
       </div>
+      <WorkspaceChatSlot />
       <footer data-workspace-footer="chat"
         className={`${styles.chatFooter} max-h-[65%] shrink-0 overflow-y-auto overscroll-contain`}>
       <div className={`${styles.readingColumn} space-y-2 py-2`}>

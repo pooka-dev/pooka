@@ -221,7 +221,7 @@ class ConversationService:
         self, *, owner: UUID, items: list[Conversation], total: int
     ) -> ConversationList:
         pending = await pending_attention(self.db, owner, limit=None)
-        priority = {"login": 0, "consent": 1, "notice": 2, "document": 3}
+        priority = {"login": 0, "captcha": 0, "consent": 1, "notice": 2, "document": 3}
         selected = {}
         for item in sorted(pending, key=lambda item: priority[item.kind]):
             selected.setdefault(item.room_id, item)

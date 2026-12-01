@@ -122,6 +122,47 @@ async def test_capture_checkpoints_approval_and_delta(database):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("skip", [False, True])
+async def test_captcha_policy_applies_to_one_occurrence(database, skip):
+    factory, room, rule = database
+    async with factory.begin() as db:
+        current = await service.get_rule(db, room.id, rule.id)
+        assert not current.skip_captcha
+        if skip:
+            await service.edit(db, current, MonitorEdit(skip_captcha=True))
+        due = current.next_due
+        await service.act(db, current, "run")
+        job = await service.claim_job(db, datetime.now(UTC))
+
+    async def challenged(*args, skip_captcha=False):
+        assert args == job and skip_captcha is skip
+        return Capture("SKIPPED_CAPTCHA") if skip_captcha else Capture("WAITING_CAPTCHA", space=45)
+
+    await service.run_job(job, factory.begin, challenged)
+    async with factory.begin() as db:
+        current = await service.get_rule(db, room.id, rule.id)
+        run = await db.get(MonitorRun, job[0])
+        assert current.baseline_id is run.source_file_id is None
+        assert current.next_due == due and current.enabled
+        items = await pending_attention(db, room.user_id)
+        if skip:
+            assert current.active_id is None and not items
+            assert current.last_status == run.status == "SKIPPED_CAPTCHA"
+        else:
+            assert [(item.kind, item.run_id) for item in items] == [("captcha", run.id)]
+            assert run.checkpoint == "browser-captcha"
+            await service.act(db, current, "resume", expected_run=run.id)
+            await db.flush()
+            await service.recover_interrupted(db, datetime.now(UTC))
+            assert run.status == "WAITING_CAPTCHA"
+            await service.act(db, current, "resume", expected_run=run.id)
+            restored = await service.claim_job(db, datetime.now(UTC))
+            assert restored[0] == run.id and restored[3] == 45
+            await service.publish(db, run.id, Capture("COLLECTED", "New notice"))
+            assert current.last_status == "BASELINE_SAVED"
+
+
+@pytest.mark.anyio
 async def test_attention_hides_consent_after_a_grant(database, monkeypatch):
     factory, room, rule = database
     monkeypatch.setattr(consent, "destination", lambda _: "https://fixture.invalid/api")

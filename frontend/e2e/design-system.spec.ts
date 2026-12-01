@@ -87,7 +87,7 @@ test("appearance settings keep the chat open and restore each group independentl
   expect((await header.boundingBox())!.width).toBeGreaterThan(735);
   await expect(sidebar).toHaveCSS("width", "287px");
   expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(36);
-  await expect(row).toHaveCSS("font-size", "14px");
+  await expect(row).toHaveCSS("font-size", "12px");
   await expect(roomHeading).toHaveText(title);
   await expect(draft).toHaveValue("확인할 납기를 작성 중입니다.");
 
@@ -139,6 +139,7 @@ test("appearance settings keep the chat open and restore each group independentl
   await expect(page.locator("html")).toHaveCSS("--pooka-action", "#174a63");
   await range("Chat line spacing", 160);
   await range("Chat text size", 18);
+  await range("Composer text size", 12);
   await expect(panel.getByText("The supplier notice confirms a revised delivery date.")).toHaveCSS("font-size", "22.5px");
   await expect(page.locator("html")).toHaveCSS("font-size", "20px");
   await expectNoHorizontalOverflow(panel);
@@ -229,6 +230,46 @@ for (const theme of ["light", "dark"] as const) {
     await expect(workbench).toBeFocused();
   });
 }
+
+test("a short stacked window keeps the composer last and switches between chat and work", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 520 });
+  await openChat(page, "light");
+  const room = await (await page.request.post("/api/conversations", { data: { title: "12월 납품 현황" } })).json();
+  await page.goto(`/chat?id=${room.id}`);
+  const input = page.getByRole("textbox", { name: "CLI input" });
+  await input.fill("전환 중에도 남는 초안");
+  const footer = page.locator('footer[data-workspace-footer="chat"]');
+  const grid = page.locator("[data-workspace-grid]");
+  await page.getByRole("button", { name: "Open document work" }).click();
+  await expect(page.getByRole("complementary", { name: "Document work" })).toBeVisible();
+  await expect(grid.locator("xpath=..")).toHaveAttribute("data-workspace-chat-slot");
+  expect((await footer.boundingBox())!.y).toBeGreaterThanOrEqual((await grid.boundingBox())!.y + (await grid.boundingBox())!.height - 1);
+
+  const more = page.getByRole("button", { name: "More chat actions" });
+  await more.click();
+  await page.getByRole("menuitem", { name: "Appearance settings" }).click();
+  const panel = page.getByRole("complementary", { name: "Appearance settings" });
+  await setValue(panel.getByRole("slider", { name: "Interface size" }), "125");
+  const view = page.getByRole("group", { name: "Chat and work view" });
+  await expect(view.getByRole("button", { name: "Work" })).toHaveAttribute("aria-pressed", "true");
+  await expect(footer).toBeHidden();
+  await panel.getByRole("button", { name: "Easier to read" }).click();
+  await expect(panel.getByRole("slider", { name: "Chat text size" })).toHaveValue("14");
+  await expect(panel.getByRole("slider", { name: "Composer text size" })).toHaveValue("13");
+  await expect(panel.getByRole("button", { name: "Easier to read" })).toHaveAttribute("aria-pressed", "true");
+  await panel.getByRole("button", { name: "Compact" }).click();
+  await expect(panel.getByRole("slider", { name: "Chat text size" })).toHaveValue("12");
+
+  await view.getByRole("button", { name: "Chat" }).click();
+  await expect(footer).toBeVisible();
+  await expect(grid).toBeHidden();
+  await expect(input).toHaveValue("전환 중에도 남는 초안");
+  await view.getByRole("button", { name: "Work" }).click();
+  await panel.getByRole("button", { name: "Restore interface defaults" }).click();
+  await expect(view).toBeHidden();
+  await expect(footer).toBeVisible();
+  await expectNoHorizontalOverflow(page.locator("html"));
+});
 
 test("a narrow schedule view resumes the same waiting occurrence once", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 600 });

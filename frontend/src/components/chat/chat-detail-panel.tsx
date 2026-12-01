@@ -12,7 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useWorkspaceGridHost } from "@/components/layout/workspace-grid";
+import { useWorkspaceGridHost, useWorkspaceLayout } from "@/components/layout/workspace-grid";
 import styles from "./conversation-layout.module.css";
 
 interface ChatDetailPanelProps {
@@ -48,6 +48,7 @@ export function ChatDetailPanel({
   const opener = useRef<HTMLElement | null>(null);
   const openerCaptured = useRef(false);
   const grid = useWorkspaceGridHost();
+  const { showWork } = useWorkspaceLayout();
   const { host, parking, attachBody, bodyFocus } = useReadingBody();
 
   const focusReader = useCallback(() => {
@@ -66,13 +67,19 @@ export function ChatDetailPanel({
       openerCaptured.current = true;
       opener.current =
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (focusOnOpen) showWork();
     }
     if (invoker) opener.current = invoker;
     const active = document.activeElement;
-    if ((opening && focusOnOpen) || (bodyFocus.current && (active === document.body || host?.contains(active))))
+    if ((opening && focusOnOpen) || (bodyFocus.current && (active === document.body || host?.contains(active)))) {
       focusReader();
-    else bodyFocus.current = null;
-  }, [bodyFocus, docked, focusOnOpen, focusReader, grid, host, invoker]);
+      // A one-at-a-time window shows the work only after this commit, so focus once more when it is visible.
+      if (opening && !sidebar.current?.contains(document.activeElement))
+        requestAnimationFrame(() => {
+          if (!sidebar.current?.contains(document.activeElement)) heading.current?.focus();
+        });
+    } else bodyFocus.current = null;
+  }, [bodyFocus, docked, focusOnOpen, focusReader, grid, host, invoker, showWork]);
 
   const close = useCallback(() => {
     if (onClose() === false) return;
@@ -98,7 +105,7 @@ export function ChatDetailPanel({
   }, [close, docked, grid]);
 
   const surface = (
-    <aside ref={sidebar} id={panelId} aria-labelledby={titleId}
+    <aside ref={sidebar} id={panelId} aria-labelledby={titleId} data-text-area="panel"
       className="bg-background relative flex min-h-0 min-w-0 shrink-0 flex-col overflow-clip"
       style={docked ? { width } : undefined}>
       <header data-workspace-toolbar="panel"

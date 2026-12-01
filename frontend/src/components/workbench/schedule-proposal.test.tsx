@@ -86,6 +86,22 @@ it.each([
   expect(screen.getByLabelText(/^업무/u)).toHaveValue(kind);
 });
 
+it("defaults to manual CAPTCHA handling and previews the selected web rule policy", async () => {
+  vi.spyOn(apiClient, "get").mockResolvedValue([]);
+  const post = vi.spyOn(apiClient, "post").mockResolvedValue({ id: "proposal" });
+  draft("매일 오전 9시에 https://example.com 공지를 확인해 줘");
+  fireEvent.change(screen.getByLabelText("예약 이름"), { target: { value: "공지 확인" } });
+  const policy = screen.getByRole("combobox", { name: /CAPTCHA가 나타나면/ });
+  expect(policy).toHaveValue("manual");
+  fireEvent.change(policy, { target: { value: "skip" } });
+  fireEvent.click(screen.getByRole("button", { name: "예약 미리보기" }));
+  expect(await screen.findByText(/CAPTCHA가 나타나면 이번 회차를 건너뜁니다/)).toBeVisible();
+  expect(post).toHaveBeenCalledWith(
+    "/workbench/conversations/room/monitors/proposals",
+    expect.objectContaining({ url: "https://example.com", skip_captcha: true }),
+  );
+});
+
 it("previews exactly the fixed items and server-projected next run in the schedule timezone", async () => {
   const next = "2026-11-26T19:00:00Z";
   const post = vi.spyOn(apiClient, "post").mockResolvedValue({ id: "proposal", next_due: next });

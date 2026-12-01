@@ -7,7 +7,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, suppress
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Literal, TypedDict
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -25,6 +25,7 @@ from app.core.exceptions import (
 )
 from app.db.models.conversation import Conversation
 from app.db.models.monitor import MonitorRule, MonitorRun
+from app.db.models.user import User
 from app.db.session import get_worker_db_context
 from app.repositories.document import open_head
 from app.schemas.monitor import (
@@ -32,6 +33,7 @@ from app.schemas.monitor import (
     MissedScheduleBatch,
     MissedScheduleBatchResult,
     MissedScheduleSelection,
+    MonitorBrowser,
     MonitorEdit,
     MonitorInput,
     NoticeScope,
@@ -88,12 +90,23 @@ async def get_rule(db: AsyncSession, room: UUID, rule_id: UUID) -> MonitorRule:
     return rule
 
 
+async def default_browser(db: AsyncSession, room: UUID) -> MonitorBrowser:
+    choice = await db.scalar(
+        select(User.monitor_browser)
+        .join(Conversation, Conversation.user_id == User.id)
+        .where(Conversation.id == room)
+    )
+    return "chrome" if choice == "chrome" else "ego-lite"
+
+
 async def create(
     db: AsyncSession, room: UUID, body: MonitorInput, *, first_due: datetime | None = None
 ) -> MonitorRule:
     await validate_task(db, room, body.task)
     if body.task and body.task.notice_scope:
         await open_head(db, room, body.task.notice_scope.workbook_id)
+    if "browser" not in body.model_fields_set and (body.task is None or body.task.kind == "web"):
+        body = body.model_copy(update={"browser": await default_browser(db, room)})
     rule = MonitorRule(
         conversation_id=room,
         **body.model_dump(mode="json", exclude={"external_consent_destination"}),
@@ -257,12 +270,15 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
         await validate_task(db, rule.conversation_id, checked.task)
     await cancel(db, rule)
     changed_scope = (
+        checked.browser,
         checked.url,
         checked.selector,
         checked.model_dump()["response_scope"],
         checked.account,
-    ) != (rule.url, rule.selector, rule.response_scope, rule.account)
+    ) != (rule.browser, rule.url, rule.selector, rule.response_scope, rule.account)
     if changed_scope:
+        if rule.last_status == "EXTERNAL_CONSENT_REQUIRED":
+            rule.last_status = "READY"
         await db.execute(
             update(MonitorRule)
             .where(MonitorRule.id == rule.id)
@@ -322,6 +338,7 @@ async def enqueue(
             .where(MonitorRule.id == rule.id, MonitorRule.active_id.is_(None))
             .values(active_id=run_id, last_status="QUEUED")
             .returning(
+                MonitorRule.browser,
                 MonitorRule.url,
                 MonitorRule.account,
                 MonitorRule.selector,
@@ -345,6 +362,7 @@ async def enqueue(
                 .astimezone(ZoneInfo(rule.timezone))
                 .date(),
                 status="QUEUED",
+                browser=claim.browser,
                 source_url=claim.url,
                 account=claim.account,
                 selector=claim.selector,
@@ -381,24 +399,22 @@ async def act(
             )
     if action == "resume":
         if expected_run is not None and rule.active_id != expected_run:
-            raise AlreadyExistsError(
-                "선택한 로그인 대기가 끝났습니다. 예약 상태를 다시 확인하세요."
-            )
+            raise AlreadyExistsError("선택한 인증 대기가 끝났습니다. 예약 상태를 다시 확인하세요.")
         run = await db.get(MonitorRun, rule.active_id) if rule.active_id else None
-        if not run or run.status != "WAITING_AUTH" or run.space_id is None:
-            raise AlreadyExistsError("로그인 확인을 기다리는 실행이 없습니다.")
+        if not run or run.status not in {"WAITING_AUTH", "WAITING_CAPTCHA"} or run.space_id is None:
+            raise AlreadyExistsError("사용자 인증을 기다리는 실행이 없습니다.")
         confirmed = await db.scalar(
             update(MonitorRun)
             .where(
                 MonitorRun.id == run.id,
-                MonitorRun.status == "WAITING_AUTH",
+                MonitorRun.status == run.status,
                 MonitorRun.lease_until > datetime.now(UTC),
             )
             .values(status="QUEUED")
             .returning(MonitorRun.id)
         )
         if not confirmed:
-            raise AlreadyExistsError("로그인 확인 시간이 만료됐습니다. 새 실행을 시작하세요.")
+            raise AlreadyExistsError("인증 대기 시간이 만료됐습니다. 새 실행을 시작하세요.")
         rule.last_status = "QUEUED"
     elif action in {"confirm", "skip"}:
         if not rule.enabled or not rule.missed_count:
@@ -540,7 +556,9 @@ async def _claim_next_job(
         await db.scalars(
             select(MonitorRun).where(
                 MonitorRun.lease_until <= now,
-                MonitorRun.status.in_(("RUNNING", "WAITING_AUTH", "SUMMARIZING", "QUEUED")),
+                MonitorRun.status.in_(
+                    ("RUNNING", "WAITING_AUTH", "WAITING_CAPTCHA", "SUMMARIZING", "QUEUED")
+                ),
             )
         )
     )
@@ -630,7 +648,9 @@ async def recover_interrupted(db: AsyncSession, started_at: datetime) -> None:
         # Reuse the same browser Space while the original authentication lease is live.
         if run.status == "QUEUED" and run.space_id is not None:
             if rule.enabled and run.lease_until and run.lease_until > started_at:
-                rule.last_status = run.status = "WAITING_AUTH"
+                rule.last_status = run.status = (
+                    "WAITING_CAPTCHA" if run.checkpoint == "browser-captcha" else "WAITING_AUTH"
+                )
                 continue
         elif rule.enabled and run.status == "QUEUED" and not run.occurrence.startswith("manual:"):
             prefix, _, remainder = run.occurrence.partition(":")
@@ -681,6 +701,11 @@ async def read_canvas(
     return Capture("COLLECTED", redacted.text)
 
 
+class CaptureOptions(TypedDict, total=False):
+    skip_captcha: bool
+    chrome_owner: UUID
+
+
 async def run_job(
     job: Job,
     sessions: Sessions = get_worker_db_context,
@@ -693,18 +718,28 @@ async def run_job(
             await process_local_task(db, run_id)
         return
     async with sessions() as db:
-        valid = await db.scalar(
-            select(MonitorRun.id)
-            .join(MonitorRule, MonitorRule.active_id == MonitorRun.id)
-            .where(
-                MonitorRun.id == run_id,
-                MonitorRun.status == "RUNNING",
-                MonitorRun.lease_until > datetime.now(UTC),
+        options = (
+            await db.execute(
+                select(MonitorRule.skip_captcha, MonitorRun.browser, Conversation.user_id)
+                .select_from(MonitorRun)
+                .join(MonitorRule, MonitorRule.active_id == MonitorRun.id)
+                .join(Conversation, Conversation.id == MonitorRule.conversation_id)
+                .where(
+                    MonitorRun.id == run_id,
+                    MonitorRun.status == "RUNNING",
+                    MonitorRun.lease_until > datetime.now(UTC),
+                )
             )
-        )
-        if not valid:
+        ).one_or_none()
+        if options is None:
             return
-    result = await (capture or capture_page)(*job)
+    capture_options: CaptureOptions = {}
+    if options.skip_captcha:
+        capture_options["skip_captcha"] = True
+    if options.browser == "chrome":
+        capture_options["chrome_owner"] = options.user_id
+    capture_page_fn = capture or capture_page
+    result = await capture_page_fn(*job, **capture_options)
     if result.status == "CANVAS_READY" and result.image is not None:
         async with sessions() as db:
             room = await db.scalar(
@@ -780,6 +815,8 @@ def _definition_revision(rule: MonitorRule) -> str:
         rule.weekday,
         rule.summary_engine,
         rule.allow_external,
+        rule.skip_captcha,
+        rule.browser,
         rule.external_consent_destination,
         rule.external_consent_at.isoformat() if rule.external_consent_at else None,
     )

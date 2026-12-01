@@ -44,11 +44,12 @@ async def capture(
     space: int | None = None,
     selector: str = "main",
     page_url: str = URL,
+    skip_captcha: bool = False,
 ) -> Capture:
     incoming = {"url": URL, "page_url": page_url, "html": {"inline": html}, "space_id": 77}
     fixture = browser_shim.fixture(incoming, lambda reference: reference["inline"].encode())
     with browser_shim.ego_browser(fixture, tmp_path):
-        return await browser.capture_page(uuid4(), URL, selector, space)
+        return await browser.capture_page(uuid4(), URL, selector, space, skip_captcha=skip_captcha)
 
 
 @pytest.mark.anyio
@@ -82,6 +83,44 @@ async def test_visit_ending_on_another_address_waits_for_the_user(tmp_path: Path
     login = "https://vendor.example/login"
     result = await capture(tmp_path, "<main>공통 제목</main>", page_url=login)
     assert result == Capture("WAITING_AUTH", space=77)
+
+
+CAPTCHA_FRAME = '<iframe src="https://www.google.com/recaptcha/api2/anchor"></iframe>'
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("html", "skip", "expected"),
+    [
+        ("<main>Verify" + CAPTCHA_FRAME + "</main>", False, Capture("WAITING_CAPTCHA", space=77)),
+        ("<main>Verify" + CAPTCHA_FRAME + "</main>", True, Capture("SKIPPED_CAPTCHA")),
+        ("<input type=password>" + CAPTCHA_FRAME, True, Capture("WAITING_AUTH", space=77)),
+        (
+            "<main>Notice</main><footer>" + CAPTCHA_FRAME + "</footer>",
+            True,
+            Capture("COLLECTED", "Notice"),
+        ),
+        (
+            "<main>Notice<footer>" + CAPTCHA_FRAME + "</footer></main>",
+            True,
+            Capture("COLLECTED", "Notice"),
+        ),
+        (
+            "<main>Notice<div hidden>" + CAPTCHA_FRAME + "</div></main>",
+            True,
+            Capture("COLLECTED", "Notice"),
+        ),
+        (
+            "<main>Notice</main><dialog open>" + CAPTCHA_FRAME + "</dialog>",
+            False,
+            Capture("WAITING_CAPTCHA", space=77),
+        ),
+    ],
+)
+async def test_challenge_policy_only_applies_to_visible_work_page_challenges(
+    tmp_path: Path, html: str, skip: bool, expected: Capture
+) -> None:
+    assert await capture(tmp_path, html, skip_captcha=skip) == expected
 
 
 @pytest.mark.anyio

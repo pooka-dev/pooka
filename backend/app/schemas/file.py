@@ -14,6 +14,8 @@ class FileUploadResponse(BaseSchema):
     mime_type: str
     size: int
     file_type: str
+    # Text extracted on this device; the chat composer masks it with the message before sending.
+    parsed_text: str | None = None
 
 
 class FileInfo(FileUploadResponse):

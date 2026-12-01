@@ -14,7 +14,7 @@ from app.services.monitoring import consent
 
 
 class AttentionItem(BaseModel):
-    kind: Literal["login", "consent", "document", "notice"]
+    kind: Literal["login", "captcha", "consent", "document", "notice"]
     room_id: UUID
     room_title: str | None
     run_id: UUID
@@ -55,7 +55,7 @@ async def pending_attention(
         base.where(
             (
                 (MonitorRule.active_id == MonitorRun.id)
-                & (MonitorRun.status == "WAITING_AUTH")
+                & MonitorRun.status.in_(("WAITING_AUTH", "WAITING_CAPTCHA"))
                 & MonitorRun.space_id.is_not(None)
                 & (MonitorRun.lease_until > now)
             )
@@ -81,6 +81,7 @@ async def pending_attention(
                 AttentionItem(
                     kind={
                         "WAITING_AUTH": "login",
+                        "WAITING_CAPTCHA": "captcha",
                         "NOTICE_CONFIRMATION_REQUIRED": "notice",
                         "EXTERNAL_CONSENT_REQUIRED": "consent",
                     }[status],

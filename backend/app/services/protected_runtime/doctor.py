@@ -1,4 +1,4 @@
-"""Local CLI diagnostics. Never launch login or send a test prompt."""
+"""Local CLI diagnostics. Never launch login or send a test prompt; sign-in lives in cli_account."""
 
 import asyncio
 import json
@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.exceptions import ExternalServiceError
 from app.schemas.runtime import CliEffort, CliEngine
+from app.services.monitoring import chrome
 from app.services.protected_runtime.chat_models import CLI_MODELS
 from app.services.protected_runtime.cli import CliRequest
 from app.services.protected_runtime.connection import LocalModelConfig, loopback
@@ -31,6 +32,7 @@ from pipeline.runtime.cli import codex_efforts, codex_supports_fast, discover_cl
 _CATALOG = {
     "claude": ("Claude Code", "claude", "https://code.claude.com/docs/en/setup"),
     "codex": ("Codex CLI", "codex", "https://developers.openai.com/codex/cli/"),
+    "chrome": ("Google Chrome", "chrome", "https://www.google.com/chrome/"),
     "ego-lite": ("ego lite", "ego-browser", "https://lite.ego.app/"),
 }
 
@@ -179,6 +181,18 @@ async def _cli(
     engine: str, *, executable: str | None = None, probe_catalog: bool = True
 ) -> RuntimeInfo:
     label, command, url = _CATALOG[engine]
+    if engine == "chrome":
+        installed = bool(chrome.executable())
+        return RuntimeInfo(
+            id=engine,
+            label=label,
+            installed=installed,
+            available=installed,
+            location="local",
+            auth="not_required",
+            install_url=url,
+            detail="Chrome 업무 프로필" if installed else "Chrome 설치 필요",
+        )
     path = executable or (resolve_cli(command) if engine in CLI_MODELS else shutil.which(command))
     base = RuntimeInfo(
         id=engine,
@@ -215,7 +229,7 @@ async def _cli(
             code, msg = await _probe(path, "login", "status")
             if code or "logged in using chatgpt" not in msg.lower():
                 base.auth = "not_configured"
-                base.detail = "codex login으로 ChatGPT 계정에 로그인하세요."
+                base.detail = "Codex 계정 연결이 필요합니다. 연결을 눌러 ChatGPT 계정으로 로그인하세요."
                 return base
             base.auth = "configured"
         elif engine == "claude":
@@ -260,7 +274,7 @@ async def _cli(
                 base.auth = "configured"
             else:
                 base.auth = "not_configured"
-                base.detail = "claude auth login으로 Claude 구독 계정에 로그인하세요."
+                base.detail = "Claude Code 계정 연결이 필요합니다. 연결을 눌러 Claude 구독 계정으로 로그인하세요."
         if probe_catalog and base.auth == "configured" and engine in {"codex", "claude"}:
             base.models = await _model_catalog(engine, path)
             base.model = next((model.id for model in base.models if model.default), None)

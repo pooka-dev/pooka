@@ -127,6 +127,7 @@
       "systemSans": "System sans serif",
       "systemSerif": "System serif",
       "size": "Chat text size",
+      "composerSize": "Composer text size",
       "lineHeight": "Chat line spacing",
       "customFont": "Custom font",
       "localFont": "Installed font family",
@@ -136,6 +137,20 @@
       "preview": "Text preview",
       "previewSentence": "The supplier notice confirms a revised delivery date.",
       "reset": "Restore chat defaults"
+    },
+    "textSize": {
+      "title": "Text size by area",
+      "description": "Each area keeps its own size. Interface size scales all of them. A preset also sets the chat and composer sizes.",
+      "presets": "Text preset",
+      "compact": "Compact",
+      "comfortable": "Easier to read",
+      "roomList": "Room list",
+      "fileList": "Work file list",
+      "panel": "Work panels",
+      "widget": "Inline widgets",
+      "status": "Chat status and supporting text",
+      "code": "CLI and code output",
+      "reset": "Restore text size defaults"
     },
     "workspaceLayout": {
       "title": "Conversation list",

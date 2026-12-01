@@ -12,7 +12,8 @@ export type PreviewWidth = (typeof widths)[number];
 interface GalleryToolbarProps {
   locale: GalleryLocale;
   theme: GalleryTheme;
-  width: PreviewWidth;
+  /** Null hides the width control for stories that size their own frame. */
+  width: PreviewWidth | null;
   onLocaleChange: (value: GalleryLocale) => void;
   onThemeChange: (value: GalleryTheme) => void;
   onWidthChange: (value: PreviewWidth) => void;
@@ -45,7 +46,7 @@ export function GalleryToolbar({
           </Button>
         ))}
       </fieldset>
-      <Label className="flex min-w-0 flex-wrap items-center gap-2">
+      {width !== null && <Label className="flex min-w-0 flex-wrap items-center gap-2">
         {t("width")}
         <select
           className="ds-control ds-control-text bg-card min-h-8 rounded-md border px-2"
@@ -58,7 +59,7 @@ export function GalleryToolbar({
             </option>
           ))}
         </select>
-      </Label>
+      </Label>}
       <Label className="flex min-w-0 items-center gap-2">
         <span className="sr-only">{t("language")}</span>
         <select

@@ -1,11 +1,16 @@
 .grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(min(18rem, 43%), 34%, 38rem);
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
 
-.grid:has(.tools:empty) {
-  grid-template-columns: minmax(0, 1fr);
+/* Only a non-empty work grid in the frame's own slot takes a column; on the stacked chat page it sits in the chat. */
+.grid:has(> .slot > .tools:not(:empty)) {
+  grid-template-columns: minmax(0, 1fr) clamp(min(18rem, 43%), 34%, 38rem);
+}
+
+.slot {
+  display: contents;
 }
 
 .tools {
@@ -26,14 +31,30 @@
   border-block-start: 1px solid var(--workspace-divider);
 }
 
-@media (max-width: 35rem) {
-  .grid:has(.tools:not(:empty)) {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) minmax(0, 42%);
-  }
+/* Set from the frame width and interface size when chat and a work panel no longer fit side by side. */
+.grid[data-tools-stacked]:has(> .slot > .tools:not(:empty)) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 42%);
+}
 
-  .tools {
-    border-inline-start: 0;
-    border-block-start: 1px solid var(--workspace-divider);
-  }
+.grid[data-tools-stacked] .tools {
+  border-inline-start: 0;
+  border-block-start: 1px solid var(--workspace-divider);
+}
+
+/* Stacked on the chat page: the work grid takes most of the space between the messages and the composer. */
+:global([data-workspace-chat-slot]) > .tools:not(:empty) {
+  flex: 1.5 1 0%;
+  border-inline-start: 0;
+  border-block-start: 1px solid var(--workspace-divider);
+}
+
+/* Focus: when the window is also too short, one of chat and work fills the column. Both stay mounted. */
+:global([data-workspace-arrangement="focus"]:not([data-workspace-front="chat"])):has(.tools:not(:empty))
+  :global(:is([data-workspace-messages], [data-workspace-footer="chat"])) {
+  display: none;
+}
+
+:global([data-workspace-arrangement="focus"][data-workspace-front="chat"]) .tools {
+  display: none;
 }
