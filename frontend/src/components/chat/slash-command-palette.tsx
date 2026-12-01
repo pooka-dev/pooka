@@ -41,7 +41,7 @@ export function SlashCommandPalette({
 
   return (
     <div className="border-foreground/10 bg-popover absolute bottom-full left-0 mb-2 w-full max-w-md overflow-hidden rounded-xl border shadow-lg">
-      <div className="border-foreground/8 text-foreground/55 flex items-center justify-between border-b px-3 py-1.5 font-mono text-[10px] tracking-wider uppercase">
+      <div className="border-foreground/8 text-foreground/55 flex items-center justify-between border-b px-3 py-1.5 text-meta">
         <span>{ui("Commands")}</span>
         <span className="hidden sm:inline">↑↓ to navigate · ↵ to run · esc to dismiss</span>
       </div>

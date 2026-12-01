@@ -436,7 +436,7 @@ it("switches between the exact runner input and the original without resending",
   fireEvent.click(comparison.getByRole("button", { name: "원문" }));
   expect(comparison.getByRole("region", { name: "원문" }).textContent).toBe("공지 일정을 정리해 줘");
   expect(comparison.queryByText(preparedInput)).toBeNull();
-  fireEvent.keyDown(comparison.getByRole("button", { name: "원문", exact: true }), { key: "Escape" });
+  fireEvent.keyDown(comparison.getByRole("button", { name: /^원문$/ }), { key: "Escape" });
   await waitFor(() => expect(trigger).toHaveFocus());
   fireEvent.click(trigger);
   expect(await screen.findByRole("button", { name: "가명 전송값" })).toHaveAttribute("aria-pressed", "true");
@@ -607,7 +607,7 @@ it("uses the saved room selection and skips recent context for only one send", a
   );
   const input = await screen.findByLabelText("CLI 입력");
   const { settings, option } = await openRecentContext(1);
-  expect(settings).toHaveTextContent("Codex · 높음");
+  expect(settings).toHaveTextContent("Codex · Default (gpt-6.2-astra) · 높음");
   expect(option).toBeChecked();
   fireEvent.click(option);
   expect(settings).not.toHaveTextContent("최근 대화 포함");
@@ -634,6 +634,26 @@ it("uses the saved room selection and skips recent context for only one send", a
   expect((await openRecentContext(2)).option).toBeChecked();
 });
 
+it("follows the runner's current model and supported effort with a saved Default choice", async () => {
+  vi.mocked(apiClient.get)
+    .mockImplementationOnce(async () => ({
+      ...doctor,
+      runtimes: [{ ...doctor.runtimes[1], model: "next-model", legacy_model: "old-model", models: [
+        { id: "next-model", label: "Next model", efforts: ["medium"], default_effort: "medium" },
+        { id: "old-model", label: "Old model", efforts: ["high"], default_effort: "high" },
+      ] }],
+    }))
+    .mockImplementationOnce(async () => ({ messages: [], preferences: { engine: "codex", model: "default", effort: "high" } }));
+  render(<QueryClientProvider client={new QueryClient()}>
+    <CliThread initialRoom={room} createRoom={vi.fn()}>{null}</CliThread>
+  </QueryClientProvider>);
+  const controls = await screen.findByRole("button", { name: /Codex · Default \(Next model\) · 보통/ });
+  expect(controls).toBeEnabled();
+  fireEvent.change(screen.getByLabelText("CLI 입력"), { target: { value: "새 기본 모델로 보낼 초안" } });
+  fireEvent.click(screen.getByRole("button", { name: "Codex로 보내기" }));
+  await waitFor(() => expect(sent[0]).toMatchObject({ engine: "codex", model: "next-model", effort: "medium" }));
+});
+
 it("does not switch or dispatch when a saved runner is unavailable", async () => {
   vi.mocked(apiClient.get)
     .mockImplementationOnce(async () => ({
@@ -658,7 +678,7 @@ it("does not switch or dispatch when a saved runner is unavailable", async () =>
   fireEvent.keyDown(input, { key: "Enter" });
   expect(posts).toBe(0);
   expect(input).toHaveValue("보낼 초안");
-  fireEvent.click(screen.getByRole("button", { name: /실행기 설정 Claude Code · 보통/ }));
+  fireEvent.click(screen.getByRole("button", { name: /실행기 설정 Claude Code.* · 보통/ }));
   fireEvent.change(screen.getByRole("combobox", { name: "실행기" }), {
     target: { value: "codex" },
   });
@@ -666,6 +686,7 @@ it("does not switch or dispatch when a saved runner is unavailable", async () =>
     expect(apiClient.put).toHaveBeenCalledWith(`/workbench/runtime/rooms/${room}/cli-preferences`, {
       engine: "codex",
       effort: "medium",
+      model: "default",
     }),
   );
   expect(posts).toBe(0);

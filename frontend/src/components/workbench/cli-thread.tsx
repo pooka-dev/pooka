@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import { ChatDetailPanel } from "@/components/chat/chat-detail-panel";
 import { cliEventStream, type CliQuestionData, type CliStatus } from "@/lib/cli-agui";
 import {
+  DEFAULT_CLI_MODEL_PREFERENCE,
   readCliChat,
   saveCliChatPreference,
   type CliChatPreference,
@@ -70,6 +71,7 @@ type CliTranscript = { messages: CliMessage[]; preferences?: CliChatPreference |
 type Submission = InputDestination & {
   text: string;
   savePreference: boolean;
+  preferenceModel?: string;
   selection?: { id: string; fragment: number };
   liveInput: boolean;
   original?: string;
@@ -173,6 +175,7 @@ export function CliThread({
   return (
     <InteractiveThread
       initialRoom={openedRoom}
+      currentRoom={initialRoom}
       createRoom={createRoom}
       queueMemory={queueMemory}
       roomTitle={roomTitle}
@@ -193,6 +196,7 @@ export function CliThread({
 function InteractiveThread({
   savedMessages = EMPTY_ROOM_MESSAGES,
   initialRoom,
+  currentRoom,
   history,
   initialPreference,
   engines,
@@ -205,6 +209,7 @@ function InteractiveThread({
   doctorError,
   refresh,
 }: CliThreadProps & {
+  currentRoom: string | null;
   history: CliMessage[];
   initialPreference: CliChatPreference | null;
   engines: RuntimeInfo[];
@@ -214,6 +219,7 @@ function InteractiveThread({
 }) {
   const ui = useWorkspaceText();
   const activeRoom = useRef(initialRoom);
+  if (currentRoom && !activeRoom.current) activeRoom.current = currentRoom;
   const create = useRef(createRoom);
   create.current = createRoom;
   const creatingRoom = useRef<Promise<string> | null>(null);
@@ -244,13 +250,17 @@ function InteractiveThread({
   const runtimeChoice = available.find((item) => item.id === engine);
   const catalog = runtimeChoice?.models;
   const defaultModel = catalog?.find((entry) => entry.id === runtimeChoice?.model);
-  const legacyModel = preference && defaultModel && !defaultModel.efforts.includes(preference.effort)
+  const followsDefault = preference?.model === DEFAULT_CLI_MODEL_PREFERENCE;
+  const legacyModel = preference && !preference.model && defaultModel && !defaultModel.efforts.includes(preference.effort)
     ? catalog?.find((entry) => entry.id === runtimeChoice?.legacy_model && entry.efforts.includes(preference.effort))
     : undefined;
-  const model = preference?.model ?? legacyModel?.id ?? defaultModel?.id;
+  const model = (followsDefault ? undefined : preference?.model) ?? legacyModel?.id ?? defaultModel?.id;
+  const defaultSelected = followsDefault || (!preference?.model && !legacyModel);
   const selectedModel = catalog?.find((item) => item.id === model);
   const fast = engine === "codex" && selectedModel?.fast === true && preferFast;
-  const effort = preference?.effort ?? selectedModel?.default_effort ??
+  const savedEffort = followsDefault && selectedModel && preference && !selectedModel.efforts.includes(preference.effort)
+    ? undefined : preference?.effort;
+  const effort = savedEffort ?? selectedModel?.default_effort ??
     (selectedModel?.efforts.includes("medium") ? "medium" : selectedModel?.efforts[0]) ?? "medium";
   const ready = !checking && !doctorError && !!runtimeChoice &&
     (!catalog?.length || selectedModel?.efforts.includes(effort) === true);
@@ -300,7 +310,7 @@ function InteractiveThread({
           }
           init.signal?.throwIfAborted();
           if (pick.savePreference) {
-            const next = { engine: pick.engine, effort: pick.effort, ...(pick.model ? { model: pick.model } : {}) };
+            const next = { engine: pick.engine, effort: pick.effort, model: pick.preferenceModel };
             setPreference(next);
             persistPreference(room, next);
           }
@@ -490,6 +500,8 @@ function InteractiveThread({
         (item) => item.id === destination.engine && item.live_input === true,
       ),
       savePreference: !activeRoom.current || !preference || preferenceError,
+      preferenceModel: defaultSelected && destination.engine === engine && destination.model === model
+        ? DEFAULT_CLI_MODEL_PREFERENCE : destination.model ?? undefined,
     };
     if (fromQueue) runtime.thread.append(text);
     else {
@@ -585,7 +597,8 @@ function InteractiveThread({
     if (!messages || !composer || typeof ResizeObserver === "undefined") return;
     // WebKit only reserves the gutter on the scrolling element with styled scrollbars.
     const alignComposer = () => {
-      composer.style.paddingInlineEnd = `${Math.max(0, composer.clientWidth - messages.clientWidth)}px`;
+      const gutter = messages.hidden ? 0 : Math.max(0, composer.clientWidth - messages.clientWidth);
+      composer.style.paddingInlineEnd = `${gutter}px`;
     };
     alignComposer();
     const observer = new ResizeObserver(alignComposer);
@@ -652,6 +665,7 @@ function InteractiveThread({
     </div>
   );
 
+  const empty = !activeRoom.current && !current && !savedMessages.length;
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       {toolbar && createPortal(
@@ -663,17 +677,18 @@ function InteractiveThread({
         />,
         toolbar,
       )}
-      <ThreadPrimitive.Root className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <ThreadPrimitive.Root className={`flex min-h-0 min-w-0 flex-1 flex-col ${empty ? "justify-center overflow-y-auto" : ""}`}>
         <ThreadPrimitive.Viewport
           ref={viewport}
           role="region"
           aria-label={ui("채팅 메시지")}
           tabIndex={0}
           scrollToBottomOnRunStart={false}
+          hidden={empty}
           className={`${layout.scrollGutter} focus-visible:outline-ring min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain py-4 focus-visible:outline-2 focus-visible:-outline-offset-2`}
         >
           <div data-reading-column="messages" className={`${layout.readingColumn} space-y-4`}>
-            {children}
+            {!empty && children}
             <RoomTimeline saved={savedMessages} historyTimes={historyTimes} />
           </div>
         </ThreadPrimitive.Viewport>
@@ -693,7 +708,7 @@ function InteractiveThread({
           />
         )}
         <footer ref={composerViewport} data-workspace-footer="chat"
-          className={`${layout.chatFooter} ${layout.scrollGutter} max-h-[65%] shrink-0 overflow-y-auto overscroll-contain`}>
+          className={`${empty ? "max-h-full" : `${layout.chatFooter} max-h-[65%]`} ${layout.scrollGutter} shrink-0 overflow-y-auto overscroll-contain`}>
           <div data-reading-column="composer" className={`${layout.readingColumn} min-w-0 space-y-2 py-2`}>
             <ThreadPrimitive.ScrollToBottom
               asChild
@@ -745,6 +760,9 @@ function InteractiveThread({
               <Button type="button" variant="outline" onClick={refresh}>{ui("실행 환경 점검")}
               </Button>
             )}
+            {empty && ready && <p className="text-meta text-muted-foreground flex items-center gap-1.5 px-2">
+              <span className="bg-status-success size-1.5 rounded-full" aria-hidden="true" />{ui("{0} 연결됨", [runnerLabel(engine)])}
+            </p>}
             {!ready && (
               <div className="text-meta text-muted-foreground px-2 py-1 wrap-anywhere" role="status">
                 {checking ? (
@@ -810,6 +828,7 @@ function InteractiveThread({
               engines={available}
               engine={engine}
               model={model}
+              defaultSelected={defaultSelected}
               effort={effort}
               fast={fast}
               onFast={setPreferFast}
@@ -831,15 +850,15 @@ function InteractiveThread({
               onRecent={setIncludeRecent}
               onEngine={(id) => {
                 const next = available.find((item) => item.id === id);
-                const item = next?.models?.find((entry) => entry.default);
-                choosePreference({ engine: id, model: item?.id, effort: item?.default_effort ?? item?.efforts[0] ?? effort });
+                const item = next?.models?.find((entry) => entry.id === next.model);
+                choosePreference({ engine: id, model: DEFAULT_CLI_MODEL_PREFERENCE, effort: item?.default_effort ?? item?.efforts[0] ?? effort });
               }}
               onModel={(id) => {
-                const item = catalog?.find((entry) => entry.id === id);
-                if (item) choosePreference({ engine, model: id,
+                const item = id ? catalog?.find((entry) => entry.id === id) : defaultModel;
+                if (item) choosePreference({ engine, model: id || DEFAULT_CLI_MODEL_PREFERENCE,
                   effort: item.efforts.includes(effort) ? effort : item.default_effort ?? item.efforts[0] ?? effort });
               }}
-              onEffort={(value) => choosePreference({ engine, model, effort: value })}
+              onEffort={(value) => choosePreference({ engine, model: defaultSelected ? DEFAULT_CLI_MODEL_PREFERENCE : model, effort: value })}
               preparing={preparing}
               plan={plan}
               onClosePlan={() => setPlan(null)}
@@ -848,6 +867,7 @@ function InteractiveThread({
               onQueued={showQueuedInput}
               runStatus={runStatus}
             />
+            {empty && children}
           </div>
         </footer>
       </ThreadPrimitive.Root>
@@ -859,6 +879,7 @@ function Composer({
   engines,
   engine,
   model,
+  defaultSelected,
   effort,
   fast,
   onFast,
@@ -889,6 +910,7 @@ function Composer({
   engines: RuntimeInfo[];
   engine: string;
   model?: string;
+  defaultSelected: boolean;
   effort: Effort;
   fast: boolean;
   onFast: (enabled: boolean) => void;
@@ -964,9 +986,10 @@ function Composer({
     : canEnqueue ? ui("대기열에 추가")
     : fallback.ordinary ? ui("{0}로 일반 메시지 보내기", [label || "CLI"])
     : label ? ui("{0}로 보내기", [label]) : ui("CLI에 보내기");
+  const protection = selectedEngine?.location === "external" && !localSchedule;
   const scope = localSchedule ? ui("POOKA에서 예약 요청을 확인합니다.")
     : canEnqueue ? ui("대기 메시지는 현재 응답을 저장한 뒤 순서대로 보냅니다.")
-    : selectedEngine?.location === "external" ? ui("외부 추론 · 탐지한 개인정보는 기기에서 가명처리") : "";
+    : "";
 
   function submit(explicitMessage?: string) {
     if (!canSubmit) return;
@@ -1007,7 +1030,7 @@ function Composer({
           id="cli-message-input"
           className="text-composer-content placeholder:text-muted-foreground focus-visible:outline-ring min-h-10 max-h-36 w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2"
           aria-label={ui("CLI 입력")}
-          aria-describedby={scope ? "cli-composer-scope" : undefined}
+          aria-describedby={[protection ? "cli-composer-protection" : "", scope ? "cli-composer-scope" : ""].filter(Boolean).join(" ") || undefined}
           cancelOnEscape={false}
           placeholder={ui("에이전트에게 보낼 메시지")}
           submitMode={!active && !fallback.ordinary && canSubmit ? "enter" : "none"}
@@ -1033,6 +1056,7 @@ function Composer({
             engine={engine}
             engineLabel={label}
             model={model}
+            defaultSelected={defaultSelected}
             onModelChange={onModel}
             effort={effort}
             fast={fast}
@@ -1073,6 +1097,9 @@ function Composer({
             )}
           </div>
         </div>
+        {protection && <p id="cli-composer-protection" className="text-status-success bg-status-success/10 text-meta mx-1 mb-0.5 flex w-fit max-w-full items-center gap-1.5 rounded-md px-2 py-1">
+          <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />{ui("탐지한 개인정보를 기기에서 가명처리")}
+        </p>}
         <div id={filePanelId} hidden={!showFilePanel} className="border-workspace-divider border-t px-2 pt-2">
           <FilePseudonymPanel resolveRoom={resolveFileRoom} />
         </div>

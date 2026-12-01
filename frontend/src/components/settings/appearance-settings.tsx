@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
+import { useRef } from "react";
 import { ThemeToggle } from "@/components/theme";
 import { darkThemeColors } from "@/components/theme/dark-themes";
 import { useColorScheme } from "@/components/theme/use-color-scheme";
@@ -39,6 +40,7 @@ export function AppearanceSettings() {
   const t = useTranslations("appearance");
   const view = useWorkspaceViewStore();
   const { ready, setView } = view;
+  const accentInput = useRef<HTMLInputElement>(null);
   const mode = useColorScheme(view.theme);
   const themeAccent = mode === "dark" ? darkThemeColors(view.darkTheme)?.accent ?? "#ededed" : "#0d0d0d";
   const reset = (values: Parameters<typeof setView>[0], label: string) => (
@@ -95,13 +97,16 @@ export function AppearanceSettings() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="text-body flex flex-wrap items-center gap-3 font-medium">
               {t("interface.accent")}
-              <input type="color" className="focus-visible:outline-ring size-9 rounded-sm focus-visible:outline-2"
+              <input ref={accentInput} type="color" className="focus-visible:outline-ring size-9 rounded-sm focus-visible:outline-2"
                 value={view.accent === "default" ? themeAccent : view.accent}
                 disabled={!ready} onChange={(event) => setView({ accent: event.currentTarget.value })} />
             </label>
             {view.accent !== "default" && (
               <Button type="button" size="compact" variant="outline" disabled={!ready}
-                onClick={() => setView({ accent: "default" })}>
+                onClick={() => {
+                  setView({ accent: "default" });
+                  accentInput.current?.focus();
+                }}>
                 {t("interface.resetAccent")}
               </Button>
             )}

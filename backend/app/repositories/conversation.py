@@ -12,7 +12,41 @@ from sqlalchemy.orm import selectinload, with_expression
 
 from app.db.models import CliTurn
 from app.db.models.conversation import Conversation, Message, ToolCall
+from app.db.models.document import DocumentRun, WorkbookHead
 from app.db.models.user import User
+from app.services.protected_runtime.models import RoomCliPreferences
+
+
+async def list_room_engines(db: AsyncSession, *, room_ids: list[UUID]) -> dict[UUID, str | None]:
+    last_turn = (
+        select(CliTurn.engine)
+        .where(CliTurn.conversation_id == Conversation.id)
+        .order_by(CliTurn.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    rows = await db.execute(
+        select(Conversation.id, func.coalesce(RoomCliPreferences.engine, last_turn))
+        .outerjoin(RoomCliPreferences, RoomCliPreferences.conversation_id == Conversation.id)
+        .where(Conversation.id.in_(room_ids))
+    )
+    return dict(rows.tuples().all())
+
+
+async def recent_approved_workbook(db: AsyncSession, *, owner: UUID) -> DocumentRun | None:
+    return await db.scalar(
+        select(DocumentRun)
+        .join(Conversation, Conversation.id == DocumentRun.conversation_id)
+        .join(
+            WorkbookHead,
+            (WorkbookHead.conversation_id == DocumentRun.conversation_id)
+            & (WorkbookHead.workbook_id == DocumentRun.workbook_id)
+            & (WorkbookHead.current_file_id == DocumentRun.draft_file_id),
+        )
+        .where(Conversation.user_id == owner, DocumentRun.status == "APPROVED")
+        .order_by(DocumentRun.updated_at.desc(), DocumentRun.id.desc())
+        .limit(1)
+    )
 
 
 def _message_count(

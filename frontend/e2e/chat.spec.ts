@@ -30,7 +30,7 @@ test("the destination button and Enter each send a single CLI message", async ({
   const selected = page.getByRole("combobox", { name: "실행기", exact: true });
   await expect(selected).toHaveValue("claude");
   await expect(selected.locator("option")).toHaveCount(2);
-  await expect(page.getByLabel("노력 수준")).toHaveValue("medium");
+  await expect(page.getByRole("group", { name: "노력 수준" }).getByRole("button", { name: "보통", pressed: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(runtimeSettings).toBeFocused();
   await expect(send).toBeDisabled();
@@ -202,12 +202,13 @@ test("the language preference updates chat and settings without remounting the r
   const roomUrl = page.url();
   const draft = "검토기한 2026-12-01";
   await page.getByRole("textbox", { name: "CLI 입력" }).fill(draft);
-  await page.getByRole("button", { name: "화면 표시 설정", exact: true }).click();
+  await page.getByRole("button", { name: "채팅 더 보기", exact: true }).click();
+  await page.getByRole("menuitem", { name: "화면 표시 설정", exact: true }).click();
   await page.getByRole("combobox", { name: "언어", exact: true }).selectOption("en");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(page.getByRole("complementary", { name: "Appearance settings" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Appearance settings", exact: true })).toBeFocused();
+  await expect(page.getByRole("button", { name: "More chat actions", exact: true })).toBeFocused();
   await expect(page.getByRole("textbox", { name: "CLI input" })).toHaveValue(draft);
   await expect(page.locator("[data-chat-room-heading]")).toHaveText(room.title);
   await expect(page).toHaveURL(roomUrl);
@@ -232,7 +233,8 @@ test("the language preference updates chat and settings without remounting the r
   try {
     await page.getByRole("button", { name: "Send to Claude Code", exact: true }).click();
     await expect(page.getByRole("button", { name: "Stop run", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Appearance settings", exact: true }).click();
+    await page.getByRole("button", { name: "More chat actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Appearance settings", exact: true }).click();
     await page.getByRole("combobox", { name: "Language", exact: true }).selectOption("ko");
     await expect(page.locator("html")).toHaveAttribute("lang", "ko");
     await page.keyboard.press("Escape");

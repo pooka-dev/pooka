@@ -37,7 +37,7 @@ export function AskUserResult({ args, resultText }: { args: unknown; resultText:
   return (
     <div className="space-y-2.5 py-1">
       <div>
-        <p className="text-foreground/55 font-mono text-[10px] tracking-wider uppercase">
+        <p className="text-foreground/55 text-meta">
           {questions.length > 1 ? "Questions" : "Question"}
         </p>
         {questions.length > 0 ? (

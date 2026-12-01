@@ -3,7 +3,7 @@ from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -21,9 +21,12 @@ class AttentionItem(BaseModel):
     title: str
     occurred_at: datetime
     rule_id: UUID | None = None
+    changed_cells: int = 0
 
 
-async def pending_attention(db: AsyncSession, owner: UUID) -> list[AttentionItem]:
+async def pending_attention(
+    db: AsyncSession, owner: UUID, *, limit: int | None = 100
+) -> list[AttentionItem]:
     now = datetime.now(UTC)
     recent = aliased(MonitorRun)
     latest_run = (
@@ -89,7 +92,7 @@ async def pending_attention(db: AsyncSession, owner: UUID) -> list[AttentionItem
                     occurred_at=created_at,
                 )
             )
-            if len(pending) == 100:
+            if limit is not None and len(pending) == limit:
                 break
     finally:
         await schedules.close()
@@ -100,6 +103,7 @@ async def pending_attention(db: AsyncSession, owner: UUID) -> list[AttentionItem
             DocumentRun.id,
             DocumentRun.workbook_filename,
             DocumentRun.created_at,
+            func.json_array_length(DocumentRun.changes),
         )
         .join(Conversation, Conversation.id == DocumentRun.conversation_id)
         .join(
@@ -113,7 +117,7 @@ async def pending_attention(db: AsyncSession, owner: UUID) -> list[AttentionItem
             DocumentRun.status.in_(("DRAFT_READY", "REVIEW_REQUIRED")),
         )
         .order_by(DocumentRun.updated_at.desc(), DocumentRun.id.desc())
-        .limit(100)
+        .limit(limit)
     )
     return pending + [
         AttentionItem(
@@ -123,6 +127,7 @@ async def pending_attention(db: AsyncSession, owner: UUID) -> list[AttentionItem
             run_id=run,
             title=filename,
             occurred_at=created_at,
+            changed_cells=cells or 0,
         )
-        for room, title, run, filename, created_at in documents
+        for room, title, run, filename, created_at, cells in documents
     ]

@@ -1,7 +1,7 @@
 "use client";
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { useConversations } from "@/hooks";
 import { Button, Input, Skeleton } from "@/components/ui";
@@ -14,15 +14,18 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { useChatSidebarStore, useCliRunGuardStore } from "@/stores";
+import type { ConversationView } from "@/stores/chat-sidebar-store";
 import {
   Archive,
   ArchiveRestore,
   Clock,
+  Code2,
   MessageSquare,
   Ellipsis,
   Pencil,
   Share2,
   SquarePen,
+  Sparkles,
   Trash2,
   type LucideIcon,
 } from "lucide-react";
@@ -38,6 +41,7 @@ import styles from "./conversation-layout.module.css";
 interface ConversationItemProps {
   conversation: Conversation;
   isActive: boolean;
+  running?: boolean;
   onSelect: () => void;
   onDelete: () => void;
   onArchive: () => void;
@@ -46,9 +50,20 @@ interface ConversationItemProps {
   onShare: (opener: HTMLButtonElement | null) => void;
 }
 
+function relativeRoomTime(value: string, locale: string) {
+  const seconds = Math.floor((new Date(value).getTime() - Date.now()) / 1000);
+  if (!Number.isFinite(seconds)) return "";
+  const format = new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "short" });
+  if (Math.abs(seconds) < 60) return format.format(0, "second");
+  if (Math.abs(seconds) < 3600) return format.format(Math.trunc(seconds / 60), "minute");
+  if (Math.abs(seconds) < 86400) return format.format(Math.trunc(seconds / 3600), "hour");
+  return format.format(Math.trunc(seconds / 86400), "day");
+}
+
 function ConversationItem({
   conversation,
   isActive,
+  running,
   onSelect,
   onDelete,
   onArchive,
@@ -59,6 +74,7 @@ function ConversationItem({
   const ui = useWorkspaceText();
   const t = useTranslations("chat");
   const ko = useLocale() === "ko";
+  const descriptionId = useId();
   const [isEditing, setIsEditing] = useState(false);
   const [editTitle, setEditTitle] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -67,10 +83,17 @@ function ConversationItem({
   const menu = useRef<HTMLButtonElement>(null);
   const nextFocus = useRef<"rename" | "delete" | "share" | null>(null);
   const displayTitle = conversation.title || t("newConversation");
-  const date = new Date(conversation.updated_at || conversation.created_at).toLocaleDateString(
-    ko ? "ko" : undefined,
-    { month: "short", day: "numeric" },
-  );
+  const updated = conversation.updated_at || conversation.created_at;
+  const date = new Date(updated).toLocaleString(ui.locale);
+  const activity = conversation.activity;
+  const engine = activity?.engine === "claude" ? "Claude Code" : activity?.engine === "codex" ? "Codex" : null;
+  const EngineIcon = activity?.engine === "claude" ? Sparkles : activity?.engine === "codex" ? Code2 : MessageSquare;
+  const pending = activity?.attention;
+  const cells = activity?.changed_cells ?? 0;
+  const status = pending === "document"
+    ? cells ? ui("셀 {0}개 변경안 대기", [cells]) : ui("문서 검토 대기")
+    : pending === "login" ? ui("포털 로그인 대기") : pending === "consent" ? ui("외부 전송 확인")
+    : pending === "notice" ? ui("공지 확인 대기") : running ? ui("실행 중") : "";
 
   useEffect(() => {
     if (isEditing) input.current?.focus();
@@ -116,15 +139,26 @@ function ConversationItem({
         <button
           type="button"
           aria-current={isActive ? "page" : undefined}
+          aria-label={displayTitle}
+          aria-describedby={descriptionId}
           title={`${displayTitle} · ${date}`}
           className={cn(
             styles.roomAction,
-            "text-body focus-visible:outline-ring flex min-w-0 items-center rounded-md py-0.5 pr-1 pl-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2",
+            "text-body focus-visible:outline-ring grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 rounded-md py-1 pr-1 pl-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2",
             isActive && "font-semibold",
           )}
           onClick={onSelect}
         >
-          <span className="truncate">{displayTitle}</span>
+          <EngineIcon aria-hidden="true" className="text-muted-foreground row-span-2 mt-0.5 size-3.5" />
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="min-w-0 truncate">{displayTitle}</span>
+            {(pending || running) && <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", pending ? "bg-status-warning" : "bg-status-success")} />}
+          </span>
+          <span id={descriptionId} className="text-meta text-muted-foreground flex min-w-0 items-center justify-between gap-1.5 font-normal">
+            {engine && <span className={status ? "sr-only" : "min-w-0 truncate"}>{engine}</span>}
+            {status && <span className={cn("min-w-0 truncate", pending && "text-status-warning")}>{status}</span>}
+            <time dateTime={updated} className="ml-auto shrink-0">{relativeRoomTime(updated, ui.locale)}</time>
+          </span>
         </button>
       )}
       <DropdownMenu>
@@ -202,7 +236,6 @@ function ConversationItem({
   );
 }
 
-type ConversationView = "active" | "archived";
 
 interface ConversationListProps {
   conversations: Conversation[];
@@ -219,6 +252,8 @@ interface ConversationListProps {
   scheduleActive?: boolean;
   onSchedule?: () => void;
   onShowConversations?: () => void;
+  attention?: ReactNode;
+  running?: boolean;
 }
 
 function ConversationList({
@@ -236,6 +271,8 @@ function ConversationList({
   scheduleActive,
   onSchedule,
   onShowConversations,
+  attention,
+  running,
 }: ConversationListProps) {
   const t = useTranslations("chat");
   const [shareConversationId, setShareConversationId] = useState<string | null>(null);
@@ -295,6 +332,7 @@ function ConversationList({
               onSchedule();
             }} />
           )}
+          {attention}
         </nav>
 
         <p className="text-meta text-muted-foreground mt-4 shrink-0 px-4 pb-1 wrap-anywhere">
@@ -323,6 +361,7 @@ function ConversationList({
                   key={conversation.id}
                   conversation={conversation}
                   isActive={conversation.id === currentConversationId}
+                  running={running && conversation.id === currentConversationId}
                   onSelect={() => handleSelect(conversation.id)}
                   onDelete={() => onDelete(conversation.id)}
                   onArchive={() => onArchive(conversation.id)}
@@ -360,14 +399,14 @@ interface ConversationSidebarProps {
   scheduleActive?: boolean;
   onSchedule?: () => void;
   onShowConversations?: () => void;
+  attention?: ReactNode;
 }
 
-export function ConversationSidebar({ className, width, docked = true, compactMode = true, scheduleActive, onSchedule, onShowConversations }: ConversationSidebarProps) {
+export function ConversationSidebar({ className, width, docked = true, compactMode = true, scheduleActive, onSchedule, onShowConversations, attention }: ConversationSidebarProps) {
   const t = useTranslations("chat");
   const roomWidth = useWorkspaceViewStore((state) => state.roomWidth);
   const density = useWorkspaceViewStore((state) => state.density);
-  const [view, setView] = useState<ConversationView>("active");
-  const { isOpen, close } = useChatSidebarStore();
+  const { isOpen, close, view, setView } = useChatSidebarStore();
   const aside = useRef<HTMLElement>(null);
   const compact = compactMode && !docked && isOpen;
   const visible = docked || compact;
@@ -392,9 +431,14 @@ export function ConversationSidebar({ className, width, docked = true, compactMo
   useEffect(() => {
     if (docked || !compactMode) close();
   }, [close, compactMode, docked]);
-  useEffect(() => () => useChatSidebarStore.getState().close(), []);
+  useEffect(() => () => {
+    const sidebar = useChatSidebarStore.getState();
+    sidebar.close();
+    sidebar.setView("active");
+  }, []);
   // A running CLI attempt asks before the room changes (leaving stops it).
   const guard = useCliRunGuardStore((state) => state.guard);
+  const running = useCliRunGuardStore((state) => state.busy);
   function closeCompactAfterNavigation() {
     if (!compact) return;
     close();
@@ -427,6 +471,8 @@ export function ConversationSidebar({ className, width, docked = true, compactMo
     scheduleActive,
     onSchedule,
     onShowConversations,
+    attention,
+    running,
   };
   const newChatControl = (onClick: () => void) => (
     <Button data-workspace-new-chat type="button" size="icon-sm" variant="ghost"

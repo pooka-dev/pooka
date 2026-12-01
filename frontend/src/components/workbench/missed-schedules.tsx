@@ -119,23 +119,24 @@ export function MissedSchedules({
               ])}</p>}
               {!row.can_run && <p className={hintClass}>{ui("현재 실행이 끝나면 시작할 수 있습니다.")}</p>}
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-1">
               <Button
-                size="decision"
+                size="compact"
+                variant="secondary"
                 disabled={action.isPending || !row.can_run}
                 onClick={() => runSchedules([row], "sequential")}
               >{ui("지금 한 번 실행")}
               </Button>
               <Button
-                variant="outline"
-                size="decision"
+                variant="ghost"
+                size="compact"
                 disabled={action.isPending || !row.can_run}
                 onClick={() => skip(row)}
               >{ui("건너뛰기")}
               </Button>
               <Button
                 variant="ghost"
-                size="decision"
+                size="compact"
                 disabled={action.isPending}
                 onClick={() => {
                   dismiss();

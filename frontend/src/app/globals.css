@@ -152,22 +152,22 @@
 /* Dark theme — softer near-black */
 @media (prefers-color-scheme: dark) {
   :root:not(.light) {
-    --color-background: oklch(8% 0.005 90);
-    --color-foreground: oklch(95% 0.005 90);
-    --color-card: oklch(23% 0.005 90);
-    --color-card-foreground: oklch(95% 0.005 90);
-    --color-popover: oklch(23% 0.005 90);
-    --color-popover-foreground: oklch(95% 0.005 90);
+    --color-background: #181818;
+    --color-foreground: #eeeeee;
+    --color-card: #212121;
+    --color-card-foreground: #eeeeee;
+    --color-popover: #212121;
+    --color-popover-foreground: #eeeeee;
     --color-primary: oklch(95% 0 0);
-    --color-primary-foreground: oklch(8% 0.005 90);
-    --color-secondary: oklch(27% 0.005 90);
+    --color-primary-foreground: #181818;
+    --color-secondary: #292929;
     --color-secondary-foreground: oklch(95% 0 0);
-    --color-muted: oklch(27% 0.005 90);
-    --color-muted-foreground: oklch(63% 0.005 90);
-    --color-accent: oklch(29% 0.005 90);
+    --color-muted: #292929;
+    --color-muted-foreground: #a6a6a6;
+    --color-accent: #303030;
     --color-accent-foreground: oklch(95% 0 0);
-    --color-border: oklch(36% 0.005 90);
-    --color-input: #8c8886;
+    --color-border: #3c3c3c;
+    --color-input: #929292;
     --color-chart: var(--color-brand);
     --color-status-warning: #ffd091;
     --color-status-danger: #ffb2b0;
@@ -184,22 +184,22 @@
 }
 
 :root.dark {
-  --color-background: oklch(8% 0.005 90);
-  --color-foreground: oklch(95% 0.005 90);
-  --color-card: oklch(23% 0.005 90);
-  --color-card-foreground: oklch(95% 0.005 90);
-  --color-popover: oklch(23% 0.005 90);
-  --color-popover-foreground: oklch(95% 0.005 90);
+  --color-background: #181818;
+  --color-foreground: #eeeeee;
+  --color-card: #212121;
+  --color-card-foreground: #eeeeee;
+  --color-popover: #212121;
+  --color-popover-foreground: #eeeeee;
   --color-primary: oklch(95% 0 0);
-  --color-primary-foreground: oklch(8% 0.005 90);
-  --color-secondary: oklch(27% 0.005 90);
+  --color-primary-foreground: #181818;
+  --color-secondary: #292929;
   --color-secondary-foreground: oklch(95% 0 0);
-  --color-muted: oklch(27% 0.005 90);
-  --color-muted-foreground: oklch(63% 0.005 90);
-  --color-accent: oklch(29% 0.005 90);
+  --color-muted: #292929;
+  --color-muted-foreground: #a6a6a6;
+  --color-accent: #303030;
   --color-accent-foreground: oklch(95% 0 0);
-  --color-border: oklch(36% 0.005 90);
-  --color-input: #8c8886;
+  --color-border: #3c3c3c;
+  --color-input: #929292;
   --color-chart: var(--color-brand);
   --color-status-warning: #ffd091;
   --color-status-danger: #ffb2b0;

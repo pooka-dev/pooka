@@ -69,7 +69,7 @@ export const selectClass = cn(
 );
 export const checkboxClass = cn("size-6 shrink-0 accent-primary", focusClass);
 export const disclosureClass = cn(
-  "text-body text-link min-h-control-compact w-fit max-w-full content-center cursor-pointer rounded-sm wrap-anywhere underline underline-offset-2",
+  "text-body text-muted-foreground hover:text-foreground min-h-control-compact w-fit max-w-full content-center cursor-pointer rounded-sm wrap-anywhere",
   focusClass,
 );
 export const fieldClass = "grid min-w-0 gap-1 text-body font-medium";

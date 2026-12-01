@@ -4,7 +4,7 @@ import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import dynamic from "next/dynamic";
-import { FileSpreadsheet, PanelRight } from "lucide-react";
+import { FileSpreadsheet, PanelRight, SquarePen } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ControlTooltip } from "@/components/ui/tooltip";
@@ -63,6 +63,8 @@ export function ChatContainer({
     currentMessages,
     isLoading,
     conversations,
+    attentionCount,
+    recentApproved,
     createConversation,
     selectConversation,
     adoptConversation,
@@ -240,7 +242,12 @@ export function ChatContainer({
     demoMessages?.filter((message) => message.conversationId === currentConversationId) ?? saved;
   const latestApproved = approved.data?.find((run) => run.is_current && run.status === "APPROVED");
   const documentEntry = !currentConversationId ? (
-    <ChatEmptyState onOpenWorkbench={openWorkbench} />
+    <ChatEmptyState onOpenWorkbench={openWorkbench} onOpenSchedules={() => showSchedules()}
+      approvedName={recentApproved?.filename} onOpenApproved={recentApproved ? () => {
+        openDocument({ roomId: recentApproved.room_id, runId: recentApproved.run_id }, (message) => {
+          if (message) toast.error(ui(message));
+        });
+      } : undefined} />
   ) : latestApproved && (
     <div className="border-workspace-divider flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b py-2">
       <FileSpreadsheet className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
@@ -279,6 +286,7 @@ export function ChatContainer({
     <div ref={workspace} className={`${styles.layout} flex min-h-0 min-w-0 flex-1`}>
       <ConversationSidebar docked={panels.rooms} compactMode={panels.compact}
         width={panels.rooms ? panels.widths.roomWidth : undefined}
+        attention={<Attention count={attentionCount} onChoose={openAttention} />}
         scheduleActive={scheduleOpen} onSchedule={() => showSchedules()}
         onShowConversations={() => setScheduleOpen(false)} />
       {panels.rooms && edge("roomWidth", "대화 목록 너비 조절", "workspace-conversations")}
@@ -324,6 +332,14 @@ export function ChatContainer({
                 className={`${styles.toolbar} flex shrink-0 items-center justify-between gap-2 px-3`}>
                 <div className="flex min-w-0 items-center gap-2">
                   {roomListAction && <RoomListToggle action={roomListAction} />}
+                  {roomListAction && <Button type="button" variant="ghost" size="icon-sm" data-workspace-new-chat
+                    aria-label={ui("새 대화")} title={ui("새 대화")} onClick={() => {
+                      useCliRunGuardStore.getState().guard(() => {
+                        useChatSidebarStore.getState().setView("active");
+                        setScheduleOpen(false);
+                        void startNewChat();
+                      });
+                    }}><SquarePen aria-hidden="true" /></Button>}
                   <WorkspaceBackButton onBack={history.previous ? goBack : undefined} />
                   <h1
                     data-chat-room-heading
@@ -336,7 +352,6 @@ export function ChatContainer({
                   </h1>
                 </div>
                 <div className={`${styles.toolbarActions} text-muted-foreground flex shrink-0 items-center justify-end gap-0.5`}>
-                  <Attention labelClassName={styles.toolbarLabel} onChoose={openAttention} />
                   {currentConversationId && (
                     <ControlTooltip label={ui("문서 작업 열기")}>
                       <Button

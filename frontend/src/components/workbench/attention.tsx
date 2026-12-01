@@ -4,7 +4,6 @@ import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useRef, useState } from "react";
 import { ListChecks } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ControlTooltip } from "@/components/ui/tooltip";
 import { ChatDetailPanel } from "@/components/chat/chat-detail-panel";
 import { Notice, useWorkbenchData } from "./shared";
 
@@ -26,10 +25,10 @@ const labels = {
 };
 
 export function Attention({
-  labelClassName,
+  count,
   onChoose,
 }: {
-  labelClassName?: string;
+  count: number | null;
   onChoose: (item: AttentionItem, reopen: (message?: string) => void) => void;
 }) {
   const ui = useWorkspaceText();
@@ -37,7 +36,7 @@ export function Attention({
   const [selecting, setSelecting] = useState(false);
   const [selectionError, setSelectionError] = useState("");
   const trigger = useRef<HTMLButtonElement>(null);
-  const query = useWorkbenchData<AttentionItem[]>("attention", false, open);
+  const query = useWorkbenchData<AttentionItem[]>("attention", 10_000, open);
 
   async function choose(item: AttentionItem) {
     setSelecting(true);
@@ -61,14 +60,15 @@ export function Attention({
 
   return (
     <>
-      <ControlTooltip label={ui("확인 필요")}>
-        <Button ref={trigger} type="button" size="compact" variant="ghost" aria-label={ui("확인 필요")}
-          aria-expanded={open} disabled={selecting}
-          onClick={() => { setSelectionError(""); setOpen(!open); }}>
-          <ListChecks aria-hidden="true" />
-          <span className={labelClassName}>{ui("확인 필요")}</span>
-        </Button>
-      </ControlTooltip>
+      <Button ref={trigger} type="button" size="compact" variant={open ? "secondary" : "ghost"}
+        className="w-full justify-start gap-2 px-2" aria-label={ui("확인 필요")}
+        aria-expanded={open} disabled={selecting}
+        aria-describedby={count ? "workspace-attention-count" : undefined}
+        onClick={() => { setSelectionError(""); setOpen(!open); }}>
+        <ListChecks aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate text-left">{ui("확인 필요")}</span>
+        {!!count && <span id="workspace-attention-count" className="bg-status-warning/15 text-status-warning rounded-full px-1.5 text-xs tabular-nums">{count}</span>}
+      </Button>
       {open && <ChatDetailPanel title={ui("확인 필요")} closeLabel={ui("닫기")} invoker={trigger.current}
         onClose={() => { if (selecting) return false; setOpen(false); }}>
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3">

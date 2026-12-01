@@ -132,7 +132,7 @@ for (const engine of engines) {
     }
     await expect(option).toHaveCount(1, { timeout: 10_000 });
     await runner.selectOption(engine.id);
-    await expect(page.getByLabel("노력 수준")).toHaveValue("medium");
+    await expect(page.getByRole("group", { name: "노력 수준" }).getByRole("button", { name: "보통", pressed: true })).toBeVisible();
     await page.keyboard.press("Escape");
     const input = page.getByRole("textbox", { name: "CLI 입력" });
     const recent = page.getByRole("checkbox", { name: /최근 대화 최대 \d+턴 포함/ });

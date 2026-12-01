@@ -26,6 +26,7 @@ interface MessagesResponse {
 }
 
 const PAGE_SIZE = 30;
+const listPath = "/conversations?include_archived=true&include_workspace_status=true";
 let activeMessageRequest: AbortController | null = null;
 let pendingMessageOpen: AbortController | null = null;
 
@@ -43,15 +44,24 @@ export function useConversations({ fetchList = true }: { fetchList?: boolean } =
   } = useConversationStore();
   const { clearMessages } = useChatStore();
   const hasMoreRef = useRef(true);
-  const { data: conversations = [], isLoading: listLoading } = useQuery({
+  const listKey = qk.conversations.list();
+  const { data: list, isLoading: listLoading } = useQuery({
     queryKey: qk.conversations.list(),
     enabled: fetchList,
+    refetchInterval: 10_000,
     queryFn: async () => {
+      const loaded = queryClient.getQueryData<ConversationListResponse>(listKey)?.items.length ?? 0;
       const response = await apiClient.get<ConversationListResponse>(
-        `/conversations?limit=${PAGE_SIZE}&include_archived=true`,
+        `${listPath}&limit=${Math.min(100, Math.max(PAGE_SIZE, loaded))}`,
       );
-      hasMoreRef.current = response.items.length >= PAGE_SIZE;
-      return response.items;
+      for (let offset = response.items.length; offset < Math.min(loaded, response.total);) {
+        const page = await apiClient.get<ConversationListResponse>(`${listPath}&limit=${Math.min(100, loaded - offset)}&skip=${offset}`);
+        if (!page.items.length) break;
+        response.items.push(...page.items);
+        offset += page.items.length;
+      }
+      hasMoreRef.current = response.items.length < response.total;
+      return response;
     },
   });
 
@@ -59,9 +69,9 @@ export function useConversations({ fetchList = true }: { fetchList?: boolean } =
 
   const writeCache = useCallback(
     (updater: (prev: Conversation[]) => Conversation[]) =>
-      queryClient.setQueryData<Conversation[]>(qk.conversations.list(), (prev = []) =>
-        updater(prev),
-      ),
+      queryClient.setQueryData<ConversationListResponse>(qk.conversations.list(), (prev) => ({
+        total: 0, ...prev, items: updater(prev?.items ?? []),
+      })),
     [queryClient],
   );
 
@@ -163,10 +173,10 @@ export function useConversations({ fetchList = true }: { fetchList?: boolean } =
   const fetchMoreConversations = useCallback(async () => {
     if (!hasMoreRef.current || loadingMoreRef.current) return;
     loadingMoreRef.current = true;
-    const current = queryClient.getQueryData<Conversation[]>(qk.conversations.list()) ?? [];
+    const current = queryClient.getQueryData<ConversationListResponse>(qk.conversations.list())?.items ?? [];
     try {
       const response = await apiClient.get<ConversationListResponse>(
-        `/conversations?limit=${PAGE_SIZE}&skip=${current.length}&include_archived=true`,
+        `${listPath}&limit=${PAGE_SIZE}&skip=${current.length}`,
       );
       if (response.items.length > 0) {
         writeCache((prev) => {
@@ -174,7 +184,7 @@ export function useConversations({ fetchList = true }: { fetchList?: boolean } =
           return [...prev, ...response.items.filter((c) => !seen.has(c.id))];
         });
       }
-      hasMoreRef.current = response.items.length >= PAGE_SIZE;
+      hasMoreRef.current = current.length + response.items.length < response.total;
     } catch {
     } finally {
       loadingMoreRef.current = false;
@@ -306,7 +316,9 @@ export function useConversations({ fetchList = true }: { fetchList?: boolean } =
   }, [clearMessages, setLoading]);
 
   return {
-    conversations,
+    conversations: list?.items ?? [],
+    attentionCount: list?.attention_count ?? null,
+    recentApproved: list?.recent_approved ?? null,
     currentConversationId,
     currentMessages,
     isLoading,

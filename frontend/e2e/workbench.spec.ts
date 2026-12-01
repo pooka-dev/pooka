@@ -58,7 +58,10 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   await createRoom.click();
 
   await page.getByLabel("기준 통합문서 업로드").setInputFiles(path.join(fixtures, "master.xlsx"));
+  await dialog.getByRole("button", { name: "근거 선택 계속" }).click();
   await page.getByLabel("근거 자료 업로드").setInputFiles(path.join(fixtures, "notice.hwpx"));
+  await dialog.getByRole("button", { name: "보호 확인 계속" }).click();
+  await dialog.getByRole("button", { name: "변경할 셀 선택" }).click();
   await page.getByLabel("시트 이름").fill("Sheet1");
   await page.getByLabel("셀 주소", { exact: true }).fill("B4");
   await page.getByText("식별 열 연결", { exact: true }).click();
@@ -94,7 +97,7 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   });
   await review.click();
   const cancel = changes.getByRole("button", { name: "취소", exact: true });
-  await expect(cancel).toBeFocused();
+  await expect(changes.getByRole("heading", { name: "변경 선택" })).toBeFocused();
   await changes.getByText(/변경 근거 1개/).click();
   await expect(changes.locator("blockquote")).toContainText("15000");
   await cancel.click();
@@ -112,7 +115,7 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   await confirm.click();
   const representative = page.getByRole("heading", { name: "현재 확정본" }).locator("..");
   await expect(representative).toContainText("master.xlsx");
-  await expect(page.locator("#selected-document-version")).toBeFocused();
+  await expect(dialog.getByRole("heading", { name: "확정", exact: true })).toBeFocused();
   expect(approvalRequests).toBe(2);
   const currentCopyLink = async (expected?: string) => {
     const view = representative.getByRole("button", { name: "확정본 보기" });
@@ -129,10 +132,18 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   const copy = await page.request.get(url!);
   expect(copy.ok()).toBeTruthy();
   expect((await copy.body()).subarray(0, 2).toString()).toBe("PK");
-  const runSelector = page.getByRole("combobox", { name: "작업 선택" });
-  const originalRun = await runSelector.inputValue();
+  const runSelector = page.getByRole("button", { name: "작업 선택" });
+  const runDetails = page.locator("#selected-document-version");
+  const originalRun = (await runDetails.getAttribute("data-document-run"))!;
+  const selectRun = async (runId: string) => {
+    await runSelector.click();
+    await page.getByRole("menuitem").and(page.locator(`[data-document-run="${runId}"]`)).click();
+  };
   const heads = url.replace(/\/[^/]+\/approved-file$/, "?current_only=true");
   const currentRun = async () => (await (await page.request.get(heads)).json())[0]?.id;
+  const steps = dialog.getByRole("navigation", { name: "문서 작업 단계" });
+  await page.getByRole("button", { name: "새 변경안 준비", exact: true }).click();
+  await steps.getByRole("button", { name: "변경안", exact: true }).click();
   await page.getByRole("button", { name: "근거와 기준값 확인" }).click();
   await page.getByText("기억할 보호 열", { exact: true }).click();
   await expect(page.getByRole("combobox", { name: "보호 유형" })).toHaveValue("AMT");
@@ -154,7 +165,7 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   await page.getByRole("button", { name: "정정한 새 초안 저장" }).click();
   const corrected = await correction;
   expect(corrected.status()).toBe(201);
-  await expect(runSelector).toHaveValue((await corrected.json()).id);
+  await expect(runDetails).toHaveAttribute("data-document-run", (await corrected.json()).id);
   await review.click();
   await expect(changes.locator("dd").filter({ hasText: "17000" })).toBeVisible();
   await expect(changes.getByText("사용자 직접 수정", { exact: true })).toBeVisible();
@@ -162,6 +173,14 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   const verified = changes.getByRole("checkbox", { name: /자동 검증되지 않은/ });
   await expect(approve).toBeDisabled();
   expect(await currentRun()).toBe(originalRun);
+  await verified.check();
+  await steps.getByRole("button", { name: "변경안", exact: true }).click();
+  await expect(changes).toHaveCount(0);
+  await steps.getByRole("button", { name: "기준 문서", exact: true }).click();
+  await steps.getByRole("button", { name: "변경안", exact: true }).click();
+  await review.click();
+  await expect(verified).not.toBeChecked();
+  await expect(approve).toBeDisabled();
   await verified.check();
   await approve.click();
   await expect.poll(currentRun).not.toBe(originalRun);
@@ -176,7 +195,7 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   }
   await openCellValue();
   await expect(cellValue).toHaveValue("17000");
-  await runSelector.selectOption(originalRun);
+  await selectRun(originalRun);
   const restore = page.getByRole("button", { name: "이 버전 복원" });
   await expect(restore).toBeDisabled();
   await page.getByRole("checkbox", { name: /새 확정본으로 복원/ }).check();
@@ -189,7 +208,7 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   await expect(restore).toBeDisabled();
   expect((await editSaved).status()).toBe(201);
   await expect(page.getByText("초안 저장됨", { exact: true })).toBeVisible();
-  await runSelector.selectOption(originalRun);
+  await selectRun(originalRun);
   await page.getByRole("checkbox", { name: /새 확정본으로 복원/ }).check();
   let finishRestore = () => {};
   const blockedRestore = new Promise<void>((resolve) => { finishRestore = resolve; });
@@ -269,19 +288,19 @@ test("an explicit CLI send forwards the selected context and keeps the room choi
   });
   await openSavedRoom(page);
   await expect(page.getByText("이전 답변", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: /실행기 설정 Codex · 보통/ }).click();
+  await page.getByRole("button", { name: /실행기 설정 Codex.* · 보통/ }).click();
   await expect(page.getByRole("combobox", { name: "실행기", exact: true })).toHaveValue("codex");
   const preferences = page.waitForResponse(
     (response) =>
       response.url().endsWith("/cli-preferences") && response.request().method() === "PUT",
   );
-  await page.getByLabel("노력 수준").selectOption("high");
+  await page.getByRole("group", { name: "노력 수준" }).getByRole("button", { name: "높음", exact: true }).click();
   await page.keyboard.press("Escape");
   const savedPreferences = await preferences;
   expect(savedPreferences.ok()).toBeTruthy();
-  expect(await savedPreferences.json()).toEqual({ engine: "codex", effort: "high" });
+  expect(await savedPreferences.json()).toEqual({ engine: "codex", effort: "high", model: "default" });
   await page.reload();
-  await page.getByRole("button", { name: /실행기 설정 Codex · 높음.*최근 대화 포함/ }).click();
+  await page.getByRole("button", { name: /실행기 설정 Codex.* · 높음.*최근 대화 포함/ }).click();
   await page.getByRole("checkbox", { name: "최근 대화 최대 1턴 포함" }).uncheck();
   await page.keyboard.press("Escape");
   await page.getByLabel("CLI 입력").fill("합성 질문");
@@ -303,7 +322,7 @@ test("an explicit CLI send forwards the selected context and keeps the room choi
   await page.getByRole("button", { name: "새 대화" }).click();
   await expect(page).not.toHaveURL(/\?id=/);
   await page.getByLabel("CLI 입력").fill("새 방 첫 질문");
-  await expect(page.getByRole("button", { name: /실행기 설정 Codex · 보통/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /실행기 설정 Codex.* · 보통/ })).toBeVisible();
   await page.getByRole("button", { name: "Codex로 보내기" }).click();
   await expect(page).toHaveURL(/\?id=/);
   await expect(page.getByText("합성 답변", { exact: true })).toBeVisible();

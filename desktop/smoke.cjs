@@ -124,6 +124,9 @@ async function expectMissedAndStart(page, roomId, ruleIds) {
   assert.deepEqual(await Promise.all(ruleIds.map(count)), [0, 0, 0]);
   await review.getByText("첫 미실행 시각", { exact: false }).first().waitFor();
   const first = review.getByRole("listitem").filter({ hasText: offlineScheduleNames[0] });
+  const singleSize = (await first.getByRole("button", { name: "지금 한 번 실행" }).boundingBox()).height;
+  const batchSize = (await review.getByRole("button", { name: "모두 순차 실행" }).boundingBox()).height;
+  assert.ok(singleSize < batchSize, "row actions should be smaller than the batch controls");
   await first.getByRole("button", { name: "지금 한 번 실행" }).click();
   await first.waitFor({ state: "hidden" });
   await review.getByRole("button", { name: "모두 순차 실행" }).waitFor();
@@ -159,9 +162,12 @@ async function approveWorkbook(app, page, root) {
   await page
     .getByLabel("기준 통합문서 업로드")
     .setInputFiles(path.join(fixtures, "master.xlsx"));
+  await page.getByRole("button", { name: "근거 선택 계속", exact: true }).click();
   await page
     .getByLabel("근거 자료 업로드")
     .setInputFiles(path.join(fixtures, "notice.hwp"));
+  await page.getByRole("button", { name: "보호 확인 계속", exact: true }).click();
+  await page.getByRole("button", { name: "변경할 셀 선택", exact: true }).click();
   await page.getByLabel("시트 이름").fill("Sheet1");
   await page.getByLabel("셀 주소").fill("B4");
   await page.getByRole("button", { name: "근거와 기준값 확인" }).click();
@@ -173,6 +179,10 @@ async function approveWorkbook(app, page, root) {
   await page.getByLabel("자료형").selectOption("number");
   await page.getByLabel("새 값").fill("15000");
   await page.getByRole("button", { name: "로컬 초안 생성" }).click();
+  await page.getByRole("button", { name: "변경안 검토" }).waitFor();
+  const listState = await page.evaluate(async () => (await fetch("/api/conversations?include_workspace_status=true")).json());
+  assert.ok(listState.attention_count > 0);
+  assert.ok(listState.items.some((room) => room.activity?.attention === "document" && room.activity.changed_cells === 1));
   await page.getByRole("button", { name: "변경안 검토" }).click();
   const changeDialog = documentPane.getByRole("region", { name: "변경 선택" });
   await changeDialog.waitFor();
@@ -194,6 +204,9 @@ async function approveWorkbook(app, page, root) {
   assert.equal(approved.is_current, true);
   const url = new URL(approval.url()).pathname.replace(/\/approve$/, "/approved-file");
   const destination = path.join(await fs.promises.realpath(root), "승인본-사본.xlsx");
+  const steps = documentPane.getByRole("navigation", { name: "문서 작업 단계" });
+  await page.getByRole("button", { name: "새 변경안 준비", exact: true }).click();
+  await steps.getByRole("button", { name: "변경안", exact: true }).click();
   await page.getByRole("button", { name: "근거와 기준값 확인" }).click();
   await page.getByRole("checkbox", { name: /15000/ }).first().check();
   await page.getByText("변경 값 직접 입력", { exact: true }).click();
@@ -682,12 +695,12 @@ function wordPageFits(frame) {
 
 async function checkDemoLayout(app, page, artifact, iframe) {
   const attention = page.getByRole("button", { name: "확인 필요", exact: true });
-  assert.ok(await attention.isVisible(), "compact toolbar should retain its attention control");
-  assert.equal(await attention.getByText("확인 필요").isVisible(), false);
-  const tip = page.locator("[data-control-tooltip]").getByText("확인 필요", { exact: true });
-  await attention.focus();
+  assert.ok(await attention.evaluate((button) => !!button.closest("#workspace-conversations")));
+  const documentAction = page.locator('[data-workspace-toolbar="chat"]').getByRole("button", { name: "문서 작업 열기" });
+  const tip = page.locator("[data-control-tooltip]").getByText("문서 작업 열기", { exact: true });
+  await documentAction.focus();
   await tip.waitFor();
-  await attention.press("Escape");
+  await documentAction.press("Escape");
   await tip.waitFor({ state: "hidden" });
   const cardText = page.getByText("Pick a follow-up and I will build it from the report.", { exact: true });
   const demoSizes = await page.getByPlaceholder("메시지를 입력하세요…").evaluate((node) => ({
@@ -816,20 +829,18 @@ async function checkChatControls(page) {
   }, engine);
   const selected = catalog.models.find((entry) => entry.id === catalog.model);
   assert.ok(selected?.efforts.length);
+  const defaultRow = page.getByRole("button", { name: /^Default/, pressed: true });
+  await defaultRow.waitFor();
   const search = page.getByRole("searchbox", { name: "모델 검색" });
   await search.fill(selected.id);
-  const selectedRow = page.getByRole("button", { name: selected.label, pressed: true });
+  const selectedRow = page.getByRole("button", { name: selected.label });
   await selectedRow.waitFor();
+  await selectedRow.click();
   if (selected.description) assert.ok((await selectedRow.textContent()).includes(selected.description));
-  const effort = page.getByRole("combobox", { name: "노력 수준" });
-  assert.equal(
-    await effort.inputValue(),
-    selected.default_effort ?? (selected.efforts.includes("medium") ? "medium" : selected.efforts[0]),
-  );
-  assert.deepEqual(
-    await effort.locator("option").evaluateAll((options) => options.map((o) => o.value)),
-    selected.efforts,
-  );
+  const effort = page.getByRole("group", { name: "노력 수준" });
+  assert.equal(await effort.getByRole("button", { pressed: true }).getAttribute("data-effort"),
+    selected.default_effort ?? (selected.efforts.includes("medium") ? "medium" : selected.efforts[0]));
+  assert.deepEqual(await effort.locator("[data-effort]").evaluateAll((buttons) => buttons.map((button) => button.dataset.effort)), selected.efforts);
   await page.keyboard.press("Escape");
 }
 
@@ -842,8 +853,13 @@ async function checkWorkspaceGrid(page) {
     ["화면 표시 설정", "화면 표시 설정"],
     ["검색", "명령 팔레트"],
   ]) {
-    const trigger = (button === "검색" ? page : toolbar).getByRole("button", { name: button, exact: true });
-    await trigger.click();
+    if (button === "화면 표시 설정") {
+      await toolbar.getByRole("button", { name: "채팅 더 보기" }).click();
+      await page.getByRole("menuitem", { name: button, exact: true }).click();
+    } else {
+      const target = button === "전송 내용 확인" ? toolbar : page;
+      await target.getByRole("button", { name: button, exact: true }).click();
+    }
     const panel = page.getByRole("complementary", { name: title, exact: true });
     await panel.waitFor();
     assert.ok(await panel.evaluate((element) => !!element.closest("[data-workspace-grid]")));
@@ -904,7 +920,7 @@ async function checkCliQueue(page) {
     await input.waitFor();
     const toolbar = page.locator('[data-workspace-toolbar="chat"]');
     const scale = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize) / 16);
-    for (const name of ["확인 필요", "전송 내용 확인", "화면 표시 설정"]) {
+    for (const name of ["전송 내용 확인", "채팅 더 보기"]) {
       const action = toolbar.getByRole("button", { name, exact: true });
       const { fontSize, iconSize, height } = await action.evaluate((button) => ({
         fontSize: parseFloat(getComputedStyle(button).fontSize),
@@ -1150,8 +1166,9 @@ test(
         if (launch === 0) {
           const { theme: _theme, ...withoutTheme } = defaults;
           assert.deepEqual(viewSettings, withoutTheme);
-          const layoutButton = page.getByRole("button", { name: "Appearance settings" });
+          const layoutButton = page.getByRole("button", { name: "More chat actions" });
           await layoutButton.click();
+          await page.getByRole("menuitem", { name: "Appearance settings" }).click();
           const panel = page.getByRole("complementary", { name: "Appearance settings" });
           await panel.getByRole("radio", { name: "Dark" }).focus();
           await page.keyboard.press("Space");

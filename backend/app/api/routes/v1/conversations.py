@@ -97,6 +97,7 @@ async def list_conversations(
     skip: int = Query(0, ge=0, description="Number of conversations to skip"),
     limit: int = Query(50, ge=1, le=100, description="Maximum conversations to return"),
     include_archived: bool = Query(False, description="Include archived conversations"),
+    include_workspace_status: bool = Query(False),
 ) -> Any:
     """List conversations for the current user."""
     items, total = await conversation_service.list_conversations(
@@ -105,6 +106,10 @@ async def list_conversations(
         limit=limit,
         include_archived=include_archived,
     )
+    if include_workspace_status:
+        return await conversation_service.workspace_list(
+            owner=current_user.id, items=items, total=total
+        )
     return ConversationList(items=items, total=total)  # ty: ignore[invalid-argument-type]
 
 

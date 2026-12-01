@@ -102,7 +102,7 @@ export function OfficeDocumentCard({
         </span>
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-medium">{title || file}</div>
-          <div className="text-muted-foreground truncate font-mono text-[10px] tracking-wider uppercase">
+          <div className="text-muted-foreground truncate text-meta">
             {title ? `${file} · ` : ""}
             {ext}
           </div>
@@ -208,7 +208,7 @@ export function DiagramCard({
         </span>
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-medium">{title || file}</div>
-          <div className="text-muted-foreground truncate font-mono text-[10px] tracking-wider uppercase">
+          <div className="text-muted-foreground truncate text-meta">
             {title ? `${file} · ` : ""}{ui("Diagram")}
           </div>
         </div>

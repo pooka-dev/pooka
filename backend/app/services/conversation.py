@@ -16,15 +16,20 @@ from app.repositories import (
 )
 from app.schemas.conversation import (
     ConversationCreate,
+    ConversationList,
+    ConversationRead,
     ConversationUpdate,
     ConversationWithLatestMessage,
     DemoConversationSummary,
     MessageCreate,
     MessageRead,
+    RecentApprovedWorkbook,
+    RoomActivity,
     ToolCallComplete,
     ToolCallCreate,
 )
 from app.schemas.conversation_share import AdminConversationList, AdminConversationRead
+from app.services.monitoring.attention import pending_attention
 
 logger = logging.getLogger(__name__)
 
@@ -211,6 +216,43 @@ class ConversationService:
             include_archived=include_archived,
         )
         return items, total
+
+    async def workspace_list(
+        self, *, owner: UUID, items: list[Conversation], total: int
+    ) -> ConversationList:
+        pending = await pending_attention(self.db, owner, limit=None)
+        priority = {"login": 0, "consent": 1, "notice": 2, "document": 3}
+        selected = {}
+        for item in sorted(pending, key=lambda item: priority[item.kind]):
+            selected.setdefault(item.room_id, item)
+        engines = await conversation_repo.list_room_engines(
+            self.db, room_ids=[row.id for row in items]
+        )
+        approved = await conversation_repo.recent_approved_workbook(self.db, owner=owner)
+        rows = []
+        for row in items:
+            item = selected.get(row.id)
+            engine = engines.get(row.id)
+            activity = RoomActivity(
+                engine=engine if engine in ("claude", "codex") else None,
+                attention=item.kind if item else None,
+                changed_cells=item.changed_cells if item else 0,
+            )
+            rows.append(
+                ConversationRead.model_validate(row).model_copy(update={"activity": activity})
+            )
+        return ConversationList(
+            items=rows,
+            total=total,
+            attention_count=len(pending),
+            recent_approved=RecentApprovedWorkbook(
+                room_id=approved.conversation_id,
+                run_id=approved.id,
+                filename=approved.workbook_filename,
+            )
+            if approved
+            else None,
+        )
 
     async def list_conversations_admin(
         self,

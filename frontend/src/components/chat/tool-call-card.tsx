@@ -30,9 +30,10 @@ interface ToolCallCardProps {
   toolCall: ToolCall;
   /** Force the card open on mount (used by the demo "Agent's computer" panel). */
   defaultExpanded?: boolean;
+  inline?: boolean;
 }
 
-export function ToolCallCard({ toolCall, defaultExpanded = false }: ToolCallCardProps) {
+export function ToolCallCard({ toolCall, defaultExpanded = false, inline = false }: ToolCallCardProps) {
   const ui = useWorkspaceText();
   const [expanded, setExpanded] = useState(
     defaultExpanded ||
@@ -119,8 +120,8 @@ export function ToolCallCard({ toolCall, defaultExpanded = false }: ToolCallCard
   return (
     <Card
       className={cn(
-        "bg-muted/50 step-card-in",
-        isRunning && "border-brand/50 relative overflow-hidden",
+        inline ? "relative gap-0 rounded-md border-0 bg-transparent py-0 shadow-none" : "bg-muted/50 step-card-in",
+        isRunning && !inline && "border-brand/50 relative overflow-hidden",
       )}
     >
       <div
@@ -134,7 +135,7 @@ export function ToolCallCard({ toolCall, defaultExpanded = false }: ToolCallCard
             toggleExpanded();
           }
         }}
-        className="hover:bg-foreground/[0.03] flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left transition-colors"
+        className={cn("hover:bg-foreground/[0.03] flex w-full cursor-pointer items-center justify-between gap-2 text-left transition-colors", inline ? "rounded-md px-2 py-1" : "px-3 py-2")}
       >
         <div className="flex min-w-0 items-center gap-2">
           <ToolIcon

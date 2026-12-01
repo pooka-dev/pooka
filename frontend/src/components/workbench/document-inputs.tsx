@@ -10,8 +10,11 @@ import {
 } from "./entity-binding-fields";
 import type { EditorRequest } from "./workbook-editor";
 import { ImageRedactionPanel } from "./image-redaction-panel";
+import { FilePseudonymPanel } from "./file-pseudonym-panel";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { ChevronDown, ShieldCheck } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { uploadFile } from "@/lib/file-api";
 import type { ChatMessageFile } from "@/types";
@@ -51,19 +54,19 @@ function FilePicker({
     <fieldset disabled={disabled || upload.isPending} className="min-w-0 space-y-1">
       <legend className="text-body font-medium">{label}</legend>
       {!!choices.length && (
-        <select
-          className={selectClass}
-          aria-label={label + (" " + ui("목록") + "")}
-          value={value?.id ?? ""}
-          onChange={(e) => onSelect(choices.find((f) => f.id === e.target.value))}
-        >
-          <option value="">{ui("방 파일 선택")}</option>
-          {choices.map((f) => (
-            <option key={f.id} value={f.id}>
-              {f.filename}
-            </option>
-          ))}
-        </select>
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" size="sm" variant="outline" className="w-full min-w-0 justify-between"
+              aria-label={`${label} ${ui("목록")}${value ? ` · ${value.filename}` : ""}`}>
+              <span className="truncate">{value?.filename ?? ui("방 파일 선택")}</span><ChevronDown aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="max-w-[min(80vw,24rem)]">
+            <DropdownMenuRadioGroup value={value?.id} onValueChange={(id) => onSelect(choices.find((file) => file.id === id))}>
+              {choices.map((file) => <DropdownMenuRadioItem key={file.id} value={file.id}>{file.filename}</DropdownMenuRadioItem>)}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
       <Input
         aria-label={label + (" " + ui("업로드") + "")}
@@ -97,6 +100,8 @@ export function DocumentInputs({
   editorRequest,
   openBook,
   openHancom,
+  step,
+  onStep,
 }: {
   roomId: string;
   path: string;
@@ -107,6 +112,8 @@ export function DocumentInputs({
   editorRequest?: EditorRequest;
   openBook?: (id: string) => void;
   openHancom: (file: InputFile) => void;
+  step: number;
+  onStep: (step: number) => void;
 }) {
   const ui = useWorkspaceText();
   const formId = useId();
@@ -130,7 +137,7 @@ export function DocumentInputs({
       className={sectionClass}
       onSubmit={(e) => {
         e.preventDefault();
-        if (!book || !source || !cell || !sheet.trim()) return;
+        if (step !== 3 || !book || !source || !cell || !sheet.trim()) return;
         action.mutate(async () => {
           const extra = additional
             .split(/\r?\n/)
@@ -159,8 +166,7 @@ export function DocumentInputs({
         });
       }}
     >
-      <h3 className="text-heading font-semibold">{ui("Excel 변경안 만들기")}</h3>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div hidden={step !== 0} className="space-y-3">
         <FilePicker
           label={ui("기준 통합문서")}
           accept=".xlsx"
@@ -172,6 +178,10 @@ export function DocumentInputs({
             ...runs.map((r) => ({ id: r.workbook_id, filename: r.workbook_filename })),
           ]}
         />
+        {book && openBook && <Button type="button" variant="ghost" size="sm" onClick={() => openBook(book.id)}>{ui("장부 편집")}</Button>}
+        <Button type="button" disabled={!book || action.isPending} onClick={() => onStep(1)}>{ui("근거 선택 계속")}</Button>
+      </div>
+      <div hidden={step !== 1} className="space-y-3">
         <FilePicker
           label={ui("근거 자료")}
           accept=".hwp,.hwpx,.txt"
@@ -184,16 +194,21 @@ export function DocumentInputs({
             ...(snapshot ? [snapshot] : []),
           ]}
         />
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {book && openBook && <Button type="button" variant="outline" onClick={() => openBook(book.id)}>{ui("장부 편집")}</Button>}
         {source && /\.hwp[x]?$/i.test(source.filename) &&
-          <Button type="button" variant="outline" onClick={() => openHancom(source)}>{ui("한글 페이지 보기")}</Button>}
+          <Button type="button" variant="ghost" size="sm" onClick={() => openHancom(source)}>{ui("한글 페이지 보기")}</Button>}
+        <ImageRedactionPanel conversationId={roomId} onEvidence={(id, filename) => selectSource({ id, filename })} />
+        <Button type="button" disabled={!source || !book || action.isPending} onClick={() => onStep(2)}>{ui("보호 확인 계속")}</Button>
       </div>
-      <ImageRedactionPanel
-        conversationId={roomId}
-        onEvidence={(id, filename) => selectSource({ id, filename })}
-      />
+      <div hidden={step !== 2} className="space-y-3">
+        <p className="text-body flex items-start gap-2"><ShieldCheck aria-hidden="true" className="text-status-success size-4 shrink-0" />
+          {ui("AI에 보낼 때 탐지한 개인정보를 기기에서 가리고, 전송 내용을 먼저 보여줍니다.")}</p>
+        <details>
+          <summary className={disclosureClass}>{ui("가명 사본 만들기 · 선택 사항")}</summary>
+          <div className="pt-2"><FilePseudonymPanel resolveRoom={async () => roomId} /></div>
+        </details>
+        <Button type="button" disabled={!source || !book || action.isPending} onClick={() => onStep(3)}>{ui("변경할 셀 선택")}</Button>
+      </div>
+      <div hidden={step !== 3} className="space-y-3">
       <div className="grid grid-cols-2 gap-3">
         <label htmlFor={formId + "-0"} className={fieldClass}>{ui("시트 이름")}
           <Input
@@ -238,6 +253,7 @@ export function DocumentInputs({
         {action.isPending ? ui("자료 확인 중…") : ui("근거와 기준값 확인")}
       </Button>
       <Notice error={action.error} />
+      </div>
     </form>
   );
 }

@@ -37,7 +37,7 @@ function ToolArguments({ args, showEmpty = false }: { args: unknown; showEmpty?:
   return (
     <div className="group relative">
       <div className="mb-1 flex items-center justify-between">
-        <p className="text-foreground/55 font-mono text-[10px] tracking-wider uppercase">
+        <p className="text-foreground/55 text-meta">
           {ui("Arguments")}
         </p>
         <CopyButton text={text} className="opacity-0 group-hover:opacity-100" />
@@ -57,7 +57,7 @@ export function RawToolView({ toolCall, resultText }: { toolCall: ToolCall; resu
       {toolCall.result !== undefined && resultText !== "" && (
         <div className="group relative">
           <div className="mb-1 flex items-center justify-between">
-            <p className="text-foreground/55 font-mono text-[10px] tracking-wider uppercase">
+            <p className="text-foreground/55 text-meta">
               {ui("Result")}
             </p>
             <CopyButton text={resultText} className="opacity-0 group-hover:opacity-100" />
