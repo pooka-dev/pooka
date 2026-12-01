@@ -13,7 +13,13 @@ from app.api.deps import ConversationSvc, CurrentUser, DBSession, DBWriteSession
 from app.core.exceptions import NotFoundError, ValidationError
 from app.db.models.conversation import Conversation
 from app.db.session import get_db_context
-from app.schemas.runtime import CliPreferencesRead, CliPreferencesUpdate, CliTranscriptRead
+from app.schemas.runtime import (
+    CliPreferencesRead,
+    CliPreferencesUpdate,
+    CliTranscriptRead,
+    WebSourceRead,
+    WebSourceRequest,
+)
 from app.services.monitoring.browser import open_chrome_profile
 from app.services.protected_runtime import (
     AliasChoice,
@@ -55,6 +61,7 @@ from app.services.protected_runtime.live_input import (
     FollowupReceipt,
     find_input,
 )
+from app.services.web_reading import WebReadingService
 from pipeline.schedule_intent import is_one_time_reminder, looks_like_schedule
 
 router = APIRouter(prefix="/runtime", tags=["runtime"])
@@ -219,6 +226,19 @@ async def cli_chat(
         media_type="application/x-ndjson",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )
+
+
+@router.post("/rooms/{room}/web-sources", response_model=WebSourceRead)
+async def read_web_source(
+    room: UUID,
+    body: WebSourceRequest,
+    user: CurrentUser,
+    db: DBSession,
+    conversations: ConversationSvc,
+) -> Any:
+    """Read one page in the user's browser profile so its text can join a chat message."""
+    await _owner(room, user, conversations)
+    return await WebReadingService(db).read(room, user.id, body.url)
 
 
 @router.post("/rooms/{room}/cli-runs/{run}/input", response_model=FollowupReceipt)

@@ -5,9 +5,16 @@ import { Fragment, useMemo, type ReactNode } from "react";
 import { MessagePrimitive, ThreadPrimitive, useAuiState } from "@assistant-ui/react";
 import { MarkdownContent } from "@/components/chat/markdown-content";
 import { MessageList } from "@/components/chat/message-list";
+import { SentAttachments, splitAttachments } from "./cli-attachments";
 import type { ChatMessage } from "@/types";
 
 const markdownParts = { Text: ({ text }: { text: string }) => <MarkdownContent content={text} /> };
+
+function UserText({ text }: { text: string }) {
+  const { text: typed, files } = splitAttachments(text);
+  return <>{typed}<SentAttachments files={files} /></>;
+}
+const userParts = { Text: UserText };
 
 function CliMessageRow() {
   const ui = useWorkspaceText();
@@ -22,7 +29,7 @@ function CliMessageRow() {
     >
       <span className="sr-only">{role === "user" ? ui("나") : ui("에이전트")}</span>
       <div className="text-chat-content wrap-anywhere whitespace-pre-wrap">
-        <MessagePrimitive.Parts components={role === "assistant" ? markdownParts : undefined} />
+        <MessagePrimitive.Parts components={role === "assistant" ? markdownParts : userParts} />
       </div>
     </MessagePrimitive.Root>
   );

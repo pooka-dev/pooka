@@ -39,6 +39,7 @@ const allowed = {
     "pages",
     `runtime/rooms/${uuid}/alias-candidates`,
     `runtime/rooms/${uuid}/cli-input-plan`,
+    `runtime/rooms/${uuid}/web-sources`,
     `runtime/rooms/${uuid}/cli-runs/${uuid}/(?:input|input-plan|answer)`,
     `${room}/documents/image-redactions`,
     `${room}/file-pseudonyms`,

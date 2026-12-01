@@ -33,6 +33,7 @@ async def upload_file(
         mime_type=chat_file.mime_type,
         size=chat_file.size,
         file_type=chat_file.file_type,
+        parsed_text=chat_file.parsed_content,
     )
 
 

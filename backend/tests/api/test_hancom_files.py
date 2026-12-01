@@ -83,6 +83,7 @@ async def test_hancom_upload_extracts_text_and_downloads_original(
     assert result["mime_type"] == canonical_mime
     extractor.assert_awaited_once_with(INPUT, file_type)
     assert next(iter(saved_uploads.values())).parsed_content == MARKDOWN
+    assert result["parsed_text"] == MARKDOWN
 
     original = await client.get(f"{FILES}/{result['id']}?disposition=attachment")
     assert original.status_code == 200, original.text

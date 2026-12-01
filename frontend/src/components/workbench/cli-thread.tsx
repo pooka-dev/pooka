@@ -24,6 +24,12 @@ import { MessageList } from "@/components/chat/message-list";
 import { Button } from "@/components/ui/button";
 import { WorkspaceChatSlot } from "@/components/layout/workspace-grid";
 import { RunActivity, type RunStep } from "./run-activity";
+import {
+  AttachmentChips, AttachmentPicker, MAX_ATTACHMENTS, PageSuggestions, useComposerAttachments,
+  type WebSourceResult,
+} from "./cli-attachments";
+import { apiClient } from "@/lib/api-client";
+
 import { ChatDetailPanel } from "@/components/chat/chat-detail-panel";
 import { cliEventStream, type CliQuestionData, type CliStatus } from "@/lib/cli-agui";
 import {
@@ -67,6 +73,12 @@ import {
   type Doctor,
   type RuntimeInfo,
 } from "./shared";
+
+/** The typed message followed by its attachment blocks, or the blocks alone. */
+function withAttachments(text: string, attachments: string) {
+  if (!attachments) return text;
+  return text.trim() ? `${text.trim()}\n\n${attachments}` : attachments;
+}
 
 type CliMessage = { role: "user" | "assistant"; content: string; started_at?: string };
 type CliTranscript = { messages: CliMessage[]; preferences?: CliChatPreference | null };
@@ -542,13 +554,16 @@ function InteractiveThread({
     return true;
   }
 
-  async function prepareInput(onOrdinary: () => void, explicitMessage?: string) {
+  async function prepareInput(
+    onOrdinary: () => void, explicitMessage?: string, attachments = "",
+  ): Promise<"sent" | "plan" | void> {
     const composer = runtime.thread.composer;
-    const source = composer.getState().text;
-    const scheduleCandidate = explicitMessage === undefined && isScheduleComposerCandidate(source);
+    const typed = composer.getState().text;
+    const source = withAttachments(typed, attachments);
+    const scheduleCandidate = !attachments && explicitMessage === undefined && isScheduleComposerCandidate(source);
     const running = busy || submitted.current || runtime.thread.getState().isRunning;
     if (!source.trim() || preparingNow.current || (running && !scheduleCandidate)) return;
-    if (explicitMessage !== undefined && explicitMessage !== source) return;
+    if (explicitMessage !== undefined && explicitMessage !== typed) return;
     preparingNow.current = true;
     setPreparing(true);
     setInputError(null);
@@ -564,14 +579,15 @@ function InteractiveThread({
         if (!intercepted) onOrdinary();
         return;
       }
-      if (composer.getState().text !== source || !ready) return;
+      if (composer.getState().text !== typed || !ready) return;
       const destination = { engine, effort, model, fast, recentLimit: includeRecent ? recentTurns : 0 };
       if (length <= CLI_TEXT_LIMIT) {
         send(source.trim(), destination, undefined, source);
-        return;
+        return "sent";
       }
       const preview = await planCliInput(await roomForInput(), source, destination);
       if (composer.getState().text === source) setPlan(preview);
+      return "plan";
     } catch (reason) {
       setInputError(reason instanceof Error ? reason : new Error("입력을 확인하지 못했습니다."));
     } finally {
@@ -848,6 +864,7 @@ function InteractiveThread({
               current={current}
               room={activeRoom.current}
               resolveFileRoom={() => ensureRoom(ui("파일 가명 사본과 복원"))}
+              resolveWebRoom={() => ensureRoom(runtime.thread.composer.getState().text.slice(0, 80) || ui("웹 페이지 확인"))}
               queueMemory={queueMemory}
               canStartQueued={canStartQueued}
               sendQueued={sendQueued}
@@ -899,6 +916,7 @@ function Composer({
   current,
   room,
   resolveFileRoom,
+  resolveWebRoom,
   queueMemory,
   canStartQueued,
   sendQueued,
@@ -930,6 +948,7 @@ function Composer({
   current: CurrentRun | null;
   room: string | null;
   resolveFileRoom: () => Promise<string>;
+  resolveWebRoom: () => Promise<string>;
   queueMemory?: CliQueueMemory;
   canStartQueued: (destination: InputDestination) => boolean;
   sendQueued: (item: QueuedCliMessage, text: string, selection?: Submission["selection"]) => boolean;
@@ -944,7 +963,7 @@ function Composer({
   plan: InitialInputPlan | null;
   onClosePlan: () => void;
   onConfirmFragment: (index: number) => void;
-  onSubmit: (onOrdinary: () => void, explicitMessage?: string) => Promise<void>;
+  onSubmit: (onOrdinary: () => void, explicitMessage?: string, attachments?: string) => Promise<"sent" | "plan" | void>;
   onQueued: (run: string, comparison: CliInputComparison) => void;
   runStatus: ReactNode;
 }) {
@@ -952,6 +971,12 @@ function Composer({
   const aui = useAui();
   const filePanelId = useId();
   const [showFilePanel, setShowFilePanel] = useState(false);
+  const readPage = useCallback(async (url: string) => {
+    const target = await resolveWebRoom();
+    return apiClient.post<WebSourceResult>(`/workbench/runtime/rooms/${target}/web-sources`, { url });
+  }, [resolveWebRoom]);
+  const attachments = useComposerAttachments(readPage);
+  const [dragging, setDragging] = useState(false);
   const running = useAuiState((s) => s.thread.isRunning);
   const text = useAuiState((s) => s.composer.text);
   const composerCanSend = useAuiState((s) => s.composer.canSend);
@@ -974,7 +999,7 @@ function Composer({
     stop: stopRun,
     onQueued,
   });
-  const readyToSend = active ? canEnqueue : composerCanSend && (ready || localSchedule);
+  const readyToSend = active ? canEnqueue : (composerCanSend || attachments.ready) && (ready || localSchedule);
   const pending = preparing || queue.sendingId !== null;
   const selectedEngine = engines.find((item) => item.id === engine);
   const review =
@@ -990,7 +1015,8 @@ function Composer({
       : null;
   const label = runnerLabel(active && current ? current.engine : engine);
   const inputReview = queue.review?.plan ?? review;
-  const canSubmit = Boolean(text.trim() && readyToSend && !pending && !inputReview);
+  const canSubmit = Boolean((text.trim() || attachments.ready) && !attachments.blocked &&
+    readyToSend && !pending && !inputReview);
   const sendLabel = pending ? ui("입력 확인 중…")
     : localSchedule ? ui("예약 제안 보기")
     : canEnqueue ? ui("대기열에 추가")
@@ -1006,14 +1032,28 @@ function Composer({
     if (canEnqueue && !localSchedule) {
       const source = aui.composer.getState().text;
       if (source !== text || (explicitMessage !== undefined && explicitMessage !== source)) return;
-      const added = queue.add(source, {
+      const added = queue.add(withAttachments(source, attachments.text), {
         engine, model, effort, fast,
         recentLimit: includeRecent ? Math.min(RECENT_LIMIT, recentTurns + 1) : 0,
       });
-      if (added) aui.composer.setText("");
+      if (added) {
+        aui.composer.setText("");
+        attachments.removeMany(attachments.ids);
+      }
       return;
     }
-    void onSubmit(fallback.onOrdinary(), explicitMessage);
+    const sending = attachments.ids;
+    const extra = attachments.text;
+    // A long draft is reviewed by range, so its attachments move into the visible draft first.
+    if (extra && Array.from(withAttachments(text, extra)).length > CLI_TEXT_LIMIT) {
+      aui.composer.setText(withAttachments(text, extra));
+      attachments.removeMany(sending);
+      void onSubmit(fallback.onOrdinary());
+      return;
+    }
+    void onSubmit(fallback.onOrdinary(), explicitMessage, extra).then((outcome) => {
+      if (outcome) attachments.removeMany(sending);
+    });
   }
   return (
     <div className="grid gap-1">
@@ -1030,18 +1070,45 @@ function Composer({
         </div>
       </ChatDetailPanel>}
       <ComposerPrimitive.Root
-        className={`${layout.composer} grid min-w-0 gap-1 rounded-lg border p-2`}
+        className={`${layout.composer} relative grid min-w-0 gap-1 rounded-lg border p-2 ${dragging ? "ring-ring ring-2" : ""}`}
         onSubmit={(event) => {
           event.preventDefault();
           if (!fallback.ordinary) submit();
         }}
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes("Files")) return;
+          event.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+        }}
+        onDrop={(event) => {
+          if (!event.dataTransfer.files.length) return;
+          event.preventDefault();
+          setDragging(false);
+          attachments.add(Array.from(event.dataTransfer.files));
+        }}
       >
+        {dragging && (
+          <p aria-hidden="true" className="bg-background/85 text-body pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg font-medium">
+            {ui("놓으면 첨부합니다 · 최대 {0}개", [MAX_ATTACHMENTS])}
+          </p>
+        )}
+        <PageSuggestions text={text} attachments={attachments} disabled={pending} />
+        <AttachmentChips attachments={attachments} />
         <ComposerPrimitive.Input
           id="cli-message-input"
           className="text-composer-content placeholder:text-muted-foreground focus-visible:outline-ring min-h-10 max-h-36 w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2"
           aria-label={ui("CLI 입력")}
           aria-describedby={[protection ? "cli-composer-protection" : "", scope ? "cli-composer-scope" : ""].filter(Boolean).join(" ") || undefined}
           cancelOnEscape={false}
+          onPaste={(event) => {
+            const files = Array.from(event.clipboardData?.files ?? []);
+            if (!files.length) return;
+            event.preventDefault();
+            attachments.add(files);
+          }}
           placeholder={ui("에이전트에게 보낼 메시지")}
           submitMode={!active && !fallback.ordinary && canSubmit ? "enter" : "none"}
           onKeyDown={(event) => {
@@ -1084,6 +1151,7 @@ function Composer({
             </p>}
           </div>
           <div className="ml-auto flex items-center gap-1">
+            <AttachmentPicker onFiles={attachments.add} disabled={pending} compact />
             <Button type="button" variant="ghost" size="compact"
               aria-expanded={showFilePanel} aria-controls={filePanelId}
               onClick={() => setShowFilePanel((open) => !open)}>

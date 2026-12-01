@@ -10,6 +10,8 @@ export interface FileUploadResponse {
   mime_type: string;
   size: number;
   file_type: string;
+  /** Text extracted on this device, when the format has any. */
+  parsed_text?: string | null;
 }
 
 export async function uploadFile(file: File, scheduleRoom?: string): Promise<FileUploadResponse> {

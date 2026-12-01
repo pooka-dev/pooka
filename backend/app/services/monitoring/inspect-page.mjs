@@ -32,7 +32,7 @@ function selectedValues(document, field) {
 
 async function readVisible(page, input) {
   return page.evaluate(
-    ({ selector, expectedUrl }) => {
+    ({ selector, expectedUrl, chat }) => {
       const here = new URL(location.href);
       const expected = new URL(expectedUrl);
       const redirected = here.origin !== expected.origin ||
@@ -43,8 +43,10 @@ async function readVisible(page, input) {
       const credentials = document.querySelectorAll(
         "input[type=password],input[autocomplete=one-time-code],input[autocomplete=username]",
       );
-      if ([...credentials].some(isVisible) ||
-          (redirected && /(?:^|[/-])(?:login|sign-?in)(?:$|[/.])/i.test(here.pathname)))
+      const signIn = chat
+        ? /(?:^|[/-])(?:log-?in|sign-?in|signin|session|sessions|auth|oauth2?|sso|servicelogin|accounts?)(?:$|[/.?-])/i
+        : /(?:^|[/-])(?:login|sign-?in)(?:$|[/.])/i;
+      if ([...credentials].some(isVisible) || (redirected && signIn.test(here.pathname)))
         return { auth: true };
 
       const nodes = document.querySelectorAll(selector);
@@ -71,7 +73,8 @@ async function readVisible(page, input) {
         if (secondary && region.contains(secondary) && secondary !== region) continue;
         return { captcha: true };
       }
-      if (redirected) return { auth: true };
+      // A schedule must keep reading the same address; a one-time chat read follows the site's own routing.
+      if (redirected && !chat) return { auth: true };
       if (!(region instanceof HTMLElement)) return { error: true };
       const element = region;
       if (
@@ -87,9 +90,10 @@ async function readVisible(page, input) {
         }
       }
       const text = element.innerText.trim();
+      if (chat && text) return { text: text.slice(0, 32000), truncated: text.length > 32000, finalUrl: here.href };
       return text && text.length <= 32000 ? { text } : { error: true };
     },
-    { selector: input.selector, expectedUrl: input.url },
+    { selector: input.selector, expectedUrl: input.url, chat: input.mode === "chat" },
   );
 }
 
@@ -186,11 +190,16 @@ async function inspectPage(page, input) {
     result = result.text
       ? await responseField(page, input.responseScope, input)
       : { error: true };
-  else if (result.text) result = await semanticText(page, result, input);
+  else if (result.text && input.mode !== "chat") result = await semanticText(page, result, input);
   if (result.auth) return { status: "WAITING_AUTH" };
   if (result.captcha) return { status: input.skipCaptcha ? "SKIPPED_CAPTCHA" : "WAITING_CAPTCHA" };
   if (result.scopeMismatch) return { status: "SCOPE_MISMATCH" };
-  if (result.text) return { status: "COLLECTED", text: result.text };
+  if (result.text) return {
+    status: "COLLECTED",
+    text: result.text,
+    ...(result.truncated ? { truncated: true } : {}),
+    ...(result.finalUrl ? { finalUrl: result.finalUrl } : {}),
+  };
   if (result.png) return { status: "CANVAS_READY", png: result.png };
   return { status: "INCOMPLETE" };
 }

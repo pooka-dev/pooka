@@ -20,6 +20,8 @@ class Capture:
     text: str = ""
     space: int | None = None
     image: bytes | None = None
+    truncated: bool = False
+    final_url: str | None = None
 
 
 # Seconds the adapter waits for the browser child before killing it. Part of the run lease.
@@ -62,6 +64,7 @@ async def capture_page(
     *,
     skip_captcha: bool = False,
     chrome_owner: UUID | None = None,
+    chat: bool = False,
 ) -> Capture:
     request = {
         "run": str(run_id),
@@ -70,6 +73,7 @@ async def capture_page(
         "space": space,
         "skipCaptcha": skip_captcha,
         "responseScope": response_scope,
+        **({"mode": "chat"} if chat else {}),
     }
     if chrome_owner is not None:
         return await _chrome_request(chrome_owner, request, response_scope, skip_captcha)
@@ -154,7 +158,13 @@ async def _child(
             and isinstance(result.get("text"), str)
             and 0 < len(result["text"]) <= 32000
         ):
-            return Capture("COLLECTED", result["text"])
+            final_url = result.get("finalUrl")
+            return Capture(
+                "COLLECTED",
+                result["text"],
+                truncated=result.get("truncated") is True,
+                final_url=final_url if isinstance(final_url, str) else None,
+            )
         if status == "SKIPPED_CAPTCHA" and skip_captcha:
             return Capture(status)
         if status in {"INCOMPLETE", "SCOPE_MISMATCH", "CHROME_TAB_CLOSED", "CHROME_OPEN"}:

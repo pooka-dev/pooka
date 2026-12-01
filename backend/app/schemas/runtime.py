@@ -27,3 +27,27 @@ class AliasChoice(BaseModel):
     alias: str = Field(min_length=1, max_length=256)
     canonical: str = Field(min_length=1, max_length=256)
     kind: Literal["ORG", "PER", "ADDR", "TERM"] = "ORG"
+
+
+class WebSourceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(min_length=1, max_length=2048)
+
+
+WebSourceStatus = Literal[
+    "COLLECTED",
+    "WAITING_AUTH",
+    "WAITING_CAPTCHA",
+    "BROWSER_MISSING",
+    "CHROME_MISSING",
+    "INCOMPLETE",
+    "BROWSER_ERROR",
+]
+
+
+class WebSourceRead(BaseModel):
+    status: WebSourceStatus
+    url: str
+    browser: Literal["ego-lite", "chrome"]
+    text: str | None = None
+    truncated: bool = False
