@@ -12,28 +12,32 @@ Chat with the Claude Code or Codex account on your computer. Keep source files, 
 
 [Desktop quick start](docs/specs/desktop-runtime.md) · [Current capabilities](docs/specs/README.md) · [Known limitations](docs/known-limitations.md)
 
+## Install on macOS
+
+Download the Apple Silicon DMG and drag **pooka** into Applications. Current builds are test builds without Apple Developer ID signing and notarization, so macOS blocks the first launch. Choose **Done** (`완료`), then open **System Settings → Privacy & Security** (`시스템 설정 → 개인정보 보호 및 보안`) and select **Open Anyway** (`그래도 열기`) next to the message that pooka was blocked. Confirm with your password or Touch ID and choose **Open Anyway** once more. Later launches open normally. Signed and notarized stable releases skip this step. [Installation and updates](docs/specs/desktop-runtime.md#설치-파일과-업데이트)
+
 ## From an HWPX notice to an approved Excel copy
 
-A sample Korean supplier notice changes the quote amount from **12,000 to 15,000**. In **Room work** (`방 작업`), review the notice alongside `Sheet1!B4`, inspect the draft, and approve a new workbook version. This example runs locally without a model account. [Try the same example](docs/specs/document-review.md#예제-실행)
+A sample Korean supplier notice changes the quote amount from **12,000 to 15,000**. Open **Document work** (`문서 작업`) beside the chat, choose the notice as the source for `Sheet1!B4`, review the proposed change, and approve a new workbook version. The chat keeps a status card for the same work, so you can see what is waiting without leaving the conversation. This example runs locally without a model account. [Try the same example](docs/specs/document-review.md#예제-실행)
 
-[![POOKA chat with the approved Excel version and the Save a copy action](docs/assets/approved-workbook.png)](docs/assets/document-workflow.mp4)
+[![POOKA chat with the Approved document card next to the approved workbook and its Save a copy action](docs/assets/approved-workbook.png)](docs/assets/document-workflow.mp4)
 
 The walkthrough uses three product screenshots and synthetic data. [Watch the 15-second walkthrough (MP4)](docs/assets/document-workflow.mp4)
 
 | Time | What you see |
 |---|---|
-| `00:00` | HWPX evidence alongside the current value in `Sheet1!B4`. |
-| `00:05` | The draft changes `12,000` to `15,000` and shows the source excerpt. |
-| `00:10` | The approved version and **Save a copy** (`사본 저장`) in the same conversation. |
+| `00:00` | The HWPX paragraphs beside the current value `12000` in `Sheet1!B4`, with the `15000` row selected as the source. The chat card reads **Waiting for source selection** (`근거 선택 대기`). |
+| `00:05` | The review shows `12000 → 15000` and the cited paragraph. The chat card reads **Cells to review · 1** (`셀 1개 검토 필요`) with the same cell, and the room header shows **To check · 1** (`확인 필요 1건`). Opening the review sends no approval. |
+| `00:10` | After **Confirm** (`확인`), the chat card reads **Approved** (`확정 완료`) with **Open approved version** (`확정본 열기`), and the panel offers **Save a copy** (`사본 저장`). |
 
 <details>
 <summary>View the animated walkthrough (GIF)</summary>
 
-![Three screens showing the HWPX evidence, the Excel draft, and the approved copy](frontend/public/document-workflow.gif)
+![Three screens showing the HWPX source, the reviewed change, and the approved copy with the chat status card](frontend/public/document-workflow.gif)
 
 </details>
 
-Use **Room work** to schedule a page check or a recurring checklist in the same conversation. The desktop app stores conversations in local SQLite and keeps settings and documents on the device. For protected document runs that use an external model, review the masked excerpt and destination before sending. [Scheduling and web checks](docs/specs/desktop-runtime.md#방-작업) · [Protected execution](docs/specs/protected-runtime.md)
+Use **Schedules** (`예약`) in the room list to run a page check or a recurring checklist for the same conversation. Waiting sign-ins and new notices appear as cards at the end of that chat. The desktop app stores conversations in local SQLite and keeps settings and documents on the device. For protected document runs that use an external model, review the masked excerpt and destination before sending. [Document work and schedules](docs/specs/desktop-runtime.md#문서-작업과-예약) · [Chat status cards](docs/specs/design-system.md#채팅의-상태-위젯) · [Protected execution](docs/specs/protected-runtime.md)
 
 ## Open-source foundations
 

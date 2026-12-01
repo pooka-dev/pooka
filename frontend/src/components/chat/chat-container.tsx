@@ -117,7 +117,8 @@ export function ChatContainer({
   const roomAttention = (attention.data ?? []).filter((item) => item.room_id === currentConversationId);
   const latestRuns = useWorkbenchData<DocumentRun[]>(
     roomPath(currentConversationId ?? "") + "/documents/runs?limit=1",
-    (runs) => (runs?.[0] && WORKING_RUN.has(runs[0].status) ? 3_000 : 10_000),
+    // The document panel changes runs without telling the chat, so follow it closely while it is open.
+    (runs) => (workbenchOpen || (runs?.[0] && WORKING_RUN.has(runs[0].status)) ? 3_000 : 10_000),
     !!currentConversationId,
   );
   const latestRun = latestRuns.data?.[0];

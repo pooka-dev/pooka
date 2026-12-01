@@ -10,16 +10,19 @@ import { StatusWidget, type StatusTone } from "./status-widget";
 
 type Open = (event: MouseEvent<HTMLButtonElement>) => void;
 const PENDING = new Set<DocumentRun["status"]>(["DRAFT_READY", "REVIEW_REQUIRED"]);
-export const WORKING_RUN = new Set<DocumentRun["status"]>(["READY", "EXECUTING"]);
+export const WORKING_RUN = new Set<DocumentRun["status"]>(["EXECUTING"]);
 
 const shown = (value: Scalar | undefined) => (value === null || value === undefined || value === "" ? "—" : String(value));
 
-/** First proposed cell as `Sheet1!B4 · 12/15 → 12/18`, the same pair the review starts on. */
+/**
+ * First proposed cell as `Sheet1!B4 · 12/15 → 12/18`, the same pair the review starts on.
+ * `target_ref` is the run's opaque reference for the runner, so the address comes from the target.
+ */
 export function representativeCell(run: DocumentRun) {
   const change = run.changes[0];
-  if (!change) return null;
-  const before = run.targets.find((target) => target.target_ref === change.target_ref)?.expected_value;
-  return `${change.target_ref} · ${shown(before)} → ${shown(change.value)}`;
+  const target = change && run.targets.find((item) => item.target_ref === change.target_ref);
+  if (!change || !target) return null;
+  return `${target.sheet}!${target.cell} · ${shown(target.expected_value)} → ${shown(change.value)}`;
 }
 
 /**
@@ -29,6 +32,7 @@ export function representativeCell(run: DocumentRun) {
 export function documentState(
   latest: DocumentRun | undefined, approved: DocumentRun | undefined, pending: ReadonlySet<string>, fresh: boolean,
 ) {
+  if (latest?.status === "READY") return { run: latest, kind: "evidence" as const };
   if (latest && WORKING_RUN.has(latest.status)) return { run: latest, kind: "working" as const };
   if (latest && PENDING.has(latest.status)) {
     const kind = pending.has(latest.id) ? "review" : fresh ? "stale" : "checking";
@@ -40,6 +44,7 @@ export function documentState(
 }
 
 const documentCopy = {
+  evidence: { title: "근거 선택 대기", tone: "neutral", action: "문서 작업 열기" },
   working: { title: "변경안 만드는 중", tone: "progress", action: "문서 작업 열기" },
   review: { title: "셀 {0}개 검토 필요", tone: "attention", action: "변경안 검토" },
   stale: { title: "기준 버전이 바뀌었습니다", tone: "attention", action: "문서 작업 열기" },
@@ -86,7 +91,7 @@ export function RoomWorkWidgets({ latest, approved, attention, attentionFresh, o
         return (
           <StatusWidget kind="document" tone={copy.tone}
             title={ui(copy.title, [run.changes.length])}
-            meta={kind === "working" || kind === "review"
+            meta={kind === "evidence" || kind === "working" || kind === "review"
               ? <><span>{ui("문서 작업")}</span><span aria-hidden="true">·</span>{when(run.created_at)}</>
               : ui("문서 작업")}
             detail={kind === "approved"

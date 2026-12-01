@@ -15,11 +15,11 @@ function run(status: DocumentRun["status"]): DocumentRun {
   sequence += 1;
   return {
     id: `run-${sequence}`, status, base_version_id: "base", base_sha256: "", workbook_id: "book", source_id: "source",
-    targets: [{ target_ref: "Sheet1!B4", sheet: "Sheet1", cell: "B4", expected_value: "12/15" }],
+    targets: [{ target_ref: "ref-b4", sheet: "Sheet1", cell: "B4", expected_value: "12/15" }],
     evidence: [], diagnostics: [],
     changes: [
-      { target_ref: "Sheet1!B4", value: "12/18", evidence_refs: [] },
-      { target_ref: "Sheet1!B7", value: null, evidence_refs: [] },
+      { target_ref: "ref-b4", value: "12/18", evidence_refs: [] },
+      { target_ref: "ref-b7", value: null, evidence_refs: [] },
     ],
     draft_file_id: null, is_current: status === "APPROVED", workbook_filename: "현황표.xlsx",
     source_filename: "납품공지.hwpx", created_at: "2026-12-01T05:00:00Z",
@@ -34,6 +34,7 @@ function waiting(item: DocumentRun): AttentionItem {
 it("names the room's document state from its latest run and the waiting checks", () => {
   const approved = run("APPROVED");
   const draft = run("DRAFT_READY");
+  expect(documentState(run("READY"), approved, new Set(), true)?.kind).toBe("evidence");
   expect(documentState(run("EXECUTING"), approved, new Set(), true)?.kind).toBe("working");
   expect(documentState(draft, approved, new Set([draft.id]), true)?.kind).toBe("review");
   expect(documentState(draft, approved, new Set(), true)?.kind).toBe("stale");
