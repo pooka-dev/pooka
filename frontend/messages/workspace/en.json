@@ -1671,5 +1671,9 @@
   "주소에 가명처리된 값이 있어 읽을 수 없습니다. 사용자에게 실제 주소를 확인하세요.": "The address contains a pseudonymized value, so it can't be read. Confirm the real address with the user.",
   "다른 사이트로 이동해 본문을 쓰지 않았습니다.": "The page moved to another site, so its text wasn't used.",
   "페이지가 제한 시간 안에 열리지 않았습니다.": "The page didn't open in time.",
-  "페이지의 개인정보 검사를 마치지 못해 내용을 보내지 않았습니다.": "The page's personal-data check didn't finish, so nothing was sent."
+  "페이지의 개인정보 검사를 마치지 못해 내용을 보내지 않았습니다.": "The page's personal-data check didn't finish, so nothing was sent.",
+  "사용 통계": "Usage statistics",
+  "사용 통계 보내기(선택)": "Send usage statistics (optional)",
+  "켜면 앱 열기, 화면 종류, 실행기 연결과 첨부·페이지 읽기·문서 확정·예약 만들기 횟수만 Google Analytics로 보냅니다. 메시지, 파일 이름, 주소, 방 제목과 계정 정보는 보내지 않습니다.": "When on, only app opens, screen types, runner connections and counts of attachments, page reads, approved documents and new schedules go to Google Analytics. Messages, file names, addresses, room titles and account details are never sent.",
+  "전송받는 Google(미국)은 접속 IP를 볼 수 있습니다. 끄면 이후 전송을 멈추고 이 기기의 통계 ID를 지우지만, 이미 보낸 데이터는 Google 정책에 따라 보관됩니다.": "Google (USA) receives the data and can see your IP address. Turning it off stops sending and deletes this device's statistics ID, but data already sent stays under Google's policies."
 }

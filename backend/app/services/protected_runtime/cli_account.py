@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 from app.core.exceptions import ExternalServiceError, ValidationError
 from app.schemas.runtime import CliAccountStatus, CliEngine
+from app.services.analytics import track
 from app.services.protected_runtime.executables import resolve_cli
 from pipeline.runtime import cli_environment
 
@@ -98,6 +99,7 @@ async def _watch(engine: CliEngine, login: _Login) -> None:
             await asyncio.wait_for(asyncio.shield(reader), 1)
         if code == 0:
             login.state = "connected"
+            track("runner_connected", engine=engine)
         else:
             login.state = "failed"
             login.detail = f"{_LABELS[engine]} 로그인을 마치지 못했습니다. 다시 연결하세요."

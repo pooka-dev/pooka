@@ -14,6 +14,7 @@ import { apiClient } from "@/lib/api-client";
 import { ROUTES } from "@/lib/constants";
 import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
 import { UsageGuidance } from "./usage-guidance";
+import { UsageStatisticsSettings } from "@/components/settings/usage-statistics";
 import {
   Notice,
   WorkbenchStatus,
@@ -215,6 +216,7 @@ export function RuntimePanel({ roomId }: { roomId?: string }) {
         <>
           {query.data && <DesktopInformation doctor={query.data} />}
           <section className={sectionClass}><UsageGuidance /></section>
+          <UsageStatisticsSettings />
           <LocalModelPanel refreshDoctor={query.refetch} />
           {query.data && <Routing doctor={query.data} refresh={query.refetch} />}
           <StoragePanel />

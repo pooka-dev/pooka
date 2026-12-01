@@ -23,6 +23,7 @@ from app.schemas.runtime import (
     WebSourceRead,
     WebSourceRequest,
 )
+from app.services.analytics import track
 from app.services.monitoring.browser import open_chrome_profile
 from app.services.protected_runtime import (
     AliasChoice,
@@ -77,7 +78,9 @@ router = APIRouter(prefix="/runtime", tags=["runtime"])
 async def chrome_profile(user: CurrentUser) -> dict[str, str]:
     result = await open_chrome_profile(user.id)
     if result.status != "CHROME_OPEN":
-        raise ValidationError(message="Chrome 업무 프로필을 열지 못했습니다. Chrome 설치를 확인하세요.")
+        raise ValidationError(
+            message="Chrome 업무 프로필을 열지 못했습니다. Chrome 설치를 확인하세요."
+        )
     return {"status": result.status}
 
 
@@ -269,7 +272,10 @@ async def read_web_source(
 ) -> Any:
     """Read one page in the user's browser profile so its text can join a chat message."""
     await _owner(room, user, conversations)
-    return await WebReadingService(db).read(room, user.id, body.url)
+    result = await WebReadingService(db).read(room, user.id, body.url)
+    if result.status == "COLLECTED":
+        track("attachment_added", kind="page")
+    return result
 
 
 @router.post("/rooms/{room}/cli-runs/{run}/input", response_model=FollowupReceipt)

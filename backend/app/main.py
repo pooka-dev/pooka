@@ -16,6 +16,7 @@ from app.api.router import api_router
 from app.core.config import settings
 from app.db.session import close_db
 from app.services.monitoring.service import monitor_loop
+from app.services.analytics import start_analytics, stop_analytics
 from app.services.protected_runtime import stop_cli_logins
 from app.core.logging import setup_logging
 from app.core.middleware import RequestIDMiddleware
@@ -31,12 +32,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     See: https://asgi.readthedocs.io/en/latest/specs/lifespan.html#lifespan-state
     """
     worker = asyncio.create_task(monitor_loop(), name="room-monitors")
+    await start_analytics()
     try:
         yield
     finally:
         worker.cancel()
         with suppress(asyncio.CancelledError):
             await worker
+        await stop_analytics()
         await stop_cli_logins()
         await close_db()
 

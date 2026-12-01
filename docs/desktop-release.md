@@ -26,6 +26,10 @@ Build on a clean Git checkout so the installed runtime records the tag's source 
 
 For an unsigned test build of an existing tag, run **Local desktop installers** with `source_tag` set to the tag. The installer embeds that tag's source commit. With `harness: workflow` (default) the checks use the desktop runtime test and smoke test from the workflow revision; with `harness: tag` they use the tests in the tag itself, which suits an older tag whose app predates newer checks. If Windows installs the expected version but a later check fails, the failed run saves the installer and checksum in a test artifact for diagnosis.
 
+## Usage statistics IDs
+
+A release build that should offer opt-in usage statistics is packaged with `POOKA_ANALYTICS_MEASUREMENT_ID` (a GA4 `G-…` ID) and `POOKA_ANALYTICS_API_SECRET` (a Measurement Protocol API secret) in the environment. `stage.cjs` writes them to `runtime/analytics.json`; without both values the file is removed and the app neither shows the choice nor sends anything. The unsigned `-test` installers are built without them. [Usage statistics decision](adr/0022-opt-in-usage-statistics.md)
+
 ## Unsigned test installers on each stable release
 
 Until the signing identities exist, every published stable release carries unsigned installers. Publishing a release with **Production Release** starts **Attach desktop installers** (`release-installers.yml`). It runs the **Local desktop installers** checks for the release tag on macOS and Windows with the tests in that tag (`harness: tag`), then attaches `pooka-VERSION-macos-arm64-test.dmg`, `pooka-VERSION-windows-x64-test.exe`, `SHA256SUMS-test` and `THIRD_PARTY_NOTICES.md`. It also adds a short install note to the release body once. The workflow runs after publication and does not hold or change the release itself. If a platform fails, the release keeps its notes and nothing is attached. Rerun the workflow for the same tag from **Actions → Attach desktop installers → Run workflow**. Reruns replace the test files. If a release's own smoke check is out of date, choose `harness: workflow` to check the same tag with the tests of the branch the run uses.

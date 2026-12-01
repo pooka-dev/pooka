@@ -121,3 +121,6 @@ for implementation examples.
   original values or enabling a web action.
 - User-enabled external model providers and web sources are outbound
   integrations. See [protected execution](docs/specs/protected-runtime.md).
+- Usage statistics are opt-in per installation and sent by the backend as a
+  fixed list of GA4 events, never from the app screen and never with content.
+  See [ADR 0022](docs/adr/0022-opt-in-usage-statistics.md).

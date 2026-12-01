@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse
 from app.api.deps import CurrentUser, FileUploadSvc
 from app.core.exceptions import NotFoundError
 from app.schemas.file import FileInfo, FileUploadResponse
+from app.services.analytics import track
 
 router = APIRouter(prefix="/files", tags=["files"])
 
@@ -27,6 +28,7 @@ async def upload_file(
         filename=file.filename or "unknown",
         content_type=file.content_type,
     )
+    track("attachment_added", kind="file")
     return FileUploadResponse(
         id=chat_file.id,
         filename=chat_file.filename,

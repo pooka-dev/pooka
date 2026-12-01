@@ -14,7 +14,15 @@ from app.api.routes.v1 import workspace
 from app.api.routes.v1 import me_slash_commands
 from app.api.routes.v1 import admin_stats
 
-from app.api.routes.v1 import documents, file_pseudonyms, monitors, pages, runtime, storage
+from app.api.routes.v1 import (
+    analytics,
+    documents,
+    file_pseudonyms,
+    monitors,
+    pages,
+    runtime,
+    storage,
+)
 
 v1_router = APIRouter()
 
@@ -53,3 +61,4 @@ v1_router.include_router(storage.router)
 v1_router.include_router(runtime.router)
 
 v1_router.include_router(pages.router)
+v1_router.include_router(analytics.router)

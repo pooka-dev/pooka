@@ -22,6 +22,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.exceptions import AppException, ExternalServiceError
 from app.db.session import get_db_context
 from app.schemas.runtime import CliEffort, CliEngine
+from app.services.analytics import track
 from app.services.protected_runtime.agent_pages import (
     PAGE_APPROVAL_SECONDS,
     RUN_VAULT_LIMIT,
@@ -375,6 +376,7 @@ async def stream_cli(
                                     if problem := address_problem(chunk.url):
                                         async with live.lock:
                                             await live.channel.decide(chunk, False, problem)
+                                        track("agent_page_read", result="refused")
                                         yield event(
                                             "page_read",
                                             page={
@@ -419,6 +421,7 @@ async def stream_cli(
                                             chunk, outcome.text, error=outcome.error
                                         )
                                     deadline += asyncio.get_running_loop().time() - began
+                                    track("agent_page_read", result=outcome.event["status"])
                                     yield event("page_read", page=outcome.event)
                                     continue
                                 if isinstance(chunk, ClaudeQuestion):

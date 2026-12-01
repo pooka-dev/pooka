@@ -8,6 +8,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from app.core.exceptions import BadRequestError, NotFoundError
+from app.services.analytics import track
 from app.services.protected_runtime.input_plan import (
     CLI_TEXT_LIMIT,
     FULL_DRAFT_LIMIT,
@@ -133,6 +134,8 @@ class LiveInput:
                 await self.channel.decide(request, body.allow)
             except LocalCliError as exc:
                 raise BadRequestError(message=str(exc)) from exc
+            if not body.allow:
+                track("agent_page_read", result="denied")
             return PageDecisionReceipt(decided=True)
 
     async def mask_label(self, label: str) -> str:

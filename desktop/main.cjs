@@ -13,6 +13,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const { randomBytes } = require("node:crypto");
 const {
+  analyticsEnv,
   paths,
   profilePath,
   databasePath,
@@ -118,6 +119,7 @@ async function start() {
     PYTHONUTF8: "1",
     NEXT_TELEMETRY_DISABLED: "1",
     COOKIE_SECURE: "false",
+    ...analyticsEnv(root),
   };
   if (app.isPackaged) env.NODE_BIN = p.node;
   const onExit = () => {

@@ -39,6 +39,12 @@ describe("authenticated workbench forwarding", () => {
     );
     expect(workbenchBackendPath("POST", ["runtime", "cli-accounts", "codex", "login", "code"])).toBeUndefined();
   });
+  it("lets the app read and set the device's usage-statistics choice", () => {
+    expect(workbenchBackendPath("GET", ["analytics"])).toBe("/api/v1/analytics");
+    expect(workbenchBackendPath("PUT", ["analytics"])).toBe("/api/v1/analytics");
+    expect(workbenchBackendPath("POST", ["analytics", "page-views"])).toBe("/api/v1/analytics/page-views");
+    expect(workbenchBackendPath("DELETE", ["analytics"])).toBeUndefined();
+  });
   it("exposes room schedule posts read-only", () => {
     const path = ["conversations", id, "monitors", "posts"];
     expect(workbenchBackendPath("GET", path)).toBe("/api/v1/" + path.join("/"));

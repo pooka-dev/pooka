@@ -259,3 +259,17 @@ test("stopping the actual UI child uses EOF and leaves other tracked children ru
   assert.ok(children.has(api.child));
   assert.equal(api.child.exitCode, null);
 });
+
+test("only a well-formed analytics.json gives the backend usage-statistics IDs", () => {
+  const { analyticsEnv } = require("./runtime.cjs");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pooka-analytics-"));
+  try {
+    assert.deepEqual(analyticsEnv(root), {});
+    fs.writeFileSync(path.join(root, "analytics.json"), JSON.stringify({ measurement_id: "G-AB12CD34", api_secret: "s3cret_value" }));
+    assert.deepEqual(analyticsEnv(root), { ANALYTICS_MEASUREMENT_ID: "G-AB12CD34", ANALYTICS_API_SECRET: "s3cret_value" });
+    fs.writeFileSync(path.join(root, "analytics.json"), JSON.stringify({ measurement_id: "UA-1", api_secret: "s3cret_value" }));
+    assert.deepEqual(analyticsEnv(root), {});
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
