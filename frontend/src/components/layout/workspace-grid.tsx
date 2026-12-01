@@ -49,15 +49,13 @@ export function workspaceArrangement(width: number, height: number, scale: numbe
   return chatSlot && height < WORKSPACE_STACK_MIN_HEIGHT * scale ? "focus" : "stacked";
 }
 
-type MovableElement = HTMLElement & { moveBefore?: (node: Node, child: Node | null) => void };
-
-/** Panels keep their React state in the host; only the host node changes parent. */
-function moveHost(host: HTMLElement, destination: MovableElement) {
+/**
+ * Panels keep their React state in the host; only the host node changes parent.
+ * Not `moveBefore`: moving a host that holds a preview iframe or a focused control with it
+ * crashed the Electron 45 renderer. A plain move reloads iframes and restores scroll and focus.
+ */
+function moveHost(host: HTMLElement, destination: HTMLElement) {
   if (host.parentElement === destination) return;
-  if (destination.moveBefore && destination.isConnected && host.isConnected) {
-    destination.moveBefore(host, null);
-    return;
-  }
   const active = document.activeElement;
   const focused = active instanceof HTMLElement && host.contains(active) ? active : null;
   const offsets = Array.from(host.querySelectorAll("*"))
