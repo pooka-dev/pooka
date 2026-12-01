@@ -4,6 +4,7 @@ import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowUp, ArrowDown } from "lucide-react";
+import { CliConnect, isCliAccount } from "./cli-connect";
 import { DesktopSetupGuide } from "./desktop-setup-guide";
 import { StoragePanel } from "./storage-panel";
 import { LocalModelPanel } from "./local-model-panel";
@@ -184,8 +185,10 @@ export function RuntimePanel({ roomId }: { roomId?: string }) {
                 {r.protected && r.available ? ui("보호 실행 가능") : ui("보호 실행 불가")}
               </WorkbenchStatus>
             </div>
-            <p className={hintClass}>{r.detail && ui(r.detail)}</p>
-            {!r.installed && safeLink(r.install_url) && (
+            {isCliAccount(r.id) ? (
+              <CliConnect runtime={{ ...r, id: r.id }} allowDisconnect={!roomId} />
+            ) : <p className={hintClass}>{r.detail && ui(r.detail)}</p>}
+            {!isCliAccount(r.id) && !r.installed && safeLink(r.install_url) && (
               <a
                 className="text-link underline underline-offset-2"
                 href={safeLink(r.install_url)}

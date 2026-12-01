@@ -51,3 +51,15 @@ class WebSourceRead(BaseModel):
     browser: Literal["ego-lite", "chrome"]
     text: str | None = None
     truncated: bool = False
+
+
+class CliAccountStatus(BaseModel):
+    engine: CliEngine
+    state: Literal["idle", "waiting", "connected", "failed"]
+    url: str | None = None
+    detail: str | None = None
+
+
+class CliLoginCode(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: str = Field(min_length=1, max_length=512)

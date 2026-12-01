@@ -1,4 +1,4 @@
-"""Local CLI diagnostics. Never launch login or send a test prompt."""
+"""Local CLI diagnostics. Never launch login or send a test prompt; sign-in lives in cli_account."""
 
 import asyncio
 import json
@@ -229,7 +229,7 @@ async def _cli(
             code, msg = await _probe(path, "login", "status")
             if code or "logged in using chatgpt" not in msg.lower():
                 base.auth = "not_configured"
-                base.detail = "codex login으로 ChatGPT 계정에 로그인하세요."
+                base.detail = "Codex 계정 연결이 필요합니다. 연결을 눌러 ChatGPT 계정으로 로그인하세요."
                 return base
             base.auth = "configured"
         elif engine == "claude":
@@ -274,7 +274,7 @@ async def _cli(
                 base.auth = "configured"
             else:
                 base.auth = "not_configured"
-                base.detail = "claude auth login으로 Claude 구독 계정에 로그인하세요."
+                base.detail = "Claude Code 계정 연결이 필요합니다. 연결을 눌러 Claude 구독 계정으로 로그인하세요."
         if probe_catalog and base.auth == "configured" and engine in {"codex", "claude"}:
             base.models = await _model_catalog(engine, path)
             base.model = next((model.id for model in base.models if model.default), None)

@@ -56,7 +56,7 @@ See the [third-party notices](THIRD_PARTY_NOTICES.md) for attribution and distri
 
 ## Start a chat
 
-Install Claude Code or Codex on this computer and sign in with your subscription. Check the installation and login under **Settings → Runtime**, then choose the CLI and effort in the chat composer. [Claude Code setup](https://code.claude.com/docs/en/setup) · [Codex setup](https://developers.openai.com/codex/cli/) · [Supported execution modes](docs/specs/protected-runtime.md)
+Install Claude Code or Codex on this computer, then choose **Connect** under **Settings → Runtime** (or in the chat's runner notice) and sign in with your subscription in the browser. Then choose the CLI and effort in the chat composer. [Claude Code setup](https://code.claude.com/docs/en/setup) · [Codex setup](https://developers.openai.com/codex/cli/) · [Supported execution modes](docs/specs/protected-runtime.md)
 
 See how to [connect a CLI client to the local Archify MCP server](docs/integration.md#local-cli-agents).
 

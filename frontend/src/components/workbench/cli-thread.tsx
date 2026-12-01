@@ -23,6 +23,8 @@ import { ChatControls } from "@/components/chat/chat-controls";
 import { MessageList } from "@/components/chat/message-list";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import type { CliAccountEngine } from "@/api/cli-accounts";
+import { CliConnect, isCliAccount } from "./cli-connect";
 import { WorkspaceChatSlot } from "@/components/layout/workspace-grid";
 import { RunActivity, type RunStep } from "./run-activity";
 import {
@@ -800,11 +802,16 @@ function InteractiveThread({
                         ? ui("실행 환경을 확인하지 못했습니다.")
                         : engine
                           ? ui("{0}를 사용할 수 없습니다.", [runnerLabel(engine)])
-                          : ui("이 컴퓨터에 Claude Code 또는 Codex를 설치하고 해당 계정으로 로그인하세요.")}
+                          : ui("Claude Code 또는 Codex를 연결하면 채팅을 시작할 수 있습니다.")}
                     </p>
                     {engines
                       .filter((r) => !r.available)
-                      .map((r) => (
+                      .map((r) => isCliAccount(r.id) ? (
+                        <div className="mt-1 flex min-w-0 flex-wrap items-baseline gap-x-2" key={r.id}>
+                          <span className="text-foreground font-medium">{r.label}</span>
+                          <CliConnect runtime={{ ...r, id: r.id }} className="text-meta flex-1" />
+                        </div>
+                      ) : (
                         <p className="mt-1" key={r.id}>
                           {r.label} · {r.detail}{" "}
                           {safeLink(r.install_url) && (
@@ -852,6 +859,8 @@ function InteractiveThread({
             )}
             <Composer
               engines={available}
+              connectable={engines.filter((r): r is RuntimeInfo & { id: CliAccountEngine } =>
+                !r.available && r.installed && isCliAccount(r.id))}
               engine={engine}
               model={model}
               defaultSelected={defaultSelected}
@@ -904,6 +913,7 @@ function InteractiveThread({
 
 function Composer({
   engines,
+  connectable,
   engine,
   model,
   defaultSelected,
@@ -936,6 +946,7 @@ function Composer({
   runStatus,
 }: {
   engines: RuntimeInfo[];
+  connectable: (RuntimeInfo & { id: CliAccountEngine })[];
   engine: string;
   model?: string;
   defaultSelected: boolean;
@@ -1152,6 +1163,7 @@ function Composer({
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <ChatControls
               engines={engines}
+              connectable={connectable}
               engine={engine}
               engineLabel={label}
               model={model}

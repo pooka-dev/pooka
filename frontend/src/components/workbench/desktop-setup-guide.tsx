@@ -1,6 +1,7 @@
 "use client";
 
 import { MonitorBrowserSelect, type MonitorBrowser } from "./monitor-browser";
+import { CliConnect, isCliAccount } from "./cli-connect";
 import { apiClient } from "@/lib/api-client";
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -10,14 +11,8 @@ import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useAuthStore } from "@/stores";
 import { Notice, hintClass, safeLink, useWorkbenchData, type Doctor, type RuntimeInfo } from "./shared";
 
-function connectionStatus(row: RuntimeInfo) {
-  if (!row.installed) return "미감지";
-  if (row.id === "ego-lite" || row.id === "chrome") return "감지됨";
-  if (row.available) return "계정 연결됨";
-  if (row.auth === "not_configured") {
-    return row.id === "claude" ? "터미널에서 claude auth login으로 로그인하세요." : "터미널에서 codex login으로 로그인하세요.";
-  }
-  return "실행기 버전과 계정 연결을 확인하세요.";
+function browserStatus(row: RuntimeInfo) {
+  return row.installed ? "감지됨" : "미감지";
 }
 
 export function DesktopSetupGuide({ settings = false }: { settings?: boolean }) {
@@ -67,7 +62,7 @@ export function DesktopSetupGuide({ settings = false }: { settings?: boolean }) 
       </h2>
       <p className="text-body">{browserStep
         ? ui("웹 예약에는 ego lite를 권장합니다. 새 브라우저 프로필에서는 업무 사이트마다 처음 한 번 직접 로그인하세요. 로그인이 만료되면 해당 회차가 기다립니다.")
-        : ui("이 컴퓨터에 Claude Code 또는 Codex를 설치하고 사용 중인 계정으로 로그인하세요. 둘 중 하나만 연결하면 채팅을 시작할 수 있습니다.")}</p>
+        : ui("이 컴퓨터에 Claude Code 또는 Codex를 설치한 뒤 연결을 누르고 브라우저에서 사용 중인 계정으로 로그인하세요. 둘 중 하나만 연결하면 채팅을 시작할 수 있습니다.")}</p>
       {browserStep && <MonitorBrowserSelect value={browser} onChange={setChoice} />}
       {browserStep && browser === "chrome" && <>
         <p className={hintClass}>{ui("POOKA 전용 Chrome 창에서 업무 사이트에 로그인하세요. 새 예약은 이 프로필을 사용합니다.")}</p>
@@ -79,11 +74,19 @@ export function DesktopSetupGuide({ settings = false }: { settings?: boolean }) 
       <div aria-live="polite" className="space-y-2">
         {doctor.isFetching && <p className={hintClass}>{ui("로컬 환경을 확인하고 있습니다…")}</p>}
         {rows?.map(row => {
+          if (isCliAccount(row.id)) {
+            return (
+              <div key={row.id} className="text-body flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <strong>{row.label}</strong>
+                <CliConnect runtime={{ ...row, id: row.id }} className="flex-1" />
+              </div>
+            );
+          }
           const url = safeLink(row.install_url);
           return (
             <div key={row.id} className="text-body flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <strong>{row.label}</strong>
-              <span>{ui(connectionStatus(row))}</span>
+              <span>{ui(browserStatus(row))}</span>
               {url && !row.available && <a href={url} target="_blank" rel="noreferrer" className="text-link underline">
                 {ui("{0} 공식 안내", [row.label])}
               </a>}

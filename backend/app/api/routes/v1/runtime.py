@@ -14,6 +14,9 @@ from app.core.exceptions import NotFoundError, ValidationError
 from app.db.models.conversation import Conversation
 from app.db.session import get_db_context
 from app.schemas.runtime import (
+    CliAccountStatus,
+    CliEngine,
+    CliLoginCode,
     CliPreferencesRead,
     CliPreferencesUpdate,
     CliTranscriptRead,
@@ -23,6 +26,7 @@ from app.schemas.runtime import (
 from app.services.monitoring.browser import open_chrome_profile
 from app.services.protected_runtime import (
     AliasChoice,
+    CliAccountService,
     CliRequest,
     DoctorReport,
     LocalModelConfig,
@@ -82,6 +86,31 @@ async def doctor(user: CurrentUser, db: DBSession) -> Any:
         priorities=await read_priorities(db, user.id),
         desktop=await desktop_release(db),
     )
+
+
+@router.post("/cli-accounts/{engine}/login", response_model=CliAccountStatus)
+async def start_cli_login(engine: CliEngine, user: CurrentUser) -> Any:
+    return await CliAccountService().start_login(engine)
+
+
+@router.get("/cli-accounts/{engine}/login", response_model=CliAccountStatus)
+async def cli_login_status(engine: CliEngine, user: CurrentUser) -> Any:
+    return CliAccountService().status(engine)
+
+
+@router.post("/cli-accounts/{engine}/login/code", response_model=CliAccountStatus)
+async def submit_cli_login_code(engine: CliEngine, body: CliLoginCode, user: CurrentUser) -> Any:
+    return await CliAccountService().submit_code(engine, body.code)
+
+
+@router.delete("/cli-accounts/{engine}/login", response_model=CliAccountStatus)
+async def cancel_cli_login(engine: CliEngine, user: CurrentUser) -> Any:
+    return await CliAccountService().cancel_login(engine)
+
+
+@router.delete("/cli-accounts/{engine}", response_model=CliAccountStatus)
+async def disconnect_cli_account(engine: CliEngine, user: CurrentUser) -> Any:
+    return await CliAccountService().logout(engine)
 
 
 @router.put("/priorities", response_model=dict[str, list[str]])

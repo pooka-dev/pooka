@@ -22,5 +22,6 @@
 | 0016 | [문서와 예약의 채팅 내 진입점](0016-contextual-right-panel.md) | 채택 · 좁은 창 규칙은 0017 |
 | 0017 | [작업 그리드 쌓기 기준과 영역별 글자 크기](0017-workspace-stacking-and-text-sizes.md) | 채택 |
 | 0018 | [채팅 첨부와 웹 페이지 읽기](0018-chat-attachments-and-page-reads.md) | 채택 |
+| 0019 | [앱 안에서 Claude Code·Codex 계정 연결](0019-in-app-cli-account-connection.md) | 채택 |
 
 새 결정은 다음 번호의 `NNNN-<slug>.md`에 날짜, 상태, 맥락, 선택지, 결정과 영향을 기록합니다. 이전 결정을 대체하면 두 ADR을 서로 연결합니다. 결정의 이력은 이곳에 모읍니다. 현재 동작과 검증 기준은 [사양](../specs/README.md)과 [검증 가이드](../testing.md), 진행 상태는 [현재 사양](../specs/README.md)에 둡니다.

@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { Effort } from "@/lib/cli-chat-preferences";
 import { UsageGuidance } from "@/components/workbench/usage-guidance";
+import { CliConnect } from "@/components/workbench/cli-connect";
+import type { CliAccountEngine } from "@/api/cli-accounts";
 
 const EFFORT_LABEL: Record<Effort, string> = {
   none: "없음", minimal: "최소", low: "낮음", medium: "보통", high: "높음",
@@ -18,6 +20,7 @@ const LEGACY_EFFORTS: Effort[] = ["low", "medium", "high"];
 
 interface Props {
   engines: RuntimeInfo[];
+  connectable?: (RuntimeInfo & { id: CliAccountEngine })[];
   engine: string;
   engineLabel: string;
   effort: Effort;
@@ -39,6 +42,7 @@ interface Props {
 
 export function ChatControls({
   engines,
+  connectable = [],
   engine,
   engineLabel,
   effort,
@@ -118,6 +122,16 @@ export function ChatControls({
             ))}
           </select>
         </label>
+        {connectable.length > 0 && (
+          <div role="group" aria-label={ui("다른 실행기 연결")} className="border-workspace-divider grid gap-1 border-b pb-2">
+            {connectable.map((item) => (
+              <div key={item.id} className="grid min-w-0 gap-0.5">
+                <span className="text-body font-medium">{item.label}</span>
+                <CliConnect runtime={item} className="text-meta" />
+              </div>
+            ))}
+          </div>
+        )}
         {catalog.length > 0 && <div className="border-workspace-divider grid gap-1 border-b pb-2">
           <label className="text-muted-foreground focus-within:ring-ring flex min-w-0 items-center gap-2 rounded-md px-2 focus-within:ring-1">
             <Search aria-hidden="true" className="size-4 shrink-0" />
