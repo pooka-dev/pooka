@@ -3,7 +3,7 @@
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from yaml.events import AliasEvent
 
 from app.core.exceptions import BadRequestError
@@ -23,6 +23,7 @@ class Task(BaseModel):
     name: str
     url: str
     selector: str
+    skip_captcha: StrictBool = False
     response_scope: ResponseScope | None = None
     # Opaque label of the signed-in account, written by the agent; only compared for equality.
     account: Account | None = None
@@ -95,6 +96,7 @@ def preview(value: str) -> MonitorInput:
             name=definition.task.name,
             url=definition.task.url,
             selector=definition.task.selector,
+            skip_captcha=definition.task.skip_captcha,
             response_scope=definition.task.response_scope,
             account=definition.task.account,
             interval_minutes=definition.trigger.interval_minutes,

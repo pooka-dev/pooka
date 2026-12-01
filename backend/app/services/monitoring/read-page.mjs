@@ -36,30 +36,47 @@ function selectedValues(document, field) {
 async function readVisible(page) {
   return page.evaluate(
     ({ selector, expectedUrl }) => {
-      const here = new URL(location.href),
-        expected = new URL(expectedUrl);
-      if (
-        here.origin !== expected.origin ||
-        here.pathname !== expected.pathname ||
-        here.search !== expected.search
-      )
+      const here = new URL(location.href);
+      const expected = new URL(expectedUrl);
+      const redirected = here.origin !== expected.origin ||
+        here.pathname !== expected.pathname || here.search !== expected.search;
+      const isVisible = (element) => element.checkVisibility({
+        visibilityProperty: true, opacityProperty: true,
+      }) && element.getClientRects().length > 0;
+      const credentials = document.querySelectorAll(
+        "input[type=password],input[autocomplete=one-time-code],input[autocomplete=username]",
+      );
+      if ([...credentials].some(isVisible) ||
+          (redirected && /(?:^|[/-])(?:login|sign-?in)(?:$|[/.])/i.test(here.pathname)))
         return { auth: true };
-      if (
-        [
-          ...document.querySelectorAll(
-            "input[type=password],input[autocomplete=one-time-code]",
-          ),
-        ].some((el) => el.getClientRects().length)
-      )
-        return { auth: true };
+
       const nodes = document.querySelectorAll(selector);
-      if (
-        nodes.length !== 1 ||
-        !(nodes[0] instanceof HTMLElement) ||
-        !nodes[0].getClientRects().length
-      )
-        return { error: true };
-      const element = nodes[0];
+      const region = nodes.length === 1 && isVisible(nodes[0]) ? nodes[0] : null;
+      const challengeFrames = document.querySelectorAll(
+        'iframe[src*="/recaptcha/"],iframe[src*="hcaptcha.com/"],iframe[src*="challenges.cloudflare.com/"]',
+      );
+      for (const frame of challengeFrames) {
+        const url = new URL(frame.src);
+        const provider =
+          (["www.google.com", "www.recaptcha.net", "recaptcha.google.com"].includes(url.hostname)
+            && /\/recaptcha\/(?:api2|enterprise)\/(?:anchor|bframe)$/.test(url.pathname)) ||
+          ((url.hostname === "hcaptcha.com" || url.hostname.endsWith(".hcaptcha.com"))
+            && url.pathname.endsWith("/hcaptcha.html")) ||
+          (url.hostname === "challenges.cloudflare.com" && url.pathname.includes("/turnstile/"));
+        const rect = frame.getBoundingClientRect();
+        if (!provider || !isVisible(frame) || rect.width < 30 || rect.height < 30 ||
+            url.searchParams.get("size") === "invisible" ||
+            frame.closest('.grecaptcha-badge,[data-size="invisible"]')) continue;
+        if (redirected || !region || frame.closest('dialog[open],[aria-modal="true"]'))
+          return { captcha: true };
+        if (!region.contains(frame)) continue;
+        const secondary = frame.closest('aside,footer,[role="complementary"],[role="contentinfo"]');
+        if (secondary && region.contains(secondary) && secondary !== region) continue;
+        return { captcha: true };
+      }
+      if (redirected) return { auth: true };
+      if (!(region instanceof HTMLElement)) return { error: true };
+      const element = region;
       if (
         element instanceof HTMLCanvasElement &&
         /^canvas(?:$|[#.\[])/i.test(selector)
@@ -120,7 +137,7 @@ async function responseField(page, scope) {
     await page.reload();
     await page.waitForLoadState();
     const visible = await readVisible(page);
-    if (!visible.text) return visible.auth ? visible : { error: true };
+    if (!visible.text) return visible.auth || visible.captcha ? visible : { error: true };
     const path = new URL(scope.path, input.url).href;
     const events = await page.events();
     const navigation = events.findLast(
@@ -193,24 +210,26 @@ try {
         : await task.adopt(active.page);
   }
   let result = await readVisible(page);
-  if (input.responseScope && !result.auth)
+  if (input.responseScope && !result.auth && !result.captcha)
     result = result.text
       ? await responseField(page, input.responseScope)
       : { error: true };
   else if (result.text) result = await semanticText(page, result);
-  if (result.auth) {
-    delegated = true;
+  if (result.auth || (result.captcha && !input.skipCaptcha)) {
     await task.handOff();
+    delegated = true;
     console.log(
       "POOKA_RESULT " +
-        JSON.stringify({ status: "WAITING_AUTH", space: task.spaceId }),
+        JSON.stringify({ status: result.captcha ? "WAITING_CAPTCHA" : "WAITING_AUTH", space: task.spaceId }),
     );
   } else {
     await task.finish({ keep: [] });
     console.log(
       "POOKA_RESULT " +
         JSON.stringify(
-          result.scopeMismatch
+          result.captcha
+            ? { status: "SKIPPED_CAPTCHA" }
+            : result.scopeMismatch
             ? { status: "SCOPE_MISMATCH" }
             : result.text
             ? { status: "COLLECTED", text: result.text }

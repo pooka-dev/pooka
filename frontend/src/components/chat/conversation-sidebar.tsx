@@ -92,7 +92,7 @@ function ConversationItem({
   const cells = activity?.changed_cells ?? 0;
   const status = pending === "document"
     ? cells ? ui("셀 {0}개 변경안 대기", [cells]) : ui("문서 검토 대기")
-    : pending === "login" ? ui("포털 로그인 대기") : pending === "consent" ? ui("외부 전송 확인")
+    : pending === "captcha" ? ui("CAPTCHA 확인 대기") : pending === "login" ? ui("포털 로그인 대기") : pending === "consent" ? ui("외부 전송 확인")
     : pending === "notice" ? ui("공지 확인 대기") : running ? ui("실행 중") : "";
 
   useEffect(() => {

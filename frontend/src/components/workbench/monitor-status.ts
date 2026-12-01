@@ -24,6 +24,8 @@ const labels: Record<string, string> = {
   EXPIRED: "확인 시간 만료",
   QUEUED: "실행 대기",
   PROTECTION_BLOCKED: "개인정보 검사로 중단",
+  WAITING_CAPTCHA: "CAPTCHA 확인 대기",
+  SKIPPED_CAPTCHA: "CAPTCHA로 건너뜀",
   WAITING_AUTH: "로그인 대기",
   READY: "예약 대기",
   COLLECTED: "수집 완료",

@@ -1521,5 +1521,20 @@
   "이전": "Back",
   "터미널에서 claude auth login으로 로그인하세요.": "In your terminal, run claude auth login to sign in.",
   "터미널에서 codex login으로 로그인하세요.": "In your terminal, run codex login to sign in.",
-  "실행기 버전과 계정 연결을 확인하세요.": "Check the installed version and account connection."
+  "실행기 버전과 계정 연결을 확인하세요.": "Check the installed version and account connection.",
+  "웹 예약에는 ego lite를 권장합니다. 새 브라우저 프로필에서는 업무 사이트마다 처음 한 번 직접 로그인하세요. 로그인이 만료되면 해당 회차가 기다립니다.": "We recommend ego lite for web schedules. Sign in to each work site when you first use a new browser profile. If your login expires, the run waits for you.",
+  "CAPTCHA가 나타나면": "When a CAPTCHA appears",
+  "브라우저에서 직접 풀기": "Solve it in the browser",
+  "이번 회차 건너뛰기": "Skip this run",
+  "CAPTCHA가 나타나면 이번 회차를 건너뜁니다.": "This run will be skipped if a CAPTCHA appears.",
+  "CAPTCHA가 나타나면 직접 풀 때까지 기다립니다.": "If a CAPTCHA appears, the run will wait for you to solve it.",
+  "CAPTCHA 확인": "CAPTCHA verification",
+  "CAPTCHA 확인 대기": "Waiting for CAPTCHA verification",
+  "CAPTCHA로 건너뜀": "Skipped due to CAPTCHA",
+  "열려 있는 ego lite 작업 창에서 CAPTCHA를 직접 풀고 업무 페이지로 돌아오세요.": "Complete the CAPTCHA in the open ego lite task window and return to the work page.",
+  "인증 완료 · 재개": "Verification complete · Resume",
+  "선택한 인증 대기가 끝났습니다. 현재 예약 상태를 확인하세요.": "This verification request has ended. Check the current schedule status.",
+  "선택한 인증 대기가 끝났습니다. 예약 상태를 다시 확인하세요.": "This verification request has ended. Check the schedule status again.",
+  "사용자 인증을 기다리는 실행이 없습니다.": "No run is waiting for verification.",
+  "인증 대기 시간이 만료됐습니다. 새 실행을 시작하세요.": "The verification request expired. Start a new run."
 }

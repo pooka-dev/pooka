@@ -18,6 +18,8 @@ export interface ScheduleStatusInfo {
 const STATUS: Record<OccurrenceStatus, Omit<ScheduleStatusInfo, "unknown">> = {
   NOTICE_CONFIRMATION_REQUIRED: {group:"attention",tone:"warning",label:"공지 확인 필요"},
   NOTICE_SUPERSEDED: {group:"done",tone:"neutral",label:"최근 회차에서 확정됨"},
+  WAITING_CAPTCHA: { group: "attention", tone: "warning", label: "CAPTCHA 확인 대기" },
+  SKIPPED_CAPTCHA: { group: "done", tone: "neutral", label: "CAPTCHA로 건너뜀" },
   WAITING_AUTH: { group: "attention", tone: "warning", label: "로그인 대기" },
   SKIPPED_MISSED: { group: "attention", tone: "warning", label: "놓친 예약 건너뜀" },
   EXPIRED: { group: "attention", tone: "warning", label: "확인 시간 만료" },

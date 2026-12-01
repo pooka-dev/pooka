@@ -8,7 +8,7 @@ import { ChatDetailPanel } from "@/components/chat/chat-detail-panel";
 import { Notice, useWorkbenchData } from "./shared";
 
 export type AttentionItem = {
-  kind: "login" | "consent" | "document" | "notice";
+  kind: "login" | "captcha" | "consent" | "document" | "notice";
   room_id: string;
   room_title: string | null;
   run_id: string;
@@ -19,6 +19,7 @@ export type AttentionItem = {
 
 const labels = {
   notice: "공지 확인",
+  captcha: "CAPTCHA 확인",
   login: "포털 로그인",
   consent: "외부 전송 확인",
   document: "문서 검토",

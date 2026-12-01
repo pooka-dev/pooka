@@ -20,6 +20,7 @@ class MonitorRule(Base):
     selector: Mapped[str]
     task: Mapped[dict | None] = mapped_column(JSON)
     summary_engine: Mapped[str] = mapped_column(default="diff", server_default="diff")
+    skip_captcha: Mapped[bool] = mapped_column(default=False, server_default="0")
     allow_external: Mapped[bool] = mapped_column(default=False, server_default="0")
     external_consent_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     external_consent_destination: Mapped[str | None]

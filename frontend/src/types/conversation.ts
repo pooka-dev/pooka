@@ -11,7 +11,7 @@ export interface Conversation {
   active_knowledge_base_ids?: string[];
   activity?: {
     engine: "claude" | "codex" | null;
-    attention: "login" | "consent" | "notice" | "document" | null;
+    attention: "login" | "captcha" | "consent" | "notice" | "document" | null;
     changed_cells: number;
   } | null;
 }

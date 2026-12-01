@@ -194,6 +194,7 @@ class MonitorInput(BaseModel):
     name: Name
     url: Annotated[str, Field(max_length=2048)]
     summary_engine: SummaryEngine = "diff"
+    skip_captcha: StrictBool = False
     allow_external: StrictBool = False
     external_consent_destination: str | None = Field(default=None, max_length=2048)
     task: ScheduledTask | None = None
@@ -207,7 +208,13 @@ class MonitorInput(BaseModel):
             raise ValueError("Confirm the selected external summary engine separately")
         if self.task is None or self.task.kind == "web":
             self.web_url(self.url)
-        elif self.url or self.summary_engine != "diff" or self.response_scope or self.account:
+        elif (
+            self.skip_captcha
+            or self.url
+            or self.summary_engine != "diff"
+            or self.response_scope
+            or self.account
+        ):
             raise ValueError("Room tasks use local processing and room files only")
         if self.response_scope and self.response_scope.account_field and not self.account:
             raise ValueError("Specify the expected account when verifying a response account field")
@@ -255,6 +262,7 @@ class MonitorEdit(BaseModel):
     # Setting a different label is the confirmed account change: the next success is a new baseline.
     account: Account | None = None
     summary_engine: SummaryEngine | None = None
+    skip_captcha: StrictBool | None = None
     allow_external: StrictBool | None = None
     external_consent_destination: str | None = Field(default=None, max_length=2048)
     at_time: Clock | None = None

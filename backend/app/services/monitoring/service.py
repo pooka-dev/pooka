@@ -381,24 +381,22 @@ async def act(
             )
     if action == "resume":
         if expected_run is not None and rule.active_id != expected_run:
-            raise AlreadyExistsError(
-                "선택한 로그인 대기가 끝났습니다. 예약 상태를 다시 확인하세요."
-            )
+            raise AlreadyExistsError("선택한 인증 대기가 끝났습니다. 예약 상태를 다시 확인하세요.")
         run = await db.get(MonitorRun, rule.active_id) if rule.active_id else None
-        if not run or run.status != "WAITING_AUTH" or run.space_id is None:
-            raise AlreadyExistsError("로그인 확인을 기다리는 실행이 없습니다.")
+        if not run or run.status not in {"WAITING_AUTH", "WAITING_CAPTCHA"} or run.space_id is None:
+            raise AlreadyExistsError("사용자 인증을 기다리는 실행이 없습니다.")
         confirmed = await db.scalar(
             update(MonitorRun)
             .where(
                 MonitorRun.id == run.id,
-                MonitorRun.status == "WAITING_AUTH",
+                MonitorRun.status == run.status,
                 MonitorRun.lease_until > datetime.now(UTC),
             )
             .values(status="QUEUED")
             .returning(MonitorRun.id)
         )
         if not confirmed:
-            raise AlreadyExistsError("로그인 확인 시간이 만료됐습니다. 새 실행을 시작하세요.")
+            raise AlreadyExistsError("인증 대기 시간이 만료됐습니다. 새 실행을 시작하세요.")
         rule.last_status = "QUEUED"
     elif action in {"confirm", "skip"}:
         if not rule.enabled or not rule.missed_count:
@@ -540,7 +538,9 @@ async def _claim_next_job(
         await db.scalars(
             select(MonitorRun).where(
                 MonitorRun.lease_until <= now,
-                MonitorRun.status.in_(("RUNNING", "WAITING_AUTH", "SUMMARIZING", "QUEUED")),
+                MonitorRun.status.in_(
+                    ("RUNNING", "WAITING_AUTH", "WAITING_CAPTCHA", "SUMMARIZING", "QUEUED")
+                ),
             )
         )
     )
@@ -630,7 +630,9 @@ async def recover_interrupted(db: AsyncSession, started_at: datetime) -> None:
         # Reuse the same browser Space while the original authentication lease is live.
         if run.status == "QUEUED" and run.space_id is not None:
             if rule.enabled and run.lease_until and run.lease_until > started_at:
-                rule.last_status = run.status = "WAITING_AUTH"
+                rule.last_status = run.status = (
+                    "WAITING_CAPTCHA" if run.checkpoint == "browser-captcha" else "WAITING_AUTH"
+                )
                 continue
         elif rule.enabled and run.status == "QUEUED" and not run.occurrence.startswith("manual:"):
             prefix, _, remainder = run.occurrence.partition(":")
@@ -693,8 +695,9 @@ async def run_job(
             await process_local_task(db, run_id)
         return
     async with sessions() as db:
-        valid = await db.scalar(
-            select(MonitorRun.id)
+        skip_captcha = await db.scalar(
+            select(MonitorRule.skip_captcha)
+            .select_from(MonitorRun)
             .join(MonitorRule, MonitorRule.active_id == MonitorRun.id)
             .where(
                 MonitorRun.id == run_id,
@@ -702,9 +705,14 @@ async def run_job(
                 MonitorRun.lease_until > datetime.now(UTC),
             )
         )
-        if not valid:
+        if skip_captcha is None:
             return
-    result = await (capture or capture_page)(*job)
+    capture_page_fn = capture or capture_page
+    result = (
+        await capture_page_fn(*job, skip_captcha=True)
+        if skip_captcha
+        else await capture_page_fn(*job)
+    )
     if result.status == "CANVAS_READY" and result.image is not None:
         async with sessions() as db:
             room = await db.scalar(
@@ -780,6 +788,7 @@ def _definition_revision(rule: MonitorRule) -> str:
         rule.weekday,
         rule.summary_engine,
         rule.allow_external,
+        rule.skip_captcha,
         rule.external_consent_destination,
         rule.external_consent_at.isoformat() if rule.external_consent_at else None,
     )

@@ -58,7 +58,7 @@ export function DesktopSetupGuide({ settings = false }: { settings?: boolean }) 
         {browserStep ? ui("2/2 · 브라우저 설정") : ui("1/2 · Claude Code 또는 Codex 연결")}
       </h2>
       <p className="text-body">{browserStep
-        ? ui("POOKA는 ego lite를 권장합니다. 웹 예약에 필요한 브라우저입니다. 로그인이 필요한 업무 사이트에는 ego lite에서 직접 로그인하세요.")
+        ? ui("웹 예약에는 ego lite를 권장합니다. 새 브라우저 프로필에서는 업무 사이트마다 처음 한 번 직접 로그인하세요. 로그인이 만료되면 해당 회차가 기다립니다.")
         : ui("이 컴퓨터에 Claude Code 또는 Codex를 설치하고 사용 중인 계정으로 로그인하세요. 둘 중 하나만 연결하면 채팅을 시작할 수 있습니다.")}</p>
       <Notice error={doctor.error} />
       <div aria-live="polite" className="space-y-2">

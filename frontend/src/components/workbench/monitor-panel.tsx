@@ -1,5 +1,6 @@
 "use client";
 
+import { CaptchaPolicy } from "./captcha-policy";
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { SavedPages } from "./saved-pages";
 import { PublicSearch } from "./public-search";
@@ -41,6 +42,7 @@ interface RuleForm {
   name: string;
   url: string;
   selector: string;
+  skip_captcha?: boolean;
   at_time?: string | null;
   weekday?: number | null;
   task?: { kind: ScheduleTaskKind; instruction: string; items?: string[]; source_id?: string | null; change?:FixedNoticeCell|null; notice_scope?:NoticeScope } | null;
@@ -77,6 +79,7 @@ const checkpointLabels: Record<string, string> = {
   queued: "예약 대기",
   running: "실행 시작",
   removed: "건너뜀",
+  "browser-captcha": "CAPTCHA 확인",
   "browser-login": "브라우저 로그인",
   "room-task": "방 자료 처리",
   collected: "자료 읽기",
@@ -109,6 +112,7 @@ function MonitorForm({
   const [form, setForm] = useState<RuleForm>(() => ({
     name: rule?.name ?? "",
     url: rule?.url ?? "",
+    skip_captcha: rule?.skip_captcha ?? false,
     selector: rule?.selector ?? "main",
     at_time: rule?.at_time ?? null,
     weekday: rule?.weekday ?? null,
@@ -143,6 +147,9 @@ function MonitorForm({
         <h4 className="text-heading font-semibold">{form.name}</h4>
         <p className={hintClass}>
           {form.url} · {form.selector}
+        </p>
+        <p className={hintClass}>
+          {ui(form.skip_captcha ? "CAPTCHA가 나타나면 이번 회차를 건너뜁니다." : "CAPTCHA가 나타나면 직접 풀 때까지 기다립니다.")}
         </p>
         <p className={hintClass}>
           {form.at_time
@@ -296,6 +303,7 @@ function MonitorForm({
             : ui("검증 가능한 외부 요약 주소를 찾을 수 없습니다.")}
         </label>
       )}
+      <CaptchaPolicy skip={form.skip_captcha ?? false} onChange={(skip_captcha) => setForm({ ...form, skip_captcha })} />
       <label htmlFor={formId + "-0"} className={fieldClass}>{ui("페이지 이름")}
         <Input
           id={formId + "-0"}
@@ -602,8 +610,9 @@ function RuleCard({
   const post = (name: string, run?: string | null) =>
     action.mutate(() => apiClient.post(path + "/" + name + (run ? "?expected_run=" + encodeURIComponent(run) : "")));
   const busy = action.isPending;
-  const waiting = r.last_status === "WAITING_AUTH";
-  const selectedLogin = target?.kind === "login" ? target.run_id : undefined;
+  const captcha = r.last_status === "WAITING_CAPTCHA";
+  const waiting = captcha || r.last_status === "WAITING_AUTH";
+  const selectedLogin = target?.kind === "login" || target?.kind === "captcha" ? target.run_id : undefined;
   const stale = selectedLogin && (!waiting || r.active_id !== selectedLogin);
   return (
     <section className={sectionClass} aria-busy={busy}>
@@ -658,11 +667,11 @@ function RuleCard({
       {target?.kind === "consent" && (r.last_status !== "EXTERNAL_CONSENT_REQUIRED" || r.active_id) && (
         <p role="status" className={hintClass}>{ui("선택한 회차에서는 더 이상 전송 동의를 받을 수 없습니다.")}</p>
       )}
-      {stale && <p role="status" className={hintClass}>{ui("선택한 로그인 대기가 끝났습니다. 현재 예약 상태를 확인하세요.")}</p>}
+      {stale && <p role="status" className={hintClass}>{ui("선택한 인증 대기가 끝났습니다. 현재 예약 상태를 확인하세요.")}</p>}
       {waiting && !stale && (!target || selectedLogin) && (
         <div className="text-body bg-status-warning/10 rounded-card space-y-2 p-3">
-          <p>{ui("ego-lite의 작업 창에서 로그인한 뒤 같은 작업을 재개하세요.")}</p>
-          <Button size="decision" disabled={busy || !r.active_id} onClick={() => post("resume", selectedLogin ?? r.active_id)}>{ui("로그인 완료 · 재개")}
+          <p>{ui(captcha ? "열려 있는 ego lite 작업 창에서 CAPTCHA를 직접 풀고 업무 페이지로 돌아오세요." : "ego-lite의 작업 창에서 로그인한 뒤 같은 작업을 재개하세요.")}</p>
+          <Button size="decision" disabled={busy || !r.active_id} onClick={() => post("resume", selectedLogin ?? r.active_id)}>{ui(captcha ? "인증 완료 · 재개" : "로그인 완료 · 재개")}
           </Button>
         </div>
       )}

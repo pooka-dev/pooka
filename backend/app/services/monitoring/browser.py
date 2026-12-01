@@ -51,7 +51,13 @@ def child_environment() -> dict[str, str]:
 
 
 async def capture_page(
-    run_id: UUID, url: str, selector: str, space: int | None, response_scope: dict | None = None
+    run_id: UUID,
+    url: str,
+    selector: str,
+    space: int | None,
+    response_scope: dict | None = None,
+    *,
+    skip_captcha: bool = False,
 ) -> Capture:
     binary = shutil.which("ego-browser")
     if not binary:
@@ -63,6 +69,7 @@ async def capture_page(
             "url": url,
             "selector": selector,
             "space": space,
+            "skipCaptcha": skip_captcha,
             "responseScope": response_scope,
         },
         ensure_ascii=True,
@@ -110,14 +117,16 @@ async def capture_page(
                 raw = base64.b64decode(value.removeprefix("data:image/png;base64,"), validate=True)
                 if len(raw) <= 1_050_000 and raw.startswith(b"\x89PNG\r\n\x1a\n"):
                     return Capture("CANVAS_READY", image=raw)
-        if status == "WAITING_AUTH" and type(result.get("space")) is int:
-            return Capture("WAITING_AUTH", space=result["space"])
+        if status in {"WAITING_AUTH", "WAITING_CAPTCHA"} and type(result.get("space")) is int:
+            return Capture(status, space=result["space"])
         if (
             status == "COLLECTED"
             and isinstance(result.get("text"), str)
             and 0 < len(result["text"]) <= 32000
         ):
             return Capture("COLLECTED", result["text"])
+        if status == "SKIPPED_CAPTCHA" and skip_captcha:
+            return Capture(status)
         if status in {"INCOMPLETE", "SCOPE_MISMATCH"}:
             return Capture(status)
     except (OSError, TimeoutError, ValueError, TypeError, binascii.Error):

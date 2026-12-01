@@ -16,6 +16,8 @@ export const SCHEDULE_STATUS_CODES = [
   "RUNNING",
   "SUMMARIZING",
   "WAITING_AUTH",
+  "WAITING_CAPTCHA",
+  "SKIPPED_CAPTCHA",
   "CHANGED",
   "BASELINE_SAVED",
   "COLLECTED",
@@ -67,6 +69,7 @@ export interface MonitorView {
   url: string;
   selector: string;
   summary_engine: SummaryEngine;
+  skip_captcha?: boolean;
   allow_external: boolean;
   account: string | null;
   /** "HH:MM" in `timezone`; null for minute intervals. */
