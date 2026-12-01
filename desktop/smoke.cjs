@@ -1189,7 +1189,7 @@ test(
           assert.deepEqual(await input.evaluate((node) => [
             getComputedStyle(node).fontSize,
             getComputedStyle(node, "::placeholder").fontSize,
-          ]), ["12px", "12px"]);
+          ]), Array(2).fill(`${defaults.composerSize}px`));
           assert.ok(await page.evaluate(async () =>
             (await document.fonts.load('12px "Pretendard Variable"', "가명 사본 확인")).length > 0));
           const defaultFonts = await inputFonts();

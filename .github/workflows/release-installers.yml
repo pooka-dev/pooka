@@ -14,6 +14,11 @@ on:
         description: Existing stable release tag (vX.Y.Z)
         required: true
         type: string
+      harness:
+        description: Tests to check the build with (tag = the release's own tests)
+        type: choice
+        default: tag
+        options: [tag, workflow]
 
 concurrency:
   group: release-installers-${{ github.event.release.tag_name || inputs.tag }}
@@ -48,7 +53,8 @@ jobs:
       platform: all
       source_tag: ${{ needs.plan.outputs.tag }}
       # A release is checked with the tests it shipped with, also when an older tag is rebuilt.
-      harness: tag
+      # A manual run can choose this workflow's tests when a release's own check is out of date.
+      harness: ${{ inputs.harness || 'tag' }}
 
   attach:
     needs: [plan, package]
