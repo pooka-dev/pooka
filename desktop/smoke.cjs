@@ -676,8 +676,13 @@ async function checkDemoLayout(app, page, artifact, iframe) {
   await attention.press("Escape");
   await tip.waitFor({ state: "hidden" });
   const cardText = page.getByText("Pick a follow-up and I will build it from the report.", { exact: true });
-  assert.equal(await cardText.evaluate((node) => getComputedStyle(node).fontSize),
-    await page.getByPlaceholder("메시지를 입력하세요…").evaluate((node) => getComputedStyle(node).fontSize));
+  const demoSizes = await page.getByPlaceholder("메시지를 입력하세요…").evaluate((node) => ({
+    input: parseFloat(getComputedStyle(node).fontSize),
+    root: parseFloat(getComputedStyle(document.documentElement).fontSize),
+  }));
+  assert.ok(Math.abs(demoSizes.input - 12 * demoSizes.root / 16) < 0.1);
+  assert.ok(Math.abs(parseFloat(await cardText.evaluate((node) => getComputedStyle(node).fontSize)) -
+    workspaceView.chatSize * demoSizes.root / 16) < 0.1);
   for (const name of ["Make slides", "Show how this works", "Done for now"]) {
     const button = page.getByRole("button", { name, exact: true });
     const lines = await button.evaluate((element) => {
@@ -867,8 +872,10 @@ async function checkCliQueue(page) {
     await page.getByRole("button", { name: "Claude Code로 보내기" }).click();
     const reply = page.getByText("합성 실행 중", { exact: true });
     await reply.waitFor();
-    assert.equal(await input.evaluate((node) => getComputedStyle(node).fontSize),
-      await reply.evaluate((node) => getComputedStyle(node).fontSize));
+    const inputSize = await input.evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+    const replySize = await reply.evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+    assert.ok(Math.abs(inputSize - 12 * scale) < 0.1);
+    assert.ok(Math.abs(replySize - workspaceView.chatSize * scale) < 0.1);
     await input.fill("지금 전달할 추가 메시지");
     await input.press("Enter");
     const queue = page.getByRole("region", { name: "대기 중", exact: true });
@@ -1102,9 +1109,12 @@ test(
           }));
           await waitUntil(async () => (await inputFonts()).text.startsWith('"Pretendard Variable"'),
             "the composer should default to Pretendard with a serif transcript");
-          assert.equal(await input.evaluate((node) => getComputedStyle(node).fontSize), "13px");
+          assert.deepEqual(await input.evaluate((node) => [
+            getComputedStyle(node).fontSize,
+            getComputedStyle(node, "::placeholder").fontSize,
+          ]), ["12px", "12px"]);
           assert.ok(await page.evaluate(async () =>
-            (await document.fonts.load('13px "Pretendard Variable"', "가명 사본 확인")).length > 0));
+            (await document.fonts.load('12px "Pretendard Variable"', "가명 사본 확인")).length > 0));
           const defaultFonts = await inputFonts();
           assert.equal(defaultFonts.text, defaultFonts.placeholder);
           await composerFont.selectOption("custom");

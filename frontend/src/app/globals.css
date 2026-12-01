@@ -420,13 +420,14 @@
   }
   .text-chat-content,
   .text-composer-content {
-    font-size: var(--pooka-chat-size);
     line-height: var(--pooka-chat-line-height);
   }
   .text-chat-content {
+    font-size: var(--pooka-chat-size);
     font-family: var(--pooka-chat-font, var(--font-body));
   }
   .text-composer-content {
+    font-size: min(var(--pooka-chat-size), 0.75rem);
     font-family: var(--pooka-composer-font, var(--font-body));
   }
   .font-accent {
