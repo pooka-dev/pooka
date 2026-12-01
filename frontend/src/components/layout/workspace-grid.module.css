@@ -26,14 +26,13 @@
   border-block-start: 1px solid var(--workspace-divider);
 }
 
-@media (max-width: 35rem) {
-  .grid:has(.tools:not(:empty)) {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) minmax(0, 42%);
-  }
+/* Set from the frame width and interface size when chat and a work panel no longer fit side by side. */
+.grid[data-tools-stacked]:has(.tools:not(:empty)) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 42%);
+}
 
-  .tools {
-    border-inline-start: 0;
-    border-block-start: 1px solid var(--workspace-divider);
-  }
+.grid[data-tools-stacked] .tools {
+  border-inline-start: 0;
+  border-block-start: 1px solid var(--workspace-divider);
 }

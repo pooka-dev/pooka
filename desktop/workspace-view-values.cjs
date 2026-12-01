@@ -17,8 +17,12 @@ function isValue(key, value) {
     value <= range.max && (value - range.min) % range.step === 0;
 }
 
-function readValues(stored) {
-  return Object.fromEntries(fields.map((key) => {
+/**
+ * A profile saved before a default changed keeps what it showed: the earlier chat size,
+ * and a composer that followed the chat size up to 12px before it had its own setting.
+ */
+function readValues(stored, existing = stored !== null && typeof stored === "object") {
+  const values = Object.fromEntries(fields.map((key) => {
     let value = stored?.[key];
     if (key === "readingFullWidth" && (value === null || value === undefined) && stored?.readingWidth === "full")
       value = true;
@@ -26,8 +30,12 @@ function readValues(stored) {
       const preset = schema.legacy[key];
       value = preset && Object.hasOwn(preset, value) ? preset[value] : Number(value);
     }
-    return [key, isValue(key, value) ? value : schema.defaults[key]];
+    if (isValue(key, value)) return [key, value];
+    const previous = existing ? schema.previousDefaults[key] : undefined;
+    return [key, previous ?? schema.defaults[key]];
   }));
+  if (existing && !isValue("composerSize", stored?.composerSize)) values.composerSize = Math.min(values.chatSize, 12);
+  return values;
 }
 
 module.exports = { fields, isValue, readValues };

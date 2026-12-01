@@ -87,7 +87,7 @@ test("appearance settings keep the chat open and restore each group independentl
   expect((await header.boundingBox())!.width).toBeGreaterThan(735);
   await expect(sidebar).toHaveCSS("width", "287px");
   expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(36);
-  await expect(row).toHaveCSS("font-size", "14px");
+  await expect(row).toHaveCSS("font-size", "12px");
   await expect(roomHeading).toHaveText(title);
   await expect(draft).toHaveValue("확인할 납기를 작성 중입니다.");
 
@@ -139,6 +139,7 @@ test("appearance settings keep the chat open and restore each group independentl
   await expect(page.locator("html")).toHaveCSS("--pooka-action", "#174a63");
   await range("Chat line spacing", 160);
   await range("Chat text size", 18);
+  await range("Composer text size", 12);
   await expect(panel.getByText("The supplier notice confirms a revised delivery date.")).toHaveCSS("font-size", "22.5px");
   await expect(page.locator("html")).toHaveCSS("font-size", "20px");
   await expectNoHorizontalOverflow(panel);

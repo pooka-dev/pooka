@@ -709,7 +709,7 @@ async function checkDemoLayout(app, page, artifact, iframe) {
     input: parseFloat(getComputedStyle(node).fontSize),
     root: parseFloat(getComputedStyle(document.documentElement).fontSize),
   }));
-  assert.ok(Math.abs(demoSizes.input - 12 * demoSizes.root / 16) < 0.1);
+  assert.ok(Math.abs(demoSizes.input - workspaceView.composerSize * demoSizes.root / 16) < 0.1);
   assert.ok(Math.abs(parseFloat(await cardText.evaluate((node) => getComputedStyle(node).fontSize)) -
     workspaceView.chatSize * demoSizes.root / 16) < 0.1);
   for (const name of ["Make slides", "Show how this works", "Done for now"]) {
@@ -950,7 +950,7 @@ async function checkCliQueue(page) {
     await terminal.waitFor({ state: "hidden" });
     const inputSize = await input.evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
     const replySize = await reply.evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
-    assert.ok(Math.abs(inputSize - 12 * scale) < 0.1);
+    assert.ok(Math.abs(inputSize - workspaceView.composerSize * scale) < 0.1);
     assert.ok(Math.abs(replySize - workspaceView.chatSize * scale) < 0.1);
     await input.fill("지금 전달할 추가 메시지");
     await input.press("Enter");

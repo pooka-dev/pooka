@@ -503,7 +503,7 @@ export function ConversationSidebar({ className, width, docked = true, compactMo
 
   return (
     <aside id="workspace-conversations" ref={aside} aria-label={t("conversations")}
-      data-room-width={roomWidth} data-density={density} hidden={!visible}
+      data-room-width={roomWidth} data-density={density} data-text-area="room-list" hidden={!visible}
       style={{ width: compact ? "min(42%, 15rem)" : width }}
       className={cn(styles.roomList, styles.sidebarSurface, "shrink-0 flex-col",
         compact && "border-workspace-divider border-r", visible && "flex", className)}>

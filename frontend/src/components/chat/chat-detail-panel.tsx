@@ -98,7 +98,7 @@ export function ChatDetailPanel({
   }, [close, docked, grid]);
 
   const surface = (
-    <aside ref={sidebar} id={panelId} aria-labelledby={titleId}
+    <aside ref={sidebar} id={panelId} aria-labelledby={titleId} data-text-area="panel"
       className="bg-background relative flex min-h-0 min-w-0 shrink-0 flex-col overflow-clip"
       style={docked ? { width } : undefined}>
       <header data-workspace-toolbar="panel"

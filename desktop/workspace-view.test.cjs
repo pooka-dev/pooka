@@ -20,9 +20,18 @@ const defaults = {
   uiFont: "app",
   chatFont: "app",
   composerFont: "app",
-  chatSize: 13,
+  chatSize: 12,
   chatLineHeight: 145,
+  composerSize: 11,
+  roomListSize: 12,
+  fileListSize: 12,
+  panelSize: 12,
+  widgetSize: 12,
+  statusSize: 12,
+  codeSize: 12,
 };
+// A profile written before the smaller defaults keeps its chat and composer text.
+const earlier = { chatSize: 13, composerSize: 12 };
 const selected = {
   locale: "ko",
   density: 27,
@@ -41,6 +50,13 @@ const selected = {
   composerFont: "Courier New",
   chatSize: 19,
   chatLineHeight: 160,
+  composerSize: 14,
+  roomListSize: 13,
+  fileListSize: 11,
+  panelSize: 15,
+  widgetSize: 16,
+  statusSize: 13,
+  codeSize: 18,
 };
 
 function profileFor(t) {
@@ -97,6 +113,7 @@ test("legacy settings migrate per field and malformed JSON is reported", (t) => 
   );
   assert.deepEqual(app.read(), {
     ...defaults,
+    ...earlier,
     density: 40,
     roomWidth: 200,
     readingWidth: 960,
@@ -110,7 +127,7 @@ test("legacy settings migrate per field and malformed JSON is reported", (t) => 
     target,
     JSON.stringify({ density: "unknown", roomWidth: "wide", darkTheme: "removed-theme" }),
   );
-  assert.deepEqual(app.read(), { ...defaults, roomWidth: 288 });
+  assert.deepEqual(app.read(), { ...defaults, ...earlier, roomWidth: 288 });
   app.write(selected);
   for (const invalid of [
     null,
@@ -127,11 +144,27 @@ test("legacy settings migrate per field and malformed JSON is reported", (t) => 
     { ...selected, uiScale: "200" },
     { ...selected, chatFont: "https://example.com/font" },
     { ...selected, composerFont: "https://example.com/font" },
+    { ...selected, composerSize: 9 },
+    { ...selected, roomListSize: 21 },
+    { ...selected, statusSize: 10.5 },
     { ...selected, name: "draft" },
   ]) {
     assert.throws(() => app.write(invalid), /Invalid workspace view/);
   }
   assert.deepEqual(app.read(), selected);
+});
+
+test("a profile saved before the composer had its own size keeps the text it showed", (t) => {
+  const profile = profileFor(t);
+  const target = path.join(profile, "workspace-view.json");
+  const app = workspace(profile);
+  const { composerSize: _composer, roomListSize: _rooms, ...saved } = { ...selected, chatSize: 18 };
+  fs.writeFileSync(target, JSON.stringify(saved));
+  assert.deepEqual(app.read(), { ...saved, composerSize: 12, roomListSize: defaults.roomListSize });
+  fs.writeFileSync(target, JSON.stringify({ ...saved, chatSize: 10 }));
+  assert.equal(app.read().composerSize, 10);
+  fs.writeFileSync(target, JSON.stringify({ locale: "ko" }));
+  assert.deepEqual(app.read(), { ...defaults, ...earlier, locale: "ko" });
 });
 
 test("an unwritable destination reports the failure and discards the temporary file", (t) => {
