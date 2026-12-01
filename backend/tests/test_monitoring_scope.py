@@ -60,6 +60,7 @@ async def test_baseline_records_the_run_scope_and_account(database):
         current = await db.get(MonitorRule, rule.id)
         assert run.status == "BASELINE_SAVED" and run.account == "acct-a"
         assert current.baseline_scope == {
+            "browser": "ego-lite",
             "room": str(room.id),
             "account": "acct-a",
             "url": "https://vendor.example/notices",

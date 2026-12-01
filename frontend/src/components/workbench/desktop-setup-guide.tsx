@@ -1,5 +1,8 @@
 "use client";
 
+import { MonitorBrowserSelect, type MonitorBrowser } from "./monitor-browser";
+import { apiClient } from "@/lib/api-client";
+import { useMutation } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useCompleteDesktopSetup } from "@/domain/desktop/use-complete-desktop-setup";
 import { Button } from "@/components/ui/button";
@@ -9,7 +12,7 @@ import { Notice, hintClass, safeLink, useWorkbenchData, type Doctor, type Runtim
 
 function connectionStatus(row: RuntimeInfo) {
   if (!row.installed) return "미감지";
-  if (row.id === "ego-lite") return "감지됨";
+  if (row.id === "ego-lite" || row.id === "chrome") return "감지됨";
   if (row.available) return "계정 연결됨";
   if (row.auth === "not_configured") {
     return row.id === "claude" ? "터미널에서 claude auth login으로 로그인하세요." : "터미널에서 codex login으로 로그인하세요.";
@@ -27,6 +30,9 @@ export function DesktopSetupGuide({ settings = false }: { settings?: boolean }) 
   const launcher = useRef<HTMLButtonElement>(null);
   const visible = desktop && !!user && (settings ? opened : !user.onboarding_completed_at);
   const doctor = useWorkbenchData<Doctor>("runtime/doctor", false, visible);
+  const [choice, setChoice] = useState<MonitorBrowser>();
+  const browser = choice ?? user?.monitor_browser ?? "ego-lite";
+  const openChrome = useMutation({ mutationFn: () => apiClient.post("/workbench/runtime/chrome-profile") });
   const complete = useCompleteDesktopSetup();
   useEffect(() => setDesktop("agentKitDesktop" in window), []);
 
@@ -37,6 +43,8 @@ export function DesktopSetupGuide({ settings = false }: { settings?: boolean }) 
 
   function closeGuide() {
     setOpened(false);
+    setChoice(undefined);
+    openChrome.reset();
     setBrowserStep(false);
     requestAnimationFrame(() => {
       if (settings) launcher.current?.focus();
@@ -51,7 +59,7 @@ export function DesktopSetupGuide({ settings = false }: { settings?: boolean }) 
     </Button>
   );
 
-  const rows = doctor.data?.runtimes.filter(r => browserStep ? r.id === "ego-lite" : r.id === "claude" || r.id === "codex");
+  const rows = doctor.data?.runtimes.filter(r => browserStep ? r.id === browser : r.id === "claude" || r.id === "codex");
   return (
     <section aria-label={ui("시작 가이드")} className="max-h-[50dvh] shrink-0 space-y-3 overflow-y-auto border-b bg-card p-4">
       <h2 ref={title} tabIndex={-1} className="text-heading font-semibold">
@@ -60,6 +68,13 @@ export function DesktopSetupGuide({ settings = false }: { settings?: boolean }) 
       <p className="text-body">{browserStep
         ? ui("웹 예약에는 ego lite를 권장합니다. 새 브라우저 프로필에서는 업무 사이트마다 처음 한 번 직접 로그인하세요. 로그인이 만료되면 해당 회차가 기다립니다.")
         : ui("이 컴퓨터에 Claude Code 또는 Codex를 설치하고 사용 중인 계정으로 로그인하세요. 둘 중 하나만 연결하면 채팅을 시작할 수 있습니다.")}</p>
+      {browserStep && <MonitorBrowserSelect value={browser} onChange={setChoice} />}
+      {browserStep && browser === "chrome" && <>
+        <p className={hintClass}>{ui("POOKA 전용 Chrome 창에서 업무 사이트에 로그인하세요. 새 예약은 이 프로필을 사용합니다.")}</p>
+        <Button size="sm" variant="outline" disabled={openChrome.isPending}
+          onClick={() => openChrome.mutate()}>{ui("Chrome 업무 프로필 열기")}</Button>
+        <Notice error={openChrome.error} />
+      </>}
       <Notice error={doctor.error} />
       <div aria-live="polite" className="space-y-2">
         {doctor.isFetching && <p className={hintClass}>{ui("로컬 환경을 확인하고 있습니다…")}</p>}
@@ -76,16 +91,16 @@ export function DesktopSetupGuide({ settings = false }: { settings?: boolean }) 
           );
         })}
       </div>
-      {browserStep && !rows?.length && <a className="text-body text-link underline" href="https://lite.ego.app/" target="_blank" rel="noreferrer">
-        {ui("{0} 공식 안내", ["ego lite"])}
+      {browserStep && !rows?.length && <a className="text-body text-link underline" href={browser === "chrome" ? "https://www.google.com/chrome/" : "https://lite.ego.app/"} target="_blank" rel="noreferrer">
+        {ui("{0} 공식 안내", [browser === "chrome" ? "Google Chrome" : "ego lite"])}
       </a>}
       <Notice error={complete.error} />
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="outline" disabled={doctor.isFetching} onClick={() => doctor.refetch()}>{ui("다시 점검")}</Button>
         {browserStep && <Button size="sm" variant="ghost" disabled={complete.isPending} onClick={() => changeStep(false)}>{ui("이전")}</Button>}
         {browserStep ? <Button size="sm" disabled={complete.isPending} onClick={() => {
-          if (user.onboarding_completed_at) closeGuide();
-          else complete.mutate(undefined, { onSuccess: closeGuide });
+          if (user.onboarding_completed_at && browser === (user.monitor_browser ?? "ego-lite")) closeGuide();
+          else complete.mutate(browser, { onSuccess: closeGuide });
         }}>{ui("가이드 마치기")}</Button> : <Button size="sm" onClick={() => changeStep(true)}>
           {ui("브라우저 설정으로")}
         </Button>}

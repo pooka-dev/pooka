@@ -1,5 +1,7 @@
 "use client";
 
+import { MonitorBrowserSelect, type MonitorBrowser } from "./monitor-browser";
+import { useAuthStore } from "@/stores";
 import { CaptchaPolicy } from "./captcha-policy";
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
@@ -179,6 +181,8 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
     .split(/\r?\n/u)
     .map((line) => line.trim())
     .filter(Boolean);
+  const preferred = useAuthStore(state => state.user?.monitor_browser ?? "ego-lite");
+  const [browser, setBrowser] = useState<MonitorBrowser>(preferred);
   const [skipCaptcha, setSkipCaptcha] = useState(false);
   const [url, setUrl] = useState(() => text.match(/https?:\/\/[^\s]+/u)?.[0] ?? "");
   const [period, setPeriod] = useState(
@@ -254,7 +258,7 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
       setProposal(
         await apiClient.post<Proposal>(path + "/proposals", {
           name: name.trim(),
-          ...(kind === "web" && { skip_captcha: skipCaptcha }),
+          ...(kind === "web" && { browser, skip_captcha: skipCaptcha }),
           url: kind === "web" ? url.trim() : "",
           interval_minutes: period === "interval" ? minutes : 1440,
           timezone,
@@ -320,7 +324,7 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
             <p className="text-body break-words whitespace-pre-wrap">{instruction}</p>
           )}
           {extractive && <p className="text-body">{extraction} {ui("결과는 이 방에 남습니다.")}</p>}
-          {kind === "web" && <p className={hintClass}>{url} · {ui(skipCaptcha ? "CAPTCHA가 나타나면 이번 회차를 건너뜁니다." : "CAPTCHA가 나타나면 직접 풀 때까지 기다립니다.")}</p>}
+          {kind === "web" && <p className={hintClass}>{browser === "chrome" ? "Chrome" : "ego lite"} · {url} · {ui(skipCaptcha ? "CAPTCHA가 나타나면 이번 회차를 건너뜁니다." : "CAPTCHA가 나타나면 직접 풀 때까지 기다립니다.")}</p>}
           {kind === "web" && <p className={hintClass}>{ui("포털 접근과 로그인은 실행 시 확인합니다. 기본 비교는 기기에서 처리합니다.")}</p>}
           {needsSource && !effective && (
             <p className={hintClass}>
@@ -424,6 +428,7 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
               />
             </label>
           )}
+          {kind === "web" && <MonitorBrowserSelect value={browser} onChange={setBrowser} />}
           {kind === "web" && <CaptchaPolicy skip={skipCaptcha} onChange={setSkipCaptcha} />}
           {kind === "modify" && <label className={fieldClass}>{ui("값 선택 방식")}
             <select className={selectClass} value={selection} onChange={e=>setSelection(e.target.value)}>

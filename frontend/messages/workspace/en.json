@@ -1536,5 +1536,16 @@
   "선택한 인증 대기가 끝났습니다. 현재 예약 상태를 확인하세요.": "This verification request has ended. Check the current schedule status.",
   "선택한 인증 대기가 끝났습니다. 예약 상태를 다시 확인하세요.": "This verification request has ended. Check the schedule status again.",
   "사용자 인증을 기다리는 실행이 없습니다.": "No run is waiting for verification.",
-  "인증 대기 시간이 만료됐습니다. 새 실행을 시작하세요.": "The verification request expired. Start a new run."
+  "인증 대기 시간이 만료됐습니다. 새 실행을 시작하세요.": "The verification request expired. Start a new run.",
+  "Chrome 업무 프로필": "Chrome work profile",
+  "웹 예약 브라우저": "Browser for web schedules",
+  "ego lite (권장)": "ego lite (recommended)",
+  "Chrome 업무 프로필 열기": "Open Chrome work profile",
+  "POOKA 전용 Chrome 창에서 업무 사이트에 로그인하세요. 새 예약은 이 프로필을 사용합니다.": "Sign in to your work sites in the dedicated POOKA Chrome window. New schedules will use this profile.",
+  "Chrome 업무 프로필을 열지 못했습니다. Chrome 설치를 확인하세요.": "Could not open the Chrome work profile. Check your Chrome installation.",
+  "Chrome 설치 필요": "Chrome installation required",
+  "Chrome 작업 탭이 닫힘": "Chrome task tab closed",
+  "원래 Chrome 탭을 찾을 수 없습니다. 새 회차를 실행하세요.": "The original Chrome tab is unavailable. Start a new run.",
+  "{0} 작업 탭에서 CAPTCHA를 직접 풀고 원래 업무 페이지로 돌아오세요.": "Complete the CAPTCHA in the {0} task tab and return to the original work page.",
+  "{0} 작업 탭에서 로그인하고 원래 업무 페이지로 돌아온 뒤 재개하세요.": "Sign in in the {0} task tab, return to the original work page, and resume."
 }

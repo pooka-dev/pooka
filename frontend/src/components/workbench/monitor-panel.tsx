@@ -1,5 +1,7 @@
 "use client";
 
+import { MonitorBrowserSelect, type MonitorBrowser } from "./monitor-browser";
+import { useAuthStore } from "@/stores";
 import { CaptchaPolicy } from "./captcha-policy";
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { SavedPages } from "./saved-pages";
@@ -42,6 +44,7 @@ interface RuleForm {
   name: string;
   url: string;
   selector: string;
+  browser?: MonitorBrowser;
   skip_captcha?: boolean;
   at_time?: string | null;
   weekday?: number | null;
@@ -109,9 +112,11 @@ function MonitorForm({
   const formId = useId();
   const doctor = useWorkbenchData<import("./shared").Doctor>("runtime/doctor");
 
+  const preferred = useAuthStore(state => state.user?.monitor_browser ?? "ego-lite");
   const [form, setForm] = useState<RuleForm>(() => ({
     name: rule?.name ?? "",
     url: rule?.url ?? "",
+    browser: rule?.browser ?? preferred,
     skip_captcha: rule?.skip_captcha ?? false,
     selector: rule?.selector ?? "main",
     at_time: rule?.at_time ?? null,
@@ -146,7 +151,7 @@ function MonitorForm({
       <section className={sectionClass} aria-label={ui("예약 내용 확인")}>
         <h4 className="text-heading font-semibold">{form.name}</h4>
         <p className={hintClass}>
-          {form.url} · {form.selector}
+          {form.browser === "chrome" ? "Chrome" : "ego lite"} · {form.url} · {form.selector}
         </p>
         <p className={hintClass}>
           {ui(form.skip_captcha ? "CAPTCHA가 나타나면 이번 회차를 건너뜁니다." : "CAPTCHA가 나타나면 직접 풀 때까지 기다립니다.")}
@@ -303,6 +308,7 @@ function MonitorForm({
             : ui("검증 가능한 외부 요약 주소를 찾을 수 없습니다.")}
         </label>
       )}
+      <MonitorBrowserSelect value={form.browser ?? preferred} onChange={(browser) => setForm({ ...form, browser, allow_external: false })} />
       <CaptchaPolicy skip={form.skip_captcha ?? false} onChange={(skip_captcha) => setForm({ ...form, skip_captcha })} />
       <label htmlFor={formId + "-0"} className={fieldClass}>{ui("페이지 이름")}
         <Input
@@ -670,7 +676,7 @@ function RuleCard({
       {stale && <p role="status" className={hintClass}>{ui("선택한 인증 대기가 끝났습니다. 현재 예약 상태를 확인하세요.")}</p>}
       {waiting && !stale && (!target || selectedLogin) && (
         <div className="text-body bg-status-warning/10 rounded-card space-y-2 p-3">
-          <p>{ui(captcha ? "열려 있는 ego lite 작업 창에서 CAPTCHA를 직접 풀고 업무 페이지로 돌아오세요." : "ego-lite의 작업 창에서 로그인한 뒤 같은 작업을 재개하세요.")}</p>
+          <p>{ui(captcha ? "{0} 작업 탭에서 CAPTCHA를 직접 풀고 원래 업무 페이지로 돌아오세요." : "{0} 작업 탭에서 로그인하고 원래 업무 페이지로 돌아온 뒤 재개하세요.", [r.browser === "chrome" ? "Chrome" : "ego lite"])}</p>
           <Button size="decision" disabled={busy || !r.active_id} onClick={() => post("resume", selectedLogin ?? r.active_id)}>{ui(captcha ? "인증 완료 · 재개" : "로그인 완료 · 재개")}
           </Button>
         </div>

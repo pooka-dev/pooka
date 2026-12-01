@@ -1,4 +1,4 @@
-"""Bounded, read-only ego-lite adapter. Keep authenticated sessions inside the browser."""
+"""Bounded, read-only scheduled browser adapters. Keep authenticated sessions inside the browser."""
 
 import asyncio
 import base64
@@ -9,6 +9,9 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
+
+from app.core.config import settings
+from app.services.monitoring import chrome
 
 
 @dataclass(frozen=True)
@@ -58,26 +61,53 @@ async def capture_page(
     response_scope: dict | None = None,
     *,
     skip_captcha: bool = False,
+    chrome_owner: UUID | None = None,
 ) -> Capture:
+    request = {
+        "run": str(run_id),
+        "url": url,
+        "selector": selector,
+        "space": space,
+        "skipCaptcha": skip_captcha,
+        "responseScope": response_scope,
+    }
+    if chrome_owner is not None:
+        return await _chrome_request(chrome_owner, request, response_scope, skip_captcha)
     binary = shutil.which("ego-browser")
     if not binary:
         return Capture("BROWSER_MISSING")
+    shared = Path(__file__).with_name("inspect-page.mjs").read_text(encoding="utf8")
+    # ego-browser executes an inline script; the Chrome driver imports the same ES module.
+    shared = shared.removesuffix("export { inspectPage };\n")
     script = Path(__file__).with_name("read-page.mjs").read_text(encoding="utf8")
-    request = json.dumps(
-        {
-            "run": str(run_id),
-            "url": url,
-            "selector": selector,
-            "space": space,
-            "skipCaptcha": skip_captcha,
-            "responseScope": response_scope,
-        },
-        ensure_ascii=True,
-    )
+    body = "const input = " + json.dumps(request) + ";\n" + shared + script
+    return await _child((binary, "nodejs"), body, response_scope, skip_captcha)
+
+
+async def open_chrome_profile(owner: UUID) -> Capture:
+    return await _chrome_request(owner, {"operation": "open"}, None, False)
+
+
+async def _chrome_request(
+    owner: UUID, request: dict, response_scope: dict | None, skip_captcha: bool
+) -> Capture:
+    executable = chrome.executable()
+    if not executable:
+        return Capture("CHROME_MISSING")
+    node = shutil.which(settings.NODE_BIN)
+    if not node:
+        return Capture("BROWSER_ERROR")
+    script = Path(__file__).with_name("chrome-client.mjs")
+    body = json.dumps({**request, "profile": str(chrome.profile(owner)), "executable": executable})
+    return await _child((node, str(script)), body, response_scope, skip_captcha)
+
+
+async def _child(
+    command: tuple[str, str], body: str, response_scope: dict | None, skip_captcha: bool
+) -> Capture:
     try:
         proc = await asyncio.create_subprocess_exec(
-            binary,
-            "nodejs",
+            *command,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
@@ -88,7 +118,7 @@ async def capture_page(
     try:
         assert proc.stdin is not None and proc.stdout is not None
         async with asyncio.timeout(CAPTURE_TIMEOUT):
-            proc.stdin.write(("const input = " + request + ";\n" + script).encode())
+            proc.stdin.write(body.encode())
             await proc.stdin.drain()
             proc.stdin.close()
             output = bytearray()
@@ -127,7 +157,7 @@ async def capture_page(
             return Capture("COLLECTED", result["text"])
         if status == "SKIPPED_CAPTCHA" and skip_captcha:
             return Capture(status)
-        if status in {"INCOMPLETE", "SCOPE_MISMATCH"}:
+        if status in {"INCOMPLETE", "SCOPE_MISMATCH", "CHROME_TAB_CLOSED", "CHROME_OPEN"}:
             return Capture(status)
     except (OSError, TimeoutError, ValueError, TypeError, binascii.Error):
         return Capture("BROWSER_ERROR")

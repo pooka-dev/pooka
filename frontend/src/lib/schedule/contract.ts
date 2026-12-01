@@ -27,6 +27,8 @@ export const SCHEDULE_STATUS_CODES = [
   "INCOMPLETE",
   "SCOPE_MISMATCH",
   "BROWSER_MISSING",
+  "CHROME_MISSING",
+  "CHROME_TAB_CLOSED",
   "BROWSER_ERROR",
   "STORAGE_FULL",
   "SUMMARY_FAILED",
@@ -69,6 +71,7 @@ export interface MonitorView {
   url: string;
   selector: string;
   summary_engine: SummaryEngine;
+  browser?: "ego-lite" | "chrome";
   skip_captcha?: boolean;
   allow_external: boolean;
   account: string | null;

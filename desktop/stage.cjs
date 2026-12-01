@@ -177,6 +177,10 @@ for (const entry of [
   ".bin/" + officeBinary,
 ])
   copy(path.join(backend, entry), path.join(stage, "backend", entry));
+copy(
+  fs.realpathSync(path.join(web, "node_modules/playwright-core")),
+  path.join(stage, "backend/node_modules/playwright-core"),
+);
 copy(path.join(web, ".next/standalone"), path.join(stage, "web"));
 copy(path.join(web, ".next/static"), path.join(stage, "web/.next/static"));
 copy(path.join(web, "public"), path.join(stage, "web/public"));

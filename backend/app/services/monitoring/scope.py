@@ -25,6 +25,7 @@ def of_run(rule: MonitorRule, run: MonitorRun) -> Scope:
     recorded = run.selector is not None
     return {
         "room": str(rule.conversation_id),
+        "browser": run.browser,
         "account": run.account,
         "url": run.source_url,
         "selector": run.selector if recorded else rule.selector,
@@ -40,7 +41,10 @@ def of_baseline(rule: MonitorRule) -> Scope | None:
     """
     if rule.baseline_id is None:
         return None
-    return rule.baseline_scope or {
+    if rule.baseline_scope:
+        return {"browser": "ego-lite", **rule.baseline_scope}
+    return {
+        "browser": "ego-lite",
         "room": str(rule.conversation_id),
         "account": None,
         "url": rule.url,
@@ -53,6 +57,7 @@ def of_rule(rule: MonitorRule) -> Scope:
     """The scope the rule reads now, after every committed edit."""
     return {
         "room": str(rule.conversation_id),
+        "browser": rule.browser,
         "account": rule.account,
         "url": rule.url,
         "selector": rule.selector,

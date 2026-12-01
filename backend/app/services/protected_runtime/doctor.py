@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.exceptions import ExternalServiceError
 from app.schemas.runtime import CliEffort, CliEngine
+from app.services.monitoring import chrome
 from app.services.protected_runtime.chat_models import CLI_MODELS
 from app.services.protected_runtime.cli import CliRequest
 from app.services.protected_runtime.connection import LocalModelConfig, loopback
@@ -31,6 +32,7 @@ from pipeline.runtime.cli import codex_efforts, codex_supports_fast, discover_cl
 _CATALOG = {
     "claude": ("Claude Code", "claude", "https://code.claude.com/docs/en/setup"),
     "codex": ("Codex CLI", "codex", "https://developers.openai.com/codex/cli/"),
+    "chrome": ("Google Chrome", "chrome", "https://www.google.com/chrome/"),
     "ego-lite": ("ego lite", "ego-browser", "https://lite.ego.app/"),
 }
 
@@ -179,6 +181,18 @@ async def _cli(
     engine: str, *, executable: str | None = None, probe_catalog: bool = True
 ) -> RuntimeInfo:
     label, command, url = _CATALOG[engine]
+    if engine == "chrome":
+        installed = bool(chrome.executable())
+        return RuntimeInfo(
+            id=engine,
+            label=label,
+            installed=installed,
+            available=installed,
+            location="local",
+            auth="not_required",
+            install_url=url,
+            detail="Chrome 업무 프로필" if installed else "Chrome 설치 필요",
+        )
     path = executable or (resolve_cli(command) if engine in CLI_MODELS else shutil.which(command))
     base = RuntimeInfo(
         id=engine,

@@ -19,6 +19,7 @@ from pydantic import (
 
 from app.schemas.documents import CellAddress, Scalar
 
+MonitorBrowser = Literal["ego-lite", "chrome"]
 Name = Annotated[str, Field(min_length=1, max_length=120)]
 Selector = Annotated[str, Field(min_length=1, max_length=200)]
 # Opaque label for the signed-in account, chosen by the agent or user. The product only compares
@@ -194,6 +195,7 @@ class MonitorInput(BaseModel):
     name: Name
     url: Annotated[str, Field(max_length=2048)]
     summary_engine: SummaryEngine = "diff"
+    browser: MonitorBrowser = "ego-lite"
     skip_captcha: StrictBool = False
     allow_external: StrictBool = False
     external_consent_destination: str | None = Field(default=None, max_length=2048)
@@ -209,7 +211,8 @@ class MonitorInput(BaseModel):
         if self.task is None or self.task.kind == "web":
             self.web_url(self.url)
         elif (
-            self.skip_captcha
+            self.browser != "ego-lite"
+            or self.skip_captcha
             or self.url
             or self.summary_engine != "diff"
             or self.response_scope
@@ -262,6 +265,7 @@ class MonitorEdit(BaseModel):
     # Setting a different label is the confirmed account change: the next success is a new baseline.
     account: Account | None = None
     summary_engine: SummaryEngine | None = None
+    browser: MonitorBrowser | None = None
     skip_captcha: StrictBool | None = None
     allow_external: StrictBool | None = None
     external_consent_destination: str | None = Field(default=None, max_length=2048)

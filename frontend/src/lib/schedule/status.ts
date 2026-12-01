@@ -25,6 +25,8 @@ const STATUS: Record<OccurrenceStatus, Omit<ScheduleStatusInfo, "unknown">> = {
   EXPIRED: { group: "attention", tone: "warning", label: "확인 시간 만료" },
   INCOMPLETE: { group: "attention", tone: "warning", label: "읽기 범위 확인 필요" },
   SCOPE_MISMATCH: { group: "attention", tone: "warning", label: "읽기 범위 확인 필요" },
+  CHROME_MISSING: { group: "attention", tone: "danger", label: "Chrome 설치 필요" },
+  CHROME_TAB_CLOSED: { group: "attention", tone: "warning", label: "Chrome 작업 탭이 닫힘" },
   BROWSER_MISSING: { group: "attention", tone: "danger", label: "ego-lite 설치 필요" },
   BROWSER_ERROR: { group: "attention", tone: "danger", label: "브라우저 연결 오류" },
   STORAGE_FULL: { group: "attention", tone: "danger", label: "저장 한도 도달" },

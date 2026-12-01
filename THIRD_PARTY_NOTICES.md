@@ -3,6 +3,10 @@
 The [project license](LICENSE) covers pooka and its inherited source.
 The components listed below carry their own license notices.
 
+## Playwright Core — Apache 2.0
+
+The Chrome work profile uses Playwright Core with the installed Google Chrome executable. The desktop runtime includes the package license, NOTICE and ThirdPartyNotices.txt alongside the driver.
+
 ## psutil — BSD 3-Clause
 
 The local schedule worker uses `psutil` to check available system memory before

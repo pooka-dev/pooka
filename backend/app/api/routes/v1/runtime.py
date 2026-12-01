@@ -14,6 +14,7 @@ from app.core.exceptions import NotFoundError, ValidationError
 from app.db.models.conversation import Conversation
 from app.db.session import get_db_context
 from app.schemas.runtime import CliPreferencesRead, CliPreferencesUpdate, CliTranscriptRead
+from app.services.monitoring.browser import open_chrome_profile
 from app.services.protected_runtime import (
     AliasChoice,
     CliRequest,
@@ -57,6 +58,14 @@ from app.services.protected_runtime.live_input import (
 from pipeline.schedule_intent import is_one_time_reminder, looks_like_schedule
 
 router = APIRouter(prefix="/runtime", tags=["runtime"])
+
+
+@router.post("/chrome-profile")
+async def chrome_profile(user: CurrentUser) -> dict[str, str]:
+    result = await open_chrome_profile(user.id)
+    if result.status != "CHROME_OPEN":
+        raise ValidationError(message="Chrome 업무 프로필을 열지 못했습니다. Chrome 설치를 확인하세요.")
+    return {"status": result.status}
 
 
 @router.get("/doctor", response_model=DoctorReport)

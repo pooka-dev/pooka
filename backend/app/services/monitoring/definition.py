@@ -9,6 +9,7 @@ from yaml.events import AliasEvent
 from app.core.exceptions import BadRequestError
 from app.schemas.monitor import (
     Account,
+    MonitorBrowser,
     MonitorInput,
     ResponseScope,
     ScheduleDetection,
@@ -23,6 +24,7 @@ class Task(BaseModel):
     name: str
     url: str
     selector: str
+    browser: MonitorBrowser = "ego-lite"
     skip_captcha: StrictBool = False
     response_scope: ResponseScope | None = None
     # Opaque label of the signed-in account, written by the agent; only compared for equality.
@@ -76,7 +78,7 @@ def detect_intent(body: ScheduleIntentInput) -> ScheduleDetection:
     return ScheduleDetection(status="needs_time" if looks_like_schedule(body.text) else "ordinary")
 
 
-def preview(value: str) -> MonitorInput:
+def preview(value: str, *, default_browser: MonitorBrowser = "ego-lite") -> MonitorInput:
     try:
         # Bound nesting and reject YAML graph expansion before constructing any object.
         depth = 0
@@ -96,6 +98,9 @@ def preview(value: str) -> MonitorInput:
             name=definition.task.name,
             url=definition.task.url,
             selector=definition.task.selector,
+            browser=definition.task.browser
+            if "browser" in definition.task.model_fields_set
+            else default_browser,
             skip_captcha=definition.task.skip_captcha,
             response_scope=definition.task.response_scope,
             account=definition.task.account,

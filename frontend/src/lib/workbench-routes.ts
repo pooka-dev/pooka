@@ -34,6 +34,7 @@ const allowed = {
     "schedules/missed/run",
     "storage/repair",
     "runtime/local-model/probe",
+    "runtime/chrome-profile",
     "pages",
     `runtime/rooms/${uuid}/alias-candidates`,
     `runtime/rooms/${uuid}/cli-input-plan`,

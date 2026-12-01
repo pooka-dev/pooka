@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 from uuid import UUID
 
 from pydantic import EmailStr, Field, field_validator
@@ -44,6 +45,7 @@ class UserUpdate(BaseSchema):
     full_name: str | None = Field(default=None, max_length=255)
     is_active: bool | None = None
     role: UserRole | None = None
+    monitor_browser: Literal["ego-lite", "chrome"] = "ego-lite"
     onboarding_completed_at: datetime | None = Field(
         default=None,
         description="Set to a timestamp to mark onboarding complete; null to reset.",
@@ -61,6 +63,7 @@ class UserRead(UserBase, TimestampSchema):
     id: UUID
     role: UserRole = UserRole.USER
     avatar_url: str | None = None
+    monitor_browser: Literal["ego-lite", "chrome"] = "ego-lite"
     onboarding_completed_at: datetime | None = None
 
 

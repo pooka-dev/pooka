@@ -8,6 +8,7 @@ export interface User {
   avatar_url?: string | null;
   /** ISO timestamp when the user finished the onboarding wizard. `null` means
    *  the wizard hasn't been completed yet — middleware/banner uses this. */
+  monitor_browser?: "ego-lite" | "chrome";
   onboarding_completed_at?: string | null;
 }
 
