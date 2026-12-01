@@ -1651,5 +1651,8 @@
   "로그인 코드": "Sign-in code",
   "코드 보내기": "Send code",
   "로그인 코드를 보낼 수 없습니다. 연결을 다시 시작하세요.": "The sign-in code can't be sent. Start connecting again.",
-  "Claude Code 또는 Codex를 연결하면 채팅을 시작할 수 있습니다.": "Connect Claude Code or Codex to start chatting."
+  "Claude Code 또는 Codex를 연결하면 채팅을 시작할 수 있습니다.": "Connect Claude Code or Codex to start chatting.",
+  "페이지가 제한 시간 안에 열리지 않았습니다. 잠시 후 다시 읽으세요.": "The page didn't open in time. Read it again in a moment.",
+  "ego lite에 사용할 프로필이 없습니다. ego lite에서 프로필을 만든 뒤 다시 읽으세요.": "ego lite has no profile to use. Create a profile in ego lite, then read again.",
+  "{0}을 시작하지 못했습니다. 설정 → 실행 환경에서 브라우저를 확인하세요.": "{0} couldn't start. Check the browser in Settings → Runtime."
 }

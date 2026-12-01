@@ -45,12 +45,17 @@ WebSourceStatus = Literal[
 ]
 
 
+# Why a read stopped, when the browser said so. Codes only; details stay in the local log.
+WebSourceReason = Literal["timeout", "browser_unreachable", "no_profile", "browser_start"]
+
+
 class WebSourceRead(BaseModel):
     status: WebSourceStatus
     url: str
     browser: Literal["ego-lite", "chrome"]
     text: str | None = None
     truncated: bool = False
+    reason: WebSourceReason | None = None
 
 
 class CliAccountStatus(BaseModel):

@@ -4,14 +4,21 @@ import asyncio
 import base64
 import binascii
 import json
+import logging
 import os
+import re
 import shutil
-from dataclasses import dataclass
+import signal
+import time
+from contextlib import suppress
+from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
 
 from app.core.config import settings
 from app.services.monitoring import chrome
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -22,10 +29,17 @@ class Capture:
     image: bytes | None = None
     truncated: bool = False
     final_url: str | None = None
+    # Why a capture failed, as a short code for logs and messages. Never page content.
+    # Diagnostic only, so two captures with the same outcome still compare equal.
+    reason: str | None = field(default=None, compare=False)
 
 
 # Seconds the adapter waits for the browser child before killing it. Part of the run lease.
 CAPTURE_TIMEOUT = 50
+# The child gets its own deadline a little earlier, so it can report a timeout itself.
+_CHILD_MARGIN = 3
+_REASON = re.compile(r"[a-z][a-z0-9_]{0,31}")
+_DIAGNOSTIC_TAIL = 2048
 _CHILD_ENV = frozenset(
     {
         "HOME",
@@ -73,6 +87,7 @@ async def capture_page(
         "space": space,
         "skipCaptcha": skip_captcha,
         "responseScope": response_scope,
+        "deadline": int((time.time() + CAPTURE_TIMEOUT - _CHILD_MARGIN) * 1000),
         **({"mode": "chat"} if chat else {}),
     }
     if chrome_owner is not None:
@@ -89,7 +104,8 @@ async def capture_page(
 
 
 async def open_chrome_profile(owner: UUID) -> Capture:
-    return await _chrome_request(owner, {"operation": "open"}, None, False)
+    deadline = int((time.time() + CAPTURE_TIMEOUT - _CHILD_MARGIN) * 1000)
+    return await _chrome_request(owner, {"operation": "open", "deadline": deadline}, None, False)
 
 
 async def _chrome_request(
@@ -100,10 +116,31 @@ async def _chrome_request(
         return Capture("CHROME_MISSING")
     node = shutil.which(settings.NODE_BIN)
     if not node:
-        return Capture("BROWSER_ERROR")
+        return Capture("BROWSER_ERROR", reason="node_missing")
     script = Path(__file__).with_name("chrome-client.mjs")
     body = json.dumps({**request, "profile": str(chrome.profile(owner)), "executable": executable})
     return await _child((node, str(script)), body, response_scope, skip_captcha)
+
+
+def _failed(reason: str, output: bytes | bytearray = b"", detail: str | None = None) -> Capture:
+    lines = [line for line in bytes(output).splitlines() if not line.startswith(b"POOKA_RESULT")]
+    tail = b"\n".join(lines)[-_DIAGNOSTIC_TAIL:].decode(errors="replace")
+    # Stays on the device: the backend log is local, and nothing here reaches the model or the UI.
+    logger.warning("Browser capture failed (%s)%s", reason, f": {tail}" if tail else "")
+    return Capture("BROWSER_ERROR", reason=detail or reason)
+
+
+def _stop(proc: asyncio.subprocess.Process) -> None:
+    if proc.returncode is not None:
+        return
+    with suppress(ProcessLookupError):
+        if os.name == "posix":
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+                return
+            except PermissionError:
+                pass
+        proc.kill()
 
 
 async def _child(
@@ -116,33 +153,35 @@ async def _child(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             env=child_environment(),
+            # The Chrome host detaches into its own group, so this only ends this capture's helpers.
+            start_new_session=os.name == "posix",
         )
     except OSError:
-        return Capture("BROWSER_ERROR")
+        return _failed("spawn")
+    output = bytearray()
     try:
         assert proc.stdin is not None and proc.stdout is not None
         async with asyncio.timeout(CAPTURE_TIMEOUT):
             proc.stdin.write(body.encode())
             await proc.stdin.drain()
             proc.stdin.close()
-            output = bytearray()
             while chunk := await proc.stdout.read(16_384):
                 output.extend(chunk)
                 if len(output) > 1_500_000:
-                    return Capture("BROWSER_ERROR")
+                    return _failed("output_limit")
             await proc.wait()
         if proc.returncode != 0:
-            return Capture("BROWSER_ERROR")
+            return _failed(f"exit_{proc.returncode}", output, "exit")
         records = []
         for line in output.splitlines():
             fields = line.split(maxsplit=1)
             if fields and fields[0] == b"POOKA_RESULT":
                 records.append(fields[1] if len(fields) == 2 else b"")
         if len(records) != 1:
-            return Capture("BROWSER_ERROR")
+            return _failed("no_result", output)
         result = json.loads(records[0])
         if not isinstance(result, dict):
-            return Capture("BROWSER_ERROR")
+            return _failed("bad_result", output)
 
         status = result.get("status")
         if status == "CANVAS_READY" and response_scope is None:
@@ -169,10 +208,15 @@ async def _child(
             return Capture(status)
         if status in {"INCOMPLETE", "SCOPE_MISMATCH", "CHROME_TAB_CLOSED", "CHROME_OPEN"}:
             return Capture(status)
-    except (OSError, TimeoutError, ValueError, TypeError, binascii.Error):
-        return Capture("BROWSER_ERROR")
+        reason = result.get("reason")
+        if status == "BROWSER_ERROR" and isinstance(reason, str) and _REASON.fullmatch(reason):
+            return _failed(f"script_{reason}", output, reason)
+        return _failed("unexpected_status", output)
+    except TimeoutError:
+        return _failed("timeout", output)
+    except (OSError, ValueError, TypeError, binascii.Error):
+        return _failed("unreadable_result", output)
     finally:
-        if proc.returncode is None:
-            proc.kill()
+        _stop(proc)
+        with suppress(ProcessLookupError):
             await proc.wait()
-    return Capture("BROWSER_ERROR")

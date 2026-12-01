@@ -208,8 +208,18 @@ async def _cli(
         return base
     base.detail = "설치됨 · 보호 문서 실행의 파일·네트워크 경계 미검증"
     if engine == "ego-lite":
-        base.detail = "브라우저 CLI 설치됨 · 사이트 로그인은 수집 시 확인"
         base.auth = "not_required"
+        # --version answers without starting the browser, and catches a link left by an update.
+        try:
+            code, output = await _probe(path, "--version")
+        except (OSError, TimeoutError, ValueError):
+            code, output = 1, ""
+        match = re.search(r"ego-browser\s+(\d+(?:\.\d+)+)", output)
+        if code or not match:
+            base.detail = "ego-browser를 실행하지 못했습니다. ego lite를 다시 설치하거나 업데이트한 뒤 다시 점검하세요."
+            return base
+        base.version = match.group(1)
+        base.detail = "브라우저 CLI 설치됨 · 사이트 로그인은 수집 시 확인"
         base.available = True
         return base
     try:
@@ -229,7 +239,9 @@ async def _cli(
             code, msg = await _probe(path, "login", "status")
             if code or "logged in using chatgpt" not in msg.lower():
                 base.auth = "not_configured"
-                base.detail = "Codex 계정 연결이 필요합니다. 연결을 눌러 ChatGPT 계정으로 로그인하세요."
+                base.detail = (
+                    "Codex 계정 연결이 필요합니다. 연결을 눌러 ChatGPT 계정으로 로그인하세요."
+                )
                 return base
             base.auth = "configured"
         elif engine == "claude":

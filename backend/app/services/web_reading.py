@@ -15,11 +15,18 @@ from uuid import UUID, uuid4
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ValidationError
-from app.schemas.runtime import WebSourceRead, WebSourceStatus
+from app.schemas.runtime import WebSourceRead, WebSourceReason, WebSourceStatus
 from app.services.monitoring.browser import capture_page
 from app.services.monitoring.service import default_browser
 
 _STATUSES: frozenset[str] = frozenset(get_args(WebSourceStatus))
+_REASONS: dict[str, WebSourceReason] = {
+    "timeout": "timeout",
+    "browser_unreachable": "browser_unreachable",
+    "no_profile": "no_profile",
+    "chrome_start": "browser_start",
+    "node_missing": "browser_start",
+}
 _LOCAL_MESSAGE = "이 기기나 내부망 주소는 읽을 수 없습니다."
 # One read per user at a time: each read holds a browser task in the shared monitoring profile.
 _READING: set[UUID] = set()
@@ -122,4 +129,5 @@ class WebReadingService:
             browser=browser,
             text=capture.text if status == "COLLECTED" else None,
             truncated=capture.truncated,
+            reason=_REASONS.get(capture.reason or "") if status == "BROWSER_ERROR" else None,
         )
