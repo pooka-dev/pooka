@@ -9,6 +9,7 @@ const {
   signingKey,
   startChild,
   startSidecar,
+  stopChild,
   paths,
 } = require("./runtime.cjs");
 
@@ -81,7 +82,11 @@ test("failed sidecar start rejects", async () => {
 });
 test("the sidecar starts with ONNX Runtime telemetry disabled", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pooka-sidecar-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const children = new Set();
+  t.after(async () => {
+    await Promise.all([...children].map(stopChild));
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  });
   fs.writeFileSync(path.join(dir, "sidecar.py"), `
     const ready = { port: 4212, telemetry: process.env.ORT_DISABLE_TELEMETRY };
     console.log("AGENTKIT_READY " + JSON.stringify(ready));
@@ -89,7 +94,7 @@ test("the sidecar starts with ONNX Runtime telemetry disabled", async (t) => {
   const address = await startSidecar(
     { python: process.execPath, scripts: dir, backend: dir },
     { ...process.env, ORT_DISABLE_TELEMETRY: "0" },
-    new Set(),
+    children,
     () => {},
   );
   assert.equal(address.telemetry, "1");

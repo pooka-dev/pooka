@@ -694,8 +694,6 @@ function wordPageFits(frame) {
 }
 
 async function checkDemoLayout(app, page, artifact, iframe) {
-  const attention = page.getByRole("button", { name: "확인 필요", exact: true });
-  assert.ok(await attention.evaluate((button) => !!button.closest("#workspace-conversations")));
   const documentAction = page.locator('[data-workspace-toolbar="chat"]').getByRole("button", { name: "문서 작업 열기" });
   const tip = page.locator("[data-control-tooltip]").getByText("문서 작업 열기", { exact: true });
   await documentAction.focus();
@@ -857,7 +855,8 @@ async function checkWorkspaceGrid(page) {
       await toolbar.getByRole("button", { name: "채팅 더 보기" }).click();
       await page.getByRole("menuitem", { name: button, exact: true }).click();
     } else {
-      const target = button === "전송 내용 확인" ? toolbar : page;
+      const target = button === "전송 내용 확인" ? toolbar :
+        button === "확인 필요" ? page.locator("#workspace-conversations") : page;
       await target.getByRole("button", { name: button, exact: true }).click();
     }
     const panel = page.getByRole("complementary", { name: title, exact: true });
