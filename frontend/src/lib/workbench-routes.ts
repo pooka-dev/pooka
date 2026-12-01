@@ -42,6 +42,7 @@ const allowed = {
     "analytics/page-views",
     cliLogin,
     "runtime/cli-accounts/claude/login/code",
+    "runtime/cli-accounts/(?:codex|claude)/terminal",
     "pages",
     `runtime/rooms/${uuid}/alias-candidates`,
     `runtime/rooms/${uuid}/cli-input-plan`,

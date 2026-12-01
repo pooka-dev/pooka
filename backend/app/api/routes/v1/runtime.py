@@ -108,6 +108,11 @@ async def submit_cli_login_code(engine: CliEngine, body: CliLoginCode, user: Cur
     return await CliAccountService().submit_code(engine, body.code)
 
 
+@router.post("/cli-accounts/{engine}/terminal", response_model=CliAccountStatus)
+async def open_cli_terminal(engine: CliEngine, user: CurrentUser) -> Any:
+    return await CliAccountService().open_terminal(engine)
+
+
 @router.delete("/cli-accounts/{engine}/login", response_model=CliAccountStatus)
 async def cancel_cli_login(engine: CliEngine, user: CurrentUser) -> Any:
     return await CliAccountService().cancel_login(engine)

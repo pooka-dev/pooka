@@ -121,3 +121,20 @@ it("passes a code the Claude sign-in page shows back to the waiting CLI", async 
   ));
   await waitFor(() => expect(screen.getByRole("textbox", { name: "로그인 코드" })).toHaveValue(""));
 });
+
+it("opens the terminal sign-in and checks the runtime again until it connects", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    vi.spyOn(apiClient, "get").mockResolvedValue(status("idle"));
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue(status("idle"));
+    const invalidate = show(codex());
+    fireEvent.click(await screen.findByRole("button", { name: "터미널에서 연결" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/workbench/runtime/cli-accounts/codex/terminal"));
+    expect(await screen.findByText("터미널에서 Codex CLI 로그인을 마치면 자동으로 확인합니다.")).toBeVisible();
+    invalidate.mockClear();
+    await vi.advanceTimersByTimeAsync(5_100);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["workbench", undefined, "runtime/doctor"] });
+  } finally {
+    vi.useRealTimers();
+  }
+});

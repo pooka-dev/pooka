@@ -23,6 +23,10 @@ export function cancelCliLogin(engine: CliAccountEngine) {
   return apiClient.delete<CliAccountStatus>(login(engine));
 }
 
+export function openCliTerminal(engine: CliAccountEngine) {
+  return apiClient.post<CliAccountStatus>(`/workbench/runtime/cli-accounts/${engine}/terminal`);
+}
+
 export function disconnectCliAccount(engine: CliAccountEngine) {
   return apiClient.delete<CliAccountStatus>(`/workbench/runtime/cli-accounts/${engine}`);
 }

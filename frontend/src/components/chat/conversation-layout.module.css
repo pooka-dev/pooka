@@ -72,6 +72,19 @@
 .composer {
   background: var(--color-card);
   border-color: var(--color-border);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+/* Typing highlights the whole composer faintly instead of outlining the text box. */
+.composer:focus-within {
+  border-color: color-mix(in oklch, var(--color-ring) 40%, var(--color-border));
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--color-ring) 12%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer {
+    transition: none;
+  }
 }
 
 .roomList {

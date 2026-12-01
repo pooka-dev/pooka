@@ -1177,7 +1177,7 @@ function Composer({
         <AttachmentChips attachments={attachments} />
         <ComposerPrimitive.Input
           id="cli-message-input"
-          className="text-composer-content placeholder:text-muted-foreground focus-visible:outline-ring min-h-10 max-h-36 w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2"
+          className="text-composer-content placeholder:text-muted-foreground min-h-10 max-h-36 w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-2 focus-visible:outline-none"
           aria-label={ui("CLI 입력")}
           aria-describedby={[protection ? "cli-composer-protection" : "", scope ? "cli-composer-scope" : ""].filter(Boolean).join(" ") || undefined}
           cancelOnEscape={false}

@@ -7,8 +7,11 @@ credentials in its usual place, so POOKA never reads or stores the tokens.
 import asyncio
 import os
 import re
+import shlex
 import shutil
 import signal
+import subprocess
+import sys
 import tempfile
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -40,6 +43,34 @@ _SIGN_IN_HOSTS: dict[CliEngine, frozenset[str]] = {
 _URL = re.compile(r"https://[^\s\"'<>\x1b]+")
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _LABELS: dict[CliEngine, str] = {"codex": "Codex", "claude": "Claude Code"}
+# What the terminal button runs: the same sign-in, shown to the user in their own terminal.
+_TERMINAL_ARGS: dict[CliEngine, tuple[str, ...]] = {
+    "codex": ("login",),
+    "claude": ("auth", "login", "--claudeai"),
+}
+
+
+def _terminal_command(binary: str, args: tuple[str, ...]) -> list[str]:
+    """Open the platform terminal running one fixed sign-in command."""
+    if sys.platform == "darwin":
+        script = tempfile.NamedTemporaryFile(  # noqa: SIM115 - Terminal reads it after we return.
+            "w", prefix="pooka-connect-", suffix=".command", delete=False, encoding="utf8"
+        )
+        with script:
+            script.write(
+                "#!/bin/zsh\n"
+                f"rm -f {shlex.quote(script.name)}\n"
+                f"{shlex.join([binary, *args])}\n"
+                "echo\necho '로그인을 마쳤으면 이 창을 닫고 POOKA로 돌아가세요.'\n"
+            )
+        os.chmod(script.name, 0o700)
+        return ["/usr/bin/open", "-a", "Terminal", script.name]
+    if sys.platform == "win32":
+        return ["cmd.exe", "/c", "start", "POOKA", "cmd.exe", "/k", binary, *args]
+    terminal = shutil.which("x-terminal-emulator") or shutil.which("gnome-terminal")
+    if not terminal:
+        raise ExternalServiceError(message="이 기기에서 열 수 있는 터미널을 찾지 못했습니다.")
+    return [terminal, "--", binary, *args]
 
 
 @dataclass
@@ -212,6 +243,29 @@ class CliAccountService:
         except (BrokenPipeError, ConnectionResetError) as exc:
             raise ValidationError(
                 message="로그인 코드를 보낼 수 없습니다. 연결을 다시 시작하세요.",
+                details={"engine": engine},
+            ) from exc
+        return _status(engine)
+
+    async def open_terminal(self, engine: CliEngine) -> CliAccountStatus:
+        """Run the CLI's sign-in in the user's terminal, for flows that need typing there."""
+        binary = _executable(engine)
+        await _cancel(engine)
+        try:
+            command = _terminal_command(binary, _TERMINAL_ARGS[engine])
+            await asyncio.to_thread(
+                subprocess.run,
+                command,
+                env=cli_environment(),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=15,
+                check=True,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ExternalServiceError(
+                message="터미널을 열지 못했습니다. 터미널에서 직접 로그인하세요.",
                 details={"engine": engine},
             ) from exc
         return _status(engine)
