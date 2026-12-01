@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +20,7 @@ from app.db.models.monitor import MonitorRun
 from app.db.models.user import User
 from app.db.session import create_sqlite_engine
 from app.main import app
-from app.schemas.monitor import MonitorEdit, MonitorInput
+from app.schemas.monitor import MissedScheduleBatch, MonitorEdit, MonitorInput
 from app.services.monitoring import consent, service
 from app.services.monitoring.attention import pending_attention
 from app.services.monitoring.browser import Capture
@@ -198,6 +199,76 @@ async def test_recovery_coalesces_and_requires_a_decision(
         else:
             assert run.status == "SKIPPED_MISSED" and current.active_id is None
         assert await service.claim_job(db, now) is None
+
+
+@pytest.mark.anyio
+async def test_batch_preserves_legacy_notice_misses_without_a_due_time(database):
+    factory, room, rule = database
+    async with factory.begin() as db:
+        current = await service.get_rule(db, room.id, rule.id)
+        current.task = {"notice_scope": {"workbook_id": "legacy"}}
+        current.missed_count = 2
+    async with factory.begin() as db:
+        rows = await service.missed_schedules(db, room.user_id)
+        batch = MissedScheduleBatch(mode="sequential", schedules=rows)
+        result = await service.queue_missed_batch(db, room.user_id, batch)
+        assert result.queued == 0 and result.skipped == 1
+    async with factory.begin() as db:
+        current = await service.get_rule(db, room.id, rule.id)
+        assert current.missed_count == 2 and current.active_id is None
+
+
+@pytest.mark.anyio
+async def test_capture_worker_gates_new_runs_by_available_memory(database, monkeypatch):
+    factory, room, rule = database
+    async with factory.begin() as db:
+        rules = [await service.get_rule(db, room.id, rule.id)]
+        for name in ("second", "third", "fourth"):
+            rules.append(await service.create(db, room.id, MonitorInput(name=name, url=rule.url)))
+        for current in rules:
+            await service.enqueue(db, current, "synthetic", allow_parallel=True)
+    starts = asyncio.Queue()
+    attempts = asyncio.Queue()
+    release = asyncio.Event()
+    per_capture = service.AVAILABLE_MEMORY_PER_CAPTURE
+    available = per_capture - 1
+    claim = service._claim_next_job
+
+    def virtual_memory():
+        return SimpleNamespace(available=available)
+
+    async def check_claim(db, now, **options):
+        result = await claim(db, now, **options)
+        attempts.put_nowait((options["can_start"], result is not None))
+        return result
+
+    async def run_job(job):
+        starts.put_nowait(job[0])
+        await release.wait()
+
+    monkeypatch.setattr(service.psutil, "virtual_memory", virtual_memory)
+    monkeypatch.setattr(service, "get_worker_db_context", factory.begin)
+    monkeypatch.setattr(service, "_claim_next_job", check_claim)
+    monkeypatch.setattr(service, "run_job", run_job)
+    worker = asyncio.create_task(service.capture_loop())
+    try:
+        assert await asyncio.wait_for(attempts.get(), timeout=5) == (False, False)
+        available = per_capture
+        assert await asyncio.wait_for(attempts.get(), timeout=5) == (True, True)
+        first = await asyncio.wait_for(starts.get(), timeout=5)
+        assert first == rules[0].active_id
+        assert await asyncio.wait_for(attempts.get(), timeout=5) == (False, False)
+        available = 3 * per_capture
+        for current in rules[1:3]:
+            assert await asyncio.wait_for(attempts.get(), timeout=5) == (True, True)
+            assert await asyncio.wait_for(starts.get(), timeout=5) == current.active_id
+        assert await asyncio.wait_for(attempts.get(), timeout=5) == (False, False)
+        release.set()
+        assert await asyncio.wait_for(starts.get(), timeout=5) == rules[3].active_id
+    finally:
+        worker.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await worker
 
 
 def test_concurrent_reservations_and_existing_files(tmp_path: Path, monkeypatch):

@@ -93,12 +93,12 @@ export function DocumentDialog({
       onOpenChange(value);
     }
   }
-  const { currentConversationId, createConversation, selectConversation } = useConversations();
+  const { currentConversationId, createConversation, adoptConversation } = useConversations();
   const create = useMutation({
     mutationFn: async () => {
       const room = await createConversation(ui("문서 작업"));
       if (!room) throw new Error("채팅방을 만들지 못했습니다. 로그인 상태를 확인해 주세요.");
-      await selectConversation(room.id);
+      await adoptConversation(room.id);
     },
   });
   return (

@@ -4,12 +4,15 @@ import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import dynamic from "next/dynamic";
-import { FileSpreadsheet } from "lucide-react";
+import { FileSpreadsheet, PanelRight } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { ControlTooltip } from "@/components/ui/tooltip";
 import { useConversations } from "@/hooks";
 import { useSavedRoomMessages } from "./saved-room-messages";
 import {
   useChatSidebarStore,
+  useAuthStore,
   useChatStore,
   useCliRunGuardStore,
   useConversationStore,
@@ -18,13 +21,18 @@ import {
 import { useSourcesPanelStore } from "@/stores/sources-panel-store";
 import { A2uiHostProvider } from "@/components/a2ui";
 import { CliThread } from "@/components/workbench/cli-thread";
+import { createCliQueueMemory } from "@/components/workbench/cli-message-queue";
 import { MissedSchedules, useMissedSchedules } from "@/components/workbench/missed-schedules";
-import { SessionDockContext, useDetailWidth } from "@/components/workbench/session-dock";
 import { FilePreviewPanel } from "./file-preview-panel";
+import { WorkspaceFiles } from "./workspace-files";
 import { SourcesPanel } from "./sources-panel";
 import { ChatEmptyState } from "./chat-empty-state";
 import { ConversationSidebar } from "./conversation-sidebar";
-import { RoomListOpener } from "./room-list-toggle";
+import { PaneDivider } from "./pane-divider";
+import { useWorkspacePanels, type WorkspacePane } from "./workspace-panels";
+import { RoomListToggle } from "./room-list-toggle";
+import { WorkspaceBackButton } from "./workspace-back-button";
+import { useChatHistory } from "./use-chat-history";
 import { AppearanceSettingsButton } from "@/components/settings/appearance-settings-button";
 import { APP_NAME } from "@/lib/constants";
 import { WorkspaceUtilities } from "./workspace-utilities";
@@ -50,6 +58,8 @@ export function ChatContainer({
   scriptedDemo?: boolean;
 }) {
   const ui = useWorkspaceText();
+  const owner = useAuthStore((state) => state.user?.id);
+  const { queues: queueMemory } = useMemo(() => ({ owner, queues: createCliQueueMemory() }), [owner]);
   const {
     currentConversationId,
     currentMessages,
@@ -57,7 +67,9 @@ export function ChatContainer({
     conversations,
     createConversation,
     selectConversation,
+    adoptConversation,
     openConversationAfterLoad,
+    startNewChat,
   } = useConversations();
   // Keep the new thread mounted while its first turn acquires a permanent room ID.
   const draft = useRef({ generation: 0, adoptedRoom: "" });
@@ -80,14 +92,21 @@ export function ChatContainer({
   const chatHeading = useRef<HTMLHeadingElement>(null);
   const showedStartupReview = useRef(false);
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  const [cliToolbar, setCliToolbar] = useState<HTMLDivElement | null>(null);
   const [documentTarget, setDocumentTarget] = useState<DocumentTarget>();
   const scheduleOpen = useChatSidebarStore((state) => state.scheduleOpen);
   const setScheduleOpen = useChatSidebarStore((state) => state.setScheduleOpen);
   const [scheduleRoom, setScheduleRoom] = useState<string>();
   const [scheduleTarget, setScheduleTarget] = useState<AttentionItem>();
   const [scheduleError, setScheduleError] = useState("");
+  const history = useChatHistory(scheduleOpen
+    ? { screen: "schedule", roomId: scheduleRoom, target: scheduleTarget }
+    : { screen: "chat", roomId: currentConversationId });
   const workbenchOpener = useRef<HTMLButtonElement>(null);
   const headerWorkbenchButton = useRef<HTMLButtonElement>(null);
+  const workspaceFilesButton = useRef<HTMLButtonElement>(null);
+  const [workspaceFilesRoom, setWorkspaceFilesRoom] = useState<string | null>(null);
+  const [filesSheetOpen, setFilesSheetOpen] = useState(false);
   const approved = useWorkbenchData<DocumentRun[]>(
     roomPath(currentConversationId ?? "") + "/documents/runs?current_only=true&limit=100",
     false,
@@ -102,7 +121,7 @@ export function ChatContainer({
 
   function openDocument(target: DocumentTarget, stay: (message?: string) => void) {
     const open = async () => {
-      if (target.roomId !== currentConversationId && !(await openConversationAfterLoad(target.roomId))) {
+      if (target.roomId !== currentConversationId && await openConversationAfterLoad(target.roomId) !== "opened") {
         const artifact = useFilePreviewStore.getState();
         if (artifact.dirty) artifact.guard(() => void open(), stay);
         else stay("이 채팅방을 더 이상 열 수 없습니다.");
@@ -118,15 +137,44 @@ export function ChatContainer({
     else useCliRunGuardStore.getState().guard(() => void open(), stay);
   }
 
+  function enterSchedule(roomId?: string, target?: AttentionItem) {
+    useFilePreviewStore.getState().reset();
+    useSourcesPanelStore.getState().close();
+    setWorkspaceFilesRoom(null);
+    setScheduleTarget(target);
+    setScheduleRoom(roomId);
+    setScheduleError("");
+    setScheduleOpen(true);
+  }
+
   function showSchedules(target?: AttentionItem, stay?: () => void) {
     useFilePreviewStore.getState().guard(() => {
-      useFilePreviewStore.getState().reset();
-      useSourcesPanelStore.getState().close();
-      setScheduleTarget(target);
-      setScheduleRoom(target?.room_id ?? currentConversationId ?? undefined);
-      setScheduleError("");
-      setScheduleOpen(true);
+      enterSchedule(target?.room_id ?? currentConversationId ?? conversations[0]?.id, target);
     }, stay);
+  }
+
+  function goBack() {
+    if (!history.previous) return;
+    const changesRoom = history.previous.screen === "chat" && history.previous.roomId !== currentConversationId;
+    const guard = changesRoom ? useCliRunGuardStore.getState().guard : useFilePreviewStore.getState().guard;
+    guard(() => void history.restorePrevious(async (destination, stillCurrent) => {
+      if (destination.screen === "schedule") {
+        enterSchedule(destination.roomId, destination.target);
+      } else {
+        if (changesRoom && destination.roomId) {
+          const result = await openConversationAfterLoad(destination.roomId, () =>
+            stillCurrent() && useChatSidebarStore.getState().scheduleOpen === scheduleOpen,
+          );
+          if (result === "failed") toast.error(ui("채팅방을 열지 못했습니다. 다시 시도해 주세요."));
+          if (result === "missing") toast.error(ui("이 채팅방을 더 이상 열 수 없습니다."));
+          if (result !== "opened") return result;
+        }
+        if (changesRoom && !destination.roomId) void startNewChat();
+        setScheduleOpen(false);
+        requestAnimationFrame(() => chatHeading.current?.focus({ preventScroll: true }));
+      }
+      return "opened";
+    }));
   }
 
   function openAttention(item: AttentionItem, stay: (message?: string) => void) {
@@ -174,11 +222,16 @@ export function ChatContainer({
     </>
   );
 
-  const detailOpen = useFilePreviewStore((state) => !!(state.file || state.workspace));
+  const selectedFile = useFilePreviewStore((state) => state.workspace?.roomId === currentConversationId
+    ? state.workspace?.filename : undefined);
+  const detailOpen = useFilePreviewStore((state) => !!state.file) || !!selectedFile;
   const sourcesOpen = useSourcesPanelStore((state) => state.isOpen);
+  const workspaceFilesOpen = Boolean(currentConversationId && workspaceFilesRoom === currentConversationId);
   useLayoutEffect(() => {
     useFilePreviewStore.getState().reset();
     useSourcesPanelStore.getState().close();
+    setWorkspaceFilesRoom(null);
+    setFilesSheetOpen(false);
   }, [key]);
   useEffect(() => () => useChatSidebarStore.getState().setScheduleOpen(false), []);
 
@@ -195,10 +248,10 @@ export function ChatContainer({
         throw new Error("채팅방이 바뀌었습니다. 현재 방에서 다시 보내 주세요.");
       }
       draft.current = { generation: draft.current.generation + 1, adoptedRoom: room.id };
-      void selectConversation(room.id);
+      void adoptConversation(room.id);
       return room.id;
     },
-    [createConversation, selectConversation],
+    [createConversation, adoptConversation],
   );
 
   const saved = useSavedRoomMessages(currentConversationId, currentMessages);
@@ -225,29 +278,49 @@ export function ChatContainer({
   );
   const title = conversations.find((c) => c.id === currentConversationId)?.title;
   const row = useRef<HTMLDivElement>(null);
-  const { width, wide } = useDetailWidth(row);
-  const dockValue = useMemo(() => ({ wide, availableWidth: width }), [wide, width]);
+  const workspace = useRef<HTMLDivElement>(null);
+  const showRooms = !startupReview && !checkingSchedules;
+  const panels = useWorkspacePanels(workspace, {
+    rooms: showRooms, preview: detailOpen && !scheduleOpen, files: workspaceFilesOpen && !scheduleOpen,
+  });
+  const roomListAction = panels.rooms ? undefined : panels.compact ? "open" : "expand";
+  const filesParked = !panels.files && (sourcesOpen || (detailOpen && !filesSheetOpen));
+  const previewParked = !panels.preview && (sourcesOpen || (workspaceFilesOpen && !panels.files && filesSheetOpen));
+  useEffect(() => { if (panels.files) setFilesSheetOpen(false); }, [panels.files]);
+
+  function toggleWorkspaceFiles() {
+    const open = workspaceFilesOpen && !filesParked;
+    useSourcesPanelStore.getState().close();
+    setWorkspaceFilesRoom(open ? null : currentConversationId);
+    setFilesSheetOpen(!open && !panels.files);
+  }
+
+  function edge(pane: WorkspacePane, label: string, controls: string) {
+    return <PaneDivider key={pane} label={ui(label)} controls={controls} {...panels.divider(pane)} />;
+  }
   const restoreViewFocus = useCallback(() => {
     row.current?.querySelector<HTMLElement>(
       scheduleOpen ? "[data-schedule-heading]" : "[data-chat-room-heading]",
     )?.focus({ preventScroll: true });
   }, [scheduleOpen]);
   return (
-    <>
-      {!startupReview && !checkingSchedules && (
-        <ConversationSidebar scheduleActive={scheduleOpen} onSchedule={() => showSchedules()}
+    <div ref={workspace} className="flex min-h-0 min-w-0 flex-1">
+      {showRooms && (
+        <ConversationSidebar docked={panels.rooms} width={panels.rooms ? panels.widths.roomWidth : undefined}
+          scheduleActive={scheduleOpen} onSchedule={() => showSchedules()}
           onShowConversations={() => setScheduleOpen(false)} />
       )}
-      <div className="flex min-w-0 flex-1 flex-col">
+      {panels.rooms && edge("roomWidth", "대화 목록 너비 조절", "workspace-conversations")}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip">
         {(startupReview || checkingSchedules) && (
-          <header className={`${styles.toolbar} flex shrink-0 items-center justify-between gap-2 px-3 sm:px-4`}>
+          <header data-workspace-toolbar="chat" data-native-primary-toolbar
+            className={`${styles.toolbar} flex shrink-0 items-center justify-between gap-2 px-3`}>
             <span className="text-base font-semibold">{APP_NAME}</span>
             <WorkspaceUtilities placement="toolbar" />
           </header>
         )}
         <A2uiHostProvider value={{ conversationId: currentConversationId, officeInPanel: true }}>
-          <SessionDockContext.Provider value={dockValue}>
-            <div ref={row} className="flex min-h-0 flex-1">
+            <div ref={row} className="flex min-h-0 min-w-0 flex-1">
               <MissedSchedules
                 missed={missed}
                 startup={startupReview}
@@ -277,6 +350,7 @@ export function ChatContainer({
                 <>
                   {scheduleOpen && (
                     <ScheduleView
+                      roomListAction={roomListAction}
                       rooms={conversations}
                       roomId={scheduleRoom ?? currentConversationId ?? conversations[0]?.id ?? ""}
                       target={scheduleTarget}
@@ -290,10 +364,7 @@ export function ChatContainer({
                       })}
                       controls={scheduleControls}
                       error={scheduleError}
-                      onBack={() => {
-                        setScheduleOpen(false);
-                        requestAnimationFrame(() => chatHeading.current?.focus());
-                      }}
+                      onBack={history.previous ? goBack : undefined}
                     />
                   )}
                   <section
@@ -301,9 +372,11 @@ export function ChatContainer({
                     data-reading-width={readingWidth}
                     className={`${styles.readingRegion} ${scheduleOpen ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 flex-col`}
                   >
-                    <header data-workspace-toolbar="chat" className={`${styles.toolbar} flex shrink-0 items-center justify-between gap-2 px-3 sm:px-4`}>
+                    <header data-workspace-toolbar="chat" data-native-primary-toolbar={!!roomListAction || undefined}
+                      className={`${styles.toolbar} flex shrink-0 items-center justify-between gap-2 px-3`}>
                       <div className="flex min-w-0 items-center gap-2">
-                        <RoomListOpener />
+                        {roomListAction && <RoomListToggle action={roomListAction} />}
+                        <WorkspaceBackButton onBack={history.previous ? goBack : undefined} />
                         <h1
                           data-chat-room-heading
                           ref={chatHeading}
@@ -314,36 +387,48 @@ export function ChatContainer({
                           {title || (currentConversationId ? ui("대화") : ui("새 대화"))}
                         </h1>
                       </div>
-                      <div className="flex min-w-0 shrink items-center justify-end gap-0.5 sm:gap-1">
-                        <Attention onChoose={openAttention} />
+                      <div className={`${styles.toolbarActions} text-muted-foreground flex shrink-0 items-center justify-end gap-0.5`}>
+                        <Attention labelClassName={styles.toolbarLabel} onChoose={openAttention} />
                         {currentConversationId && (
-                        <Button
-                          ref={headerWorkbenchButton}
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="shrink-0 px-2 pointer-coarse:min-h-11"
-                          aria-label={ui("문서 작업 열기")}
-                          title={ui("문서 작업 열기")}
-                          aria-haspopup="dialog"
-                          onClick={openWorkbench}
-                        >
-                          <FileSpreadsheet aria-hidden="true" />
-                          <span className={styles.toolbarLabel}>{ui("문서 작업")}</span>
-                        </Button>
+                          <ControlTooltip label={ui("문서 작업 열기")}>
+                            <Button
+                              ref={headerWorkbenchButton}
+                              type="button"
+                              variant="ghost"
+                              size="compact"
+                              aria-label={ui("문서 작업 열기")}
+                              aria-haspopup="dialog"
+                              onClick={openWorkbench}
+                            >
+                              <FileSpreadsheet aria-hidden="true" />
+                              <span className={styles.toolbarLabel}>{ui("문서 작업")}</span>
+                            </Button>
+                          </ControlTooltip>
                         )}
-                        <AppearanceSettingsButton />
+                        {!scriptedDemo && <div ref={setCliToolbar} className={`${styles.toolbarPortal} contents`} />}
+                        <AppearanceSettingsButton compact />
+                        {currentConversationId && (
+                          <ControlTooltip label={ui("작업 파일")}>
+                            <Button type="button" size="icon-sm" variant="ghost"
+                              ref={workspaceFilesButton} aria-label={ui("작업 파일")}
+                              aria-expanded={workspaceFilesOpen && !filesParked} onClick={toggleWorkspaceFiles}>
+                              <PanelRight aria-hidden="true" />
+                            </Button>
+                          </ControlTooltip>
+                        )}
                       </div>
                     </header>
                     {scriptedDemo ? (
                       <ScriptedDemoThread>{documentEntry}</ScriptedDemoThread>
                     ) : (
                       <CliThread
-                        key={key}
+                        key={`${owner ?? ""}:${key}`}
                         initialRoom={currentConversationId}
                         createRoom={createRoom}
+                        queueMemory={queueMemory}
                         roomTitle={title || (currentConversationId ? ui("대화") : ui("새 대화"))}
-                        detailOpen={detailOpen || sourcesOpen}
+                        toolbar={cliToolbar}
+                        detailOpen={detailOpen || sourcesOpen || workspaceFilesOpen}
                         savedMessages={saved}
                       >
                         {documentEntry}
@@ -362,14 +447,42 @@ export function ChatContainer({
                     onOpenNotice={item=>{setWorkbenchOpen(false);showSchedules(item);}}
                     onCloseAutoFocus={restoreWorkbenchFocus}
                   />
-                  <FilePreviewPanel roomId={currentConversationId} />
+                  {panels.preview && edge("previewWidth", "미리보기 너비 조절", "workspace-file-preview")}
+                  <FilePreviewPanel roomId={currentConversationId} docked={panels.preview}
+                    width={panels.widths.previewWidth} parked={previewParked}
+                    onShowFiles={!panels.preview && currentConversationId ? () => {
+                      setWorkspaceFilesRoom(currentConversationId);
+                      setFilesSheetOpen(true);
+                    } : undefined} />
+                  {panels.files && edge("filesWidth", "작업 파일 너비 조절", "workspace-files")}
+                  {workspaceFilesOpen && currentConversationId && <WorkspaceFiles room={currentConversationId}
+                    docked={panels.files} width={panels.widths.filesWidth} parked={filesParked}
+                    selected={selectedFile} invoker={workspaceFilesButton.current}
+                    onClose={() => {
+                      setWorkspaceFilesRoom(null);
+                      setFilesSheetOpen(false);
+                    }}
+                    onSelect={(filename, invoker) => {
+                      if (filename === selectedFile) {
+                        setFilesSheetOpen(false);
+                        if (!panels.files && panels.preview) requestAnimationFrame(() => {
+                          document.querySelector<HTMLElement>("#workspace-file-preview h2")
+                            ?.focus({ preventScroll: true });
+                        });
+                        return;
+                      }
+                      const artifact = useFilePreviewStore.getState();
+                      artifact.guard(() => {
+                        artifact.openWorkspace({ roomId: currentConversationId, filename }, invoker);
+                        setFilesSheetOpen(false);
+                      });
+                    }} />}
                   <SourcesPanel />
                 </>
               )}
             </div>
-          </SessionDockContext.Provider>
         </A2uiHostProvider>
       </div>
-    </>
+    </div>
   );
 }

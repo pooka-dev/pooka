@@ -274,7 +274,10 @@ async def sessions(tmp_path, monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_chat_stream_issues_a_run_and_the_feed_shows_pre_restore_text(sessions, monkeypatch):
+@pytest.mark.parametrize("display_limited", [False, True])
+async def test_chat_stream_issues_a_run_and_the_feed_shows_pre_restore_text(
+    sessions, monkeypatch, display_limited
+):
     seen_prompt = {}
 
     async def reply(binary, cwd, text, effort):
@@ -286,21 +289,40 @@ async def test_chat_stream_issues_a_run_and_the_feed_shows_pre_restore_text(sess
         yield "확인이 필요합니다."
 
     monkeypatch.setattr(cli, "_claude", reply)
+    if display_limited:
+        monkeypatch.setattr(cli, "_MAX_INPUT_DISPLAY_BYTES", 1)
     room = uuid4()
     async with sessions.begin() as db:
         db.add(Conversation(id=room, title="합성 방"))
     request = cli.CliRequest(
-        engine="claude", text="담당자 김가람 확인", allow_external=True, protected=False
+        engine="claude",
+        text="담당자 김가람 확인",
+        include_recent=True,
+        allow_external=True,
+        protected=False,
     )
     owner = uuid4()
     events = [
         json.loads(line)
         async for line in cli.stream_cli(
-            room, request, "fake", {"김가람": "PER"}, {}, [], owner=owner
+            room,
+            request,
+            "fake",
+            {"김가람": "PER"},
+            {},
+            [("김가람의 부서 일정", "기존 답변")],
+            owner=owner,
         )
     ]
     assert [item["type"] for item in events] == ["start", "text", "text", "saving", "done"]
     assert events[0]["engine"] == "claude"
+    assert "김가람" not in seen_prompt["text"]
+    assert "기존 답변" in seen_prompt["text"]
+    if display_limited:
+        assert events[0]["input_display_limited"] is True
+        assert "prepared_input" not in events[0]
+    else:
+        assert events[0]["prepared_input"] == seen_prompt["text"]
     feed = run_feed(room, UUID(events[0]["run"]), owner)
     shown = [item async for item in feed.follow(0)]
     rows = [(item["source"], item["text"]) for item in shown if item["type"] == "event"]

@@ -455,6 +455,9 @@ function LoadingState() {
 
 function ErrorState({ message }: { message: string }) {
   const ui = useWorkspaceText();
+  if (message === "HTTP 413") {
+    return <EmptyState message={ui("미리보기 한도를 넘는 파일입니다. 원본을 다운로드하세요.")} />;
+  }
   return (
     <div className="text-destructive/80 flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs">
       <AlertCircle className="h-5 w-5" />

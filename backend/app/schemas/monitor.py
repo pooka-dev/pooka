@@ -294,12 +294,29 @@ class ScheduleSource(BaseModel):
     format: Literal["text", "workbook"]
 
 
-class MissedSchedule(BaseModel):
-    room_id: UUID
+class MissedScheduleSelection(BaseModel):
     rule_id: UUID
+    missed_count: int = Field(ge=1)
+    first_due: datetime | None
+    definition_revision: str = Field(min_length=64, max_length=64)
+
+
+class MissedSchedule(MissedScheduleSelection):
+    room_id: UUID
     room_title: str | None
     rule_name: str
-    missed_count: int
+    can_run: bool
+    timezone: str
+
+
+class MissedScheduleBatch(BaseModel):
+    schedules: list[MissedScheduleSelection] = Field(min_length=1)
+    mode: Literal["sequential", "parallel"]
+
+
+class MissedScheduleBatchResult(BaseModel):
+    queued: int
+    skipped: int
 
 
 class SchedulePost(BaseModel):

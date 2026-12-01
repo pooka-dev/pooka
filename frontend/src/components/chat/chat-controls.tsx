@@ -1,7 +1,8 @@
 "use client";
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
-import { ChevronDown } from "lucide-react";
+import { useState } from "react";
+import { Check, ChevronDown, Search, Zap } from "lucide-react";
 import type { RuntimeInfo } from "@/components/workbench/shared";
 import { selectClass } from "@/components/workbench/shared";
 import { Button } from "@/components/ui/button";
@@ -9,7 +10,10 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import type { Effort } from "@/lib/cli-chat-preferences";
 import { UsageGuidance } from "@/components/workbench/usage-guidance";
 
-const EFFORT_LABEL: Partial<Record<Effort, string>> = { low: "낮음", medium: "보통", high: "높음" };
+const EFFORT_LABEL: Record<Effort, string> = {
+  none: "없음", minimal: "최소", low: "낮음", medium: "보통", high: "높음",
+  xhigh: "매우 높음", max: "최대", ultra: "울트라",
+};
 const LEGACY_EFFORTS: Effort[] = ["low", "medium", "high"];
 
 interface Props {
@@ -18,6 +22,8 @@ interface Props {
   engineLabel: string;
   effort: Effort;
   model?: string;
+  fast: boolean;
+  onFastChange: (fast: boolean) => void;
   onModelChange: (model: string) => void;
   onEngineChange: (engine: string) => void;
   onEffortChange: (effort: Effort) => void;
@@ -36,6 +42,8 @@ export function ChatControls({
   engineLabel,
   effort,
   model,
+  fast,
+  onFastChange,
   onModelChange,
   disabled,
   onEngineChange,
@@ -43,12 +51,21 @@ export function ChatControls({
   recent,
 }: Props) {
   const ui = useWorkspaceText();
+  const [search, setSearch] = useState("");
+  const [expanded, setExpanded] = useState(false);
   const catalog = engines.find((item) => item.id === engine)?.models ?? [];
-  const efforts = catalog.length
-    ? catalog.find((item) => item.id === model)?.efforts ?? []
-    : LEGACY_EFFORTS;
+  const selected = catalog.find((item) => item.id === model);
+  const efforts = catalog.length ? selected?.efforts ?? [] : LEGACY_EFFORTS;
+  const query = search.trim().toLocaleLowerCase();
+  const matches = query ? catalog.filter((item) =>
+    [item.label, item.id, item.description].some((value) => value?.toLocaleLowerCase().includes(query)),
+  ) : catalog;
+  const visible = query || expanded ? matches : matches.slice(0, 5);
+  const caption = selected?.label ?? (catalog.length && model ? model : engineLabel);
   return (
-    <Popover>
+    <Popover onOpenChange={(open) => {
+      if (!open) { setSearch(""); setExpanded(false); }
+    }}>
       <PopoverTrigger asChild>
         <Button
           type="button"
@@ -58,7 +75,8 @@ export function ChatControls({
           disabled={(disabled || !engines.length) && (!recent || recent.disabled)}
         >
           <span className="sr-only">{ui("실행기 설정")}</span>
-          {engineLabel ? `${engineLabel} · ${ui(EFFORT_LABEL[effort] ?? effort)}` : ui("실행기 선택")}
+          {caption ? `${caption} · ${ui(EFFORT_LABEL[effort])}` : ui("실행기 선택")}
+          {fast && <Zap aria-label="Fast" />}
           {recent?.included && <span className="text-muted-foreground">{ui("· 최근 대화 포함")}</span>}
           <ChevronDown aria-hidden="true" />
         </Button>
@@ -67,14 +85,18 @@ export function ChatControls({
         side="top"
         align="start"
         aria-label={ui("실행기 설정")}
-        className="grid max-h-[var(--radix-popover-content-available-height)] max-w-[var(--radix-popover-content-available-width)] gap-3 overflow-y-auto"
+        className="grid max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[var(--radix-popover-content-available-width)] gap-2 overflow-y-auto overscroll-contain p-2"
       >
         <label className="text-body grid min-w-0 gap-1">{ui("실행기")}
           <select
             className={selectClass}
             value={engine}
             disabled={disabled}
-            onChange={(e) => onEngineChange(e.target.value)}
+            onChange={(e) => {
+              setSearch("");
+              setExpanded(false);
+              onEngineChange(e.target.value);
+            }}
           >
             {!engines.some((item) => item.id === engine) && (
               <option value={engine} disabled>
@@ -89,17 +111,34 @@ export function ChatControls({
             ))}
           </select>
         </label>
-        {catalog.length > 0 && (
-          <label className="text-body grid min-w-0 gap-1">{ui("모델")}
-            <select className={selectClass} value={model ?? ""} disabled={disabled}
-              onChange={(event) => onModelChange(event.target.value)}>
-              {!catalog.some((item) => item.id === model) && (
-                <option value={model ?? ""} disabled>{model ? ui("{0} · 사용 불가", [model]) : ui("모델")}</option>
-              )}
-              {catalog.map((item) => <option value={item.id} key={item.id}>{item.label}</option>)}
-            </select>
+        {catalog.length > 0 && <div className="border-workspace-divider grid gap-1 border-b pb-2">
+          <label className="text-muted-foreground focus-within:ring-ring flex min-w-0 items-center gap-2 rounded-md px-2 focus-within:ring-1">
+            <Search aria-hidden="true" className="size-4 shrink-0" />
+            <input type="search" value={search} disabled={disabled}
+              aria-label={ui("모델 검색")} placeholder={ui("모델 검색")}
+              className="text-body text-foreground min-h-9 min-w-0 flex-1 outline-none"
+              onChange={(event) => setSearch(event.target.value)} />
           </label>
-        )}
+          <div className="grid max-h-64 gap-0.5 overflow-y-auto overscroll-contain" aria-label={ui("모델")}>
+            {model && !selected && <p className="text-meta text-muted-foreground p-2" role="status">{ui("{0} · 사용 불가", [model])}</p>}
+            {visible.map((item) => (
+              <button type="button" key={item.id} disabled={disabled} aria-pressed={item.id === model}
+                className="hover:bg-muted focus-visible:outline-ring aria-pressed:bg-muted grid min-h-10 min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-md px-2 py-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2"
+                onClick={() => onModelChange(item.id)}>
+                <span className="text-body min-w-0 wrap-anywhere">
+                  <span className="block font-medium">{item.label}</span>
+                  {item.description && <span className="text-meta text-muted-foreground block">{item.description}</span>}
+                </span>
+                {item.id === model && <Check aria-hidden="true" className="size-4" />}
+              </button>
+            ))}
+            {!matches.length && <p className="text-meta text-muted-foreground px-2 py-1" role="status">{ui("일치하는 모델이 없습니다.")}</p>}
+          </div>
+          {!query && matches.length > 5 && <Button type="button" variant="ghost" size="sm" aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}>
+            {expanded ? ui("모델 접기") : ui("모델 더 보기 ({0})", [matches.length - 5])}
+          </Button>}
+        </div>}
         <label className="text-body grid min-w-0 gap-1">{ui("노력 수준")}
           <select
             className={selectClass}
@@ -113,6 +152,13 @@ export function ChatControls({
             ))}
           </select>
         </label>
+        {selected?.fast && (
+          <Button type="button" size="sm" variant={fast ? "secondary" : "ghost"} disabled={disabled}
+            aria-pressed={fast} title={ui("Codex의 빠른 처리 속도 · 사용량이 늘어날 수 있습니다.")}
+            onClick={() => onFastChange(!fast)}>
+            <Zap aria-hidden="true" /> Fast
+          </Button>
+        )}
         {recent && (
           <label className="text-body flex min-w-0 items-center gap-2 pointer-coarse:min-h-11">
             <input type="checkbox" className="accent-primary focus-visible:outline-ring size-4 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2"

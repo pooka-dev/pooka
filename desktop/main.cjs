@@ -229,6 +229,10 @@ async function start() {
         height: 860,
         minWidth: 720,
         minHeight: 520,
+        ...(process.platform === "darwin" ? {
+          titleBarStyle: "hiddenInset",
+          trafficLightPosition: { x: 14, y: 13 },
+        } : {}),
         webPreferences: {
           session: work,
           preload: path.join(__dirname, "preload.cjs"),

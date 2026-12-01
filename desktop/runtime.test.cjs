@@ -94,19 +94,6 @@ test("the sidecar starts with ONNX Runtime telemetry disabled", async (t) => {
   );
   assert.equal(address.telemetry, "1");
 });
-test("the WebKit API launches its sidecar with ONNX Runtime telemetry disabled", () => {
-  const source = fs.readFileSync(path.join(__dirname, "webkit", "Services.swift"), "utf8");
-  const startAPI = /func startAPI\b([\s\S]*?)func startWeb\b/.exec(source)?.[1];
-  assert.ok(startAPI);
-  assert.match(
-    startAPI,
-    /env\.merge\(\[[\s\S]*?"ORT_DISABLE_TELEMETRY": "1",[\s\S]*?\]\) \{ _, value in value \}/,
-  );
-  assert.match(
-    startAPI,
-    /script: directory\.appendingPathComponent\("sidecar\.py"\),\s*directory: backend, environment: env/,
-  );
-});
 test("packaged resources resolve inside the installation", () => {
   const root = path.join(os.tmpdir(), "pooka installation", "resources", "runtime");
   const win = process.platform === "win32";

@@ -16,6 +16,7 @@ const allowed = {
     "storage",
     `runtime/doctor`,
     "runtime/local-model",
+    `${room}/workspace`,
     runs,
     `${room}/documents/workbooks/${uuid}`,
     `${room}/documents/hancom/${uuid}/page/[0-9]{1,3}`,
@@ -30,6 +31,7 @@ const allowed = {
     `${monitors}/${uuid}/notices/history`,
   ],
   POST: [
+    "schedules/missed/run",
     "storage/repair",
     "runtime/local-model/probe",
     "pages",

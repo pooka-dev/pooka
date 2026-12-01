@@ -67,6 +67,7 @@ class CliRequest(CliDestination):
 
 
 _RUN_SECONDS = 120
+_MAX_INPUT_DISPLAY_BYTES = 128 * 1024
 _child = open_cli_process
 _END = object()
 
@@ -79,6 +80,7 @@ async def _stream_local_cli(
     effort: CliEffort,
     *,
     model: str | None = None,
+    fast: bool = False,
 ) -> AsyncGenerator[str]:
     try:
         output = stream_local_cli(
@@ -89,6 +91,7 @@ async def _stream_local_cli(
             model=model or CLI_MODELS[engine],
             effort=effort,
             on_status=run_signal,
+            fast=fast,
         )
         async with aclosing(output):
             async for chunk in output:
@@ -309,12 +312,13 @@ async def stream_cli(
                 with register_input(
                     owner, room, feed.id, vault, request.engine == "claude" and request.live_input
                 ) as live:
-                    yield event(
-                        "start",
-                        run=str(feed.id),
-                        engine=request.engine,
-                        **({"followup": "queued"} if live is not None else {}),
-                    )
+                    start = {"run": str(feed.id), "engine": request.engine}
+                    if live is not None:
+                        start["followup"] = "queued"
+                    if len(prompt.encode()) <= _MAX_INPUT_DISPLAY_BYTES:
+                        yield event("start", **start, prepared_input=prompt)
+                    else:
+                        yield event("start", **start, input_display_limited=True)
                     deadline = asyncio.get_running_loop().time() + _RUN_SECONDS
                     try:
                         output = (
@@ -324,6 +328,7 @@ async def stream_cli(
                                 prompt,
                                 request.effort,
                                 **({"model": request.model} if request.model else {}),
+                                **({"fast": True} if request.fast else {}),
                             )
                             if live is None
                             else stream_claude_live(

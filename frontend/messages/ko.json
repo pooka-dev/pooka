@@ -121,6 +121,8 @@
       "title": "채팅",
       "description": "메시지, 답변, 입력창의 표시를 조정합니다.",
       "font": "채팅 글꼴",
+      "composerFont": "입력창 글꼴",
+      "composerPreview": "에이전트에게 보낼 메시지",
       "app": "앱 기본값",
       "systemSans": "시스템 고딕",
       "systemSerif": "시스템 명조",
@@ -129,6 +131,8 @@
       "customFont": "사용자 지정 글꼴",
       "localFont": "설치된 글꼴 이름",
       "applyFont": "글꼴 적용",
+      "fontUnavailable": "이 글꼴을 사용할 수 없습니다. 설치된 글꼴 이름을 확인해 주세요.",
+      "fontFallback": "저장된 글꼴을 사용할 수 없어 기본 글꼴로 표시합니다.",
       "preview": "텍스트 미리보기",
       "previewSentence": "거래처 공지에서 바뀐 납기일을 확인했습니다.",
       "reset": "채팅 기본값 복원"

@@ -17,6 +17,8 @@ const { _electron } = require(
 );
 const fixtures = path.resolve(__dirname, "../backend/tests/fixtures/documents");
 const demoPrompt = "Show the local demo report.";
+const offlineScheduleNames = ["설치본 예약", "설치본 묶음 예약 1", "설치본 묶음 예약 2"];
+const unloadedScheduleName = "화면 해제 예약";
 
 const { packagedExecutable } = require("./packaged-executable.cjs");
 const { defaults } = require("./workspace-view-options.json");
@@ -30,6 +32,7 @@ const workspaceView = {
   darkTheme: "nord",
   uiScale: 110,
   chatFont: "systemSerif",
+  composerFont: "Courier New",
   chatSize: 18,
   chatLineHeight: 160,
 };
@@ -72,22 +75,26 @@ async function makePreviousProfile(fresh, previous) {
       .prepare("UPDATE users SET email = ? WHERE email = ?")
       .run("desktop@agentkit.example", "desktop@pooka.example");
     assert.equal(result.changes, 1);
-    const missed = old.prepare("UPDATE monitor_rules SET next_due = ? WHERE name = ?")
-      .run(new Date(Date.now() - 60_000).toISOString().slice(0, -1).replace("T", " ") + "000", "설치본 예약");
-    assert.equal(missed.changes, 1);
+    const setDue = old.prepare("UPDATE monitor_rules SET next_due = ? WHERE name = ?");
+    const due = sqliteDate(Date.now() - 60_000);
+    for (const name of offlineScheduleNames) assert.equal(setDue.run(due, name).changes, 1);
   } finally {
     old.close();
   }
 }
 
-async function setReminder(page, roomId) {
-  return await page.evaluate(async (room) => {
+function sqliteDate(timestamp) {
+  return new Date(timestamp).toISOString().slice(0, -1).replace("T", " ") + "000";
+}
+
+async function setReminder(page, roomId, name) {
+  return await page.evaluate(async ({ room, name }) => {
     const path = "/api/workbench/conversations/" + room + "/monitors/proposals";
     const response = await fetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        name: "설치본 예약",
+        name,
         url: "",
         interval_minutes: 1440,
         task: { kind: "reminder", instruction: "설치본 확인이 필요합니다." },
@@ -98,34 +105,44 @@ async function setReminder(page, roomId) {
     const confirm = await fetch(path + "/" + proposal.id + "/confirm", { method: "POST" });
     if (!confirm.ok) throw Error("Schedule confirmation refused: " + confirm.status);
     return (await confirm.json()).id;
-  }, roomId);
+  }, { room: roomId, name });
 }
 
-async function expectMissedAndStart(page, roomId, ruleId) {
+async function expectMissedAndStart(page, roomId, ruleIds) {
   const review = page.getByRole("region", { name: "예약", exact: true });
-  await review.getByRole("heading", { name: "설치본 예약" }).waitFor({ timeout: 30000 });
+  for (const name of offlineScheduleNames) {
+    await review.getByRole("heading", { name, exact: true }).waitFor({ timeout: 30000 });
+  }
   assert.equal(await page.getByRole("textbox", { name: "CLI 입력" }).count(), 0);
-  const path = "/api/workbench/conversations/" + roomId + "/monitors/" + ruleId + "/history";
-  const count = async () =>
+  const runsPath = "/api/workbench/conversations/" + roomId + "/monitors/";
+  const count = async (ruleId) =>
     page.evaluate(async (url) => {
       const response = await fetch(url);
       if (!response.ok) throw Error("Schedule results refused: " + response.status);
       return (await response.json()).filter((run) => run.status === "REMINDER_POSTED").length;
-    }, path);
-  assert.equal(await count(), 0);
-  await review.getByRole("button", { name: "지금 한 번 실행" }).click();
+    }, runsPath + ruleId + "/history");
+  assert.deepEqual(await Promise.all(ruleIds.map(count)), [0, 0, 0]);
+  await review.getByText("첫 미실행 시각", { exact: false }).first().waitFor();
+  const first = review.getByRole("listitem").filter({ hasText: offlineScheduleNames[0] });
+  await first.getByRole("button", { name: "지금 한 번 실행" }).click();
+  await first.waitFor({ state: "hidden" });
+  await review.getByRole("button", { name: "모두 순차 실행" }).waitFor();
+  await review.getByRole("button", { name: "모두 동시 실행" }).click();
   await review.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "채팅방 열기", exact: true }).click();
   await page.getByRole("heading", { name: "문서 작업", exact: true }).waitFor();
   for (let attempt = 0; attempt < 40; ++attempt) {
-    if ((await count()) === 1) break;
+    if ((await Promise.all(ruleIds.map(count))).every((value) => value === 1)) break;
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  assert.equal(await count(), 1);
+  assert.deepEqual(await Promise.all(ruleIds.map(count)), [1, 1, 1]);
   await page.getByRole("button", { name: "예약", exact: true }).click();
   const workbench = page.getByRole("region", { name: "예약 작업" });
-  await workbench.getByRole("button", { name: "실행 기록", exact: true }).click();
-  await workbench.getByText("설치본 확인이 필요합니다.", { exact: true }).waitFor();
+  const rule = workbench.locator("section").filter({
+    has: page.getByRole("heading", { name: offlineScheduleNames[0], exact: true }),
+  });
+  await rule.getByRole("button", { name: "실행 기록", exact: true }).click();
+  await rule.getByText("설치본 확인이 필요합니다.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await workbench.waitFor({ state: "hidden" });
 }
@@ -422,12 +439,13 @@ async function checkDemoChat(app, page, root, onDemoFailure) {
   }
   await card.scrollIntoViewIfNeeded();
   await card.click();
-  const artifact = page.getByRole("complementary", { name: "거래처 공지 검토 보고서" })
-    .or(page.getByRole("dialog", { name: "거래처 공지 검토 보고서" }));
-  await artifact
-    .frameLocator('iframe[title="report.docx 미리보기"]')
-    .getByText("Highlights", { exact: true })
-    .waitFor({ timeout: 30000 });
+  const reportTitle = { name: "Q4 Business Review", exact: true };
+  const artifact = page.getByRole("complementary", reportTitle)
+    .or(page.getByRole("dialog", reportTitle));
+  const iframe = artifact.locator('iframe[title="report.docx 미리보기"]');
+  const preview = iframe.contentFrame();
+  await preview.getByText("Highlights", { exact: true }).waitFor({ timeout: 30000 });
+  await checkDemoLayout(app, page, artifact, iframe);
   const report = await download(
     app,
     page,
@@ -439,6 +457,15 @@ async function checkDemoChat(app, page, root, onDemoFailure) {
     report.includes("word/document.xml"),
     "download should contain an OOXML Word document",
   );
+
+  await checkWorkspacePanels(app, page, artifact);
+  await artifact.getByRole("button", { name: "미리보기 닫기" }).click();
+  await page.getByRole("button", { name: "작업 파일", exact: true }).click();
+  await page.getByRole("button", { name: "report.docx", exact: true }).click();
+  await page.getByRole("complementary", { name: "report.docx", exact: true })
+    .or(page.getByRole("dialog", { name: "report.docx", exact: true }))
+    .frameLocator('iframe[title="report.docx 미리보기"]')
+    .getByText("Highlights", { exact: true }).waitFor();
 
   await page.getByRole("button", { name: /notice\.hwp/ }).click();
   const attachmentName = { name: "notice.hwp", exact: true };
@@ -454,10 +481,244 @@ async function checkDemoChat(app, page, root, onDemoFailure) {
   assert.deepEqual(original, fs.readFileSync(notice));
   await attachment.getByRole("button", { name: "미리보기 닫기", exact: true }).click();
   await attachment.waitFor({ state: "hidden" });
+  await checkChatHistory(page);
 }
 
-async function waitUntil(predicate, description) {
-  const deadline = Date.now() + 8000;
+async function checkChatHistory(page) {
+  const rooms = page.locator("#workspace-conversations");
+  const room = rooms.getByRole("button", { name: "문서 작업", exact: true });
+  const schedule = page.getByRole("heading", { name: "예약 작업" });
+  const heading = page.getByRole("region", { name: "에이전트 대화" }).getByRole("heading", { level: 1 });
+  const back = page.getByRole("button", { name: "뒤로 가기", exact: true });
+  const demoId = new URL(page.url()).searchParams.get("id");
+  const atRoom = (id) => page.waitForURL((url) => url.searchParams.get("id") === id);
+
+  assert.ok(demoId);
+  assert.ok(await back.isDisabled(), "saving a new conversation should not add an empty history entry");
+  await rooms.getByRole("button", { name: "예약", exact: true }).click();
+  await schedule.waitFor();
+  const roomFilter = page.getByRole("combobox", { name: "채팅방" });
+  const otherId = await roomFilter.locator("option").filter({ hasText: "문서 작업" }).getAttribute("value");
+  assert.ok(otherId && otherId !== demoId);
+  await roomFilter.selectOption(otherId);
+  await room.click();
+  await atRoom(otherId);
+  await heading.filter({ hasText: "문서 작업" }).waitFor();
+  await back.click();
+  await schedule.waitFor();
+  assert.equal(await roomFilter.inputValue(), otherId);
+  await page.keyboard.press("Escape");
+  await atRoom(demoId);
+  await heading.waitFor();
+  await waitUntil(() => heading.evaluate((element) => element === document.activeElement),
+    "going back from schedules should focus the restored room heading");
+  assert.ok(await back.isDisabled());
+
+  await room.click();
+  await atRoom(otherId);
+  let requestArrived;
+  let releaseRequest;
+  const arrived = new Promise((resolve) => { requestArrived = resolve; });
+  const release = new Promise((resolve) => { releaseRequest = resolve; });
+  const messages = `**/api/conversations/${demoId}/messages`;
+  await page.route(messages, async (route) => {
+    requestArrived();
+    await release;
+    await route.continue();
+  }, { times: 1 });
+  await back.click();
+  await arrived;
+  try {
+    await rooms.getByRole("button", { name: "예약", exact: true }).click();
+    await schedule.waitFor();
+    const response = page.waitForResponse(messages);
+    releaseRequest();
+    assert.equal((await response).status(), 200);
+    await back.click();
+    await heading.filter({ hasText: "문서 작업" }).waitFor();
+    await atRoom(otherId);
+  } finally {
+    releaseRequest();
+  }
+  await back.click();
+  await atRoom(demoId);
+  await waitUntil(() => back.isDisabled(), "the last Back should empty the chat history");
+
+  await room.click();
+  await atRoom(otherId);
+  await page.route(messages, (route) => route.fulfill({ status: 404, json: { detail: "Not found" } }), { times: 1 });
+  await back.click();
+  await waitUntil(() => back.isDisabled(), "Back should remove a room that no longer exists");
+  assert.equal(new URL(page.url()).searchParams.get("id"), otherId);
+
+  await rooms.locator("[data-workspace-new-chat]").click();
+  await heading.filter({ hasText: "새 대화" }).waitFor();
+  await back.click();
+  await atRoom(otherId);
+  await heading.filter({ hasText: "문서 작업" }).waitFor();
+}
+
+async function checkWorkspacePanels(app, page, artifact) {
+  const window = await app.browserWindow(page);
+  const size = await window.evaluate((view) => view.getSize());
+  const header = page.locator('[data-workspace-toolbar="chat"]');
+  const filesButton = header.getByRole("button", { name: "작업 파일", exact: true });
+  const files = page.locator("#workspace-files");
+  const divider = (name) => page.getByRole("separator", { name, exact: true });
+  const widths = () => page.evaluate(() => [
+    "#workspace-conversations", '[aria-label="에이전트 대화"]',
+    "#workspace-file-preview", "#workspace-files",
+  ].map((selector) => Math.round(document.querySelector(selector).getBoundingClientRect().width)));
+  const drag = async (separator, distance) => {
+    const bounds = await separator.boundingBox();
+    const x = bounds.x + bounds.width / 2;
+    const y = bounds.y + bounds.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + distance, y, { steps: 6 });
+    await page.mouse.up();
+  };
+
+  try {
+    await window.evaluate((view) => view.setSize(1800, 920));
+    await filesButton.click();
+    await files.waitFor();
+    const fileRow = files.getByRole("button", { name: "report.docx", exact: true });
+    assert.equal(await fileRow.getAttribute("aria-current"), "true");
+    const bars = await page.locator('[data-workspace-toolbar]').evaluateAll((headers) =>
+      headers.filter((header) => header.getClientRects().length).map((header) => {
+        const { y, height } = header.getBoundingClientRect();
+        return [y, height];
+      }),
+    );
+    assert.equal(bars.length, 4);
+    assert.ok(bars.every(([y, height]) => y === bars[0][0] && height === bars[0][1]));
+    if (process.platform === "darwin") {
+      assert.deepEqual(await window.evaluate((view) => [
+        view.getBounds().y, view.getContentBounds().y,
+      ]).then(([windowY, contentY]) => contentY - windowY), 0);
+      assert.equal(await page.locator("[data-native-titlebar]").count(), 1);
+      assert.ok((await page.locator("#workspace-conversations [data-workspace-new-chat]").boundingBox()).x >= 80,
+        "room controls should clear the macOS window buttons");
+    }
+
+    const rooms = divider("대화 목록 너비 조절");
+    const viewer = divider("미리보기 너비 조절");
+    const explorer = divider("작업 파일 너비 조절");
+    const original = await widths();
+    await drag(rooms, -22);
+    await waitUntil(async () => (await widths())[0] < original[0], "dragging should narrow the room list");
+    const roomChanged = await widths();
+    assert.ok(roomChanged[0] < original[0] && roomChanged[1] > original[1]);
+    assert.deepEqual(roomChanged.slice(2), original.slice(2));
+    await viewer.focus();
+    await viewer.press("ArrowLeft");
+    await waitUntil(async () => (await widths())[2] > roomChanged[2], "the keyboard should widen the preview");
+    const viewerChanged = await widths();
+    assert.ok(viewerChanged[1] < roomChanged[1] && viewerChanged[2] > roomChanged[2]);
+    assert.equal(viewerChanged[0], roomChanged[0]);
+    assert.equal(viewerChanged[3], roomChanged[3]);
+    await drag(explorer, -22);
+    await waitUntil(async () => (await widths())[3] > viewerChanged[3], "dragging should widen the far-right file list");
+    const filesChanged = await widths();
+    assert.deepEqual(filesChanged.slice(0, 2), viewerChanged.slice(0, 2));
+    assert.ok(filesChanged[2] < viewerChanged[2] && filesChanged[3] > viewerChanged[3]);
+    const readView = () => page.evaluate(() => window.agentKitDesktop.getWorkspaceView());
+    await waitUntil(async () => (await readView()).filesWidth !== workspaceView.filesWidth,
+      "the renderer should persist the file-list width");
+    const saved = await readView();
+    for (const key of ["roomWidth", "previewWidth", "filesWidth"]) {
+      assert.notEqual(saved[key], workspaceView[key]);
+      workspaceView[key] = saved[key];
+    }
+
+    await window.evaluate((view) => view.setSize(720, 520));
+    const sheet = page.getByRole("dialog", { name: "Q4 Business Review", exact: true });
+    await sheet.getByRole("button", { name: "작업 파일", exact: true }).click();
+    await page.getByRole("dialog", { name: "작업 파일", exact: true })
+      .getByRole("button", { name: "report.docx", exact: true }).click();
+    const narrowPreview = sheet.frameLocator("iframe");
+    await narrowPreview.getByText("Highlights", { exact: true }).waitFor();
+    await waitUntil(() => wordPageFits(narrowPreview), "the Word file should refit on the narrow sheet");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+
+    await window.evaluate((view) => view.setSize(1180, 750));
+    await page.locator("#workspace-file-preview").waitFor();
+    const composer = page.getByPlaceholder("메시지를 입력하세요…");
+    await composer.focus();
+    await window.evaluate((view) => view.setSize(1800, 920));
+    await files.waitFor();
+    assert.ok(await composer.evaluate((input) => document.activeElement === input),
+      "restoring the file column should leave the composer focused");
+    await files.getByRole("button", { name: "작업 파일 닫기" }).click();
+    await artifact.getByRole("heading", { name: "Q4 Business Review", exact: true }).waitFor();
+  } finally {
+    await window.evaluate((view, [width, height]) => view.setSize(width, height), size);
+  }
+}
+
+function wordPageFits(frame) {
+  return frame.locator(".page").first().evaluate((sheet) => {
+    const viewport = document.documentElement;
+    const { left, right } = sheet.getBoundingClientRect();
+    return left >= 0 && right <= viewport.clientWidth + 1 &&
+      viewport.scrollWidth <= viewport.clientWidth + 1;
+  });
+}
+
+async function checkDemoLayout(app, page, artifact, iframe) {
+  const attention = page.getByRole("button", { name: "확인 필요", exact: true });
+  assert.ok(await attention.isVisible(), "compact toolbar should retain its attention control");
+  assert.equal(await attention.getByText("확인 필요").isVisible(), false);
+  const tip = page.locator("[data-control-tooltip]").getByText("확인 필요", { exact: true });
+  await attention.focus();
+  await tip.waitFor();
+  await attention.press("Escape");
+  await tip.waitFor({ state: "hidden" });
+  for (const name of ["Make slides", "Show how this works", "Done for now"]) {
+    const button = page.getByRole("button", { name, exact: true });
+    const lines = await button.evaluate((element) => {
+      const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      const tops = new Set();
+      for (let node = text.nextNode(); node; node = text.nextNode()) {
+        if (!node.textContent.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const rect of range.getClientRects()) tops.add(Math.round(rect.top));
+      }
+      return tops.size;
+    });
+    assert.equal(lines, 1, `${name} should fit on one line within its button`);
+  }
+
+  const frame = iframe.contentFrame();
+  const fits = () => wordPageFits(frame);
+  await waitUntil(fits, "the full Word page should fit when the preview first opens");
+  const initialWidth = (await iframe.boundingBox()).width;
+  const appWindow = await app.browserWindow(page);
+  const size = await appWindow.evaluate((window) => window.getSize());
+  try {
+    await appWindow.evaluate((window, width) => window.setSize(width, 520), size[0] - 64);
+    await waitUntil(async () => {
+      const box = await iframe.boundingBox();
+      return box && box.width < initialWidth && await fits();
+    }, "the Word page should fit again after the desktop window shrinks");
+    const heading = artifact.getByRole("heading", { name: "Q4 Business Review", exact: true });
+    const before = await heading.boundingBox();
+    const scrolled = await frame.locator("html").evaluate(() => {
+      window.scrollBy(0, 160);
+      return window.scrollY;
+    });
+    assert.ok(scrolled > 0, "the short window should scroll within the Word preview");
+    assert.deepEqual(await heading.boundingBox(), before);
+    assert.equal(await page.evaluate(() => window.scrollY), 0);
+  } finally {
+    await appWindow.evaluate((window, [width, height]) => window.setSize(width, height), size);
+  }
+}
+
+async function waitUntil(predicate, description, timeout = 8000) {
+  const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     if (await predicate()) return;
     await delay(100);
@@ -531,10 +792,13 @@ async function checkChatControls(page) {
     const doctor = await response.json();
     return doctor.runtimes.find((row) => row.id === id);
   }, engine);
-  const model = page.getByRole("combobox", { name: "모델", exact: true });
-  assert.equal(await model.inputValue(), catalog.model);
   const selected = catalog.models.find((entry) => entry.id === catalog.model);
   assert.ok(selected?.efforts.length);
+  const search = page.getByRole("searchbox", { name: "모델 검색" });
+  await search.fill(selected.id);
+  const selectedRow = page.getByRole("button", { name: selected.label, pressed: true });
+  await selectedRow.waitFor();
+  if (selected.description) assert.ok((await selectedRow.textContent()).includes(selected.description));
   const effort = page.getByRole("combobox", { name: "노력 수준" });
   assert.equal(
     await effort.inputValue(),
@@ -545,6 +809,100 @@ async function checkChatControls(page) {
     selected.efforts,
   );
   await page.keyboard.press("Escape");
+}
+
+async function checkCliQueue(page) {
+  const url = page.url();
+  const doctor = "**/api/workbench/runtime/doctor";
+  await page.route(doctor, (route) => route.fulfill({ json: {
+    runtimes: [{ id: "claude", label: "Claude Code", available: true, live_input: true }],
+    priorities: { chat: ["claude"], document: [], web: [] },
+  } }));
+  try {
+    await page.reload();
+    await page.evaluate(() => {
+      const network = window.fetch;
+      const encode = new TextEncoder();
+      const run = "1ebdd5ff-d059-4eb4-a64c-25acded5c385";
+      const fixture = window.pookaQueueSmoke = { turns: [], live: [], finish: null };
+      window.fetch = (input, init) => {
+        const target = String(input);
+        if (init?.method === "POST" && target.endsWith("/cli-chat")) {
+          fixture.turns.push(JSON.parse(init.body).text);
+          const body = new ReadableStream({ start(controller) {
+            const send = (event) => controller.enqueue(encode.encode(JSON.stringify(event) + "\n"));
+            send({ type: "start", text: "", run, engine: "claude", followup: "queued" });
+            send({ type: "text", text: "합성 실행 중" });
+            fixture.finish = () => { send({ type: "done", text: "", run }); controller.close(); };
+          } });
+          return Promise.resolve(new Response(body, { headers: { "Content-Type": "application/x-ndjson" } }));
+        }
+        if (init?.method === "POST" && target.endsWith(`/cli-runs/${run}/input`)) {
+          fixture.live.push(JSON.parse(init.body).text);
+          return Promise.resolve(Response.json({ queued: true, preview: "합성 가명 입력", available: true }));
+        }
+        return network(input, init);
+      };
+    });
+    const input = page.getByRole("textbox", { name: "CLI 입력" });
+    await input.waitFor();
+    const toolbar = page.locator('[data-workspace-toolbar="chat"]');
+    const scale = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize) / 16);
+    for (const name of ["확인 필요", "전송 내용 확인", "화면 표시 설정"]) {
+      const action = toolbar.getByRole("button", { name, exact: true });
+      const { fontSize, iconSize, height } = await action.evaluate((button) => ({
+        fontSize: parseFloat(getComputedStyle(button).fontSize),
+        iconSize: button.querySelector("svg").getBoundingClientRect().width,
+        height: button.getBoundingClientRect().height,
+      }));
+      assert.ok(Math.abs(fontSize - 11 * scale) < 0.1, `${name} should use 11px type at 100%`);
+      assert.ok(Math.abs(iconSize - 14 * scale) < 0.1, `${name} should use a 14px icon at 100%`);
+      assert.ok(height >= 28 * scale - 0.1, `${name} should retain a usable pointer target`);
+    }
+    assert.equal(await page.locator("#cookie-banner-title").count(), 0);
+    await input.fill("첫 합성 요청");
+    await page.getByRole("button", { name: "Claude Code로 보내기" }).click();
+    await page.getByText("합성 실행 중", { exact: true }).waitFor();
+    await input.fill("지금 전달할 추가 메시지");
+    await input.press("Enter");
+    const queue = page.getByRole("region", { name: "대기 중", exact: true });
+    const now = queue.getByRole("button", { name: "지금 보내기" });
+    await now.waitFor();
+    assert.ok((await queue.boundingBox()).y < (await input.boundingBox()).y);
+    const fold = queue.getByRole("button", { name: "대기 중", exact: true });
+    await fold.press("Enter");
+    assert.equal(await now.isVisible(), false);
+    await fold.press("Enter");
+    await input.fill("작성 중인 별도 초안");
+    await now.click();
+    await queue.waitFor({ state: "hidden" });
+    assert.equal(await input.inputValue(), "작성 중인 별도 초안");
+    await input.fill("응답 저장 후 보낼 메시지");
+    await page.getByRole("button", { name: "대기열에 추가" }).click();
+    await page.evaluate(() => window.pookaQueueSmoke.finish());
+    await waitUntil(async () => (await page.evaluate(() => window.pookaQueueSmoke.turns)).length === 2,
+      "the queued CLI turn should start after the active reply is saved");
+    assert.deepEqual(await page.evaluate(() => ({
+      turns: window.pookaQueueSmoke.turns, live: window.pookaQueueSmoke.live,
+    })), { turns: ["첫 합성 요청", "응답 저장 후 보낼 메시지"], live: ["지금 전달할 추가 메시지"] });
+    await page.evaluate(() => window.pookaQueueSmoke.finish());
+  } finally {
+    await page.unroute(doctor);
+    await page.goto(url);
+  }
+}
+
+async function fileProtection(page, room, operation, data) {
+  const reply = await page.evaluate(async ({ room, operation, data }) => {
+    const response = await fetch(`/api/workbench/conversations/${room}/file-pseudonyms`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ format: "txt", operation, data }),
+    });
+    return { status: response.status, result: await response.json() };
+  }, { room, operation, data });
+  assert.equal(reply.status, 200, JSON.stringify(reply.result));
+  return reply.result;
 }
 
 async function checkRuntimeDiagnostics(app, page, root) {
@@ -598,7 +956,7 @@ async function selectTray(app, id, response) {
   );
 }
 
-async function checkMemoryRelease(app, page, profileInfo, approved) {
+async function checkMemoryRelease(app, page, profileInfo, approved, profile) {
   await selectTray(app, "unload-workspace", 0);
   assert.equal(await page.evaluate(() => location.origin), profileInfo.origin);
   const closed = page.waitForEvent("close", { timeout: 15000 });
@@ -613,6 +971,21 @@ async function checkMemoryRelease(app, page, profileInfo, approved) {
     ).status,
     403,
   );
+  const db = new DatabaseSync(path.join(profile, "media", "pooka.sqlite3"));
+  try {
+    db.exec("PRAGMA busy_timeout = 3000");
+    const update = db.prepare("UPDATE monitor_rules SET next_due = ? WHERE name = ?");
+    assert.equal(update.run(sqliteDate(Date.now() + 1000), unloadedScheduleName).changes, 1);
+    const posted = db.prepare(`
+      SELECT COUNT(*) AS count FROM monitor_runs
+      JOIN monitor_rules ON monitor_rules.id = monitor_runs.rule_id
+      WHERE monitor_rules.name = ? AND monitor_runs.status = 'REMINDER_POSTED'
+    `);
+    await waitUntil(() => posted.get(unloadedScheduleName).count === 1,
+      "the schedule worker should post with the chat window and UI server unloaded", 15000);
+  } finally {
+    db.close();
+  }
   const reopened = app.waitForEvent("window", { timeout: 30000 });
   await selectTray(app, "open-chat");
   const restored = await reopened;
@@ -659,7 +1032,8 @@ test(
     const executablePath = source ? require("electron") : packagedExecutable();
     const fresh = path.join(root, "pooka");
     const previous = path.join(root, "Agent Kit");
-    let fileId, approved, userId, roomId, reminderId;
+    let fileId, approved, userId, roomId, reminderIds, pseudonym;
+    const originalText = Buffer.from("가상 연락처 010-0000-9876\r\n", "utf8");
     for (let launch = 0; launch < 2; launch++) {
       const profile = launch === 0 ? fresh : previous;
       if (launch === 1) await makePreviousProfile(fresh, previous);
@@ -697,10 +1071,11 @@ test(
           const selection = resolveVeilkitPin();
           assert.equal(metadata.commit, selection.commit);
           if (selection.sha256) assert.equal(metadata.sha256, selection.sha256);
+          if (selection.moduleSha256) assert.equal(metadata.moduleSha256, selection.moduleSha256);
         }
         const page = await app.firstWindow({ timeout: 60000 });
         await page.waitForURL(/\/chat\/?$/, { timeout: 60000 });
-        if (launch === 1) await expectMissedAndStart(page, roomId, reminderId);
+        if (launch === 1) await expectMissedAndStart(page, roomId, reminderIds);
         const viewSettings = await page.evaluate(() => window.agentKitDesktop.getWorkspaceView());
         if (launch === 0) {
           const { theme: _theme, ...withoutTheme } = defaults;
@@ -712,6 +1087,34 @@ test(
           await page.keyboard.press("Space");
           await panel.getByRole("combobox", { name: "Dark theme" }).selectOption("nord");
           await panel.getByRole("combobox", { name: "Chat font" }).selectOption("systemSerif");
+          const composerFont = panel.getByRole("combobox", { name: "Composer font" });
+          assert.equal(await composerFont.inputValue(), "systemSans");
+          const input = page.locator("#cli-message-input");
+          const inputFonts = () => input.evaluate((element) => ({
+            text: getComputedStyle(element).fontFamily,
+            placeholder: getComputedStyle(element, "::placeholder").fontFamily,
+          }));
+          await waitUntil(async () => (await inputFonts()).text.startsWith("system-ui"),
+            "the composer should default to sans serif with a serif transcript");
+          const defaultFonts = await inputFonts();
+          assert.equal(defaultFonts.text, defaultFonts.placeholder);
+          await composerFont.selectOption("custom");
+          const fontGroup = panel.getByRole("group", { name: "Composer font" });
+          const fontName = fontGroup.getByRole("textbox", { name: "Installed font family" });
+          const applyFont = fontGroup.getByRole("button", { name: "Apply font" });
+          await fontName.fill("Pooka Smoke Missing Font 65432");
+          await applyFont.click();
+          const fontError = fontGroup.getByRole("alert");
+          await fontError.waitFor();
+          assert.equal(await fontName.getAttribute("aria-invalid"), "true");
+          assert.equal((await page.evaluate(() => window.agentKitDesktop.getWorkspaceView())).composerFont, "systemSans");
+          assert.deepEqual(await inputFonts(), defaultFonts);
+          await fontName.fill(workspaceView.composerFont);
+          await fontError.waitFor({ state: "hidden" });
+          await applyFont.click();
+          await waitUntil(async () => (await inputFonts()).text.startsWith('"Courier New"'),
+            "the composer should immediately use its selected local family");
+          assert.equal((await inputFonts()).text, (await inputFonts()).placeholder);
           for (const [label, key] of [
             ["Row spacing", "density"], ["List width", "roomWidth"], ["Reading width", "readingWidth"],
             ["Interface size", "uiScale"], ["Chat text size", "chatSize"], ["Chat line spacing", "chatLineHeight"],
@@ -732,11 +1135,15 @@ test(
           assert.deepEqual(await page.evaluate(() => window.agentKitDesktop.getWorkspaceView()), workspaceView);
         } else {
           assert.deepEqual(viewSettings, workspaceView);
+          await waitUntil(() => page.locator("#cli-message-input").evaluate((input) =>
+            getComputedStyle(input).fontFamily.startsWith('"Courier New"')),
+          "the composer font should survive a native restart");
         }
         await page.locator('html[lang="ko"]').waitFor();
         await page.getByRole("button", { name: "문서 작업 열기" }).first().waitFor();
         if (launch === 0 && !source) await checkRuntimeDiagnostics(app, page, root);
         await checkChatControls(page);
+        if (launch === 0) await checkCliQueue(page);
         const profileInfo = await page.evaluate(async () => {
           const r = await fetch("/api/auth/me");
           const user = await r.json();
@@ -826,6 +1233,20 @@ test(
           title: "문서 작업",
           owner: userId,
         });
+        if (!source && launch === 0 && resolveVeilkitPin().version === "0.1.1" &&
+            fs.existsSync(path.join(running.resources, "runtime", "korean-ner", "manifest.json"))) {
+          const masked = await fileProtection(page, roomId, "mask", originalText.toString("base64"));
+          pseudonym = masked.data;
+          const copy = Buffer.from(pseudonym, "base64").toString("utf8");
+          assert.match(copy, /\[\[veilkit:[a-f0-9]{32}:1\]\]/);
+          assert.ok(!copy.includes("010-0000-9876"));
+          const checked = await fileProtection(page, roomId, "verify", pseudonym);
+          assert.equal(checked.sha256, masked.sha256);
+        } else if (launch === 1 && pseudonym) {
+          const restored = await fileProtection(page, roomId, "restore", pseudonym);
+          assert.deepEqual(Buffer.from(restored.data, "base64"), originalText);
+          assert.equal(restored.unresolved, 0);
+        }
         const workbook = await page.evaluate(async (url) => {
           const response = await fetch(url);
           const bytes = new Uint8Array(await response.arrayBuffer());
@@ -850,9 +1271,11 @@ test(
         assert.ok(blocked);
         await preview.close();
         if (launch === 0) {
-          reminderId = await setReminder(page, roomId);
-          assert.ok(reminderId);
-          ports.add(await checkMemoryRelease(app, page, profileInfo, approved));
+          reminderIds = [];
+          for (const name of offlineScheduleNames) reminderIds.push(await setReminder(page, roomId, name));
+          assert.ok(reminderIds.every(Boolean));
+          assert.ok(await setReminder(page, roomId, unloadedScheduleName));
+          ports.add(await checkMemoryRelease(app, page, profileInfo, approved, profile));
           for (const pid of macRuntimePids(app)) children.add(pid);
         }
       } catch (error) {

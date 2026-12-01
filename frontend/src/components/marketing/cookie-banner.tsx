@@ -44,6 +44,7 @@ export function CookieBanner() {
   const [functional, setFunctional] = useState(true);
 
   useEffect(() => {
+    if ("agentKitDesktop" in window) return;
     const decide = () => {
       const consent = readConsent();
       setShow(!consent);

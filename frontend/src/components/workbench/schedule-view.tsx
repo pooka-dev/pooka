@@ -1,9 +1,8 @@
 "use client";
 
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { ArrowLeft } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { RoomListOpener } from "../chat/room-list-toggle";
+import { RoomListToggle } from "../chat/room-list-toggle";
+import { WorkspaceBackButton } from "../chat/workspace-back-button";
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import type { Conversation } from "@/types";
 import type { AttentionItem } from "./attention";
@@ -13,7 +12,7 @@ import { hintClass, selectClass } from "./shared";
 import styles from "../chat/conversation-layout.module.css";
 
 export function ScheduleView({
-  rooms, roomId, target, onRoomChange, onOpenDocument, controls, error, onBack,
+  rooms, roomId, target, onRoomChange, onOpenDocument, controls, error, onBack, roomListAction,
 }: {
   rooms: Conversation[];
   roomId: string;
@@ -22,7 +21,8 @@ export function ScheduleView({
   onOpenDocument: (target: DocumentTarget) => void;
   controls?: ReactNode;
   error?: string;
-  onBack: () => void;
+  onBack?: () => void;
+  roomListAction?: "open" | "expand";
 }) {
   const ui = useWorkspaceText();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -32,24 +32,22 @@ export function ScheduleView({
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape returns to the conversation from this view.
     <section aria-label={ui("예약 작업")} className="flex min-h-0 min-w-0 flex-1 flex-col"
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing
+        if (onBack && event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing
           && event.currentTarget.contains(event.target as Node)) {
           event.preventDefault();
           onBack();
         }
       }}
     >
-      <header className={`${styles.toolbar} flex shrink-0 items-center gap-2 px-3 sm:px-4`}>
-        <RoomListOpener />
-        <h1 ref={heading} data-chat-room-heading data-schedule-heading tabIndex={-1} className="text-sm font-semibold">
+      <header data-workspace-toolbar="schedule" data-native-primary-toolbar={!!roomListAction || undefined}
+        className={`${styles.toolbar} flex shrink-0 items-center gap-2 px-3`}>
+        {roomListAction && <RoomListToggle action={roomListAction} />}
+        <WorkspaceBackButton onBack={onBack} />
+        <h1 ref={heading} data-chat-room-heading data-schedule-heading tabIndex={-1} className="min-w-0 truncate text-sm font-semibold">
           {ui("예약 작업")}
         </h1>
         <div className="ml-auto flex items-center gap-1">
           {controls}
-          <Button type="button" size="icon-sm" variant="ghost" aria-label={ui("대화로 돌아가기")}
-            title={ui("대화로 돌아가기")} onClick={onBack}>
-            <ArrowLeft aria-hidden="true" />
-          </Button>
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">

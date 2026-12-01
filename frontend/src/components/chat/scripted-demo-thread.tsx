@@ -82,7 +82,9 @@ export function ScriptedDemoThread({ children }: { children: ReactNode }) {
           )}
         </div>
       </div>
-      <div className={`${styles.readingColumn} mb-3 shrink-0 space-y-2`}>
+      <footer data-workspace-footer="chat"
+        className={`${styles.chatFooter} max-h-[65%] shrink-0 overflow-y-auto overscroll-contain`}>
+      <div className={`${styles.readingColumn} space-y-2 py-2`}>
         {chat.pendingApproval && (
           <ToolApprovalDialog
             actionRequests={chat.pendingApproval.actionRequests}
@@ -101,7 +103,7 @@ export function ScriptedDemoThread({ children }: { children: ReactNode }) {
         {!!chat.queuedMessages.length && (
           <PendingMessages messages={chat.queuedMessages} onCancel={chat.cancelQueued} />
         )}
-        <div className="bg-card rounded-dialog border p-2">
+        <div className="bg-card rounded-lg border p-2">
           <ChatInput
             onSend={sendMessage}
             disabled={
@@ -124,6 +126,7 @@ export function ScriptedDemoThread({ children }: { children: ReactNode }) {
           {chat.isConnected ? "Local demo connected" : "Local demo offline"}
         </p>
       </div>
+      </footer>
     </A2uiHostProvider>
   );
 }

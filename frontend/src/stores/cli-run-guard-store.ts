@@ -9,6 +9,7 @@ import { useFilePreviewStore } from "./file-preview-store";
  */
 interface CliRunGuardState {
   busy: boolean;
+  runVersion: number;
   pending: (() => void) | null;
   onStay: (() => void) | null;
   setBusy: (busy: boolean) => void;
@@ -19,12 +20,15 @@ interface CliRunGuardState {
 
 export const useCliRunGuardStore = create<CliRunGuardState>((set, get) => ({
   busy: false,
+  runVersion: 0,
   pending: null,
   onStay: null,
   setBusy: (busy) => {
-    const { onStay } = get();
-    set(busy ? { busy } : { busy, pending: null, onStay: null });
-    if (!busy) onStay?.();
+    const current = get();
+    set(busy
+      ? { busy, runVersion: current.runVersion + Number(!current.busy) }
+      : { busy, pending: null, onStay: null });
+    if (!busy) current.onStay?.();
   },
   guard: (action, onStay) => {
     useFilePreviewStore.getState().guard(() => {

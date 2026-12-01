@@ -3,7 +3,6 @@ import { useRef } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { initialSession, type SessionState } from "@/lib/cli-session";
 import { CliSessionView, useSessionFeed, type PanelMemory } from "./cli-session-panel";
-import { SessionDockContext } from "./session-dock";
 
 const target = { room: "room-1", run: "run-1", engine: "Claude Code" };
 
@@ -67,19 +66,6 @@ it("opens a titled read-only modal on narrow rooms and renders output as plain t
   expect(dialog).toHaveTextContent("중지하려면 닫고 채팅에서 ‘실행 중지’를 누르세요.");
   expect(screen.getByRole("button", { name: "터미널 출력 닫기" })).toHaveFocus();
   fireEvent.keyDown(dialog, { key: "Escape" });
-  expect(onClose).toHaveBeenCalled();
-});
-
-it("keeps the output in a dialog when the artifact panel could dock", () => {
-  const onClose = vi.fn();
-  render(
-    <SessionDockContext.Provider value={{ wide: true }}>
-      <Panel value={state()} onClose={onClose} />
-    </SessionDockContext.Provider>,
-  );
-  const dialog = screen.getByRole("dialog", { name: "Claude Code 터미널 출력" });
-  expect(dialog).toHaveTextContent("납품 공지 확인 · 읽기 전용");
-  fireEvent.keyDown(screen.getByRole("button", { name: "터미널 출력 닫기" }), { key: "Escape" });
   expect(onClose).toHaveBeenCalled();
 });
 

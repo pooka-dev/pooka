@@ -27,6 +27,7 @@ import { useChatSidebarStore, useCliRunGuardStore } from "@/stores";
 import {
   Archive,
   ArchiveRestore,
+  Clock,
   MessageSquare,
   Ellipsis,
   Pencil,
@@ -34,6 +35,7 @@ import {
   SquarePen,
   Trash2,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import { APP_NAME, ROUTES } from "@/lib/constants";
 import { GuardedLink } from "@/components/layout/guarded-link";
@@ -128,12 +130,11 @@ function ConversationItem({
           title={`${displayTitle} · ${date}`}
           className={cn(
             styles.roomAction,
-            "text-body focus-visible:outline-ring flex min-w-0 items-center gap-2 rounded-md py-0.5 pr-1 pl-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2",
+            "text-body focus-visible:outline-ring flex min-w-0 items-center rounded-md py-0.5 pr-1 pl-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2",
             isActive && "font-semibold",
           )}
           onClick={onSelect}
         >
-          <MessageSquare className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
           <span className="truncate">{displayTitle}</span>
         </button>
       )}
@@ -226,9 +227,10 @@ interface ConversationListProps {
   onArchive: (id: string) => void;
   onUnarchive: (id: string) => void;
   onRename: (id: string, title: string) => void;
-  onNewChat: () => void;
   onNavigate?: () => void;
   onLoadMore?: () => void;
+  view: ConversationView;
+  onView: (view: ConversationView) => void;
   scheduleActive?: boolean;
   onSchedule?: () => void;
   onShowConversations?: () => void;
@@ -243,18 +245,17 @@ function ConversationList({
   onArchive,
   onUnarchive,
   onRename,
-  onNewChat,
   onNavigate,
   onLoadMore,
+  view,
+  onView,
   scheduleActive,
   onSchedule,
   onShowConversations,
 }: ConversationListProps) {
   const t = useTranslations("chat");
-  const [view, setView] = useState<ConversationView>("active");
   const [shareConversationId, setShareConversationId] = useState<string | null>(null);
   const shareOpener = useRef<HTMLButtonElement | null>(null);
-  const newChatButton = useRef<HTMLButtonElement>(null);
 
   const restoreShareFocus = () => {
     const opener = shareOpener.current;
@@ -262,7 +263,7 @@ function ConversationList({
     requestAnimationFrame(() => {
       for (const target of [
         opener,
-        newChatButton.current,
+        ...document.querySelectorAll<HTMLButtonElement>("[data-workspace-new-chat]"),
         document.querySelector<HTMLElement>("[data-chat-room-heading]"),
       ]) {
         if (!target?.isConnected) continue;
@@ -280,90 +281,80 @@ function ConversationList({
     onNavigate?.();
   };
 
-  const handleNewChat = () => {
-    onNewChat();
-    onNavigate?.();
-  };
+  function loadMore(list: HTMLElement) {
+    if (!isLoading && list.scrollHeight - list.scrollTop - list.clientHeight < 100) {
+      onLoadMore?.();
+    }
+  }
 
   const isArchivedView = view === "archived";
   const ui = useWorkspaceText();
 
   return (
     <>
-      <div className="px-3 pt-3 pb-3">
-        <button
-          ref={newChatButton}
-          type="button"
-          onClick={handleNewChat}
-          className="focus-visible:outline-ring hover:bg-secondary flex min-h-control w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm font-medium focus-visible:outline-2 focus-visible:-outline-offset-2 pointer-coarse:min-h-11"
-        >
-          <SquarePen className="h-4 w-4 shrink-0" />
-          {t("newChat")}
-        </button>
-      </div>
-
-      <div className="px-3 pb-2">
-        <div className="border-workspace-divider flex flex-wrap items-stretch gap-x-3 border-b px-2">
-          <ViewTab
+      <div className={cn(styles.sidebarBody, "scrollbar-thin flex min-h-0 flex-1 flex-col")}
+        onScroll={(event) => loadMore(event.currentTarget)}>
+        <nav aria-label={ui("채팅 탐색")} className="grid shrink-0 gap-0.5 px-2 pt-2">
+          <SidebarDestination
+            icon={MessageSquare}
             label={t("conversations")}
             active={!scheduleActive && view === "active"}
-            onClick={() => { setView("active"); onShowConversations?.(); }}
+            onClick={() => { onView("active"); onShowConversations?.(); }}
           />
-          <ViewTab
+          <SidebarDestination
+            icon={Archive}
             label={ui("Archived")}
             active={!scheduleActive && view === "archived"}
-            onClick={() => { setView("archived"); onShowConversations?.(); }}
+            onClick={() => { onView("archived"); onShowConversations?.(); }}
           />
           {onSchedule && (
-            <ViewTab label={ui("예약")} active={!!scheduleActive} onClick={() => {
+            <SidebarDestination icon={Clock} label={ui("예약")} active={!!scheduleActive} onClick={() => {
               onSchedule();
               onNavigate?.();
             }} />
           )}
-        </div>
-      </div>
+        </nav>
 
-      <div
-        className="flex-1 scrollbar-thin overflow-y-auto px-3 pb-3"
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          if (!isLoading && el.scrollHeight - el.scrollTop - el.clientHeight < 100) {
-            onLoadMore?.();
-          }
-        }}
-      >
-        {isLoading && conversations.length === 0 ? (
-          <div className="space-y-2 py-2">
-            {[1, 2, 3, 4].map((i) => (
-              <Skeleton key={i} className="h-control w-full rounded-md" />
-            ))}
-          </div>
-        ) : visible.length === 0 ? (
-          <div className="px-2 py-3">
-            <p className="text-meta text-muted-foreground">
-              {isArchivedView ? ui("No archived conversations") : t("noConversations")}
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-0.5">
-            {visible.map((conversation) => (
-              <ConversationItem
-                key={conversation.id}
-                conversation={conversation}
-                isActive={conversation.id === currentConversationId}
-                onSelect={() => handleSelect(conversation.id)}
-                onDelete={() => onDelete(conversation.id)}
-                onArchive={() => onArchive(conversation.id)}
-                onUnarchive={() => onUnarchive(conversation.id)}
-                onRename={(title) => onRename(conversation.id, title)}
-                onShare={(opener) => {
-                  shareOpener.current = opener;
-                  setShareConversationId(conversation.id);
-                }}
-              />
-            ))}
-          </div>
-        )}
+        <p className="text-meta text-muted-foreground mt-4 shrink-0 px-4 pb-1 wrap-anywhere">
+          {ui(isArchivedView ? "보관된 대화" : "최근 대화")}
+        </p>
+        <div
+          className={cn(styles.roomEntries, "scrollbar-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3")}
+          onScroll={(event) => loadMore(event.currentTarget)}
+        >
+          {isLoading && conversations.length === 0 ? (
+            <div className="space-y-2 py-2">
+              {[1, 2, 3, 4].map((i) => (
+                <Skeleton key={i} className="h-control w-full rounded-md" />
+              ))}
+            </div>
+          ) : visible.length === 0 ? (
+            <div className="px-2 py-3">
+              <p className="text-meta text-muted-foreground">
+                {isArchivedView ? ui("No archived conversations") : t("noConversations")}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-0.5">
+              {visible.map((conversation) => (
+                <ConversationItem
+                  key={conversation.id}
+                  conversation={conversation}
+                  isActive={conversation.id === currentConversationId}
+                  onSelect={() => handleSelect(conversation.id)}
+                  onDelete={() => onDelete(conversation.id)}
+                  onArchive={() => onArchive(conversation.id)}
+                  onUnarchive={() => onUnarchive(conversation.id)}
+                  onRename={(title) => onRename(conversation.id, title)}
+                  onShare={(opener) => {
+                    shareOpener.current = opener;
+                    setShareConversationId(conversation.id);
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </div>
       </div>
       {shareConversationId && (
         <ShareDialog
@@ -381,17 +372,19 @@ function ConversationList({
 
 interface ConversationSidebarProps {
   className?: string;
+  width?: number;
+  docked?: boolean;
   scheduleActive?: boolean;
   onSchedule?: () => void;
   onShowConversations?: () => void;
 }
 
-export function ConversationSidebar({ className, scheduleActive, onSchedule, onShowConversations }: ConversationSidebarProps) {
+export function ConversationSidebar({ className, width, docked = true, scheduleActive, onSchedule, onShowConversations }: ConversationSidebarProps) {
   const ui = useWorkspaceText();
   const t = useTranslations("chat");
   const roomWidth = useWorkspaceViewStore((state) => state.roomWidth);
   const density = useWorkspaceViewStore((state) => state.density);
-  const isCollapsed = useWorkspaceViewStore((state) => state.sidebarCollapsed);
+  const [view, setView] = useState<ConversationView>("active");
   const { isOpen, close } = useChatSidebarStore();
   const sidebarOpener = useRef<HTMLElement | null>(null);
   useRoomListShortcut();
@@ -412,10 +405,17 @@ export function ConversationSidebar({ className, scheduleActive, onSchedule, onS
   useEffect(() => {
     fetchConversations();
   }, [fetchConversations]);
+  useEffect(() => {
+    if (docked) close();
+  }, [close, docked]);
   useEffect(() => () => useChatSidebarStore.getState().close(), []);
   // A running CLI attempt asks before the room changes (leaving stops it).
   const guard = useCliRunGuardStore((state) => state.guard);
-  const newChat = () => guard(() => { onShowConversations?.(); startNewChat(); });
+  const newChat = () => guard(() => {
+    setView("active");
+    onShowConversations?.();
+    startNewChat();
+  });
 
   const listProps = {
     conversations,
@@ -426,12 +426,20 @@ export function ConversationSidebar({ className, scheduleActive, onSchedule, onS
     onArchive: archiveConversation,
     onUnarchive: unarchiveConversation,
     onRename: renameConversation,
-    onNewChat: newChat,
     onLoadMore: fetchMoreConversations,
+    view,
+    onView: setView,
     scheduleActive,
     onSchedule,
     onShowConversations,
   };
+  const newChatControl = (onClick: () => void) => (
+    <Button data-workspace-new-chat type="button" size="icon-sm" variant="ghost"
+      className="shrink-0 pointer-coarse:size-11" title={t("newChat")} aria-label={t("newChat")}
+      onClick={onClick}>
+      <SquarePen aria-hidden="true" />
+    </Button>
+  );
 
   return (
     <>
@@ -440,21 +448,26 @@ export function ConversationSidebar({ className, scheduleActive, onSchedule, onS
         aria-label={t("conversations")}
         data-room-width={roomWidth}
         data-density={density}
-        data-collapsed={isCollapsed || undefined}
+        hidden={!docked}
+        style={{ width }}
         className={cn(
           styles.roomList,
-          styles.sidebar,
           styles.sidebarSurface,
-          "border-workspace-divider shrink-0 flex-col border-r",
+          "shrink-0 flex-col",
+          docked && "flex",
           className,
         )}
       >
-        <div data-workspace-toolbar="rooms" className={cn(styles.toolbar, "flex shrink-0 items-center justify-between gap-2 px-4")}>
+        <div data-native-primary-toolbar data-workspace-toolbar="rooms"
+          className={cn(styles.toolbar, "flex shrink-0 items-center gap-1 px-2")}>
           <GuardedLink href={ROUTES.DASHBOARD} data-app-brand-link
-            className="focus-visible:outline-ring rounded-sm text-base font-semibold focus-visible:outline-2 focus-visible:outline-offset-2">
+            className="focus-visible:outline-ring min-w-0 flex-1 truncate rounded-sm text-sm font-semibold focus-visible:outline-2">
             {APP_NAME}
           </GuardedLink>
-          <RoomListToggle action="collapse" />
+          <div data-room-titlebar-actions className="ml-auto flex shrink-0 items-center gap-1">
+            {newChatControl(newChat)}
+            <RoomListToggle action="collapse" />
+          </div>
         </div>
         <ConversationList {...listProps} />
         <WorkspaceUtilities />
@@ -471,6 +484,7 @@ export function ConversationSidebar({ className, scheduleActive, onSchedule, onS
             className={cn(
               styles.roomList,
               styles.sidebarSurface,
+              styles.roomDrawer,
               "border-workspace-divider fixed inset-y-0 left-0 z-50 flex flex-col border-r",
             )}
             onOpenAutoFocus={() => {
@@ -484,7 +498,9 @@ export function ConversationSidebar({ className, scheduleActive, onSchedule, onS
                 opener.focus({ preventScroll: true });
                 if (document.activeElement === opener) return;
               }
-              Array.from(document.querySelectorAll<HTMLElement>("[data-chat-room-heading]"))
+              Array.from(document.querySelectorAll<HTMLElement>(
+                '[data-room-list-toggle="collapse"], [data-chat-room-heading]',
+              ))
                 .find((heading) => heading.getClientRects().length > 0)?.focus({ preventScroll: true });
             }}
             onEscapeKeyDown={(event) => {
@@ -506,6 +522,7 @@ export function ConversationSidebar({ className, scheduleActive, onSchedule, onS
               >
                 {t("conversations")}
               </DialogPrimitive.Title>
+              {newChatControl(() => { newChat(); close(); })}
               <DialogPrimitive.Close asChild>
                 <Button
                   type="button"
@@ -527,11 +544,13 @@ export function ConversationSidebar({ className, scheduleActive, onSchedule, onS
   );
 }
 
-function ViewTab({
+function SidebarDestination({
+  icon: Icon,
   label,
   active,
   onClick,
 }: {
+  icon: LucideIcon;
   label: string;
   active: boolean;
   onClick: () => void;
@@ -545,13 +564,14 @@ function ViewTab({
       }}
       aria-pressed={active}
       className={cn(
-        "min-h-control text-meta focus-visible:outline-ring -mb-px min-w-0 border-b-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 pointer-coarse:min-h-11",
+        "min-h-control focus-visible:outline-ring flex min-w-0 items-center gap-2.5 rounded-md px-2 py-1 text-left text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 pointer-coarse:min-h-11",
         active
-          ? "border-current text-foreground font-semibold"
-          : "text-muted-foreground hover:text-foreground border-transparent",
+          ? "bg-foreground/6 text-foreground font-medium"
+          : "text-foreground hover:bg-muted",
       )}
     >
-      {label}
+      <Icon className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+      <span className="min-w-0 wrap-anywhere">{label}</span>
     </button>
   );
 }

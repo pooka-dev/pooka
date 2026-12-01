@@ -1,15 +1,55 @@
 .layout {
   container: pooka-chat / inline-size;
-  background: color-mix(in oklab, var(--color-background) 26%, var(--color-card));
-}
-
-.sidebarSurface {
   background: var(--color-background);
 }
 
+.sidebarSurface {
+  background: color-mix(in oklab, var(--color-background), var(--color-muted) 32%);
+}
+
 .toolbar {
-  min-block-size: 3rem;
+  min-block-size: var(--native-titlebar-height, var(--spacing-bar));
   border-block-end: 1px solid var(--workspace-divider);
+}
+
+.chatFooter {
+  border-block-start: 1px solid var(--workspace-divider);
+  background: var(--color-background);
+}
+
+.divider {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 1px;
+  background: var(--workspace-divider);
+  outline: none;
+}
+
+.divider > span {
+  position: absolute;
+  inset: 0 -4.5px;
+  cursor: col-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+
+.divider[aria-disabled] > span {
+  cursor: default;
+}
+
+.divider:not([aria-disabled]):hover,
+.divider:focus-visible {
+  background: var(--color-ring);
+  box-shadow: 0 0 0 1px var(--color-ring);
+}
+
+.roomDrawer,
+.rightSheet {
+  inset-block-start: var(--native-titlebar-height, 0px);
+}
+
+:global([data-native-titlebar]) .toolbar:global([data-native-primary-toolbar]) {
+  padding-inline-start: var(--native-titlebar-leading);
 }
 
 .rowMenu {
@@ -40,9 +80,22 @@
 }
 
 .roomList {
+  container: pooka-room-list / size;
   --room-row: var(--pooka-room-row, 2rem);
   width: min(var(--pooka-room-width, 15rem), 40cqi);
   max-width: 100%;
+}
+
+@container pooka-room-list (max-height: 17rem) {
+  .sidebarBody {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .roomEntries {
+    flex: 0 0 auto;
+    overflow: visible;
+  }
 }
 
 .roomList[role="dialog"] {
@@ -52,24 +105,6 @@
 .roomRow,
 .roomAction {
   min-height: var(--room-row);
-}
-
-.sidebar,
-.listRestore {
-  display: none;
-}
-
-/* Reserve a 30rem reading column beside the widest (18rem) room list. */
-@container pooka-chat (min-width: 48rem) {
-  .sidebar:not([data-collapsed]) {
-    display: flex;
-  }
-  .listRestore {
-    display: inline-flex;
-  }
-  .listOpener {
-    display: none;
-  }
 }
 
 @media (pointer: coarse) {
@@ -82,13 +117,38 @@
   }
 }
 
-@container pooka-chat (max-width: 29rem) {
+.toolbarLabel {
+  white-space: nowrap;
+}
+
+:is(.toolbarActions, .toolbarPortal) > button {
+  min-inline-size: var(--spacing-control-compact);
+  gap: 0.375rem;
+  padding-inline: 0.375rem;
+  font-size: 0.6875rem;
+  line-height: var(--text-meta--line-height);
+}
+
+:is(.toolbarActions, .toolbarPortal) > button > svg {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+}
+
+@media (pointer: coarse) {
+  :is(.toolbarActions, .toolbarPortal) > button {
+    min-inline-size: 2.75rem;
+    min-block-size: 2.75rem;
+  }
+}
+
+@container pooka-reading (max-width: 34rem) {
   .toolbarLabel {
     display: none;
   }
 }
 
 .readingRegion {
+  container: pooka-reading / inline-size;
   --reading-measure: var(--pooka-reading-width, 60rem);
 }
 

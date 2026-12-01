@@ -217,13 +217,21 @@ def codex_efforts(row: dict[str, Any]) -> list[str]:
     ]
 
 
+def codex_supports_fast(row: dict[str, Any]) -> bool:
+    return any(
+        _mapping(tier).get("id") == "priority" for tier in _sequence(row.get("serviceTiers"))
+    )
+
+
 @asynccontextmanager
 async def codex_session(
-    binary: str, cwd: str, *, model: str
+    binary: str, cwd: str, *, model: str, fast: bool = False
 ) -> AsyncGenerator[tuple[asyncio.subprocess.Process, set[str]]]:
     async with _codex_connection(binary, cwd) as proc:
         async for row in _codex_models(proc):
             if row.get("model") == model:
+                if fast and not codex_supports_fast(row):
+                    raise LocalCliError("선택한 Codex 모델에서 Fast 속도를 지원하지 않습니다.")
                 yield proc, set(codex_efforts(row))
                 return
     raise LocalCliError(f"Codex와 계정 모델 목록을 갱신해 {model} 접근을 확인하세요.")
@@ -286,8 +294,9 @@ async def _codex(
     effort: str,
     model: str,
     on_status: Callable[[CliStatus], None],
+    fast: bool = False,
 ) -> AsyncGenerator[str]:
-    async with codex_session(binary, cwd, model=model) as (proc, efforts):
+    async with codex_session(binary, cwd, model=model, fast=fast) as (proc, efforts):
         if effort not in efforts:
             raise LocalCliError("선택한 노력 수준을 이 Codex 모델에서 지원하지 않습니다.")
         session = await _rpc(
@@ -298,6 +307,7 @@ async def _codex(
                 "cwd": cwd,
                 "model": model,
                 "modelProvider": "openai",
+                **({"serviceTier": "priority"} if fast else {}),
                 "ephemeral": True,
                 "sandbox": "read-only",
                 "approvalPolicy": "on-request",
@@ -306,6 +316,8 @@ async def _codex(
         )
         if session.get("model") != model or session.get("modelProvider") != "openai":
             raise LocalCliError("Codex가 선택한 모델을 확인할 수 없습니다.")
+        if fast and session.get("serviceTier") != "priority":
+            raise LocalCliError("Codex가 Fast 속도를 확인하지 못했습니다.")
         thread = _mapping(session.get("thread")).get("id")
         if not isinstance(thread, str) or not thread:
             raise LocalCliError()
@@ -425,8 +437,12 @@ class ClaudeContinuation:
         self.question: ClaudeQuestion | None = None
 
     @property
+    def has_capacity(self) -> bool:
+        return self._proc is not None and self._sent < 3
+
+    @property
     def available(self) -> bool:
-        return self._proc is not None and self._sent < 3 and self.question is None
+        return self.has_capacity and self.question is None
 
     def attach(self, proc: asyncio.subprocess.Process) -> None:
         self._proc = proc
@@ -664,6 +680,7 @@ async def stream_local_cli(
     model: str,
     effort: str,
     on_status: Callable[[CliStatus], None] = _ignore_status,
+    fast: bool = False,
 ) -> AsyncGenerator[str]:
     """Send caller-approved text and yield validated text deltas via the local process.
 
@@ -671,8 +688,8 @@ async def stream_local_cli(
     Close the stream on an interrupted consumer to end the child process.
     """
     if engine == "codex":
-        output = _codex(binary, cwd, approved_text, effort, model, on_status)
-    elif engine == "claude":
+        output = _codex(binary, cwd, approved_text, effort, model, on_status, fast)
+    elif engine == "claude" and not fast:
         output = _claude(binary, cwd, approved_text, effort, model, on_status, None)
     else:
         raise LocalCliError("지원하지 않는 로컬 CLI입니다.")

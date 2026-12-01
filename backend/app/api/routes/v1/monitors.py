@@ -14,6 +14,8 @@ from app.schemas.monitor import (
     ChecklistUpdate,
     LegacyMonitorInput,
     MissedSchedule,
+    MissedScheduleBatch,
+    MissedScheduleBatchResult,
     MonitorEdit,
     MonitorInput,
     MonitorView,
@@ -51,6 +53,13 @@ async def attention(db: DBSession, user: CurrentUser) -> Any:
 @router.get("/schedules/missed", response_model=list[MissedSchedule])
 async def missed_schedules(db: DBWriteSession, user: CurrentUser) -> Any:
     return await service.missed_schedules(db, user.id)
+
+
+@router.post("/schedules/missed/run", response_model=MissedScheduleBatchResult)
+async def run_missed_schedules(
+    body: MissedScheduleBatch, db: DBWriteSession, user: CurrentUser
+) -> Any:
+    return await service.queue_missed_batch(db, user.id, body)
 
 
 @room_router.get("", response_model=list[MonitorView])

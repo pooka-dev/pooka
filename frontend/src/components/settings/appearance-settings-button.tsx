@@ -5,24 +5,28 @@ import { Settings, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { DialogOverlay } from "@/components/ui/dialog";
+import { ControlTooltip } from "@/components/ui/tooltip";
 import { AppearanceSettings } from "./appearance-settings";
 
-export function AppearanceSettingsButton() {
+export function AppearanceSettingsButton({ compact = false }: { compact?: boolean }) {
   const t = useTranslations("appearance");
+  const trigger = (
+    <Dialog.Trigger asChild>
+      <Button
+        variant="ghost"
+        size={compact ? "icon-sm" : "icon"}
+        className="text-muted-foreground"
+        aria-label={t("title")}
+        title={compact ? undefined : t("title")}
+      >
+        <Settings aria-hidden="true" />
+      </Button>
+    </Dialog.Trigger>
+  );
 
   return (
     <Dialog.Root>
-      <Dialog.Trigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="text-muted-foreground"
-          aria-label={t("title")}
-          title={t("title")}
-        >
-          <Settings aria-hidden="true" />
-        </Button>
-      </Dialog.Trigger>
+      {compact ? <ControlTooltip label={t("title")}>{trigger}</ControlTooltip> : trigger}
       <Dialog.Portal>
         <DialogOverlay className="z-[54]" />
         <Dialog.Content

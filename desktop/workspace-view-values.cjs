@@ -10,7 +10,7 @@ function isValue(key, value) {
     return typeof value === "string" && (value === "default" || Object.hasOwn(darkThemes, value));
   if (key === "accent") return value === "default" || (typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value));
   if (key === "readingFullWidth" || key === "sidebarCollapsed") return typeof value === "boolean";
-  if (key === "uiFont" || key === "chatFont")
+  if (key === "uiFont" || key === "chatFont" || key === "composerFont")
     return typeof value === "string" && value === value.trim() && fontPattern.test(value);
   const range = schema.ranges[key];
   return !!range && Number.isInteger(value) && value >= range.min &&

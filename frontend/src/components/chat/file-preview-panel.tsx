@@ -3,13 +3,12 @@
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
-import { Download, Pencil } from "lucide-react";
+import { Download, PanelRight, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { useSessionDock } from "@/components/workbench/session-dock";
 import { Notice } from "@/components/workbench/shared";
 import { draftDownload } from "@/api/document-editor";
 import { useWorkspaceWorkbook } from "@/domain/documents/editor";
@@ -28,26 +27,27 @@ const HancomPreview = dynamic(() =>
   import("@/components/workbench/hancom-preview").then((module) => module.HancomPreview),
 );
 
-export function FilePreviewPanel({ roomId }: { roomId: string | null }) {
+type PanelPlacement = { docked: boolean; width: number; parked: boolean; onShowFiles?: () => void };
+
+export function FilePreviewPanel({ roomId, ...placement }: { roomId: string | null } & PanelPlacement) {
   const file = useFilePreviewStore((state) => state.file);
   const workspace = useFilePreviewStore((state) => state.workspace);
   const invoker = useFilePreviewStore((state) => state.invoker);
   if (!file && (!workspace || roomId !== workspace.roomId)) return null;
   return (
     <Artifact key={file?.id ?? [workspace?.roomId, workspace?.filename].join("/")}
-      roomId={roomId} file={file} workspace={workspace} invoker={invoker}
+      roomId={roomId} file={file} workspace={workspace} invoker={invoker} {...placement}
     />
   );
 }
 
-function Artifact({ roomId, file, workspace, invoker }: {
+function Artifact({ roomId, file, workspace, invoker, onShowFiles, ...placement }: {
   roomId: string | null;
   file: ChatMessageFile | null;
   workspace: WorkspacePreview | null;
   invoker: HTMLElement | null;
-}) {
+} & PanelPlacement) {
   const ui = useWorkspaceText();
-  const dock = useSessionDock();
   const dirty = useFilePreviewStore((state) => state.dirty);
   const pending = useFilePreviewStore((state) => state.pending);
   const generation = useFilePreviewStore((state) => state.editGeneration);
@@ -58,10 +58,16 @@ function Artifact({ roomId, file, workspace, invoker }: {
   const filename = workspace?.filename ?? file!.filename;
   const ext = extOf(filename);
   const kind = previewKind(file?.mime_type, ext);
-  const url = workspace ? workspacePreviewUrl(workspace.roomId, filename) : getFileUrl(file!.id);
   const original = workspace
     ? workspaceFileUrl(workspace.roomId, filename)
-    : url + "?disposition=attachment";
+    : getFileUrl(file!.id) + "?disposition=attachment";
+  const renderedWorkspace = workspace && ["docx", "pptx", "xlsx", "html"].includes(ext ?? "");
+  const textPreview = ["text", "markdown", "code", "csv", "json"].includes(kind);
+  const url = workspace
+    ? renderedWorkspace ? workspacePreviewUrl(workspace.roomId, filename)
+      : kind === "pdf" ? original + "?inline=pdf"
+        : textPreview ? original + "?preview=text" : original
+    : getFileUrl(file!.id);
   const download = draft && roomId ? draftDownload(roomId, draft) : original;
   const workbook = file?.id ?? localWorkbook;
   const canEdit = !!roomId && ext === "xlsx";
@@ -111,12 +117,18 @@ function Artifact({ roomId, file, workspace, invoker }: {
         invoker={invoker}
         title={workspace?.title || filename}
         subtitle={workspace?.title ? filename : undefined}
-        width={Math.max(360, Math.min(760, dock.availableWidth ?? 760))}
-        docked={dock.wide}
+        panelId="workspace-file-preview"
+        {...placement}
         onClose={close}
         closeLabel={ui("미리보기 닫기")}
         actions={
           <>
+            {onShowFiles && (
+              <Button type="button" variant="ghost" size="icon-sm" onClick={onShowFiles}
+                aria-label={ui("작업 파일")} title={ui("작업 파일")}>
+                <PanelRight aria-hidden="true" />
+              </Button>
+            )}
             {canEdit && <Button type="button" variant="ghost" size="sm" aria-pressed={editing}
               disabled={importWorkbook.isPending} onClick={changeEdit}>
               <Pencil aria-hidden="true" />
@@ -138,7 +150,7 @@ function Artifact({ roomId, file, workspace, invoker }: {
               headChanging={false} onDirtyChange={setDirty} onDraftChange={setDraft}
             />
           </div>
-        ) : workspace ? (
+        ) : renderedWorkspace ? (
           <iframe title={ui("Preview of {0}", [filename])} src={url} sandbox="allow-scripts"
             className="min-h-0 w-full flex-1 bg-white"
           />

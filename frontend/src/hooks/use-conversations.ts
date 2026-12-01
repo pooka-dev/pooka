@@ -3,7 +3,7 @@
 import { useCallback, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, ApiError } from "@/lib/api-client";
 import { qk } from "@/lib/query-keys";
 import { getErrorMessage, setUrlParam } from "@/lib/utils";
 import { useConversationStore, useChatStore } from "@/stores";
@@ -27,6 +27,7 @@ interface MessagesResponse {
 
 const PAGE_SIZE = 30;
 let activeMessageRequest: AbortController | null = null;
+let pendingMessageOpen: AbortController | null = null;
 
 export function useConversations({ fetchList = true }: { fetchList?: boolean } = {}) {
   const queryClient = useQueryClient();
@@ -65,7 +66,7 @@ export function useConversations({ fetchList = true }: { fetchList?: boolean } =
   );
 
   const loadMessages = useCallback(
-    async (id: string, fromUrl: boolean) => {
+    async (id: string, fromUrl: boolean, recordNavigation = !fromUrl) => {
       // The sidebar and room content use separate hook instances over one room store.
       activeMessageRequest?.abort();
       const controller = new AbortController();
@@ -74,12 +75,13 @@ export function useConversations({ fetchList = true }: { fetchList?: boolean } =
         activeMessageRequest === controller &&
         useConversationStore.getState().currentConversationId === id;
 
-      useConversationStore.setState({
+      useConversationStore.setState((state) => ({
         currentConversationId: id,
+        navigationVersion: state.navigationVersion + Number(recordNavigation),
         currentMessages: [],
         isLoading: true,
         error: null,
-      });
+      }));
       clearMessages();
       if (!fromUrl) setUrlParam("id", id);
       try {
@@ -113,41 +115,47 @@ export function useConversations({ fetchList = true }: { fetchList?: boolean } =
   }, [loadMessages, queryClient]);
 
   const selectConversation = useCallback((id: string) => loadMessages(id, false), [loadMessages]);
+  const adoptConversation = useCallback((id: string) => loadMessages(id, false, false), [loadMessages]);
 
-  const openConversationAfterLoad = useCallback(async (id: string) => {
-    const prior = useConversationStore.getState().currentConversationId;
-    const runningAtStart = useCliRunGuardStore.getState().busy;
-    activeMessageRequest?.abort();
+  const openConversationAfterLoad = useCallback(async (id: string, stillCurrent?: () => boolean) => {
+    const prior = useConversationStore.getState();
+    const runVersion = useCliRunGuardStore.getState().runVersion;
+    pendingMessageOpen?.abort();
     const controller = new AbortController();
-    activeMessageRequest = controller;
+    pendingMessageOpen = controller;
+    const canOpen = () => {
+      const current = useConversationStore.getState();
+      return pendingMessageOpen === controller &&
+        current.currentConversationId === prior.currentConversationId &&
+        current.navigationVersion === prior.navigationVersion &&
+        !useFilePreviewStore.getState().dirty &&
+        useCliRunGuardStore.getState().runVersion === runVersion &&
+        (stillCurrent?.() ?? true);
+    };
     try {
       const response = await apiClient.get<MessagesResponse>(`/conversations/${id}/messages`, {
         signal: controller.signal,
       });
-      if (
-        activeMessageRequest !== controller ||
-        useConversationStore.getState().currentConversationId !== prior ||
-        useFilePreviewStore.getState().dirty ||
-        (!runningAtStart && useCliRunGuardStore.getState().busy)
-      ) return false;
+      if (!canOpen()) return "cancelled";
+      activeMessageRequest?.abort();
+      activeMessageRequest = null;
       clearMessages();
       setUrlParam("id", id);
-      useConversationStore.setState({
+      useConversationStore.setState((state) => ({
         currentConversationId: id,
+        navigationVersion: state.navigationVersion + 1,
         currentMessages: response.items,
         isLoading: false,
         error: null,
-      });
-      return true;
-    } catch {
-      return false;
+      }));
+      return "opened";
+    } catch (error) {
+      if (!canOpen()) return "cancelled";
+      return error instanceof ApiError && error.status === 404 ? "missing" : "failed";
     } finally {
-      if (activeMessageRequest === controller) {
-        activeMessageRequest = null;
-        setLoading(false);
-      }
+      if (pendingMessageOpen === controller) pendingMessageOpen = null;
     }
-  }, [clearMessages, setLoading]);
+  }, [clearMessages]);
 
   const loadingMoreRef = useRef(false);
 
@@ -287,11 +295,14 @@ export function useConversations({ fetchList = true }: { fetchList?: boolean } =
     setLoading(false);
     // A room with no model messages can still own documents, CLI sessions and schedules.
     clearMessages();
-    setCurrentMessages([]);
-    setCurrentConversationId(null);
+    useConversationStore.setState((state) => ({
+      currentConversationId: null,
+      currentMessages: [],
+      navigationVersion: state.navigationVersion + 1,
+    }));
     // Clear the old room URL before the new room ID arrives.
     setUrlParam("id", null);
-  }, [clearMessages, setCurrentMessages, setCurrentConversationId, setLoading]);
+  }, [clearMessages, setLoading]);
 
   return {
     conversations,
@@ -304,6 +315,7 @@ export function useConversations({ fetchList = true }: { fetchList?: boolean } =
     hasMore: hasMoreRef.current,
     createConversation,
     selectConversation,
+    adoptConversation,
     openConversationAfterLoad,
     archiveConversation,
     unarchiveConversation,

@@ -3,6 +3,12 @@
 The [project license](LICENSE) covers pooka and its inherited source.
 The components listed below carry their own license notices.
 
+## psutil — BSD 3-Clause
+
+The local schedule worker uses `psutil` to check available system memory before
+starting a job. Its Python package includes the upstream license and copyright
+notice in the desktop bundle.
+
 ## VeilKit — MIT
 
 POOKA uses three portions of the [VeilKit](https://github.com/pooka-dev/veilkit-oss)
@@ -18,12 +24,13 @@ Python source. The source paths below are relative to VeilKit's
 The [original MIT notice](backend/pipeline/privacy/VEILKIT-LICENSE.txt) ships
 with the desktop app and applicable Python distributions. POOKA manages file
 vaults in its own SQLite database and uses its `cryptography` dependency for
-keyset encryption. The standalone source path needs no VeilKit package,
-extras, or experiment assets.
+keyset encryption. The standalone pipeline distributions carry their own
+vendored notices.
 
-The desktop installer also includes the MIT-licensed VeilKit wheel built from
-[the pinned commit](desktop/veilkit-lock.json). Its Python metadata and license
-ship with the installed wheel.
+The app and desktop installer use VeilKit OSS 0.1.1 from
+[the pinned commit](desktop/veilkit-lock.json). The installer ships the wheel
+with its Python metadata and MIT license. The app uses its text veil/unveil API
+and the desktop bundle also uses its structured detector and Office matcher.
 
 ## Univer Sheets — Apache License 2.0
 

@@ -10,6 +10,8 @@ export type WorkspaceView = {
   locale: Locale;
   density: number;
   roomWidth: number;
+  previewWidth: number;
+  filesWidth: number;
   sidebarCollapsed: boolean;
   readingWidth: number;
   readingFullWidth: boolean;
@@ -19,6 +21,7 @@ export type WorkspaceView = {
   uiScale: number;
   uiFont: string;
   chatFont: string;
+  composerFont: string;
   chatSize: number;
   chatLineHeight: number;
 };

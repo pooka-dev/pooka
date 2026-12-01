@@ -161,4 +161,8 @@ POOKA의 Office 구조 검사와 room keyset에 VeilKit 공개 `KnownValueMatche
 
 VeilKit 개발 커밋과 안정판의 wheel 버전 문자열이 모두 `0.1.0`이므로 커밋과 빌드 산출물 SHA-256으로 후보를 선택한다. 안정판 승격은 별도 결정이다. [오프라인 스테이징과 검증 결과](../validation/office-repeat-values.md)
 
+### VeilKit OSS 0.1.1 적용
+
+설치본은 고정한 안정판의 정형 탐지, 반복 원문 매처와 키셋 암호화를 사용한다. 새 TXT 사본은 공개 `veil`·`unveil`과 파일별 키셋에 연결한다. 키셋 ID와 원래 값은 POOKA의 인증된 방·리비전에 묶어 기존 SQLite 트랜잭션 안에서 저장한다. 기존 공용 토큰으로 이미 발급한 값을 다시 가릴 때는 그 토큰을 재사용한다. Office 사본은 POOKA의 패키지 검사·재검사와 문서 구조 복원 계약을 적용한다. [번들 고정 정보](../../desktop/veilkit-lock.json) · [현재 보호 사양](../specs/protected-runtime.md#파일-가명-사본과-복원)
+
 첫 독립 리뷰에서 Word의 공백 제어 문자가 결합 뷰에서 사라져 탭 옆 원문을 놓쳤고, 유효한 구조 문법만으로 반복 원문 대조를 생략하면 자유 형식 ID에 원문을 남길 수 있음을 확인했다. 후보는 공백형과 결합형을 모두 대조한다. 사양의 고정 열거값만 반복 원문 대조의 예외로 두고 구조 위치의 정형 탐지와 강제 용어를 유지한다. 원문과 충돌하는 생성 ID는 등록된 참조와 함께 재생성하고 복원 정보를 같은 방 금고에 저장한다. ZIP/XML 바이트 부분문자열 일치와 논리 일치는 본문 및 속성 위치별로 기록한다. [제품 사양](../specs/protected-runtime.md#office-반복-원문-검증-후보) · [후보 재측정](../validation/office-repeat-values.md#리뷰-r1-수정-후-재측정)

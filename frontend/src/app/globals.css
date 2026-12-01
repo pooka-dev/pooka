@@ -8,6 +8,7 @@
   --destructive-red-dark: oklch(70% 0.16 25);
   --destructive-red-dark-foreground: oklch(20% 0.04 27);
   --workspace-divider: color-mix(in oklab, var(--color-border) 72%, var(--color-background));
+  --pooka-composer-sans: system-ui, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", sans-serif;
 }
 
 /* =========================================================================
@@ -294,6 +295,47 @@
     /* Disable iOS tap highlight — focus rings + active states do the job. */
     -webkit-tap-highlight-color: transparent;
   }
+  html:has([data-app-frame]), body:has([data-app-frame]) {
+    overflow: clip;
+    overscroll-behavior: none;
+  }
+  html:has([data-native-titlebar]) {
+    --native-titlebar-height: max(40px, var(--spacing-bar));
+    --native-titlebar-leading: 80px;
+  }
+  [data-native-titlebar] [data-workspace-toolbar="rooms"] [data-app-brand-link] {
+    display: none;
+  }
+  [data-native-titlebar] [data-room-titlebar-actions] {
+    flex: 1;
+    justify-content: space-between;
+  }
+  .native-window-strip {
+    block-size: var(--native-titlebar-height);
+    flex-shrink: 0;
+  }
+  .native-window-strip, [data-native-titlebar] [data-workspace-toolbar] {
+    -webkit-app-region: drag;
+  }
+  [data-native-titlebar] [data-workspace-toolbar] :is(button, a, input) {
+    -webkit-app-region: no-drag;
+  }
+  html[data-workspace-resizing] [data-app-frame] {
+    cursor: col-resize;
+    user-select: none;
+  }
+  html[data-workspace-resizing] [data-app-frame] iframe {
+    pointer-events: none;
+  }
+  .a2ui-host a2ui-basic-row:has(> a2ui-basic-button) {
+    flex-wrap: wrap;
+    --a2ui-row-gap: 0.5rem;
+    --a2ui-button-margin: 0;
+    --a2ui-button-padding: 0.375rem 0.75rem;
+  }
+  .a2ui-host a2ui-basic-row > a2ui-basic-button {
+    max-inline-size: 100%;
+  }
   /* Crafted default: tabular figures so numeric data/labels align cleanly. */
   .font-mono {
     font-variant-numeric: tabular-nums;
@@ -371,10 +413,16 @@
   .font-body {
     font-family: var(--pooka-body-font, var(--font-body));
   }
-  .text-chat-content {
-    font-family: var(--pooka-chat-font, var(--font-body));
+  .text-chat-content,
+  .text-composer-content {
     font-size: var(--pooka-chat-size, var(--text-body));
     line-height: var(--pooka-chat-line-height, 1.45);
+  }
+  .text-chat-content {
+    font-family: var(--pooka-chat-font, var(--font-body));
+  }
+  .text-composer-content {
+    font-family: var(--pooka-composer-font, var(--pooka-composer-sans));
   }
   .font-accent {
     font-family: var(--font-accent);

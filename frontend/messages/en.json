@@ -121,6 +121,8 @@
       "title": "Chat",
       "description": "Adjust your messages, replies, and composer.",
       "font": "Chat font",
+      "composerFont": "Composer font",
+      "composerPreview": "Message your agent",
       "app": "App default",
       "systemSans": "System sans serif",
       "systemSerif": "System serif",
@@ -129,6 +131,8 @@
       "customFont": "Custom font",
       "localFont": "Installed font family",
       "applyFont": "Apply font",
+      "fontUnavailable": "This font is unavailable. Check the installed font family name.",
+      "fontFallback": "The saved font is unavailable. Using the default font.",
       "preview": "Text preview",
       "previewSentence": "The supplier notice confirms a revised delivery date.",
       "reset": "Restore chat defaults"

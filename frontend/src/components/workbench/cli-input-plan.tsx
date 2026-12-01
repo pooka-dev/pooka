@@ -4,12 +4,13 @@ import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { CliChatPreference } from "@/lib/cli-chat-preferences";
+import { VeilInputSwitch, type VeilInputView } from "./veil-input-switch";
 
 export const CLI_TEXT_LIMIT = 12_000;
 export const FULL_DRAFT_LIMIT = 32_000;
 
 type Fragment = { start: number; end: number; preview: string };
-export type InputDestination = CliChatPreference & { recentLimit: number };
+export type InputDestination = CliChatPreference & { recentLimit: number; fast?: boolean };
 export type InputPlan = {
   source: string;
   id: string;
@@ -24,6 +25,7 @@ export function cliDestination(pick: InputDestination) {
     engine: pick.engine,
     effort: pick.effort,
     ...(pick.model ? { model: pick.model } : {}),
+    ...(pick.fast ? { fast: true } : {}),
     include_recent: pick.recentLimit > 0,
     ...(pick.recentLimit ? { recent_limit: pick.recentLimit } : {}),
   };
@@ -82,6 +84,7 @@ export function InputPlanReview({
 }) {
   const ui = useWorkspaceText();
   const [index, setIndex] = useState(0);
+  const [view, setView] = useState<VeilInputView>("masked");
   const fragment = plan.fragments[index];
   if (!fragment) return null;
   return (
@@ -97,18 +100,27 @@ export function InputPlanReview({
             size="sm"
             variant={part === index ? "secondary" : "outline"}
             aria-pressed={part === index}
-            onClick={() => setIndex(part)}
+            onClick={() => {
+              setIndex(part);
+              setView("masked");
+            }}
           >
             {ui("{0}~{1}자", [(start + 1).toLocaleString(ui.locale), end.toLocaleString(ui.locale)])}
           </Button>
         ))}
       </div>
+      <div className="flex justify-end">
+        <VeilInputSwitch view={view} onChange={setView} />
+      </div>
       <pre
+        key={view}
         role="region"
-        aria-label={ui("선택 범위의 가명 미리보기")}
-        className="text-body max-h-28 overflow-auto font-sans wrap-anywhere whitespace-pre-wrap"
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Allow keyboard scrolling.
+        tabIndex={0}
+        aria-label={ui(view === "masked" ? "선택 범위의 가명 미리보기" : "원문")}
+        className="text-body focus-visible:outline-ring max-h-28 overflow-auto font-sans wrap-anywhere whitespace-pre-wrap focus-visible:outline-2"
       >
-        {fragment.preview}
+        {view === "masked" ? fragment.preview : selectedInput(plan, index)?.text}
       </pre>
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="decision" onClick={() => onConfirm(index)}>{ui("이 범위를 {0}로 보내기", [label])}

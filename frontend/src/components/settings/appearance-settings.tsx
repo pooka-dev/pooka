@@ -24,12 +24,16 @@ const interfaceDefaults = {
 };
 const chatDefaults = {
   chatFont: defaults.chatFont,
+  composerFont: defaults.composerFont,
   chatSize: defaults.chatSize,
   chatLineHeight: defaults.chatLineHeight,
   readingWidth: defaults.readingWidth,
   readingFullWidth: defaults.readingFullWidth,
 };
-const listDefaults = { roomWidth: defaults.roomWidth, density: defaults.density };
+const listDefaults = {
+  roomWidth: defaults.roomWidth, density: defaults.density,
+  previewWidth: defaults.previewWidth, filesWidth: defaults.filesWidth,
+};
 
 export function AppearanceSettings() {
   const t = useTranslations("appearance");
@@ -116,6 +120,8 @@ export function AppearanceSettings() {
         <div className="grid gap-3">
           <AppearanceFont label={t("chat.font")} value={view.chatFont}
             onChange={(chatFont) => setView({ chatFont })} disabled={!ready} />
+          <AppearanceFont label={t("chat.composerFont")} value={view.composerFont}
+            onChange={(composerFont) => setView({ composerFont })} disabled={!ready} />
           <AppearanceRange label={t("chat.size")} {...ranges.chatSize} value={view.chatSize}
             unit=" px" onChange={(chatSize) => setView({ chatSize })} disabled={!ready} />
           <AppearanceRange label={t("chat.lineHeight")} {...ranges.chatLineHeight} value={view.chatLineHeight}
@@ -136,6 +142,9 @@ export function AppearanceSettings() {
             <p className="text-chat-content wrap-anywhere">
               <span lang="ko">11월_거래처-ACME_최종-v12.xlsx</span> ·{" "}
               <code className="font-mono">C14 = 12</code>
+            </p>
+            <p className="text-composer-content text-muted-foreground border-workspace-divider wrap-anywhere border-t pt-2">
+              {t("chat.composerPreview")}
             </p>
           </div>
         </div>

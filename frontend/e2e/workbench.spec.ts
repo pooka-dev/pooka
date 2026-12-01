@@ -488,7 +488,7 @@ test("file pseudonym controls either reject an unavailable detector or offer a m
     return;
   }
   const copy = Buffer.from((await response.json()).data, "base64").toString("utf-8");
-  expect(copy).toContain("FILE_PII_");
+  expect(copy).toMatch(/\[\[veilkit:[a-f0-9]{32}:1\]\]/);
   expect(copy).not.toContain("010-0000-9876");
   await expect(download).toBeVisible();
   const saved = page.waitForEvent("download");
@@ -746,6 +746,10 @@ test("missed schedules open before chat and allow postponing or skipping", async
     room_title: "예약을 만든 방",
     rule_name: "아침 확인",
     missed_count: 2,
+    first_due: "2026-11-23T00:00:00Z",
+    definition_revision: "0".repeat(64),
+    can_run: true,
+    timezone: "Asia/Seoul",
   };
   await page.route("**/api/workbench/schedules/missed", (route) =>
     route.fulfill({ json: pending ? [schedule] : [] }),

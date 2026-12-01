@@ -12,7 +12,13 @@ from cryptography.fernet import InvalidToken
 
 from app.core.crypto import decrypt_value, is_encrypted
 from app.core.exceptions import BadRequestError
-from pipeline.file_pseudonyms import OFFICE_SCOPE_REFERENCE, TOKEN, XLSX_PATH_REFERENCE, Vault
+from pipeline.file_pseudonyms import (
+    OFFICE_SCOPE_REFERENCE,
+    TEXT_KEYSET_REFERENCE,
+    TOKEN,
+    XLSX_PATH_REFERENCE,
+    Vault,
+)
 from pipeline.file_pseudonyms.known_values import OfficeScope
 
 if os.environ.get("POOKA_BUNDLED_VEILKIT") == "1":
@@ -53,6 +59,7 @@ def _open(ciphertext: str, room: UUID, revision: int, secret: str) -> Vault:
     entries: dict[str, str] = {}
     paths: dict[str, str] = {}
     scopes: dict[str, OfficeScope] = {}
+    text_keysets: dict[str, tuple[str, ...]] = {}
     for _, original in _cipher(secret, salt).open(_keyset_id(room, revision), payload):
         match = TOKEN.match(original)
         if match is not None and match[0] not in entries:
@@ -61,6 +68,13 @@ def _open(ciphertext: str, room: UUID, revision: int, secret: str) -> Vault:
         reference = XLSX_PATH_REFERENCE.match(original)
         if reference is not None and reference[0] not in paths:
             paths[reference[0]] = original[reference.end() :]
+            continue
+        reference = TEXT_KEYSET_REFERENCE.match(original)
+        if reference is not None:
+            values = json.loads(original[reference.end() :])
+            if reference[1] in text_keysets or not isinstance(values, list):
+                raise ValueError
+            text_keysets[reference[1]] = tuple(values)
             continue
         reference = OFFICE_SCOPE_REFERENCE.match(original)
         if reference is None or reference[0] in scopes:
@@ -89,7 +103,7 @@ def _open(ciphertext: str, room: UUID, revision: int, secret: str) -> Vault:
             frozenset(tokens),
             generated_ids,
         )
-    return Vault(entries, excel_paths=paths, office_scopes=scopes)
+    return Vault(entries, excel_paths=paths, office_scopes=scopes, text_keysets=text_keysets)
 
 
 def load_vault(ciphertext: str, *, room: UUID, revision: int, secret: str) -> Vault:
@@ -110,6 +124,10 @@ def seal_vault(vault: Vault, *, room: UUID, revision: int, secret: str) -> str:
     records = chain(
         vault.entries.items(),
         vault.excel_paths.items(),
+        (
+            ("pooka-veilkit-text-v1:" + key, json.dumps(values, ensure_ascii=False))
+            for key, values in vault.text_keysets.items()
+        ),
         (
             (
                 key,

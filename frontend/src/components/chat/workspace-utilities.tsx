@@ -17,7 +17,7 @@ export function WorkspaceUtilities({
   return (
     <div className={cn(
       "flex shrink-0 items-center gap-1",
-      placement === "sidebar" && "border-workspace-divider mt-auto border-t px-3 py-2",
+      placement === "sidebar" && "border-workspace-divider mt-auto min-h-bar border-t px-2",
     )}>
       <AccountMenu workspace />
       {placement === "toolbar" && <Button asChild variant="ghost" size="icon-sm" className="text-muted-foreground pointer-coarse:size-11">
