@@ -453,14 +453,16 @@ async def check_cli(request: CliRequest) -> str:
         raise ExternalServiceError(message=state.detail)
     if request.fast and (request.engine != "codex" or request.model is None):
         raise ExternalServiceError(message="Fast 속도를 지원하는 Codex 모델을 선택하세요.")
-    if request.model is not None:
+    # Antigravity runs the app's default model when none is chosen, so that pair is checked too.
+    model_id = request.model or (CLI_MODELS["agy"] if request.engine == "agy" else None)
+    if model_id is not None:
         try:
             # The Antigravity check already listed its models to confirm the sign-in.
             models = state.models or await _model_catalog(request.engine, path)
         except (LocalCliError, OSError, TimeoutError, ValueError) as exc:
             raise ExternalServiceError(message="실행기의 모델 목록을 확인할 수 없습니다.") from exc
         if not any(
-            model.id == request.model
+            model.id == model_id
             and request.effort in model.efforts
             and (not request.fast or model.fast)
             for model in models

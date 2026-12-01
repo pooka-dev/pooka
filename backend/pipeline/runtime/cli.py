@@ -285,7 +285,11 @@ async def _agy_models(binary: str, cwd: str) -> list[dict[str, Any]]:
     async with open_cli_process(binary, ["models"], cwd) as proc:
         assert proc.stdin is not None and proc.stdout is not None
         proc.stdin.close()
-        output = await proc.stdout.read(MAX_OUTPUT)
+        output = bytearray()
+        while chunk := await proc.stdout.read(65536):
+            output += chunk
+            if len(output) > MAX_OUTPUT:
+                raise LocalCliError("Antigravity CLI 모델 목록이 너무 깁니다.")
         await proc.wait()
     text = output.decode(errors="replace")
     if proc.returncode != 0 or "sign in" in text.lower():
@@ -374,20 +378,30 @@ async def _agy(
         on_status("sent")
         pieces: list[str] = []
         emitted = 0
+        started = False
+        # Only the measured events and step types pass; anything else may be a tool, so it ends the run.
         for _ in range(8192):
             frame, _ = await _read(proc)
             event = frame.get("event")
-            if event == "init":
+            if event == "init" and not started:
                 if _mapping(frame.get("init")).get("model") != model:
                     raise LocalCliError("Antigravity CLI가 선택한 모델을 확인할 수 없습니다.")
+                started = True
                 on_status("ready")
                 continue
+            if not started:
+                raise LocalCliError("Antigravity CLI가 선택한 모델을 확인할 수 없습니다.")
             if event == "step_update":
                 step = _mapping(frame.get("step_update"))
-                if step.get("step_type") == "tool":
+                kind = step.get("step_type")
+                if kind == "tool":
                     raise LocalCliError("Antigravity CLI가 도구를 쓰려 해 실행을 중단했습니다.")
+                if kind not in {"user_input", "agent_response"}:
+                    raise LocalCliError(
+                        "Antigravity CLI가 알 수 없는 단계를 보내 실행을 중단했습니다."
+                    )
                 delta = step.get("text_delta")
-                if step.get("step_type") == "agent_response" and isinstance(delta, str) and delta:
+                if kind == "agent_response" and isinstance(delta, str) and delta:
                     emitted += len(delta)
                     if emitted > MAX_OUTPUT:
                         raise LocalCliError()
@@ -406,6 +420,7 @@ async def _agy(
                 if suffix := final[emitted:]:
                     yield suffix
                 return
+            raise LocalCliError("Antigravity CLI가 알 수 없는 응답을 보내 실행을 중단했습니다.")
         raise LocalCliError()
 
 

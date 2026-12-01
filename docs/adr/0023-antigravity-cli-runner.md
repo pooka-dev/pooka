@@ -27,7 +27,8 @@
 - 함께 쓰는 인수: `--output-format stream-json`, `--disable-slash-commands`, `--print-timeout 110s`, `--model <기본 ID>`, `--effort <수준>`, `--settings`
 - `--settings`는 `read_file(*)`, `read_file(/)`, `write_file(*)`, `command(*)`, `mcp(*)`, `read_url(*)`를 거부하고 터미널 샌드박스를 켠다.
 - 자식 프로세스는 다른 실행기와 같은 제한된 환경 변수와 방 작업 폴더를 쓴다.
-- `init`의 모델이 요청한 모델과 다르거나, `tool` 단계가 하나라도 오거나, `result`가 성공이 아니거나, 스트림 본문과 `result.response`가 다르면 실행을 실패로 끝낸다. 실패한 실행의 본문은 저장하지 않는다.
+- 실측한 이벤트(`init`, `step_update`, `result`)와 단계(`user_input`, `agent_response`)만 받는다. `init` 전에 다른 이벤트가 오거나, `init`의 모델이 요청한 모델과 다르거나, `tool` 단계나 알 수 없는 이벤트·단계가 오거나, `result`가 성공이 아니거나, 스트림 본문과 `result.response`가 다르면 실행을 실패로 끝낸다. 실패한 실행의 본문은 저장하지 않는다.
+- 모델을 고르지 않은 요청도 앱 기본 모델(`gemini-4-neon`)이 그 노력 수준을 지원하는지 실행 전에 확인한다.
 
 **모델과 점검**
 
