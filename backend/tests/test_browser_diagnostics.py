@@ -44,6 +44,8 @@ async def test_a_script_reason_is_kept_and_details_stay_in_the_local_log(
     assert "script_no_profile" in caplog.text
     assert "profile list failed" in caplog.text
     assert "POOKA_RESULT" not in caplog.text
+    log = browser.settings.sqlite_db_path.parent / "logs" / "browser.log"
+    assert "script_no_profile" in log.read_text()
 
 
 @pytest.mark.anyio

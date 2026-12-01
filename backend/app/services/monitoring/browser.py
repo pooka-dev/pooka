@@ -5,6 +5,7 @@ import base64
 import binascii
 import json
 import logging
+import logging.handlers
 import os
 import re
 import shutil
@@ -16,9 +17,11 @@ from pathlib import Path
 from uuid import UUID
 
 from app.core.config import settings
+from app.core.logging import PiiRedactionFilter
 from app.services.monitoring import chrome
 
 logger = logging.getLogger(__name__)
+_LOG_BYTES = 256 * 1024
 
 
 @dataclass(frozen=True)
@@ -122,10 +125,29 @@ async def _chrome_request(
     return await _child((node, str(script)), body, response_scope, skip_captcha)
 
 
+def _ensure_diagnostic_file() -> None:
+    """The packaged app discards backend stderr, so failures also go to a small file in app data."""
+    if any(getattr(handler, "_pooka_browser", False) for handler in logger.handlers):
+        return
+    try:
+        folder = settings.sqlite_db_path.parent / "logs"
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        handler = logging.handlers.RotatingFileHandler(
+            folder / "browser.log", maxBytes=_LOG_BYTES, backupCount=1, encoding="utf8"
+        )
+    except OSError:
+        return
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    handler.addFilter(PiiRedactionFilter())
+    handler._pooka_browser = True  # type: ignore[attr-defined]
+    logger.addHandler(handler)
+
+
 def _failed(reason: str, output: bytes | bytearray = b"", detail: str | None = None) -> Capture:
     lines = [line for line in bytes(output).splitlines() if not line.startswith(b"POOKA_RESULT")]
     tail = b"\n".join(lines)[-_DIAGNOSTIC_TAIL:].decode(errors="replace")
-    # Stays on the device: the backend log is local, and nothing here reaches the model or the UI.
+    # Stays on the device: the log is local, and nothing here reaches the model or the UI.
+    _ensure_diagnostic_file()
     logger.warning("Browser capture failed (%s)%s", reason, f": {tail}" if tail else "")
     return Capture("BROWSER_ERROR", reason=detail or reason)
 
