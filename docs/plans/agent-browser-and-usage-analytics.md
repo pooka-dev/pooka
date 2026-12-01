@@ -190,6 +190,38 @@ GA4 속성을 만들고 측정 ID와 Measurement Protocol API secret을 발급�
 - **실행 환경 점검:** `ego-browser --version`을 실행해 업데이트 뒤 깨진 설치를 구분한다. 브라우저를 띄우는 `profiles()`는 점검에서 부르지 않는다.
 - **남은 일:** 읽기 시점 대기와 로그인 감지 범위 조정은 실제 실패 기록이 쌓이면 범위를 정한다.
 
+## 5. Antigravity CLI(`agy`) 실행기와 추가 요청(2026-12-02)
+
+### 추가 요청과 결정
+
+1. **작성란 포커스:** 입력칸 테두리 대신 작성란 전체를 옅게 강조한다. 완료.
+2. **가명 복원:** 모델이 토큰을 `**P1#ab**`, `[**P1#ab**]`, `\[P1#ab\]`처럼 Markdown으로 바꾸면 실행이 실패했다. 발급한 토큰의 안쪽이 그대로면 복원한다. 완료.
+3. **터미널 재연결:** 연결을 해제한 뒤 **터미널에서 연결** 한 번으로 공식 로그인 명령을 연다. 완료.
+4. **`agy` 실행기:** 세 번째 일반 채팅 실행기로 붙인다.
+
+### `agy` 실측(1.5.20)
+
+| 항목 | 결과 |
+| --- | --- |
+| 출력 | `--print --output-format stream-json`이 `init`(모델) → `step_update`(`agent_response`의 `text_delta`, `tool` 단계) → `result`(`status`, `response`)를 낸다. |
+| 모델 | `agy models`가 `id<TAB>이름`을 준다. `gemini-4-neon-low`처럼 노력 수준이 붙은 ID는 `--effort`와 함께 쓸 수 없다. 기본 ID(`gemini-4-neon`) + `--effort low`는 동작한다. |
+| 인증 | 로그인 정보가 `~/.gemini/antigravity-cli`와 키체인에 함께 있다. 임시 `HOME`에서는 로그인되지 않는다. 로그인 전에는 `agy models`가 "Please sign in"을 낸다. 로그인은 `agy`를 인수 없이 터미널에서 실행해 한다. |
+| 도구 차단 | `--settings`는 `permissions`, `enableTerminalSandbox`만 받는다. `permissions.deny: ["*"]`는 파일을 읽었다(실패). `deny: ["read_file(*)", "read_file(/)", "write_file(*)", "command(*)", "mcp(*)", "read_url(*)"]`로는 파일 읽기·웹 열기·셸 실행 시도에서 도구 호출이 0건이었고 카나리아도 노출되지 않았다. |
+| 기타 | `--mode plan`은 `--disable-slash-commands`와 함께면 효과가 없다고 경고한다. 사용자 훅(`hooks.json`)과 `GEMINI.md`를 끄는 설정은 없다. 대화 기록은 `agy`가 자체 폴더에 남긴다. |
+
+### 결정
+
+- **실행:** `agy`를 Codex·Claude Code와 같은 비실시간 경로로 실행한다.
+  - 사용하는 인수: `--print=<가명처리본>`, `--output-format stream-json`, `--disable-slash-commands`, 위 거부 규칙의 `--settings`, `--print-timeout`
+  - 환경 변수는 POOKA의 제한된 CLI 환경을 쓴다.
+- **도구 시도 처리:** `tool` 단계가 하나라도 보이면 실행을 중단한다.
+- **모델:** 노력 수준 접미사를 묶어 모델 하나와 노력 수준 목록으로 보인다. 실행할 때는 `--model <기본 ID> --effort <수준>`을 쓴다.
+- **연결:** 앱 안 로그인 명령이 없으므로 **터미널에서 연결**(인수 없는 `agy`)만 둔다. 연결 해제 명령도 없어 버튼을 두지 않는다.
+- **알려진 한계(ADR에 기록):**
+  - 사용자 훅과 `GEMINI.md`가 실행에 적용될 수 있다. POOKA의 제한된 환경 변수에서는 Orca 상태 훅이 동작하지 않는다.
+  - 가명처리한 대화가 `agy` 대화 기록에 남는다.
+  - 실시간 입력과 페이지 읽기 도구는 지원하지 않는다.
+
 ## 작업 순서와 검증
 
 1. 완료: CI `harness`와 스모크 기대값 수정, 브라우저 진단.
