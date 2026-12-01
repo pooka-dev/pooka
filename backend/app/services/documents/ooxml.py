@@ -10,6 +10,7 @@ from zipfile import ZipFile
 from pydantic import ValidationError as ModelValidationError
 
 from app.core.exceptions import BadRequestError
+from app.schemas.documents import CheckpointCell
 from pipeline import workbook
 from pipeline.contracts import SCHEMA_VERSION, Scalar, Target
 from pipeline.contracts.workbook import WorkbookError, WorkbookReader, WorkbookStage
@@ -17,6 +18,7 @@ from pipeline.workbook import FIELD_LABELS as FIELD_LABELS
 from pipeline.workbook import MAIN as MAIN
 from pipeline.workbook import digest as digest
 from pipeline.workbook import same_value as same_value
+from pipeline.workbook.ooxml import ET, value_of
 
 
 @contextmanager
@@ -188,3 +190,75 @@ def inspect_target(data: bytes, sheet: str, address: str) -> Target:
 
 def patch(data: bytes, target: Target, value: Scalar) -> bytes:
     return patch_many(data, [(target, value)])
+
+
+def checkpoint_changes(before: bytes, after: bytes) -> tuple[list[CheckpointCell], bool]:
+    """Show changed cell values in two versions of the same workbook."""
+    if before == after:
+        return [], False
+    cells = []
+    incomplete = False
+    with _document_errors(), workbook.package(before) as current, workbook.package(after) as saved:
+        left_parts = set(current.namelist())
+        right_parts = set(saved.namelist())
+        changed = {
+            name for name in left_parts & right_parts if current.read(name) != saved.read(name)
+        }
+        incomplete = left_parts != right_parts
+        for sheet in workbook.xml(saved, "xl/workbook.xml").iter(MAIN + "sheet"):
+            name = sheet.get("name")
+            if not name:
+                continue
+            try:
+                part, previous = workbook.worksheet(saved, name)
+            except WorkbookError:
+                continue
+            if part not in changed:
+                continue
+            changed.remove(part)
+            _, latest = workbook.worksheet(current, name)
+            previous_cells = {c.get("r"): c for c in previous.iter(MAIN + "c") if c.get("r")}
+            latest_cells = {c.get("r"): c for c in latest.iter(MAIN + "c") if c.get("r")}
+            for address in sorted(
+                previous_cells.keys() | latest_cells.keys(), key=workbook.coordinate
+            ):
+                left, right = latest_cells.get(address), previous_cells.get(address)
+                if (
+                    left is not None
+                    and right is not None
+                    and ET.tostring(left) == ET.tostring(right)
+                ):
+                    continue
+                try:
+                    old = value_of(current, left) if left is not None else None
+                    new = value_of(saved, right) if right is not None else None
+                except WorkbookError:
+                    incomplete = True
+                    continue
+                if same_value(old, new):
+                    continue
+                if len(cells) == 100:
+                    return cells, True
+                cells.append(
+                    CheckpointCell(sheet=name, cell=address, current_value=old, restored_value=new)
+                )
+        incomplete = incomplete or bool(changed)
+    if not incomplete:
+        updates = [
+            (
+                Target(
+                    target_ref="checkpoint",
+                    sheet=cell.sheet,
+                    cell=cell.cell,
+                    expected_value=cell.current_value,
+                    formatted_value=None,
+                ),
+                cell.restored_value,
+            )
+            for cell in cells
+        ]
+        try:
+            workbook.verify_copy(before, after, updates)
+        except WorkbookError:
+            incomplete = True
+    return cells, incomplete

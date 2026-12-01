@@ -14,6 +14,7 @@ from app.core.config import settings
 from app.core.exceptions import NotFoundError
 from app.db.session import get_db_session
 from app.schemas.documents import (
+    CheckpointPreview,
     ColumnRuleInput,
     ColumnRuleRead,
     ColumnRuleRemovalInput,
@@ -192,6 +193,11 @@ async def approve(run_id: UUID, body: RunApprove, service: Service) -> Any:
 @router.post("/runs/{run_id}/reject", response_model=RunRead)
 async def reject(run_id: UUID, service: Service) -> Any:
     return await service.reject(run_id)
+
+
+@router.get("/runs/{run_id}/restore-preview", response_model=CheckpointPreview)
+async def preview_restore(run_id: UUID, service: Service) -> Any:
+    return await service.preview_restore(run_id)
 
 
 @router.post("/runs/{run_id}/restore", response_model=RunRead)

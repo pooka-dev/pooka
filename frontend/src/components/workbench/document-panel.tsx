@@ -16,6 +16,8 @@ import { DocumentInputs } from "./document-inputs";
 import { WorkbookEditor, type EditorRequest } from "./workbook-editor";
 import { HancomPreview } from "./hancom-preview";
 import { draftDownload } from "@/api/document-editor";
+import { VerifiedCellRow } from "./verified-cell-row";
+import { CheckpointRestore } from "./checkpoint-restore";
 import { ApprovedDocumentActions } from "./approved-document-actions";
 import {
   Notice,
@@ -80,7 +82,7 @@ function DocumentApprovalReview({
   roomId: string;
   reviewDisabled: boolean;
   approvalDisabled: boolean;
-  approve: (confirmUnverified: boolean) => Promise<void>;
+  approve: (confirmUnverified: boolean, selectedTargets?: string[]) => Promise<void>;
   refresh: () => Promise<unknown>;
   focusAfterApproval: () => void;
   open: boolean;
@@ -88,6 +90,7 @@ function DocumentApprovalReview({
 }) {
   const ui = useWorkspaceText();
   const action = useWorkbenchAction(refresh);
+  const [excluded, setExcluded] = useState<Set<string>>(() => new Set());
   const [ready, setReady] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [confirmUnverified, setConfirmUnverified] = useState(false);
@@ -95,7 +98,20 @@ function DocumentApprovalReview({
   const heading = useRef<HTMLHeadingElement>(null);
   const onReviewReady = useCallback(() => setReady(true), []);
   const staleNotice = action.error instanceof ApiError && action.error.code === "STALE_NOTICE";
-  const needsVerification = run.status === "REVIEW_REQUIRED";
+  const selected = run.changes.filter((change) => !excluded.has(change.target_ref));
+  const partial = selected.length !== run.changes.length;
+  const canSelect = !run.notice_run_id && !run.edit_revision_id && run.changes.length > 1;
+  const needsVerification = run.status === "REVIEW_REQUIRED" &&
+    (!partial || selected.some((change) => change.grounding === "unsupported"));
+  function toggle(targetRef: string) {
+    setConfirmUnverified(false);
+    setExcluded((previous) => {
+      const next = new Set(previous);
+      if (next.has(targetRef)) next.delete(targetRef);
+      else next.add(targetRef);
+      return next;
+    });
+  }
   useEffect(() => {
     if (!open) {
       setConfirmUnverified(false);
@@ -132,7 +148,10 @@ function DocumentApprovalReview({
         </header>
         <div className="min-w-0 space-y-3">
           {!ready && <p role="status">{ui("기록을 불러오고 있습니다…")}</p>}
-          <ReviewSurface run={run} onReady={onReviewReady} />
+          {canSelect && <p className={hintClass} role="status">{ui("{0}개 중 {1}개 반영", [run.changes.length, selected.length])}</p>}
+          <ReviewSurface run={run} onReady={onReviewReady} selection={canSelect ? {
+            excluded, toggle, disabled: action.isPending,
+          } : undefined} />
           {needsVerification && (
             <label className="text-body flex items-start gap-2">
               <input
@@ -169,12 +188,12 @@ function DocumentApprovalReview({
               size="decision"
               className="max-sm:min-h-11"
               disabled={
-                !ready || staleNotice || reviewDisabled || approvalDisabled || action.isPending || refreshing ||
+                !selected.length || !ready || staleNotice || reviewDisabled || approvalDisabled || action.isPending || refreshing ||
                 (needsVerification && !confirmUnverified)
               }
               onClick={() =>
                 action.mutate(async () => {
-                  await approve(confirmUnverified);
+                  await approve(confirmUnverified, partial ? selected.map((change) => change.target_ref) : undefined);
                   requestAnimationFrame(focusAfterApproval);
                 })
               }
@@ -219,7 +238,6 @@ function RunCard({
 }) {
   const ui = useWorkspaceText();
   const action = useWorkbenchAction(refresh);
-  const [confirm, setConfirm] = useState(false);
   const [savingCorrection, setSavingCorrection] = useState(false);
   const blockStaleEdit = editorDirty;
   const readyToApprove = run.status === "REVIEW_REQUIRED" || run.status === "DRAFT_READY";
@@ -253,8 +271,13 @@ function RunCard({
             {run.source_filename}
           </a>
         </p>}
-        <p className={hintClass}>{ui("기준 버전 ·")} {run.base_version_id}</p>
-        {run.status === "APPROVED" && <p className={hintClass}>{ui("확정 버전 ·")} {run.id.slice(0, 8)}</p>}
+        <ol aria-label={ui("문서 체크포인트")} className="text-meta text-muted-foreground flex flex-wrap gap-x-4 gap-y-1">
+          <li>{ui("작업 전")} · <span className="font-mono">{run.base_version_id.slice(0, 8)}</span></li>
+          {readyToApprove && <li>{ui("변경안")} · {ui("{0}개 변경", [run.changes.length])}</li>}
+          {run.status === "APPROVED" && <li aria-current={run.is_current ? "step" : undefined}>
+            {ui(run.is_current ? "현재 확정본" : "이전 확정본")} · <span className="font-mono">{run.draft_file_id?.slice(0, 8)}</span>
+          </li>}
+        </ol>
       </div>
       {run.notice_run_id && <ReturnToNotice room={roomId} runId={run.notice_run_id}/>}
       {run.diagnostics.length > 0 && (
@@ -268,6 +291,17 @@ function RunCard({
         </details>
       )}
       {!readyToApprove && <ReviewSurface run={run} />}
+      {!!run.excluded_changes?.length && (
+        <details className="text-body space-y-2">
+          <summary className={disclosureClass}>{ui("반영하지 않은 제안 {0}개", [run.excluded_changes.length])}</summary>
+          {run.proposal_file_id && <Button asChild size="sm" variant="outline">
+            <a href={draftDownload(roomId, run.id)} download>{ui("저장된 편집 사본 받기")}</a>
+          </Button>}
+          {run.excluded_changes.map((change) => (
+            <VerifiedCellRow key={change.target_ref} run={{ ...run, changes: [change] }} targetRef={change.target_ref} />
+          ))}
+        </details>
+      )}
       {run.status === "READY" && blockStaleEdit && <p role="status">{ui("셀 수정이 끝나면 새 AI 요청을 준비하세요.")}</p>}
       {run.status === "READY" && !blockStaleEdit && (
         <DraftEditor run={run} roomId={roomId} path={path} refresh={refresh} />
@@ -295,41 +329,27 @@ function RunCard({
             focusAfterApproval={focusAfterApproval}
             open={approvalOpen}
             onReviewChange={onReviewChange}
-            approve={(confirmUnverified) =>
+            approve={(confirmUnverified, selectedTargets) =>
               changeHead(() =>
                 apiClient.post(path + "/approve", {
                   base_version_id: run.base_version_id,
                   confirm_unverified: confirmUnverified,
+                  ...(selectedTargets && { selected_targets: selectedTargets }),
                 }),
               )
             }
           />
         </div>
       )}
-      {restore && (
-        <div className="space-y-2">
-          <label className="text-body flex items-start gap-2">
-            <input
-              type="checkbox"
-              className={checkboxClass}
-              checked={confirm}
-              onChange={(e) => setConfirm(e.target.checked)}
-            />{ui("이 버전을 새 확정본으로 복원합니다.")}
-          </label>
-          <Button
-            variant="outline"
-            size="decision"
-            disabled={blockStaleEdit || headChanging || !confirm || action.isPending}
-            onClick={() =>
-              action.mutate(() =>
-                changeHead(() =>
-                  apiClient.post(path + "/restore", { base_version_id: current?.draft_file_id }),
-                ),
-              )
-            }
-          >{ui("이 버전 복원")}
-          </Button>
-        </div>
+      {restore && current?.draft_file_id && (
+        <CheckpointRestore path={path} version={run} current={current}
+          disabled={blockStaleEdit || headChanging || action.isPending}
+          restore={(base, edit) => changeHead(async () => {
+            const result = await apiClient.post<DocumentRun>(path + "/restore", { base_version_id: base, expected_edit_revision_id: edit });
+            selectNewRun(result);
+          })}
+          refresh={refresh}
+        />
       )}
       <div className="flex flex-wrap gap-2">
         {run.status === "APPROVED" && run.draft_file_id ? (

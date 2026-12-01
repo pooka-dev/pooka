@@ -21,6 +21,7 @@ const allowed = {
     `${room}/documents/workbooks/${uuid}`,
     `${room}/documents/hancom/${uuid}/page/[0-9]{1,3}`,
     `${runs}/${uuid}`,
+    `${runs}/${uuid}/restore-preview`,
     `${runs}/${uuid}/(?:approved|draft)-file`,
     columns,
     monitors,
