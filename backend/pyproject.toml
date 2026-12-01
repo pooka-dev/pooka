@@ -1,6 +1,6 @@
 [project]
 name = "pooka"
-version = "0.1.1"
+version = "0.1.2"
 description = "The local API and document agent runtime for pooka"
 requires-python = ">=3.12"
 license = "MIT AND Apache-2.0"

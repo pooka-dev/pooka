@@ -1737,7 +1737,7 @@ wheels = [
 
 [[package]]
 name = "pooka"
-version = "0.1.1"
+version = "0.1.2"
 source = { editable = "." }
 dependencies = [
     { name = "a2ui-agent-sdk" },

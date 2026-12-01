@@ -3,7 +3,7 @@
   "productName": "pooka",
   "description": "Local document and monitoring workspace",
   "author": "pooka contributors",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "main": "main.cjs",
   "scripts": {
