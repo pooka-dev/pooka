@@ -1508,5 +1508,18 @@
   "변경할 셀 선택": "Choose cells to change",
   "AI에 보낼 때 탐지한 개인정보를 기기에서 가리고, 전송 내용을 먼저 보여줍니다.": "Before sending to AI, detected personal data is masked on this device and you can review what will be sent.",
   "가명 사본 만들기 · 선택 사항": "Create a masked copy · optional",
-  "새 변경안 준비": "Prepare another change"
+  "새 변경안 준비": "Prepare another change",
+  "시작 가이드 열기": "Open setup guide",
+  "시작 가이드": "Setup guide",
+  "2/2 · 브라우저 설정": "2/2 · Set up your browser",
+  "1/2 · Claude Code 또는 Codex 연결": "1/2 · Connect Claude Code or Codex",
+  "POOKA는 ego lite를 권장합니다. 웹 예약에 필요한 브라우저입니다. 로그인이 필요한 업무 사이트에는 ego lite에서 직접 로그인하세요.": "POOKA recommends ego lite for scheduled web tasks, which require this browser. Sign in to your work sites directly in ego lite.",
+  "이 컴퓨터에 Claude Code 또는 Codex를 설치하고 사용 중인 계정으로 로그인하세요. 둘 중 하나만 연결하면 채팅을 시작할 수 있습니다.": "Install Claude Code or Codex on this computer and sign in with your existing account. You only need one to start chatting.",
+  "계정 연결됨": "Account connected",
+  "가이드 마치기": "Finish guide",
+  "브라우저 설정으로": "Continue to browser setup",
+  "이전": "Back",
+  "터미널에서 claude auth login으로 로그인하세요.": "In your terminal, run claude auth login to sign in.",
+  "터미널에서 codex login으로 로그인하세요.": "In your terminal, run codex login to sign in.",
+  "실행기 버전과 계정 연결을 확인하세요.": "Check the installed version and account connection."
 }

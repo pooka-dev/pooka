@@ -26,6 +26,7 @@ import { MissedSchedules, useMissedSchedules } from "@/components/workbench/miss
 import { FilePreviewPanel, WorkspaceDiscardPanel } from "./file-preview-panel";
 import { WorkspaceFiles } from "./workspace-files";
 import { SourcesPanel } from "./sources-panel";
+import { DesktopSetupGuide } from "@/components/workbench/desktop-setup-guide";
 import { ChatEmptyState } from "./chat-empty-state";
 import { ConversationSidebar } from "./conversation-sidebar";
 import { PaneDivider } from "./pane-divider";
@@ -381,6 +382,7 @@ export function ChatContainer({
                   )}
                 </div>
               </header>
+              <DesktopSetupGuide />
               {scriptedDemo ? (
                 <ScriptedDemoThread>{documentEntry}</ScriptedDemoThread>
               ) : (

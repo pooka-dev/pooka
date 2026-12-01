@@ -6,7 +6,6 @@ import os
 import secrets
 import socket
 import sys
-from datetime import UTC, datetime
 from pathlib import Path
 from threading import Thread
 
@@ -71,7 +70,6 @@ async def main():
             user = User(
                 email=email,
                 full_name="내 작업 공간",
-                onboarding_completed_at=datetime.now(UTC),
             )
             db.add(user)
             await db.flush()

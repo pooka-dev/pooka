@@ -4,6 +4,7 @@ import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowUp, ArrowDown } from "lucide-react";
+import { DesktopSetupGuide } from "./desktop-setup-guide";
 import { StoragePanel } from "./storage-panel";
 import { LocalModelPanel } from "./local-model-panel";
 import { AliasPanel } from "./alias-panel";
@@ -154,6 +155,7 @@ export function RuntimePanel({ roomId }: { roomId?: string }) {
   const runActive = useCliRunGuardStore((state) => state.busy);
   return (
     <div className="space-y-4">
+      {!roomId && <DesktopSetupGuide settings />}
       <section className={sectionClass}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-heading font-semibold">{ui("실행 환경 점검")}</h3>
