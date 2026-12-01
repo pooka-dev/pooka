@@ -112,6 +112,7 @@ async def _stream_local_cli(
 
 _codex = partial(_stream_local_cli, "codex")
 _claude = partial(_stream_local_cli, "claude")
+_agy = partial(_stream_local_cli, "agy")
 
 
 def _workdir_root() -> Path:
@@ -308,7 +309,7 @@ async def stream_cli(
         ):
             stream = RestoredStream(vault)
             with room_workdir(room) as cwd:
-                runner = _codex if request.engine == "codex" else _claude
+                runner = {"codex": _codex, "claude": _claude, "agy": _agy}[request.engine]
                 chunks = []
                 total = 0
                 feed = open_feed(

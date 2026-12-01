@@ -24,7 +24,9 @@ describe("authenticated workbench forwarding", () => {
     ).toBeUndefined();
   });
   it("lets the app connect and disconnect only the supported CLI accounts", () => {
-    for (const engine of ["codex", "claude"]) {
+    for (const engine of ["codex", "claude", "agy"]) {
+      const terminal = ["runtime", "cli-accounts", engine, "terminal"];
+      expect(workbenchBackendPath("POST", terminal)).toBe("/api/v1/" + terminal.join("/"));
       const login = ["runtime", "cli-accounts", engine, "login"];
       for (const method of ["GET", "POST", "DELETE"]) {
         expect(workbenchBackendPath(method, login)).toBe("/api/v1/" + login.join("/"));

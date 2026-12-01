@@ -122,7 +122,7 @@ interface CliThreadProps {
 }
 
 /** The runner name a response shows, independent of the doctor's longer labels. */
-const RUNNER_LABEL: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
+const RUNNER_LABEL: Record<string, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
 const runnerLabel = (engine: string) => RUNNER_LABEL[engine] ?? engine;
 
 /** Chat-side state of the latest attempt. `accepted` waits for the server's run id. */
@@ -186,7 +186,7 @@ export function CliThread({
     retry: false,
   });
   const candidates = orderedRuntimes(doctor.data, "chat").filter(
-    (r) => r.id === "claude" || r.id === "codex",
+    (r) => isCliAccount(r.id),
   );
   const historyError = openedRoom && !history.data && history.error;
   if ((openedRoom && history.isPending) || historyError) {
@@ -827,7 +827,7 @@ function InteractiveThread({
                         ? ui("실행 환경을 확인하지 못했습니다.")
                         : engine
                           ? ui("{0}를 사용할 수 없습니다.", [runnerLabel(engine)])
-                          : ui("Claude Code 또는 Codex를 연결하면 채팅을 시작할 수 있습니다.")}
+                          : ui("Claude Code, Codex 또는 Antigravity CLI를 연결하면 채팅을 시작할 수 있습니다.")}
                     </p>
                     {engines
                       .filter((r) => !r.available)

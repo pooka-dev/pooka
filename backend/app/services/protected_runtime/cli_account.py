@@ -42,12 +42,25 @@ _SIGN_IN_HOSTS: dict[CliEngine, frozenset[str]] = {
 }
 _URL = re.compile(r"https://[^\s\"'<>\x1b]+")
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-_LABELS: dict[CliEngine, str] = {"codex": "Codex", "claude": "Claude Code"}
+_LABELS: dict[CliEngine, str] = {
+    "codex": "Codex",
+    "claude": "Claude Code",
+    "agy": "Antigravity CLI",
+}
 # What the terminal button runs: the same sign-in, shown to the user in their own terminal.
 _TERMINAL_ARGS: dict[CliEngine, tuple[str, ...]] = {
     "codex": ("login",),
     "claude": ("auth", "login", "--claudeai"),
+    # Antigravity CLI signs in when it starts without arguments.
+    "agy": (),
 }
+
+
+def _terminal_only(engine: CliEngine) -> None:
+    if engine == "agy":
+        raise ValidationError(
+            message="Antigravity CLI는 터미널에서 연결하세요.", details={"engine": engine}
+        )
 
 
 def _terminal_command(binary: str, args: tuple[str, ...]) -> list[str]:
@@ -192,6 +205,7 @@ class CliAccountService:
             return await self._start_login(engine)
 
     async def _start_login(self, engine: CliEngine) -> CliAccountStatus:
+        _terminal_only(engine)
         current = _LOGINS.get(engine)
         if current is not None and current.state == "waiting":
             return _status(engine)
@@ -275,6 +289,7 @@ class CliAccountService:
         return _status(engine)
 
     async def logout(self, engine: CliEngine) -> CliAccountStatus:
+        _terminal_only(engine)
         binary = _executable(engine)
         await _cancel(engine)
         with tempfile.TemporaryDirectory(prefix="pooka-logout-") as cwd:

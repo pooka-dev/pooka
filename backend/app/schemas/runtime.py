@@ -2,7 +2,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-CliEngine = Literal["codex", "claude"]
+CliEngine = Literal["codex", "claude", "agy"]
 CliEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
 CliModelId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")]
 

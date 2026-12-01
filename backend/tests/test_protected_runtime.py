@@ -583,8 +583,9 @@ async def test_real_sqlite_room_alias_and_priorities_survive_restart_and_do_not_
             assert await room_dictionary(db, other.id) == ({}, {})
             assert (await read_priorities(db, a.id))["document"] == ["claude", "local"]
             assert (await read_priorities(db, b.id))["document"][0] == "local"
-            assert (await read_priorities(db, b.id))["chat"] == ["claude", "codex"]
-            assert (await read_priorities(db, a.id))["chat"] == ["codex", "claude"]
+            assert (await read_priorities(db, b.id))["chat"] == ["claude", "codex", "agy"]
+            # A runner added after the order was saved follows the saved ones.
+            assert (await read_priorities(db, a.id))["chat"] == ["codex", "claude", "agy"]
             assert await cli.recent_cli_turns(db, room.id) == [
                 (str(i), str(i)) for i in range(1, 4)
             ]
@@ -1779,7 +1780,9 @@ def test_restore_accepts_markdown_forms_of_an_issued_token(shape, monkeypatch):
         assert "김가람" in restored and token[1:-1] not in restored
         for cut in range(len("담당자는 "), len(answer)):
             stream = RestoredStream(vault)
-            assert stream.feed(answer[:cut]) + stream.feed(answer[cut:]) + stream.finish() == restored
+            assert (
+                stream.feed(answer[:cut]) + stream.feed(answer[cut:]) + stream.finish() == restored
+            )
 
 
 @pytest.mark.parametrize(

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import uuid4
 
-CliEngine = Literal["codex", "claude"]
+CliEngine = Literal["codex", "claude", "agy"]
 CliStatus = Literal["sent", "ready"]
 
 
@@ -237,8 +237,66 @@ async def codex_session(
     raise LocalCliError(f"Codex와 계정 모델 목록을 갱신해 {model} 접근을 확인하세요.")
 
 
+# Antigravity CLI tools are refused by permission rule; `deny: ["*"]` alone still let it read files.
+_AGY_SETTINGS = json.dumps(
+    {
+        "permissions": {
+            "deny": [
+                "read_file(*)",
+                "read_file(/)",
+                "write_file(*)",
+                "command(*)",
+                "mcp(*)",
+                "read_url(*)",
+            ]
+        },
+        "enableTerminalSandbox": True,
+    }
+)
+_AGY_EFFORT = re.compile(
+    r"(?P<model>[a-z0-9][a-z0-9.-]{0,100}?)-(?P<effort>low|medium|high|xhigh|max)"
+)
+
+
+def agy_catalog(listing: str) -> list[dict[str, Any]]:
+    """Group `agy models` lines (`id<TAB>name`) by model, with the effort suffixes as levels."""
+    rows: dict[str, dict[str, Any]] = {}
+    for line in listing.splitlines():
+        model_id, _, name = line.partition("\t")
+        match = _AGY_EFFORT.fullmatch(model_id.strip())
+        if not match:
+            continue
+        row = rows.setdefault(
+            match["model"],
+            {
+                "model": match["model"],
+                "displayName": re.sub(r"\s*\([^)]*\)$", "", name.strip()),
+                "efforts": [],
+            },
+        )
+        row["efforts"].append(match["effort"])
+    order = ("low", "medium", "high", "xhigh", "max")
+    for row in rows.values():
+        row["efforts"] = sorted(row["efforts"], key=order.index)
+    return list(rows.values())
+
+
+async def _agy_models(binary: str, cwd: str) -> list[dict[str, Any]]:
+    async with open_cli_process(binary, ["models"], cwd) as proc:
+        assert proc.stdin is not None and proc.stdout is not None
+        proc.stdin.close()
+        output = await proc.stdout.read(MAX_OUTPUT)
+        await proc.wait()
+    text = output.decode(errors="replace")
+    if proc.returncode != 0 or "sign in" in text.lower():
+        raise LocalCliError("Antigravity CLI에 로그인하세요.")
+    return agy_catalog(text)
+
+
 async def discover_cli_models(engine: CliEngine, binary: str) -> list[dict[str, Any]]:
     with tempfile.TemporaryDirectory(prefix="pooka-cli-catalog-") as cwd:
+        if engine == "agy":
+            return await _agy_models(binary, cwd)
         if engine == "codex":
             async with _codex_connection(binary, cwd) as proc:
                 return [row async for row in _codex_models(proc)]
@@ -285,6 +343,70 @@ async def discover_cli_models(engine: CliEngine, binary: str) -> list[dict[str, 
                         ]
                     break
     raise LocalCliError("Claude Code 모델 목록을 읽을 수 없습니다.")
+
+
+async def _agy(
+    binary: str,
+    cwd: str,
+    text: str,
+    effort: str,
+    model: str,
+    on_status: Callable[[CliStatus], None],
+) -> AsyncGenerator[str]:
+    """One text-only Antigravity CLI turn: every tool is refused and any tool step ends the run."""
+    opts = [
+        f"--print={text}",
+        "--output-format",
+        "stream-json",
+        "--disable-slash-commands",
+        "--print-timeout",
+        "110s",
+        "--settings",
+        _AGY_SETTINGS,
+        "--model",
+        model,
+        "--effort",
+        effort,
+    ]
+    async with open_cli_process(binary, opts, cwd) as proc:
+        assert proc.stdin is not None
+        proc.stdin.close()
+        on_status("sent")
+        pieces: list[str] = []
+        emitted = 0
+        for _ in range(8192):
+            frame, _ = await _read(proc)
+            event = frame.get("event")
+            if event == "init":
+                if _mapping(frame.get("init")).get("model") != model:
+                    raise LocalCliError("Antigravity CLI가 선택한 모델을 확인할 수 없습니다.")
+                on_status("ready")
+                continue
+            if event == "step_update":
+                step = _mapping(frame.get("step_update"))
+                if step.get("step_type") == "tool":
+                    raise LocalCliError("Antigravity CLI가 도구를 쓰려 해 실행을 중단했습니다.")
+                delta = step.get("text_delta")
+                if step.get("step_type") == "agent_response" and isinstance(delta, str) and delta:
+                    emitted += len(delta)
+                    if emitted > MAX_OUTPUT:
+                        raise LocalCliError()
+                    pieces.append(delta)
+                    yield delta
+                continue
+            if event == "result":
+                result = _mapping(frame.get("result"))
+                final = result.get("response")
+                if result.get("status") != "SUCCESS" or not isinstance(final, str):
+                    raise LocalCliError("Antigravity CLI 실행을 완료하지 못했습니다.")
+                if not final.startswith("".join(pieces)):
+                    raise LocalCliError(
+                        "Antigravity CLI의 최종 응답이 수신한 내용과 일치하지 않습니다."
+                    )
+                if suffix := final[emitted:]:
+                    yield suffix
+                return
+        raise LocalCliError()
 
 
 async def _codex(
@@ -950,6 +1072,8 @@ async def stream_local_cli(
     output: AsyncGenerator[ClaudeEvent]
     if engine == "codex":
         output = _codex(binary, cwd, approved_text, effort, model, on_status, fast)
+    elif engine == "agy" and not fast:
+        output = _agy(binary, cwd, approved_text, effort, model, on_status)
     elif engine == "claude" and not fast:
         output = _claude(binary, cwd, approved_text, effort, model, on_status, None)
     else:

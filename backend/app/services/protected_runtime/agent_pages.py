@@ -75,7 +75,9 @@ async def read_for_agent(
     except ValidationError as exc:
         return _failure(identifier, url, "error", exc.message)
     except (SQLAlchemyError, OSError):
-        return _failure(identifier, url, "error", "브라우저 설정을 읽지 못해 페이지를 읽지 않았습니다.")
+        return _failure(
+            identifier, url, "error", "브라우저 설정을 읽지 못해 페이지를 읽지 않았습니다."
+        )
     browser = "Chrome" if result.browser == "chrome" else "ego lite"
     if result.status in {"WAITING_AUTH", "WAITING_CAPTCHA"}:
         need = "로그인" if result.status == "WAITING_AUTH" else "보안 확인"

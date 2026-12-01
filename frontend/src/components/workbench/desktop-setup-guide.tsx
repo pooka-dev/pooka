@@ -58,15 +58,15 @@ export function DesktopSetupGuide({ settings = false }: { settings?: boolean }) 
     </Button>
   );
 
-  const rows = doctor.data?.runtimes.filter(r => browserStep ? r.id === browser : r.id === "claude" || r.id === "codex");
+  const rows = doctor.data?.runtimes.filter(r => browserStep ? r.id === browser : isCliAccount(r.id));
   return (
     <section aria-label={ui("시작 가이드")} className="max-h-[50dvh] shrink-0 space-y-3 overflow-y-auto border-b bg-card p-4">
       <h2 ref={title} tabIndex={-1} className="text-heading font-semibold">
-        {browserStep ? ui("2/2 · 브라우저 설정") : ui("1/2 · Claude Code 또는 Codex 연결")}
+        {browserStep ? ui("2/2 · 브라우저 설정") : ui("1/2 · 채팅 실행기 연결")}
       </h2>
       <p className="text-body">{browserStep
         ? ui("웹 예약에는 ego lite를 권장합니다. 새 브라우저 프로필에서는 업무 사이트마다 처음 한 번 직접 로그인하세요. 로그인이 만료되면 해당 회차가 기다립니다.")
-        : ui("이 컴퓨터에 Claude Code 또는 Codex를 설치한 뒤 연결을 누르고 브라우저에서 사용 중인 계정으로 로그인하세요. 둘 중 하나만 연결하면 채팅을 시작할 수 있습니다.")}</p>
+        : ui("이 컴퓨터에 Claude Code, Codex 또는 Antigravity CLI를 설치한 뒤 연결을 누르고 사용 중인 계정으로 로그인하세요. 하나만 연결하면 채팅을 시작할 수 있습니다.")}</p>
       {browserStep && <MonitorBrowserSelect value={browser} onChange={setChoice} />}
       {browserStep && analytics.status?.available && analytics.status.consent === null && (
         <div className="space-y-1">

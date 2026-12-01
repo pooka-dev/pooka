@@ -1,6 +1,6 @@
 import { apiClient } from "@/lib/api-client";
 
-export type CliAccountEngine = "codex" | "claude";
+export type CliAccountEngine = "codex" | "claude" | "agy";
 
 export interface CliAccountStatus {
   engine: CliAccountEngine;

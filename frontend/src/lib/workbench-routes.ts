@@ -4,7 +4,7 @@ const runs = `${room}/documents/runs`;
 const columns = `${runs}/${uuid}/column-rules`;
 const column = `${columns}/[a-fA-F0-9]{32}`;
 const monitors = `${room}/monitors`;
-const cliLogin = "runtime/cli-accounts/(?:codex|claude)/login";
+const cliLogin = "runtime/cli-accounts/(?:codex|claude|agy)/login";
 
 // Only these operations may receive the session's bearer token from this proxy.
 const allowed = {
@@ -42,7 +42,7 @@ const allowed = {
     "analytics/page-views",
     cliLogin,
     "runtime/cli-accounts/claude/login/code",
-    "runtime/cli-accounts/(?:codex|claude)/terminal",
+    "runtime/cli-accounts/(?:codex|claude|agy)/terminal",
     "pages",
     `runtime/rooms/${uuid}/alias-candidates`,
     `runtime/rooms/${uuid}/cli-input-plan`,
@@ -73,7 +73,7 @@ const allowed = {
     "storage",
   ],
   PATCH: [`${monitors}/${uuid}/notices`, `${monitors}/${uuid}`, `${monitors}/${uuid}/runs/${uuid}/checklist/(?:[0-9]|1[0-9])`],
-  DELETE: [cliLogin, "runtime/cli-accounts/(?:codex|claude)", `${room}/documents/workbooks/${uuid}/edits/${uuid}`, column, `pages/${uuid}`, `runtime/rooms/${uuid}/aliases`, `${monitors}/${uuid}`, `${monitors}/proposals/${uuid}`],
+  DELETE: [cliLogin, "runtime/cli-accounts/(?:codex|claude|agy)", `${room}/documents/workbooks/${uuid}/edits/${uuid}`, column, `pages/${uuid}`, `runtime/rooms/${uuid}/aliases`, `${monitors}/${uuid}`, `${monitors}/proposals/${uuid}`],
 };
 const routes = new Map(
   Object.entries(allowed).map(([method, paths]) => [

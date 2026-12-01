@@ -21,7 +21,7 @@ manager = AgentConnectionManager()
 
 @router.get("/agent/models", response_model=AgentModelsResponse)
 async def list_models() -> dict[str, Any]:
-    """Legacy discovery endpoint for the two subscription chat runners."""
+    """Legacy discovery endpoint for the subscription chat runners' default models."""
     return {"default": CLI_MODELS["claude"], "models": list(CLI_MODELS.values())}
 
 

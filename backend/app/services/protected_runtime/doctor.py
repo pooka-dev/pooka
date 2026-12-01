@@ -32,6 +32,7 @@ from pipeline.runtime.cli import codex_efforts, codex_supports_fast, discover_cl
 _CATALOG = {
     "claude": ("Claude Code", "claude", "https://code.claude.com/docs/en/setup"),
     "codex": ("Codex CLI", "codex", "https://developers.openai.com/codex/cli/"),
+    "agy": ("Antigravity CLI", "agy", "https://antigravity.google/"),
     "chrome": ("Google Chrome", "chrome", "https://www.google.com/chrome/"),
     "ego-lite": ("ego lite", "ego-browser", "https://lite.ego.app/"),
 }
@@ -53,11 +54,17 @@ async def _model_catalog(engine: CliEngine, executable: str) -> list[RuntimeMode
     models = []
     seen = set()
     for row in rows:
+        efforts: object
         if engine == "codex":
             key = row.get("model")
             efforts = codex_efforts(row)
             default = row.get("isDefault") is True
             default_effort = row.get("defaultReasoningEffort")
+        elif engine == "agy":
+            key = row.get("model")
+            efforts = row.get("efforts")
+            default = key == CLI_MODELS["agy"]
+            default_effort = "medium"
         else:
             value = row.get("value")
             key = row.get("resolvedModel", value) if value != "default" else value
@@ -244,6 +251,35 @@ async def _cli(
                 )
                 return base
             base.auth = "configured"
+        elif engine == "agy":
+            _, help_text = await _probe(path, "--help")
+            if any(
+                flag not in help_text
+                for flag in (
+                    "--output-format",
+                    "--settings",
+                    "--effort",
+                    "--disable-slash-commands",
+                    "--print-timeout",
+                )
+            ):
+                base.protocol = "unsupported"
+                base.detail = (
+                    "CLI 프로토콜이 호환되지 않습니다. 공식 CLI를 최신 버전으로 업데이트하세요."
+                )
+                return base
+            base.protocol = "ready"
+            # `agy models` is the only sign-in check; it also lists the models.
+            try:
+                base.models = await _model_catalog("agy", path)
+            except (LocalCliError, TimeoutError):
+                base.auth = "not_configured"
+                base.detail = (
+                    "Antigravity CLI 계정 연결이 필요합니다. 터미널에서 연결을 눌러 로그인하세요."
+                )
+                return base
+            base.auth = "configured"
+            base.model = next((model.id for model in base.models if model.default), None)
         elif engine == "claude":
             match = re.search(r"\b(\d+)\.(\d+)\.(\d+)\b", version)
             if code or not match or tuple(map(int, match.groups())) < (2, 1, 280):
@@ -419,7 +455,8 @@ async def check_cli(request: CliRequest) -> str:
         raise ExternalServiceError(message="Fast 속도를 지원하는 Codex 모델을 선택하세요.")
     if request.model is not None:
         try:
-            models = await _model_catalog(request.engine, path)
+            # The Antigravity check already listed its models to confirm the sign-in.
+            models = state.models or await _model_catalog(request.engine, path)
         except (LocalCliError, OSError, TimeoutError, ValueError) as exc:
             raise ExternalServiceError(message="실행기의 모델 목록을 확인할 수 없습니다.") from exc
         if not any(

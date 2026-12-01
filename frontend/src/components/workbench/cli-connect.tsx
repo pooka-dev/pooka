@@ -12,8 +12,11 @@ import { cn } from "@/lib/utils";
 import { Notice, safeLink, type RuntimeInfo } from "./shared";
 
 export function isCliAccount(id: string): id is CliAccountEngine {
-  return id === "codex" || id === "claude";
+  return id === "codex" || id === "claude" || id === "agy";
 }
+
+/** Antigravity CLI has no separate sign-in or sign-out command, so it connects only in the terminal. */
+const terminalOnly = (id: CliAccountEngine) => id === "agy";
 
 /**
  * Connects one installed CLI to the user's subscription account. The CLI's own sign-in opens the
@@ -38,6 +41,7 @@ export function CliConnect({ runtime, allowDisconnect = false, className }: {
   const signInUrl = waiting ? safeLink(login.url) : undefined;
   const installUrl = safeLink(runtime.install_url);
   const unsupported = runtime.protocol === "unsupported";
+  const inApp = !terminalOnly(runtime.id);
   const busy = account.start.isPending || account.cancel.isPending || account.submitCode.isPending
     || account.terminal.isPending || account.disconnect.isPending;
   const { recheck } = account;
@@ -85,19 +89,23 @@ export function CliConnect({ runtime, allowDisconnect = false, className }: {
             </Button>
           </>
         ) : runtime.available ? (
-          allowDisconnect && (
+          allowDisconnect && (inApp ? (
             <Button ref={disconnectButton} type="button" size="compact" variant="ghost" disabled={busy}
               onClick={() => { account.disconnect.reset(); setConfirming(true); }}>
               {ui("연결 해제")}
             </Button>
-          )
+          ) : (
+            <span className="text-meta text-muted-foreground">{ui("{0}의 로그인 해제는 {0}에서 직접 하세요.", [runtime.label])}</span>
+          ))
         ) : runtime.installed && !unsupported ? (
           <>
-            <Button ref={connectButton} type="button" size="compact" variant="outline" disabled={busy}
-              onClick={() => account.start.mutate(undefined, { onSuccess: () => focusSoon(cancelButton) })}>
-              {login?.state === "failed" ? ui("다시 연결") : ui("{0} 연결", [runtime.label])}
-            </Button>
-            <Button type="button" size="compact" variant="ghost" disabled={busy}
+            {inApp && (
+              <Button ref={connectButton} type="button" size="compact" variant="outline" disabled={busy}
+                onClick={() => account.start.mutate(undefined, { onSuccess: () => focusSoon(cancelButton) })}>
+                {login?.state === "failed" ? ui("다시 연결") : ui("{0} 연결", [runtime.label])}
+              </Button>
+            )}
+            <Button type="button" size="compact" variant={inApp ? "ghost" : "outline"} disabled={busy}
               title={ui("운영체제 터미널을 열고 {0}의 공식 로그인 명령을 실행합니다.", [runtime.label])}
               onClick={() => account.terminal.mutate(undefined, { onSuccess: () => setTerminalSince(Date.now()) })}>
               <SquareTerminal aria-hidden="true" />{ui("터미널에서 연결")}

@@ -1510,7 +1510,6 @@
   "시작 가이드 열기": "Open setup guide",
   "시작 가이드": "Setup guide",
   "2/2 · 브라우저 설정": "2/2 · Set up your browser",
-  "1/2 · Claude Code 또는 Codex 연결": "1/2 · Connect Claude Code or Codex",
   "POOKA는 ego lite를 권장합니다. 웹 예약에 필요한 브라우저입니다. 로그인이 필요한 업무 사이트에는 ego lite에서 직접 로그인하세요.": "POOKA recommends ego lite for scheduled web tasks, which require this browser. Sign in to your work sites directly in ego lite.",
   "이 컴퓨터에 Claude Code 또는 Codex를 설치하고 사용 중인 계정으로 로그인하세요. 둘 중 하나만 연결하면 채팅을 시작할 수 있습니다.": "Install Claude Code or Codex on this computer and sign in with your existing account. You only need one to start chatting.",
   "계정 연결됨": "Account connected",
@@ -1641,7 +1640,6 @@
   "{0} 연결을 해제할까요?": "Disconnect {0}?",
   "이 기기의 {0} 로그인이 해제됩니다. 터미널과 다른 앱에서 {0}를 쓰려면 다시 로그인해야 합니다.": "This signs {0} out on this device. Terminals and other apps that use {0} need to sign in again.",
   "다른 실행기 연결": "Connect another runner",
-  "이 컴퓨터에 Claude Code 또는 Codex를 설치한 뒤 연결을 누르고 브라우저에서 사용 중인 계정으로 로그인하세요. 둘 중 하나만 연결하면 채팅을 시작할 수 있습니다.": "Install Claude Code or Codex on this computer, choose Connect and sign in with your account in the browser. You only need one to start chatting.",
   "Codex 로그인을 마치지 못했습니다. 다시 연결하세요.": "Codex sign-in didn't finish. Connect again.",
   "Claude Code 로그인을 마치지 못했습니다. 다시 연결하세요.": "Claude Code sign-in didn't finish. Connect again.",
   "로그인 시간이 지났습니다. 다시 연결하세요.": "Sign-in timed out. Connect again.",
@@ -1651,7 +1649,6 @@
   "로그인 코드": "Sign-in code",
   "코드 보내기": "Send code",
   "로그인 코드를 보낼 수 없습니다. 연결을 다시 시작하세요.": "The sign-in code can't be sent. Start connecting again.",
-  "Claude Code 또는 Codex를 연결하면 채팅을 시작할 수 있습니다.": "Connect Claude Code or Codex to start chatting.",
   "페이지가 제한 시간 안에 열리지 않았습니다. 잠시 후 다시 읽으세요.": "The page didn't open in time. Read it again in a moment.",
   "ego lite에 사용할 프로필이 없습니다. ego lite에서 프로필을 만든 뒤 다시 읽으세요.": "ego lite has no profile to use. Create a profile in ego lite, then read again.",
   "{0}을 시작하지 못했습니다. 설정 → 실행 환경에서 브라우저를 확인하세요.": "{0} couldn't start. Check the browser in Settings → Runtime.",
@@ -1679,5 +1676,9 @@
   "터미널에서 연결": "Connect in Terminal",
   "운영체제 터미널을 열고 {0}의 공식 로그인 명령을 실행합니다.": "Opens your system terminal and runs the official {0} sign-in command.",
   "터미널에서 {0} 로그인을 마치면 자동으로 확인합니다.": "Finish signing in to {0} in the terminal and POOKA checks it automatically.",
-  "터미널을 열지 못했습니다. 터미널에서 직접 로그인하세요.": "The terminal couldn't open. Sign in from a terminal yourself."
+  "터미널을 열지 못했습니다. 터미널에서 직접 로그인하세요.": "The terminal couldn't open. Sign in from a terminal yourself.",
+  "1/2 · 채팅 실행기 연결": "1/2 · Connect a chat runner",
+  "이 컴퓨터에 Claude Code, Codex 또는 Antigravity CLI를 설치한 뒤 연결을 누르고 사용 중인 계정으로 로그인하세요. 하나만 연결하면 채팅을 시작할 수 있습니다.": "Install Claude Code, Codex or Antigravity CLI on this computer, choose Connect and sign in with your account. You only need one to start chatting.",
+  "Claude Code, Codex 또는 Antigravity CLI를 연결하면 채팅을 시작할 수 있습니다.": "Connect Claude Code, Codex or Antigravity CLI to start chatting.",
+  "{0}의 로그인 해제는 {0}에서 직접 하세요.": "Sign out of {0} from {0} itself."
 }
