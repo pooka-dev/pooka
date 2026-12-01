@@ -54,24 +54,24 @@ afterEach(() => {
   fetchSpy = null;
 });
 
-it("opens a titled read-only modal on narrow rooms and renders output as plain text", async () => {
+it("opens a titled read-only pane and renders output as plain text", async () => {
   const onClose = vi.fn();
   render(<Panel value={state()} onClose={onClose} />);
-  const dialog = await screen.findByRole("dialog", { name: "Claude Code 터미널 출력" });
+  const dialog = await screen.findByRole("complementary", { name: "Claude Code 터미널 출력" });
   expect(dialog).toHaveTextContent("납품 공지 확인 · 읽기 전용");
   expect(dialog).toHaveTextContent("<b>굵게</b> 아님");
   expect(dialog.querySelector("b")).toBeNull();
   expect(dialog).toHaveTextContent("POOKA 상태");
   expect(dialog).toHaveTextContent("CLI 출력");
   expect(dialog).toHaveTextContent("중지하려면 닫고 채팅에서 ‘실행 중지’를 누르세요.");
-  expect(screen.getByRole("button", { name: "터미널 출력 닫기" })).toHaveFocus();
+  expect(dialog.querySelector('[data-focus="output"]')).toHaveFocus();
   fireEvent.keyDown(dialog, { key: "Escape" });
   expect(onClose).toHaveBeenCalled();
 });
 
 it("separates a lost viewer connection from the run and offers to reconnect", async () => {
   render(<Panel value={state({ observer: "disconnected" })} />);
-  const dialog = await screen.findByRole("dialog");
+  const dialog = await screen.findByRole("complementary");
   expect(dialog).toHaveTextContent("출력 연결이 끊겼습니다 · 마지막 확인한 출력");
   expect(dialog).toHaveTextContent("채팅에서는 계속 실행 중입니다.");
   expect(screen.getByRole("button", { name: "이 실행의 출력 다시 연결" })).toBeInTheDocument();
@@ -89,7 +89,7 @@ it("shows CLI completion apart from a failed save and marks missed output", asyn
       chatActive={false}
     />,
   );
-  const dialog = await screen.findByRole("dialog");
+  const dialog = await screen.findByRole("complementary");
   expect(dialog).toHaveTextContent("CLI 응답 완료 · 답변을 저장하지 못했습니다");
   expect(dialog).toHaveTextContent("채팅 답변을 저장하지 못했습니다.");
   expect(dialog).toHaveTextContent("중간 출력 일부를 받지 못했습니다.");

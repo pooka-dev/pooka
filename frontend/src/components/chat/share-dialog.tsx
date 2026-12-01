@@ -6,13 +6,7 @@ import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { Copy, Link2, Loader2, Trash2, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { ChatDetailPanel } from "./chat-detail-panel";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -113,22 +107,15 @@ export function ShareDialog({
     }
   };
 
+  if (!open) return null;
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        className="w-[calc(100%-2rem)] sm:max-w-md"
-        onCloseAutoFocus={(event) => {
-          if (!onRestoreFocus) return;
-          event.preventDefault();
-          onRestoreFocus();
-        }}
-      >
-        <DialogHeader>
-          <DialogTitle>{t("shareConversation")}</DialogTitle>
-          <DialogDescription>{t("shareDescription")}</DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-4">
+    <ChatDetailPanel title={t("shareConversation")} closeLabel={ui("Close")} onClose={() => {
+      onOpenChange(false);
+      onRestoreFocus?.();
+      if (onRestoreFocus) return false;
+    }}>
+        <div className="min-h-0 space-y-4 overflow-y-auto p-3">
+          <p className="text-meta text-muted-foreground">{t("shareDescription")}</p>
           <div className="flex gap-2">
             <Input
               placeholder={t("userIdOrEmail")}
@@ -224,7 +211,6 @@ export function ShareDialog({
             </div>
           )}
         </div>
-      </DialogContent>
-    </Dialog>
+    </ChatDetailPanel>
   );
 }

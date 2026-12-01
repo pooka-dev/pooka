@@ -5,10 +5,6 @@ import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { Download, PanelRight, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Notice } from "@/components/workbench/shared";
 import { draftDownload } from "@/api/document-editor";
 import { useWorkspaceWorkbook } from "@/domain/documents/editor";
@@ -27,7 +23,7 @@ const HancomPreview = dynamic(() =>
   import("@/components/workbench/hancom-preview").then((module) => module.HancomPreview),
 );
 
-type PanelPlacement = { docked: boolean; width: number; parked: boolean; onShowFiles?: () => void };
+type PanelPlacement = { docked: boolean; width: number; onShowFiles?: () => void };
 
 export function FilePreviewPanel({ roomId, ...placement }: { roomId: string | null } & PanelPlacement) {
   const file = useFilePreviewStore((state) => state.file);
@@ -48,9 +44,8 @@ function Artifact({ roomId, file, workspace, invoker, onShowFiles, ...placement 
   invoker: HTMLElement | null;
 } & PanelPlacement) {
   const ui = useWorkspaceText();
-  const dirty = useFilePreviewStore((state) => state.dirty);
-  const pending = useFilePreviewStore((state) => state.pending);
-  const generation = useFilePreviewStore((state) => state.editGeneration);
+  const dirty = useFilePreviewStore((state) => state.previewDirty);
+  const generation = useFilePreviewStore((state) => state.previewGeneration);
   const setDirty = useFilePreviewStore((state) => state.setDirty);
   const [editing, setEditing] = useState(false);
   const [localWorkbook, setLocalWorkbook] = useState<string>();
@@ -85,7 +80,7 @@ function Artifact({ roomId, file, workspace, invoker, onShowFiles, ...placement 
 
   function changeEdit() {
     if (editing) {
-      useFilePreviewStore.getState().guard(() => setEditing(false));
+      useFilePreviewStore.getState().guard(() => setEditing(false), undefined, "preview");
     } else if (workbook) {
       setEditing(true);
     } else if (workspace) {
@@ -95,7 +90,7 @@ function Artifact({ roomId, file, workspace, invoker, onShowFiles, ...placement 
 
   function close() {
     const state = useFilePreviewStore.getState();
-    if (!state.dirty) {
+    if (!state.previewDirty) {
       state.reset();
       return true;
     }
@@ -107,7 +102,7 @@ function Artifact({ roomId, file, workspace, invoker, onShowFiles, ...placement 
           : document.querySelector<HTMLElement>("[data-chat-room-heading]");
         target?.focus({ preventScroll: true });
       });
-    });
+    }, undefined, "preview");
     return false;
   }
 
@@ -162,26 +157,39 @@ function Artifact({ roomId, file, workspace, invoker, onShowFiles, ...placement 
           <FilePreviewCard kind={kind} url={url} filename={filename} ext={ext} />
         )}
       </ChatDetailPanel>
-      <AlertDialog open={!!pending} onOpenChange={(open) => {
-        if (!open) useFilePreviewStore.getState().stay();
-      }}>
-        <AlertDialogContent onCloseAutoFocus={(event) => {
-          const target = useFilePreviewStore.getState().pendingFocus;
-          if (target?.isConnected && target.getClientRects().length) {
-            event.preventDefault();
-            target.focus({ preventScroll: true });
-          }
-        }}>
-          <AlertDialogTitle>{ui("저장하지 않은 입력이 있습니다.")}</AlertDialogTitle>
-          <AlertDialogDescription>{ui("지금 화면을 벗어나면 저장 전 셀 변경이 사라집니다.")}</AlertDialogDescription>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{ui("계속 수정")}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => useFilePreviewStore.getState().discard()}>
-              {ui("저장하지 않고 닫기")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </>
+  );
+}
+
+export function WorkspaceDiscardPanel() {
+  const ui = useWorkspaceText();
+  const pending = useFilePreviewStore((state) => state.pending);
+  const invoker = useFilePreviewStore((state) => state.pendingFocus);
+  if (!pending) return null;
+  const stay = () => {
+    useFilePreviewStore.getState().stay();
+    requestAnimationFrame(() => {
+      if (invoker?.getClientRects().length) {
+        invoker.focus({ preventScroll: true });
+        return;
+      }
+      const editor = Array.from(document.querySelectorAll<HTMLElement>("#workspace-file-preview h2, #workspace-document h2"))
+        .find((node) => node.getClientRects().length);
+      (editor ?? document.querySelector<HTMLElement>("[data-chat-room-heading]"))?.focus({ preventScroll: true });
+    });
+  };
+  return (
+    <ChatDetailPanel title={ui("저장하지 않은 입력이 있습니다.")} closeLabel={ui("닫기")}
+      invoker={invoker} onClose={stay}>
+      <div className="min-h-0 space-y-3 overflow-y-auto p-3">
+        <p className="text-body">{ui("지금 화면을 벗어나면 저장 전 셀 변경이 사라집니다.")}</p>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={stay}>{ui("계속 수정")}</Button>
+          <Button onClick={() => useFilePreviewStore.getState().discard()}>
+            {ui("저장하지 않고 닫기")}
+          </Button>
+        </div>
+      </div>
+    </ChatDetailPanel>
   );
 }

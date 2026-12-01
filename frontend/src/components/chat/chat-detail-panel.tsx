@@ -10,10 +10,9 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { DialogOverlay } from "@/components/ui/dialog";
+import { useWorkspaceGridHost } from "@/components/layout/workspace-grid";
 import styles from "./conversation-layout.module.css";
 
 interface ChatDetailPanelProps {
@@ -21,9 +20,8 @@ interface ChatDetailPanelProps {
   subtitle?: string;
   width?: number;
   panelId?: string;
-  docked: boolean;
-  parked?: boolean;
-  centered?: boolean;
+  docked?: boolean;
+  focusOnOpen?: boolean;
   closeLabel: string;
   invoker?: HTMLElement | null;
   onClose: () => void | boolean;
@@ -36,9 +34,8 @@ export function ChatDetailPanel({
   subtitle,
   width = 360,
   panelId,
-  docked,
-  parked = false,
-  centered,
+  docked = false,
+  focusOnOpen = true,
   closeLabel,
   invoker,
   onClose,
@@ -50,30 +47,20 @@ export function ChatDetailPanel({
   const sidebar = useRef<HTMLElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const openerCaptured = useRef(false);
-  const isDocked = useRef(docked);
+  const grid = useWorkspaceGridHost();
   const { host, parking, attachBody, bodyFocus } = useReadingBody();
-
-  useLayoutEffect(() => {
-    if (!parked) return;
-    attachBody(null);
-    if (bodyFocus.current) requestAnimationFrame(() => {
-      if (document.activeElement === document.body)
-        opener.current?.focus({ preventScroll: true });
-    });
-  }, [attachBody, bodyFocus, parked]);
 
   const focusReader = useCallback(() => {
     const target = bodyFocus.current;
     if (target?.isConnected && host?.contains(target)) {
       target.focus({ preventScroll: true });
     } else {
-      heading.current?.focus({ preventScroll: true });
+      heading.current?.focus();
     }
     bodyFocus.current = null;
   }, [bodyFocus, host]);
 
   useLayoutEffect(() => {
-    isDocked.current = docked;
     const opening = !openerCaptured.current;
     if (opening) {
       openerCaptured.current = true;
@@ -81,21 +68,20 @@ export function ChatDetailPanel({
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
     }
     if (invoker) opener.current = invoker;
-    if (docked && !parked) {
-      const active = document.activeElement;
-      if (opening || (bodyFocus.current && (active === document.body || host?.contains(active))))
-        focusReader();
-      else bodyFocus.current = null;
-    }
-  }, [bodyFocus, docked, focusReader, host, invoker, parked]);
+    const active = document.activeElement;
+    if ((opening && focusOnOpen) || (bodyFocus.current && (active === document.body || host?.contains(active))))
+      focusReader();
+    else bodyFocus.current = null;
+  }, [bodyFocus, docked, focusOnOpen, focusReader, grid, host, invoker]);
 
   const close = useCallback(() => {
     if (onClose() === false) return;
     requestAnimationFrame(() => {
-      const trigger = opener.current?.isConnected
-        ? opener.current
-        : document.querySelector<HTMLElement>("[data-chat-room-heading]");
-      trigger?.focus({ preventScroll: true });
+      const trigger = opener.current;
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+      if (document.activeElement === document.body)
+        document.querySelector<HTMLElement>("[data-chat-room-heading], [data-schedule-heading], main")
+          ?.focus({ preventScroll: true });
     });
   }, [onClose]);
 
@@ -109,34 +95,18 @@ export function ChatDetailPanel({
     };
     region.addEventListener("keydown", onKey);
     return () => region.removeEventListener("keydown", onKey);
-  }, [close, docked]);
+  }, [close, docked, grid]);
 
-  const headingClass =
-    docked ? "min-w-0 truncate text-sm font-semibold outline-none"
-      : "text-heading max-h-[32dvh] min-w-0 overflow-y-auto wrap-anywhere outline-none";
-  const content = (
-    <>
-      <header data-workspace-toolbar={docked ? "panel" : undefined}
-        className={docked ? `${styles.toolbar} flex shrink-0 items-center gap-2 px-3`
-          : "min-h-bar flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2"}>
-        <div className={docked ? "flex min-w-0 flex-1 items-baseline gap-2" : "min-w-0 flex-1"}>
-          {docked ? (
-            <h2 ref={heading} id={titleId} tabIndex={-1} title={title} className={headingClass}>
-              {title}
-            </h2>
-          ) : (
-            <DialogPrimitive.Title
-              ref={heading}
-              tabIndex={-1}
-              title={title}
-              className={headingClass}
-            >
-              {title}
-            </DialogPrimitive.Title>
-          )}
-          {subtitle && <p title={subtitle} className={docked
-            ? "text-meta text-muted-foreground min-w-0 truncate"
-            : "text-meta text-muted-foreground wrap-anywhere"}>{subtitle}</p>}
+  const surface = (
+    <aside ref={sidebar} id={panelId} aria-labelledby={titleId}
+      className="bg-background relative flex min-h-0 min-w-0 shrink-0 flex-col overflow-clip"
+      style={docked ? { width } : undefined}>
+      <header data-workspace-toolbar="panel"
+        className={`${styles.toolbar} flex shrink-0 items-center gap-2 px-3`}>
+        <div className="flex min-w-0 flex-1 items-baseline gap-2">
+          <h2 ref={heading} id={titleId} tabIndex={-1} title={title}
+            className="min-w-0 truncate text-sm font-semibold outline-none">{title}</h2>
+          {subtitle && <p title={subtitle} className="text-meta text-muted-foreground min-w-0 truncate">{subtitle}</p>}
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {actions}
@@ -152,47 +122,13 @@ export function ChatDetailPanel({
         </div>
       </header>
       <div ref={attachBody} className="flex min-h-0 min-w-0 flex-1 flex-col" />
-    </>
+    </aside>
   );
 
   return (
     <>
       <div ref={parking} hidden aria-hidden="true" />
-      {!parked && (docked ? (
-        <aside
-          ref={sidebar}
-          id={panelId}
-          className="bg-background relative flex min-h-0 min-w-0 shrink-0 flex-col"
-          aria-labelledby={titleId}
-          style={{ width }}
-        >
-          {content}
-        </aside>
-      ) : (
-        <DialogPrimitive.Root open onOpenChange={(open) => {
-          if (!open && !isDocked.current) close();
-        }}>
-          <DialogPrimitive.Portal>
-            <DialogOverlay />
-            <DialogPrimitive.Content
-              aria-describedby={undefined}
-              className={centered
-                ? "bg-background shadow-dialog rounded-dialog fixed inset-0 z-50 m-auto flex h-[min(82dvh,44rem)] w-[calc(100%_-_1.5rem)] max-w-lg flex-col border"
-                : `${styles.rightSheet} bg-background fixed inset-y-0 right-0 z-50 flex w-full max-w-lg flex-col border-l`}
-              onOpenAutoFocus={(event) => {
-                event.preventDefault();
-                focusReader();
-              }}
-              onCloseAutoFocus={(event) => event.preventDefault()}
-              onEscapeKeyDown={(event) => {
-                if (event.isComposing) event.preventDefault();
-              }}
-            >
-              {content}
-            </DialogPrimitive.Content>
-          </DialogPrimitive.Portal>
-        </DialogPrimitive.Root>
-      ))}
+      {docked || !grid ? surface : createPortal(surface, grid)}
       {host && createPortal(children, host)}
     </>
   );
@@ -213,7 +149,7 @@ function useReadingBody() {
   const bodyFocus = useRef<HTMLElement | null>(null);
   const readOffsets = useRef<Array<[Element, number, number]>>([]);
 
-  // Keep the viewer mounted when Radix's modal shell replaces the dock or vice versa.
+  // Preserve the viewer while it moves between the resized dock and the work grid.
   const attachBody = useCallback(
     (slot: MovableContainer | null) => {
       const destination: MovableContainer | null = slot ?? parking.current;

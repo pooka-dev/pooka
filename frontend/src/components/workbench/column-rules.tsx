@@ -1,18 +1,8 @@
 "use client";
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { ApiError, apiClient } from "@/lib/api-client";
 import { useAuthStore } from "@/stores";
@@ -109,7 +99,7 @@ export function useColumnRules(path: string, resetConsent: () => void) {
 }
 
 type Rules = ReturnType<typeof useColumnRules>;
-function RuleForm({ rule, controls }: { rule: Rule; controls: Rules }) {
+function RuleForm({ rule, controls, onRemove }: { rule: Rule; controls: Rules; onRemove: (trigger: HTMLButtonElement) => void }) {
   const ui = useWorkspaceText();
   const [kind, setKind] = useState<Kind>(rule.kind ?? "TERM");
   const [row, setRow] = useState(rule.header_row ? String(rule.header_row) : "");
@@ -175,11 +165,9 @@ function RuleForm({ rule, controls }: { rule: Rule; controls: Rules }) {
           {rule.state === "CHANGED" ? ui("머리글 확인 후 다시 지정") : ui("이 방에서 보호 열 기억")}
         </Button>
         {rule.kind && rule.revision && (
-          <AlertDialogTrigger asChild>
-            <Button type="button" size="sm" variant="ghost" disabled={controls.pending}>
+            <Button type="button" size="sm" variant="ghost" disabled={controls.pending} onClick={(event) => onRemove(event.currentTarget)}>
               {ui("보호 열 해제")}
             </Button>
-          </AlertDialogTrigger>
         )}
       </div>
     </div>
@@ -191,7 +179,14 @@ export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rul
   const [id, setId] = useState("");
   const [open, setOpen] = useState(false);
   const columnPicker = useRef<HTMLSelectElement>(null);
-  const removed = useRef(false);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const removalOpener = useRef<HTMLButtonElement>(null);
+  const restoreColumnFocus = useRef(false);
+  useEffect(() => {
+    if (open || controls.pending || !restoreColumnFocus.current) return;
+    restoreColumnFocus.current = false;
+    columnPicker.current?.focus();
+  }, [controls.pending, open]);
   const inspection = useMutation({
     mutationFn: controls.inspectRemoval,
     onError: (error) => {
@@ -209,18 +204,19 @@ export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rul
   const onOpenChange = (next: boolean) => {
     if (controls.pending) return;
     if (next && rule?.kind && rule.revision) {
-      removed.current = false;
       controls.resetRemoval();
       inspection.reset();
       inspection.mutate({ target: rule.target_ref, revision: rule.revision });
     }
     setOpen(next);
+    requestAnimationFrame(() => (next ? reviewHeading.current :
+      removalOpener.current?.isConnected ? removalOpener.current : columnPicker.current)?.focus());
   };
   const confirm = async () => {
     if (!choice || !impact || !impactToken || stale) return;
     try {
       await controls.remove({ ...choice, impactToken });
-      removed.current = true;
+      restoreColumnFocus.current = true;
       setOpen(false);
     } catch {
       // The mutation exposes the server's error and refreshes the current rule.
@@ -233,7 +229,7 @@ export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rul
       : r.column + ui("열");
   };
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <>
       <div className="space-y-1">
         <details>
           <summary className="cursor-pointer text-sm">{ui("기억할 보호 열")}</summary>
@@ -265,7 +261,9 @@ export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rul
                     ))}
                   </select>
                 </label>
-                <RuleForm key={JSON.stringify(rule)} rule={rule} controls={controls} />
+                <RuleForm key={JSON.stringify(rule)} rule={rule} controls={controls} onRemove={(trigger) => {
+                  removalOpener.current = trigger; onOpenChange(true);
+                }} />
               </>
             )}
           </div>
@@ -282,26 +280,11 @@ export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rul
           </Button>
         )}
       </div>
-      <AlertDialogContent
-        className="max-h-[90dvh] w-[calc(100%_-_2rem)] overflow-y-auto"
-        onEscapeKeyDown={(event) => {
-          if (controls.pending) event.preventDefault();
-        }}
-        onCloseAutoFocus={(event) => {
-          if (removed.current || stale) {
-            event.preventDefault();
-            columnPicker.current?.focus();
-          }
-        }}
-      >
-        <AlertDialogHeader>
-          <AlertDialogTitle>{ui("보호 열 규칙을 해제할까요?")}</AlertDialogTitle>
-          <AlertDialogDescription>
-            {ui(
-              "이 열을 선택하는 다음 실행에서는 이 규칙으로만 가리던 값이 전송 내용에 남을 수 있습니다.",
-            )}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
+      {open && <section aria-label={ui("보호 열 규칙을 해제할까요?")} className="border-workspace-divider space-y-3 rounded-md border p-3">
+        <h3 ref={reviewHeading} tabIndex={-1} className="text-heading">{ui("보호 열 규칙을 해제할까요?")}</h3>
+        <p className={hintClass}>{ui(
+          "이 열을 선택하는 다음 실행에서는 이 규칙으로만 가리던 값이 전송 내용에 남을 수 있습니다.",
+        )}</p>
         {inspection.isPending && (
           <p className={hintClass} role="status">
             {ui("영향 범위를 확인하는 중…")}
@@ -327,8 +310,8 @@ export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rul
           </p>
         )}
         <Notice error={inspection.error ?? controls.removalError} />
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={controls.pending}>{ui("취소")}</AlertDialogCancel>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" disabled={controls.pending} onClick={() => onOpenChange(false)}>{ui("취소")}</Button>
           <Button
             type="button"
             variant="destructive"
@@ -338,8 +321,8 @@ export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rul
           >
             {ui(controls.pending ? "해제 중…" : "해제 확인")}
           </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+        </div>
+      </section>}
+    </>
   );
 }

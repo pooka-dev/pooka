@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { Command } from "cmdk";
@@ -23,12 +22,11 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
-import { DialogOverlay } from "@/components/ui/dialog";
+import { ChatDetailPanel } from "@/components/chat/chat-detail-panel";
 import { useAuth, useConversations } from "@/hooks";
 import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
 import { useChatSidebarStore } from "@/stores/chat-sidebar-store";
 import { useFilePreviewStore } from "@/stores/file-preview-store";
-import { useNavigationOnClose } from "./guarded-link";
 import { apiClient } from "@/lib/api-client";
 import { ROUTES } from "@/lib/constants";
 import { useActiveRoute } from "@/lib/active-route";
@@ -56,7 +54,8 @@ export function CommandPalette() {
   const [search, setSearch] = useState("");
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const opener = useRef<HTMLElement | null>(null);
-  const navigationOnClose = useNavigationOnClose();
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (open) field.current?.focus(); }, [open]);
 
   // Global ⌘K / Ctrl+K shortcut + a custom event so UI buttons can open it.
   useEffect(() => {
@@ -74,7 +73,10 @@ export function CommandPalette() {
         event.key.toLowerCase() === "k"
       ) {
         event.preventDefault();
-        if (open) setOpen(false);
+        if (open) {
+          setOpen(false);
+          requestAnimationFrame(() => opener.current?.focus({ preventScroll: true }));
+        }
         else openHandler();
       }
     };
@@ -98,7 +100,7 @@ export function CommandPalette() {
   const closeAnd = (action: () => void) => {
     setOpen(false);
     const guard = useCliRunGuardStore.getState();
-    if (guard.busy || useFilePreviewStore.getState().dirty) navigationOnClose.defer(() => guard.guard(action));
+    if (guard.busy || useFilePreviewStore.getState().dirty) requestAnimationFrame(() => guard.guard(action));
     else action();
   };
   const go = (href: string) => closeAnd(() => {
@@ -124,34 +126,15 @@ export function CommandPalette() {
     });
   };
 
+  if (!open) return null;
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Portal>
-        <DialogOverlay className="z-[60]" />
-        <Dialog.Content
-          aria-describedby={undefined}
-          className="bg-popover text-popover-foreground shadow-dialog rounded-dialog fixed top-[min(12dvh,4rem)] left-1/2 z-[61] w-[calc(100%_-_1.5rem)] max-w-[40rem] -translate-x-1/2 border"
-          onCloseAutoFocus={(event) => {
-            if (navigationOnClose.complete()) {
-              event.preventDefault();
-              return;
-            }
-            const previous = opener.current;
-            const target =
-              previous?.isConnected && previous.getClientRects().length
-                ? previous
-                : document.getElementById("main");
-            if (target) {
-              event.preventDefault();
-              target.focus();
-            }
-          }}
-        >
-          <Dialog.Title className="sr-only">{paletteText("title")}</Dialog.Title>
-          <Command label={paletteText("search")} className="flex max-h-[80dvh] flex-col">
+    <ChatDetailPanel title={paletteText("title")} closeLabel={t("close")} onClose={() => setOpen(false)}
+      invoker={opener.current} focusOnOpen={false}>
+          <Command label={paletteText("search")} className="flex min-h-0 flex-1 flex-col">
             <div className="flex shrink-0 items-center gap-2 border-b p-3">
               <Search className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
               <Command.Input
+                ref={field}
                 value={search}
                 onValueChange={setSearch}
                 placeholder={paletteText("search")}
@@ -267,9 +250,7 @@ export function CommandPalette() {
               </Group>
             </Command.List>
           </Command>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    </ChatDetailPanel>
   );
 }
 

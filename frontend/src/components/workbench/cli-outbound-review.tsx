@@ -37,7 +37,6 @@ export function CliOutboundReview({ comparison, limited, preparing, engine }: {
           variant="ghost"
           size="compact"
           aria-label={ui("전송 내용 확인")}
-          aria-haspopup="dialog"
           aria-expanded={open}
           onClick={() => {
             setOriginalId(undefined);

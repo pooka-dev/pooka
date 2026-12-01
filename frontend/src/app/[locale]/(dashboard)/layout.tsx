@@ -5,8 +5,7 @@ import { DashboardFrame } from "@/components/layout/dashboard-frame";
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   return (
     <AuthGuard>
-      <DashboardFrame>{children}</DashboardFrame>
-      <CommandPalette />
+      <DashboardFrame commands={<CommandPalette />}>{children}</DashboardFrame>
     </AuthGuard>
   );
 }

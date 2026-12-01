@@ -20,7 +20,6 @@ export function ChatEmptyState({
         size="sm"
         aria-label={ui("문서 작업 열기")}
         aria-describedby="draft-document-formats"
-        aria-haspopup="dialog"
         onClick={onOpenWorkbench}
         className={`${styles.documentRow} border-workspace-divider w-full justify-start gap-3 rounded-md border px-3 text-left`}
       >

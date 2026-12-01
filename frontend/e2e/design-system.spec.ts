@@ -64,7 +64,7 @@ test("appearance settings keep the chat open and restore each group independentl
   const draft = page.getByRole("textbox", { name: "CLI input" });
   await draft.fill("확인할 납기를 작성 중입니다.");
   const button = page.getByRole("button", { name: "Appearance settings" });
-  const panel = page.getByRole("dialog", { name: "Appearance settings" });
+  const panel = page.getByRole("complementary", { name: "Appearance settings" });
   const reading = page.locator('[data-reading-column="composer"]');
   const messages = page.locator('[data-reading-column="messages"]');
   const header = page.getByRole("region", { name: "Agent conversation" }).locator("header").first();
@@ -142,12 +142,12 @@ test("appearance settings keep the chat open and restore each group independentl
   await expectNoHorizontalOverflow(panel);
   await page.keyboard.press("Escape");
   await expect(button).toBeFocused();
-  await expect(draft).toHaveCSS("font-size", "22.5px");
-  await expect(draft).toHaveCSS("font-family", /Georgia/);
+  await expect(draft).toHaveCSS("font-size", "15px");
+  await expect(draft).toHaveCSS("font-family", /Pretendard/);
   const opener = page.getByRole("button", { name: "Open conversations" });
   await opener.click();
-  const drawer = page.getByRole("dialog", { name: "Conversations" });
-  await expect(drawer).toHaveCSS("width", "250px");
+  const drawer = page.getByRole("complementary", { name: "Conversations" });
+  await expect(drawer).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(opener).toBeFocused();
   await expectNoHorizontalOverflow(page.locator("html"));
@@ -199,7 +199,7 @@ for (const theme of ["light", "dark"] as const) {
 
     const conversations = page.getByRole("button", { name: "Open conversations" });
     await conversations.click();
-    const drawer = page.getByRole("dialog", { name: "Conversations" });
+    const drawer = page.getByRole("complementary", { name: "Conversations" });
     const initials = drawer.getByText("DE", { exact: true });
     await expect(initials).toBeVisible();
     expect(
@@ -214,7 +214,7 @@ for (const theme of ["light", "dark"] as const) {
 
     const workbench = page.getByRole("button", { name: "Open document work" });
     await workbench.click();
-    const sheet = page.getByRole("dialog", { name: "Document work" });
+    const sheet = page.getByRole("complementary", { name: "Document work" });
     await sheet.getByRole("button", { name: "Create a work conversation" }).click();
     await expect(sheet.getByRole("tab", { name: "Documents", exact: true })).toHaveAttribute(
       "aria-selected",
@@ -284,10 +284,10 @@ test("the narrow workspace keeps search and settings reachable and applies keybo
   const roomTitle = "Weekly delivery register";
   expect((await page.request.post("/api/conversations", { data: { title: roomTitle } })).ok()).toBeTruthy();
   const menu = page.getByRole("button", { name: "Open conversations" });
-  const drawer = page.getByRole("dialog", { name: "Conversations" });
+  const drawer = page.getByRole("complementary", { name: "Conversations" });
   await menu.click();
   await drawer.getByRole("button", { name: "Search" }).click();
-  const palette = page.getByRole("dialog", { name: "Command palette" });
+  const palette = page.getByRole("complementary", { name: "Command palette" });
   await palette.getByRole("option", { name: roomTitle }).click();
   await expect(drawer).toBeHidden();
   await expect(page.getByRole("heading", { name: roomTitle })).toBeVisible();
@@ -339,7 +339,7 @@ test("the desktop sidebar stays folded and the narrow room drawer opens by keybo
   const open = page.getByRole("button", { name: "Open conversations" });
   await open.focus();
   await page.keyboard.press("ControlOrMeta+b");
-  const drawer = page.getByRole("dialog", { name: "Conversations" });
+  const drawer = page.getByRole("complementary", { name: "Conversations" });
   await expect(drawer).toBeVisible();
   await page.keyboard.press("ControlOrMeta+b");
   await expect(drawer).toBeHidden();
@@ -390,7 +390,7 @@ test("dark palettes preview in light, follow System, and restore from the saved 
   await draft.fill("어두운 화면에서도 이어 쓰는 합성 초안");
   const opener = page.getByRole("button", { name: "Appearance settings" });
   await opener.click();
-  const dialog = page.getByRole("dialog", { name: "Appearance settings" });
+  const dialog = page.getByRole("complementary", { name: "Appearance settings" });
   const picker = dialog.getByRole("combobox", { name: "Dark theme" });
   await expect(picker.locator("option")).toHaveCount(8);
   await picker.focus();

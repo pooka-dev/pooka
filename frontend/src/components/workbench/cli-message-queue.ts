@@ -253,8 +253,9 @@ export function useCliMessageQueue(options: Options) {
       if (item) void dispatch(item, fragment);
     },
     interrupt,
-    restoreInterruptFocus: (event: Event) => {
-      event.preventDefault();
+    interruptOpener: interruptOpener.current,
+    cancelInterrupt: () => {
+      setInterrupt(undefined);
       const opener = interruptOpener.current;
       interruptOpener.current = null;
       requestAnimationFrame(() => {
@@ -262,7 +263,6 @@ export function useCliMessageQueue(options: Options) {
         else focusComposer();
       });
     },
-    cancelInterrupt: () => setInterrupt(undefined),
     confirmInterrupt,
     closeReview: () => setReview(undefined),
   };

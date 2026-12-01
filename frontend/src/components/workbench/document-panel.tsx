@@ -4,16 +4,6 @@ import { useWorkspaceText } from "@/lib/workspace-copy";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, FileSpreadsheet } from "lucide-react";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { ReturnToNotice } from "./notice-run";
 import { ApiError, apiClient } from "@/lib/api-client";
@@ -76,7 +66,7 @@ function DownloadFile({ id, children }: { id: string; children: React.ReactNode 
   );
 }
 
-function DocumentApprovalDialog({
+function DocumentApprovalReview({
   roomId,
   run,
   reviewDisabled,
@@ -99,7 +89,8 @@ function DocumentApprovalDialog({
   const [ready, setReady] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [confirmUnverified, setConfirmUnverified] = useState(false);
-  const approved = useRef(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const onReviewReady = useCallback(() => setReady(true), []);
   const staleNotice = action.error instanceof ApiError && action.error.code === "STALE_NOTICE";
   const needsVerification = run.status === "REVIEW_REQUIRED";
@@ -113,38 +104,25 @@ function DocumentApprovalDialog({
     }
   }
 
+  function changeOpen(next: boolean) {
+    if (action.isPending) return;
+    if (next) setReady(false);
+    setConfirmUnverified(false);
+    action.reset();
+    setOpen(next);
+    requestAnimationFrame(() => (next ? heading.current : opener.current)?.focus());
+  }
+
   return (
-    <AlertDialog
-      open={open}
-      onOpenChange={(next) => {
-        if (action.isPending) return;
-        approved.current = false;
-        setConfirmUnverified(false);
-        action.reset();
-        setOpen(next);
-      }}
-    >
-      <AlertDialogTrigger asChild>
-        <Button type="button" size="decision" disabled={reviewDisabled}>{ui("변경안 검토")}</Button>
-      </AlertDialogTrigger>
-      <AlertDialogContent
-        className="w-[calc(100%_-_2rem)] max-w-xl max-h-[calc(100dvh_-_2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden"
-        onEscapeKeyDown={(event) => {
-          if (action.isPending) event.preventDefault();
-        }}
-        onCloseAutoFocus={(event) => {
-          if (!approved.current) return;
-          event.preventDefault();
-          focusAfterApproval();
-        }}
-      >
-        <AlertDialogHeader className="min-w-0 text-left">
-          <AlertDialogTitle>{ui("변경 선택")}</AlertDialogTitle>
-          <AlertDialogDescription className="wrap-anywhere">
-            {ui("검토한 변경을 {0}의 현재 확정본으로 저장합니다.", [run.workbook_filename])}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <div className="min-h-0 min-w-0 space-y-3 overflow-y-auto overscroll-contain px-1">
+    <>
+      <Button ref={opener} type="button" size="decision" disabled={reviewDisabled} aria-expanded={open}
+        onClick={() => changeOpen(!open)}>{ui("변경안 검토")}</Button>
+      {open && <section aria-label={ui("변경 선택")} className="border-workspace-divider min-w-0 space-y-3 rounded-md border p-3">
+        <header className="space-y-1">
+          <h3 ref={heading} tabIndex={-1} className="text-heading">{ui("변경 선택")}</h3>
+          <p className={hintClass}>{ui("검토한 변경을 {0}의 현재 확정본으로 저장합니다.", [run.workbook_filename])}</p>
+        </header>
+        <div className="min-w-0 space-y-3">
           {!ready && <p role="status">{ui("기록을 불러오고 있습니다…")}</p>}
           <ReviewSurface run={run} onReady={onReviewReady} />
           {needsVerification && (
@@ -174,10 +152,10 @@ function DocumentApprovalDialog({
               {ui("최신 상태 확인")}
             </Button>
           )}
-          <AlertDialogFooter className="flex-row justify-end gap-2 sm:space-x-0">
-            <AlertDialogCancel disabled={action.isPending} className="mt-0 max-sm:min-h-11">
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="outline" disabled={action.isPending} onClick={() => changeOpen(false)}>
               {ui("Cancel")}
-            </AlertDialogCancel>
+            </Button>
             <Button
               type="button"
               size="decision"
@@ -189,17 +167,17 @@ function DocumentApprovalDialog({
               onClick={() =>
                 action.mutate(async () => {
                   await approve(confirmUnverified);
-                  approved.current = true;
                   setOpen(false);
+                  requestAnimationFrame(focusAfterApproval);
                 })
               }
             >
               {ui(action.isPending ? "확정 중…" : "확인")}
             </Button>
-          </AlertDialogFooter>
+          </div>
         </div>
-      </AlertDialogContent>
-    </AlertDialog>
+      </section>}
+    </>
   );
 }
 
@@ -296,7 +274,7 @@ function RunCard({
           {run.draft_file_id && <Button asChild variant="outline">
             <a href={draftDownload(roomId, run.id)} download>{ui("저장된 편집 사본 받기")}</a>
           </Button>}
-          <DocumentApprovalDialog roomId={roomId}
+          <DocumentApprovalReview roomId={roomId}
             run={run}
             reviewDisabled={savingCorrection || headChanging || action.isPending}
             approvalDisabled={blockStaleEdit}
@@ -369,14 +347,12 @@ export function DocumentPanel({
   snapshot,
   selectedRunId,
   onEditorDirty,
-  onEditorOpen,
 }: {
   roomId: string;
   files: ChatMessageFile[];
   snapshot?: { id: string; filename: string };
   selectedRunId?: string;
   onEditorDirty: (dirty: boolean) => void;
-  onEditorOpen: (open: boolean) => void;
 }) {
   const ui = useWorkspaceText();
   const path = roomPath(roomId) + "/documents/runs";
@@ -399,11 +375,9 @@ export function DocumentPanel({
     if (id === changingHead) return;
     opener.current = document.activeElement as HTMLElement | null;
     setWorkbook(id);
-    onEditorOpen(true);
   }
   function closeBook() {
     setWorkbook(undefined);
-    onEditorOpen(false);
     setEditorDirty(false);
     onEditorDirty(false);
     opener.current?.focus();

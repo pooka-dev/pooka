@@ -4,18 +4,8 @@ import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { useConversations } from "@/hooks";
-import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Button, Input, Skeleton } from "@/components/ui";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { DialogOverlay } from "@/components/ui/dialog";
+import { ChatDetailPanel } from "./chat-detail-panel";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -34,7 +24,6 @@ import {
   Share2,
   SquarePen,
   Trash2,
-  X,
   type LucideIcon,
 } from "lucide-react";
 import { APP_NAME, ROUTES } from "@/lib/constants";
@@ -192,26 +181,23 @@ function ConversationItem({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <AlertDialogContent
-          className="w-[calc(100%-2rem)]"
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            menu.current?.focus({ preventScroll: true });
-          }}
-        >
-          <AlertDialogTitle>{t("deleteConversation")}</AlertDialogTitle>
-          <AlertDialogDescription className="text-body wrap-anywhere">
+      {confirmDelete && <ChatDetailPanel title={t("deleteConversation")} closeLabel={ui("닫기")}
+        invoker={menu.current} onClose={() => setConfirmDelete(false)}>
+        <div className="min-h-0 space-y-3 overflow-y-auto p-3">
+          <p className="text-body wrap-anywhere">
             {ko ? ui("‘{0}’ 채팅방을 삭제합니다.", [displayTitle]) : `Delete “${displayTitle}”?`}
-          </AlertDialogDescription>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{ko ? ui("취소") : "Cancel"}</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={onDelete}>
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => {
+              setConfirmDelete(false);
+              requestAnimationFrame(() => menu.current?.focus());
+            }}>{ko ? ui("취소") : "Cancel"}</Button>
+            <Button variant="destructive" onClick={() => { setConfirmDelete(false); onDelete(); }}>
               {t("delete")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+            </Button>
+          </div>
+        </div>
+      </ChatDetailPanel>}
     </div>
   );
 }
@@ -227,7 +213,6 @@ interface ConversationListProps {
   onArchive: (id: string) => void;
   onUnarchive: (id: string) => void;
   onRename: (id: string, title: string) => void;
-  onNavigate?: () => void;
   onLoadMore?: () => void;
   view: ConversationView;
   onView: (view: ConversationView) => void;
@@ -245,7 +230,6 @@ function ConversationList({
   onArchive,
   onUnarchive,
   onRename,
-  onNavigate,
   onLoadMore,
   view,
   onView,
@@ -278,7 +262,6 @@ function ConversationList({
 
   const handleSelect = (id: string) => {
     onSelect(id);
-    onNavigate?.();
   };
 
   function loadMore(list: HTMLElement) {
@@ -310,7 +293,6 @@ function ConversationList({
           {onSchedule && (
             <SidebarDestination icon={Clock} label={ui("예약")} active={!!scheduleActive} onClick={() => {
               onSchedule();
-              onNavigate?.();
             }} />
           )}
         </nav>
@@ -374,19 +356,21 @@ interface ConversationSidebarProps {
   className?: string;
   width?: number;
   docked?: boolean;
+  compactMode?: boolean;
   scheduleActive?: boolean;
   onSchedule?: () => void;
   onShowConversations?: () => void;
 }
 
-export function ConversationSidebar({ className, width, docked = true, scheduleActive, onSchedule, onShowConversations }: ConversationSidebarProps) {
-  const ui = useWorkspaceText();
+export function ConversationSidebar({ className, width, docked = true, compactMode = true, scheduleActive, onSchedule, onShowConversations }: ConversationSidebarProps) {
   const t = useTranslations("chat");
   const roomWidth = useWorkspaceViewStore((state) => state.roomWidth);
   const density = useWorkspaceViewStore((state) => state.density);
   const [view, setView] = useState<ConversationView>("active");
   const { isOpen, close } = useChatSidebarStore();
-  const sidebarOpener = useRef<HTMLElement | null>(null);
+  const aside = useRef<HTMLElement>(null);
+  const compact = compactMode && !docked && isOpen;
+  const visible = docked || compact;
   useRoomListShortcut();
   const {
     conversations,
@@ -406,22 +390,33 @@ export function ConversationSidebar({ className, width, docked = true, scheduleA
     fetchConversations();
   }, [fetchConversations]);
   useEffect(() => {
-    if (docked) close();
-  }, [close, docked]);
+    if (docked || !compactMode) close();
+  }, [close, compactMode, docked]);
   useEffect(() => () => useChatSidebarStore.getState().close(), []);
   // A running CLI attempt asks before the room changes (leaving stops it).
   const guard = useCliRunGuardStore((state) => state.guard);
+  function closeCompactAfterNavigation() {
+    if (!compact) return;
+    close();
+    requestAnimationFrame(() =>
+      document.querySelector<HTMLElement>("[data-chat-room-heading]")?.focus({ preventScroll: true }));
+  }
   const newChat = () => guard(() => {
     setView("active");
     onShowConversations?.();
     startNewChat();
+    closeCompactAfterNavigation();
   });
 
   const listProps = {
     conversations,
     currentConversationId,
     isLoading,
-    onSelect: (id: string) => guard(() => { onShowConversations?.(); void selectConversation(id); }),
+    onSelect: (id: string) => guard(() => {
+      onShowConversations?.();
+      void selectConversation(id);
+      closeCompactAfterNavigation();
+    }),
     onDelete: deleteConversation,
     onArchive: archiveConversation,
     onUnarchive: unarchiveConversation,
@@ -441,106 +436,45 @@ export function ConversationSidebar({ className, width, docked = true, scheduleA
     </Button>
   );
 
-  return (
-    <>
-      <aside
-        id="workspace-conversations"
-        aria-label={t("conversations")}
-        data-room-width={roomWidth}
-        data-density={density}
-        hidden={!docked}
-        style={{ width }}
-        className={cn(
-          styles.roomList,
-          styles.sidebarSurface,
-          "shrink-0 flex-col",
-          docked && "flex",
-          className,
-        )}
-      >
-        <div data-native-primary-toolbar data-workspace-toolbar="rooms"
-          className={cn(styles.toolbar, "flex shrink-0 items-center gap-1 px-2")}>
-          <GuardedLink href={ROUTES.DASHBOARD} data-app-brand-link
-            className="focus-visible:outline-ring min-w-0 flex-1 truncate rounded-sm text-sm font-semibold focus-visible:outline-2">
-            {APP_NAME}
-          </GuardedLink>
-          <div data-room-titlebar-actions className="ml-auto flex shrink-0 items-center gap-1">
-            {newChatControl(newChat)}
-            <RoomListToggle action="collapse" />
-          </div>
-        </div>
-        <ConversationList {...listProps} />
-        <WorkspaceUtilities />
-      </aside>
+  useEffect(() => {
+    if (compact) aside.current?.querySelector<HTMLElement>('[data-room-list-toggle="close"]')?.focus();
+  }, [compact]);
 
-      <DialogPrimitive.Root open={isOpen} onOpenChange={(open) => !open && close()}>
-        <DialogPrimitive.Portal>
-          <DialogOverlay />
-          <DialogPrimitive.Content
-            aria-describedby={undefined}
-            data-room-list-drawer
-            data-room-width={roomWidth}
-            data-density={density}
-            className={cn(
-              styles.roomList,
-              styles.sidebarSurface,
-              styles.roomDrawer,
-              "border-workspace-divider fixed inset-y-0 left-0 z-50 flex flex-col border-r",
-            )}
-            onOpenAutoFocus={() => {
-              sidebarOpener.current =
-                document.activeElement instanceof HTMLElement ? document.activeElement : null;
-            }}
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-              const opener = sidebarOpener.current;
-              if (opener?.isConnected) {
-                opener.focus({ preventScroll: true });
-                if (document.activeElement === opener) return;
-              }
-              Array.from(document.querySelectorAll<HTMLElement>(
-                '[data-room-list-toggle="collapse"], [data-chat-room-heading]',
-              ))
-                .find((heading) => heading.getClientRects().length > 0)?.focus({ preventScroll: true });
-            }}
-            onEscapeKeyDown={(event) => {
-              // Radix handles Escape at document capture before the rename input.
-              if (
-                event.isComposing ||
-                event.keyCode === 229 ||
-                (event.target instanceof HTMLInputElement &&
-                  event.target.hasAttribute("data-conversation-rename"))
-              ) {
-                event.preventDefault();
-              }
-            }}
-          >
-            <div data-workspace-toolbar="rooms" className={cn(styles.toolbar, "flex shrink-0 items-center gap-1 px-3")}>
-              <DialogPrimitive.Title
-                className="text-body min-w-0 flex-1 truncate font-semibold"
-                title={t("conversations")}
-              >
-                {t("conversations")}
-              </DialogPrimitive.Title>
-              {newChatControl(() => { newChat(); close(); })}
-              <DialogPrimitive.Close asChild>
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost"
-                  className="shrink-0 pointer-coarse:size-11"
-                  aria-label={ui("Close conversations")}
-                >
-                  <X aria-hidden="true" />
-                </Button>
-              </DialogPrimitive.Close>
-            </div>
-            <ConversationList {...listProps} onNavigate={close} />
-            <WorkspaceUtilities />
-          </DialogPrimitive.Content>
-        </DialogPrimitive.Portal>
-      </DialogPrimitive.Root>
-    </>
+  useEffect(() => {
+    const element = aside.current;
+    if (!compact || !element) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || event.defaultPrevented ||
+        (event.target instanceof HTMLElement && event.target.hasAttribute("data-conversation-rename"))) return;
+      event.preventDefault();
+      close();
+      requestAnimationFrame(() =>
+        document.querySelector<HTMLElement>('[data-room-list-opener]')?.focus({ preventScroll: true }));
+    };
+    element.addEventListener("keydown", onKey);
+    return () => element.removeEventListener("keydown", onKey);
+  }, [close, compact]);
+
+  return (
+    <aside id="workspace-conversations" ref={aside} aria-label={t("conversations")}
+      data-room-width={roomWidth} data-density={density} hidden={!visible}
+      style={{ width: compact ? "min(42%, 15rem)" : width }}
+      className={cn(styles.roomList, styles.sidebarSurface, "shrink-0 flex-col",
+        compact && "border-workspace-divider border-r", visible && "flex", className)}>
+      <div data-native-primary-toolbar data-workspace-toolbar="rooms"
+        className={cn(styles.toolbar, "flex shrink-0 items-center gap-1 px-2")}>
+        <GuardedLink href={ROUTES.DASHBOARD} data-app-brand-link
+          className="focus-visible:outline-ring min-w-0 flex-1 truncate rounded-sm text-sm font-semibold focus-visible:outline-2">
+          {APP_NAME}
+        </GuardedLink>
+        <div data-room-titlebar-actions className="ml-auto flex shrink-0 items-center gap-1">
+          {newChatControl(newChat)}
+          <RoomListToggle action={compact ? "close" : "collapse"} />
+        </div>
+      </div>
+      <ConversationList {...listProps} />
+      <WorkspaceUtilities />
+    </aside>
   );
 }
 

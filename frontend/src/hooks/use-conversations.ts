@@ -107,11 +107,12 @@ export function useConversations({ fetchList = true }: { fetchList?: boolean } =
   );
 
   const fetchConversations = useCallback(async () => {
-    await queryClient.invalidateQueries({ queryKey: qk.conversations.list() });
+    const loadingList = queryClient.invalidateQueries({ queryKey: qk.conversations.list() });
     const urlId = new URLSearchParams(window.location.search).get("id");
     if (urlId && useConversationStore.getState().currentConversationId !== urlId) {
       await loadMessages(urlId, true);
     }
+    await loadingList;
   }, [loadMessages, queryClient]);
 
   const selectConversation = useCallback((id: string) => loadMessages(id, false), [loadMessages]);

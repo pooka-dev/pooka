@@ -22,10 +22,7 @@ import layout from "@/components/chat/conversation-layout.module.css";
 import { ChatControls } from "@/components/chat/chat-controls";
 import { MessageList } from "@/components/chat/message-list";
 import { Button } from "@/components/ui/button";
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { ChatDetailPanel } from "@/components/chat/chat-detail-panel";
 import { cliEventStream, type CliQuestionData, type CliStatus } from "@/lib/cli-agui";
 import {
   readCliChat,
@@ -90,7 +87,6 @@ interface CliThreadProps {
   /** Shown in the session view as "<room> · 읽기 전용". */
   roomTitle?: string;
   toolbar?: HTMLElement | null;
-  detailOpen?: boolean;
   children?: ReactNode;
   savedMessages?: ChatMessage[];
 }
@@ -133,7 +129,6 @@ export function CliThread({
   queueMemory,
   roomTitle,
   toolbar,
-  detailOpen,
   children,
   savedMessages = EMPTY_ROOM_MESSAGES,
 }: CliThreadProps) {
@@ -182,7 +177,6 @@ export function CliThread({
       queueMemory={queueMemory}
       roomTitle={roomTitle}
       toolbar={toolbar}
-      detailOpen={detailOpen}
       savedMessages={savedMessages}
       history={history.data?.messages ?? EMPTY_HISTORY}
       initialPreference={history.data?.preferences ?? null}
@@ -206,7 +200,6 @@ function InteractiveThread({
   queueMemory,
   roomTitle,
   toolbar,
-  detailOpen,
   children,
   checking,
   doctorError,
@@ -612,9 +605,6 @@ function InteractiveThread({
   const feed = useSessionFeed(target, viewing && !!target);
   const canOpen = !!target && !!current && (live || !!current.recovery);
   useEffect(() => setViewing(false), [current?.run]);
-  useEffect(() => {
-    if (detailOpen) setViewing(false);
-  }, [detailOpen]);
   const closeViewer = useCallback(() => {
     setViewing(false);
     memory.current = { top: 0, follow: true, focus: null };
@@ -713,29 +703,20 @@ function InteractiveThread({
               <Button size="compact" variant="outline" className="mx-auto flex disabled:hidden">{ui("최신 메시지로 이동")}
               </Button>
             </ThreadPrimitive.ScrollToBottom>
-            <AlertDialog open={!!pending} onOpenChange={(open) => {
-              if (!open) stay();
-            }}>
-              <AlertDialogContent onCloseAutoFocus={(event) => {
-                event.preventDefault();
-                const current = title.current;
-                const target = current?.getClientRects().length
-                  ? current
-                  : document.querySelector<HTMLElement>("[data-schedule-heading]");
-                target?.focus({ preventScroll: true });
-              }}>
-                <AlertDialogTitle>{ui("실행을 중단하고 이동")}</AlertDialogTitle>
-                <AlertDialogDescription>{ui("이 채팅을 나가면 실행 연결이 종료됩니다.")}</AlertDialogDescription>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>{ui("이 방에 머물기")}</AlertDialogCancel>
-                  <AlertDialogAction onClick={() => {
+            {pending && <ChatDetailPanel title={ui("실행을 중단하고 이동")} closeLabel={ui("닫기")}
+              onClose={stay}>
+              <div className="min-h-0 space-y-3 overflow-y-auto p-3">
+                <p className="text-body">{ui("이 채팅을 나가면 실행 연결이 종료됩니다.")}</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant="outline" onClick={stay}>{ui("이 방에 머물기")}</Button>
+                  <Button type="button" onClick={() => {
                     const navigate = take();
                     runtime.thread.cancelRun();
                     navigate?.();
-                  }}>{ui("실행을 중단하고 이동")}</AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
+                  }}>{ui("실행을 중단하고 이동")}</Button>
+                </div>
+              </div>
+            </ChatDetailPanel>}
             <Notice error={inputError || doctorError || (current?.recovery ? null : error)} />
             {current?.recovery && (
               <section role="alert" className="bg-card rounded-card text-body space-y-2 border p-3">
@@ -1005,16 +986,16 @@ function Composer({
     <div className="grid gap-1">
       <CliQueuePanel items={queue.items} sendingId={queue.sendingId} canSend={queue.canSend}
         onSend={queue.sendNow} onDrop={queue.drop} />
-      <AlertDialog open={Boolean(queue.interrupt)} onOpenChange={(open) => { if (!open) queue.cancelInterrupt(); }}>
-        <AlertDialogContent onCloseAutoFocus={queue.restoreInterruptFocus}>
-          <AlertDialogTitle>{ui("현재 실행을 중단하고 보낼까요?")}</AlertDialogTitle>
-          <AlertDialogDescription>{ui("중단이 확인되면 선택한 메시지를 새 요청으로 보냅니다.")}</AlertDialogDescription>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{ui("대기 유지")}</AlertDialogCancel>
-            <AlertDialogAction onClick={queue.confirmInterrupt}>{ui("중단하고 보내기")}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {queue.interrupt && <ChatDetailPanel title={ui("현재 실행을 중단하고 보낼까요?")}
+        closeLabel={ui("닫기")} invoker={queue.interruptOpener} onClose={queue.cancelInterrupt}>
+        <div className="min-h-0 space-y-3 overflow-y-auto p-3">
+          <p className="text-body">{ui("중단이 확인되면 선택한 메시지를 새 요청으로 보냅니다.")}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={queue.cancelInterrupt}>{ui("대기 유지")}</Button>
+            <Button type="button" onClick={queue.confirmInterrupt}>{ui("중단하고 보내기")}</Button>
+          </div>
+        </div>
+      </ChatDetailPanel>}
       <ComposerPrimitive.Root
         className={`${layout.composer} grid min-w-0 gap-1 rounded-lg border p-2`}
         onSubmit={(event) => {

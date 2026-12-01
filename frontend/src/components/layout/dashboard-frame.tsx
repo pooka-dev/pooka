@@ -8,10 +8,13 @@ import { Header } from "./header";
 import { MobileTabBar } from "./mobile-tab-bar";
 import { PageTransition } from "./page-transition";
 import { Sidebar } from "./sidebar";
+import { WorkspaceGridHost } from "./workspace-grid";
+import styles from "./workspace-grid.module.css";
 
-export function DashboardFrame({ children }: { children: ReactNode }) {
+export function DashboardFrame({ children, commands }: { children: ReactNode; commands?: ReactNode }) {
   const chat = useActiveRoute()(ROUTES.CHAT);
   const [nativeTitlebar, setNativeTitlebar] = useState(false);
+  const [tools, setTools] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     setNativeTitlebar((window as Window & {
       agentKitDesktop?: { nativeTitlebar?: boolean };
@@ -20,19 +23,21 @@ export function DashboardFrame({ children }: { children: ReactNode }) {
   return (
     <div data-app-frame data-native-titlebar={nativeTitlebar || undefined}
       className="flex h-dvh min-h-0 min-w-0 flex-col overflow-clip">
-      {nativeTitlebar && !chat && <div aria-hidden="true" className="native-window-strip" />}
-      {!chat && <Sidebar><Header /></Sidebar>}
-      <main
-        id="main"
-        tabIndex={-1}
-        className={cn(
-          "flex min-h-0 min-w-0 flex-1 flex-col",
-          chat ? "overflow-clip" : "overflow-auto overscroll-contain px-3 py-4 sm:px-6 sm:pt-8 lg:pb-8",
-        )}
-      >
-        <PageTransition>{children}</PageTransition>
-      </main>
-      {!chat && <MobileTabBar />}
+      <WorkspaceGridHost.Provider value={tools}>
+        {nativeTitlebar && !chat && <div aria-hidden="true" className="native-window-strip" />}
+        {!chat && <Sidebar><Header /></Sidebar>}
+        <div data-workspace-grid-frame className={`${styles.grid} min-h-0 min-w-0 flex-1`}>
+          <main id="main" tabIndex={-1} className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col",
+            chat ? "overflow-clip" : "overflow-auto overscroll-contain px-3 py-4 sm:px-6 sm:pt-8 lg:pb-8",
+          )}>
+            <PageTransition>{children}</PageTransition>
+          </main>
+          <div ref={setTools} data-workspace-grid className={styles.tools} />
+        </div>
+        {commands}
+        {!chat && <MobileTabBar />}
+      </WorkspaceGridHost.Provider>
     </div>
   );
 }

@@ -6,13 +6,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { RatingValue, type UserRating } from "@/types";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { ChatDetailPanel } from "./chat-detail-panel";
 
 interface RatingButtonsProps {
   messageId: string;
@@ -199,23 +193,20 @@ export function RatingButtons({
         </button>
       </div>
 
-      <Dialog open={showCommentDialog} onOpenChange={setShowCommentDialog}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("whatWentWrong")}</DialogTitle>
-            <DialogDescription>{t("feedbackHelp")}</DialogDescription>
-          </DialogHeader>
+      {showCommentDialog && <ChatDetailPanel title={t("whatWentWrong")} closeLabel={tc("cancel")}
+        onClose={handleCloseDialog}>
+        <div className="min-h-0 space-y-3 overflow-y-auto p-3">
+          <p className="text-body">{t("feedbackHelp")}</p>
           <textarea
             value={comment}
             onChange={(e) => setComment(e.target.value)}
             placeholder={t("describeIssue")}
             className="bg-background min-h-[100px] w-full rounded-md border p-2"
             maxLength={2000}
-            autoFocus
           />
           <div className="flex items-center justify-between">
             <span className="text-muted-foreground text-xs">{comment.length} / 2000</span>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button variant="ghost" onClick={handleCloseDialog} disabled={isLoading}>
                 {tc("cancel")}
               </Button>
@@ -236,8 +227,8 @@ export function RatingButtons({
               </Button>
             </div>
           </div>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </ChatDetailPanel>}
     </>
   );
 }

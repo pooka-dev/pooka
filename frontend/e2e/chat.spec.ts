@@ -176,9 +176,10 @@ test("narrow navigation asks before leaving an active CLI, and staying keeps it 
     await page.getByRole("button", { name: "채팅방 목록 열기" }).click();
     await page.getByRole("button", { name: "계정" }).click();
     await page.getByRole("menuitem", { name: "프로필" }).click();
-    const stay = page.getByRole("button", { name: "이 방에 머물기" });
-    await expect(stay).toBeFocused();
-    await stay.click();
+    const guard = page.getByRole("complementary", { name: "실행을 중단하고 이동" });
+    await expect(guard.getByRole("heading")).toBeFocused();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await guard.getByRole("button", { name: "이 방에 머물기" }).click();
     await expect(page).toHaveURL(/\/chat(?:\?|$)/);
     await page.getByRole("button", { name: "대화 사이드바 닫기" }).click();
     await expect(page.getByRole("button", { name: "실행 중지" })).toBeVisible();
@@ -204,7 +205,7 @@ test("the language preference updates chat and settings without remounting the r
   await page.getByRole("button", { name: "화면 표시 설정", exact: true }).click();
   await page.getByRole("combobox", { name: "언어", exact: true }).selectOption("en");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  await expect(page.getByRole("dialog", { name: "Appearance settings" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Appearance settings" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Appearance settings", exact: true })).toBeFocused();
   await expect(page.getByRole("textbox", { name: "CLI input" })).toHaveValue(draft);

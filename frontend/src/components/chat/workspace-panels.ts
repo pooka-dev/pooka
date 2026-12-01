@@ -59,7 +59,7 @@ export function useWorkspacePanels(
     collapsed: state.sidebarCollapsed,
     save: state.setView,
   })));
-  const [available, setAvailable] = useState(0);
+  const [{ mainWidth, dockWidth }, setWidth] = useState({ mainWidth: 0, dockWidth: 0 });
   const [nativeTitlebar, setNativeTitlebar] = useState(false);
   useLayoutEffect(() => {
     const element = root.current;
@@ -67,16 +67,36 @@ export function useWorkspacePanels(
     setNativeTitlebar((window as Window & {
       agentKitDesktop?: { nativeTitlebar?: boolean };
     }).agentKitDesktop?.nativeTitlebar === true);
-    const measure = () => setAvailable(element.clientWidth);
+    const frame = element.closest<HTMLElement>("[data-workspace-grid-frame]");
+    const grid = frame?.querySelector("[data-workspace-grid]");
+    const measure = () => {
+      const hasOtherTools = grid && Array.from(grid.children).some(
+        (panel) => panel.id !== "workspace-file-preview" && panel.id !== "workspace-files",
+      );
+      // A file in the grid must be able to reclaim its dock when the full frame grows.
+      const mainWidth = element.clientWidth;
+      const dockWidth = (hasOtherTools ? element : frame ?? element).clientWidth;
+      setWidth((current) => current.mainWidth === mainWidth && current.dockWidth === dockWidth
+        ? current : { mainWidth, dockWidth });
+    };
     measure();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     observer?.observe(element);
-    return () => observer?.disconnect();
+    if (frame) observer?.observe(frame);
+    const tools = grid && new MutationObserver(measure);
+    if (grid) tools?.observe(grid, { childList: true });
+    return () => { observer?.disconnect(); tools?.disconnect(); };
   }, [root]);
 
   const { scale } = view;
-  const layout = fitWorkspacePanels(available, scale, view, {
-    ...requested, rooms: requested.rooms && !view.collapsed,
+  const roomsRequested = requested.rooms && !view.collapsed;
+  const candidate = fitWorkspacePanels(dockWidth, scale, view, {
+    ...requested, rooms: roomsRequested,
+  }, nativeTitlebar);
+  const fitsFiles = (!requested.preview || candidate.preview) && (!requested.files || candidate.files);
+  const available = fitsFiles ? dockWidth : mainWidth;
+  const layout = fitsFiles ? candidate : fitWorkspacePanels(available, scale, view, {
+    rooms: roomsRequested, preview: false, files: false,
   }, nativeTitlebar);
   const geometry = [available, scale, layout.rooms, layout.preview, layout.files].join(":");
   const layoutKey = (preferences: Widths) =>
