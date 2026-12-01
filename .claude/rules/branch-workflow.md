@@ -28,3 +28,4 @@ These rules apply to every agent (Claude Code, Codex, Gemini CLI, Orca workers a
 
 - The production release workflow tags the version and publishes the GitHub Release in one run. It does not wait for draft review, installer verification, artifact builds or deploys.
 - Do not add gates, required checks or follow-up jobs to the release workflow without the user's approval. Optional asset, installer and package workflows run separately and manually.
+- Exception approved by the user on 2026-12-01: publishing a stable release starts **Attach desktop installers** (`release-installers.yml`), which builds unsigned test installers from the tag and attaches them. It is a separate workflow that runs after publication; it never blocks, reverts or replaces the release. Signed publication stays manual.

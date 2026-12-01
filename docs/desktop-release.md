@@ -26,6 +26,17 @@ Build on a clean Git checkout so the installed runtime records the tag's source 
 
 For an unsigned test build of an existing tag, run **Local desktop installers** with `source_tag` set to the tag. The installer embeds that tag's source commit, and the checks use the desktop runtime test and smoke test from the workflow revision. If Windows installs the expected version but a later check fails, the failed run saves the installer and checksum in a test artifact for diagnosis.
 
+## Unsigned test installers on each stable release
+
+Until the signing identities exist, every published stable release carries unsigned installers. Publishing a release with **Production Release** starts **Attach desktop installers** (`release-installers.yml`). It runs the **Local desktop installers** checks for the release tag on macOS and Windows, then attaches `pooka-VERSION-macos-arm64-test.dmg`, `pooka-VERSION-windows-x64-test.exe`, `SHA256SUMS-test` and `THIRD_PARTY_NOTICES.md`. It also adds a short install note to the release body once. The workflow runs after publication and does not hold or change the release itself. If a platform fails, the release keeps its notes and nothing is attached. Rerun the workflow for the same tag from **Actions → Attach desktop installers → Run workflow**. Reruns replace the test files.
+
+- The workflow file must exist at the release tag. For a release created before it landed, run it manually with the tag.
+- Canary pre-releases are skipped because their `package.json` still holds the previous stable version.
+- The source repository is private, so only its members can download these files. Public downloads stay in `pooka-downloads` and remain signed-only.
+- **Publish verified desktop stable** downloads only the exact signed names below, so the `-test` files never enter signature verification.
+
+The [README](../README.md#install-the-desktop-app) explains the first-launch confirmation on macOS and Windows for these builds.
+
 ## Attachments
 
 | Attachment | Content |

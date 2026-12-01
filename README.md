@@ -12,9 +12,23 @@ Chat with the Claude Code or Codex account on your computer. Keep source files, 
 
 [Desktop quick start](docs/specs/desktop-runtime.md) · [Current capabilities](docs/specs/README.md) · [Known limitations](docs/known-limitations.md)
 
-## Install on macOS
+## Install the desktop app
 
-Download the Apple Silicon DMG and drag **pooka** into Applications. Current builds are test builds without Apple Developer ID signing and notarization, so macOS blocks the first launch. Choose **Done** (`완료`), then open **System Settings → Privacy & Security** (`시스템 설정 → 개인정보 보호 및 보안`) and select **Open Anyway** (`그래도 열기`) next to the message that pooka was blocked. Confirm with your password or Touch ID and choose **Open Anyway** once more. Later launches open normally. Signed and notarized stable releases skip this step. [Installation and updates](docs/specs/desktop-runtime.md#설치-파일과-업데이트)
+Each stable release on this repository's **Releases** page includes the desktop installers. When a stable release is published, the **Attach desktop installers** workflow builds them from the release tag, runs the installer smoke checks and attaches:
+
+| File | For |
+| --- | --- |
+| `pooka-VERSION-macos-arm64-test.dmg` | macOS on Apple Silicon |
+| `pooka-VERSION-windows-x64-test.exe` | Windows x64 |
+| `SHA256SUMS-test` | SHA-256 checksums of the two installers |
+
+**These are unsigned test builds.** They are not yet signed with an Apple Developer ID (or notarized) or a Windows code-signing certificate, so each OS asks you to confirm the first launch. You can compare a download with `SHA256SUMS-test` using `shasum -a 256 <file>` on macOS or `Get-FileHash <file>` in PowerShell. Signed releases will skip these prompts.
+
+**macOS.** Open the DMG and drag **pooka** into Applications. On the first launch macOS blocks the app. Choose **Done** (`완료`), then open **System Settings → Privacy & Security** (`시스템 설정 → 개인정보 보호 및 보안`) and select **Open Anyway** (`그래도 열기`) next to the message that pooka was blocked. Confirm with your password or Touch ID and choose **Open Anyway** once more. Later launches open normally.
+
+**Windows.** Run the installer. If Microsoft Defender SmartScreen shows **Windows protected your PC** (`Windows의 PC 보호`), select **More info** (`추가 정보`) and then **Run anyway** (`실행`). If User Account Control shows **Unknown publisher** (`알 수 없는 게시자`), choose **Yes** (`예`) to continue.
+
+[Installation and updates](docs/specs/desktop-runtime.md#설치-파일과-업데이트) · [Release workflow](docs/desktop-release.md#unsigned-test-installers-on-each-stable-release)
 
 ## From an HWPX notice to an approved Excel copy
 
