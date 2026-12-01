@@ -1,7 +1,8 @@
 "use client";
 
 import { FileText, Globe, LoaderCircle, Paperclip, RotateCw, TriangleAlert, X } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { Button } from "@/components/ui/button";
 import { uploadFile } from "@/lib/file-api";
@@ -60,7 +61,7 @@ function webOutcome(result: WebSourceResult): Partial<Attachment> {
     case "INCOMPLETE":
       return { status: "error", error: "페이지에서 읽을 내용을 찾지 못했습니다." };
     default:
-      return { status: "error", error: "페이지를 읽지 못했습니다." };
+      return { status: "error", error: "페이지를 읽지 못했습니다. {0}이 실행 중인지 확인한 뒤 다시 읽으세요.", errorArgs: [browser] };
   }
 }
 
@@ -207,7 +208,7 @@ export function AttachmentChips({ attachments }: { attachments: ComposerAttachme
                   ? ui(item.error ?? "첨부하지 못했습니다.", item.errorArgs)
                   : ui(item.truncated ? "{0}자 · 앞부분만" : "{0}자", [Array.from(item.text ?? "").length.toLocaleString()])}
               </span>
-              {item.status === "waiting" && (
+              {(item.status === "waiting" || (item.status === "error" && item.kind === "web")) && (
                 <Button type="button" variant="ghost" size="compact" className="h-6 min-h-6 px-1.5"
                   onClick={() => retry(item.id)}>
                   <RotateCw aria-hidden="true" />{ui("다시 읽기")}
@@ -298,6 +299,90 @@ export function PageSuggestions({ text, attachments, disabled }: {
         </li>
       ))}
     </ul>
+  );
+}
+
+const editable = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || target.closest('input, textarea, select, [contenteditable="true"]') !== null);
+const ownsFileDrop = (target: EventTarget | null) =>
+  target instanceof Element && target.closest('input[type="file"], [data-own-file-drop]') !== null;
+const carriesFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+
+/**
+ * Files pasted or dropped anywhere on the chat screen join the composer. Text pasted into another
+ * field and files dropped on a file field keep their usual behavior. Preventing the default drop also
+ * stops the desktop window from navigating to a dropped file.
+ */
+export function useScreenFileInput(onFiles: (files: File[]) => void, composer: () => HTMLElement | null) {
+  const [dragging, setDragging] = useState(false);
+  const latest = useRef({ onFiles, composer });
+  useEffect(() => {
+    latest.current = { onFiles, composer };
+  });
+  useEffect(() => {
+    let depth = 0;
+    const take = (files: File[]) => {
+      latest.current.onFiles(files);
+      latest.current.composer()?.focus({ preventScroll: true });
+    };
+    const enter = (event: DragEvent) => {
+      if (!carriesFiles(event)) return;
+      depth += 1;
+      setDragging(true);
+    };
+    const leave = (event: DragEvent) => {
+      if (!carriesFiles(event)) return;
+      depth = event.relatedTarget ? Math.max(0, depth - 1) : 0;
+      if (!depth) setDragging(false);
+    };
+    const over = (event: DragEvent) => {
+      if (!carriesFiles(event) || ownsFileDrop(event.target)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    };
+    const drop = (event: DragEvent) => {
+      depth = 0;
+      setDragging(false);
+      if (!carriesFiles(event) || ownsFileDrop(event.target) || event.defaultPrevented) return;
+      event.preventDefault();
+      const files = Array.from(event.dataTransfer?.files ?? []);
+      if (files.length) take(files);
+    };
+    const paste = (event: ClipboardEvent) => {
+      const files = Array.from(event.clipboardData?.files ?? []);
+      if (event.defaultPrevented || !files.length) return;
+      if (editable(event.target) && !latest.current.composer()?.contains(event.target as Node)) return;
+      event.preventDefault();
+      take(files);
+    };
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    document.addEventListener("paste", paste);
+    return () => {
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+      document.removeEventListener("paste", paste);
+    };
+  }, []);
+  return dragging;
+}
+
+export function ScreenDropOverlay({ visible }: { visible: boolean }) {
+  const ui = useWorkspaceText();
+  if (!visible || typeof document === "undefined") return null;
+  return createPortal(
+    <div aria-hidden="true" data-screen-file-drop
+      className="bg-background/80 pointer-events-none fixed inset-0 z-50 flex items-center justify-center p-6">
+      <p className="bg-card text-body ring-ring rounded-lg px-5 py-4 font-medium shadow-lg ring-2">
+        {ui("놓으면 채팅에 첨부합니다 · 최대 {0}개", [MAX_ATTACHMENTS])}
+      </p>
+    </div>,
+    document.body,
   );
 }
 

@@ -1607,7 +1607,6 @@
   "{0} 첨부 빼기": "Remove {0}",
   "파일 첨부": "Attach files",
   "파일 첨부 · 붙여넣기와 끌어 놓기도 됩니다": "Attach files · you can also paste or drop them",
-  "놓으면 첨부합니다 · 최대 {0}개": "Drop to attach · up to {0} files",
   "로그인 필요 · {0} 창에서 로그인한 뒤 다시 읽으세요.": "Sign-in needed · sign in in the {0} window, then read again.",
   "보안 확인 필요 · {0} 창에서 확인한 뒤 다시 읽으세요.": "Security check needed · finish it in the {0} window, then read again.",
   "ego lite가 설치되어 있지 않습니다. 설정 → 실행 환경에서 브라우저를 확인하세요.": "ego lite isn't installed. Check the browser in Settings → Runtime.",
@@ -1621,5 +1620,11 @@
   "페이지 읽기": "Read page",
   "내 브라우저에서 읽고 가명처리해 보냅니다.": "Read in your browser and masked before sending.",
   "http 또는 https 주소만 읽을 수 있습니다.": "Only http or https addresses can be read.",
-  "이 기기나 내부망 주소는 읽을 수 없습니다.": "Addresses on this device or a private network can't be read."
+  "이 기기나 내부망 주소는 읽을 수 없습니다.": "Addresses on this device or a private network can't be read.",
+  "놓으면 채팅에 첨부합니다 · 최대 {0}개": "Drop to attach to the chat · up to {0} files",
+  "웹 페이지 함께 보내기": "Send web pages along",
+  "메시지의 웹 페이지 {0}개를 내 브라우저에서 읽어 함께 보낼까요?": "Read the {0} web page(s) in this message in your browser and send them along?",
+  "읽고 보내기": "Read and send",
+  "주소만 보내기": "Send the address only",
+  "페이지를 읽지 못했습니다. {0}이 실행 중인지 확인한 뒤 다시 읽으세요.": "Couldn't read the page. Check that {0} is running, then read again."
 }

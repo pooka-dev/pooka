@@ -25,8 +25,8 @@ import { Button } from "@/components/ui/button";
 import { WorkspaceChatSlot } from "@/components/layout/workspace-grid";
 import { RunActivity, type RunStep } from "./run-activity";
 import {
-  AttachmentChips, AttachmentPicker, MAX_ATTACHMENTS, PageSuggestions, useComposerAttachments,
-  type WebSourceResult,
+  AttachmentChips, AttachmentPicker, draftUrls, PageSuggestions, ScreenDropOverlay, useComposerAttachments,
+  useScreenFileInput, type WebSourceResult,
 } from "./cli-attachments";
 import { apiClient } from "@/lib/api-client";
 
@@ -976,7 +976,10 @@ function Composer({
     return apiClient.post<WebSourceResult>(`/workbench/runtime/rooms/${target}/web-sources`, { url });
   }, [resolveWebRoom]);
   const attachments = useComposerAttachments(readPage);
-  const [dragging, setDragging] = useState(false);
+  const dragging = useScreenFileInput(attachments.add, () => document.getElementById("cli-message-input"));
+  const [askPages, setAskPages] = useState(false);
+  const [plainUrls, setPlainUrls] = useState<string | null>(null);
+  const [sendAfterRead, setSendAfterRead] = useState(false);
   const running = useAuiState((s) => s.thread.isRunning);
   const text = useAuiState((s) => s.composer.text);
   const composerCanSend = useAuiState((s) => s.composer.canSend);
@@ -1017,6 +1020,20 @@ function Composer({
   const inputReview = queue.review?.plan ?? review;
   const canSubmit = Boolean((text.trim() || attachments.ready) && !attachments.blocked &&
     readyToSend && !pending && !inputReview);
+  const unreadUrls = draftUrls(text).filter((url) => !attachments.items.some((item) => item.url === url));
+  const submitLatest = useRef<(explicitMessage?: string, withoutPages?: boolean) => void>(() => {});
+  useEffect(() => {
+    submitLatest.current = submit;
+  });
+  // "Read and send" sends once every page is read; a failed read hands the decision back to the user.
+  useEffect(() => {
+    if (!sendAfterRead) return;
+    if (attachments.items.some((item) => item.status === "error")) setSendAfterRead(false);
+    else if (attachments.ready && canSubmit) {
+      setSendAfterRead(false);
+      submitLatest.current(undefined, true);
+    }
+  }, [sendAfterRead, attachments.items, attachments.ready, canSubmit]);
   const sendLabel = pending ? ui("입력 확인 중…")
     : localSchedule ? ui("예약 제안 보기")
     : canEnqueue ? ui("대기열에 추가")
@@ -1027,8 +1044,13 @@ function Composer({
     : canEnqueue ? ui("대기 메시지는 현재 응답을 저장한 뒤 순서대로 보냅니다.")
     : "";
 
-  function submit(explicitMessage?: string) {
+  function submit(explicitMessage?: string, withoutPages = false) {
     if (!canSubmit) return;
+    // A message that only names a page would reach the runner without it, so offer to read it first.
+    if (!canEnqueue && !localSchedule && !withoutPages && plainUrls !== text && unreadUrls.length > 0) {
+      setAskPages(true);
+      return;
+    }
     if (canEnqueue && !localSchedule) {
       const source = aui.composer.getState().text;
       if (source !== text || (explicitMessage !== undefined && explicitMessage !== source)) return;
@@ -1075,25 +1097,25 @@ function Composer({
           event.preventDefault();
           if (!fallback.ordinary) submit();
         }}
-        onDragOver={(event) => {
-          if (!event.dataTransfer.types.includes("Files")) return;
-          event.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
-        }}
-        onDrop={(event) => {
-          if (!event.dataTransfer.files.length) return;
-          event.preventDefault();
-          setDragging(false);
-          attachments.add(Array.from(event.dataTransfer.files));
-        }}
       >
-        {dragging && (
-          <p aria-hidden="true" className="bg-background/85 text-body pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg font-medium">
-            {ui("놓으면 첨부합니다 · 최대 {0}개", [MAX_ATTACHMENTS])}
-          </p>
+        <ScreenDropOverlay visible={dragging} />
+        {askPages && unreadUrls.length > 0 && (
+          <div role="group" aria-label={ui("웹 페이지 함께 보내기")}
+            className="bg-muted flex flex-wrap items-center gap-2 rounded-md px-2 py-1.5">
+            <p className="text-meta min-w-0 flex-1">
+              {ui("메시지의 웹 페이지 {0}개를 내 브라우저에서 읽어 함께 보낼까요?", [unreadUrls.length])}
+            </p>
+            <Button type="button" size="compact" onClick={() => {
+              unreadUrls.forEach((url) => attachments.addPage(url));
+              setAskPages(false);
+              setSendAfterRead(true);
+            }}>{ui("읽고 보내기")}</Button>
+            <Button type="button" size="compact" variant="ghost" onClick={() => {
+              setPlainUrls(text);
+              setAskPages(false);
+              submit(undefined, true);
+            }}>{ui("주소만 보내기")}</Button>
+          </div>
         )}
         <PageSuggestions text={text} attachments={attachments} disabled={pending} />
         <AttachmentChips attachments={attachments} />

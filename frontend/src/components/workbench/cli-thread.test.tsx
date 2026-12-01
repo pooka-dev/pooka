@@ -1027,3 +1027,54 @@ it("moves long attachments into the reviewed draft once, so a failed review neve
   expect(sent).toHaveLength(0);
 });
 
+
+it("attaches files pasted or dropped anywhere on the screen, but not into another field", async () => {
+  upload.mockReset();
+  upload.mockImplementation(async (file: File) => ({
+    id: file.name, filename: file.name, mime_type: "text/plain", size: file.size, file_type: "text", parsed_text: "본문",
+  }));
+  renderThread();
+  const input = await screen.findByLabelText("CLI 입력");
+  fireEvent.paste(document.body, { clipboardData: { files: [textFile("붙여넣기.txt")] } });
+  expect(await screen.findByRole("list", { name: "보낼 첨부 1개" })).toBeInTheDocument();
+  await waitFor(() => expect(input).toHaveFocus());
+
+  fireEvent.drop(screen.getByRole("region", { name: "채팅 메시지" }),
+    { dataTransfer: { files: [textFile("끌어오기.txt")], types: ["Files"] } });
+  expect(await screen.findByRole("list", { name: "보낼 첨부 2개" })).toBeInTheDocument();
+
+  const other = document.createElement("input");
+  document.body.append(other);
+  fireEvent.paste(other, { clipboardData: { files: [textFile("다른 칸.txt")] } });
+  expect(screen.queryByText("다른 칸.txt")).toBeNull();
+  other.remove();
+});
+
+it("asks before sending a page address without its content, and sends either way", async () => {
+  const page = "https://example.com/notice";
+  vi.mocked(apiClient.post).mockImplementation(async (path: string) => path.endsWith("/web-sources")
+    ? { status: "COLLECTED", url: page, browser: "ego-lite", text: "공지 본문" } : {});
+  renderThread();
+  const input = await screen.findByLabelText("CLI 입력");
+  fireEvent.change(input, { target: { value: `${page} 요약해 줘` } });
+  fireEvent.click(screen.getByRole("button", { name: "Claude Code로 보내기" }));
+  const ask = await screen.findByRole("group", { name: "웹 페이지 함께 보내기" });
+  expect(sent).toHaveLength(0);
+
+  fireEvent.click(within(ask).getByRole("button", { name: "읽고 보내기" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toMatchObject({
+    text: `${page} 요약해 줘\n\n<첨부 이름="웹 페이지 ${page}">\n공지 본문\n</첨부>`,
+  });
+});
+
+it("sends only the address when the user declines the page read", async () => {
+  renderThread();
+  const input = await screen.findByLabelText("CLI 입력");
+  fireEvent.change(input, { target: { value: "https://example.com/a 링크만 전달" } });
+  fireEvent.click(screen.getByRole("button", { name: "Claude Code로 보내기" }));
+  fireEvent.click(within(await screen.findByRole("group", { name: "웹 페이지 함께 보내기" }))
+    .getByRole("button", { name: "주소만 보내기" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toMatchObject({ text: "https://example.com/a 링크만 전달" });
+});
