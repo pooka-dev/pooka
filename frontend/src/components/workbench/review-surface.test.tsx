@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import { ReviewSurface } from "./review-surface";
 import type { DocumentRun } from "./shared";
 
@@ -38,6 +38,16 @@ it("resolves the opaque cell reference inside the local A2UI catalog", async () 
   expect(await screen.findByTestId("document-review-surface")).toHaveTextContent("15000");
   expect(screen.getByText("가상 견적 15000")).toBeInTheDocument();
 });
+it.each([true, false])("binds cell selection to the correct target with A2UI enabled: %s", async (a2ui) => {
+  const toggle = vi.fn();
+  const item = a2ui ? run : { ...run, a2ui: [] };
+  render(<ReviewSurface run={item} selection={{ excluded: new Set(), disabled: false, toggle }} />);
+  const checkbox = await screen.findByRole("checkbox", { name: "현황 · B4 반영" });
+  expect(checkbox).toBeChecked();
+  fireEvent.click(checkbox);
+  expect(toggle).toHaveBeenCalledWith("t1");
+});
+
 it("falls back to trusted rows if a frame tries to bind the wrong run", () => {
   render(<ReviewSurface run={{ ...run, id: "other-run" }} />);
   expect(screen.queryByTestId("document-review-surface")).toBeNull();

@@ -197,19 +197,23 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   await expect(cellValue).toHaveValue("17000");
   await selectRun(originalRun);
   const restore = page.getByRole("button", { name: "이 버전 복원" });
-  await expect(restore).toBeDisabled();
-  await page.getByRole("checkbox", { name: /새 확정본으로 복원/ }).check();
+  const compare = page.getByRole("button", { name: "복원할 변경 비교" });
+  await compare.click();
+  await expect(page.getByRole("heading", { name: "현재 확정본과 복원할 버전" })).toBeVisible();
+  await expect(restore).toBeEnabled();
   const editSaved = page.waitForResponse((response) =>
     response.url().endsWith("/edits") && response.request().method() === "POST",
   );
+  await page.getByRole("button", { name: "취소", exact: true }).click();
   await cellValue.fill("18000");
-  await expect(restore).toBeDisabled();
+  await expect(compare).toBeDisabled();
   await page.getByRole("button", { name: "셀 값 적용" }).click();
-  await expect(restore).toBeDisabled();
+  await expect(compare).toBeDisabled();
   expect((await editSaved).status()).toBe(201);
   await expect(page.getByText("초안 저장됨", { exact: true })).toBeVisible();
   await selectRun(originalRun);
-  await page.getByRole("checkbox", { name: /새 확정본으로 복원/ }).check();
+  if (await compare.isVisible()) await compare.click();
+  await expect(page.getByText(/복원하면 저장된 편집 초안/)).toBeVisible();
   let finishRestore = () => {};
   const blockedRestore = new Promise<void>((resolve) => { finishRestore = resolve; });
   await page.route("**/restore", async (route) => {

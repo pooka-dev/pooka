@@ -1548,5 +1548,21 @@
   "{0} 작업 탭에서 CAPTCHA를 직접 풀고 원래 업무 페이지로 돌아오세요.": "Complete the CAPTCHA in the {0} task tab and return to the original work page.",
   "{0} 작업 탭에서 로그인하고 원래 업무 페이지로 돌아온 뒤 재개하세요.": "Sign in in the {0} task tab, return to the original work page, and resume.",
   "작업": "Work",
-  "채팅과 작업 보기": "Chat and work view"
+  "채팅과 작업 보기": "Chat and work view",
+  "{0} · {1} 반영": "Apply {0} · {1}",
+  "{0}개 중 {1}개 반영": "{1} of {0} changes selected",
+  "{0}개 변경": "{0} changes",
+  "문서 체크포인트": "Document checkpoints",
+  "작업 전": "Before changes",
+  "이전 확정본": "Previous approved version",
+  "복원할 변경 비교": "Compare before restoring",
+  "현재 확정본과 복원할 버전": "Current and restored versions",
+  "표시한 셀 외의 변경도 있을 수 있습니다. 복원하면 선택한 버전 전체를 새 확정본으로 저장합니다.": "Other changes may be present. Restoring saves the entire selected version as the new approved copy.",
+  "비교할 셀 값 변경이 없습니다.": "No changed cell values to compare.",
+  "복원 후": "After restore",
+  "현재 값": "Current value",
+  "확정본이 변경됐습니다. 비교를 다시 불러오세요.": "The approved version changed. Reload the comparison.",
+  "비교 다시 불러오기": "Reload comparison",
+  "복원하면 저장된 편집 초안이 현재 문서에서 분리됩니다. 초안은 작업 기록에 남습니다.": "Restoring detaches the saved edit draft from the current workbook. The draft remains in the work history.",
+  "반영하지 않은 제안 {0}개": "{0} excluded proposals"
 }

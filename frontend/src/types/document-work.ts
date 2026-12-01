@@ -39,6 +39,8 @@ export interface DocumentRun {
     grounding?: Grounding | null;
     grounding_issues?: GroundingIssue[];
   }[];
+  proposal_file_id?: string;
+  excluded_changes?: DocumentRun["changes"];
   draft_file_id: string | null;
   is_current: boolean;
   workbook_filename: string;
