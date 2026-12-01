@@ -261,7 +261,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (success() || (inputs.source_tag != '' && steps.windows-checksum.outcome == 'success')) }}
         with:
-          name: pooka-${{ runner.os }}-${{ runner.arch }}${{ failure() && '-test' || '' }}
+          name: pooka-${{ runner.os }}-${{ runner.arch }}${{ inputs.source_tag != '' && '-test' || '' }}
           path: |
             desktop/dist/*.dmg
             desktop/dist/*.exe
