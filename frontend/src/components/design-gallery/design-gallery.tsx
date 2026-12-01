@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { Button, TooltipProvider } from "@/components/ui";
 import { ChatStory, ConsentStory } from "./chat-stories";
 import { ControlsStory } from "./controls-story";
+import { FlowStory } from "./flow-story";
 import { FoundationStory } from "./foundation-story";
 import { galleryMessages } from "./gallery-messages";
 import {
@@ -25,6 +26,7 @@ const stories = {
   controls: ControlsStory,
   system: SystemStory,
   workspace: WorkspaceStory,
+  flow: FlowStory,
   chat: ChatStory,
   consent: ConsentStory,
   document: DocumentStory,
@@ -36,8 +38,10 @@ const stories = {
 type StoryId = keyof typeof stories;
 const groups: { label: "foundations" | "workflows"; ids: StoryId[] }[] = [
   { label: "foundations", ids: ["tokens", "controls", "system"] },
-  { label: "workflows", ids: ["workspace", "chat", "consent", "document", "schedule", "day", "parts"] },
+  { label: "workflows", ids: ["workspace", "flow", "chat", "consent", "document", "schedule", "day", "parts"] },
 ];
+/** Window-size prototypes measure their own frame, so they get the full page width. */
+const fullWidthStories = new Set<StoryId>(["flow"]);
 
 function getStory() {
   const id = window.location.hash.slice(1);
@@ -87,6 +91,8 @@ function Gallery({ onLocaleChange }: { onLocaleChange: (locale: GalleryLocale) =
   const [width, setWidth] = useState<PreviewWidth>("auto");
   const [revision, setRevision] = useState(0);
   const Story = stories[story];
+  const fullWidth = fullWidthStories.has(story);
+  const pageWidth = fullWidth ? "max-w-none" : "max-w-[88rem]";
 
   return (
     <div data-design-gallery data-gallery-theme={theme} lang={locale} className="min-h-dvh">
@@ -101,7 +107,7 @@ function Gallery({ onLocaleChange }: { onLocaleChange: (locale: GalleryLocale) =
         {t("skip")}
       </a>
       <header className="border-border bg-card border-b">
-        <div className="mx-auto flex max-w-[88rem] flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-4 sm:px-6">
+        <div className={`mx-auto flex ${pageWidth} flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-4 sm:px-6`}>
           <div className="min-w-0">
             <h1 className="ds-title">{t("title")}</h1>
             <p className="ds-meta mt-1">{t("fixtures")}</p>
@@ -109,17 +115,17 @@ function Gallery({ onLocaleChange }: { onLocaleChange: (locale: GalleryLocale) =
           <GalleryToolbar
             locale={locale}
             theme={theme}
-            width={width}
+            width={fullWidth ? null : width}
             onLocaleChange={onLocaleChange}
             onThemeChange={setTheme}
             onWidthChange={setWidth}
           />
         </div>
       </header>
-      <div className="mx-auto grid max-w-[88rem] min-w-0 lg:grid-cols-[13rem_minmax(0,1fr)]">
+      <div className={`mx-auto grid ${pageWidth} min-w-0 lg:grid-cols-[13rem_minmax(0,1fr)]`}>
         <StoryNavigation story={story} />
         <main id="main" tabIndex={-1} className="min-w-0 px-3 pb-8 sm:px-6">
-          <div className="mx-auto flex max-w-[56rem] flex-wrap items-center justify-between gap-2 py-4">
+          <div className={`mx-auto flex ${fullWidth ? "max-w-none" : "max-w-[56rem]"} flex-wrap items-center justify-between gap-2 py-4`}>
             <h2 className="ds-title">{t(`${story}.title`)}</h2>
             <Button
               type="button"
@@ -134,9 +140,9 @@ function Gallery({ onLocaleChange }: { onLocaleChange: (locale: GalleryLocale) =
           </div>
           <section
             aria-label={t("preview")}
-            data-preview-width={width}
+            data-preview-width={fullWidth ? "full" : width}
             className="bg-card border-border @container mx-auto min-w-0 rounded-lg border px-3 py-4 @sm:px-4"
-            style={{ maxInlineSize: width === "auto" ? "56rem" : `${width}px` }}
+            style={{ maxInlineSize: fullWidth ? "none" : width === "auto" ? "56rem" : `${width}px` }}
           >
             <Story key={`${story}:${revision}`} locale={locale} />
           </section>
