@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
@@ -20,7 +20,7 @@ from app.services.protected_runtime.input_plan import (
 from app.services.protected_runtime.ner import ner_spans
 from app.services.protected_runtime.preview import revoke_previews
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
-from pipeline.runtime import ClaudeContinuation, LocalCliError
+from pipeline.runtime import ClaudeContinuation, ClaudePageRequest, LocalCliError
 
 
 class FollowupInput(BaseModel):
@@ -57,13 +57,28 @@ class AnswerInput(BaseModel):
     answers: list[AnswerChoice | AnswerText] = Field(min_length=1, max_length=4)
 
 
+class PageDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    request: str = Field(min_length=1, max_length=100)
+    allow: bool
+
+
+class PageDecisionReceipt(BaseModel):
+    decided: bool
+
+
+# Page text can be long; the masking check gets more time than typed input but still ends.
+_PAGE_MASK_SECONDS = 10.0
+
+
 class LiveInput:
     def __init__(self, vault: DocumentVault, scope: str) -> None:
         self.vault = vault
         self.scope = scope
         self.generation = 0
-        self.channel = ClaudeContinuation()
+        self.channel = ClaudeContinuation(page_tool=True)
         self.lock = asyncio.Lock()
+        self._page_timer: asyncio.Task[None] | None = None
         self.sent: dict[UUID, tuple[str, str]] = {}
         self.history: list[str] = []
 
@@ -78,6 +93,47 @@ class LiveInput:
         spans = await self.locate(text)
         # Only the event loop reads or mutates the live vault, including response restoration.
         return self.vault.mask(text, entities=spans, include_known=True)
+
+    async def mask_page(self, text: str) -> str:
+        try:
+            spans = await asyncio.wait_for(
+                asyncio.to_thread(ner_spans, text), timeout=_PAGE_MASK_SECONDS
+            )
+        except TimeoutError as exc:
+            raise ProtectionError(message="페이지의 개인정보 검사를 완료하지 못했습니다.") from exc
+        return self.vault.mask(text, entities=spans, include_known=True)
+
+    def open_page(self, request: ClaudePageRequest, seconds: float) -> None:
+        """Wait for the user's decision; no answer in time is a refusal."""
+        self.close_page()
+
+        async def expire() -> None:
+            await asyncio.sleep(seconds)
+            async with self.lock:
+                if self.channel.page_request is request:
+                    with suppress(LocalCliError):
+                        await self.channel.decide(
+                            request, False, "사용자가 시간 안에 응답하지 않아 읽지 않았습니다."
+                        )
+
+        self._page_timer = asyncio.create_task(expire())
+
+    def close_page(self) -> None:
+        if self._page_timer is not None:
+            self._page_timer.cancel()
+            self._page_timer = None
+
+    async def decide_page(self, body: PageDecision) -> PageDecisionReceipt:
+        async with self.lock:
+            request = self.channel.page_request
+            if request is None or request.identifier != body.request:
+                raise BadRequestError(message="이미 끝난 페이지 읽기 요청입니다.")
+            self.close_page()
+            try:
+                await self.channel.decide(request, body.allow)
+            except LocalCliError as exc:
+                raise BadRequestError(message=str(exc)) from exc
+            return PageDecisionReceipt(decided=True)
 
     async def mask_label(self, label: str) -> str:
         """Preserve exact run tokens in a provider choice and inspect the remaining text."""
@@ -195,6 +251,7 @@ def register_input(
     try:
         yield live
     finally:
+        live.close_page()
         live.channel.detach()
         _active.pop(key, None)
         revoke_previews(live.scope)

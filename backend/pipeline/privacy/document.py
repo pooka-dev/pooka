@@ -288,7 +288,8 @@ class DocumentVault:
         ttl: float = 180.0,
     ) -> None:
         self._scope = self._new_scope()
-        self._expires = time.monotonic() + ttl
+        self._created = time.monotonic()
+        self._expires = self._created + ttl
         self._closed = False
         self._counts: Counter[str] = Counter()
         self._tokens: dict[tuple[str, str], str] = {}
@@ -371,6 +372,11 @@ class DocumentVault:
     def protected_term_spans(self, text: str) -> Iterator[tuple[int, int, str]]:
         self._check()
         yield from self._dictionary_spans(*_shadow(text))
+
+    def keep_alive(self, seconds: float, *, limit: float) -> None:
+        """Extend the lifetime while a run waits on the user, never past `limit` from creation."""
+        self._check()
+        self._expires = min(max(self._expires, time.monotonic() + seconds), self._created + limit)
 
     def _check(self) -> None:
         if self._closed or time.monotonic() >= self._expires:

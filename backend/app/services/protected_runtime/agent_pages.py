@@ -1,0 +1,110 @@
+"""Pages a live Claude run asks to read, after the user approves each one.
+
+Only pseudonymized page text goes back to the runner. Browser sessions, cookies and the original
+text stay on this device, and the text is not added to the room's saved prompt.
+"""
+
+import re
+from dataclasses import dataclass, field
+from typing import Any
+from uuid import UUID
+
+from app.core.exceptions import ValidationError
+from app.db.session import get_db_context
+from app.services.protected_runtime.privacy import ProtectionError
+
+PAGE_TEXT_LIMIT = 12_000
+PAGE_APPROVAL_SECONDS = 60
+# A run may wait on the user; the vault stays usable for at most this long after the run starts.
+RUN_VAULT_LIMIT = 600.0
+# Pseudonym tokens such as `[P1#4f2a]`. Restoring them into an address could send a real value
+# to a site chosen by page content, so such addresses are refused instead.
+_TOKEN = re.compile(r"\[[A-Z]{1,12}\d*#[0-9a-f]{2,}\]")
+
+
+@dataclass
+class PageOutcome:
+    """What the runner receives, and the display event for this device's chat."""
+
+    text: str
+    error: bool
+    event: dict[str, Any] = field(default_factory=dict)
+
+
+def address_problem(url: str) -> str | None:
+    """Why an address is refused before the user is asked, or None."""
+    # Imported here: web reading depends on the monitoring service, which imports the models
+    # that import this runtime package.
+    from app.services.web_reading import checked_url
+
+    if _TOKEN.search(url):
+        return "주소에 가명처리된 값이 있어 읽을 수 없습니다. 사용자에게 실제 주소를 확인하세요."
+    try:
+        checked_url(url)
+    except ValidationError as exc:
+        return exc.message
+    return None
+
+
+def _failure(identifier: str, url: str, status: str, message: str) -> PageOutcome:
+    return PageOutcome(
+        text=message,
+        error=True,
+        event={"id": identifier, "url": url, "status": status, "message": message},
+    )
+
+
+async def read_for_agent(
+    identifier: str, owner: UUID, room: UUID, url: str, mask: Any
+) -> PageOutcome:
+    """Read once in the user's browser and pseudonymize the text with the run's vault."""
+    from app.services.web_reading import WebReadingService
+
+    try:
+        async with get_db_context() as db:
+            result = await WebReadingService(db).read(room, owner, url, stay_on_host=True)
+    except ValidationError as exc:
+        return _failure(identifier, url, "error", exc.message)
+    browser = "Chrome" if result.browser == "chrome" else "ego lite"
+    if result.status in {"WAITING_AUTH", "WAITING_CAPTCHA"}:
+        need = "로그인" if result.status == "WAITING_AUTH" else "보안 확인"
+        return _failure(
+            identifier,
+            url,
+            "login",
+            f"이 페이지는 {need}이 필요합니다. 사용자에게 {browser} 창에서 {need}을 마친 뒤 "
+            "다시 요청해 달라고 안내하세요.",
+        )
+    if result.status != "COLLECTED" or not result.text:
+        reason = {
+            "moved": "다른 사이트로 이동해 본문을 쓰지 않았습니다.",
+            "timeout": "페이지가 제한 시간 안에 열리지 않았습니다.",
+        }.get(result.reason or "", f"페이지를 읽지 못했습니다. {browser} 상태를 확인하세요.")
+        return _failure(identifier, url, "error", reason)
+    text = result.text[:PAGE_TEXT_LIMIT]
+    cut = result.truncated or len(result.text) > PAGE_TEXT_LIMIT
+    try:
+        masked = await mask(text)
+    except (ProtectionError, ValueError):
+        return _failure(
+            identifier,
+            url,
+            "error",
+            "페이지의 개인정보 검사를 마치지 못해 내용을 보내지 않았습니다.",
+        )
+    note = ", first 12,000 characters" if cut else ""
+    return PageOutcome(
+        text=(
+            f"Text of {url}, read in the user's browser on their device "
+            f"(personal data is pseudonymized{note}):\n\n{masked}"
+        ),
+        error=False,
+        event={
+            "id": identifier,
+            "url": url,
+            "status": "read",
+            "chars": len(masked),
+            "truncated": cut,
+            "preview": masked,
+        },
+    )

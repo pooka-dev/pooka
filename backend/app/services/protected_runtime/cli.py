@@ -22,6 +22,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.exceptions import AppException, ExternalServiceError
 from app.db.session import get_db_context
 from app.schemas.runtime import CliEffort, CliEngine
+from app.services.protected_runtime.agent_pages import (
+    PAGE_APPROVAL_SECONDS,
+    RUN_VAULT_LIMIT,
+    address_problem,
+    read_for_agent,
+)
 from app.services.protected_runtime.chat_models import CLI_MODELS
 from app.services.protected_runtime.engines import protected_projection
 from app.services.protected_runtime.input_plan import (
@@ -48,6 +54,9 @@ from app.services.protected_runtime.session_view import bind_signal, open_feed, 
 from app.services.storage_budget import StorageFull
 from pipeline.runtime import (
     MAX_OUTPUT,
+    ClaudePageRead,
+    ClaudePageRequest,
+    ClaudePageRequestCancelled,
     ClaudeQuestion,
     ClaudeQuestionCancelled,
     LocalCliError,
@@ -350,6 +359,67 @@ async def stream_cli(
                                     break
                                 if isinstance(chunk, ClaudeQuestionCancelled):
                                     yield event("question_cancelled", id=chunk.identifier)
+                                    continue
+                                if isinstance(chunk, ClaudePageRequestCancelled):
+                                    if live is not None:
+                                        live.close_page()
+                                    yield event("page_request_closed", id=chunk.identifier)
+                                    continue
+                                if isinstance(chunk, ClaudePageRequest) and live is not None:
+                                    # The user's decision and the read do not count against
+                                    # the run limit; the vault lifetime grows within a cap.
+                                    vault.keep_alive(
+                                        PAGE_APPROVAL_SECONDS + _RUN_SECONDS,
+                                        limit=RUN_VAULT_LIMIT,
+                                    )
+                                    if problem := address_problem(chunk.url):
+                                        async with live.lock:
+                                            await live.channel.decide(chunk, False, problem)
+                                        yield event(
+                                            "page_read",
+                                            page={
+                                                "id": chunk.identifier,
+                                                "url": chunk.url,
+                                                "status": "refused",
+                                                "message": problem,
+                                            },
+                                        )
+                                        continue
+                                    deadline += PAGE_APPROVAL_SECONDS + 5
+                                    live.open_page(chunk, PAGE_APPROVAL_SECONDS)
+                                    yield event(
+                                        "page_request",
+                                        request={
+                                            "id": chunk.identifier,
+                                            "url": chunk.url,
+                                            "seconds": PAGE_APPROVAL_SECONDS,
+                                        },
+                                    )
+                                    continue
+                                if (
+                                    isinstance(chunk, ClaudePageRead)
+                                    and live is not None
+                                    and owner is not None
+                                ):
+                                    began = asyncio.get_running_loop().time()
+                                    vault.keep_alive(_RUN_SECONDS * 2, limit=RUN_VAULT_LIMIT)
+                                    yield event(
+                                        "page_read",
+                                        page={
+                                            "id": chunk.identifier,
+                                            "url": chunk.url,
+                                            "status": "reading",
+                                        },
+                                    )
+                                    outcome = await read_for_agent(
+                                        chunk.identifier, owner, room, chunk.url, live.mask_page
+                                    )
+                                    async with live.lock:
+                                        await live.channel.page_result(
+                                            chunk, outcome.text, error=outcome.error
+                                        )
+                                    deadline += asyncio.get_running_loop().time() - began
+                                    yield event("page_read", page=outcome.event)
                                     continue
                                 if isinstance(chunk, ClaudeQuestion):
                                     yield event(

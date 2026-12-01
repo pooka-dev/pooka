@@ -2,7 +2,12 @@
 
 from pipeline.runtime.cli import (
     MAX_OUTPUT,
+    PAGE_REQUEST_LIMIT,
     ClaudeContinuation,
+    ClaudeEvent,
+    ClaudePageRead,
+    ClaudePageRequest,
+    ClaudePageRequestCancelled,
     ClaudeQuestion,
     ClaudeQuestionCancelled,
     LocalCliError,
@@ -16,7 +21,12 @@ from pipeline.runtime.executables import resolve_cli
 
 __all__ = [
     "MAX_OUTPUT",
+    "PAGE_REQUEST_LIMIT",
     "ClaudeContinuation",
+    "ClaudeEvent",
+    "ClaudePageRead",
+    "ClaudePageRequest",
+    "ClaudePageRequestCancelled",
     "ClaudeQuestion",
     "ClaudeQuestionCancelled",
     "LocalCliError",

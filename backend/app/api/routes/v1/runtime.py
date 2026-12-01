@@ -63,6 +63,8 @@ from app.services.protected_runtime.live_input import (
     FollowupInput,
     FollowupPlanRequest,
     FollowupReceipt,
+    PageDecision,
+    PageDecisionReceipt,
     find_input,
 )
 from app.services.web_reading import WebReadingService
@@ -294,6 +296,18 @@ async def cli_followup_plan(
     await _owner(room, user, conversations)
     _check_schedule_request(body.text)
     return await find_input(user.id, room, run).plan(body)
+
+
+@router.post("/rooms/{room}/cli-runs/{run}/page-requests", response_model=PageDecisionReceipt)
+async def cli_page_decision(
+    room: UUID,
+    run: UUID,
+    body: PageDecision,
+    user: CurrentUser,
+    conversations: ConversationSvc,
+) -> Any:
+    await _owner(room, user, conversations)
+    return await find_input(user.id, room, run).decide_page(body)
 
 
 @router.post("/rooms/{room}/cli-runs/{run}/answer", response_model=FollowupReceipt)
