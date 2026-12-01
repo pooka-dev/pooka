@@ -80,6 +80,9 @@ class LiveInput:
         self.channel = ClaudeContinuation(page_tool=True)
         self.lock = asyncio.Lock()
         self._page_timer: asyncio.Task[None] | None = None
+        self._closed_pages: list[str] = []
+        # Loop time of the last page decision, so the run limit pauses only for the actual wait.
+        self.page_decided_at: float | None = None
         self.sent: dict[UUID, tuple[str, str]] = {}
         self.history: list[str] = []
 
@@ -116,8 +119,16 @@ class LiveInput:
                         await self.channel.decide(
                             request, False, "사용자가 시간 안에 응답하지 않아 읽지 않았습니다."
                         )
+                    self.page_decided_at = asyncio.get_running_loop().time()
+                    self._closed_pages.append(request.identifier)
+                    track("agent_page_read", result="denied")
 
         self._page_timer = asyncio.create_task(expire())
+
+    def take_closed_pages(self) -> list[str]:
+        """Requests the timer refused, for the stream to close their cards."""
+        closed, self._closed_pages = self._closed_pages, []
+        return closed
 
     def close_page(self) -> None:
         if self._page_timer is not None:
@@ -134,6 +145,7 @@ class LiveInput:
                 await self.channel.decide(request, body.allow)
             except LocalCliError as exc:
                 raise BadRequestError(message=str(exc)) from exc
+            self.page_decided_at = asyncio.get_running_loop().time()
             if not body.allow:
                 track("agent_page_read", result="denied")
             return PageDecisionReceipt(decided=True)

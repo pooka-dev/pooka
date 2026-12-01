@@ -43,6 +43,8 @@ CAPTURE_TIMEOUT = 50
 _CHILD_MARGIN = 3
 _REASON = re.compile(r"[a-z][a-z0-9_]{0,31}")
 _DIAGNOSTIC_TAIL = 2048
+# Addresses in error output keep their path; queries and fragments can hold account data.
+_QUERY = re.compile(r"(https?://[^\s?#\"']+)[?#][^\s\"']*")
 _CHILD_ENV = frozenset(
     {
         "HOME",
@@ -146,6 +148,7 @@ def _ensure_diagnostic_file() -> None:
 def _failed(reason: str, output: bytes | bytearray = b"", detail: str | None = None) -> Capture:
     lines = [line for line in bytes(output).splitlines() if not line.startswith(b"POOKA_RESULT")]
     tail = b"\n".join(lines)[-_DIAGNOSTIC_TAIL:].decode(errors="replace")
+    tail = _QUERY.sub(r"\1?…", tail)
     # Stays on the device: the log is local, and nothing here reaches the model or the UI.
     _ensure_diagnostic_file()
     logger.warning("Browser capture failed (%s)%s", reason, f": {tail}" if tail else "")

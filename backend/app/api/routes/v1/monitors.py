@@ -76,10 +76,8 @@ async def list_rules(room: UUID, db: DBSession, user: CurrentUser) -> Any:
 
 
 def _schedule_kind(view: Any) -> str:
-    task = getattr(view, "task", None)
-    kind = getattr(task, "kind", None) if task is not None else None
-    if kind is None and isinstance(view, dict):
-        kind = (view.get("task") or {}).get("kind")
+    task = view.get("task") if isinstance(view, dict) else getattr(view, "task", None)
+    kind = task.get("kind") if isinstance(task, dict) else getattr(task, "kind", None)
     return (
         kind if kind in {"web", "reminder", "checklist", "review", "summary", "modify"} else "other"
     )

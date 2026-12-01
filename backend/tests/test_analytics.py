@@ -126,3 +126,14 @@ async def test_analytics_routes_store_the_device_choice(
         assert (await client.put("/api/v1/analytics", json={"granted": "yes"})).status_code == 422
     finally:
         app.dependency_overrides.pop(get_current_user, None)
+
+
+def test_schedule_kind_comes_from_the_rule_task() -> None:
+    from types import SimpleNamespace
+
+    from app.api.routes.v1.monitors import _schedule_kind
+
+    assert _schedule_kind(SimpleNamespace(task={"kind": "web"})) == "web"
+    assert _schedule_kind({"task": {"kind": "checklist"}}) == "checklist"
+    assert _schedule_kind(SimpleNamespace(task={"kind": "secret"})) == "other"
+    assert _schedule_kind(SimpleNamespace(task=None)) == "other"

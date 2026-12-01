@@ -330,6 +330,7 @@ async def stream_cli(
                     else:
                         yield event("start", **start, input_display_limited=True)
                     deadline = asyncio.get_running_loop().time() + _RUN_SECONDS
+                    waiting: float | None = None
                     try:
                         output = (
                             runner(
@@ -358,6 +359,15 @@ async def stream_cli(
                                     chunk = await anext(output, _END)
                                 if chunk is _END:
                                     break
+                                if live is not None:
+                                    for closed in live.take_closed_pages():
+                                        yield event("page_request_closed", id=closed)
+                                    if waiting is not None and live.channel.page_request is None:
+                                        # Give back the part of the approval allowance not used.
+                                        now = asyncio.get_running_loop().time()
+                                        spent = (live.page_decided_at or now) - waiting
+                                        deadline -= max(0.0, PAGE_APPROVAL_SECONDS + 5 - spent)
+                                        waiting = None
                                 if isinstance(chunk, ClaudeQuestionCancelled):
                                     yield event("question_cancelled", id=chunk.identifier)
                                     continue
@@ -367,13 +377,7 @@ async def stream_cli(
                                     yield event("page_request_closed", id=chunk.identifier)
                                     continue
                                 if isinstance(chunk, ClaudePageRequest) and live is not None:
-                                    # The user's decision and the read do not count against
-                                    # the run limit; the vault lifetime grows within a cap.
-                                    vault.keep_alive(
-                                        PAGE_APPROVAL_SECONDS + _RUN_SECONDS,
-                                        limit=RUN_VAULT_LIMIT,
-                                    )
-                                    if problem := address_problem(chunk.url):
+                                    if problem := address_problem(chunk.url, vault.mentions_token):
                                         async with live.lock:
                                             await live.channel.decide(chunk, False, problem)
                                         track("agent_page_read", result="refused")
@@ -387,7 +391,11 @@ async def stream_cli(
                                             },
                                         )
                                         continue
+                                    # The user's decision and the read do not count against the
+                                    # run limit; the vault lives as long, within its cap.
                                     deadline += PAGE_APPROVAL_SECONDS + 5
+                                    waiting = asyncio.get_running_loop().time()
+                                    vault.keep_alive(deadline - waiting + 30, limit=RUN_VAULT_LIMIT)
                                     live.open_page(chunk, PAGE_APPROVAL_SECONDS)
                                     yield event(
                                         "page_request",
@@ -404,7 +412,6 @@ async def stream_cli(
                                     and owner is not None
                                 ):
                                     began = asyncio.get_running_loop().time()
-                                    vault.keep_alive(_RUN_SECONDS * 2, limit=RUN_VAULT_LIMIT)
                                     yield event(
                                         "page_read",
                                         page={
@@ -420,7 +427,9 @@ async def stream_cli(
                                         await live.channel.page_result(
                                             chunk, outcome.text, error=outcome.error
                                         )
-                                    deadline += asyncio.get_running_loop().time() - began
+                                    now = asyncio.get_running_loop().time()
+                                    deadline += now - began
+                                    vault.keep_alive(deadline - now + 30, limit=RUN_VAULT_LIMIT)
                                     track("agent_page_read", result=outcome.event["status"])
                                     yield event("page_read", page=outcome.event)
                                     continue

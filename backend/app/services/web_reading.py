@@ -74,6 +74,11 @@ def checked_url(url: str) -> tuple[str, str]:
     return parts.geturl(), host
 
 
+def _site(host: str) -> str:
+    """The host a page-read approval covers; `www.` is the same site."""
+    return host.removeprefix("www.")
+
+
 async def resolves_publicly(host: str) -> bool:
     """Every address the name resolves to is public, so the browser cannot reach a local service."""
     address = _numeric_host(host)
@@ -125,7 +130,9 @@ class WebReadingService:
         if status == "COLLECTED" and capture.final_url:
             try:
                 await _checked_public(capture.final_url)
-                if stay_on_host and checked_url(capture.final_url)[1] != checked_url(target)[1]:
+                if stay_on_host and _site(checked_url(capture.final_url)[1]) != _site(
+                    checked_url(target)[1]
+                ):
                     status, reason = "BROWSER_ERROR", "moved"
             except ValidationError:
                 status = "BROWSER_ERROR"

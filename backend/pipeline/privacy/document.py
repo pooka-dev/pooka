@@ -600,6 +600,11 @@ class DocumentVault:
 
         return TOKEN.sub(replace, text)
 
+    def mentions_token(self, text: str) -> bool:
+        """Whether text contains the inner part of a token this vault issued."""
+        self._check()
+        return any(token[1:-1] in text for token in self._values)
+
     def free_text(self, text: str) -> bool:
         """Whether a letter-like character remains outside this vault's registered tokens.
 

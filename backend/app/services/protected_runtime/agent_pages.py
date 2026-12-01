@@ -5,9 +5,13 @@ text stay on this device, and the text is not added to the room's saved prompt.
 """
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import unquote
 from uuid import UUID
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.exceptions import ValidationError
 from app.db.session import get_db_context
@@ -19,7 +23,8 @@ PAGE_APPROVAL_SECONDS = 60
 RUN_VAULT_LIMIT = 600.0
 # Pseudonym tokens such as `[P1#4f2a]`. Restoring them into an address could send a real value
 # to a site chosen by page content, so such addresses are refused instead.
-_TOKEN = re.compile(r"\[[A-Z]{1,12}\d*#[0-9a-f]{2,}\]")
+_TOKEN = re.compile(r"\[[A-Z]{1,13}[1-9][0-9]{0,5}#[0-9a-f]{2,12}\]")
+_LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
 @dataclass
@@ -31,13 +36,17 @@ class PageOutcome:
     event: dict[str, Any] = field(default_factory=dict)
 
 
-def address_problem(url: str) -> str | None:
-    """Why an address is refused before the user is asked, or None."""
+def address_problem(url: str, issued: Callable[[str], bool] = lambda _: False) -> str | None:
+    """Why an address is refused before the user is asked, or None.
+
+    `issued` tells whether text holds a token of the run's vault, bracketed or not.
+    """
     # Imported here: web reading depends on the monitoring service, which imports the models
     # that import this runtime package.
     from app.services.web_reading import checked_url
 
-    if _TOKEN.search(url):
+    decoded = unquote(url)
+    if _TOKEN.search(url) or _TOKEN.search(decoded) or issued(url) or issued(decoded):
         return "주소에 가명처리된 값이 있어 읽을 수 없습니다. 사용자에게 실제 주소를 확인하세요."
     try:
         checked_url(url)
@@ -65,6 +74,8 @@ async def read_for_agent(
             result = await WebReadingService(db).read(room, owner, url, stay_on_host=True)
     except ValidationError as exc:
         return _failure(identifier, url, "error", exc.message)
+    except (SQLAlchemyError, OSError):
+        return _failure(identifier, url, "error", "브라우저 설정을 읽지 못해 페이지를 읽지 않았습니다.")
     browser = "Chrome" if result.browser == "chrome" else "ego lite"
     if result.status in {"WAITING_AUTH", "WAITING_CAPTCHA"}:
         need = "로그인" if result.status == "WAITING_AUTH" else "보안 확인"
@@ -81,7 +92,8 @@ async def read_for_agent(
             "timeout": "페이지가 제한 시간 안에 열리지 않았습니다.",
         }.get(result.reason or "", f"페이지를 읽지 못했습니다. {browser} 상태를 확인하세요.")
         return _failure(identifier, url, "error", reason)
-    text = result.text[:PAGE_TEXT_LIMIT]
+    # Sites that cut strings by UTF-16 length can leave half an emoji, which cannot be sent.
+    text = _LONE_SURROGATE.sub("\ufffd", result.text[:PAGE_TEXT_LIMIT])
     cut = result.truncated or len(result.text) > PAGE_TEXT_LIMIT
     try:
         masked = await mask(text)

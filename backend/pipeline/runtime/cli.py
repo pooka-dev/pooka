@@ -672,6 +672,11 @@ class ClaudeContinuation:
             )
 
     def cancel_page(self, provider_id: object) -> ClaudePageRequest | None:
+        approved = self._approved
+        if approved is not None and provider_id == approved.provider_id:
+            # Claude Code withdrew a call it was allowed to make; free the one-read slot.
+            self._approved = None
+            return None
         pending = self.page_request
         if pending is None or provider_id != pending.provider_id:
             return None
@@ -696,6 +701,8 @@ class ClaudeContinuation:
         await self.page_answer(read.provider_id, read.rpc_id, text, error=error)
 
     def finished_turn(self) -> bool:
+        # An approval unused by the end of a turn cannot be used later.
+        self._approved = None
         self._pending -= 1
         return self._pending == 0
 

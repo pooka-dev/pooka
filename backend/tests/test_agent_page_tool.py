@@ -187,6 +187,9 @@ async def test_a_denied_or_unanswered_read_never_opens_the_browser(
     answer = "".join(item.get("text", "") for item in events if item["type"] == "text")
     assert answer.count("denied:") == 2
     assert "시간 안에 응답하지 않아" in answer
+    requests = [item["request"]["id"] for item in events if item["type"] == "page_request"]
+    closed = [item["id"] for item in events if item["type"] == "page_request_closed"]
+    assert closed == requests[1:]
     browser.assert_not_awaited()
 
 
@@ -292,3 +295,60 @@ async def test_a_page_decision_must_match_the_open_request(tmp_path, chat_db, br
     events = await run_chat(binary, chat_db, wrong_then_right)
     assert events[-1]["type"] == "done"
     await asyncio.sleep(0)
+
+
+@pytest.mark.anyio
+async def test_half_an_emoji_or_a_www_move_still_returns_the_page(
+    tmp_path, chat_db, browser
+) -> None:
+    browser.return_value = Capture(
+        "COLLECTED", f"참가자 {NAME} \ud83d 확정", final_url="https://www.example.com/events"
+    )
+    binary, wire = synthetic_claude(tmp_path, ["https://example.com/events"])
+
+    async def allow(live, request):
+        await live.decide_page(PageDecision(request=request["id"], allow=True))
+
+    events = await run_chat(binary, chat_db, allow)
+
+    assert events[-1]["type"] == "done"
+    assert [item["page"]["status"] for item in events if item["type"] == "page_read"][-1] == "read"
+    assert "\ufffd" in wire.read_text() or "\\ufffd" in wire.read_text()
+
+
+@pytest.mark.anyio
+async def test_an_address_holding_an_issued_token_is_refused(
+    tmp_path, chat_db, browser, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        cli, "ner_spans", lambda text: [(0, 3, "PER")] if text.startswith(NAME) else []
+    )
+    binary, _ = synthetic_claude(tmp_path, ["https://example.com/?q=%5BPER1%23ab%5D"])
+    owner, room = uuid4(), chat_db
+    request = cli.CliRequest(
+        engine="claude", text=f"{NAME} 확인", live_input=True, allow_external=True, protected=False
+    )
+    async with aclosing(
+        cli.stream_cli(room, request, str(binary), {}, {}, [], owner=owner)
+    ) as events:
+        items = [json.loads(line) async for line in events]
+    assert [item["page"]["status"] for item in items if item["type"] == "page_read"] == ["refused"]
+    assert agent_pages.address_problem("https://example.com/docs/A1#ab12") is None
+    assert agent_pages.address_problem("https://x.test/P7#ab", lambda text: "P7#ab" in text)
+
+
+def test_a_withdrawn_or_unused_approval_frees_the_slot() -> None:
+    channel = ClaudeContinuation(page_tool=True)
+    channel.attach(_Process())  # type: ignore[arg-type]
+
+    async def scenario():
+        first = channel.ask_page(ask(0))
+        await channel.decide(first, True)
+        assert channel.page_busy
+        assert channel.cancel_page("ask-0") is None and not channel.page_busy
+        second = channel.ask_page(ask(1))
+        await channel.decide(second, True)
+        channel.finished_turn()
+        assert not channel.page_busy
+
+    asyncio.run(scenario())
