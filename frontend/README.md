@@ -74,6 +74,10 @@ New and migrated browser HTTP flows pass from a page or component through a doma
 
 Read the [frontend rules](../.claude/rules/frontend.md) before changing a data path or documenting its behavior.
 
+## Design system
+
+The [design system specification](../docs/specs/design-system.md) defines the desktop workspace patterns and controls. Run the frontend in development and open `/dev/components#workspace` for the workspace reference.
+
 ## Internationalization
 
 Localized pages live under `src/app/[locale]`. `src/i18n.ts` loads the corresponding catalog from `messages/`, and `src/lib/workspace-locale.ts` defines English and Korean as the supported locales.

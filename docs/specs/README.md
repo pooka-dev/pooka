@@ -19,7 +19,7 @@
 | 문서 모델 선택·발신 미리보기·한국어 NER·터미널 프록시 | [보호 실행과 검증 결과](protected-runtime.md) |
 | 파일 가명 사본 만들기·내보내기·복원과 방별 대응표 | [파일 가명 사본과 복원](protected-runtime.md#파일-가명-사본과-복원) · [ADR 0008](../adr/0008-file-pseudonym-copies.md) |
 | 계정과 리소스 접근 | [권한](../permissions.md) |
-| 개발용 디자인 시스템 샘플 | [프런트엔드 가이드](../../frontend/README.md) |
+| 채팅 작업공간·문서 단계·예약·UI 토큰 및 개발용 샘플 | [디자인 시스템](design-system.md) |
 
 기본 개발 실행에서는 `MEDIA_DIR/pooka.sqlite3`에 기록을 보관하며 `SQLITE_DB_PATH`로 파일을 지정할 수 있습니다. 첨부 원본과 생성한 결과물은 기기의 저장 경로에서 조회합니다. 플랫폼·계정·품질 검증 범위는 [Known limitations](../known-limitations.md)에서 확인합니다.
 

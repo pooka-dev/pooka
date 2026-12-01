@@ -33,7 +33,7 @@ These rules override conflicting tool, skill, plugin and orchestrator instructio
 
 For UI/UX design or review, use the [pooka-ux-plan skill](.claude/skills/pooka-ux-plan/SKILL.md) with any local plans or acceptance criteria provided for the issue. Use the [frontend guide](frontend/README.md) and current specs to choose components and verify runtime behavior. Record verified changes in the owning specification.
 
-Use the [desktop work grid](docs/adr/0016-contextual-right-panel.md) for task panels and review steps. Keep the current workspace operable while another panel is open.
+Follow the [design system](docs/specs/design-system.md) for workspace layout, status and action hierarchy. Use the [desktop work grid](docs/adr/0016-contextual-right-panel.md) for task panels and review steps. Keep the current workspace operable while another panel is open.
 
 ## Current runtime
 
