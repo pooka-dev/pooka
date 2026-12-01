@@ -1,11 +1,11 @@
 "use client";
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { HttpAgent, type Message } from "@ag-ui/client";
 import { skipToken, useQuery } from "@tanstack/react-query";
-import { ArrowUp, LoaderCircle, Square, Terminal } from "lucide-react";
+import { ArrowUp, LoaderCircle, ShieldCheck, Square, Terminal } from "lucide-react";
 import {
   AssistantRuntimeProvider,
   ComposerPrimitive,
@@ -51,6 +51,7 @@ import { useCliMessageQueue, type CliQueueMemory, type QueuedCliMessage } from "
 import { CliQueuePanel } from "./cli-queue-panel";
 import { CliOutboundReview, type CliInputComparison } from "./cli-outbound-review";
 import { CliQuestion } from "./cli-question";
+import { FilePseudonymPanel } from "./file-pseudonym-panel";
 import { isScheduleComposerCandidate, ordinaryScheduleNotice, useScheduleComposer, useScheduleFallback } from "./schedule-proposal";
 import {
   CliSessionView,
@@ -155,17 +156,21 @@ export function CliThread({
   const historyError = openedRoom && !history.data && history.error;
   if ((openedRoom && history.isPending) || historyError) {
     return (
-      <div className={`${layout.readingColumn} min-h-0 overflow-y-auto py-4`} role="status">
+      <div className={`${layout.readingColumn} min-h-0 overflow-y-auto py-4`}>
         {children}
         {savedMessages.length > 0 && <MessageList messages={savedMessages} />}
-        {historyError ? (
+        {historyError && openedRoom ? (
           <>
             <Notice error={historyError} />
             <Button variant="outline" onClick={() => history.refetch()}>{ui("대화 기록 다시 읽기")}
             </Button>
+            <details className="border-workspace-divider mt-3 rounded-md border p-3">
+              <summary className="text-body cursor-pointer font-medium">{ui("파일 보호")}</summary>
+              <div className="pt-2"><FilePseudonymPanel resolveRoom={async () => openedRoom} /></div>
+            </details>
           </>
         ) : (
-          ui("대화 기록을 불러오는 중…")
+          <p role="status">{ui("대화 기록을 불러오는 중…")}</p>
         )}
       </div>
     );
@@ -218,6 +223,18 @@ function InteractiveThread({
   const activeRoom = useRef(initialRoom);
   const create = useRef(createRoom);
   create.current = createRoom;
+  const creatingRoom = useRef<Promise<string> | null>(null);
+  const ensureRoom = useCallback(async (title: string, signal?: AbortSignal | null) => {
+    signal?.throwIfAborted();
+    if (activeRoom.current) return activeRoom.current;
+    creatingRoom.current ??= create.current(title, signal).then((room) => {
+      activeRoom.current = room;
+      return room;
+    }).finally(() => { creatingRoom.current = null; });
+    const room = await creatingRoom.current;
+    signal?.throwIfAborted();
+    return room;
+  }, []);
   const [preference, setPreference] = useState(initialPreference);
   const [includeRecent, setIncludeRecent] = useState(true);
   const [preferFast, setPreferFast] = useState(false);
@@ -283,12 +300,11 @@ function InteractiveThread({
             throw new Error("실행기를 선택하고 메시지를 보내 주세요.");
           let room: string;
           try {
-            room = activeRoom.current ?? (await create.current(last.content.trim(), init.signal));
+            room = await ensureRoom(last.content.trim(), init.signal);
           } catch (reason) {
             if (!init.signal?.aborted) draft.current(pick.original || last.content, pick.remainder);
             throw reason;
           }
-          activeRoom.current = room;
           init.signal?.throwIfAborted();
           if (pick.savePreference) {
             const next = { engine: pick.engine, effort: pick.effort, ...(pick.model ? { model: pick.model } : {}) };
@@ -422,7 +438,7 @@ function InteractiveThread({
           });
         },
       }),
-    [initialRoom, persistPreference],
+    [ensureRoom, initialRoom, persistPreference],
   );
   useEffect(
     () => () => {
@@ -518,13 +534,9 @@ function InteractiveThread({
       const length = Array.from(source).length;
       if (length > FULL_DRAFT_LIMIT)
         throw new Error("초안은 최대 32,000자까지 검사할 수 있습니다.");
-      const ensureRoom = async () => {
-        const room = activeRoom.current ?? (await create.current(source.slice(0, 80)));
-        activeRoom.current = room;
-        return room;
-      };
+      const roomForInput = () => ensureRoom(source.slice(0, 80));
       if (scheduleCandidate) {
-        const intercepted = await schedule.intercept(source, ensureRoom, () => {
+        const intercepted = await schedule.intercept(source, roomForInput, () => {
           if (composer.getState().text === source) composer.setText("");
         });
         if (!intercepted) onOrdinary();
@@ -536,7 +548,7 @@ function InteractiveThread({
         send(source.trim(), destination, undefined, source);
         return;
       }
-      const preview = await planCliInput(await ensureRoom(), source, destination);
+      const preview = await planCliInput(await roomForInput(), source, destination);
       if (composer.getState().text === source) setPlan(preview);
     } catch (reason) {
       setInputError(reason instanceof Error ? reason : new Error("입력을 확인하지 못했습니다."));
@@ -825,6 +837,7 @@ function InteractiveThread({
               busy={busy}
               current={current}
               room={activeRoom.current}
+              resolveFileRoom={() => ensureRoom(ui("파일 가명 사본과 복원"))}
               queueMemory={queueMemory}
               canStartQueued={canStartQueued}
               sendQueued={sendQueued}
@@ -873,6 +886,7 @@ function Composer({
   busy,
   current,
   room,
+  resolveFileRoom,
   queueMemory,
   canStartQueued,
   sendQueued,
@@ -902,6 +916,7 @@ function Composer({
   busy: boolean;
   current: CurrentRun | null;
   room: string | null;
+  resolveFileRoom: () => Promise<string>;
   queueMemory?: CliQueueMemory;
   canStartQueued: (destination: InputDestination) => boolean;
   sendQueued: (item: QueuedCliMessage, text: string, selection?: Submission["selection"]) => boolean;
@@ -922,6 +937,8 @@ function Composer({
 }) {
   const ui = useWorkspaceText();
   const aui = useAui();
+  const filePanelId = useId();
+  const [showFilePanel, setShowFilePanel] = useState(false);
   const running = useAuiState((s) => s.thread.isRunning);
   const text = useAuiState((s) => s.composer.text);
   const composerCanSend = useAuiState((s) => s.composer.canSend);
@@ -1047,6 +1064,11 @@ function Composer({
             } : undefined}
           />
           <div className="ml-auto flex items-center gap-1">
+            <Button type="button" variant="ghost" size="compact"
+              aria-expanded={showFilePanel} aria-controls={filePanelId}
+              onClick={() => setShowFilePanel((open) => !open)}>
+              <ShieldCheck aria-hidden="true" /> {ui("파일 보호")}
+            </Button>
             {running && (
               <ComposerPrimitive.Cancel asChild>
                 <Button size="icon" variant="ghost" aria-label={ui("실행 중지")} title={ui("실행 중지")}>
@@ -1069,6 +1091,9 @@ function Composer({
               </Button>
             )}
           </div>
+        </div>
+        <div id={filePanelId} hidden={!showFilePanel} className="border-workspace-divider border-t px-2 pt-2">
+          <FilePseudonymPanel resolveRoom={resolveFileRoom} />
         </div>
       </ComposerPrimitive.Root>
       {fallback.ordinary && (

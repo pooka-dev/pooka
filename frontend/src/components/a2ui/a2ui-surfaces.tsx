@@ -147,7 +147,7 @@ export default function A2uiSurfaces({ messages }: A2uiSurfacesProps) {
             {ui("Built by the assistant")}
           </div>
           <div
-            className="a2ui-host space-y-3 data-[busy=true]:pointer-events-none data-[busy=true]:opacity-60"
+            className="a2ui-host text-chat-content space-y-3 data-[busy=true]:pointer-events-none data-[busy=true]:opacity-60"
             data-busy={host.busy ? "true" : "false"}
             data-testid="a2ui-surfaces"
           >

@@ -19,8 +19,8 @@ const defaults = {
   uiScale: 100,
   uiFont: "app",
   chatFont: "app",
-  composerFont: "systemSans",
-  chatSize: 14,
+  composerFont: "app",
+  chatSize: 13,
   chatLineHeight: 145,
 };
 const selected = {

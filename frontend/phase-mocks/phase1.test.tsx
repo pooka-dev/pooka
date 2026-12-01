@@ -52,7 +52,6 @@ it("previews and confirms a checklist against the sample worker, then saves only
 it("masks the supported file and rejects a different file without offering it for download", async () => {
   const mock = openPhase(1);
   const user = userEvent.setup();
-  await user.click(screen.getByText("파일 가명 사본과 복원"));
   const input = screen.getByLabelText("원본 또는 돌아온 사본");
   await user.upload(input, sampleFile("notice.txt", "text/plain"));
   await user.click(screen.getByRole("button", { name: "가명 사본 만들기" }));
@@ -113,7 +112,6 @@ it("restores an issued copy only in the room that masked it", async () => {
   cleanup();
   const fresh = openPhase(1);
   const user = userEvent.setup();
-  await user.click(screen.getByText("파일 가명 사본과 복원"));
   await user.upload(
     screen.getByLabelText("원본 또는 돌아온 사본"),
     new File([atob(issued.data)], "가명-사본.txt", { type: "text/plain" }),

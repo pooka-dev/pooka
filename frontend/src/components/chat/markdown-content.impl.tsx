@@ -128,7 +128,7 @@ export function MarkdownContent({ content, onCiteClick }: MarkdownContentProps) 
         },
         p({ children, ...props }) {
           return (
-            <p className="mb-3 leading-relaxed last:mb-0" {...props}>
+            <p className="mb-3 last:mb-0" {...props}>
               {children}
             </p>
           );
@@ -155,7 +155,7 @@ export function MarkdownContent({ content, onCiteClick }: MarkdownContentProps) 
         },
         li({ children, ...props }) {
           return (
-            <li className="leading-relaxed" {...props}>
+            <li {...props}>
               {children}
             </li>
           );
@@ -163,7 +163,7 @@ export function MarkdownContent({ content, onCiteClick }: MarkdownContentProps) 
         h1({ children, ...props }) {
           return (
             <h1
-              className="font-display mt-4 mb-2 text-xl font-bold tracking-tight first:mt-0"
+              className="mt-4 mb-2 text-[1.2em] font-bold tracking-tight first:mt-0"
               {...props}
             >
               {children}
@@ -173,7 +173,7 @@ export function MarkdownContent({ content, onCiteClick }: MarkdownContentProps) 
         h2({ children, ...props }) {
           return (
             <h2
-              className="font-display mt-4 mb-2 text-lg font-semibold tracking-tight first:mt-0"
+              className="mt-4 mb-2 text-[1.12em] font-semibold tracking-tight first:mt-0"
               {...props}
             >
               {children}
@@ -182,7 +182,7 @@ export function MarkdownContent({ content, onCiteClick }: MarkdownContentProps) 
         },
         h3({ children, ...props }) {
           return (
-            <h3 className="font-display mt-3 mb-2 text-base font-semibold first:mt-0" {...props}>
+            <h3 className="mt-3 mb-2 text-[1em] font-semibold first:mt-0" {...props}>
               {children}
             </h3>
           );

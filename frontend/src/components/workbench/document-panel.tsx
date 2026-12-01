@@ -25,7 +25,6 @@ import { DocumentInputs } from "./document-inputs";
 import { WorkbookEditor, type EditorRequest } from "./workbook-editor";
 import { HancomPreview } from "./hancom-preview";
 import { draftDownload } from "@/api/document-editor";
-import { FilePseudonymPanel } from "./file-pseudonym-panel";
 import { ApprovedDocumentActions } from "./approved-document-actions";
 import {
   Notice,
@@ -490,7 +489,6 @@ export function DocumentPanel({
           onAsk={(request) => { setEditorRequest(request); requestAnimationFrame(() => aiForm.current?.focus()); }} />}
         {hancom && <HancomPreview key={hancom.id} room={roomId} document={hancom.id} filename={hancom.filename} onClose={() => setHancom(undefined)} />}
       </div>
-      <FilePseudonymPanel key={roomId} roomId={roomId} />
       <div ref={aiForm} tabIndex={-1}>
       <DocumentInputs key={editorRequest?.edit_id + ":" + editorRequest?.cell}
         editorRequest={editorRequest}

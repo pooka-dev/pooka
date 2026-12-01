@@ -42,7 +42,7 @@ export function Phase1({ mock }: { mock: PhaseMock }) {
           예제 TXT 받기
         </a>
       </p>
-      <FilePseudonymPanel roomId={room} />
+      <FilePseudonymPanel resolveRoom={async () => room} />
     </>
   );
 }

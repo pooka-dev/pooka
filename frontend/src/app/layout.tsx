@@ -11,13 +11,6 @@ const display = localFont({
   display: "swap",
 });
 
-const body = localFont({
-  src: "../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2",
-  variable: "--font-body",
-  weight: "100 900",
-  display: "swap",
-});
-
 const mono = localFont({
   src: "../../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2",
   variable: "--font-mono",
@@ -90,7 +83,7 @@ export default async function RootLayout({
     <html
       lang={locale}
       suppressHydrationWarning
-      className={`${display.variable} ${body.variable} ${mono.variable}`}
+      className={`${display.variable} ${mono.variable}`}
     >
       <body className="font-body">{children}</body>
     </html>

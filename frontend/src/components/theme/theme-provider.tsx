@@ -7,7 +7,7 @@ import { useColorScheme } from "./use-color-scheme";
 
 function fontStack(value: string, fallback: string) {
   if (value === "app") return fallback;
-  if (value === "systemSans") return "system-ui, sans-serif";
+  if (value === "systemSans") return "var(--pooka-system-sans)";
   if (value === "systemSerif") return 'ui-serif, Georgia, "AppleMyungjo", Batang, serif';
   return JSON.stringify(value) + ", " + fallback;
 }
@@ -49,11 +49,7 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
     root.style.setProperty("--pooka-ui-scale", uiScale + "%");
     root.style.setProperty("--pooka-body-font", fontStack(uiFont, "var(--font-body)"));
     root.style.setProperty("--pooka-chat-font", fontStack(chatFont, "var(--pooka-body-font)"));
-    const composerStack = composerFont === "app"
-      ? "var(--pooka-body-font)"
-      : composerFont === "systemSans" ? "var(--pooka-composer-sans)"
-        : fontStack(composerFont, "var(--pooka-composer-sans)");
-    root.style.setProperty("--pooka-composer-font", composerStack);
+    root.style.setProperty("--pooka-composer-font", fontStack(composerFont, "var(--font-body)"));
     root.style.setProperty("--pooka-chat-size", chatSize / 16 + "rem");
     root.style.setProperty("--pooka-chat-line-height", String(lineHeight / 100));
     root.style.setProperty("--pooka-room-width", roomWidth / 16 + "rem");

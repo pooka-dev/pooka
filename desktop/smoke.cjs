@@ -675,6 +675,9 @@ async function checkDemoLayout(app, page, artifact, iframe) {
   await tip.waitFor();
   await attention.press("Escape");
   await tip.waitFor({ state: "hidden" });
+  const cardText = page.getByText("Pick a follow-up and I will build it from the report.", { exact: true });
+  assert.equal(await cardText.evaluate((node) => getComputedStyle(node).fontSize),
+    await page.getByPlaceholder("메시지를 입력하세요…").evaluate((node) => getComputedStyle(node).fontSize));
   for (const name of ["Make slides", "Show how this works", "Done for now"]) {
     const button = page.getByRole("button", { name, exact: true });
     const lines = await button.evaluate((element) => {
@@ -862,7 +865,10 @@ async function checkCliQueue(page) {
     assert.equal(await page.locator("#cookie-banner-title").count(), 0);
     await input.fill("첫 합성 요청");
     await page.getByRole("button", { name: "Claude Code로 보내기" }).click();
-    await page.getByText("합성 실행 중", { exact: true }).waitFor();
+    const reply = page.getByText("합성 실행 중", { exact: true });
+    await reply.waitFor();
+    assert.equal(await input.evaluate((node) => getComputedStyle(node).fontSize),
+      await reply.evaluate((node) => getComputedStyle(node).fontSize));
     await input.fill("지금 전달할 추가 메시지");
     await input.press("Enter");
     const queue = page.getByRole("region", { name: "대기 중", exact: true });
@@ -1088,14 +1094,17 @@ test(
           await panel.getByRole("combobox", { name: "Dark theme" }).selectOption("nord");
           await panel.getByRole("combobox", { name: "Chat font" }).selectOption("systemSerif");
           const composerFont = panel.getByRole("combobox", { name: "Composer font" });
-          assert.equal(await composerFont.inputValue(), "systemSans");
+          assert.equal(await composerFont.inputValue(), "app");
           const input = page.locator("#cli-message-input");
           const inputFonts = () => input.evaluate((element) => ({
             text: getComputedStyle(element).fontFamily,
             placeholder: getComputedStyle(element, "::placeholder").fontFamily,
           }));
-          await waitUntil(async () => (await inputFonts()).text.startsWith("system-ui"),
-            "the composer should default to sans serif with a serif transcript");
+          await waitUntil(async () => (await inputFonts()).text.startsWith('"Pretendard Variable"'),
+            "the composer should default to Pretendard with a serif transcript");
+          assert.equal(await input.evaluate((node) => getComputedStyle(node).fontSize), "13px");
+          assert.ok(await page.evaluate(async () =>
+            (await document.fonts.load('13px "Pretendard Variable"', "가명 사본 확인")).length > 0));
           const defaultFonts = await inputFonts();
           assert.equal(defaultFonts.text, defaultFonts.placeholder);
           await composerFont.selectOption("custom");
@@ -1107,7 +1116,7 @@ test(
           const fontError = fontGroup.getByRole("alert");
           await fontError.waitFor();
           assert.equal(await fontName.getAttribute("aria-invalid"), "true");
-          assert.equal((await page.evaluate(() => window.agentKitDesktop.getWorkspaceView())).composerFont, "systemSans");
+          assert.equal((await page.evaluate(() => window.agentKitDesktop.getWorkspaceView())).composerFont, "app");
           assert.deepEqual(await inputFonts(), defaultFonts);
           await fontName.fill(workspaceView.composerFont);
           await fontError.waitFor({ state: "hidden" });

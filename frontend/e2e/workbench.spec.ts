@@ -467,8 +467,10 @@ test("file pseudonym controls either reject an unavailable detector or offer a m
   page,
 }) => {
   await openSavedRoom(page);
-  await openWorkbench(page);
-  await page.getByText("파일 가명 사본과 복원", { exact: true }).click();
+  const input = page.getByRole("textbox", { name: "CLI 입력" });
+  await input.fill("작성 중인 초안");
+  await page.getByRole("button", { name: "파일 보호" }).click();
+  await expect(page.getByRole("dialog", { name: "문서 작업", exact: true })).toHaveCount(0);
   await page.getByLabel("원본 또는 돌아온 사본").setInputFiles({
     name: "synthetic.txt",
     mimeType: "text/plain",
@@ -480,6 +482,7 @@ test("file pseudonym controls either reject an unavailable detector or offer a m
   );
   await page.getByRole("button", { name: "가명 사본 만들기" }).click();
   const response = await protectedRequest;
+  await expect(input).toHaveValue("작성 중인 초안");
   const download = page.getByRole("button", { name: "가명 사본 저장" });
   if (!response.ok()) {
     expect(response.status()).toBe(400);

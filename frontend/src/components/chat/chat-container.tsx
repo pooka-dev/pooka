@@ -238,13 +238,15 @@ export function ChatContainer({
   const createRoom = useCallback(
     async (prompt: string, signal?: AbortSignal | null) => {
       signal?.throwIfAborted();
-      if (useConversationStore.getState().currentConversationId) {
+      const { currentConversationId, navigationVersion } = useConversationStore.getState();
+      if (currentConversationId) {
         throw new Error("채팅방이 바뀌었습니다. 현재 방에서 다시 보내 주세요.");
       }
       const room = await createConversation(prompt.slice(0, 60));
       if (!room) throw new Error("새 채팅방을 만들지 못했습니다.");
       signal?.throwIfAborted();
-      if (useConversationStore.getState().currentConversationId) {
+      const current = useConversationStore.getState();
+      if (current.currentConversationId || current.navigationVersion !== navigationVersion) {
         throw new Error("채팅방이 바뀌었습니다. 현재 방에서 다시 보내 주세요.");
       }
       draft.current = { generation: draft.current.generation + 1, adoptedRoom: room.id };

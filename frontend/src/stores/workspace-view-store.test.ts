@@ -22,7 +22,8 @@ it("keeps an existing web layout when the reading-width preference is missing", 
     theme: "dark",
     uiScale: 100,
     chatFont: "systemSerif",
-    composerFont: "systemSans",
+    composerFont: "app",
+    chatSize: 13,
   });
   // A second tab changes the density before its storage event arrives.
   localStorage.setItem(storageKey + "density", "comfortable");

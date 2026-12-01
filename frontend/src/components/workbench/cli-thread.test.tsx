@@ -396,6 +396,36 @@ async function send(toolbar?: HTMLElement) {
   return screen.findByRole("button", { name: "Claude Code 세션 보기" });
 }
 
+it("protects a file inline in a new room without sending or clearing the chat draft", async () => {
+  const createRoom = vi.fn(async () => room);
+  vi.mocked(apiClient.post).mockResolvedValueOnce({
+    operation: "mask", filename: "가명-사본.txt", changed: 1, unresolved: 0, data: btoa("masked"),
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CliThread initialRoom={null} createRoom={createRoom} />
+    </QueryClientProvider>,
+  );
+  const input = screen.getByLabelText("CLI 입력");
+  fireEvent.change(input, { target: { value: "작성 중인 초안" } });
+  const protection = screen.getByRole("button", { name: "파일 보호" });
+  fireEvent.click(protection);
+  const panel = within(screen.getByRole("region", { name: "파일 가명 사본과 복원" }));
+  fireEvent.change(panel.getByLabelText("원본 또는 돌아온 사본"), {
+    target: { files: [new File(["sample"], "original.txt", { type: "text/plain" })] },
+  });
+  expect(createRoom).not.toHaveBeenCalled();
+  fireEvent.click(panel.getByRole("button", { name: "가명 사본 만들기" }));
+  expect(await panel.findByRole("button", { name: "가명 사본 저장" })).toBeVisible();
+  expect(createRoom).toHaveBeenCalledOnce();
+  expect(apiClient.post).toHaveBeenCalledWith(`/workbench/conversations/${room}/file-pseudonyms`, {
+    operation: "mask", format: "txt", data: btoa("sample"),
+  });
+  expect(input).toHaveValue("작성 중인 초안");
+  expect(posts).toBe(0);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 it("switches between the exact runner input and the original without resending", async () => {
   const toolbar = document.createElement("div");
   await send(toolbar);
