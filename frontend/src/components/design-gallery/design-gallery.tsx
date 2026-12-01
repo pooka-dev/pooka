@@ -18,11 +18,13 @@ import {
 import { DayStory, PartsStory } from "./schedule-stories";
 import { SystemStory } from "./system-story";
 import { DocumentStory, ScheduleStory } from "./work-stories";
+import { WorkspaceStory } from "./workspace-story";
 
 const stories = {
   tokens: FoundationStory,
   controls: ControlsStory,
   system: SystemStory,
+  workspace: WorkspaceStory,
   chat: ChatStory,
   consent: ConsentStory,
   document: DocumentStory,
@@ -34,7 +36,7 @@ const stories = {
 type StoryId = keyof typeof stories;
 const groups: { label: "foundations" | "workflows"; ids: StoryId[] }[] = [
   { label: "foundations", ids: ["tokens", "controls", "system"] },
-  { label: "workflows", ids: ["chat", "consent", "document", "schedule", "day", "parts"] },
+  { label: "workflows", ids: ["workspace", "chat", "consent", "document", "schedule", "day", "parts"] },
 ];
 
 function getStory() {

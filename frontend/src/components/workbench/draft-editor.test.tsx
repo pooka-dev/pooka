@@ -188,7 +188,7 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
   expect(screen.getByRole("button", { name: "전송 내용 다시 확인" })).toBeDisabled();
   const opener = screen.getByRole("button", { name: "보호 열 해제" });
   fireEvent.click(opener);
-  expect(await screen.findByRole("alertdialog")).toBeVisible();
+  expect(await screen.findByRole("region", { name: "보호 열 규칙을 해제할까요?" })).toBeVisible();
   expect(await screen.findByText(/Sheet1.*B열/)).toBeVisible();
   expect(screen.getByText(/2개/)).toBeVisible();
   expect(confirmations).toEqual([columnWire.inspect, columnWire.inspect]);
@@ -206,7 +206,7 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
   expect(screen.getByRole("button", { name: "해제 확인" })).toBeDisabled();
   expect(confirmations).toEqual([columnWire.inspect, columnWire.inspect, columnWire.inspect]);
   fireEvent.click(screen.getByRole("button", { name: "취소" }));
-  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "보호 열 규칙을 해제할까요?" })).toBeNull());
 
   const latestInspection = { ...columnWire.inspect, expected_revision: nextRevision };
   const latestApproval = { ...columnWire.remove.request, expected_revision: nextRevision };
@@ -221,13 +221,13 @@ it("invalidates an approved preview on workbook-column rule changes and blocks a
   await waitFor(() => expect(ruleReads).toBeGreaterThan(readsBeforeConfirm));
   expect(screen.getByRole("button", { name: "해제 확인" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "취소" }));
-  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "보호 열 규칙을 해제할까요?" })).toBeNull());
 
   rejectImpact = false;
   fireEvent.click(screen.getByRole("button", { name: "보호 열 해제" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "해제 확인" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "해제 확인" }));
-  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "보호 열 규칙을 해제할까요?" })).toBeNull());
   await waitFor(() => expect(screen.getByRole("combobox", { name: "통합문서 열" })).toHaveFocus());
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "전송 내용 다시 확인" })).toBeEnabled(),

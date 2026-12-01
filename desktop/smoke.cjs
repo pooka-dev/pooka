@@ -109,11 +109,11 @@ async function setReminder(page, roomId, name) {
 }
 
 async function expectMissedAndStart(page, roomId, ruleIds) {
-  const review = page.getByRole("region", { name: "예약", exact: true });
+  const review = page.getByRole("complementary", { name: "놓친 예약", exact: true });
   for (const name of offlineScheduleNames) {
     await review.getByRole("heading", { name, exact: true }).waitFor({ timeout: 30000 });
   }
-  assert.equal(await page.getByRole("textbox", { name: "CLI 입력" }).count(), 0);
+  await page.getByRole("textbox", { name: "CLI 입력" }).waitFor();
   const runsPath = "/api/workbench/conversations/" + roomId + "/monitors/";
   const count = async (ruleId) =>
     page.evaluate(async (url) => {
@@ -124,6 +124,9 @@ async function expectMissedAndStart(page, roomId, ruleIds) {
   assert.deepEqual(await Promise.all(ruleIds.map(count)), [0, 0, 0]);
   await review.getByText("첫 미실행 시각", { exact: false }).first().waitFor();
   const first = review.getByRole("listitem").filter({ hasText: offlineScheduleNames[0] });
+  const singleSize = (await first.getByRole("button", { name: "지금 한 번 실행" }).boundingBox()).height;
+  const batchSize = (await review.getByRole("button", { name: "모두 순차 실행" }).boundingBox()).height;
+  assert.ok(singleSize < batchSize, "row actions should be smaller than the batch controls");
   await first.getByRole("button", { name: "지금 한 번 실행" }).click();
   await first.waitFor({ state: "hidden" });
   await review.getByRole("button", { name: "모두 순차 실행" }).waitFor();
@@ -152,12 +155,19 @@ async function approveWorkbook(app, page, root) {
   if (await cookies.isVisible()) await cookies.click();
   await page.getByRole("button", { name: "문서 작업 열기", exact: true }).click();
   await page.getByRole("button", { name: "작업용 채팅방 만들기" }).click();
+  const documentPane = page.getByRole("complementary", { name: "문서 작업", exact: true });
+  await documentPane.waitFor();
+  assert.ok(await documentPane.evaluate((panel) => !!panel.closest("[data-workspace-grid]")));
+  await page.getByRole("textbox", { name: "CLI 입력" }).fill("문서 작업 중 작성한 초안");
   await page
     .getByLabel("기준 통합문서 업로드")
     .setInputFiles(path.join(fixtures, "master.xlsx"));
+  await page.getByRole("button", { name: "근거 선택 계속", exact: true }).click();
   await page
     .getByLabel("근거 자료 업로드")
     .setInputFiles(path.join(fixtures, "notice.hwp"));
+  await page.getByRole("button", { name: "보호 확인 계속", exact: true }).click();
+  await page.getByRole("button", { name: "변경할 셀 선택", exact: true }).click();
   await page.getByLabel("시트 이름").fill("Sheet1");
   await page.getByLabel("셀 주소").fill("B4");
   await page.getByRole("button", { name: "근거와 기준값 확인" }).click();
@@ -169,8 +179,15 @@ async function approveWorkbook(app, page, root) {
   await page.getByLabel("자료형").selectOption("number");
   await page.getByLabel("새 값").fill("15000");
   await page.getByRole("button", { name: "로컬 초안 생성" }).click();
+  await page.getByRole("button", { name: "변경안 검토" }).waitFor();
+  const listState = await page.evaluate(async () => (await fetch("/api/conversations?include_workspace_status=true")).json());
+  assert.ok(listState.attention_count > 0);
+  assert.ok(listState.items.some((room) => room.activity?.attention === "document" && room.activity.changed_cells === 1));
   await page.getByRole("button", { name: "변경안 검토" }).click();
-  const changeDialog = page.getByRole("alertdialog", { name: "변경 선택" });
+  const changeDialog = documentPane.getByRole("region", { name: "변경 선택" });
+  await changeDialog.waitFor();
+  assert.equal(await page.getByRole("textbox", { name: "CLI 입력" }).inputValue(), "문서 작업 중 작성한 초안");
+  assert.equal(await page.getByRole("dialog").count(), 0);
   const [approval] = await Promise.all([
     page.waitForResponse(
       (response) =>
@@ -187,6 +204,9 @@ async function approveWorkbook(app, page, root) {
   assert.equal(approved.is_current, true);
   const url = new URL(approval.url()).pathname.replace(/\/approve$/, "/approved-file");
   const destination = path.join(await fs.promises.realpath(root), "승인본-사본.xlsx");
+  const steps = documentPane.getByRole("navigation", { name: "문서 작업 단계" });
+  await page.getByRole("button", { name: "새 변경안 준비", exact: true }).click();
+  await steps.getByRole("button", { name: "변경안", exact: true }).click();
   await page.getByRole("button", { name: "근거와 기준값 확인" }).click();
   await page.getByRole("checkbox", { name: /15000/ }).first().check();
   await page.getByText("변경 값 직접 입력", { exact: true }).click();
@@ -200,7 +220,7 @@ async function approveWorkbook(app, page, root) {
   const nextDraft = await draftResponse.json();
   const nextApproval = new URL(draftResponse.url()).pathname.replace(/\/propose$/, "/approve");
 
-  await page.keyboard.press("Escape");
+  await page.getByRole("complementary", { name: "문서 작업", exact: true }).getByRole("button", { name: "닫기", exact: true }).click();
   await page.getByRole("button", { name: "채팅의 확정본 보기", exact: true }).click();
   await app.evaluate(({ dialog }) => {
     const original = dialog.showSaveDialog;
@@ -632,14 +652,21 @@ async function checkWorkspacePanels(app, page, artifact) {
       workspaceView[key] = saved[key];
     }
 
+    await window.evaluate((view) => view.setSize(1100, 750));
+    await page.locator("[data-workspace-grid] #workspace-file-preview").waitFor();
+    await page.locator("[data-workspace-grid] #workspace-files").waitFor();
+    assert.ok((await page.getByPlaceholder("메시지를 입력하세요…").boundingBox()).width >= 400,
+      "work files and preview should not squeeze the composer when one dock cannot fit");
+
     await window.evaluate((view) => view.setSize(720, 520));
-    const sheet = page.getByRole("dialog", { name: "Q4 Business Review", exact: true });
-    await sheet.getByRole("button", { name: "작업 파일", exact: true }).click();
-    await page.getByRole("dialog", { name: "작업 파일", exact: true })
+    const narrowPanel = page.getByRole("complementary", { name: "Q4 Business Review", exact: true });
+    await page.getByRole("complementary", { name: "작업 파일", exact: true })
       .getByRole("button", { name: "report.docx", exact: true }).click();
-    const narrowPreview = sheet.frameLocator("iframe");
+    const narrowPreview = narrowPanel.frameLocator("iframe");
     await narrowPreview.getByText("Highlights", { exact: true }).waitFor();
-    await waitUntil(() => wordPageFits(narrowPreview), "the Word file should refit on the narrow sheet");
+    await waitUntil(() => wordPageFits(narrowPreview), "the Word file should refit in the narrow work grid");
+    assert.ok(await narrowPanel.evaluate((panel) => !!panel.closest("[data-workspace-grid]")));
+    assert.equal(await page.getByRole("dialog").count(), 0);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
 
     await window.evaluate((view) => view.setSize(1180, 750));
@@ -668,13 +695,21 @@ function wordPageFits(frame) {
 
 async function checkDemoLayout(app, page, artifact, iframe) {
   const attention = page.getByRole("button", { name: "확인 필요", exact: true });
-  assert.ok(await attention.isVisible(), "compact toolbar should retain its attention control");
-  assert.equal(await attention.getByText("확인 필요").isVisible(), false);
-  const tip = page.locator("[data-control-tooltip]").getByText("확인 필요", { exact: true });
-  await attention.focus();
+  assert.ok(await attention.evaluate((button) => !!button.closest("#workspace-conversations")));
+  const documentAction = page.locator('[data-workspace-toolbar="chat"]').getByRole("button", { name: "문서 작업 열기" });
+  const tip = page.locator("[data-control-tooltip]").getByText("문서 작업 열기", { exact: true });
+  await documentAction.focus();
   await tip.waitFor();
-  await attention.press("Escape");
+  await documentAction.press("Escape");
   await tip.waitFor({ state: "hidden" });
+  const cardText = page.getByText("Pick a follow-up and I will build it from the report.", { exact: true });
+  const demoSizes = await page.getByPlaceholder("메시지를 입력하세요…").evaluate((node) => ({
+    input: parseFloat(getComputedStyle(node).fontSize),
+    root: parseFloat(getComputedStyle(document.documentElement).fontSize),
+  }));
+  assert.ok(Math.abs(demoSizes.input - 12 * demoSizes.root / 16) < 0.1);
+  assert.ok(Math.abs(parseFloat(await cardText.evaluate((node) => getComputedStyle(node).fontSize)) -
+    workspaceView.chatSize * demoSizes.root / 16) < 0.1);
   for (const name of ["Make slides", "Show how this works", "Done for now"]) {
     const button = page.getByRole("button", { name, exact: true });
     const lines = await button.evaluate((element) => {
@@ -794,21 +829,46 @@ async function checkChatControls(page) {
   }, engine);
   const selected = catalog.models.find((entry) => entry.id === catalog.model);
   assert.ok(selected?.efforts.length);
+  const defaultRow = page.getByRole("button", { name: /^Default/, pressed: true });
+  await defaultRow.waitFor();
   const search = page.getByRole("searchbox", { name: "모델 검색" });
   await search.fill(selected.id);
-  const selectedRow = page.getByRole("button", { name: selected.label, pressed: true });
+  const selectedRow = page.getByRole("button", { name: selected.label });
   await selectedRow.waitFor();
+  await selectedRow.click();
   if (selected.description) assert.ok((await selectedRow.textContent()).includes(selected.description));
-  const effort = page.getByRole("combobox", { name: "노력 수준" });
-  assert.equal(
-    await effort.inputValue(),
-    selected.default_effort ?? (selected.efforts.includes("medium") ? "medium" : selected.efforts[0]),
-  );
-  assert.deepEqual(
-    await effort.locator("option").evaluateAll((options) => options.map((o) => o.value)),
-    selected.efforts,
-  );
+  const effort = page.getByRole("group", { name: "노력 수준" });
+  assert.equal(await effort.getByRole("button", { pressed: true }).getAttribute("data-effort"),
+    selected.default_effort ?? (selected.efforts.includes("medium") ? "medium" : selected.efforts[0]));
+  assert.deepEqual(await effort.locator("[data-effort]").evaluateAll((buttons) => buttons.map((button) => button.dataset.effort)), selected.efforts);
   await page.keyboard.press("Escape");
+}
+
+async function checkWorkspaceGrid(page) {
+  const input = page.getByRole("textbox", { name: "CLI 입력" });
+  const toolbar = page.locator('[data-workspace-toolbar="chat"]');
+  for (const [button, title] of [
+    ["전송 내용 확인", "전송 내용"],
+    ["확인 필요", "확인 필요"],
+    ["화면 표시 설정", "화면 표시 설정"],
+    ["검색", "명령 팔레트"],
+  ]) {
+    if (button === "화면 표시 설정") {
+      await toolbar.getByRole("button", { name: "채팅 더 보기" }).click();
+      await page.getByRole("menuitem", { name: button, exact: true }).click();
+    } else {
+      const target = button === "전송 내용 확인" ? toolbar : page;
+      await target.getByRole("button", { name: button, exact: true }).click();
+    }
+    const panel = page.getByRole("complementary", { name: title, exact: true });
+    await panel.waitFor();
+    assert.ok(await panel.evaluate((element) => !!element.closest("[data-workspace-grid]")));
+    await input.fill("패널을 열어 둔 상태에서 작성");
+    assert.equal(await page.getByRole("dialog").count(), 0);
+    await panel.getByRole("heading", { name: title, exact: true }).press("Escape");
+    await panel.waitFor({ state: "hidden" });
+  }
+  await input.fill("");
 }
 
 async function checkCliQueue(page) {
@@ -841,6 +901,18 @@ async function checkCliQueue(page) {
           fixture.live.push(JSON.parse(init.body).text);
           return Promise.resolve(Response.json({ queued: true, preview: "합성 가명 입력", available: true }));
         }
+        if (target.includes(`/cli-runs/${run}/events?`)) {
+          const frames = [
+            { type: "hello", engine: "claude", phase: "running", first: 1, last: 1 },
+            { type: "event", seq: 1, phase: "running", at: new Date().toISOString(),
+              source: "cli", text: "합성 CLI 출력 스트림" },
+          ];
+          const body = new ReadableStream({ start(controller) {
+            for (const frame of frames) controller.enqueue(encode.encode(JSON.stringify(frame) + "\n"));
+            init.signal.addEventListener("abort", () => controller.close(), { once: true });
+          } });
+          return Promise.resolve(new Response(body, { headers: { "Content-Type": "application/x-ndjson" } }));
+        }
         return network(input, init);
       };
     });
@@ -848,7 +920,7 @@ async function checkCliQueue(page) {
     await input.waitFor();
     const toolbar = page.locator('[data-workspace-toolbar="chat"]');
     const scale = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize) / 16);
-    for (const name of ["확인 필요", "전송 내용 확인", "화면 표시 설정"]) {
+    for (const name of ["전송 내용 확인", "채팅 더 보기"]) {
       const action = toolbar.getByRole("button", { name, exact: true });
       const { fontSize, iconSize, height } = await action.evaluate((button) => ({
         fontSize: parseFloat(getComputedStyle(button).fontSize),
@@ -862,7 +934,21 @@ async function checkCliQueue(page) {
     assert.equal(await page.locator("#cookie-banner-title").count(), 0);
     await input.fill("첫 합성 요청");
     await page.getByRole("button", { name: "Claude Code로 보내기" }).click();
-    await page.getByText("합성 실행 중", { exact: true }).waitFor();
+    const reply = page.getByText("합성 실행 중", { exact: true });
+    await reply.waitFor();
+    await page.getByRole("button", { name: "Claude Code 세션 보기" }).click();
+    const terminal = page.getByRole("complementary", { name: "Claude Code 터미널 출력" });
+    await terminal.waitFor();
+    assert.ok(await terminal.evaluate((panel) => !!panel.closest("[data-workspace-grid]")));
+    await terminal.getByText("합성 CLI 출력 스트림", { exact: true }).waitFor();
+    await input.fill("터미널 출력 확인 중 작성");
+    assert.equal(await page.getByRole("dialog").count(), 0);
+    await terminal.getByRole("button", { name: "터미널 출력 닫기" }).click();
+    await terminal.waitFor({ state: "hidden" });
+    const inputSize = await input.evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+    const replySize = await reply.evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+    assert.ok(Math.abs(inputSize - 12 * scale) < 0.1);
+    assert.ok(Math.abs(replySize - workspaceView.chatSize * scale) < 0.1);
     await input.fill("지금 전달할 추가 메시지");
     await input.press("Enter");
     const queue = page.getByRole("region", { name: "대기 중", exact: true });
@@ -1080,22 +1166,29 @@ test(
         if (launch === 0) {
           const { theme: _theme, ...withoutTheme } = defaults;
           assert.deepEqual(viewSettings, withoutTheme);
-          const layoutButton = page.getByRole("button", { name: "Appearance settings" });
+          const layoutButton = page.getByRole("button", { name: "More chat actions" });
           await layoutButton.click();
-          const panel = page.getByRole("dialog", { name: "Appearance settings" });
+          await page.getByRole("menuitem", { name: "Appearance settings" }).click();
+          const panel = page.getByRole("complementary", { name: "Appearance settings" });
           await panel.getByRole("radio", { name: "Dark" }).focus();
           await page.keyboard.press("Space");
           await panel.getByRole("combobox", { name: "Dark theme" }).selectOption("nord");
           await panel.getByRole("combobox", { name: "Chat font" }).selectOption("systemSerif");
           const composerFont = panel.getByRole("combobox", { name: "Composer font" });
-          assert.equal(await composerFont.inputValue(), "systemSans");
+          assert.equal(await composerFont.inputValue(), "app");
           const input = page.locator("#cli-message-input");
           const inputFonts = () => input.evaluate((element) => ({
             text: getComputedStyle(element).fontFamily,
             placeholder: getComputedStyle(element, "::placeholder").fontFamily,
           }));
-          await waitUntil(async () => (await inputFonts()).text.startsWith("system-ui"),
-            "the composer should default to sans serif with a serif transcript");
+          await waitUntil(async () => (await inputFonts()).text.startsWith('"Pretendard Variable"'),
+            "the composer should default to Pretendard with a serif transcript");
+          assert.deepEqual(await input.evaluate((node) => [
+            getComputedStyle(node).fontSize,
+            getComputedStyle(node, "::placeholder").fontSize,
+          ]), ["12px", "12px"]);
+          assert.ok(await page.evaluate(async () =>
+            (await document.fonts.load('12px "Pretendard Variable"', "가명 사본 확인")).length > 0));
           const defaultFonts = await inputFonts();
           assert.equal(defaultFonts.text, defaultFonts.placeholder);
           await composerFont.selectOption("custom");
@@ -1107,7 +1200,7 @@ test(
           const fontError = fontGroup.getByRole("alert");
           await fontError.waitFor();
           assert.equal(await fontName.getAttribute("aria-invalid"), "true");
-          assert.equal((await page.evaluate(() => window.agentKitDesktop.getWorkspaceView())).composerFont, "systemSans");
+          assert.equal((await page.evaluate(() => window.agentKitDesktop.getWorkspaceView())).composerFont, "app");
           assert.deepEqual(await inputFonts(), defaultFonts);
           await fontName.fill(workspaceView.composerFont);
           await fontError.waitFor({ state: "hidden" });
@@ -1131,7 +1224,7 @@ test(
             () => app.evaluate(() => globalThis.smokeMenu?.getMenuItemById("open-chat")?.label === "채팅 열기"),
             "the native tray should use Korean",
           );
-          await page.keyboard.press("Escape");
+          await page.getByRole("complementary", { name: "화면 표시 설정" }).getByRole("button", { name: "화면 표시 설정 닫기" }).click();
           assert.deepEqual(await page.evaluate(() => window.agentKitDesktop.getWorkspaceView()), workspaceView);
         } else {
           assert.deepEqual(viewSettings, workspaceView);
@@ -1143,7 +1236,10 @@ test(
         await page.getByRole("button", { name: "문서 작업 열기" }).first().waitFor();
         if (launch === 0 && !source) await checkRuntimeDiagnostics(app, page, root);
         await checkChatControls(page);
-        if (launch === 0) await checkCliQueue(page);
+        if (launch === 0) {
+          await checkWorkspaceGrid(page);
+          await checkCliQueue(page);
+        }
         const profileInfo = await page.evaluate(async () => {
           const r = await fetch("/api/auth/me");
           const user = await r.json();

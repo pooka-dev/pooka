@@ -45,7 +45,7 @@ export function WebSearchResults({
 
   return (
     <div className="space-y-3 py-1">
-      <div className="text-foreground/55 flex items-center gap-2 font-mono text-[10px] tracking-wider uppercase">
+      <div className="text-foreground/55 flex items-center gap-2 text-meta">
         <Globe className="h-3 w-3" />
         <span>
           {data.results.length} {ui("web result")}{data.results.length !== 1 ? "s" : ""}

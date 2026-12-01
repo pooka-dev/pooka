@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it } from "vitest";
+import { WorkspaceGridHost } from "@/components/layout/workspace-grid";
 import { ChatDetailPanel } from "./chat-detail-panel";
 
 it.each([false, true])(
@@ -32,7 +33,7 @@ it.each([false, true])(
     const opener = screen.getByRole("button", { name: "원문 열기" });
     opener.focus();
     fireEvent.click(opener);
-    const role = docked ? "complementary" : "dialog";
+    const role = "complementary";
     const panel = screen.getByRole(role, { name: "납품 일정 공지" });
     await waitFor(() =>
       expect(screen.getByRole("heading", { name: "납품 일정 공지" })).toHaveFocus(),
@@ -78,8 +79,11 @@ it("returns to the latest opener when a second reading item replaces the first",
   await waitFor(() => expect(latest).toHaveFocus());
 });
 
-it("keeps the same reader, scroll and keyboard focus while switching between dock and modal", async () => {
+it("keeps the same reader, scroll and keyboard focus while switching between the dock and the work grid", async () => {
+  const grid = document.createElement("div");
+  document.body.appendChild(grid);
   const preview = (docked: boolean) => (
+    <WorkspaceGridHost.Provider value={grid}>
     <ChatDetailPanel docked={docked} title="문서" closeLabel="문서 닫기" onClose={() => {}}>
       <div role="region" aria-label="미리보기" className="overflow-auto">
         <button type="button">원문 정보</button>
@@ -88,8 +92,9 @@ it("keeps the same reader, scroll and keyboard focus while switching between doc
         </video>
       </div>
     </ChatDetailPanel>
+    </WorkspaceGridHost.Provider>
   );
-  const { rerender } = render(preview(true));
+  const { rerender, unmount } = render(preview(true));
   const reader = screen.getByRole("region", { name: "미리보기" });
   const action = screen.getByRole("button", { name: "원문 정보" });
   const player = screen.getByTitle("첨부 영상");
@@ -97,7 +102,8 @@ it("keeps the same reader, scroll and keyboard focus while switching between doc
   action.focus();
 
   rerender(preview(false));
-  expect(screen.getByRole("dialog", { name: "문서" })).toContainElement(reader);
+  expect(grid).toContainElement(reader);
+  expect(screen.queryByRole("dialog")).toBeNull();
   await waitFor(() => expect(action).toHaveFocus());
   expect(screen.getByTitle("첨부 영상")).toBe(player);
   expect(reader.scrollTop).toBe(120);
@@ -107,4 +113,6 @@ it("keeps the same reader, scroll and keyboard focus while switching between doc
   await waitFor(() => expect(action).toHaveFocus());
   expect(screen.getByTitle("첨부 영상")).toBe(player);
   expect(reader.scrollTop).toBe(120);
+  unmount();
+  grid.remove();
 });

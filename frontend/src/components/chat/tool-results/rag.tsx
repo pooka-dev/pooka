@@ -64,7 +64,7 @@ export function RAGSearchResults({ result }: { result: string }) {
 
   return (
     <div className="space-y-3 py-1">
-      <div className="text-foreground/55 flex items-center gap-2 font-mono text-[10px] tracking-wider uppercase">
+      <div className="text-foreground/55 flex items-center gap-2 text-meta">
         <Search className="h-3 w-3" />
         <span>
           {items.length} {ui("chunk")}{items.length !== 1 ? "s" : ""}
@@ -111,13 +111,13 @@ function RAGSourceGroup({
         <span className="text-foreground truncate text-xs font-medium" title={source}>
           {source}
         </span>
-        <span className="text-foreground/45 ml-auto font-mono text-[10px] tracking-wider uppercase">
+        <span className="text-foreground/45 ml-auto text-meta">
           {chunks.length} {ui("chunk")}{chunks.length !== 1 ? "s" : ""}
         </span>
         <ScoreDot score={bestScore} />
         {collection && (
           <span
-            className="border-foreground/15 text-foreground/55 hidden shrink-0 rounded-full border px-1.5 py-0.5 font-mono text-[9px] tracking-wider uppercase sm:inline"
+            className="border-foreground/15 text-foreground/55 hidden shrink-0 rounded-full border px-1.5 py-0.5 text-meta sm:inline"
             title={`Collection: ${collection}`}
           >
             {collection}
@@ -147,7 +147,7 @@ function RAGSourceGroup({
                     {chunk.content}
                   </p>
                   {(chunk.page || chunk.chunk) && (
-                    <div className="text-foreground/45 mt-1 flex items-center gap-1.5 font-mono text-[10px] tracking-wider uppercase">
+                    <div className="text-foreground/45 mt-1 flex items-center gap-1.5 text-meta">
                       {chunk.page && <span>p.{chunk.page}</span>}
                       {chunk.chunk && (
                         <>

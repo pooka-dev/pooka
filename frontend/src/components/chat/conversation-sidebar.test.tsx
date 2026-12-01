@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { WorkspaceCopyProvider } from "@/lib/workspace-copy";
@@ -43,26 +44,30 @@ beforeEach(() => {
   useChatSidebarStore.getState().close();
 });
 
-function renderSidebar(withDrawerOpener = false, onSchedule?: () => void) {
-  render(
+function renderSidebar(withDrawerOpener = false, onSchedule?: () => void, startsDocked = !withDrawerOpener) {
+  function Example() {
+    const [docked, setDocked] = useState(startsDocked);
+    return (
     <NextIntlClientProvider
       locale="en"
       timeZone="UTC"
       messages={{ chat: messages.chat, appearance: messages.appearance, nav: messages.nav }}
     >
       {withDrawerOpener && (
-        <button type="button" onClick={useChatSidebarStore.getState().open}>
+        <button type="button" data-room-list-opener onClick={() => { setDocked(false); useChatSidebarStore.getState().open(); }}>
           Open conversation list
         </button>
       )}
-      <WorkspaceCopyProvider value="en"><ConversationSidebar onSchedule={onSchedule} /></WorkspaceCopyProvider>
-    </NextIntlClientProvider>,
-  );
+      <WorkspaceCopyProvider value="en"><ConversationSidebar docked={docked} onSchedule={onSchedule} /></WorkspaceCopyProvider>
+    </NextIntlClientProvider>
+    );
+  }
+  render(<Example />);
 }
 
-it("keeps the selected list when moving from the sidebar to its drawer", async () => {
-  const onSchedule = vi.fn();
-  renderSidebar(true, onSchedule);
+it("keeps the selected list when moving to the compact sidebar", async () => {
+  const onSchedule = vi.fn(() => useChatSidebarStore.getState().close());
+  renderSidebar(true, onSchedule, true);
   const sidebar = within(screen.getByRole("complementary", { name: "Conversations" }));
   const navigation = within(sidebar.getByRole("navigation", { name: "Chat views" }));
   expect(navigation.getByRole("button", { name: "Conversations" })).toHaveAttribute("aria-pressed", "true");
@@ -71,21 +76,22 @@ it("keeps the selected list when moving from the sidebar to its drawer", async (
   expect(sidebar.queryByRole("button", { name: "Supply notices" })).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "Open conversation list" }));
-  const drawer = within(await screen.findByRole("dialog", { name: "Conversations" }));
+  const drawer = within(await screen.findByRole("complementary", { name: "Conversations" }));
   expect(drawer.getByRole("button", { name: "Archived" })).toHaveAttribute("aria-pressed", "true");
   expect(drawer.getByText("Archived conversations")).toBeVisible();
   fireEvent.click(drawer.getByRole("button", { name: "Schedules" }));
   expect(onSchedule).toHaveBeenCalledOnce();
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Conversations" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("complementary", { name: "Conversations" })).toBeNull());
 });
 
 it("returns to recent conversations when starting a chat from the archived drawer", async () => {
   renderSidebar(true);
   fireEvent.click(screen.getByRole("button", { name: "Open conversation list" }));
-  const drawer = within(await screen.findByRole("dialog", { name: "Conversations" }));
+  const drawer = within(await screen.findByRole("complementary", { name: "Conversations" }));
   fireEvent.click(drawer.getByRole("button", { name: "Archived" }));
   fireEvent.click(drawer.getByRole("button", { name: "New Chat" }));
   expect(startNewChat).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Open conversation list" }));
   const sidebar = within(await screen.findByRole("complementary", { name: "Conversations" }));
   expect(sidebar.getByRole("button", { name: "Conversations" })).toHaveAttribute("aria-pressed", "true");
   expect(sidebar.getByRole("button", { name: "Supply notices" })).toBeVisible();
@@ -127,12 +133,12 @@ it("cancels or saves inline rename once and returns keyboard focus to the action
   expect(renameConversation).toHaveBeenCalledWith("room-1", "Updated shipping notices");
 });
 
-it("handles IME Escape and rename Escape within the mobile modal before allowing it to close", async () => {
+it("handles IME Escape and rename Escape within the compact sidebar before allowing it to close", async () => {
   renderSidebar(true);
   const opener = screen.getByRole("button", { name: "Open conversation list" });
   opener.focus();
   fireEvent.click(opener);
-  const drawer = await screen.findByRole("dialog", { name: "Conversations" });
+  const drawer = await screen.findByRole("complementary", { name: "Conversations" });
   const menu = within(drawer).getByRole("button", { name: "Actions for Supply notices" });
 
   await selectAction(menu, "Rename");
@@ -150,7 +156,7 @@ it("handles IME Escape and rename Escape within the mobile modal before allowing
   expect(renameConversation).not.toHaveBeenCalled();
 
   fireEvent.keyDown(menu, { key: "Escape" });
-  await waitFor(() => expect(drawer).not.toBeInTheDocument());
+  await waitFor(() => expect(drawer).not.toBeVisible());
   await waitFor(() => expect(opener).toHaveFocus());
 });
 
@@ -161,13 +167,13 @@ it.each([false, true])(
     const area = mobile
       ? await (async () => {
           fireEvent.click(screen.getByRole("button", { name: "Open conversation list" }));
-          return within(await screen.findByRole("dialog", { name: "Conversations" }));
+          return within(await screen.findByRole("complementary", { name: "Conversations" }));
         })()
       : screen;
     const menu = area.getByRole("button", { name: "Actions for Supply notices" });
 
     await selectAction(menu, "Share");
-    const share = await screen.findByRole("dialog", { name: "Share Conversation" });
+    const share = await screen.findByRole("complementary", { name: "Share Conversation" });
     fireEvent.keyDown(within(share).getByRole("button", { name: "Close" }), { key: "Escape" });
     await waitFor(() => expect(share).not.toBeInTheDocument());
     await waitFor(() => expect(menu).toHaveFocus());

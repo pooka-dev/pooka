@@ -162,7 +162,7 @@ it("sends a pending message into the current run only on Send now and keeps the 
   expect(screen.queryByRole("region", { name: "대기 중" })).toBeNull();
   expect(screen.getByText("추가 입력을 받았습니다 · 가명 본문")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "전송 내용 확인" }));
-  const comparison = within(await screen.findByRole("dialog", { name: "전송 내용" }));
+  const comparison = within(await screen.findByRole("complementary", { name: "전송 내용" }));
   expect(comparison.getByRole("region", { name: "가명 전송값" }).textContent).toBe("가명 처리한 추가 입력");
   fireEvent.click(comparison.getByRole("button", { name: "원문" }));
   expect(comparison.getByRole("region", { name: "원문" }).textContent).toBe("추가로 정리해 주세요");
@@ -231,12 +231,12 @@ it("asks before interrupting a runner without live input and sends the chosen me
   const now = within(row).getByRole("button", { name: "지금 보내기" });
   now.focus();
   fireEvent.click(now);
-  let dialog = await screen.findByRole("alertdialog", { name: "현재 실행을 중단하고 보낼까요?" });
+  let dialog = await screen.findByRole("complementary", { name: "현재 실행을 중단하고 보낼까요?" });
   fireEvent.click(within(dialog).getByRole("button", { name: "대기 유지" }));
   await waitFor(() => expect(now).toHaveFocus());
   expect(posts).toBe(1);
   fireEvent.click(within(row).getByRole("button", { name: "지금 보내기" }));
-  dialog = await screen.findByRole("alertdialog", { name: "현재 실행을 중단하고 보낼까요?" });
+  dialog = await screen.findByRole("complementary", { name: "현재 실행을 중단하고 보낼까요?" });
   fireEvent.click(within(dialog).getByRole("button", { name: "중단하고 보내기" }));
   await waitFor(() => expect(posts).toBe(2));
   expect(sent[1]?.text).toBe("지금 보내려는 메시지");
@@ -312,7 +312,7 @@ it("offers the confirmed interrupt path once a live runner reports that its inpu
   followupResponse = Response.json({ queued: true, preview: "가명 본문", available: false });
   await act(async () => acknowledge?.());
   fireEvent.click(screen.getByRole("button", { name: "지금 보내기" }));
-  expect(await screen.findByRole("alertdialog", { name: "현재 실행을 중단하고 보낼까요?" })).toBeVisible();
+  expect(await screen.findByRole("complementary", { name: "현재 실행을 중단하고 보낼까요?" })).toBeVisible();
   expect(replies).toHaveLength(1);
 });
 
@@ -396,17 +396,47 @@ async function send(toolbar?: HTMLElement) {
   return screen.findByRole("button", { name: "Claude Code 세션 보기" });
 }
 
+it("protects a file inline in a new room without sending or clearing the chat draft", async () => {
+  const createRoom = vi.fn(async () => room);
+  vi.mocked(apiClient.post).mockResolvedValueOnce({
+    operation: "mask", filename: "가명-사본.txt", changed: 1, unresolved: 0, data: btoa("masked"),
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CliThread initialRoom={null} createRoom={createRoom} />
+    </QueryClientProvider>,
+  );
+  const input = screen.getByLabelText("CLI 입력");
+  fireEvent.change(input, { target: { value: "작성 중인 초안" } });
+  const protection = screen.getByRole("button", { name: "파일 보호" });
+  fireEvent.click(protection);
+  const panel = within(screen.getByRole("region", { name: "파일 가명 사본과 복원" }));
+  fireEvent.change(panel.getByLabelText("원본 또는 돌아온 사본"), {
+    target: { files: [new File(["sample"], "original.txt", { type: "text/plain" })] },
+  });
+  expect(createRoom).not.toHaveBeenCalled();
+  fireEvent.click(panel.getByRole("button", { name: "가명 사본 만들기" }));
+  expect(await panel.findByRole("button", { name: "가명 사본 저장" })).toBeVisible();
+  expect(createRoom).toHaveBeenCalledOnce();
+  expect(apiClient.post).toHaveBeenCalledWith(`/workbench/conversations/${room}/file-pseudonyms`, {
+    operation: "mask", format: "txt", data: btoa("sample"),
+  });
+  expect(input).toHaveValue("작성 중인 초안");
+  expect(posts).toBe(0);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 it("switches between the exact runner input and the original without resending", async () => {
   const toolbar = document.createElement("div");
   await send(toolbar);
   const trigger = within(toolbar).getByRole("button", { name: "전송 내용 확인" });
   fireEvent.click(trigger);
-  const comparison = within(await screen.findByRole("dialog", { name: "전송 내용" }));
+  const comparison = within(await screen.findByRole("complementary", { name: "전송 내용" }));
   expect(comparison.getByRole("region", { name: "가명 전송값" }).textContent).toBe(preparedInput);
   fireEvent.click(comparison.getByRole("button", { name: "원문" }));
   expect(comparison.getByRole("region", { name: "원문" }).textContent).toBe("공지 일정을 정리해 줘");
   expect(comparison.queryByText(preparedInput)).toBeNull();
-  fireEvent.keyDown(document, { key: "Escape" });
+  fireEvent.keyDown(comparison.getByRole("button", { name: /^원문$/ }), { key: "Escape" });
   await waitFor(() => expect(trigger).toHaveFocus());
   fireEvent.click(trigger);
   expect(await screen.findByRole("button", { name: "가명 전송값" })).toHaveAttribute("aria-pressed", "true");
@@ -418,14 +448,14 @@ it("opens, closes and reopens the same attempt's output without sending again", 
   const opener = await send();
   expect(screen.getByText("실행 중")).toBeInTheDocument();
   fireEvent.click(opener);
-  const dialog = await screen.findByRole("dialog", { name: "Claude Code 터미널 출력" });
+  const dialog = await screen.findByRole("complementary", { name: "Claude Code 터미널 출력" });
   await waitFor(() => expect(dialog).toHaveTextContent("[P1#ab] 확인"));
   expect(dialog).toHaveTextContent("납품 공지 확인 · 읽기 전용");
   fireEvent.click(screen.getByRole("button", { name: "터미널 출력 닫기" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
   await waitFor(() => expect(opener).toHaveFocus());
   fireEvent.click(opener);
-  await screen.findByRole("dialog");
+  await screen.findByRole("complementary", { name: "Claude Code 터미널 출력" });
   await waitFor(() => expect(views).toHaveLength(2));
   expect(views.every((url) => url.includes(`/rooms/${room}/cli-runs/${run}/events`))).toBe(true);
   expect(posts).toBe(1);
@@ -448,7 +478,7 @@ it("asks before leaving a room with a running attempt", async () => {
   expect(
     await screen.findByText("이 채팅을 나가면 실행 연결이 종료됩니다."),
   ).toBeVisible();
-  expect(screen.getByRole("button", { name: "이 방에 머물기" })).toHaveFocus();
+  expect(screen.getByRole("heading", { name: "실행을 중단하고 이동" })).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: "이 방에 머물기" }));
   expect(leave).not.toHaveBeenCalled();
   act(() => useCliRunGuardStore.getState().guard(leave));
@@ -577,7 +607,7 @@ it("uses the saved room selection and skips recent context for only one send", a
   );
   const input = await screen.findByLabelText("CLI 입력");
   const { settings, option } = await openRecentContext(1);
-  expect(settings).toHaveTextContent("Codex · 높음");
+  expect(settings).toHaveTextContent("Codex · Default (gpt-6.2-astra) · 높음");
   expect(option).toBeChecked();
   fireEvent.click(option);
   expect(settings).not.toHaveTextContent("최근 대화 포함");
@@ -604,6 +634,26 @@ it("uses the saved room selection and skips recent context for only one send", a
   expect((await openRecentContext(2)).option).toBeChecked();
 });
 
+it("follows the runner's current model and supported effort with a saved Default choice", async () => {
+  vi.mocked(apiClient.get)
+    .mockImplementationOnce(async () => ({
+      ...doctor,
+      runtimes: [{ ...doctor.runtimes[1], model: "next-model", legacy_model: "old-model", models: [
+        { id: "next-model", label: "Next model", efforts: ["medium"], default_effort: "medium" },
+        { id: "old-model", label: "Old model", efforts: ["high"], default_effort: "high" },
+      ] }],
+    }))
+    .mockImplementationOnce(async () => ({ messages: [], preferences: { engine: "codex", model: "default", effort: "high" } }));
+  render(<QueryClientProvider client={new QueryClient()}>
+    <CliThread initialRoom={room} createRoom={vi.fn()}>{null}</CliThread>
+  </QueryClientProvider>);
+  const controls = await screen.findByRole("button", { name: /Codex · Default \(Next model\) · 보통/ });
+  expect(controls).toBeEnabled();
+  fireEvent.change(screen.getByLabelText("CLI 입력"), { target: { value: "새 기본 모델로 보낼 초안" } });
+  fireEvent.click(screen.getByRole("button", { name: "Codex로 보내기" }));
+  await waitFor(() => expect(sent[0]).toMatchObject({ engine: "codex", model: "next-model", effort: "medium" }));
+});
+
 it("does not switch or dispatch when a saved runner is unavailable", async () => {
   vi.mocked(apiClient.get)
     .mockImplementationOnce(async () => ({
@@ -628,7 +678,7 @@ it("does not switch or dispatch when a saved runner is unavailable", async () =>
   fireEvent.keyDown(input, { key: "Enter" });
   expect(posts).toBe(0);
   expect(input).toHaveValue("보낼 초안");
-  fireEvent.click(screen.getByRole("button", { name: /실행기 설정 Claude Code · 보통/ }));
+  fireEvent.click(screen.getByRole("button", { name: /실행기 설정 Claude Code.* · 보통/ }));
   fireEvent.change(screen.getByRole("combobox", { name: "실행기" }), {
     target: { value: "codex" },
   });
@@ -636,6 +686,7 @@ it("does not switch or dispatch when a saved runner is unavailable", async () =>
     expect(apiClient.put).toHaveBeenCalledWith(`/workbench/runtime/rooms/${room}/cli-preferences`, {
       engine: "codex",
       effort: "medium",
+      model: "default",
     }),
   );
   expect(posts).toBe(0);

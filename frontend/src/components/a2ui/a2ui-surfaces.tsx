@@ -143,11 +143,11 @@ export default function A2uiSurfaces({ messages }: A2uiSurfacesProps) {
       <MarkdownComponentContext.Provider value={SurfaceMarkdown}>
         {/* Labelled and framed so agent-built UI cannot pass for the app's own. */}
         <div className="border-foreground/15 rounded-xl border border-dashed p-2">
-          <div className="text-muted-foreground mb-1.5 px-1 font-mono text-[10px] tracking-wider uppercase">
+          <div className="text-muted-foreground mb-1.5 px-1 text-meta">
             {ui("Built by the assistant")}
           </div>
           <div
-            className="a2ui-host space-y-3 data-[busy=true]:pointer-events-none data-[busy=true]:opacity-60"
+            className="a2ui-host text-chat-content space-y-3 data-[busy=true]:pointer-events-none data-[busy=true]:opacity-60"
             data-busy={host.busy ? "true" : "false"}
             data-testid="a2ui-surfaces"
           >

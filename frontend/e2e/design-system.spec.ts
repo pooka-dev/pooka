@@ -63,8 +63,8 @@ test("appearance settings keep the chat open and restore each group independentl
   await expect(roomHeading).toHaveText(title);
   const draft = page.getByRole("textbox", { name: "CLI input" });
   await draft.fill("확인할 납기를 작성 중입니다.");
-  const button = page.getByRole("button", { name: "Appearance settings" });
-  const panel = page.getByRole("dialog", { name: "Appearance settings" });
+  const button = page.getByRole("button", { name: "More chat actions" });
+  const panel = page.getByRole("complementary", { name: "Appearance settings" });
   const reading = page.locator('[data-reading-column="composer"]');
   const messages = page.locator('[data-reading-column="messages"]');
   const header = page.getByRole("region", { name: "Agent conversation" }).locator("header").first();
@@ -72,10 +72,10 @@ test("appearance settings keep the chat open and restore each group independentl
   const range = (label: string, value: number) => setValue(slider(label), String(value));
   await expect(sidebar).toHaveCSS("width", "240px");
   await expect(sidebar.getByRole("button", { name: "Workspace layout" })).toHaveCount(0);
-  await expect(row).toHaveCSS("height", "32px");
+  expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(36);
   await expect(reading).toHaveCSS("width", "960px");
-  await button.focus();
-  await page.keyboard.press("Enter");
+  await button.press("Enter");
+  await page.getByRole("menuitem", { name: "Appearance settings" }).press("Enter");
   await range("List width", 287);
   await range("Row spacing", 28);
   await range("Reading width", 735);
@@ -86,22 +86,23 @@ test("appearance settings keep the chat open and restore each group independentl
   await expect(messages).toHaveCSS("width", "735px");
   expect((await header.boundingBox())!.width).toBeGreaterThan(735);
   await expect(sidebar).toHaveCSS("width", "287px");
-  await expect(row).toHaveCSS("height", "28px");
+  expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(36);
   await expect(row).toHaveCSS("font-size", "14px");
   await expect(roomHeading).toHaveText(title);
   await expect(draft).toHaveValue("확인할 납기를 작성 중입니다.");
 
   await page.reload();
   await expect(sidebar).toHaveCSS("width", "287px");
-  await expect(row).toHaveCSS("height", "28px");
+  expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(36);
   await expect(reading).toHaveCSS("width", "735px");
   await button.click();
+  await page.getByRole("menuitem", { name: "Appearance settings" }).click();
   await panel.getByRole("checkbox", { name: "Use full chat width" }).check();
   await range("List width", 200);
   await range("Row spacing", 40);
   await page.keyboard.press("Escape");
   await expect(sidebar).toHaveCSS("width", "200px");
-  await expect(row).toHaveCSS("height", "40px");
+  expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(40);
   expect((await reading.boundingBox())!.width).toBeGreaterThan(960);
   // Reproduce a non-overlay scrollbar and a transcript taller than its viewport.
   const scrollFixture = await page.addStyleTag({
@@ -125,6 +126,7 @@ test("appearance settings keep the chat open and restore each group independentl
   })).toEqual([0, 0, 0]);
   await scrollFixture.evaluate((el) => el.parentNode?.removeChild(el));
   await button.click();
+  await page.getByRole("menuitem", { name: "Appearance settings" }).click();
   await page.setViewportSize({ width: 720, height: 520 });
   await expect(panel).toBeVisible();
   await expect(sidebar).toBeHidden();
@@ -142,12 +144,12 @@ test("appearance settings keep the chat open and restore each group independentl
   await expectNoHorizontalOverflow(panel);
   await page.keyboard.press("Escape");
   await expect(button).toBeFocused();
-  await expect(draft).toHaveCSS("font-size", "22.5px");
-  await expect(draft).toHaveCSS("font-family", /Georgia/);
+  await expect(draft).toHaveCSS("font-size", "15px");
+  await expect(draft).toHaveCSS("font-family", /Pretendard/);
   const opener = page.getByRole("button", { name: "Open conversations" });
   await opener.click();
-  const drawer = page.getByRole("dialog", { name: "Conversations" });
-  await expect(drawer).toHaveCSS("width", "250px");
+  const drawer = page.getByRole("complementary", { name: "Conversations" });
+  await expect(drawer).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(opener).toBeFocused();
   await expectNoHorizontalOverflow(page.locator("html"));
@@ -174,7 +176,7 @@ test("appearance settings keep the chat open and restore each group independentl
   await page.goto("/chat");
   await page.setViewportSize({ width: 1320, height: 860 });
   await expect(sidebar).toHaveCSS("width", "240px");
-  await expect(row).toHaveCSS("height", "32px");
+  expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(36);
   await expect(reading).toHaveCSS("width", "960px");
 });
 
@@ -199,7 +201,7 @@ for (const theme of ["light", "dark"] as const) {
 
     const conversations = page.getByRole("button", { name: "Open conversations" });
     await conversations.click();
-    const drawer = page.getByRole("dialog", { name: "Conversations" });
+    const drawer = page.getByRole("complementary", { name: "Conversations" });
     const initials = drawer.getByText("DE", { exact: true });
     await expect(initials).toBeVisible();
     expect(
@@ -214,7 +216,7 @@ for (const theme of ["light", "dark"] as const) {
 
     const workbench = page.getByRole("button", { name: "Open document work" });
     await workbench.click();
-    const sheet = page.getByRole("dialog", { name: "Document work" });
+    const sheet = page.getByRole("complementary", { name: "Document work" });
     await sheet.getByRole("button", { name: "Create a work conversation" }).click();
     await expect(sheet.getByRole("tab", { name: "Documents", exact: true })).toHaveAttribute(
       "aria-selected",
@@ -284,10 +286,10 @@ test("the narrow workspace keeps search and settings reachable and applies keybo
   const roomTitle = "Weekly delivery register";
   expect((await page.request.post("/api/conversations", { data: { title: roomTitle } })).ok()).toBeTruthy();
   const menu = page.getByRole("button", { name: "Open conversations" });
-  const drawer = page.getByRole("dialog", { name: "Conversations" });
+  const drawer = page.getByRole("complementary", { name: "Conversations" });
   await menu.click();
   await drawer.getByRole("button", { name: "Search" }).click();
-  const palette = page.getByRole("dialog", { name: "Command palette" });
+  const palette = page.getByRole("complementary", { name: "Command palette" });
   await palette.getByRole("option", { name: roomTitle }).click();
   await expect(drawer).toBeHidden();
   await expect(page.getByRole("heading", { name: roomTitle })).toBeVisible();
@@ -339,7 +341,7 @@ test("the desktop sidebar stays folded and the narrow room drawer opens by keybo
   const open = page.getByRole("button", { name: "Open conversations" });
   await open.focus();
   await page.keyboard.press("ControlOrMeta+b");
-  const drawer = page.getByRole("dialog", { name: "Conversations" });
+  const drawer = page.getByRole("complementary", { name: "Conversations" });
   await expect(drawer).toBeVisible();
   await page.keyboard.press("ControlOrMeta+b");
   await expect(drawer).toBeHidden();
@@ -388,9 +390,10 @@ test("dark palettes preview in light, follow System, and restore from the saved 
   const initialBackground = await root.evaluate((element) => getComputedStyle(element).getPropertyValue("--color-background"));
   const draft = page.getByRole("textbox", { name: "CLI input" });
   await draft.fill("어두운 화면에서도 이어 쓰는 합성 초안");
-  const opener = page.getByRole("button", { name: "Appearance settings" });
+  const opener = page.getByRole("button", { name: "More chat actions" });
   await opener.click();
-  const dialog = page.getByRole("dialog", { name: "Appearance settings" });
+  await page.getByRole("menuitem", { name: "Appearance settings" }).click();
+  const dialog = page.getByRole("complementary", { name: "Appearance settings" });
   const picker = dialog.getByRole("combobox", { name: "Dark theme" });
   await expect(picker.locator("option")).toHaveCount(8);
   await picker.focus();

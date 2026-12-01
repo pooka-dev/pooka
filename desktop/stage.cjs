@@ -190,12 +190,14 @@ const nodeVersion = require("./package.json").devDependencies.node;
 const nodeLicense = path.join(here, "notices", `node-v${nodeVersion}-LICENSE`);
 copy(nodeLicense, path.join(stage, "NODE-LICENSE"));
 
-for (const family of ["inter", "bricolage-grotesque", "geist-mono"]) {
+for (const family of ["bricolage-grotesque", "geist-mono"]) {
   copy(
     path.join(web, "node_modules", "@fontsource-variable", family, "LICENSE"),
     path.join(stage, "notices", "fonts", family + ".txt"),
   );
 }
+copy(path.join(here, "notices", "pretendard-v1.3.9-LICENSE"),
+  path.join(stage, "notices", "fonts", "pretendard.txt"));
 
 for (const pkg of ["presets", "preset-sheets-core"]) {
   copy(

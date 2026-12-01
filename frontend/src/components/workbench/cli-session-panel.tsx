@@ -2,9 +2,8 @@
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Button } from "@/components/ui/button";
-import { DialogOverlay } from "@/components/ui/dialog";
+import { ChatDetailPanel } from "@/components/chat/chat-detail-panel";
 import {
   ACTIVE_PHASES,
   PHASE_LABEL,
@@ -84,23 +83,12 @@ interface PanelProps {
 }
 
 export function CliSessionView(props: PanelProps) {
+  const ui = useWorkspaceText();
   return (
-    <DialogPrimitive.Root open onOpenChange={(open) => !open && props.onClose()}>
-      <DialogPrimitive.Portal>
-        <DialogOverlay />
-        <DialogPrimitive.Content
-          aria-describedby={undefined}
-          className="bg-background shadow-dialog rounded-dialog fixed inset-0 z-50 m-auto flex h-[min(82dvh,700px)] w-[min(calc(100%-2rem),37rem)] flex-col overflow-hidden border"
-          onOpenAutoFocus={(event) => event.preventDefault()}
-          onCloseAutoFocus={(event) => event.preventDefault()}
-          onEscapeKeyDown={(event) => {
-            if (event.isComposing) event.preventDefault();
-          }}
-        >
-          <SessionPanel {...props} />
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+    <ChatDetailPanel title={ui("{0} 터미널 출력", [props.target.engine])}
+      closeLabel={ui("터미널 출력 닫기")} onClose={props.onClose} focusOnOpen={false}>
+      <SessionPanel {...props} />
+    </ChatDetailPanel>
   );
 }
 
@@ -112,13 +100,11 @@ const getClock = (locale: string) => new Intl.DateTimeFormat(locale, {
 });
 
 function SessionPanel({
-  target,
   roomTitle,
   state,
   error,
   chatActive,
   onReconnect,
-  onClose,
   memory,
 }: PanelProps) {
   const ui = useWorkspaceText();
@@ -136,9 +122,9 @@ function SessionPanel({
   useLayoutEffect(() => {
     const box = scroller.current;
     if (box) box.scrollTop = memory.current.follow ? box.scrollHeight : memory.current.top;
-    const key = memory.current.focus ?? "close";
+    const key = memory.current.focus ?? "output";
     const target = root.current?.querySelector<HTMLElement>(`[data-focus="${key}"]`);
-    (target ?? root.current?.querySelector<HTMLElement>('[data-focus="close"]'))?.focus({
+    (target ?? scroller.current)?.focus({
       preventScroll: true,
     });
     // Mount-only: later focus is the user's.
@@ -202,20 +188,6 @@ function SessionPanel({
       className="flex min-h-0 flex-1 flex-col"
     >
       <header className="grid gap-1 border-b px-4 pt-4 pb-3">
-        <div className="flex items-start justify-between gap-2">
-          <DialogPrimitive.Title className="text-heading wrap-anywhere">
-            {ui("{0} 터미널 출력", [target.engine])}
-          </DialogPrimitive.Title>
-          <Button
-            type="button"
-            variant="ghost"
-            size="compact"
-            data-focus="close"
-            aria-label={ui("터미널 출력 닫기")}
-            onClick={onClose}
-          >{ui("닫기")}
-          </Button>
-        </div>
         <p className="text-meta text-muted-foreground wrap-anywhere">{ui("{0} · 읽기 전용", [roomTitle])}</p>
         <p className="text-body font-medium wrap-anywhere">{status}</p>
         <p className="sr-only" role="status" aria-atomic="true">

@@ -73,7 +73,6 @@ export function SourcesPanel() {
       title={ui("출처")}
       subtitle={ui("{0}개", [sources.length])}
       docked={false}
-      centered
       onClose={close}
       closeLabel={ui("출처 닫기")}
     >

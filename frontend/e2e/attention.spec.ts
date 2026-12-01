@@ -61,7 +61,7 @@ test("attention opens a different room and explicitly resumes only the selected 
   await page.goto("/chat");
   await page.getByRole("button", { name: "선택 쿠키 거부" }).click();
   await page.getByRole("button", { name: "확인 필요", exact: true }).click();
-  const attention = page.getByRole("dialog", { name: "확인 필요" });
+  const attention = page.getByRole("complementary", { name: "확인 필요" });
   await attention.getByRole("button", { name: /포털 로그인 · 납기 갱신/ }).click();
   const workbench = page.getByRole("region", { name: "예약 작업" });
   await expect(workbench.getByRole("heading", { name: rule.name })).toBeFocused();
@@ -99,11 +99,11 @@ test("an unavailable attention room preserves the current chat and unsubmitted d
   await expect(page.locator("[data-chat-room-heading]")).toHaveText("초안 작성 중");
   await page.getByRole("textbox", { name: "CLI 입력" }).fill("작성한 합성 초안을 유지합니다.");
   await page.getByRole("button", { name: "확인 필요", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "확인 필요" });
+  const dialog = page.getByRole("complementary", { name: "확인 필요" });
   await dialog.getByRole("button", { name: /합성 납기 예약/ }).click();
   const schedule = page.getByRole("region", { name: "예약 작업" });
   await expect(schedule.getByRole("alert")).toContainText("Synthetic missing room");
-  await page.getByRole("button", { name: "대화로 돌아가기" }).click();
+  await schedule.getByRole("button", { name: "뒤로 가기" }).click();
   await expect(page).toHaveURL(new RegExp(current.id));
   await expect(page.getByRole("textbox", { name: "CLI 입력" })).toHaveValue("작성한 합성 초안을 유지합니다.");
 });

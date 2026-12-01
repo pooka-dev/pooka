@@ -4,7 +4,7 @@ import { useWorkspaceText } from "@/lib/workspace-copy";
 import type { MouseEventHandler } from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import type { ChatMessage, ChatMessageFile } from "@/types";
+import type { ChatMessage, ChatMessageFile, ToolCall } from "@/types";
 import { ToolCallCard } from "./tool-call-card";
 import { A2uiSurfaces } from "@/components/a2ui";
 import { uiFromToolCall } from "@/lib/a2ui-protocol";
@@ -13,12 +13,32 @@ import { CopyButton } from "./copy-button";
 import { RatingButtons } from "./rating-buttons";
 import { useChatStore, useFilePreviewStore } from "@/stores";
 import { useSourcesPanelStore } from "@/stores/sources-panel-store";
-import { Bot, CalendarClock, FileText, Globe, Paperclip, RefreshCw, User } from "lucide-react";
+import { CalendarClock, FileText, Globe, Paperclip, RefreshCw, User } from "lucide-react";
 import Image from "next/image";
 import { useAuthStore } from "@/stores";
 import { getFileUrl } from "@/lib/file-api";
 import { extractSources } from "@/lib/chat-sources";
 import type { SourceItem } from "@/lib/chat-sources";
+
+function toolSurface(tool: ToolCall) {
+  return tool.status === "completed" ? uiFromToolCall(tool.name, tool.result) : null;
+}
+
+function ToolActivity({ tools }: { tools: ToolCall[] }) {
+  const ui = useWorkspaceText();
+  if (tools.length <= 1) return tools[0] ? <ToolCallCard toolCall={tools[0]} inline /> : null;
+  const running = tools.some(({ status }) => status === "running" || status === "pending");
+  const failed = tools.some(({ status }) => status === "error");
+  return (
+    <details className="min-w-0">
+      <summary className="text-meta text-muted-foreground hover:text-foreground cursor-pointer rounded-md px-2 py-1">
+        {ui("도구 호출 {0}개", [tools.length])}
+        {(running || failed) && <span className={cn("ml-2", failed && "text-status-danger")}>{ui(failed ? "오류" : "실행 중")}</span>}
+      </summary>
+      {tools.map((tool) => <ToolCallCard key={tool.id} toolCall={tool} inline />)}
+    </details>
+  );
+}
 
 function ThinkingBlock({
   text,
@@ -35,7 +55,7 @@ function ThinkingBlock({
       className="border-foreground/10 bg-muted/40 group rounded-lg border px-3 py-2"
       open={open}
     >
-      <summary className="text-foreground/55 hover:text-foreground/80 flex cursor-pointer items-center gap-2 font-mono text-[10px] tracking-wider uppercase select-none">
+      <summary className="text-foreground/55 hover:text-foreground/80 flex cursor-pointer items-center gap-2 text-meta select-none">
         <span className="bg-foreground/30 inline-block h-1.5 w-1.5 rounded-full" />
         {ui("Thinking")}
         {isStreaming && (
@@ -175,46 +195,19 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
       )}
     >
       <span className="sr-only">{isUser ? ui("나") : scheduled ? ui("POOKA 예약") : ui("에이전트")}</span>
-      {isGrouped && !isUser && (
-        <div
-          className="bg-border absolute left-[15px] w-0.5 sm:left-[17px]"
-          style={
-            groupPosition === "first"
-              ? { top: "24px", bottom: "0" }
-              : groupPosition === "last"
-                ? { top: "0", height: "24px" }
-                : { top: "0", bottom: "0" }
-          }
-        />
+      {(isUser || scheduled) && (
+        <div className={cn("flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full sm:size-9",
+          isUser ? "bg-foreground text-background" : "bg-muted text-foreground")}>
+          {isUser && authUser?.avatar_url ? (
+            <Image src={`/api/users/avatar/${authUser.id}?v=${avatarVersion}`} alt="" width={36} height={36}
+              className="size-full object-cover" unoptimized />
+          ) : isUser ? <User className="size-4" /> : <CalendarClock aria-hidden="true" className="size-4" />}
+        </div>
       )}
       <div
         className={cn(
-          "z-10 flex h-8 w-8 flex-shrink-0 items-center justify-center overflow-hidden rounded-full sm:h-9 sm:w-9",
-          isUser ? "bg-foreground text-background" : "bg-muted text-foreground",
-          isGrouped && !isUser && "ring-background ring-2",
-        )}
-      >
-        {isUser && authUser?.avatar_url ? (
-          <Image
-            src={`/api/users/avatar/${authUser.id}?v=${avatarVersion}`}
-            alt=""
-            width={36}
-            height={36}
-            className="h-full w-full object-cover"
-            unoptimized
-          />
-        ) : isUser ? (
-          <User className="h-4 w-4" />
-        ) : scheduled ? (
-          <CalendarClock aria-hidden className="h-4 w-4 sm:h-5 sm:w-5" />
-        ) : (
-          <Bot className="h-4 w-4 sm:h-5 sm:w-5" />
-        )}
-      </div>
-      <div
-        className={cn(
-          "max-w-[88%] min-w-0 flex-1 space-y-2 sm:max-w-[85%]",
-          isUser && "flex flex-col items-end",
+          "min-w-0 flex-1 space-y-2",
+          isUser && "flex max-w-[88%] flex-col items-end sm:max-w-[85%]",
         )}
       >
         {isUser &&
@@ -304,24 +297,16 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                     );
                   }
                   if (part.type === "tool" && part.toolCall) {
-                    // Tools that answer with A2UI (show_ui, show_document, diagram) render as
-                    // native UI instead of a collapsed tool card.
-                    const ui =
-                      part.toolCall.status === "completed"
-                        ? uiFromToolCall(part.toolCall.name, part.toolCall.result)
-                        : null;
-                    if (ui) {
-                      return (
-                        <div key={part.id} className="w-full">
-                          <A2uiSurfaces messages={ui.messages} />
-                        </div>
-                      );
+                    const surface = toolSurface(part.toolCall);
+                    if (surface) return <A2uiSurfaces key={part.id} messages={surface.messages} />;
+                    const previous = parts[i - 1];
+                    if (previous?.type === "tool" && previous.toolCall && !toolSurface(previous.toolCall)) return null;
+                    const tools: ToolCall[] = [];
+                    for (const next of parts.slice(i)) {
+                      if (next.type !== "tool" || !next.toolCall || toolSurface(next.toolCall)) break;
+                      tools.push(next.toolCall);
                     }
-                    return (
-                      <div key={part.id} className="w-full">
-                        <ToolCallCard toolCall={part.toolCall} />
-                      </div>
-                    );
+                    return <ToolActivity key={part.id} tools={tools} />;
                   }
                   if (part.type === "text" && part.content) {
                     return (
@@ -356,16 +341,17 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                   )}
                   {message.toolCalls && message.toolCalls.length > 0 && (
                     <div className="w-full space-y-2">
-                      {message.toolCalls.map((toolCall) => {
-                        const ui =
-                          toolCall.status === "completed"
-                            ? uiFromToolCall(toolCall.name, toolCall.result)
-                            : null;
-                        return ui ? (
-                          <A2uiSurfaces key={toolCall.id} messages={ui.messages} />
-                        ) : (
-                          <ToolCallCard key={toolCall.id} toolCall={toolCall} />
-                        );
+                      {message.toolCalls.map((toolCall, index, tools) => {
+                        const surface = toolSurface(toolCall);
+                        if (surface) return <A2uiSurfaces key={toolCall.id} messages={surface.messages} />;
+                        const previous = tools[index - 1];
+                        if (previous && !toolSurface(previous)) return null;
+                        const group: ToolCall[] = [];
+                        for (const entry of tools.slice(index)) {
+                          if (toolSurface(entry)) break;
+                          group.push(entry);
+                        }
+                        return <ToolActivity key={toolCall.id} tools={group} />;
                       })}
                     </div>
                   )}
@@ -470,7 +456,7 @@ function FileChip({
       <span className="min-w-0 flex-1">
         <span className="text-foreground block truncate text-sm font-medium">{filename}</span>
         {ext && (
-          <span className="text-foreground/55 font-mono text-[10px] tracking-wider uppercase">
+          <span className="text-foreground/55 text-meta">
             {ext}
           </span>
         )}

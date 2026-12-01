@@ -22,6 +22,7 @@ interface Props {
   engineLabel: string;
   effort: Effort;
   model?: string;
+  defaultSelected?: boolean;
   fast: boolean;
   onFastChange: (fast: boolean) => void;
   onModelChange: (model: string) => void;
@@ -42,6 +43,7 @@ export function ChatControls({
   engineLabel,
   effort,
   model,
+  defaultSelected = false,
   fast,
   onFastChange,
   onModelChange,
@@ -53,7 +55,9 @@ export function ChatControls({
   const ui = useWorkspaceText();
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState(false);
-  const catalog = engines.find((item) => item.id === engine)?.models ?? [];
+  const runner = engines.find((item) => item.id === engine);
+  const catalog = runner?.models ?? [];
+  const recommended = catalog.find((item) => item.id === runner?.model) ?? catalog.find((item) => item.default);
   const selected = catalog.find((item) => item.id === model);
   const efforts = catalog.length ? selected?.efforts ?? [] : LEGACY_EFFORTS;
   const query = search.trim().toLocaleLowerCase();
@@ -61,7 +65,9 @@ export function ChatControls({
     [item.label, item.id, item.description].some((value) => value?.toLocaleLowerCase().includes(query)),
   ) : catalog;
   const visible = query || expanded ? matches : matches.slice(0, 5);
-  const caption = selected?.label ?? (catalog.length && model ? model : engineLabel);
+  const modelLabel = selected?.label.replace(/\s*\(recommended\)$/i, "") ?? model ?? runner?.model;
+  const namedModel = modelLabel?.toLowerCase() === "default" ? undefined : modelLabel;
+  const caption = engineLabel ? [engineLabel, defaultSelected ? (namedModel ? `Default (${namedModel})` : "Default") : modelLabel].filter(Boolean).join(" · ") : "";
   return (
     <Popover onOpenChange={(open) => {
       if (!open) { setSearch(""); setExpanded(false); }
@@ -121,37 +127,40 @@ export function ChatControls({
           </label>
           <div className="grid max-h-64 gap-0.5 overflow-y-auto overscroll-contain" aria-label={ui("모델")}>
             {model && !selected && <p className="text-meta text-muted-foreground p-2" role="status">{ui("{0} · 사용 불가", [model])}</p>}
+            {recommended && (!query || "default".includes(query)) && (
+              <button type="button" disabled={disabled} aria-pressed={defaultSelected} onClick={() => onModelChange("")}
+                className="hover:bg-muted focus-visible:outline-ring aria-pressed:bg-muted flex min-h-10 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2">
+                <span className="text-body min-w-0"><span className="block font-medium">Default</span>
+                  <span className="text-meta text-muted-foreground block wrap-anywhere">{recommended.label.replace(/\s*\(recommended\)$/i, "")}</span></span>
+                {defaultSelected && <Check aria-hidden="true" className="size-4 shrink-0" />}
+              </button>
+            )}
             {visible.map((item) => (
-              <button type="button" key={item.id} disabled={disabled} aria-pressed={item.id === model}
+              <button type="button" key={item.id} disabled={disabled} aria-pressed={!defaultSelected && item.id === model}
                 className="hover:bg-muted focus-visible:outline-ring aria-pressed:bg-muted grid min-h-10 min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-md px-2 py-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2"
                 onClick={() => onModelChange(item.id)}>
                 <span className="text-body min-w-0 wrap-anywhere">
                   <span className="block font-medium">{item.label}</span>
                   {item.description && <span className="text-meta text-muted-foreground block">{item.description}</span>}
                 </span>
-                {item.id === model && <Check aria-hidden="true" className="size-4" />}
+                {!defaultSelected && item.id === model && <Check aria-hidden="true" className="size-4" />}
               </button>
             ))}
-            {!matches.length && <p className="text-meta text-muted-foreground px-2 py-1" role="status">{ui("일치하는 모델이 없습니다.")}</p>}
+            {!matches.length && !(recommended && "default".includes(query)) && <p className="text-meta text-muted-foreground px-2 py-1" role="status">{ui("일치하는 모델이 없습니다.")}</p>}
           </div>
           {!query && matches.length > 5 && <Button type="button" variant="ghost" size="sm" aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}>
             {expanded ? ui("모델 접기") : ui("모델 더 보기 ({0})", [matches.length - 5])}
           </Button>}
         </div>}
-        <label className="text-body grid min-w-0 gap-1">{ui("노력 수준")}
-          <select
-            className={selectClass}
-            value={effort}
-            disabled={disabled || !engines.some((item) => item.id === engine) || !efforts.length}
-            onChange={(e) => onEffortChange(e.target.value as Effort)}
-          >
-            {!efforts.includes(effort) && <option value={effort} disabled>{ui("{0} · 사용 불가", [effort])}</option>}
-            {efforts.map((value) => (
-              <option key={value} value={value}>{ui(EFFORT_LABEL[value] ?? value)}</option>
-            ))}
-          </select>
-        </label>
+        <fieldset className="min-w-0" disabled={disabled || !runner}>
+          <legend className="text-meta text-muted-foreground mb-1">{ui("노력 수준")}</legend>
+          <div className="bg-muted flex flex-wrap items-center gap-0.5 rounded-md p-0.5">
+            {efforts.map((value) => <Button key={value} type="button" size="compact" data-effort={value} variant={value === effort ? "outline" : "ghost"}
+              aria-pressed={value === effort} onClick={() => onEffortChange(value)}>{ui(EFFORT_LABEL[value] ?? value)}</Button>)}
+            {!efforts.includes(effort) && <span className="text-meta text-muted-foreground px-2">{ui("{0} · 사용 불가", [effort])}</span>}
+          </div>
+        </fieldset>
         {selected?.fast && (
           <Button type="button" size="sm" variant={fast ? "secondary" : "ghost"} disabled={disabled}
             aria-pressed={fast} title={ui("Codex의 빠른 처리 속도 · 사용량이 늘어날 수 있습니다.")}

@@ -1,11 +1,11 @@
 "use client";
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { HttpAgent, type Message } from "@ag-ui/client";
 import { skipToken, useQuery } from "@tanstack/react-query";
-import { ArrowUp, LoaderCircle, Square, Terminal } from "lucide-react";
+import { ArrowUp, LoaderCircle, ShieldCheck, Square, Terminal } from "lucide-react";
 import {
   AssistantRuntimeProvider,
   ComposerPrimitive,
@@ -22,12 +22,10 @@ import layout from "@/components/chat/conversation-layout.module.css";
 import { ChatControls } from "@/components/chat/chat-controls";
 import { MessageList } from "@/components/chat/message-list";
 import { Button } from "@/components/ui/button";
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { ChatDetailPanel } from "@/components/chat/chat-detail-panel";
 import { cliEventStream, type CliQuestionData, type CliStatus } from "@/lib/cli-agui";
 import {
+  DEFAULT_CLI_MODEL_PREFERENCE,
   readCliChat,
   saveCliChatPreference,
   type CliChatPreference,
@@ -51,6 +49,7 @@ import { useCliMessageQueue, type CliQueueMemory, type QueuedCliMessage } from "
 import { CliQueuePanel } from "./cli-queue-panel";
 import { CliOutboundReview, type CliInputComparison } from "./cli-outbound-review";
 import { CliQuestion } from "./cli-question";
+import { FilePseudonymPanel } from "./file-pseudonym-panel";
 import { isScheduleComposerCandidate, ordinaryScheduleNotice, useScheduleComposer, useScheduleFallback } from "./schedule-proposal";
 import {
   CliSessionView,
@@ -72,6 +71,7 @@ type CliTranscript = { messages: CliMessage[]; preferences?: CliChatPreference |
 type Submission = InputDestination & {
   text: string;
   savePreference: boolean;
+  preferenceModel?: string;
   selection?: { id: string; fragment: number };
   liveInput: boolean;
   original?: string;
@@ -89,7 +89,6 @@ interface CliThreadProps {
   /** Shown in the session view as "<room> · 읽기 전용". */
   roomTitle?: string;
   toolbar?: HTMLElement | null;
-  detailOpen?: boolean;
   children?: ReactNode;
   savedMessages?: ChatMessage[];
 }
@@ -132,7 +131,6 @@ export function CliThread({
   queueMemory,
   roomTitle,
   toolbar,
-  detailOpen,
   children,
   savedMessages = EMPTY_ROOM_MESSAGES,
 }: CliThreadProps) {
@@ -155,17 +153,21 @@ export function CliThread({
   const historyError = openedRoom && !history.data && history.error;
   if ((openedRoom && history.isPending) || historyError) {
     return (
-      <div className={`${layout.readingColumn} min-h-0 overflow-y-auto py-4`} role="status">
+      <div className={`${layout.readingColumn} min-h-0 overflow-y-auto py-4`}>
         {children}
         {savedMessages.length > 0 && <MessageList messages={savedMessages} />}
-        {historyError ? (
+        {historyError && openedRoom ? (
           <>
             <Notice error={historyError} />
             <Button variant="outline" onClick={() => history.refetch()}>{ui("대화 기록 다시 읽기")}
             </Button>
+            <details className="border-workspace-divider mt-3 rounded-md border p-3">
+              <summary className="text-body cursor-pointer font-medium">{ui("파일 보호")}</summary>
+              <div className="pt-2"><FilePseudonymPanel resolveRoom={async () => openedRoom} /></div>
+            </details>
           </>
         ) : (
-          ui("대화 기록을 불러오는 중…")
+          <p role="status">{ui("대화 기록을 불러오는 중…")}</p>
         )}
       </div>
     );
@@ -173,11 +175,11 @@ export function CliThread({
   return (
     <InteractiveThread
       initialRoom={openedRoom}
+      currentRoom={initialRoom}
       createRoom={createRoom}
       queueMemory={queueMemory}
       roomTitle={roomTitle}
       toolbar={toolbar}
-      detailOpen={detailOpen}
       savedMessages={savedMessages}
       history={history.data?.messages ?? EMPTY_HISTORY}
       initialPreference={history.data?.preferences ?? null}
@@ -194,6 +196,7 @@ export function CliThread({
 function InteractiveThread({
   savedMessages = EMPTY_ROOM_MESSAGES,
   initialRoom,
+  currentRoom,
   history,
   initialPreference,
   engines,
@@ -201,12 +204,12 @@ function InteractiveThread({
   queueMemory,
   roomTitle,
   toolbar,
-  detailOpen,
   children,
   checking,
   doctorError,
   refresh,
 }: CliThreadProps & {
+  currentRoom: string | null;
   history: CliMessage[];
   initialPreference: CliChatPreference | null;
   engines: RuntimeInfo[];
@@ -216,8 +219,21 @@ function InteractiveThread({
 }) {
   const ui = useWorkspaceText();
   const activeRoom = useRef(initialRoom);
+  if (currentRoom && !activeRoom.current) activeRoom.current = currentRoom;
   const create = useRef(createRoom);
   create.current = createRoom;
+  const creatingRoom = useRef<Promise<string> | null>(null);
+  const ensureRoom = useCallback(async (title: string, signal?: AbortSignal | null) => {
+    signal?.throwIfAborted();
+    if (activeRoom.current) return activeRoom.current;
+    creatingRoom.current ??= create.current(title, signal).then((room) => {
+      activeRoom.current = room;
+      return room;
+    }).finally(() => { creatingRoom.current = null; });
+    const room = await creatingRoom.current;
+    signal?.throwIfAborted();
+    return room;
+  }, []);
   const [preference, setPreference] = useState(initialPreference);
   const [includeRecent, setIncludeRecent] = useState(true);
   const [preferFast, setPreferFast] = useState(false);
@@ -234,13 +250,17 @@ function InteractiveThread({
   const runtimeChoice = available.find((item) => item.id === engine);
   const catalog = runtimeChoice?.models;
   const defaultModel = catalog?.find((entry) => entry.id === runtimeChoice?.model);
-  const legacyModel = preference && defaultModel && !defaultModel.efforts.includes(preference.effort)
+  const followsDefault = preference?.model === DEFAULT_CLI_MODEL_PREFERENCE;
+  const legacyModel = preference && !preference.model && defaultModel && !defaultModel.efforts.includes(preference.effort)
     ? catalog?.find((entry) => entry.id === runtimeChoice?.legacy_model && entry.efforts.includes(preference.effort))
     : undefined;
-  const model = preference?.model ?? legacyModel?.id ?? defaultModel?.id;
+  const model = (followsDefault ? undefined : preference?.model) ?? legacyModel?.id ?? defaultModel?.id;
+  const defaultSelected = followsDefault || (!preference?.model && !legacyModel);
   const selectedModel = catalog?.find((item) => item.id === model);
   const fast = engine === "codex" && selectedModel?.fast === true && preferFast;
-  const effort = preference?.effort ?? selectedModel?.default_effort ??
+  const savedEffort = followsDefault && selectedModel && preference && !selectedModel.efforts.includes(preference.effort)
+    ? undefined : preference?.effort;
+  const effort = savedEffort ?? selectedModel?.default_effort ??
     (selectedModel?.efforts.includes("medium") ? "medium" : selectedModel?.efforts[0]) ?? "medium";
   const ready = !checking && !doctorError && !!runtimeChoice &&
     (!catalog?.length || selectedModel?.efforts.includes(effort) === true);
@@ -283,15 +303,14 @@ function InteractiveThread({
             throw new Error("실행기를 선택하고 메시지를 보내 주세요.");
           let room: string;
           try {
-            room = activeRoom.current ?? (await create.current(last.content.trim(), init.signal));
+            room = await ensureRoom(last.content.trim(), init.signal);
           } catch (reason) {
             if (!init.signal?.aborted) draft.current(pick.original || last.content, pick.remainder);
             throw reason;
           }
-          activeRoom.current = room;
           init.signal?.throwIfAborted();
           if (pick.savePreference) {
-            const next = { engine: pick.engine, effort: pick.effort, ...(pick.model ? { model: pick.model } : {}) };
+            const next = { engine: pick.engine, effort: pick.effort, model: pick.preferenceModel };
             setPreference(next);
             persistPreference(room, next);
           }
@@ -422,7 +441,7 @@ function InteractiveThread({
           });
         },
       }),
-    [initialRoom, persistPreference],
+    [ensureRoom, initialRoom, persistPreference],
   );
   useEffect(
     () => () => {
@@ -481,6 +500,8 @@ function InteractiveThread({
         (item) => item.id === destination.engine && item.live_input === true,
       ),
       savePreference: !activeRoom.current || !preference || preferenceError,
+      preferenceModel: defaultSelected && destination.engine === engine && destination.model === model
+        ? DEFAULT_CLI_MODEL_PREFERENCE : destination.model ?? undefined,
     };
     if (fromQueue) runtime.thread.append(text);
     else {
@@ -518,13 +539,9 @@ function InteractiveThread({
       const length = Array.from(source).length;
       if (length > FULL_DRAFT_LIMIT)
         throw new Error("초안은 최대 32,000자까지 검사할 수 있습니다.");
-      const ensureRoom = async () => {
-        const room = activeRoom.current ?? (await create.current(source.slice(0, 80)));
-        activeRoom.current = room;
-        return room;
-      };
+      const roomForInput = () => ensureRoom(source.slice(0, 80));
       if (scheduleCandidate) {
-        const intercepted = await schedule.intercept(source, ensureRoom, () => {
+        const intercepted = await schedule.intercept(source, roomForInput, () => {
           if (composer.getState().text === source) composer.setText("");
         });
         if (!intercepted) onOrdinary();
@@ -536,7 +553,7 @@ function InteractiveThread({
         send(source.trim(), destination, undefined, source);
         return;
       }
-      const preview = await planCliInput(await ensureRoom(), source, destination);
+      const preview = await planCliInput(await roomForInput(), source, destination);
       if (composer.getState().text === source) setPlan(preview);
     } catch (reason) {
       setInputError(reason instanceof Error ? reason : new Error("입력을 확인하지 못했습니다."));
@@ -580,7 +597,8 @@ function InteractiveThread({
     if (!messages || !composer || typeof ResizeObserver === "undefined") return;
     // WebKit only reserves the gutter on the scrolling element with styled scrollbars.
     const alignComposer = () => {
-      composer.style.paddingInlineEnd = `${Math.max(0, composer.clientWidth - messages.clientWidth)}px`;
+      const gutter = messages.hidden ? 0 : Math.max(0, composer.clientWidth - messages.clientWidth);
+      composer.style.paddingInlineEnd = `${gutter}px`;
     };
     alignComposer();
     const observer = new ResizeObserver(alignComposer);
@@ -600,9 +618,6 @@ function InteractiveThread({
   const feed = useSessionFeed(target, viewing && !!target);
   const canOpen = !!target && !!current && (live || !!current.recovery);
   useEffect(() => setViewing(false), [current?.run]);
-  useEffect(() => {
-    if (detailOpen) setViewing(false);
-  }, [detailOpen]);
   const closeViewer = useCallback(() => {
     setViewing(false);
     memory.current = { top: 0, follow: true, focus: null };
@@ -650,6 +665,7 @@ function InteractiveThread({
     </div>
   );
 
+  const empty = !activeRoom.current && !current && !savedMessages.length;
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       {toolbar && createPortal(
@@ -661,17 +677,18 @@ function InteractiveThread({
         />,
         toolbar,
       )}
-      <ThreadPrimitive.Root className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <ThreadPrimitive.Root className={`flex min-h-0 min-w-0 flex-1 flex-col ${empty ? "justify-center overflow-y-auto" : ""}`}>
         <ThreadPrimitive.Viewport
           ref={viewport}
           role="region"
           aria-label={ui("채팅 메시지")}
           tabIndex={0}
           scrollToBottomOnRunStart={false}
+          hidden={empty}
           className={`${layout.scrollGutter} focus-visible:outline-ring min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain py-4 focus-visible:outline-2 focus-visible:-outline-offset-2`}
         >
           <div data-reading-column="messages" className={`${layout.readingColumn} space-y-4`}>
-            {children}
+            {!empty && children}
             <RoomTimeline saved={savedMessages} historyTimes={historyTimes} />
           </div>
         </ThreadPrimitive.Viewport>
@@ -691,7 +708,7 @@ function InteractiveThread({
           />
         )}
         <footer ref={composerViewport} data-workspace-footer="chat"
-          className={`${layout.chatFooter} ${layout.scrollGutter} max-h-[65%] shrink-0 overflow-y-auto overscroll-contain`}>
+          className={`${empty ? "max-h-full" : `${layout.chatFooter} max-h-[65%]`} ${layout.scrollGutter} shrink-0 overflow-y-auto overscroll-contain`}>
           <div data-reading-column="composer" className={`${layout.readingColumn} min-w-0 space-y-2 py-2`}>
             <ThreadPrimitive.ScrollToBottom
               asChild
@@ -701,29 +718,20 @@ function InteractiveThread({
               <Button size="compact" variant="outline" className="mx-auto flex disabled:hidden">{ui("최신 메시지로 이동")}
               </Button>
             </ThreadPrimitive.ScrollToBottom>
-            <AlertDialog open={!!pending} onOpenChange={(open) => {
-              if (!open) stay();
-            }}>
-              <AlertDialogContent onCloseAutoFocus={(event) => {
-                event.preventDefault();
-                const current = title.current;
-                const target = current?.getClientRects().length
-                  ? current
-                  : document.querySelector<HTMLElement>("[data-schedule-heading]");
-                target?.focus({ preventScroll: true });
-              }}>
-                <AlertDialogTitle>{ui("실행을 중단하고 이동")}</AlertDialogTitle>
-                <AlertDialogDescription>{ui("이 채팅을 나가면 실행 연결이 종료됩니다.")}</AlertDialogDescription>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>{ui("이 방에 머물기")}</AlertDialogCancel>
-                  <AlertDialogAction onClick={() => {
+            {pending && <ChatDetailPanel title={ui("실행을 중단하고 이동")} closeLabel={ui("닫기")}
+              onClose={stay}>
+              <div className="min-h-0 space-y-3 overflow-y-auto p-3">
+                <p className="text-body">{ui("이 채팅을 나가면 실행 연결이 종료됩니다.")}</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant="outline" onClick={stay}>{ui("이 방에 머물기")}</Button>
+                  <Button type="button" onClick={() => {
                     const navigate = take();
                     runtime.thread.cancelRun();
                     navigate?.();
-                  }}>{ui("실행을 중단하고 이동")}</AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
+                  }}>{ui("실행을 중단하고 이동")}</Button>
+                </div>
+              </div>
+            </ChatDetailPanel>}
             <Notice error={inputError || doctorError || (current?.recovery ? null : error)} />
             {current?.recovery && (
               <section role="alert" className="bg-card rounded-card text-body space-y-2 border p-3">
@@ -752,6 +760,9 @@ function InteractiveThread({
               <Button type="button" variant="outline" onClick={refresh}>{ui("실행 환경 점검")}
               </Button>
             )}
+            {empty && ready && <p className="text-meta text-muted-foreground flex items-center gap-1.5 px-2">
+              <span className="bg-status-success size-1.5 rounded-full" aria-hidden="true" />{ui("{0} 연결됨", [runnerLabel(engine)])}
+            </p>}
             {!ready && (
               <div className="text-meta text-muted-foreground px-2 py-1 wrap-anywhere" role="status">
                 {checking ? (
@@ -817,6 +828,7 @@ function InteractiveThread({
               engines={available}
               engine={engine}
               model={model}
+              defaultSelected={defaultSelected}
               effort={effort}
               fast={fast}
               onFast={setPreferFast}
@@ -825,6 +837,7 @@ function InteractiveThread({
               busy={busy}
               current={current}
               room={activeRoom.current}
+              resolveFileRoom={() => ensureRoom(ui("파일 가명 사본과 복원"))}
               queueMemory={queueMemory}
               canStartQueued={canStartQueued}
               sendQueued={sendQueued}
@@ -837,15 +850,15 @@ function InteractiveThread({
               onRecent={setIncludeRecent}
               onEngine={(id) => {
                 const next = available.find((item) => item.id === id);
-                const item = next?.models?.find((entry) => entry.default);
-                choosePreference({ engine: id, model: item?.id, effort: item?.default_effort ?? item?.efforts[0] ?? effort });
+                const item = next?.models?.find((entry) => entry.id === next.model);
+                choosePreference({ engine: id, model: DEFAULT_CLI_MODEL_PREFERENCE, effort: item?.default_effort ?? item?.efforts[0] ?? effort });
               }}
               onModel={(id) => {
-                const item = catalog?.find((entry) => entry.id === id);
-                if (item) choosePreference({ engine, model: id,
+                const item = id ? catalog?.find((entry) => entry.id === id) : defaultModel;
+                if (item) choosePreference({ engine, model: id || DEFAULT_CLI_MODEL_PREFERENCE,
                   effort: item.efforts.includes(effort) ? effort : item.default_effort ?? item.efforts[0] ?? effort });
               }}
-              onEffort={(value) => choosePreference({ engine, model, effort: value })}
+              onEffort={(value) => choosePreference({ engine, model: defaultSelected ? DEFAULT_CLI_MODEL_PREFERENCE : model, effort: value })}
               preparing={preparing}
               plan={plan}
               onClosePlan={() => setPlan(null)}
@@ -854,6 +867,7 @@ function InteractiveThread({
               onQueued={showQueuedInput}
               runStatus={runStatus}
             />
+            {empty && children}
           </div>
         </footer>
       </ThreadPrimitive.Root>
@@ -865,6 +879,7 @@ function Composer({
   engines,
   engine,
   model,
+  defaultSelected,
   effort,
   fast,
   onFast,
@@ -873,6 +888,7 @@ function Composer({
   busy,
   current,
   room,
+  resolveFileRoom,
   queueMemory,
   canStartQueued,
   sendQueued,
@@ -894,6 +910,7 @@ function Composer({
   engines: RuntimeInfo[];
   engine: string;
   model?: string;
+  defaultSelected: boolean;
   effort: Effort;
   fast: boolean;
   onFast: (enabled: boolean) => void;
@@ -902,6 +919,7 @@ function Composer({
   busy: boolean;
   current: CurrentRun | null;
   room: string | null;
+  resolveFileRoom: () => Promise<string>;
   queueMemory?: CliQueueMemory;
   canStartQueued: (destination: InputDestination) => boolean;
   sendQueued: (item: QueuedCliMessage, text: string, selection?: Submission["selection"]) => boolean;
@@ -922,6 +940,8 @@ function Composer({
 }) {
   const ui = useWorkspaceText();
   const aui = useAui();
+  const filePanelId = useId();
+  const [showFilePanel, setShowFilePanel] = useState(false);
   const running = useAuiState((s) => s.thread.isRunning);
   const text = useAuiState((s) => s.composer.text);
   const composerCanSend = useAuiState((s) => s.composer.canSend);
@@ -966,9 +986,10 @@ function Composer({
     : canEnqueue ? ui("대기열에 추가")
     : fallback.ordinary ? ui("{0}로 일반 메시지 보내기", [label || "CLI"])
     : label ? ui("{0}로 보내기", [label]) : ui("CLI에 보내기");
+  const protection = selectedEngine?.location === "external" && !localSchedule;
   const scope = localSchedule ? ui("POOKA에서 예약 요청을 확인합니다.")
     : canEnqueue ? ui("대기 메시지는 현재 응답을 저장한 뒤 순서대로 보냅니다.")
-    : selectedEngine?.location === "external" ? ui("외부 추론 · 탐지한 개인정보는 기기에서 가명처리") : "";
+    : "";
 
   function submit(explicitMessage?: string) {
     if (!canSubmit) return;
@@ -988,16 +1009,16 @@ function Composer({
     <div className="grid gap-1">
       <CliQueuePanel items={queue.items} sendingId={queue.sendingId} canSend={queue.canSend}
         onSend={queue.sendNow} onDrop={queue.drop} />
-      <AlertDialog open={Boolean(queue.interrupt)} onOpenChange={(open) => { if (!open) queue.cancelInterrupt(); }}>
-        <AlertDialogContent onCloseAutoFocus={queue.restoreInterruptFocus}>
-          <AlertDialogTitle>{ui("현재 실행을 중단하고 보낼까요?")}</AlertDialogTitle>
-          <AlertDialogDescription>{ui("중단이 확인되면 선택한 메시지를 새 요청으로 보냅니다.")}</AlertDialogDescription>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{ui("대기 유지")}</AlertDialogCancel>
-            <AlertDialogAction onClick={queue.confirmInterrupt}>{ui("중단하고 보내기")}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {queue.interrupt && <ChatDetailPanel title={ui("현재 실행을 중단하고 보낼까요?")}
+        closeLabel={ui("닫기")} invoker={queue.interruptOpener} onClose={queue.cancelInterrupt}>
+        <div className="min-h-0 space-y-3 overflow-y-auto p-3">
+          <p className="text-body">{ui("중단이 확인되면 선택한 메시지를 새 요청으로 보냅니다.")}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={queue.cancelInterrupt}>{ui("대기 유지")}</Button>
+            <Button type="button" onClick={queue.confirmInterrupt}>{ui("중단하고 보내기")}</Button>
+          </div>
+        </div>
+      </ChatDetailPanel>}
       <ComposerPrimitive.Root
         className={`${layout.composer} grid min-w-0 gap-1 rounded-lg border p-2`}
         onSubmit={(event) => {
@@ -1009,7 +1030,7 @@ function Composer({
           id="cli-message-input"
           className="text-composer-content placeholder:text-muted-foreground focus-visible:outline-ring min-h-10 max-h-36 w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2"
           aria-label={ui("CLI 입력")}
-          aria-describedby={scope ? "cli-composer-scope" : undefined}
+          aria-describedby={[protection ? "cli-composer-protection" : "", scope ? "cli-composer-scope" : ""].filter(Boolean).join(" ") || undefined}
           cancelOnEscape={false}
           placeholder={ui("에이전트에게 보낼 메시지")}
           submitMode={!active && !fallback.ordinary && canSubmit ? "enter" : "none"}
@@ -1035,6 +1056,7 @@ function Composer({
             engine={engine}
             engineLabel={label}
             model={model}
+            defaultSelected={defaultSelected}
             onModelChange={onModel}
             effort={effort}
             fast={fast}
@@ -1047,6 +1069,11 @@ function Composer({
             } : undefined}
           />
           <div className="ml-auto flex items-center gap-1">
+            <Button type="button" variant="ghost" size="compact"
+              aria-expanded={showFilePanel} aria-controls={filePanelId}
+              onClick={() => setShowFilePanel((open) => !open)}>
+              <ShieldCheck aria-hidden="true" /> {ui("파일 보호")}
+            </Button>
             {running && (
               <ComposerPrimitive.Cancel asChild>
                 <Button size="icon" variant="ghost" aria-label={ui("실행 중지")} title={ui("실행 중지")}>
@@ -1069,6 +1096,12 @@ function Composer({
               </Button>
             )}
           </div>
+        </div>
+        {protection && <p id="cli-composer-protection" className="text-status-success bg-status-success/10 text-meta mx-1 mb-0.5 flex w-fit max-w-full items-center gap-1.5 rounded-md px-2 py-1">
+          <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />{ui("탐지한 개인정보를 기기에서 가명처리")}
+        </p>}
+        <div id={filePanelId} hidden={!showFilePanel} className="border-workspace-divider border-t px-2 pt-2">
+          <FilePseudonymPanel resolveRoom={resolveFileRoom} />
         </div>
       </ComposerPrimitive.Root>
       {fallback.ordinary && (

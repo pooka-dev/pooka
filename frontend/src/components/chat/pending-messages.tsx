@@ -24,7 +24,7 @@ export function PendingMessages({ messages, onCancel }: PendingMessagesProps) {
 
   return (
     <div className="border-border bg-card mb-2 rounded-2xl border px-3 py-2">
-      <div className="text-foreground/55 mb-1.5 flex items-center gap-1.5 font-mono text-[10px] tracking-wider uppercase">
+      <div className="text-foreground/55 mb-1.5 flex items-center gap-1.5 text-meta">
         <Clock className="h-3 w-3" />
         {ui("Queued · sends after current reply")}
       </div>
@@ -43,7 +43,7 @@ export function PendingMessages({ messages, onCancel }: PendingMessagesProps) {
             <div className="min-w-0 flex-1">
               <p className="text-foreground line-clamp-2 break-words">{m.content}</p>
               {m.files && m.files.length > 0 && (
-                <p className="text-foreground/55 mt-0.5 inline-flex items-center gap-1 font-mono text-[10px] tracking-wider uppercase">
+                <p className="text-foreground/55 mt-0.5 inline-flex items-center gap-1 text-meta">
                   <Paperclip className="h-3 w-3" />
                   {m.files.length} {ui("file")}{m.files.length === 1 ? "" : "s"}
                 </p>

@@ -9,6 +9,11 @@ export interface Conversation {
   is_archived: boolean;
   is_demo: boolean;
   active_knowledge_base_ids?: string[];
+  activity?: {
+    engine: "claude" | "codex" | null;
+    attention: "login" | "consent" | "notice" | "document" | null;
+    changed_cells: number;
+  } | null;
 }
 
 export interface ConversationMessage {
@@ -42,6 +47,14 @@ export interface ConversationToolCall {
 export interface ConversationListResponse {
   items: Conversation[];
   total: number;
+  attention_count?: number | null;
+  recent_approved?: RecentApprovedWorkbook | null;
+}
+
+export interface RecentApprovedWorkbook {
+  room_id: string;
+  run_id: string;
+  filename: string;
 }
 
 export interface ConversationWithMessages extends Conversation {

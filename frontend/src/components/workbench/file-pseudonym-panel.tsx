@@ -6,7 +6,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiClient } from "@/lib/api-client";
-import { disclosureClass, fieldClass, hintClass, Notice, sectionClass } from "./shared";
+import { fieldClass, Notice } from "./shared";
 
 const formats = ["txt", "md", "csv", "docx", "xlsx", "hwpx"];
 const maxBytes = 3 * 1024 * 1024;
@@ -40,7 +40,7 @@ function download(result: Result) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function FilePseudonymPanel({ roomId }: { roomId: string }) {
+export function FilePseudonymPanel({ resolveRoom }: { resolveRoom: () => Promise<string> }) {
   const ui = useWorkspaceText();
   const inputId = useId();
   const [file, setFile] = useState<File>();
@@ -53,17 +53,18 @@ export function FilePseudonymPanel({ roomId }: { roomId: string }) {
     retry: false,
     mutationFn: async (operation: Operation) => {
       if (!file || !format || error) throw error ?? new Error("파일을 선택하세요.");
+      const roomId = await resolveRoom();
+      const data = await encode(file);
       return apiClient.post<Result>(`/workbench/conversations/${roomId}/file-pseudonyms`, {
         operation,
         format,
-        data: await encode(file),
+        data,
       });
     },
   });
   const result = action.data;
   return (
-    <details className={sectionClass}>
-      <summary className={disclosureClass}>{ui("파일 가명 사본과 복원")}</summary>
+    <section aria-label={ui("파일 가명 사본과 복원")} className="min-w-0 space-y-2">
       <label className={fieldClass} htmlFor={inputId}>{ui("원본 또는 돌아온 사본")}
         <Input
           id={inputId}
@@ -76,8 +77,7 @@ export function FilePseudonymPanel({ roomId }: { roomId: string }) {
           }}
         />
       </label>
-      <p className={hintClass}>{ui("지원하는 파일만 검사합니다. 가명 값은 이 방에서 복원할 수 있습니다.")}
-      </p>
+      <p className="text-meta text-muted-foreground">{ui("가명 사본은 같은 대화에서 복원할 수 있습니다.")}</p>
       <div className="flex flex-wrap gap-2">
         {[
           ["mask", ui("가명 사본 만들기")],
@@ -114,6 +114,6 @@ export function FilePseudonymPanel({ roomId }: { roomId: string }) {
           )}
         </div>
       )}
-    </details>
+    </section>
   );
 }

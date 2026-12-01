@@ -133,6 +133,18 @@ class ConversationUpdate(BaseSchema):
     is_demo: bool | None = None
 
 
+class RoomActivity(BaseSchema):
+    engine: Literal["claude", "codex"] | None = None
+    attention: Literal["login", "consent", "notice", "document"] | None = None
+    changed_cells: int = 0
+
+
+class RecentApprovedWorkbook(BaseSchema):
+    room_id: UUID
+    run_id: UUID
+    filename: str
+
+
 class ConversationRead(ConversationBase, TimestampSchema):
     """Schema for reading a conversation (API response)."""
 
@@ -141,6 +153,7 @@ class ConversationRead(ConversationBase, TimestampSchema):
     is_archived: bool = False
     is_demo: bool = False
     message_count: int | None = None
+    activity: RoomActivity | None = None
 
 
 class ConversationReadWithMessages(ConversationRead):
@@ -154,6 +167,8 @@ class ConversationList(BaseSchema):
 
     items: list[ConversationRead]
     total: int
+    attention_count: int | None = None
+    recent_approved: RecentApprovedWorkbook | None = None
 
 
 class MessageList(BaseSchema):

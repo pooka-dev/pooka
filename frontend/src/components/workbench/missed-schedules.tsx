@@ -1,16 +1,9 @@
 "use client";
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
-import { useId, useLayoutEffect, useRef } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { ChatDetailPanel } from "@/components/chat/chat-detail-panel";
 import { apiClient } from "@/lib/api-client";
 import {
   Notice,
@@ -53,32 +46,28 @@ export function useMissedSchedules() {
 
 export function MissedSchedules({
   missed,
-  startup,
   open,
   onDismiss,
   onOpenRoom,
-  onRestoreFocus,
 }: {
   missed: ReturnType<typeof useMissedSchedules>;
-  startup: boolean;
   open: boolean;
   onDismiss: () => void;
   onOpenRoom: (roomId: string) => void;
-  onRestoreFocus: () => void;
 }) {
   const ui = useWorkspaceText();
   const rows = missed.data;
-  const heading = useRef<HTMLHeadingElement>(null);
-  const priorFocus = useRef<HTMLElement | null>(null);
-  const requestedRoom = useRef<string | null>(null);
-  const titleId = useId();
   const action = useWorkbenchAction(missed.refetch);
-
-  useLayoutEffect(() => {
-    if (startup) heading.current?.focus();
-  }, [rows?.length, startup]);
-
-  if (!rows?.length) return null;
+  if (!open || !rows?.length) return null;
+  function dismiss() {
+    action.reset();
+    onDismiss();
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      Array.from(document.querySelectorAll<HTMLElement>("[data-schedule-heading], [data-chat-room-heading]"))
+        .find((heading) => heading.getClientRects().length)?.focus({ preventScroll: true });
+    });
+  }
   const runnable = rows.filter((row) => row.can_run);
   function runSchedules(schedules: Missed[], mode: BatchMode) {
     action.mutate(async () => {
@@ -130,28 +119,28 @@ export function MissedSchedules({
               ])}</p>}
               {!row.can_run && <p className={hintClass}>{ui("현재 실행이 끝나면 시작할 수 있습니다.")}</p>}
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-1">
               <Button
-                size="decision"
+                size="compact"
+                variant="secondary"
                 disabled={action.isPending || !row.can_run}
                 onClick={() => runSchedules([row], "sequential")}
               >{ui("지금 한 번 실행")}
               </Button>
               <Button
-                variant="outline"
-                size="decision"
+                variant="ghost"
+                size="compact"
                 disabled={action.isPending || !row.can_run}
                 onClick={() => skip(row)}
               >{ui("건너뛰기")}
               </Button>
               <Button
                 variant="ghost"
-                size="decision"
+                size="compact"
                 disabled={action.isPending}
                 onClick={() => {
-                  if (!startup) requestedRoom.current = row.room_id;
-                  onDismiss();
-                  if (startup) onOpenRoom(row.room_id);
+                  dismiss();
+                  onOpenRoom(row.room_id);
                 }}
               >{ui("채팅방 열기")}
               </Button>
@@ -177,68 +166,22 @@ export function MissedSchedules({
         variant="ghost"
         className="justify-self-start"
         disabled={action.isPending}
-        onClick={() => {
-          action.reset();
-          onDismiss();
-        }}
+        onClick={dismiss}
       >{ui("나중에 확인")}
       </Button>
     </>
   );
 
-  if (startup) {
-    return (
-      <section aria-labelledby={titleId} className="min-w-0 flex-1 overflow-auto">
-        <div className="mx-auto grid max-w-3xl gap-4 p-4 sm:p-6">
-          <header className="space-y-1">
-            <h1 id={titleId} ref={heading} tabIndex={-1} className="text-title font-semibold">{ui("예약")}
-            </h1>
-            <p className="text-body text-muted-foreground">{description}</p>
-          </header>
-          {decisions}
-        </div>
-      </section>
-    );
-  }
-
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(open) => {
-        if (!open && !action.isPending) {
-          action.reset();
-          onDismiss();
-        }
-      }}
-    >
-      <DialogContent
-        className="max-h-[calc(100dvh-2rem)] overflow-auto"
-        onOpenAutoFocus={() => {
-          priorFocus.current =
-            document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        }}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          const opener = priorFocus.current;
-          const restore = () => {
-            if (opener?.isConnected && opener !== document.body && opener.getClientRects().length) {
-              opener.focus({ preventScroll: true });
-              if (document.activeElement === opener) return;
-            }
-            onRestoreFocus();
-          };
-          const room = requestedRoom.current;
-          requestedRoom.current = null;
-          if (room) queueMicrotask(() => { restore(); onOpenRoom(room); });
-          else requestAnimationFrame(restore);
-        }}
-      >
-        <DialogHeader>
-          <DialogTitle>{ui("놓친 예약")}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
+    <ChatDetailPanel title={ui("놓친 예약")} closeLabel={ui("닫기")} focusOnOpen={false}
+      onClose={() => {
+        if (action.isPending) return false;
+        dismiss();
+      }}>
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3">
+        <p className={hintClass}>{description}</p>
         {decisions}
-      </DialogContent>
-    </Dialog>
+      </div>
+    </ChatDetailPanel>
   );
 }

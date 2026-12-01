@@ -4,17 +4,8 @@ import { useWorkspaceText } from "@/lib/workspace-copy";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, FileSpreadsheet } from "lucide-react";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ReturnToNotice } from "./notice-run";
 import { ApiError, apiClient } from "@/lib/api-client";
 import { getFileUrl } from "@/lib/file-api";
@@ -25,18 +16,15 @@ import { DocumentInputs } from "./document-inputs";
 import { WorkbookEditor, type EditorRequest } from "./workbook-editor";
 import { HancomPreview } from "./hancom-preview";
 import { draftDownload } from "@/api/document-editor";
-import { FilePseudonymPanel } from "./file-pseudonym-panel";
 import { ApprovedDocumentActions } from "./approved-document-actions";
 import {
   Notice,
   WorkbenchStatus,
   checkboxClass,
   disclosureClass,
-  fieldClass,
   hintClass,
   roomPath,
   sectionClass,
-  selectClass,
   useWorkbenchAction,
   useWorkbenchData,
   type DocumentRun,
@@ -77,7 +65,7 @@ function DownloadFile({ id, children }: { id: string; children: React.ReactNode 
   );
 }
 
-function DocumentApprovalDialog({
+function DocumentApprovalReview({
   roomId,
   run,
   reviewDisabled,
@@ -85,6 +73,8 @@ function DocumentApprovalDialog({
   approve,
   refresh,
   focusAfterApproval,
+  open,
+  onReviewChange,
 }: {
   run: DocumentRun;
   roomId: string;
@@ -93,17 +83,25 @@ function DocumentApprovalDialog({
   approve: (confirmUnverified: boolean) => Promise<void>;
   refresh: () => Promise<unknown>;
   focusAfterApproval: () => void;
+  open: boolean;
+  onReviewChange: (open: boolean) => void;
 }) {
   const ui = useWorkspaceText();
   const action = useWorkbenchAction(refresh);
-  const [open, setOpen] = useState(false);
   const [ready, setReady] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [confirmUnverified, setConfirmUnverified] = useState(false);
-  const approved = useRef(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const onReviewReady = useCallback(() => setReady(true), []);
   const staleNotice = action.error instanceof ApiError && action.error.code === "STALE_NOTICE";
   const needsVerification = run.status === "REVIEW_REQUIRED";
+  useEffect(() => {
+    if (!open) {
+      setConfirmUnverified(false);
+      setReady(false);
+    }
+  }, [open]);
 
   async function refreshReview() {
     setRefreshing(true);
@@ -114,38 +112,25 @@ function DocumentApprovalDialog({
     }
   }
 
+  function changeOpen(next: boolean) {
+    if (action.isPending) return;
+    if (next) setReady(false);
+    setConfirmUnverified(false);
+    action.reset();
+    onReviewChange(next);
+    requestAnimationFrame(() => (next ? heading.current : opener.current)?.focus());
+  }
+
   return (
-    <AlertDialog
-      open={open}
-      onOpenChange={(next) => {
-        if (action.isPending) return;
-        approved.current = false;
-        setConfirmUnverified(false);
-        action.reset();
-        setOpen(next);
-      }}
-    >
-      <AlertDialogTrigger asChild>
-        <Button type="button" size="decision" disabled={reviewDisabled}>{ui("변경안 검토")}</Button>
-      </AlertDialogTrigger>
-      <AlertDialogContent
-        className="w-[calc(100%_-_2rem)] max-w-xl max-h-[calc(100dvh_-_2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden"
-        onEscapeKeyDown={(event) => {
-          if (action.isPending) event.preventDefault();
-        }}
-        onCloseAutoFocus={(event) => {
-          if (!approved.current) return;
-          event.preventDefault();
-          focusAfterApproval();
-        }}
-      >
-        <AlertDialogHeader className="min-w-0 text-left">
-          <AlertDialogTitle>{ui("변경 선택")}</AlertDialogTitle>
-          <AlertDialogDescription className="wrap-anywhere">
-            {ui("검토한 변경을 {0}의 현재 확정본으로 저장합니다.", [run.workbook_filename])}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <div className="min-h-0 min-w-0 space-y-3 overflow-y-auto overscroll-contain px-1">
+    <>
+      <Button ref={opener} type="button" size="decision" hidden={open} disabled={reviewDisabled} aria-expanded={open}
+        onClick={() => changeOpen(!open)}>{ui("변경안 검토")}</Button>
+      {open && <section aria-label={ui("변경 선택")} className="border-workspace-divider min-w-0 space-y-3 rounded-md border p-3">
+        <header className="space-y-1">
+          <h3 ref={heading} tabIndex={-1} className="text-heading">{ui("변경 선택")}</h3>
+          <p className={hintClass}>{ui("검토한 변경을 {0}의 현재 확정본으로 저장합니다.", [run.workbook_filename])}</p>
+        </header>
+        <div className="min-w-0 space-y-3">
           {!ready && <p role="status">{ui("기록을 불러오고 있습니다…")}</p>}
           <ReviewSurface run={run} onReady={onReviewReady} />
           {needsVerification && (
@@ -175,10 +160,10 @@ function DocumentApprovalDialog({
               {ui("최신 상태 확인")}
             </Button>
           )}
-          <AlertDialogFooter className="flex-row justify-end gap-2 sm:space-x-0">
-            <AlertDialogCancel disabled={action.isPending} className="mt-0 max-sm:min-h-11">
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="outline" disabled={action.isPending} onClick={() => changeOpen(false)}>
               {ui("Cancel")}
-            </AlertDialogCancel>
+            </Button>
             <Button
               type="button"
               size="decision"
@@ -190,17 +175,16 @@ function DocumentApprovalDialog({
               onClick={() =>
                 action.mutate(async () => {
                   await approve(confirmUnverified);
-                  approved.current = true;
-                  setOpen(false);
+                  requestAnimationFrame(focusAfterApproval);
                 })
               }
             >
               {ui(action.isPending ? "확정 중…" : "확인")}
             </Button>
-          </AlertDialogFooter>
+          </div>
         </div>
-      </AlertDialogContent>
-    </AlertDialog>
+      </section>}
+    </>
   );
 }
 
@@ -216,6 +200,8 @@ function RunCard({
   setHeadChanging,
   onHeadChanged,
   focusAfterApproval,
+  approvalOpen,
+  onReviewChange,
 }: {
   run: DocumentRun;
   path: string;
@@ -228,6 +214,8 @@ function RunCard({
   setHeadChanging: (changing: boolean) => void;
   onHeadChanged: (workbook: string) => void;
   focusAfterApproval: () => void;
+  approvalOpen: boolean;
+  onReviewChange: (open: boolean) => void;
 }) {
   const ui = useWorkspaceText();
   const action = useWorkbenchAction(refresh);
@@ -286,6 +274,7 @@ function RunCard({
       )}
       {readyToApprove && (
         <div className="space-y-3">
+          <div hidden={approvalOpen} className="space-y-2">
           {!run.notice_run_id && run.changes.every((change) => change.evidence_refs.length > 0) &&
             <ManualChange
               run={run}
@@ -297,12 +286,15 @@ function RunCard({
           {run.draft_file_id && <Button asChild variant="outline">
             <a href={draftDownload(roomId, run.id)} download>{ui("저장된 편집 사본 받기")}</a>
           </Button>}
-          <DocumentApprovalDialog roomId={roomId}
+          </div>
+          <DocumentApprovalReview roomId={roomId}
             run={run}
             reviewDisabled={savingCorrection || headChanging || action.isPending}
             approvalDisabled={blockStaleEdit}
             refresh={refresh}
             focusAfterApproval={focusAfterApproval}
+            open={approvalOpen}
+            onReviewChange={onReviewChange}
             approve={(confirmUnverified) =>
               changeHead(() =>
                 apiClient.post(path + "/approve", {
@@ -342,10 +334,10 @@ function RunCard({
       <div className="flex flex-wrap gap-2">
         {run.status === "APPROVED" && run.draft_file_id ? (
           <ApprovedDocumentActions room={roomId} version={run} />
-        ) : run.draft_file_id ? (
+        ) : run.draft_file_id && !readyToApprove ? (
           <DownloadFile id={run.draft_file_id}>{ui("초안 다운로드")}</DownloadFile>
         ) : null}
-        {(readyToApprove || ["READY", "EXECUTING", "FAILED"].includes(run.status)) && (
+        {!approvalOpen && (readyToApprove || ["READY", "EXECUTING", "FAILED"].includes(run.status)) && (
           <Button
             size="sm"
             variant="ghost"
@@ -364,24 +356,29 @@ function RunCard({
   );
 }
 
+const documentSteps = ["기준 문서", "근거", "보호 사본", "변경안", "확정"];
+
 export function DocumentPanel({
   roomId,
   files,
   snapshot,
   selectedRunId,
   onEditorDirty,
-  onEditorOpen,
 }: {
   roomId: string;
   files: ChatMessageFile[];
   snapshot?: { id: string; filename: string };
   selectedRunId?: string;
   onEditorDirty: (dirty: boolean) => void;
-  onEditorOpen: (open: boolean) => void;
 }) {
   const ui = useWorkspaceText();
   const path = roomPath(roomId) + "/documents/runs";
   const [page, setPage] = useState(0);
+  const [step, setStep] = useState(selectedRunId ? 3 : 0);
+  const [furthestStep, setFurthestStep] = useState(selectedRunId ? 3 : 0);
+  const [preparing, setPreparing] = useState(!selectedRunId);
+  const [approvalOpen, setApprovalOpen] = useState(false);
+  const stepHeading = useRef<HTMLHeadingElement>(null);
   const [workbook, setWorkbook] = useState<string>();
   const [editorDirty, setEditorDirty] = useState(false);
   const [editorEpoch, setEditorEpoch] = useState(0);
@@ -389,7 +386,12 @@ export function DocumentPanel({
   const [hancom, setHancom] = useState<{ id: string; filename: string }>();
   const [editorRequest, setEditorRequest] = useState<EditorRequest>();
   const opener = useRef<HTMLElement | null>(null);
-  const aiForm = useRef<HTMLDivElement>(null);
+  function goTo(next: number) {
+    setStep(next);
+    setFurthestStep((current) => Math.max(current, next));
+    if (next < 4) setApprovalOpen(false);
+    requestAnimationFrame(() => stepHeading.current?.focus());
+  }
   const updateEditing = useCallback((dirty: boolean) => {
     setEditorDirty(dirty);
     onEditorDirty(dirty);
@@ -400,11 +402,9 @@ export function DocumentPanel({
     if (id === changingHead) return;
     opener.current = document.activeElement as HTMLElement | null;
     setWorkbook(id);
-    onEditorOpen(true);
   }
   function closeBook() {
     setWorkbook(undefined);
-    onEditorOpen(false);
     setEditorDirty(false);
     onEditorDirty(false);
     opener.current?.focus();
@@ -430,10 +430,14 @@ export function DocumentPanel({
   const renderedRunId = run?.id;
   useEffect(() => {
     if (renderedRunId && focusWhenLoaded.current === renderedRunId) {
+      if (run?.status === "APPROVED") {
+        setStep(4);
+        setFurthestStep(4);
+      }
       detail.current?.focus();
       focusWhenLoaded.current = undefined;
     }
-  }, [renderedRunId]);
+  }, [renderedRunId, run?.status]);
   const runOptions = run && !runs.some((entry) => entry.id === run.id) ? [run, ...runs] : runs;
   const current = (heads.data ?? []).filter((r) => r.is_current && r.draft_file_id);
   const refresh = () =>
@@ -445,41 +449,43 @@ export function DocumentPanel({
   const selectNewRun = (r: DocumentRun) => {
     setPage(0);
     setId(r.id);
+    setPreparing(false);
+    goTo(r.status === "APPROVED" ? 4 : 3);
     void query.refetch();
   };
+  function selectVersion(runId: string, status: DocumentRun["status"]) {
+    setPreparing(false);
+    setApprovalOpen(false);
+    setId(runId);
+    goTo(status === "APPROVED" ? 4 : 3);
+  }
+  const showingRun = run && (step === 3 && !preparing || step === 4 && (run.status === "APPROVED" || approvalOpen));
   return (
     <div className="space-y-4">
-      {current.length > 0 && (
+      <nav aria-label={ui("문서 작업 단계")} className="bg-background sticky top-0 z-10 pt-1">
+        <ol className="border-workspace-divider flex flex-wrap items-center gap-1 border-b pb-2">
+          {documentSteps.map((label, index) => (
+            <li key={label}>
+              <Button type="button" size="compact" variant={index === step ? "secondary" : "ghost"}
+                aria-current={index === step ? "step" : undefined}
+                disabled={index !== step && index > furthestStep && (index !== 4 || !current.length)}
+                onClick={() => goTo(index)}>{ui(label)}</Button>
+            </li>
+          ))}
+        </ol>
+      </nav>
+      <h3 ref={stepHeading} tabIndex={-1} className="text-heading">{ui(documentSteps[step] ?? "기준 문서")}</h3>
+      {current.length > 0 && (step === 0 || step === 4) && (
         <section className={sectionClass}>
           <h3 className="text-heading font-semibold">{ui("현재 확정본")}</h3>
           {current.map((r) => (
             <div key={r.id} className="flex flex-wrap items-center gap-2">
               <FileSpreadsheet className="size-4" aria-hidden />
               <span className="text-body mr-auto min-w-0 wrap-anywhere">{r.workbook_filename}</span>
-              <Button type="button" size="sm" variant="outline" disabled={!!workbook || changingHead === r.workbook_id} onClick={() => openBook(r.workbook_id)}>{ui("장부 편집")}</Button>
-              <Button size="sm" variant="outline" onClick={() => {
-                if (r.id === renderedRunId) detail.current?.focus();
-                else {
-                  focusWhenLoaded.current = r.id;
-                  setId(r.id);
-                }
-              }}>{ui("확정본 보기")}</Button>
+              <Button type="button" size="sm" variant="ghost" disabled={!!workbook || changingHead === r.workbook_id} onClick={() => openBook(r.workbook_id)}>{ui("장부 편집")}</Button>
+              <Button size="sm" variant="outline" onClick={() => selectVersion(r.id, r.status)}>{ui("확정본 보기")}</Button>
             </div>
           ))}
-        </section>
-      )}
-      {files.some((file) => /\.(xlsx|hwp|hwpx)$/i.test(file.filename)) && (
-        <section className={sectionClass}>
-          <h3 className="text-heading font-semibold">{ui("방에 올린 문서")}</h3>
-          <div className="flex flex-wrap gap-2">
-            {files.filter((file) => /\.(xlsx|hwp|hwpx)$/i.test(file.filename)).map((file) => (
-              <Button key={file.id} type="button" variant="outline" disabled={/\.xlsx$/i.test(file.filename) && (!!workbook || changingHead === file.id)}
-                onClick={() => {
-                  if (/\.xlsx$/i.test(file.filename)) openBook(file.id);
-                  else setHancom(file);
-                }}>{file.filename}</Button>
-            ))}
-          </div>
         </section>
       )}
       <div className={workbook && hancom ? "grid gap-4 xl:grid-cols-2" : "space-y-4"}>
@@ -487,11 +493,10 @@ export function DocumentPanel({
           onClose={closeBook}
           onDiscard={() => { void refresh(); }}
           onDirtyChange={updateEditing}
-          onAsk={(request) => { setEditorRequest(request); requestAnimationFrame(() => aiForm.current?.focus()); }} />}
+          onAsk={(request) => { setEditorRequest(request); setPreparing(true); goTo(1); }} />}
         {hancom && <HancomPreview key={hancom.id} room={roomId} document={hancom.id} filename={hancom.filename} onClose={() => setHancom(undefined)} />}
       </div>
-      <FilePseudonymPanel key={roomId} roomId={roomId} />
-      <div ref={aiForm} tabIndex={-1}>
+      <div hidden={step === 4 || step === 3 && !preparing}>
       <DocumentInputs key={editorRequest?.edit_id + ":" + editorRequest?.cell}
         editorRequest={editorRequest}
         openBook={workbook ? undefined : openBook}
@@ -502,6 +507,8 @@ export function DocumentPanel({
         runs={runs}
         snapshot={snapshot}
         created={selectNewRun}
+        step={step}
+        onStep={(next) => { setPreparing(true); goTo(next); }}
       />
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -531,18 +538,20 @@ export function DocumentPanel({
       {query.data?.length === 0 && (
         <p className={hintClass}>{ui("이 방에 저장된 문서 작업이 없습니다.")}</p>
       )}
-      {run && (
-        <section ref={detail} id="selected-document-version" tabIndex={-1} className="grid gap-3">
-          <label className={fieldClass}>{ui("작업 선택")}
-            <select className={selectClass} value={run.id} onChange={(e) => setId(e.target.value)}>
-              {runOptions.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.workbook_filename} · {r.targets[0]?.cell} · {ui(labels[r.status])} ·{" "}
-                  {new Date(r.created_at).toLocaleString(ui.locale)}
-                </option>
-              ))}
-            </select>
-          </label>
+      {!!runOptions.length && (
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="outline" size="sm" aria-label={ui("작업 선택")}>{ui("작업 선택")}</Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="max-h-72 max-w-[min(80vw,25rem)] overflow-auto">
+            {runOptions.map((r) => <DropdownMenuItem key={r.id} data-document-run={r.id} onSelect={() => selectVersion(r.id, r.status)}>
+              {r.workbook_filename} · {r.targets[0]?.cell} · {ui(labels[r.status])} · {new Date(r.created_at).toLocaleString(ui.locale)}
+            </DropdownMenuItem>)}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {showingRun && (
+        <section ref={detail} id="selected-document-version" data-document-run={run.id} tabIndex={-1} className="grid gap-3">
           <RunCard
             key={run.id + run.status}
             run={run}
@@ -554,7 +563,9 @@ export function DocumentPanel({
             editorDirty={editorDirty && run.workbook_id === workbook}
             headChanging={Boolean(changingHead)}
             setHeadChanging={(changing) => setChangingHead(changing ? run.workbook_id : undefined)}
-            focusAfterApproval={() => detail.current?.focus()}
+            focusAfterApproval={() => { setApprovalOpen(false); goTo(4); }}
+            approvalOpen={approvalOpen}
+            onReviewChange={(open) => { setApprovalOpen(open); setStep(open ? 4 : 3); }}
             onHeadChanged={(approved) => {
               if (approved === workbook && !editorDirty) {
                 setEditorRequest(undefined);
@@ -562,6 +573,8 @@ export function DocumentPanel({
               }
             }}
           />
+          {!approvalOpen && <Button type="button" variant="ghost" size="sm" className="justify-self-start"
+            onClick={() => { setPreparing(true); goTo(0); }}>{ui("새 변경안 준비")}</Button>}
         </section>
       )}
     </div>

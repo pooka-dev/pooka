@@ -1,6 +1,7 @@
 import { apiClient } from "@/lib/api-client";
 
 export type Effort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+export const DEFAULT_CLI_MODEL_PREFERENCE = "default";
 
 export interface CliChatPreference {
   engine: string;
