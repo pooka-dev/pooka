@@ -67,6 +67,20 @@ TOKEN = re.compile(r"\[[A-Z]{1,13}[1-9][0-9]{0,5}#[0-9a-f]{2,12}\]")
 _TOKEN_PARTS = re.compile(r"\[([A-Z]{1,13})([1-9][0-9]{0,5})#([0-9a-f]{2,12})\]")
 _TOKEN_PREFIX = re.compile(r"\[(?:[A-Z]{1,13}(?:[1-9][0-9]{0,5}(?:#[0-9a-f]{0,12})?)?)?")
 # Reject damaged tokens after NFKC folding; preserve fragments indistinguishable from prose.
+_INNER = r"[A-Z]{1,13}[1-9][0-9]{0,5}#[0-9a-f]{2,12}"
+# Markdown forms models give an issued token: emphasis or spaces inside the brackets, or escaped
+# brackets. Only inners this vault issued are put back into `[inner]` form.
+_BRACKET_VARIANT = re.compile(
+    rf"\\?\[\s*(?P<emph>\*{{1,3}}|_{{1,3}})?\s*(?P<inner>{_INNER})\s*(?P=emph)?\s*\\?\]"
+)
+# An issued inner without brackets, such as `**P1#ab**` or `(P1#ab)`.
+_BARE_INNER = re.compile(rf"(?<![\[\uff3bA-Za-z0-9#])(?P<inner>{_INNER})(?![A-Za-z0-9\]\uff3d])")
+# A chunk tail that may still become an issued token or one of the forms above.
+_PARTIAL_TAIL = re.compile(
+    r"(?<![A-Za-z0-9#])(?:\\?\[\s*)?[*_]{0,3}\s*[A-Z]{1,13}(?:[1-9][0-9]{0,5}(?:#[0-9a-f]{0,12})?)?$"
+    rf"|\\?\[\s*[*_]{{0,3}}\s*{_INNER}\s*[*_]{{0,3}}\s*\\?$"
+    r"|(?:\\|\\?\[\s*[*_]{0,3}\s*)$"
+)
 _TOKEN_FRAGMENT = re.compile(r"\[[A-Z]{1,13}[0-9]{1,6}#|[0-9]#[0-9a-f]{2,12}\]")
 # Include Unicode categories that can encode names.
 _LETTER_LIKE = frozenset({"Nl", "So", "Co", "Cn"})
@@ -547,9 +561,30 @@ class DocumentVault:
                 return result
         raise self._protection_error(message="복원된 셀 값의 유형을 확인할 수 없습니다.")
 
+    def _canonical(self, text: str) -> str:
+        """Put Markdown-rewritten forms of this vault's tokens back into their exact `[inner]` form."""
+        if not self._values:
+            return text
+        issued = {token[1:-1] for token in self._values}
+
+        def bracketed(match: re.Match[str]) -> str:
+            if match["inner"] not in issued:
+                return match[0]
+            emphasis = match["emph"] or ""
+            return f"{emphasis}[{match['inner']}]{emphasis}"
+
+        text = _BRACKET_VARIANT.sub(bracketed, text)
+        return _BARE_INNER.sub(
+            lambda match: f"[{match['inner']}]" if match["inner"] in issued else match[0], text
+        )
+
     def restore(self, text: str) -> str:
-        """Replace only the exact token strings this vault issued. Anything token-like fails."""
+        """Replace only the tokens this vault issued, including their Markdown-rewritten forms.
+
+        Anything else that looks like a token fails.
+        """
         self._check()
+        text = self._canonical(text)
         remainder = _shadow(TOKEN.sub("", text))[0]
         if (
             token_shaped(remainder)
@@ -634,7 +669,11 @@ class RestoredStream:
         self.pending = ""
         index = text.rfind("[")
         if index >= 0 and _TOKEN_PREFIX.fullmatch(text, index):
+            if index and text[index - 1] == "\\":  # An escaped bracket waits with its backslash.
+                index -= 1
             text, self.pending = text[:index], text[index:]
+        elif tail := _PARTIAL_TAIL.search(text):
+            text, self.pending = text[: tail.start()], text[tail.start() :]
         shown = self.vault.restore(text)
         self._shown.append(shown)
         return shown

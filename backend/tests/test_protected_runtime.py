@@ -1438,10 +1438,14 @@ def test_stream_rejects_a_token_altered_across_a_chunk_boundary_in_finish():
         for altered in (token.replace("#", " #"), token[1:], token[:2] + "​" + token[2:]):
             cut = altered.index("#")
             stream = RestoredStream(vault)
-            shown = stream.feed("답: " + altered[:cut]) + stream.feed(altered[cut:] + "입니다.")
-            assert "김가람" not in shown
+            shown = ""
+            # A held-back prefix may fail on the next chunk instead of in finish(); either way
+            # the altered token is never shown restored.
             with pytest.raises(ProtectionError, match="수정되거나 불완전한"):
+                shown += stream.feed("답: " + altered[:cut])
+                shown += stream.feed(altered[cut:] + "입니다.")
                 stream.finish()
+            assert "김가람" not in shown
 
 
 @pytest.mark.anyio
@@ -1760,9 +1764,31 @@ def _scoped_vault(monkeypatch, scope: str, terms: dict[str, str]) -> DocumentVau
         "<{inner}>",
         "**{inner}**",
         "`{inner}`",
+        "[**{inner}**]",
+        "[*{inner}*]",
+        "\\[{inner}\\]",
+        "[ {inner} ]",
+    ],
+)
+def test_restore_accepts_markdown_forms_of_an_issued_token(shape, monkeypatch):
+    with _scoped_vault(monkeypatch, "d5a7f3c2e1b0", {"김가람": "PER"}) as vault:
+        token = vault.mask("김가람")
+        text = shape.format(inner=token[1:-1])
+        answer = f"담당자는 {text} 입니다."
+        restored = vault.restore(answer)
+        assert "김가람" in restored and token[1:-1] not in restored
+        for cut in range(len("담당자는 "), len(answer)):
+            stream = RestoredStream(vault)
+            assert stream.feed(answer[:cut]) + stream.feed(answer[cut:]) + stream.finish() == restored
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
         "{code} # {salt}",
         "{code}​#{salt}",
         "ＰＬＡＣＥ",
+        "［{inner}］",
     ],
 )
 def test_restore_rejects_a_registered_token_left_without_its_brackets(shape, monkeypatch):
@@ -1777,9 +1803,9 @@ def test_restore_rejects_a_registered_token_left_without_its_brackets(shape, mon
             vault.restore(answer)
         stream = RestoredStream(vault)
         middle = len("담당자는 ") + len(text) // 2
-        stream.feed(answer[:middle])
-        stream.feed(answer[middle:])
         with pytest.raises(ProtectionError, match="수정되거나 불완전한"):
+            stream.feed(answer[:middle])
+            stream.feed(answer[middle:])
             stream.finish()
 
 
