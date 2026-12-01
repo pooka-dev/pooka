@@ -253,7 +253,6 @@ export function useCliMessageQueue(options: Options) {
       if (item) void dispatch(item, fragment);
     },
     interrupt,
-    interruptOpener: interruptOpener.current,
     cancelInterrupt: () => {
       setInterrupt(undefined);
       const opener = interruptOpener.current;

@@ -7,6 +7,7 @@ import { toast } from "sonner";
 
 import {
   Button,
+  ConfirmDialog,
   Dialog,
   DialogContent,
   DialogFooter,
@@ -44,6 +45,8 @@ export function SlashCommandsManager() {
   const [draftPrompt, setDraftPrompt] = useState("");
   const [draftEnabled, setDraftEnabled] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [deleting, setDeleting] = useState<UserSlashCommandRecord | null>(null);
+  const [removing, setRemoving] = useState(false);
 
   const openCreate = () => {
     setEditingId("new");
@@ -115,12 +118,15 @@ export function SlashCommandsManager() {
   };
 
   const handleDelete = async (record: UserSlashCommandRecord) => {
-    if (!confirm(`Delete /${record.name}?`)) return;
+    setRemoving(true);
     try {
       await remove(record.id);
       toast.success(`/${record.name} deleted.`);
+      setDeleting(null);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to delete");
+    } finally {
+      setRemoving(false);
     }
   };
 
@@ -221,7 +227,7 @@ export function SlashCommandsManager() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleDelete(record)}
+                  onClick={() => setDeleting(record)}
                   className="text-foreground/55 hover:bg-destructive/10 hover:text-destructive inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors"
                   title={ui("Delete")}
                   aria-label={ui("Delete")}
@@ -293,6 +299,18 @@ export function SlashCommandsManager() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(open) => { if (!open && !removing) setDeleting(null); }}
+        title={ui("Delete /{0}?", [deleting?.name ?? ""])}
+        description={ui("This command will no longer appear in the chat composer.")}
+        cancelLabel={ui("Cancel")}
+        confirmLabel={ui("Delete")}
+        destructive
+        loading={removing}
+        onConfirm={() => { if (deleting) void handleDelete(deleting); }}
+      />
     </div>
   );
 }

@@ -234,12 +234,12 @@ it("asks before interrupting a runner without live input and sends the chosen me
   const now = within(row).getByRole("button", { name: "지금 보내기" });
   now.focus();
   fireEvent.click(now);
-  let dialog = await screen.findByRole("complementary", { name: "현재 실행을 중단하고 보낼까요?" });
+  let dialog = await screen.findByRole("dialog", { name: "현재 실행을 중단하고 보낼까요?" });
   fireEvent.click(within(dialog).getByRole("button", { name: "대기 유지" }));
   await waitFor(() => expect(now).toHaveFocus());
   expect(posts).toBe(1);
   fireEvent.click(within(row).getByRole("button", { name: "지금 보내기" }));
-  dialog = await screen.findByRole("complementary", { name: "현재 실행을 중단하고 보낼까요?" });
+  dialog = await screen.findByRole("dialog", { name: "현재 실행을 중단하고 보낼까요?" });
   fireEvent.click(within(dialog).getByRole("button", { name: "중단하고 보내기" }));
   await waitFor(() => expect(posts).toBe(2));
   expect(sent[1]?.text).toBe("지금 보내려는 메시지");
@@ -315,7 +315,7 @@ it("offers the confirmed interrupt path once a live runner reports that its inpu
   followupResponse = Response.json({ queued: true, preview: "가명 본문", available: false });
   await act(async () => acknowledge?.());
   fireEvent.click(screen.getByRole("button", { name: "지금 보내기" }));
-  expect(await screen.findByRole("complementary", { name: "현재 실행을 중단하고 보낼까요?" })).toBeVisible();
+  expect(await screen.findByRole("dialog", { name: "현재 실행을 중단하고 보낼까요?" })).toBeVisible();
   expect(replies).toHaveLength(1);
 });
 
@@ -481,7 +481,8 @@ it("asks before leaving a room with a running attempt", async () => {
   expect(
     await screen.findByText("이 채팅을 나가면 실행 연결이 종료됩니다."),
   ).toBeVisible();
-  expect(screen.getByRole("heading", { name: "실행을 중단하고 이동" })).toHaveFocus();
+  expect(screen.getByRole("dialog", { name: "실행을 중단하고 이동" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "이 방에 머물기" })).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: "이 방에 머물기" }));
   expect(leave).not.toHaveBeenCalled();
   act(() => useCliRunGuardStore.getState().guard(leave));

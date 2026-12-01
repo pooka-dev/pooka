@@ -22,6 +22,7 @@ import layout from "@/components/chat/conversation-layout.module.css";
 import { ChatControls } from "@/components/chat/chat-controls";
 import { MessageList } from "@/components/chat/message-list";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { WorkspaceChatSlot } from "@/components/layout/workspace-grid";
 import { RunActivity, type RunStep } from "./run-activity";
 import {
@@ -30,7 +31,6 @@ import {
 } from "./cli-attachments";
 import { apiClient } from "@/lib/api-client";
 
-import { ChatDetailPanel } from "@/components/chat/chat-detail-panel";
 import { cliEventStream, type CliQuestionData, type CliStatus } from "@/lib/cli-agui";
 import {
   DEFAULT_CLI_MODEL_PREFERENCE,
@@ -744,20 +744,20 @@ function InteractiveThread({
               <Button size="compact" variant="outline" className="mx-auto flex disabled:hidden">{ui("최신 메시지로 이동")}
               </Button>
             </ThreadPrimitive.ScrollToBottom>
-            {pending && <ChatDetailPanel title={ui("실행을 중단하고 이동")} closeLabel={ui("닫기")}
-              onClose={stay}>
-              <div className="min-h-0 space-y-3 overflow-y-auto p-3">
-                <p className="text-body">{ui("이 채팅을 나가면 실행 연결이 종료됩니다.")}</p>
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" variant="outline" onClick={stay}>{ui("이 방에 머물기")}</Button>
-                  <Button type="button" onClick={() => {
-                    const navigate = take();
-                    runtime.thread.cancelRun();
-                    navigate?.();
-                  }}>{ui("실행을 중단하고 이동")}</Button>
-                </div>
-              </div>
-            </ChatDetailPanel>}
+            <ConfirmDialog
+              open={!!pending}
+              onOpenChange={(open) => { if (!open) stay(); }}
+              title={ui("실행을 중단하고 이동")}
+              description={ui("이 채팅을 나가면 실행 연결이 종료됩니다.")}
+              cancelLabel={ui("이 방에 머물기")}
+              confirmLabel={ui("실행을 중단하고 이동")}
+              destructive
+              onConfirm={() => {
+                const navigate = take();
+                runtime.thread.cancelRun();
+                navigate?.();
+              }}
+            />
             <Notice error={inputError || doctorError || (current?.recovery ? null : error)} />
             {current?.recovery && (
               <section role="alert" className="bg-card rounded-card text-body space-y-2 border p-3">
@@ -1081,16 +1081,15 @@ function Composer({
     <div className="grid gap-1">
       <CliQueuePanel items={queue.items} sendingId={queue.sendingId} canSend={queue.canSend}
         onSend={queue.sendNow} onDrop={queue.drop} />
-      {queue.interrupt && <ChatDetailPanel title={ui("현재 실행을 중단하고 보낼까요?")}
-        closeLabel={ui("닫기")} invoker={queue.interruptOpener} onClose={queue.cancelInterrupt}>
-        <div className="min-h-0 space-y-3 overflow-y-auto p-3">
-          <p className="text-body">{ui("중단이 확인되면 선택한 메시지를 새 요청으로 보냅니다.")}</p>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" onClick={queue.cancelInterrupt}>{ui("대기 유지")}</Button>
-            <Button type="button" onClick={queue.confirmInterrupt}>{ui("중단하고 보내기")}</Button>
-          </div>
-        </div>
-      </ChatDetailPanel>}
+      <ConfirmDialog
+        open={!!queue.interrupt}
+        onOpenChange={(open) => { if (!open) queue.cancelInterrupt(); }}
+        title={ui("현재 실행을 중단하고 보낼까요?")}
+        description={ui("중단이 확인되면 선택한 메시지를 새 요청으로 보냅니다.")}
+        cancelLabel={ui("대기 유지")}
+        confirmLabel={ui("중단하고 보내기")}
+        onConfirm={queue.confirmInterrupt}
+      />
       <ComposerPrimitive.Root
         className={`${layout.composer} relative grid min-w-0 gap-1 rounded-lg border p-2 ${dragging ? "ring-ring ring-2" : ""}`}
         onSubmit={(event) => {

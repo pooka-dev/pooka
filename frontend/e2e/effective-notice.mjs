@@ -62,8 +62,11 @@ export async function exerciseEffectiveNotice(page, room, capture = async () => 
   const noticeEvidence = page.getByRole("region", { name: "회차 공지 근거" });
   await expect(noticeEvidence.getByRole("link", { name: "oversized.txt" })).toBeVisible();
   await noticeEvidence.getByRole("button", { name: "이 예약에서 제외" }).click();
-  await expect(noticeEvidence.getByText(/다시 등록할 때까지 같은 내용/)).toBeFocused();
-  await noticeEvidence.getByRole("button", { name: "제외하고 이 회차 다시 준비" }).click();
+  const exclude = page.getByRole("dialog", { name: "이 예약에서 제외할까요?" });
+  await expect(exclude.getByText(/다시 등록할 때까지 같은 내용/)).toBeVisible();
+  await expect(exclude.getByRole("button", { name: "취소" })).toBeFocused();
+  await exclude.getByRole("button", { name: "제외하고 이 회차 다시 준비" }).click();
+  await expect(exclude).toHaveCount(0);
   await expect(noticeEvidence.getByRole("button", { name: "이 회차 다시 준비" })).toHaveCount(0);
   await noticeEvidence.locator("summary").click();
   await expect(noticeEvidence.getByText("해제됨", { exact: true })).toBeVisible();

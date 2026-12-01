@@ -1626,5 +1626,8 @@
   "메시지의 웹 페이지 {0}개를 내 브라우저에서 읽어 함께 보낼까요?": "Read the {0} web page(s) in this message in your browser and send them along?",
   "읽고 보내기": "Read and send",
   "주소만 보내기": "Send the address only",
-  "페이지를 읽지 못했습니다. {0}이 실행 중인지 확인한 뒤 다시 읽으세요.": "Couldn't read the page. Check that {0} is running, then read again."
+  "페이지를 읽지 못했습니다. {0}이 실행 중인지 확인한 뒤 다시 읽으세요.": "Couldn't read the page. Check that {0} is running, then read again.",
+  "‘{0}’ 예약을 삭제하면 이후 회차가 실행되지 않습니다.": "Deleting “{0}” stops its upcoming runs.",
+  "이 예약에서 제외할까요?": "Exclude from this schedule?",
+  "공지를 등록할까요?": "Register this notice?"
 }

@@ -4,8 +4,7 @@ import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { useConversations } from "@/hooks";
-import { Button, Input, Skeleton } from "@/components/ui";
-import { ChatDetailPanel } from "./chat-detail-panel";
+import { Button, ConfirmDialog, Input, Skeleton } from "@/components/ui";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -215,23 +214,17 @@ function ConversationItem({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      {confirmDelete && <ChatDetailPanel title={t("deleteConversation")} closeLabel={ui("닫기")}
-        invoker={menu.current} onClose={() => setConfirmDelete(false)}>
-        <div className="min-h-0 space-y-3 overflow-y-auto p-3">
-          <p className="text-body wrap-anywhere">
-            {ko ? ui("‘{0}’ 채팅방을 삭제합니다.", [displayTitle]) : `Delete “${displayTitle}”?`}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="outline" onClick={() => {
-              setConfirmDelete(false);
-              requestAnimationFrame(() => menu.current?.focus());
-            }}>{ko ? ui("취소") : "Cancel"}</Button>
-            <Button variant="destructive" onClick={() => { setConfirmDelete(false); onDelete(); }}>
-              {t("delete")}
-            </Button>
-          </div>
-        </div>
-      </ChatDetailPanel>}
+      <ConfirmDialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title={t("deleteConversation")}
+        description={ko ? ui("‘{0}’ 채팅방을 삭제합니다.", [displayTitle]) : `Delete “${displayTitle}”?`}
+        cancelLabel={ko ? ui("취소") : "Cancel"}
+        confirmLabel={t("delete")}
+        destructive
+        returnFocus={menu.current}
+        onConfirm={() => { setConfirmDelete(false); onDelete(); }}
+      />
     </div>
   );
 }

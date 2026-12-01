@@ -10,6 +10,7 @@ import { ScheduleDraft } from "./schedule-proposal";
 import { useEffect, useId, useRef, useState } from "react";
 import type { AttentionItem } from "./attention";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { apiClient } from "@/lib/api-client";
@@ -755,27 +756,21 @@ function RuleCard({
           ) : (
             r.task && r.task.kind !== "web" && <p className={hintClass}>{r.task.instruction}</p>
           )}
-          {deleting ? (
-            <div className="text-body flex flex-wrap items-center gap-2">{ui("예약을 삭제할까요?")}
-              <Button
-                variant="destructive"
-                size="decision"
-                disabled={busy}
-                onClick={() => action.mutate(() => apiClient.delete(path))}
-              >{ui("삭제 확인")}
-              </Button>
-              <Button
-                variant="outline"
-                size="decision"
-                disabled={busy}
-                onClick={() => setDeleting(false)}
-              >{ui("취소")}
-              </Button>
-            </div>
-          ) : (
-            <Button size="sm" variant="ghost" onClick={() => setDeleting(true)}>{ui("예약 삭제")}
-            </Button>
-          )}
+          <Button size="sm" variant="ghost" onClick={() => { action.reset(); setDeleting(true); }}>{ui("예약 삭제")}
+          </Button>
+          <ConfirmDialog
+            open={deleting}
+            onOpenChange={(open) => { if (!busy) setDeleting(open); }}
+            title={ui("예약을 삭제할까요?")}
+            description={ui("‘{0}’ 예약을 삭제하면 이후 회차가 실행되지 않습니다.", [r.name])}
+            cancelLabel={ui("취소")}
+            confirmLabel={ui("삭제 확인")}
+            destructive
+            loading={busy}
+            onConfirm={() => action.mutate(() => apiClient.delete(path), { onSuccess: () => setDeleting(false) })}
+          >
+            {deleting && <Notice error={action.error} />}
+          </ConfirmDialog>
         </>
       )}
       {r.task?.kind==="modify" && (editing || history || target?.kind==="notice") && <NoticeManagement room={roomId} roomRules={roomRules} key={r.id+JSON.stringify(r.task.notice_scope?.source_ids)} path={path} scope={r.task.notice_scope} fixed={r.task.change} fixedSource={r.task.source_id} timezone={r.timezone} refresh={refresh}/>}

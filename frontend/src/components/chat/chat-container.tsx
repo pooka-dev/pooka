@@ -23,7 +23,7 @@ import { A2uiHostProvider } from "@/components/a2ui";
 import { CliThread } from "@/components/workbench/cli-thread";
 import { createCliQueueMemory } from "@/components/workbench/cli-message-queue";
 import { MissedSchedules, useMissedSchedules } from "@/components/workbench/missed-schedules";
-import { FilePreviewPanel, WorkspaceDiscardPanel } from "./file-preview-panel";
+import { FilePreviewPanel, WorkspaceDiscardDialog } from "./file-preview-panel";
 import { WorkspaceFiles } from "./workspace-files";
 import { SourcesPanel } from "./sources-panel";
 import { DesktopSetupGuide } from "@/components/workbench/desktop-setup-guide";
@@ -505,7 +505,7 @@ export function ChatContainer({
                 useFilePreviewStore.getState().openWorkspace({ roomId: currentConversationId, filename }, invoker);
               }} />}
             <SourcesPanel />
-            <WorkspaceDiscardPanel />
+            <WorkspaceDiscardDialog />
           </div>
         </A2uiHostProvider>
       </div>

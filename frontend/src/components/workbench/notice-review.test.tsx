@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { apiClient } from "@/lib/api-client";
@@ -71,7 +71,9 @@ it("shows dismissed evidence and confirms exclusion before preparing the origina
   expect(screen.getByRole("link", { name: "removed.txt" })).toBeVisible();
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "이 예약에서 제외" }));
-  expect(screen.getByText(/같은 내용의 첨부를 비교 대상에서 제외/)).toHaveFocus();
+  const dialog = screen.getByRole("dialog", { name: "이 예약에서 제외할까요?" });
+  expect(within(dialog).getByText(/같은 내용의 첨부를 비교 대상에서 제외/)).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "취소" })).toHaveFocus();
   expect(patch).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "제외하고 이 회차 다시 준비" }));
   await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));

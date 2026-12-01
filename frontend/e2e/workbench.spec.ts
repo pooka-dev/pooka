@@ -994,7 +994,7 @@ test("an agent workbook opens beside the chat and the edited copy survives reloa
   await expect(collapse).toBeFocused();
   const schedule = page.getByRole("button", { name: "예약", exact: true });
   await schedule.press("Enter");
-  const discard = page.getByRole("complementary", { name: "저장하지 않은 입력이 있습니다." });
+  const discard = page.getByRole("dialog", { name: "저장하지 않은 입력이 있습니다." });
   await expect(discard).toBeVisible();
   await page.keyboard.press("ControlOrMeta+b");
   await expect(discard).toBeVisible();
