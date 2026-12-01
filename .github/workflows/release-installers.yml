@@ -47,6 +47,8 @@ jobs:
     with:
       platform: all
       source_tag: ${{ needs.plan.outputs.tag }}
+      # A release is checked with the tests it shipped with, also when an older tag is rebuilt.
+      harness: tag
 
   attach:
     needs: [plan, package]
