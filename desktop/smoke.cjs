@@ -224,8 +224,9 @@ async function approveWorkbook(app, page, root) {
   const nextDraft = await draftResponse.json();
   const nextApproval = new URL(draftResponse.url()).pathname.replace(/\/propose$/, "/approve");
 
-  await page.getByRole("complementary", { name: "문서 작업", exact: true }).getByRole("button", { name: "닫기", exact: true }).click();
-  await page.locator('[data-status-widget="document"]').getByRole("button", { name: "확정본 열기", exact: true }).click();
+  // A newer draft takes the chat's document widget, so the approved copy opens from the confirm step.
+  await steps.getByRole("button", { name: "확정", exact: true }).click();
+  await documentPane.getByRole("button", { name: "확정본 보기", exact: true }).click();
   await app.evaluate(({ dialog }) => {
     const original = dialog.showSaveDialog;
     globalThis.smokeApprovedDialog = new Promise((opened) => {
@@ -663,6 +664,8 @@ async function checkWorkspacePanels(app, page, artifact) {
       "work files and preview should not squeeze the composer when one dock cannot fit");
 
     await window.evaluate((view) => view.setSize(720, 520));
+    // At 110% this window is shorter than 528 px, so chat and work take turns (ADR 0017).
+    await page.getByRole("group", { name: "채팅과 작업 보기" }).getByRole("button", { name: "작업", exact: true }).click();
     const narrowPanel = page.getByRole("complementary", { name: "Q4 Business Review", exact: true });
     await page.getByRole("complementary", { name: "작업 파일", exact: true })
       .getByRole("button", { name: "report.docx", exact: true }).click();
@@ -710,8 +713,9 @@ async function checkDemoLayout(app, page, artifact, iframe) {
     root: parseFloat(getComputedStyle(document.documentElement).fontSize),
   }));
   assert.ok(Math.abs(demoSizes.input - workspaceView.composerSize * demoSizes.root / 16) < 0.1);
+  // A2UI cards are inline widgets and follow the widget text size (ADR 0017).
   assert.ok(Math.abs(parseFloat(await cardText.evaluate((node) => getComputedStyle(node).fontSize)) -
-    workspaceView.chatSize * demoSizes.root / 16) < 0.1);
+    workspaceView.widgetSize * demoSizes.root / 16) < 0.1);
   for (const name of ["Make slides", "Show how this works", "Done for now"]) {
     const button = page.getByRole("button", { name, exact: true });
     const lines = await button.evaluate((element) => {
@@ -1189,7 +1193,7 @@ test(
           assert.deepEqual(await input.evaluate((node) => [
             getComputedStyle(node).fontSize,
             getComputedStyle(node, "::placeholder").fontSize,
-          ]), ["12px", "12px"]);
+          ]), Array(2).fill(`${defaults.composerSize}px`));
           assert.ok(await page.evaluate(async () =>
             (await document.fonts.load('12px "Pretendard Variable"', "가명 사본 확인")).length > 0));
           const defaultFonts = await inputFonts();

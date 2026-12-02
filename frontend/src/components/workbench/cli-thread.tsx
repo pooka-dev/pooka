@@ -33,7 +33,13 @@ import {
 } from "./cli-attachments";
 import { apiClient } from "@/lib/api-client";
 
-import { cliEventStream, type CliQuestionData, type CliStatus } from "@/lib/cli-agui";
+import {
+  cliEventStream,
+  type CliPageReadData,
+  type CliPageRequestData,
+  type CliQuestionData,
+  type CliStatus,
+} from "@/lib/cli-agui";
 import {
   DEFAULT_CLI_MODEL_PREFERENCE,
   readCliChat,
@@ -58,6 +64,7 @@ import {
 import { useCliMessageQueue, type CliQueueMemory, type QueuedCliMessage } from "./cli-message-queue";
 import { CliQueuePanel } from "./cli-queue-panel";
 import { CliOutboundReview, type CliInputComparison } from "./cli-outbound-review";
+import { CliPageReads, CliPageRequest } from "./cli-page-request";
 import { CliQuestion } from "./cli-question";
 import { FilePseudonymPanel } from "./file-pseudonym-panel";
 import { isScheduleComposerCandidate, ordinaryScheduleNotice, useScheduleComposer, useScheduleFallback } from "./schedule-proposal";
@@ -77,6 +84,9 @@ import {
 } from "./shared";
 
 /** The typed message followed by its attachment blocks, or the blocks alone. */
+// A request to use a browser, in Korean or English, without a page address to read.
+const BROWSER_REQUEST = /ego[\s-]?(?:browser|lite)|브라우저(?:로|에서|를|에)|\bbrowser\b/iu;
+
 function withAttachments(text: string, attachments: string) {
   if (!attachments) return text;
   return text.trim() ? `${text.trim()}\n\n${attachments}` : attachments;
@@ -112,7 +122,7 @@ interface CliThreadProps {
 }
 
 /** The runner name a response shows, independent of the doctor's longer labels. */
-const RUNNER_LABEL: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
+const RUNNER_LABEL: Record<string, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
 const runnerLabel = (engine: string) => RUNNER_LABEL[engine] ?? engine;
 
 /** Chat-side state of the latest attempt. `accepted` waits for the server's run id. */
@@ -128,6 +138,8 @@ interface CurrentRun {
   recovery?: { text: string; submitted: string; remainder?: string; deliveryUnknown: boolean; detail?: string };
   followup?: boolean;
   question?: CliQuestionData;
+  pageRequest?: CliPageRequestData;
+  pages?: CliPageReadData[];
   comparison?: CliInputComparison;
   inputDisplayLimited?: boolean;
   startedAt?: number;
@@ -174,7 +186,7 @@ export function CliThread({
     retry: false,
   });
   const candidates = orderedRuntimes(doctor.data, "chat").filter(
-    (r) => r.id === "claude" || r.id === "codex",
+    (r) => isCliAccount(r.id),
   );
   const historyError = openedRoom && !history.data && history.error;
   if ((openedRoom && history.isPending) || historyError) {
@@ -414,7 +426,20 @@ function InteractiveThread({
                     inputDisplayLimited: status.inputDisplayLimited,
                   };
                 case "text":
-                  return { ...run, phase: "running" };
+                  // The runner only continues after a page decision, so a pending card is settled.
+                  return { ...run, phase: "running", pageRequest: undefined };
+                case "page_request":
+                  return { ...run, phase: "running", pageRequest: status.request };
+                case "page_request_closed":
+                  return run.pageRequest?.id === status.id ? { ...run, pageRequest: undefined } : run;
+                case "page_read": {
+                  const others = (run.pages ?? []).filter((page) => page.id !== status.page.id);
+                  return {
+                    ...run,
+                    pageRequest: run.pageRequest?.id === status.page.id ? undefined : run.pageRequest,
+                    pages: [...others, status.page],
+                  };
+                }
                 case "question":
                   return { ...run, phase: "running", question: status.question };
                 case "question_cancelled":
@@ -802,7 +827,7 @@ function InteractiveThread({
                         ? ui("실행 환경을 확인하지 못했습니다.")
                         : engine
                           ? ui("{0}를 사용할 수 없습니다.", [runnerLabel(engine)])
-                          : ui("Claude Code 또는 Codex를 연결하면 채팅을 시작할 수 있습니다.")}
+                          : ui("Claude Code, Codex 또는 Antigravity CLI를 연결하면 채팅을 시작할 수 있습니다.")}
                     </p>
                     {engines
                       .filter((r) => !r.available)
@@ -842,6 +867,22 @@ function InteractiveThread({
               </p>
             )}
             {schedule.card}
+            {current?.pages?.length ? <CliPageReads pages={current.pages} /> : null}
+            {current?.run && current.pageRequest && busy && (
+              <CliPageRequest
+                key={current.pageRequest.id}
+                request={current.pageRequest}
+                endpoint={`/api/workbench/runtime/rooms/${current.room}/cli-runs/${current.run}/page-requests`}
+                disabled={!live || current.phase === "stopping"}
+                onDecided={() =>
+                  setCurrent((value) =>
+                    value?.run === current.run && value.pageRequest?.id === current.pageRequest?.id
+                      ? { ...value, pageRequest: undefined }
+                      : value,
+                  )
+                }
+              />
+            )}
             {current?.run && current.question && (busy || current.phase === "failed") && (
               <CliQuestion
                 key={current.question.id}
@@ -1032,6 +1073,8 @@ function Composer({
   const canSubmit = Boolean((text.trim() || attachments.ready) && !attachments.blocked &&
     readyToSend && !pending && !inputReview);
   const unreadUrls = draftUrls(text).filter((url) => !attachments.items.some((item) => item.url === url));
+  const pageTool = engine === "claude" && !!engines.find((item) => item.id === engine)?.live_input;
+  const asksBrowser = !pageTool && !draftUrls(text).length && BROWSER_REQUEST.test(text);
   const submitLatest = useRef<(explicitMessage?: string, withoutPages?: boolean) => void>(() => {});
   useEffect(() => {
     submitLatest.current = submit;
@@ -1128,10 +1171,13 @@ function Composer({
           </div>
         )}
         <PageSuggestions text={text} attachments={attachments} disabled={pending} />
+        {asksBrowser && <p role="status" className="text-meta text-muted-foreground px-1">
+          {ui("이 실행기는 브라우저를 직접 열 수 없습니다. 주소를 붙여 넣으면 이 기기에서 읽어 첨부합니다.")}
+        </p>}
         <AttachmentChips attachments={attachments} />
         <ComposerPrimitive.Input
           id="cli-message-input"
-          className="text-composer-content placeholder:text-muted-foreground focus-visible:outline-ring min-h-10 max-h-36 w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2"
+          className="text-composer-content placeholder:text-muted-foreground min-h-10 max-h-36 w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-2 focus-visible:outline-none"
           aria-label={ui("CLI 입력")}
           aria-describedby={[protection ? "cli-composer-protection" : "", scope ? "cli-composer-scope" : ""].filter(Boolean).join(" ") || undefined}
           cancelOnEscape={false}

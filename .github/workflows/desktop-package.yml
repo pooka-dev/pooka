@@ -8,8 +8,13 @@ on:
         default: all
         options: [all, macos, windows]
       source_tag:
-        description: Optional release tag to package with this workflow's test harness
+        description: Optional release tag to package
         type: string
+      harness:
+        description: Tests for a tagged build, from this workflow revision or from the tag itself
+        type: choice
+        default: workflow
+        options: [workflow, tag]
   # Attach desktop installers (release-installers.yml) reuses these checks for a published stable tag.
   workflow_call:
     inputs:
@@ -19,6 +24,9 @@ on:
       source_tag:
         type: string
         default: ''
+      harness:
+        type: string
+        default: workflow
 permissions:
   contents: read
 jobs:
@@ -53,9 +61,13 @@ jobs:
         working-directory: desktop
       - name: Run desktop unit tests
         shell: bash
+        env:
+          HARNESS: ${{ inputs.harness || 'workflow' }}
         run: |
-          git restore --source="$GITHUB_WORKFLOW_SHA" -- runtime.test.cjs
-          trap 'git restore -- runtime.test.cjs' EXIT
+          if [[ "$HARNESS" != tag ]]; then
+            git restore --source="$GITHUB_WORKFLOW_SHA" -- runtime.test.cjs
+            trap 'git restore -- runtime.test.cjs' EXIT
+          fi
           npm test
         working-directory: desktop
       - run: npm run package
@@ -70,6 +82,7 @@ jobs:
         env:
           POOKA_DESKTOP_BUNDLE_ARCHIFY: '0'
       - name: Use the workflow's installed smoke test
+        if: inputs.harness != 'tag'
         shell: bash
         run: git restore --source="$GITHUB_WORKFLOW_SHA" -- desktop/smoke.cjs
       - name: Verify and smoke-test the macOS disk image

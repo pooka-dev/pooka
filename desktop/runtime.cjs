@@ -211,7 +211,23 @@ function paths(root, packaged) {
   };
 }
 
+/**
+ * Usage-statistics IDs a release build carries in runtime/analytics.json. Without the file, or
+ * with a malformed one, the backend gets no IDs and sends nothing.
+ */
+function analyticsEnv(root) {
+  try {
+    const config = JSON.parse(fs.readFileSync(path.join(root, "analytics.json"), "utf8"));
+    if (!/^G-[A-Z0-9]{4,15}$/.test(config.measurement_id) ||
+        typeof config.api_secret !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(config.api_secret)) return {};
+    return { ANALYTICS_MEASUREMENT_ID: config.measurement_id, ANALYTICS_API_SECRET: config.api_secret };
+  } catch {
+    return {};
+  }
+}
+
 module.exports = {
+  analyticsEnv,
   profilePath,
   databasePath,
   signingKey,

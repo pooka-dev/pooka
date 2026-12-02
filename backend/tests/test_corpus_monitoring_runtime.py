@@ -165,6 +165,7 @@ async def test_browser_space_selects_profile_only_for_fresh_runs(
     (child,) = children
     assert child.returncode == 0
     assert actual == expected
+    assert actual.reason == {"missing": "no_profile", "rejected": "browser_script"}.get(scenario)
 
 
 async def saved_counts(db: AsyncSession) -> tuple[int, int]:

@@ -23,6 +23,7 @@ from app.schemas.runtime import (
     WebSourceRead,
     WebSourceRequest,
 )
+from app.services.analytics import track
 from app.services.monitoring.browser import open_chrome_profile
 from app.services.protected_runtime import (
     AliasChoice,
@@ -63,6 +64,8 @@ from app.services.protected_runtime.live_input import (
     FollowupInput,
     FollowupPlanRequest,
     FollowupReceipt,
+    PageDecision,
+    PageDecisionReceipt,
     find_input,
 )
 from app.services.web_reading import WebReadingService
@@ -75,7 +78,9 @@ router = APIRouter(prefix="/runtime", tags=["runtime"])
 async def chrome_profile(user: CurrentUser) -> dict[str, str]:
     result = await open_chrome_profile(user.id)
     if result.status != "CHROME_OPEN":
-        raise ValidationError(message="Chrome 업무 프로필을 열지 못했습니다. Chrome 설치를 확인하세요.")
+        raise ValidationError(
+            message="Chrome 업무 프로필을 열지 못했습니다. Chrome 설치를 확인하세요."
+        )
     return {"status": result.status}
 
 
@@ -101,6 +106,11 @@ async def cli_login_status(engine: CliEngine, user: CurrentUser) -> Any:
 @router.post("/cli-accounts/{engine}/login/code", response_model=CliAccountStatus)
 async def submit_cli_login_code(engine: CliEngine, body: CliLoginCode, user: CurrentUser) -> Any:
     return await CliAccountService().submit_code(engine, body.code)
+
+
+@router.post("/cli-accounts/{engine}/terminal", response_model=CliAccountStatus)
+async def open_cli_terminal(engine: CliEngine, user: CurrentUser) -> Any:
+    return await CliAccountService().open_terminal(engine)
 
 
 @router.delete("/cli-accounts/{engine}/login", response_model=CliAccountStatus)
@@ -267,7 +277,10 @@ async def read_web_source(
 ) -> Any:
     """Read one page in the user's browser profile so its text can join a chat message."""
     await _owner(room, user, conversations)
-    return await WebReadingService(db).read(room, user.id, body.url)
+    result = await WebReadingService(db).read(room, user.id, body.url)
+    if result.status == "COLLECTED":
+        track("attachment_added", kind="page")
+    return result
 
 
 @router.post("/rooms/{room}/cli-runs/{run}/input", response_model=FollowupReceipt)
@@ -294,6 +307,18 @@ async def cli_followup_plan(
     await _owner(room, user, conversations)
     _check_schedule_request(body.text)
     return await find_input(user.id, room, run).plan(body)
+
+
+@router.post("/rooms/{room}/cli-runs/{run}/page-requests", response_model=PageDecisionReceipt)
+async def cli_page_decision(
+    room: UUID,
+    run: UUID,
+    body: PageDecision,
+    user: CurrentUser,
+    conversations: ConversationSvc,
+) -> Any:
+    await _owner(room, user, conversations)
+    return await find_input(user.id, room, run).decide_page(body)
 
 
 @router.post("/rooms/{room}/cli-runs/{run}/answer", response_model=FollowupReceipt)

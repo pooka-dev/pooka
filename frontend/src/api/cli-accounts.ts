@@ -1,6 +1,6 @@
 import { apiClient } from "@/lib/api-client";
 
-export type CliAccountEngine = "codex" | "claude";
+export type CliAccountEngine = "codex" | "claude" | "agy";
 
 export interface CliAccountStatus {
   engine: CliAccountEngine;
@@ -21,6 +21,10 @@ export function startCliLogin(engine: CliAccountEngine) {
 
 export function cancelCliLogin(engine: CliAccountEngine) {
   return apiClient.delete<CliAccountStatus>(login(engine));
+}
+
+export function openCliTerminal(engine: CliAccountEngine) {
+  return apiClient.post<CliAccountStatus>(`/workbench/runtime/cli-accounts/${engine}/terminal`);
 }
 
 export function disconnectCliAccount(engine: CliAccountEngine) {

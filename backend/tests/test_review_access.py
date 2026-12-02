@@ -129,7 +129,7 @@ async def test_legacy_websocket_cannot_fall_back_to_provider_keys(monkeypatch, l
         _build_model()
     assert await list_models() == {
         "default": "claude-opus-5-5",
-        "models": ["claude-opus-5-5", "gpt-6.2-astra"],
+        "models": ["claude-opus-5-5", "gpt-6.2-astra", "gemini-4-neon"],
     }
 
 

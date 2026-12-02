@@ -121,3 +121,45 @@ it("passes a code the Claude sign-in page shows back to the waiting CLI", async 
   ));
   await waitFor(() => expect(screen.getByRole("textbox", { name: "로그인 코드" })).toHaveValue(""));
 });
+
+it("opens the terminal sign-in and checks the runtime again until it connects", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    vi.spyOn(apiClient, "get").mockResolvedValue(status("idle"));
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue(status("idle"));
+    const invalidate = show(codex());
+    fireEvent.click(await screen.findByRole("button", { name: "터미널에서 연결" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/workbench/runtime/cli-accounts/codex/terminal"));
+    expect(await screen.findByText("터미널에서 Codex CLI 로그인을 마치면 자동으로 확인합니다.")).toBeVisible();
+    invalidate.mockClear();
+    await vi.advanceTimersByTimeAsync(5_100);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["workbench", undefined, "runtime/doctor"] });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("connects Antigravity CLI only through the terminal and leaves its sign-out to the CLI", async () => {
+  vi.spyOn(apiClient, "get").mockResolvedValue({ ...status("idle"), engine: "agy" });
+  const post = vi.spyOn(apiClient, "post").mockResolvedValue({ ...status("idle"), engine: "agy" });
+  const agy = { ...codex({ label: "Antigravity CLI" }), id: "agy" as const };
+  const { unmount } = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CliConnect runtime={agy} allowDisconnect />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("Antigravity CLI 계정 연결이 필요합니다.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Antigravity CLI 연결" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "터미널에서 연결" }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith("/workbench/runtime/cli-accounts/agy/terminal"));
+  unmount();
+
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CliConnect runtime={{ ...agy, available: true, auth: "configured" }} allowDisconnect />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("계정 연결됨")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "연결 해제" })).toBeNull();
+  expect(screen.getByText("Antigravity CLI의 로그인 해제는 Antigravity CLI에서 직접 하세요.")).toBeVisible();
+});

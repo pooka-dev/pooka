@@ -59,6 +59,7 @@ let acknowledge: (() => void) | undefined;
 let followupResponse: Response | undefined;
 let stopResult: "stopped" | undefined;
 let fetchSpy: { mockRestore: () => void };
+let pageDecisions: Record<string, unknown>[];
 
 beforeEach(() => {
   chat = null;
@@ -71,6 +72,7 @@ beforeEach(() => {
   acknowledge = undefined;
   followupResponse = undefined;
   stopResult = undefined;
+  pageDecisions = [];
   vi.mocked(apiClient.put).mockClear();
   vi.mocked(apiClient.post).mockReset();
   fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -99,6 +101,10 @@ beforeEach(() => {
       replies.push(JSON.parse(String(init.body)));
       await new Promise<void>((resolve) => { acknowledge = resolve; });
       return followupResponse ?? Response.json({ queued: true, preview: "가명 처리한 추가 입력" });
+    }
+    if (url.endsWith(`/cli-runs/${run}/page-requests`) && init?.method === "POST") {
+      pageDecisions.push(JSON.parse(String(init.body)));
+      return Response.json({ decided: true });
     }
     if (url.includes("/cli-runs/")) {
       views.push(url);
@@ -1078,4 +1084,42 @@ it("sends only the address when the user declines the page read", async () => {
     .getByRole("button", { name: "주소만 보내기" }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]).toMatchObject({ text: "https://example.com/a 링크만 전달" });
+});
+
+it("asks before Claude Code reads a page and shows the masked text it sent", async () => {
+  await send();
+  act(() => chat!.enqueue(line({
+    type: "page_request", request: { id: "page-1", url: "https://example.com/events", seconds: 60 },
+  })));
+  const card = await screen.findByRole("group", { name: "Claude Code가 이 페이지를 읽으려 합니다" });
+  expect(within(card).getByText("https://example.com/events")).toBeVisible();
+  expect(card).not.toContainElement(document.activeElement as HTMLElement);
+  fireEvent.click(within(card).getByRole("button", { name: "읽기 허용" }));
+  await waitFor(() => expect(pageDecisions).toEqual([{ request: "page-1", allow: true }]));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Claude Code가 이 페이지를 읽으려 합니다" })).toBeNull());
+  act(() => {
+    chat!.enqueue(line({ type: "page_read", page: {
+      id: "page-1", url: "https://example.com/events", status: "read", chars: 14, preview: "참가자 [P1#ab] 확정",
+    } }));
+    chat!.enqueue(line({ type: "text", text: "행사를 확인했습니다." }));
+  });
+  const read = await screen.findByRole("group", { name: "페이지 읽음 · 14자" });
+  fireEvent.click(within(read).getByText("보낸 내용 보기"));
+  expect(within(read).getByText("참가자 [P1#ab] 확정")).toBeVisible();
+});
+
+it("tells a runner without the page tool to paste the address instead", async () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TooltipProvider>
+        <CliThread initialRoom={room} createRoom={vi.fn()} roomTitle="메일 확인">{null}</CliThread>
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+  const input = await screen.findByLabelText("CLI 입력");
+  const hint = "이 실행기는 브라우저를 직접 열 수 없습니다. 주소를 붙여 넣으면 이 기기에서 읽어 첨부합니다.";
+  fireEvent.change(input, { target: { value: "ego browser로 오늘 메일 확인해줘" } });
+  expect(await screen.findByText(hint)).toBeVisible();
+  fireEvent.change(input, { target: { value: "ego browser로 https://mail.example.com 확인해줘" } });
+  await waitFor(() => expect(screen.queryByText(hint)).toBeNull());
 });

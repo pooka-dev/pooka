@@ -157,6 +157,10 @@ class Settings(BaseSettings):
     PII_PROXY_TOKEN: str = ""
 
     PII_MODE: Literal["off", "rules", "local"] = "off"
+    # Opt-in usage statistics (GA4 Measurement Protocol). Unset in development and test builds.
+    ANALYTICS_MEASUREMENT_ID: str | None = None
+    ANALYTICS_API_SECRET: str | None = None
+    ANALYTICS_DEBUG: bool = False
     PII_LOCAL_BASE_URL: str = "http://localhost:11434/v1"
     PII_LOCAL_MODEL: str = ""
     PII_LOCAL_TIMEOUT_SECONDS: float = 30.0

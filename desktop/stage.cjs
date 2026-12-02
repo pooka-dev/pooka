@@ -148,6 +148,19 @@ fs.writeFileSync(path.join(stage, "desktop-release.json"), JSON.stringify({
   veilkit_sha256: veilkitBuild.sha256,
   source_commit: sourceCommit,
 }) + "\n");
+// Release builds may carry usage-statistics IDs; test and development builds have none.
+const analyticsFile = path.join(stage, "analytics.json");
+const analyticsId = process.env.POOKA_ANALYTICS_MEASUREMENT_ID;
+const analyticsSecret = process.env.POOKA_ANALYTICS_API_SECRET;
+if (analyticsId && analyticsSecret) {
+  if (!/^G-[A-Z0-9]{4,15}$/.test(analyticsId) || !/^[A-Za-z0-9_-]{8,64}$/.test(analyticsSecret)) {
+    throw new Error("POOKA_ANALYTICS_MEASUREMENT_ID or POOKA_ANALYTICS_API_SECRET is malformed");
+  }
+  fs.writeFileSync(analyticsFile, JSON.stringify({ measurement_id: analyticsId, api_secret: analyticsSecret }) + "\n",
+    { mode: 0o600 });
+} else {
+  fs.rmSync(analyticsFile, { force: true });
+}
 fs.rmSync(path.join(stdlib, "ensurepip"), { recursive: true, force: true });
 for (const entry of fs.readdirSync(target)) {
   if (entry === "pip" || /^pip-.*\.dist-info$/.test(entry))

@@ -1,11 +1,29 @@
 // Only the serialized rule comes from the host. Page content is always data.
 const MONITOR_PROFILE_INDEX = 1; // One-based position in the ego-lite profile list.
 
-async function createMonitorSpace() {
-  const profile = (await profiles())[MONITOR_PROFILE_INDEX - 1];
-  if (typeof profile?.id !== "string" || !profile.id) {
-    throw new Error("The monitoring browser profile is unavailable.");
+class Stage extends Error {
+  constructor(reason) {
+    super(reason);
+    this.reason = reason;
   }
+}
+
+// Ends a step before the host stops this process, so the run reports why it stopped.
+function beforeDeadline(step, reason) {
+  const remaining = (input.deadline ?? Date.now() + 45000) - Date.now();
+  if (remaining <= 0) return Promise.reject(new Stage("timeout"));
+  let timer;
+  return Promise.race([
+    step,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Stage(reason)), remaining);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+async function createMonitorSpace() {
+  const profile = (await beforeDeadline(profiles(), "browser_unreachable"))[MONITOR_PROFILE_INDEX - 1];
+  if (typeof profile?.id !== "string" || !profile.id) throw new Stage("no_profile");
   return taskSpace("pooka " + input.run, { profileId: profile.id });
 }
 
@@ -15,9 +33,11 @@ try {
   task =
     input.space === null
       ? await createMonitorSpace()
-      : await takeOverTaskSpace(input.space);
+      : await takeOverTaskSpace(input.space).catch(() => {
+          throw new Stage("space_gone");
+        });
   let page = task.page("p1");
-  if (input.space === null) await page.goto(input.url);
+  if (input.space === null) await beforeDeadline(page.goto(input.url), "timeout");
   else {
     const active = (await task.tabs()).find(
       (tab) => tab.active && tab.url === input.url,
@@ -36,7 +56,7 @@ try {
     await task.finish({ keep: [] });
   }
   console.log("POOKA_RESULT " + JSON.stringify(result));
-} catch {
+} catch (error) {
   if (task && !delegated && task.ownership === "agent") {
     try {
       await task.finish({ keep: [] });
@@ -44,5 +64,8 @@ try {
       /* The user may now hold control. */
     }
   }
-  console.log('POOKA_RESULT {"status":"BROWSER_ERROR"}');
+  // Details go to the host's local log only; the result carries a fixed code.
+  console.error(error?.stack ?? String(error));
+  const reason = error instanceof Stage ? error.reason : "browser_script";
+  console.log("POOKA_RESULT " + JSON.stringify({ status: "BROWSER_ERROR", reason }));
 }

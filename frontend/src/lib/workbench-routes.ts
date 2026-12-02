@@ -4,7 +4,7 @@ const runs = `${room}/documents/runs`;
 const columns = `${runs}/${uuid}/column-rules`;
 const column = `${columns}/[a-fA-F0-9]{32}`;
 const monitors = `${room}/monitors`;
-const cliLogin = "runtime/cli-accounts/(?:codex|claude)/login";
+const cliLogin = "runtime/cli-accounts/(?:codex|claude|agy)/login";
 
 // Only these operations may receive the session's bearer token from this proxy.
 const allowed = {
@@ -16,6 +16,7 @@ const allowed = {
     `runtime/rooms/${uuid}/aliases`,
     "storage",
     `runtime/doctor`,
+    "analytics",
     cliLogin,
     "runtime/local-model",
     `${room}/workspace`,
@@ -38,13 +39,15 @@ const allowed = {
     "storage/repair",
     "runtime/local-model/probe",
     "runtime/chrome-profile",
+    "analytics/page-views",
     cliLogin,
     "runtime/cli-accounts/claude/login/code",
+    "runtime/cli-accounts/(?:codex|claude|agy)/terminal",
     "pages",
     `runtime/rooms/${uuid}/alias-candidates`,
     `runtime/rooms/${uuid}/cli-input-plan`,
     `runtime/rooms/${uuid}/web-sources`,
-    `runtime/rooms/${uuid}/cli-runs/${uuid}/(?:input|input-plan|answer)`,
+    `runtime/rooms/${uuid}/cli-runs/${uuid}/(?:input|input-plan|answer|page-requests)`,
     `${room}/documents/image-redactions`,
     `${room}/file-pseudonyms`,
     `runtime/rooms/${uuid}/cli-chat`,
@@ -66,10 +69,11 @@ const allowed = {
     `runtime/rooms/${uuid}/cli-preferences`,
     "runtime/priorities",
     "runtime/local-model",
+    "analytics",
     "storage",
   ],
   PATCH: [`${monitors}/${uuid}/notices`, `${monitors}/${uuid}`, `${monitors}/${uuid}/runs/${uuid}/checklist/(?:[0-9]|1[0-9])`],
-  DELETE: [cliLogin, "runtime/cli-accounts/(?:codex|claude)", `${room}/documents/workbooks/${uuid}/edits/${uuid}`, column, `pages/${uuid}`, `runtime/rooms/${uuid}/aliases`, `${monitors}/${uuid}`, `${monitors}/proposals/${uuid}`],
+  DELETE: [cliLogin, "runtime/cli-accounts/(?:codex|claude|agy)", `${room}/documents/workbooks/${uuid}/edits/${uuid}`, column, `pages/${uuid}`, `runtime/rooms/${uuid}/aliases`, `${monitors}/${uuid}`, `${monitors}/proposals/${uuid}`],
 };
 const routes = new Map(
   Object.entries(allowed).map(([method, paths]) => [

@@ -134,7 +134,7 @@ class ConversationUpdate(BaseSchema):
 
 
 class RoomActivity(BaseSchema):
-    engine: Literal["claude", "codex"] | None = None
+    engine: Literal["claude", "codex", "agy"] | None = None
     attention: Literal["login", "captcha", "consent", "notice", "document"] | None = None
     changed_cells: int = 0
 

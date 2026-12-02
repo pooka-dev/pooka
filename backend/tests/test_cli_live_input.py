@@ -53,6 +53,10 @@ async def test_live_text_and_question_use_one_run_and_vault(tmp_path, monkeypatc
                 emit("assistant", message={{"model": {model!r}}})
                 emit("result", subtype="success", result=text)
 
+            init = json.loads(sys.stdin.readline())
+            assert init["request"] == {{"subtype": "initialize", "sdkMcpServers": ["pooka"]}}
+            print(json.dumps({{"type": "control_response", "response": {{
+                "subtype": "success", "request_id": init["request_id"], "response": {{}}}}}}), flush=True)
             start = take()["message"]["content"][0]["text"]
             name = re.search(r"\u005c\u005bP1#[0-9a-f]+\u005c\u005d", start).group()
             token = re.search(r"\u005c\u005bT1#[0-9a-f]+\u005c\u005d", start).group()

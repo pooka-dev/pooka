@@ -141,10 +141,6 @@ export function ChatDetailPanel({
   );
 }
 
-type MovableContainer = HTMLDivElement & {
-  moveBefore?: (node: Node, child: Node | null) => void;
-};
-
 function useReadingBody() {
   const [host] = useState(() => {
     if (typeof document === "undefined") return null;
@@ -156,10 +152,11 @@ function useReadingBody() {
   const bodyFocus = useRef<HTMLElement | null>(null);
   const readOffsets = useRef<Array<[Element, number, number]>>([]);
 
-  // Preserve the viewer while it moves between the resized dock and the work grid.
+  // Preserve the viewer while it moves between the resized dock and the work grid. A plain move,
+  // not `moveBefore`: moving a viewer that holds an iframe crashed the Electron 45 renderer.
   const attachBody = useCallback(
-    (slot: MovableContainer | null) => {
-      const destination: MovableContainer | null = slot ?? parking.current;
+    (slot: HTMLDivElement | null) => {
+      const destination: HTMLDivElement | null = slot ?? parking.current;
       if (!host || !destination || host.parentElement === destination) return;
       if (!slot) {
         const active = document.activeElement;
@@ -168,11 +165,7 @@ function useReadingBody() {
           .filter((element) => element.scrollLeft || element.scrollTop)
           .map((element) => [element, element.scrollLeft, element.scrollTop]);
       }
-      if (destination.moveBefore && destination.isConnected && host.isConnected) {
-        destination.moveBefore(host, null);
-      } else {
-        destination.appendChild(host);
-      }
+      destination.appendChild(host);
       if (slot) {
         for (const [element, left, top] of readOffsets.current) {
           element.scrollLeft = left;

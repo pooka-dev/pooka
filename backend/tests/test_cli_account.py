@@ -228,3 +228,37 @@ async def test_simultaneous_connect_requests_start_one_sign_in(
             await asyncio.sleep(0.02)
     await asyncio.sleep(0.3)
     assert starts.read_text().splitlines() == ["start"]
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("logins")
+async def test_the_terminal_button_runs_only_the_official_sign_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_cli(tmp_path, monkeypatch, "exit 0\n")
+    ran: list[list[str]] = []
+    monkeypatch.setattr(
+        cli_account.subprocess, "run", lambda command, **kwargs: ran.append(command)
+    )
+    monkeypatch.setattr(cli_account.sys, "platform", "darwin")
+    monkeypatch.setattr(cli_account.tempfile, "tempdir", str(tmp_path))
+
+    assert (await CliAccountService().open_terminal("claude")).state == "idle"
+
+    command = ran[-1]
+    assert command[:3] == ["/usr/bin/open", "-a", "Terminal"]
+    script = Path(command[3])
+    body = script.read_text()
+    assert f"{tmp_path / 'fake-cli'} auth login --claudeai" in body
+    assert script.stat().st_mode & 0o777 == 0o700
+
+    monkeypatch.setattr(cli_account.sys, "platform", "win32")
+    await CliAccountService().open_terminal("codex")
+    assert ran[-1][-2:] == [str(tmp_path / "fake-cli"), "login"]
+
+    def broken(command, **kwargs):
+        raise OSError("no terminal")
+
+    monkeypatch.setattr(cli_account.subprocess, "run", broken)
+    with pytest.raises(ExternalServiceError):
+        await CliAccountService().open_terminal("codex")

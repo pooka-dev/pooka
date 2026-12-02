@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useActiveRoute } from "@/lib/active-route";
 import { ROUTES } from "@/lib/constants";
+import { UsagePageViews } from "@/components/settings/usage-statistics";
 import { cn } from "@/lib/utils";
 import { Header } from "./header";
 import { MobileTabBar } from "./mobile-tab-bar";
@@ -25,6 +26,7 @@ export function DashboardFrame({ children, commands }: { children: ReactNode; co
   return (
     <div data-app-frame data-native-titlebar={nativeTitlebar || undefined}
       className="flex h-dvh min-h-0 min-w-0 flex-col overflow-clip">
+      <UsagePageViews />
       <WorkspaceGridHost.Provider value={host}>
         <WorkspaceLayoutProvider value={layout}>
           {nativeTitlebar && !chat && <div aria-hidden="true" className="native-window-strip" />}

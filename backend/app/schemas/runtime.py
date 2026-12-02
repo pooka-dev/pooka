@@ -2,7 +2,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-CliEngine = Literal["codex", "claude"]
+CliEngine = Literal["codex", "claude", "agy"]
 CliEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
 CliModelId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")]
 
@@ -45,12 +45,17 @@ WebSourceStatus = Literal[
 ]
 
 
+# Why a read stopped, when the browser said so. Codes only; details stay in the local log.
+WebSourceReason = Literal["timeout", "browser_unreachable", "no_profile", "browser_start", "moved"]
+
+
 class WebSourceRead(BaseModel):
     status: WebSourceStatus
     url: str
     browser: Literal["ego-lite", "chrome"]
     text: str | None = None
     truncated: bool = False
+    reason: WebSourceReason | None = None
 
 
 class CliAccountStatus(BaseModel):

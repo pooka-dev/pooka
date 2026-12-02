@@ -5,6 +5,20 @@ export type CliQuestionData = {
   items: { prompt: string; choices: string[] }[];
 };
 
+export type CliPageRequestData = { id: string; url: string; seconds: number };
+
+export type CliPageReadData = {
+  id: string;
+  url: string;
+  status: "reading" | "read" | "login" | "error" | "refused";
+  chars?: number;
+  truncated?: boolean;
+  preview?: string;
+  message?: string;
+};
+
+const PAGE_STATUSES = new Set(["reading", "read", "login", "error", "refused"]);
+
 class ReportedFailure extends Error {}
 
 export type CliStatus =
@@ -19,6 +33,9 @@ export type CliStatus =
   | { type: "text" }
   | { type: "question"; question: CliQuestionData }
   | { type: "question_cancelled"; id: string }
+  | { type: "page_request"; request: CliPageRequestData }
+  | { type: "page_request_closed"; id: string }
+  | { type: "page_read"; page: CliPageReadData }
   | { type: "saving" }
   | { type: "done" }
   | { type: "error"; text: string; deliveryUnknown: boolean };
@@ -75,6 +92,37 @@ export function cliEventStream(
         }
         if (item.type === "question_cancelled" && typeof item.id === "string") {
           onStatus?.({ type: "question_cancelled", id: item.id });
+          return;
+        }
+        if (item.type === "page_request") {
+          const request = item.request;
+          if (typeof request?.id !== "string" || typeof request.url !== "string" || typeof request.seconds !== "number") {
+            throw new Error("페이지 읽기 요청을 확인하지 못했습니다.");
+          }
+          onStatus?.({ type: "page_request", request: { id: request.id, url: request.url, seconds: request.seconds } });
+          return;
+        }
+        if (item.type === "page_request_closed" && typeof item.id === "string") {
+          onStatus?.({ type: "page_request_closed", id: item.id });
+          return;
+        }
+        if (item.type === "page_read") {
+          const page = item.page;
+          if (typeof page?.id !== "string" || typeof page.url !== "string" || !PAGE_STATUSES.has(page.status)) {
+            throw new Error("페이지 읽기 결과를 확인하지 못했습니다.");
+          }
+          onStatus?.({
+            type: "page_read",
+            page: {
+              id: page.id,
+              url: page.url,
+              status: page.status,
+              ...(typeof page.chars === "number" ? { chars: page.chars } : {}),
+              ...(page.truncated === true ? { truncated: true } : {}),
+              ...(typeof page.preview === "string" ? { preview: page.preview } : {}),
+              ...(typeof page.message === "string" ? { message: page.message } : {}),
+            },
+          });
           return;
         }
         if (item.type === "saving") {

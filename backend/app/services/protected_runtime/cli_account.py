@@ -7,8 +7,11 @@ credentials in its usual place, so POOKA never reads or stores the tokens.
 import asyncio
 import os
 import re
+import shlex
 import shutil
 import signal
+import subprocess
+import sys
 import tempfile
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -16,6 +19,7 @@ from urllib.parse import urlsplit
 
 from app.core.exceptions import ExternalServiceError, ValidationError
 from app.schemas.runtime import CliAccountStatus, CliEngine
+from app.services.analytics import track
 from app.services.protected_runtime.executables import resolve_cli
 from pipeline.runtime import cli_environment
 
@@ -38,7 +42,48 @@ _SIGN_IN_HOSTS: dict[CliEngine, frozenset[str]] = {
 }
 _URL = re.compile(r"https://[^\s\"'<>\x1b]+")
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-_LABELS: dict[CliEngine, str] = {"codex": "Codex", "claude": "Claude Code"}
+_LABELS: dict[CliEngine, str] = {
+    "codex": "Codex",
+    "claude": "Claude Code",
+    "agy": "Antigravity CLI",
+}
+# What the terminal button runs: the same sign-in, shown to the user in their own terminal.
+_TERMINAL_ARGS: dict[CliEngine, tuple[str, ...]] = {
+    "codex": ("login",),
+    "claude": ("auth", "login", "--claudeai"),
+    # Antigravity CLI signs in when it starts without arguments.
+    "agy": (),
+}
+
+
+def _terminal_only(engine: CliEngine) -> None:
+    if engine == "agy":
+        raise ValidationError(
+            message="Antigravity CLI는 터미널에서 연결하세요.", details={"engine": engine}
+        )
+
+
+def _terminal_command(binary: str, args: tuple[str, ...]) -> list[str]:
+    """Open the platform terminal running one fixed sign-in command."""
+    if sys.platform == "darwin":
+        script = tempfile.NamedTemporaryFile(  # noqa: SIM115 - Terminal reads it after we return.
+            "w", prefix="pooka-connect-", suffix=".command", delete=False, encoding="utf8"
+        )
+        with script:
+            script.write(
+                "#!/bin/zsh\n"
+                f"rm -f {shlex.quote(script.name)}\n"
+                f"{shlex.join([binary, *args])}\n"
+                "echo\necho '로그인을 마쳤으면 이 창을 닫고 POOKA로 돌아가세요.'\n"
+            )
+        os.chmod(script.name, 0o700)
+        return ["/usr/bin/open", "-a", "Terminal", script.name]
+    if sys.platform == "win32":
+        return ["cmd.exe", "/c", "start", "POOKA", "cmd.exe", "/k", binary, *args]
+    terminal = shutil.which("x-terminal-emulator") or shutil.which("gnome-terminal")
+    if not terminal:
+        raise ExternalServiceError(message="이 기기에서 열 수 있는 터미널을 찾지 못했습니다.")
+    return [terminal, "--", binary, *args]
 
 
 @dataclass
@@ -98,6 +143,7 @@ async def _watch(engine: CliEngine, login: _Login) -> None:
             await asyncio.wait_for(asyncio.shield(reader), 1)
         if code == 0:
             login.state = "connected"
+            track("runner_connected", engine=engine)
         else:
             login.state = "failed"
             login.detail = f"{_LABELS[engine]} 로그인을 마치지 못했습니다. 다시 연결하세요."
@@ -159,6 +205,7 @@ class CliAccountService:
             return await self._start_login(engine)
 
     async def _start_login(self, engine: CliEngine) -> CliAccountStatus:
+        _terminal_only(engine)
         current = _LOGINS.get(engine)
         if current is not None and current.state == "waiting":
             return _status(engine)
@@ -214,11 +261,35 @@ class CliAccountService:
             ) from exc
         return _status(engine)
 
+    async def open_terminal(self, engine: CliEngine) -> CliAccountStatus:
+        """Run the CLI's sign-in in the user's terminal, for flows that need typing there."""
+        binary = _executable(engine)
+        await _cancel(engine)
+        try:
+            command = _terminal_command(binary, _TERMINAL_ARGS[engine])
+            await asyncio.to_thread(
+                subprocess.run,
+                command,
+                env=cli_environment(),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=15,
+                check=True,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ExternalServiceError(
+                message="터미널을 열지 못했습니다. 터미널에서 직접 로그인하세요.",
+                details={"engine": engine},
+            ) from exc
+        return _status(engine)
+
     async def cancel_login(self, engine: CliEngine) -> CliAccountStatus:
         await _cancel(engine)
         return _status(engine)
 
     async def logout(self, engine: CliEngine) -> CliAccountStatus:
+        _terminal_only(engine)
         binary = _executable(engine)
         await _cancel(engine)
         with tempfile.TemporaryDirectory(prefix="pooka-logout-") as cwd:

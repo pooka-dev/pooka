@@ -32,6 +32,7 @@ from app.schemas.monitor import (
     ScheduleProposalRead,
     ScheduleSource,
 )
+from app.services.analytics import track
 from app.services.documents import DocumentService
 from app.services.file_storage import MAX_UPLOAD_SIZE
 from app.services.monitoring import consent, notice_registry, notice_review, proposals, service
@@ -74,12 +75,22 @@ async def list_rules(room: UUID, db: DBSession, user: CurrentUser) -> Any:
     )
 
 
+def _schedule_kind(view: Any) -> str:
+    task = view.get("task") if isinstance(view, dict) else getattr(view, "task", None)
+    kind = task.get("kind") if isinstance(task, dict) else getattr(task, "kind", None)
+    return (
+        kind if kind in {"web", "reminder", "checklist", "review", "summary", "modify"} else "other"
+    )
+
+
 @room_router.post("", response_model=MonitorView, status_code=201)
 async def create_rule(
     room: UUID, body: LegacyMonitorInput, db: DBWriteSession, user: CurrentUser
 ) -> Any:
     await service.check_room(db, room, user.id)
-    return await service.create(db, room, body)
+    created = await service.create(db, room, body)
+    track("schedule_created", kind=_schedule_kind(created))
+    return created
 
 
 @room_router.post("/search", response_model=list[PublicResult] | SearchHandoff)
@@ -171,7 +182,9 @@ async def confirm_proposal(
     room: UUID, proposal_id: UUID, db: DBWriteSession, user: CurrentUser
 ) -> Any:
     await service.check_room(db, room, user.id)
-    return await proposals.confirm(db, room, user.id, proposal_id)
+    confirmed = await proposals.confirm(db, room, user.id, proposal_id)
+    track("schedule_created", kind=_schedule_kind(confirmed))
+    return confirmed
 
 
 @room_router.delete("/proposals/{proposal_id}", status_code=204)

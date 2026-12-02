@@ -15,11 +15,18 @@ from uuid import UUID, uuid4
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ValidationError
-from app.schemas.runtime import WebSourceRead, WebSourceStatus
+from app.schemas.runtime import WebSourceRead, WebSourceReason, WebSourceStatus
 from app.services.monitoring.browser import capture_page
 from app.services.monitoring.service import default_browser
 
 _STATUSES: frozenset[str] = frozenset(get_args(WebSourceStatus))
+_REASONS: dict[str, WebSourceReason] = {
+    "timeout": "timeout",
+    "browser_unreachable": "browser_unreachable",
+    "no_profile": "no_profile",
+    "chrome_start": "browser_start",
+    "node_missing": "browser_start",
+}
 _LOCAL_MESSAGE = "이 기기나 내부망 주소는 읽을 수 없습니다."
 # One read per user at a time: each read holds a browser task in the shared monitoring profile.
 _READING: set[UUID] = set()
@@ -67,6 +74,11 @@ def checked_url(url: str) -> tuple[str, str]:
     return parts.geturl(), host
 
 
+def _site(host: str) -> str:
+    """The host a page-read approval covers; `www.` is the same site."""
+    return host.removeprefix("www.")
+
+
 async def resolves_publicly(host: str) -> bool:
     """Every address the name resolves to is public, so the browser cannot reach a local service."""
     address = _numeric_host(host)
@@ -92,7 +104,10 @@ class WebReadingService:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def read(self, room: UUID, owner: UUID, url: str) -> WebSourceRead:
+    async def read(
+        self, room: UUID, owner: UUID, url: str, *, stay_on_host: bool = False
+    ) -> WebSourceRead:
+        """Read one page. With `stay_on_host`, a page that moved to another host is not used."""
         target = await _checked_public(url)
         if owner in _READING:
             raise ValidationError(message="다른 페이지를 읽는 중입니다. 잠시 후 다시 시도하세요.")
@@ -110,10 +125,15 @@ class WebReadingService:
         finally:
             _READING.discard(owner)
         status = capture.status if capture.status in _STATUSES else "BROWSER_ERROR"
+        reason = _REASONS.get(capture.reason or "") if status == "BROWSER_ERROR" else None
         # The page may have moved on its own; the text is used only if it ended on a public address.
         if status == "COLLECTED" and capture.final_url:
             try:
                 await _checked_public(capture.final_url)
+                if stay_on_host and _site(checked_url(capture.final_url)[1]) != _site(
+                    checked_url(target)[1]
+                ):
+                    status, reason = "BROWSER_ERROR", "moved"
             except ValidationError:
                 status = "BROWSER_ERROR"
         return WebSourceRead(
@@ -122,4 +142,5 @@ class WebReadingService:
             browser=browser,
             text=capture.text if status == "COLLECTED" else None,
             truncated=capture.truncated,
+            reason=reason if status == "BROWSER_ERROR" else None,
         )

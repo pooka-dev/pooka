@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import uuid4
 
-CliEngine = Literal["codex", "claude"]
+CliEngine = Literal["codex", "claude", "agy"]
 CliStatus = Literal["sent", "ready"]
 
 
@@ -237,8 +237,70 @@ async def codex_session(
     raise LocalCliError(f"Codex와 계정 모델 목록을 갱신해 {model} 접근을 확인하세요.")
 
 
+# Antigravity CLI tools are refused by permission rule; `deny: ["*"]` alone still let it read files.
+_AGY_SETTINGS = json.dumps(
+    {
+        "permissions": {
+            "deny": [
+                "read_file(*)",
+                "read_file(/)",
+                "write_file(*)",
+                "command(*)",
+                "mcp(*)",
+                "read_url(*)",
+            ]
+        },
+        "enableTerminalSandbox": True,
+    }
+)
+_AGY_EFFORT = re.compile(
+    r"(?P<model>[a-z0-9][a-z0-9.-]{0,100}?)-(?P<effort>low|medium|high|xhigh|max)"
+)
+
+
+def agy_catalog(listing: str) -> list[dict[str, Any]]:
+    """Group `agy models` lines (`id<TAB>name`) by model, with the effort suffixes as levels."""
+    rows: dict[str, dict[str, Any]] = {}
+    for line in listing.splitlines():
+        model_id, _, name = line.partition("\t")
+        match = _AGY_EFFORT.fullmatch(model_id.strip())
+        if not match:
+            continue
+        row = rows.setdefault(
+            match["model"],
+            {
+                "model": match["model"],
+                "displayName": re.sub(r"\s*\([^)]*\)$", "", name.strip()),
+                "efforts": [],
+            },
+        )
+        row["efforts"].append(match["effort"])
+    order = ("low", "medium", "high", "xhigh", "max")
+    for row in rows.values():
+        row["efforts"] = sorted(row["efforts"], key=order.index)
+    return list(rows.values())
+
+
+async def _agy_models(binary: str, cwd: str) -> list[dict[str, Any]]:
+    async with open_cli_process(binary, ["models"], cwd) as proc:
+        assert proc.stdin is not None and proc.stdout is not None
+        proc.stdin.close()
+        output = bytearray()
+        while chunk := await proc.stdout.read(65536):
+            output += chunk
+            if len(output) > MAX_OUTPUT:
+                raise LocalCliError("Antigravity CLI 모델 목록이 너무 깁니다.")
+        await proc.wait()
+    text = output.decode(errors="replace")
+    if proc.returncode != 0 or "sign in" in text.lower():
+        raise LocalCliError("Antigravity CLI에 로그인하세요.")
+    return agy_catalog(text)
+
+
 async def discover_cli_models(engine: CliEngine, binary: str) -> list[dict[str, Any]]:
     with tempfile.TemporaryDirectory(prefix="pooka-cli-catalog-") as cwd:
+        if engine == "agy":
+            return await _agy_models(binary, cwd)
         if engine == "codex":
             async with _codex_connection(binary, cwd) as proc:
                 return [row async for row in _codex_models(proc)]
@@ -285,6 +347,81 @@ async def discover_cli_models(engine: CliEngine, binary: str) -> list[dict[str, 
                         ]
                     break
     raise LocalCliError("Claude Code 모델 목록을 읽을 수 없습니다.")
+
+
+async def _agy(
+    binary: str,
+    cwd: str,
+    text: str,
+    effort: str,
+    model: str,
+    on_status: Callable[[CliStatus], None],
+) -> AsyncGenerator[str]:
+    """One text-only Antigravity CLI turn: every tool is refused and any tool step ends the run."""
+    opts = [
+        f"--print={text}",
+        "--output-format",
+        "stream-json",
+        "--disable-slash-commands",
+        "--print-timeout",
+        "110s",
+        "--settings",
+        _AGY_SETTINGS,
+        "--model",
+        model,
+        "--effort",
+        effort,
+    ]
+    async with open_cli_process(binary, opts, cwd) as proc:
+        assert proc.stdin is not None
+        proc.stdin.close()
+        on_status("sent")
+        pieces: list[str] = []
+        emitted = 0
+        started = False
+        # Only the measured events and step types pass; anything else may be a tool, so it ends the run.
+        for _ in range(8192):
+            frame, _ = await _read(proc)
+            event = frame.get("event")
+            if event == "init" and not started:
+                if _mapping(frame.get("init")).get("model") != model:
+                    raise LocalCliError("Antigravity CLI가 선택한 모델을 확인할 수 없습니다.")
+                started = True
+                on_status("ready")
+                continue
+            if not started:
+                raise LocalCliError("Antigravity CLI가 선택한 모델을 확인할 수 없습니다.")
+            if event == "step_update":
+                step = _mapping(frame.get("step_update"))
+                kind = step.get("step_type")
+                if kind == "tool":
+                    raise LocalCliError("Antigravity CLI가 도구를 쓰려 해 실행을 중단했습니다.")
+                if kind not in {"user_input", "agent_response"}:
+                    raise LocalCliError(
+                        "Antigravity CLI가 알 수 없는 단계를 보내 실행을 중단했습니다."
+                    )
+                delta = step.get("text_delta")
+                if kind == "agent_response" and isinstance(delta, str) and delta:
+                    emitted += len(delta)
+                    if emitted > MAX_OUTPUT:
+                        raise LocalCliError()
+                    pieces.append(delta)
+                    yield delta
+                continue
+            if event == "result":
+                result = _mapping(frame.get("result"))
+                final = result.get("response")
+                if result.get("status") != "SUCCESS" or not isinstance(final, str):
+                    raise LocalCliError("Antigravity CLI 실행을 완료하지 못했습니다.")
+                if not final.startswith("".join(pieces)):
+                    raise LocalCliError(
+                        "Antigravity CLI의 최종 응답이 수신한 내용과 일치하지 않습니다."
+                    )
+                if suffix := final[emitted:]:
+                    yield suffix
+                return
+            raise LocalCliError("Antigravity CLI가 알 수 없는 응답을 보내 실행을 중단했습니다.")
+        raise LocalCliError()
 
 
 async def _codex(
@@ -427,22 +564,91 @@ class ClaudeQuestionCancelled:
     identifier: str
 
 
+PAGE_TOOL = "read_web_page"
+PAGE_TOOL_ID = f"mcp__pooka__{PAGE_TOOL}"
+PAGE_REQUEST_LIMIT = 5
+_PAGE_SERVER = "pooka"
+_PAGE_TOOL_SPEC = {
+    "name": PAGE_TOOL,
+    "description": (
+        "Read the text of one public web page in the user's own browser on this device. "
+        "The user approves every read, and signed-in sites use the user's browser session. "
+        "Returns up to 12,000 characters of page text in which personal data is pseudonymized. "
+        "Use the exact address the user gave; if it needs a sign-in, ask the user to sign in "
+        "in their browser and request the page again."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {"url": {"type": "string", "description": "Full http or https address"}},
+        "required": ["url"],
+        "additionalProperties": False,
+    },
+}
+
+
+@dataclass(frozen=True)
+class ClaudePageRequest:
+    """The model asked to read a page; the user decides before anything opens."""
+
+    identifier: str
+    provider_id: str
+    url: str
+
+
+@dataclass(frozen=True)
+class ClaudePageRequestCancelled:
+    identifier: str
+
+
+@dataclass(frozen=True)
+class ClaudePageRead:
+    """An approved read the host performs, then answers with `page_result`."""
+
+    identifier: str
+    provider_id: str
+    rpc_id: int | str
+    url: str
+
+
+ClaudeEvent = (
+    str
+    | ClaudeQuestion
+    | ClaudeQuestionCancelled
+    | ClaudePageRequest
+    | ClaudePageRequestCancelled
+    | ClaudePageRead
+)
+
+
 class ClaudeContinuation:
     """Optional guarded writer for one Claude stdio session."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, page_tool: bool = False) -> None:
         self._proc: asyncio.subprocess.Process | None = None
         self._pending = 1
         self._sent = 0
         self.question: ClaudeQuestion | None = None
+        self.page_tool = page_tool
+        self.page_request: ClaudePageRequest | None = None
+        self.page_reading: ClaudePageRead | None = None
+        self._approved: ClaudePageRequest | None = None
+        self.page_requests = 0
 
     @property
     def has_capacity(self) -> bool:
         return self._proc is not None and self._sent < 3
 
     @property
+    def page_busy(self) -> bool:
+        return (
+            self.page_request is not None
+            or self._approved is not None
+            or self.page_reading is not None
+        )
+
+    @property
     def available(self) -> bool:
-        return self.has_capacity and self.question is None
+        return self.has_capacity and self.question is None and not self.page_busy
 
     def attach(self, proc: asyncio.subprocess.Process) -> None:
         self._proc = proc
@@ -487,13 +693,162 @@ class ClaudeContinuation:
             self.detach()
             raise LocalCliError("질문 답변의 전달을 확인하지 못했습니다.") from exc
 
+    async def _respond(self, request_id: str, response: dict[str, Any]) -> None:
+        proc = self._proc
+        if proc is None:
+            raise LocalCliError("실행이 끝나 도구 응답을 보낼 수 없습니다.")
+        try:
+            await _send(
+                proc,
+                {
+                    "type": "control_response",
+                    "response": {
+                        "subtype": "success",
+                        "request_id": request_id,
+                        "response": response,
+                    },
+                },
+            )
+        except (OSError, RuntimeError) as exc:
+            self.detach()
+            raise LocalCliError("도구 응답의 전달을 확인하지 못했습니다.") from exc
+
+    async def _mcp_reply(self, request_id: str, message: dict[str, Any]) -> None:
+        await self._respond(request_id, {"mcp_response": {"jsonrpc": "2.0", **message}})
+
+    async def mcp(self, frame: dict[str, Any]) -> ClaudePageRead | None:
+        """Answer the in-process MCP server: list the one page tool and hand over approved calls."""
+        request_id = frame.get("request_id")
+        request = _mapping(frame.get("request"))
+        message = _mapping(request.get("message"))
+        if not isinstance(request_id, str) or not 1 <= len(request_id) <= 100:
+            raise LocalCliError("도구 요청을 확인할 수 없습니다.")
+        method, rpc_id = message.get("method"), message.get("id")
+        if request.get("server_name") != _PAGE_SERVER:
+            await self._mcp_reply(
+                request_id, {"id": rpc_id, "error": {"code": -32601, "message": "Unknown server"}}
+            )
+            return None
+        if method == "initialize":
+            version = _mapping(message.get("params") or {}).get("protocolVersion")
+            await self._mcp_reply(
+                request_id,
+                {
+                    "id": rpc_id,
+                    "result": {
+                        "protocolVersion": version if isinstance(version, str) else "2025-06-18",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": _PAGE_SERVER, "version": "1"},
+                    },
+                },
+            )
+            return None
+        if method == "tools/list":
+            await self._mcp_reply(
+                request_id, {"id": rpc_id, "result": {"tools": [_PAGE_TOOL_SPEC]}}
+            )
+            return None
+        if method == "tools/call" and isinstance(rpc_id, int | str):
+            params = _mapping(message.get("params"))
+            url = _mapping(params.get("arguments") or {}).get("url")
+            approved = self._approved
+            self._approved = None
+            if (
+                params.get("name") != PAGE_TOOL
+                or approved is None
+                or not isinstance(url, str)
+                or url != approved.url
+                or self.page_reading is not None
+            ):
+                await self.page_answer(
+                    request_id, rpc_id, "승인되지 않은 페이지 읽기입니다.", error=True
+                )
+                return None
+            self.page_reading = ClaudePageRead(approved.identifier, request_id, rpc_id, url)
+            return self.page_reading
+        if rpc_id is None:  # Notifications such as notifications/initialized need no result.
+            await self._mcp_reply(request_id, {"result": {}})
+            return None
+        await self._mcp_reply(
+            request_id, {"id": rpc_id, "error": {"code": -32601, "message": "Method not found"}}
+        )
+        return None
+
+    def ask_page(self, frame: dict[str, Any]) -> ClaudePageRequest | str:
+        """Start one approval, or return why this request is refused without asking the user."""
+        identifier = frame.get("request_id")
+        request = _mapping(frame.get("request"))
+        url = _mapping(request.get("input")).get("url")
+        if not isinstance(identifier, str) or not 1 <= len(identifier) <= 100:
+            raise LocalCliError("도구 요청을 확인할 수 없습니다.")
+        if not isinstance(url, str) or not 1 <= len(url) <= 2048:
+            return "읽을 주소를 확인할 수 없습니다."
+        if self.page_busy:
+            return "한 번에 한 페이지만 읽을 수 있습니다. 앞의 읽기가 끝난 뒤 다시 요청하세요."
+        if self.page_requests >= PAGE_REQUEST_LIMIT:
+            return f"이 실행의 페이지 읽기 요청 한도({PAGE_REQUEST_LIMIT}회)를 넘었습니다."
+        self.page_requests += 1
+        self.page_request = ClaudePageRequest(str(uuid4()), identifier, url)
+        return self.page_request
+
+    async def refuse(self, provider_id: str, message: str) -> None:
+        await self._respond(provider_id, {"behavior": "deny", "message": message})
+
+    async def decide(self, request: ClaudePageRequest, allow: bool, message: str = "") -> None:
+        if self.page_request is not request:
+            raise LocalCliError("이미 종료된 페이지 읽기 요청입니다.")
+        self.page_request = None
+        if allow:
+            self._approved = request
+            await self._respond(
+                request.provider_id, {"behavior": "allow", "updatedInput": {"url": request.url}}
+            )
+        else:
+            await self.refuse(
+                request.provider_id, message or "사용자가 이 페이지 읽기를 거부했습니다."
+            )
+
+    def cancel_page(self, provider_id: object) -> ClaudePageRequest | None:
+        approved = self._approved
+        if approved is not None and provider_id == approved.provider_id:
+            # Claude Code withdrew a call it was allowed to make; free the one-read slot.
+            self._approved = None
+            return None
+        pending = self.page_request
+        if pending is None or provider_id != pending.provider_id:
+            return None
+        self.page_request = None
+        return pending
+
+    async def page_answer(
+        self, request_id: str, rpc_id: int | str, text: str, *, error: bool
+    ) -> None:
+        await self._mcp_reply(
+            request_id,
+            {
+                "id": rpc_id,
+                "result": {"content": [{"type": "text", "text": text}], "isError": error},
+            },
+        )
+
+    async def page_result(self, read: ClaudePageRead, text: str, *, error: bool) -> None:
+        if self.page_reading is not read:
+            raise LocalCliError("이미 종료된 페이지 읽기입니다.")
+        self.page_reading = None
+        await self.page_answer(read.provider_id, read.rpc_id, text, error=error)
+
     def finished_turn(self) -> bool:
+        # An approval unused by the end of a turn cannot be used later.
+        self._approved = None
         self._pending -= 1
         return self._pending == 0
 
     def detach(self) -> None:
         self._proc = None
         self.question = None
+        self.page_request = None
+        self.page_reading = None
+        self._approved = None
 
 
 def _user_input(approved_text: str) -> dict[str, Any]:
@@ -511,7 +866,7 @@ async def _claude(
     model: str,
     on_status: Callable[[CliStatus], None],
     continuation: ClaudeContinuation | None,
-) -> AsyncGenerator[str | ClaudeQuestion | ClaudeQuestionCancelled]:
+) -> AsyncGenerator[ClaudeEvent]:
     opts = [
         "--print",
         "--model",
@@ -528,7 +883,9 @@ async def _claude(
         "manual" if continuation is not None else "dontAsk",
         "--strict-mcp-config",
         "--mcp-config",
-        '{"mcpServers":{}}',
+        json.dumps({"mcpServers": {_PAGE_SERVER: {"type": "sdk", "name": _PAGE_SERVER}}})
+        if continuation is not None and continuation.page_tool
+        else '{"mcpServers":{}}',
         "--no-chrome",
         "--disable-slash-commands",
         "--setting-sources",
@@ -557,6 +914,16 @@ async def _claude(
         assert proc.stdin is not None
         on_status("sent")
         if continuation is not None:
+            if continuation.page_tool:
+                # The SDK MCP server is named in initialize; its handshake arrives before the turn.
+                await _send(
+                    proc,
+                    {
+                        "type": "control_request",
+                        "request_id": "pooka-initialize",
+                        "request": {"subtype": "initialize", "sdkMcpServers": [_PAGE_SERVER]},
+                    },
+                )
             await _send(proc, _user_input(text))
             continuation.attach(proc)
         else:
@@ -591,6 +958,32 @@ async def _claude(
                 frame, _ = await _read(proc)
                 kind = frame.get("type")
                 if continuation is not None and kind == "control_request":
+                    request = _mapping(frame.get("request"))
+                    subtype = request.get("subtype")
+                    if subtype == "mcp_message" and continuation.page_tool:
+                        read = await continuation.mcp(frame)
+                        if read is not None:
+                            yield read
+                        continue
+                    if (
+                        subtype == "can_use_tool"
+                        and request.get("tool_name") == PAGE_TOOL_ID
+                        and continuation.page_tool
+                    ):
+                        if not ready:
+                            raise LocalCliError("실행과 도구 요청을 연결할 수 없습니다.")
+                        # A tool call ends the current assistant message, as a question does.
+                        if pieces:
+                            yield "\n\n"
+                        pieces.clear()
+                        emitted = 0
+                        verified = False
+                        asked = continuation.ask_page(frame)
+                        if isinstance(asked, str):
+                            await continuation.refuse(str(frame["request_id"]), asked)
+                            continue
+                        yield asked
+                        continue
                     if not ready or continuation.question is not None:
                         raise LocalCliError("실행과 도구 요청을 연결할 수 없습니다.")
                     question = ClaudeQuestion.parse(frame)
@@ -603,6 +996,10 @@ async def _claude(
                     yield question
                     continue
                 if continuation is not None and kind == "control_cancel_request":
+                    page = continuation.cancel_page(frame.get("request_id"))
+                    if page is not None:
+                        yield ClaudePageRequestCancelled(page.identifier)
+                        continue
                     pending = continuation.question
                     if pending is not None and frame.get("request_id") == pending.provider_id:
                         continuation.question = None
@@ -687,8 +1084,11 @@ async def stream_local_cli(
     The caller owns prompt preparation, authorization, time limits and result storage.
     Close the stream on an interrupted consumer to end the child process.
     """
+    output: AsyncGenerator[ClaudeEvent]
     if engine == "codex":
         output = _codex(binary, cwd, approved_text, effort, model, on_status, fast)
+    elif engine == "agy" and not fast:
+        output = _agy(binary, cwd, approved_text, effort, model, on_status)
     elif engine == "claude" and not fast:
         output = _claude(binary, cwd, approved_text, effort, model, on_status, None)
     else:
@@ -709,6 +1109,6 @@ def stream_claude_live(
     effort: str,
     continuation: ClaudeContinuation,
     on_status: Callable[[CliStatus], None] = _ignore_status,
-) -> AsyncGenerator[str | ClaudeQuestion | ClaudeQuestionCancelled]:
+) -> AsyncGenerator[ClaudeEvent]:
     """Stream the verified Claude text and question protocol with a run-bound writer."""
     return _claude(binary, cwd, approved_text, effort, model, on_status, continuation)

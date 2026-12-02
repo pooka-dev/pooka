@@ -27,7 +27,8 @@ async function call(channel, operation, payload) {
       });
     });
     request.on("error", reject);
-    request.setTimeout(35000, () => request.destroy(new Error("Browser request expired")));
+    const remaining = (payload.deadline ?? Date.now() + 35000) - Date.now();
+    request.setTimeout(Math.max(1000, Math.min(35000, remaining)), () => request.destroy(new Error("Browser request expired")));
     request.end(JSON.stringify(payload));
   });
 }
@@ -52,17 +53,22 @@ async function main() {
       detached: true, stdio: "ignore", windowsHide: true,
     });
     child.unref();
-    for (let attempt = 0; attempt < 80 && !channel; ++attempt) {
+    // The host may take up to 12 s to launch Chrome; wait for it within this capture's deadline.
+    const until = Math.min(Date.now() + 16000, (input.deadline ?? Date.now() + 16000) - 1000);
+    while (!channel && Date.now() < until) {
       await delay(125);
       channel = await existing();
     }
-    if (!channel) throw new Error("Could not open Chrome profile");
+    if (!channel) throw Object.assign(new Error("Could not open Chrome profile"), { reason: "chrome_start" });
   }
   return call(channel, input.operation === "open" ? "open" : "capture", input);
 }
 
 try {
   console.log("POOKA_RESULT " + JSON.stringify(await main()));
-} catch {
-  console.log('POOKA_RESULT {"status":"BROWSER_ERROR"}');
+} catch (error) {
+  // Details go to the host's local log only; the result carries a fixed code.
+  console.error(error?.stack ?? String(error));
+  const reason = error?.reason ?? (/expired/i.test(String(error?.message)) ? "timeout" : "chrome_request");
+  console.log("POOKA_RESULT " + JSON.stringify({ status: "BROWSER_ERROR", reason }));
 }

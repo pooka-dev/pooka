@@ -24,6 +24,7 @@ import {
   Pencil,
   Share2,
   SquarePen,
+  Orbit,
   Sparkles,
   Trash2,
   type LucideIcon,
@@ -36,6 +37,10 @@ import type { Conversation } from "@/types";
 import { ShareDialog } from "./share-dialog";
 import { useWorkspaceViewStore } from "@/stores/workspace-view-store";
 import styles from "./conversation-layout.module.css";
+
+type RoomEngine = NonNullable<NonNullable<Conversation["activity"]>["engine"]>;
+const ENGINE_LABEL: Record<RoomEngine, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
+const ENGINE_ICON: Record<RoomEngine, LucideIcon> = { claude: Sparkles, codex: Code2, agy: Orbit };
 
 interface ConversationItemProps {
   conversation: Conversation;
@@ -85,8 +90,8 @@ function ConversationItem({
   const updated = conversation.updated_at || conversation.created_at;
   const date = new Date(updated).toLocaleString(ui.locale);
   const activity = conversation.activity;
-  const engine = activity?.engine === "claude" ? "Claude Code" : activity?.engine === "codex" ? "Codex" : null;
-  const EngineIcon = activity?.engine === "claude" ? Sparkles : activity?.engine === "codex" ? Code2 : MessageSquare;
+  const engine = activity?.engine ? ENGINE_LABEL[activity.engine] : null;
+  const EngineIcon = activity?.engine ? ENGINE_ICON[activity.engine] : MessageSquare;
   const pending = activity?.attention;
   const cells = activity?.changed_cells ?? 0;
   const status = pending === "document"

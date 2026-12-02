@@ -1,11 +1,12 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import {
   cancelCliLogin,
   disconnectCliAccount,
   readCliLogin,
+  openCliTerminal,
   startCliLogin,
   submitCliLoginCode,
   type CliAccountEngine,
@@ -47,6 +48,7 @@ export function useCliAccount(engine: CliAccountEngine) {
     mutationFn: (code: string) => submitCliLoginCode(engine, code),
     onSuccess: store,
   });
+  const terminal = useMutation({ mutationFn: () => openCliTerminal(engine), onSuccess: store });
   const disconnect = useMutation({
     mutationFn: () => disconnectCliAccount(engine),
     onSuccess: async (data) => {
@@ -54,12 +56,20 @@ export function useCliAccount(engine: CliAccountEngine) {
       await client.invalidateQueries({ queryKey: doctor });
     },
   });
+  /** Reread the runtime doctor, e.g. while the user signs in from a terminal. */
+  const recheck = useCallback(
+    () => client.invalidateQueries({ queryKey: ["workbench", userId, "runtime/doctor"] }),
+    [client, userId],
+  );
   return {
     status: status.data,
-    error: start.error ?? cancel.error ?? submitCode.error ?? disconnect.error ?? status.error,
+    error: start.error ?? cancel.error ?? submitCode.error ?? terminal.error ?? disconnect.error
+      ?? status.error,
     start,
     cancel,
     submitCode,
+    terminal,
+    recheck,
     disconnect,
   };
 }

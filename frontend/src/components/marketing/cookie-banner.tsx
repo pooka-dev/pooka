@@ -40,7 +40,8 @@ export function CookieBanner() {
   const pathname = usePathname();
   const [show, setShow] = useState(false);
   const [showPrefs, setShowPrefs] = useState(false);
-  const [analytics, setAnalytics] = useState(true);
+  // Optional cookies start off; turning one on is the user's choice.
+  const [analytics, setAnalytics] = useState(false);
   const [functional, setFunctional] = useState(true);
 
   useEffect(() => {

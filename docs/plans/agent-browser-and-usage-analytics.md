@@ -1,0 +1,243 @@
+# 에이전트 브라우저 도구와 동의 기반 사용 통계
+
+2026-12-02 · 계획(독립 검토 반영) · 기준 커밋 `a8d216d`(v0.1.2) · 작업 브랜치 `doooss/tracking-and-browser`
+
+사용자 요청은 세 가지다.
+
+1. v0.1.2를 만들고 로컬에서 확인할 수 있게 한다.
+2. 쿠키 동의와 연결한 GA 트래킹을 도입하되 앱 안 사용도 고려한다.
+3. Claude Code에서 ego lite(ego-browser)가 인식되지 않는다.
+
+모든 작업은 한 브랜치에 기능별 커밋으로 올린다. 독립 검토는 PR을 나누라고 권했지만, 사용자가 단일 브랜치를 요청했으므로 커밋 단위로 나눈다.
+
+## 1. v0.1.2 릴리스와 로컬 확인
+
+**v0.1.2를 만든 방식**
+
+- 릴리스 GitHub App이 `pooka-dev/pooka`에 설치되어 있지 않다(`GET /repos/pooka-dev/pooka/installation` → 404). 그래서 **Production Release**가 토큰 단계에서 실패한다.
+- v0.1.1과 같은 방식으로 워크플로 단계를 사용자 계정으로 실행했다.
+  - 기반: `v0.1.2-canary.2`(`a8d216d`)
+  - `chore(release): v0.1.2` 커밋 `a0ea357`, 태그, main fast-forward
+  - Release 게시
+- 게시 이벤트로 **Attach desktop installers**가 자동 시작되었다.
+
+**설치 파일 빌드가 실패한 원인과 조치**
+
+- 두 플랫폼 모두 `desktop/smoke.cjs:1192`에서 실패했다.
+  - 작성란 기본 글자가 11px로 바뀌었는데(ADR 0017) 스모크가 12px를 기대했다.
+  - 패키지 빌드에서만 도는 검사라 그동안 드러나지 않았다.
+- **조치:**
+  - 스모크가 `workspace-view-options.json`의 기본값을 읽도록 고쳤다.
+  - 수동 실행에 `harness: workflow`를 둬서 v0.1.2를 고친 테스트로 다시 빌드한다.
+  - v0.1.1 실패는 develop 스모크로 이전 앱을 검사한 불일치였다. 릴리스 빌드는 태그 안의 테스트(`harness: tag`)를 쓴다.
+
+**남은 일**
+
+1. 설치 파일 첨부가 끝나면 `SHA256SUMS-test`를 대조한다.
+2. macOS DMG를 `/Applications`에 설치한다. 기존 앱은 백업한다.
+3. README 절차대로 첫 실행을 확인한다.
+4. 릴리스 App 설치는 조직 관리자가 해야 한다. 설치하면 **Production Release**가 원래대로 동작한다.
+
+## 2. 에이전트 브라우저 도구(Claude Code v1)
+
+### 문제와 근거
+
+사용자의 Claude Code에는 ego-browser 스킬이 있지만 POOKA의 일반 채팅 실행기에는 다음이 모두 없다([ADR 0002](../adr/0002-subscription-cli-chat.md)).
+
+- **비실시간 경로:** `--setting-sources ""`, `--tools ""`, 빈 MCP 설정
+- **실시간 경로:** AskUserQuestion과 `manual` 권한만 있다
+
+그래서 실행기는 브라우저를 알지 못한다. POOKA의 ego lite 읽기 자체는 정상이다(ego-browser 0.6.4.23, example.com 0.5초 `COLLECTED`).
+
+### 결정
+
+**v1은 Claude Code 실시간 입력 경로에만 `read_web_page` 도구 하나를 준다.** 기록은 ADR 0021에 남긴다.
+
+**Codex를 제외하는 이유**
+
+- `dynamicTools`는 실험 API 선택이 필요하다.
+- 현재 턴 루프는 서버 요청을 모두 거부하고 개발자 지시도 도구 사용을 막는다.
+- Codex에는 실시간 입력 채널이 없다.
+
+**연결 방식**
+
+- 실시간 실행의 `initialize` 제어 요청에 `sdkMcpServers: ["pooka"]`를 보낸다.
+- `--mcp-config`는 `{"mcpServers":{"pooka":{"type":"sdk","name":"pooka"}}}`이다.
+- POOKA가 `mcp_message`(`initialize`, `notifications/initialized`, `tools/list`, `tools/call`)에 직접 답한다.
+- 이 경로가 동작함을 확인했다: Claude Code 2.1.332가 초기화 중에 `mcp_message`를 보낸다. 이 확인은 모델을 호출하지 않았다.
+
+**승인**
+
+- 도구 호출은 먼저 `can_use_tool`로 온다. 이것을 승인 단계로 쓴다.
+- 채팅에 "Claude Code가 이 페이지를 읽으려 합니다"와 **전체 주소**를 보이고 **읽기 허용 / 거부**를 받는다.
+- 60초 안에 답이 없으면 거부로 처리한다. 거부는 모델에 거부로 전달된다.
+- 결정은 사용자·방·실행·호출 ID에 묶는다. 저장하는 허용은 없다.
+
+**읽기**
+
+- 승인된 `tools/call`만 `WebReadingService`로 한 번 읽는다.
+- 주소 조건은 다음과 같다.
+  - 공개 http(s)만 허용한다.
+  - **주소 안의 가명 토큰은 되돌리지 않는다.** 토큰이 보이면 도구 오류로 돌려준다.
+  - 이동을 마친 최종 호스트가 승인한 호스트와 다르면 본문을 쓰지 않는다.
+- 로그인이 필요하면 "로그인 필요"를 모델에 그대로 돌려준다. 이번 버전에서는 카드 안에서 다시 시도하지 않는다.
+
+**보내는 내용**
+
+- 앞 **12,000자**만 쓴다. 사용자 메시지를 바로 보낼 수 있는 한도와 같다.
+- 같은 실행의 금고와 NER로 가명처리한다.
+- 가명처리가 시간 안에 끝나지 않거나 토큰 모양의 텍스트 때문에 실패하면 보내지 않는다. 이때는 도구 오류로 돌려주고 실행은 계속된다.
+- 사용자는 바이트가 아니라 주소를 승인한다. 보낸 가명처리본은 실행의 **전송 내용**에서 볼 수 있다.
+
+**제한**
+
+- 한 실행에서 승인 요청은 5번까지다. 거부도 횟수에 포함한다.
+- 한 번에 하나만 처리한다. 동시에 들어온 두 번째 호출은 "한 번에 한 페이지만" 도구 오류로 돌려준다.
+- 셸·다른 MCP·사용자 스킬은 계속 끈다.
+
+**시간 제한**
+
+- 승인을 기다리는 동안 채팅 실행 제한(120초)을 멈춘다.
+- 금고 유효 시간은 승인 대기만큼 늘리되, 실행 시작 후 10분을 넘지 않는다.
+
+**저장**
+
+- 페이지 본문은 방 기록(프롬프트)에 넣지 않는다. 다음 턴의 최근 대화로 다시 보내지 않기 위해서다.
+- 실행 화면에는 "페이지 읽음 · 호스트 · 글자 수"만 남긴다.
+
+**도구가 없는 실행기**
+
+Codex나 실시간 입력이 아닌 Claude Code에서 "ego browser"·"브라우저로"를 쓰면 다음을 안내한다. "이 실행기는 브라우저를 직접 열 수 없습니다. 주소를 붙여 넣으면 이 기기에서 읽어 첨부합니다."
+
+**알려진 한계**
+
+실시간 입력은 Claude Code 2.1.332 macOS arm64에서만 켜진다. Claude Code가 자동 업데이트되면 도구가 사라지고 위 안내로 돌아간다. 실행 환경 점검에 이 상태를 표시한다.
+
+### 수용 기준
+
+1. Claude Code 방에서 "ego browser로 https://example.com 내용 요약해줘"를 보낸다. 승인 카드에 전체 주소가 보이고 포커스는 작성란에 남는다.
+2. **읽기 허용**을 누르면 카드가 `읽는 중 → 읽음(글자 수)`로 바뀌고 응답이 그 내용을 반영한다. 전송 내용에는 가명처리본이 보인다.
+3. **거부**하거나 60초가 지나면 모델은 거부를 받고 실행은 정상 종료한다.
+4. 승인 대기 중 **중지**하면 실행이 중단되고 브라우저는 열리지 않는다.
+5. 6번째 요청, 동시 요청, 가명 토큰이 든 주소, 내부망 주소는 브라우저를 열지 않고 도구 오류로 끝난다.
+
+## 3. 동의 기반 사용 통계(데스크톱, 마지막 단계)
+
+### 결정
+
+GA 스크립트는 앱 화면에 넣지 않는다. 동의한 설치에서만 백엔드가 GA4 Measurement Protocol로 허용 목록의 이벤트를 보낸다. ADR 0022에 기록하고 [ADR 0001](../adr/0001-local-only-runtime.md)과 AGENTS.md "Desktop changes"를 고친다. 프로젝트가 정한 제3자 자동 전송은 이번이 처음이다.
+
+**동의와 식별자**
+
+- 계정이 아니라 **설치** 단위다.
+- 앱 데이터 폴더의 `analytics.json`에 `consent`(`granted`/`denied`), 무작위 `client_id`, 동의 시각을 둔다.
+- 철회하면 `client_id`를 지우고 대기 중인 전송을 버린다.
+- 기본은 미정이며, 미정이면 보내지 않는다.
+
+**동의 문구에 넣을 것**
+
+- 보내는 항목
+- Google이 접속 IP를 볼 수 있다는 점
+- 국외 이전(Google, 미국)
+- 철회해도 이미 보낸 데이터는 Google 정책에 따른다는 점
+
+**설정 위치**
+
+- 설정 → 실행 환경 **사용 통계** 스위치(구현 때 기기 설정이 모인 실행 환경으로 옮김)
+- 새 프로필의 시작 가이드 마지막 단계의 선택 체크박스(기본 해제)
+- 웹 화면과 `localStorage` 경로는 두지 않는다.
+- 웹 쿠키 배너의 분석 토글 기본값이 켜짐이라 유효한 동의가 아니다. 이 기본값은 끔으로 바로 고친다.
+
+**이벤트**
+
+| 이벤트 | 값 |
+| --- | --- |
+| `app_open` | `app_version`, `platform`. 백엔드 시작 시 보낸다. |
+| `page_view` | 서버의 경로 템플릿 목록과 맞는 값만. 원래 경로는 받지 않는다. |
+| `runner_connected` | `engine` |
+| `attachment_added` | `kind`, `count` |
+| `agent_page_read` | `result` |
+| `document_approved` | 없음 |
+| `schedule_created` | `kind` |
+
+- 러너·문서·예약·페이지 읽기 이벤트는 백엔드에서 만든다.
+- 모든 이벤트에 `session_id`와 `engagement_time_msec`를 넣는다.
+
+**설정 주입**
+
+- `ANALYTICS_MEASUREMENT_ID`와 `ANALYTICS_API_SECRET`은 정식 패키지 빌드에만 넣는다. 런타임 설정 파일이다.
+- 테스트 빌드(`release-installers`의 `-test`)와 개발 환경은 끈다.
+- 앱에 든 API secret은 추출될 수 있어 가짜 이벤트를 막지 못한다. ADR에 적는다.
+- 설정이 없으면 동의 UI도 숨긴다.
+
+**사람이 할 일**
+
+GA4 속성을 만들고 측정 ID와 Measurement Protocol API secret을 발급한다.
+
+### 수용 기준
+
+1. 미정·거부 상태에서는 외부 요청이 0건이다.
+2. 동의하면 허용 목록의 이벤트·필드만 간다. 목록 밖 값은 거부한다.
+3. 철회하면 대기 중인 전송을 버리고 `client_id`를 지운다.
+4. 설정이 없는 빌드에는 동의 UI가 없다.
+
+## 4. 브라우저 안정화(완료한 범위)
+
+- **실패 이유:** 실패 수집에 이유 코드를 붙인다(`timeout`, `no_profile`, `browser_unreachable`, `space_gone`, `chrome_start`, `exit` 등).
+- **진단 기록:** 오류 출력 끝 2KB를 앱 데이터 폴더 `logs/browser.log`(256KB 순환, 개인정보 필터)에 남긴다. 패키지 앱은 백엔드 stderr를 버리기 때문이다.
+- **채팅 안내:** 채팅 페이지 읽기는 시간 초과·프로필 없음·브라우저 시작 실패를 구분해 안내한다.
+- **마감과 종료:** 각 수집에 50초보다 먼저 끝나는 마감을 넘긴다. Chrome 호스트 시작(12초)도 그 안에서 기다린다. 시간이 넘으면 하위 프로세스 그룹을 종료한다.
+- **실행 환경 점검:** `ego-browser --version`을 실행해 업데이트 뒤 깨진 설치를 구분한다. 브라우저를 띄우는 `profiles()`는 점검에서 부르지 않는다.
+- **남은 일:** 읽기 시점 대기와 로그인 감지 범위 조정은 실제 실패 기록이 쌓이면 범위를 정한다.
+
+## 5. Antigravity CLI(`agy`) 실행기와 추가 요청(2026-12-02)
+
+### 추가 요청과 결정
+
+1. **작성란 포커스:** 입력칸 테두리 대신 작성란 전체를 옅게 강조한다. 완료.
+2. **가명 복원:** 모델이 토큰을 `**P1#ab**`, `[**P1#ab**]`, `\[P1#ab\]`처럼 Markdown으로 바꾸면 실행이 실패했다. 발급한 토큰의 안쪽이 그대로면 복원한다. 완료.
+3. **터미널 재연결:** 연결을 해제한 뒤 **터미널에서 연결** 한 번으로 공식 로그인 명령을 연다. 완료.
+4. **`agy` 실행기:** 세 번째 일반 채팅 실행기로 붙인다. 완료, [ADR 0023](../adr/0023-antigravity-cli-runner.md).
+
+### `agy` 실측(1.5.20, 1.5.21에서 재확인)
+
+| 항목 | 결과 |
+| --- | --- |
+| 출력 | `--print --output-format stream-json`이 `init`(모델) → `step_update`(`agent_response`의 `text_delta`, `tool` 단계) → `result`(`status`, `response`)를 낸다. |
+| 모델 | `agy models`가 `id<TAB>이름`을 준다. `gemini-4-neon-low`처럼 노력 수준이 붙은 ID는 `--effort`와 함께 쓸 수 없다. 기본 ID(`gemini-4-neon`) + `--effort low`는 동작한다. |
+| 인증 | 로그인 정보가 `~/.gemini/antigravity-cli`와 키체인에 함께 있다. 임시 `HOME`에서는 로그인되지 않는다. 로그인 전에는 `agy models`가 "Please sign in"을 낸다. 로그인은 `agy`를 인수 없이 터미널에서 실행해 한다. |
+| 도구 차단 | `--settings`는 `permissions`, `enableTerminalSandbox`만 받는다. `permissions.deny: ["*"]`는 파일을 읽었다(실패). `deny: ["read_file(*)", "read_file(/)", "write_file(*)", "command(*)", "mcp(*)", "read_url(*)"]`로는 파일 읽기·웹 열기·셸 실행 시도에서 도구 호출이 0건이었고 카나리아도 노출되지 않았다. |
+| 기타 | `--mode plan`은 `--disable-slash-commands`와 함께면 효과가 없다고 경고한다. 사용자 훅(`hooks.json`)과 `GEMINI.md`를 끄는 설정은 없다. 대화 기록은 `agy`가 자체 폴더에 남긴다. |
+
+### 결정
+
+- **실행:** `agy`를 Codex·Claude Code와 같은 비실시간 경로로 실행한다.
+  - 사용하는 인수: `--print=<가명처리본>`, `--output-format stream-json`, `--disable-slash-commands`, 위 거부 규칙의 `--settings`, `--print-timeout`
+  - 환경 변수는 POOKA의 제한된 CLI 환경을 쓴다.
+- **도구 시도 처리:** `tool` 단계가 하나라도 보이면 실행을 중단한다.
+- **모델:** 노력 수준 접미사를 묶어 모델 하나와 노력 수준 목록으로 보인다. 실행할 때는 `--model <기본 ID> --effort <수준>`을 쓴다.
+- **연결:** 앱 안 로그인 명령이 없으므로 **터미널에서 연결**(인수 없는 `agy`)만 둔다. 연결 해제 명령도 없어 버튼을 두지 않는다.
+- **알려진 한계(ADR에 기록):**
+  - 사용자 훅과 `GEMINI.md`가 실행에 적용될 수 있다. POOKA의 제한된 환경 변수에서는 Orca 상태 훅이 동작하지 않는다.
+  - 가명처리한 대화가 `agy` 대화 기록에 남는다.
+  - 실시간 입력과 페이지 읽기 도구는 지원하지 않는다.
+
+## 작업 순서와 검증
+
+1. 완료: CI `harness`와 스모크 기대값 수정, 브라우저 진단.
+2. 진행: Claude 도구 v1. 금고 연장, 실시간 경로의 SDK MCP, 승인 카드, 도구가 없는 실행기 안내 순서다.
+3. 마지막: 사용 통계와 ADR 0022.
+4. 각 단계마다 관련 백엔드 테스트, `ruff`, 프런트엔드 `type-check`·`lint`·`test:run`, 관련 E2E를 실행한다.
+5. 실행기 도구는 가짜 CLI로 승인·거부·시간 초과·동시 호출을 확인한다. 실제 Claude Code 실시간 경로로 example.com을 한 번 확인하며, 이때 사용자 계정 사용량을 쓴다.
+
+## 조사 근거
+
+- **실행기:**
+  - `backend/pipeline/runtime/cli.py`: `_claude` 인수, 실시간 `ClaudeContinuation`, `ClaudeQuestion.parse`의 `can_use_tool` 처리, Codex 턴 루프의 서버 요청 거부
+  - `backend/app/services/protected_runtime/cli.py`: `_RUN_SECONDS = 120`, `anext` 주위의 `timeout_at`
+  - `backend/pipeline/privacy/document.py`: 금고 `ttl=180`
+- **브라우저:** `backend/app/services/monitoring/browser.py`, `read-page.mjs`, `chrome-client.mjs`, `backend/app/services/web_reading.py`, `backend/app/services/protected_runtime/doctor.py`
+- **통계:**
+  - `frontend/src/components/marketing/cookie-banner.tsx`: 분석 토글 기본 켜짐, 데스크톱에서 숨김
+  - `desktop/main.cjs`: 앱 주소 밖 요청 취소
+  - `desktop/runtime.cjs`: 백엔드 stderr 폐기

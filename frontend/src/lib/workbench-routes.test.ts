@@ -24,7 +24,9 @@ describe("authenticated workbench forwarding", () => {
     ).toBeUndefined();
   });
   it("lets the app connect and disconnect only the supported CLI accounts", () => {
-    for (const engine of ["codex", "claude"]) {
+    for (const engine of ["codex", "claude", "agy"]) {
+      const terminal = ["runtime", "cli-accounts", engine, "terminal"];
+      expect(workbenchBackendPath("POST", terminal)).toBe("/api/v1/" + terminal.join("/"));
       const login = ["runtime", "cli-accounts", engine, "login"];
       for (const method of ["GET", "POST", "DELETE"]) {
         expect(workbenchBackendPath(method, login)).toBe("/api/v1/" + login.join("/"));
@@ -38,6 +40,12 @@ describe("authenticated workbench forwarding", () => {
       "/api/v1/runtime/cli-accounts/claude/login/code",
     );
     expect(workbenchBackendPath("POST", ["runtime", "cli-accounts", "codex", "login", "code"])).toBeUndefined();
+  });
+  it("lets the app read and set the device's usage-statistics choice", () => {
+    expect(workbenchBackendPath("GET", ["analytics"])).toBe("/api/v1/analytics");
+    expect(workbenchBackendPath("PUT", ["analytics"])).toBe("/api/v1/analytics");
+    expect(workbenchBackendPath("POST", ["analytics", "page-views"])).toBe("/api/v1/analytics/page-views");
+    expect(workbenchBackendPath("DELETE", ["analytics"])).toBeUndefined();
   });
   it("exposes room schedule posts read-only", () => {
     const path = ["conversations", id, "monitors", "posts"];

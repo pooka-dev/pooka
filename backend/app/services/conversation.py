@@ -234,7 +234,7 @@ class ConversationService:
             item = selected.get(row.id)
             engine = engines.get(row.id)
             activity = RoomActivity(
-                engine=engine if engine in ("claude", "codex") else None,
+                engine=engine if engine in ("claude", "codex", "agy") else None,
                 attention=item.kind if item else None,
                 changed_cells=item.changed_cells if item else 0,
             )

@@ -1,0 +1,99 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { StatusWidget, type StatusTone } from "@/components/chat/status-widget";
+import { Button } from "@/components/ui/button";
+import type { CliPageReadData, CliPageRequestData } from "@/lib/cli-agui";
+import { useWorkspaceText } from "@/lib/workspace-copy";
+
+function host(url: string) {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+/** Asks the user before Claude Code reads a page. Focus stays in the composer until they act. */
+export function CliPageRequest({ request, endpoint, disabled, onDecided }: {
+  request: CliPageRequestData;
+  endpoint: string;
+  disabled: boolean;
+  onDecided: () => void;
+}) {
+  const ui = useWorkspaceText();
+  const [error, setError] = useState("");
+  const [waiting, setWaiting] = useState(false);
+  const sending = useRef(false);
+
+  async function decide(allow: boolean) {
+    if (disabled || sending.current) return;
+    sending.current = true;
+    setWaiting(true);
+    setError("");
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ request: request.id, allow }),
+      });
+      const result = await response.json();
+      if (!response.ok || result.decided !== true) {
+        throw new Error(typeof result.detail === "string" ? result.detail : ui("결정을 전달하지 못했습니다."));
+      }
+      onDecided();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : ui("결정을 전달하지 못했습니다."));
+    } finally {
+      sending.current = false;
+      setWaiting(false);
+    }
+  }
+
+  return (
+    <StatusWidget kind="page-request" tone="attention" title={ui("Claude Code가 이 페이지를 읽으려 합니다")}
+      meta={ui("내 브라우저 · 한 번만 읽기")}
+      detail={ui("허용하면 이 기기의 브라우저에서 한 번 읽고, 개인정보를 가명처리한 본문 앞 12,000자만 보냅니다. {0}초 안에 답하지 않으면 읽지 않습니다.", [request.seconds])}
+      code={request.url}
+      action={<>
+        <Button type="button" size="compact" disabled={disabled || waiting} onClick={() => void decide(true)}>
+          {ui("읽기 허용")}
+        </Button>
+        <Button type="button" size="compact" variant="outline" disabled={disabled || waiting}
+          onClick={() => void decide(false)}>{ui("거부")}</Button>
+        {error && <p role="alert" className="text-status-danger text-meta w-full">{error}</p>}
+      </>} />
+  );
+}
+
+const outcome: Record<CliPageReadData["status"], { tone: StatusTone; title: string }> = {
+  reading: { tone: "progress", title: "페이지 읽는 중" },
+  read: { tone: "success", title: "페이지 읽음" },
+  login: { tone: "attention", title: "로그인 필요" },
+  error: { tone: "danger", title: "페이지를 읽지 못함" },
+  refused: { tone: "danger", title: "읽지 않은 주소" },
+};
+
+/** What each approved or refused page read sent, so the user can see the masked text afterwards. */
+export function CliPageReads({ pages }: { pages: CliPageReadData[] }) {
+  const ui = useWorkspaceText();
+  return (
+    <div className="grid gap-1" aria-label={ui("에이전트 페이지 읽기")}>
+      {pages.map((page) => {
+        const { tone, title } = outcome[page.status];
+        const size = page.chars === undefined ? "" : ui(page.truncated ? "{0}자 · 앞부분만" : "{0}자", [page.chars]);
+        return (
+          <StatusWidget key={page.id} kind={`page-${page.status}`} tone={tone}
+            title={[ui(title), size].filter(Boolean).join(" · ")}
+            meta={host(page.url)} detail={page.message ? ui(page.message) : undefined}
+            action={page.preview ? (
+              <details className="text-meta w-full">
+                <summary className="cursor-pointer">{ui("보낸 내용 보기")}</summary>
+                <pre className="bg-muted mt-1 max-h-48 overflow-auto rounded-md p-2 whitespace-pre-wrap wrap-anywhere">{page.preview}</pre>
+              </details>
+            ) : undefined} />
+        );
+      })}
+    </div>
+  );
+}

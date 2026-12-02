@@ -1,5 +1,6 @@
 "use client";
 
+import { SquareTerminal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { CliAccountEngine } from "@/api/cli-accounts";
 import { Button } from "@/components/ui/button";
@@ -11,8 +12,11 @@ import { cn } from "@/lib/utils";
 import { Notice, safeLink, type RuntimeInfo } from "./shared";
 
 export function isCliAccount(id: string): id is CliAccountEngine {
-  return id === "codex" || id === "claude";
+  return id === "codex" || id === "claude" || id === "agy";
 }
+
+/** Antigravity CLI has no separate sign-in or sign-out command, so it connects only in the terminal. */
+const terminalOnly = (id: CliAccountEngine) => id === "agy";
 
 /**
  * Connects one installed CLI to the user's subscription account. The CLI's own sign-in opens the
@@ -27,6 +31,8 @@ export function CliConnect({ runtime, allowDisconnect = false, className }: {
   const account = useCliAccount(runtime.id);
   const [confirming, setConfirming] = useState(false);
   const [code, setCode] = useState("");
+  // After the terminal opens, check the doctor every 5 s for up to 5 minutes.
+  const [terminalSince, setTerminalSince] = useState<number>();
   const connectButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const disconnectButton = useRef<HTMLButtonElement>(null);
@@ -35,8 +41,18 @@ export function CliConnect({ runtime, allowDisconnect = false, className }: {
   const signInUrl = waiting ? safeLink(login.url) : undefined;
   const installUrl = safeLink(runtime.install_url);
   const unsupported = runtime.protocol === "unsupported";
+  const inApp = !terminalOnly(runtime.id);
   const busy = account.start.isPending || account.cancel.isPending || account.submitCode.isPending
-    || account.disconnect.isPending;
+    || account.terminal.isPending || account.disconnect.isPending;
+  const { recheck } = account;
+  useEffect(() => {
+    if (terminalSince === undefined || runtime.available) return;
+    const timer = window.setInterval(() => {
+      if (Date.now() - terminalSince > 5 * 60_000) setTerminalSince(undefined);
+      else void recheck();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [terminalSince, runtime.available, recheck]);
   // The replacing button renders after the query update, so focus moves once it exists.
   const focusNext = useRef<{ current: HTMLButtonElement | null } | null>(null);
   const focusSoon = (target: { current: HTMLButtonElement | null }) => { focusNext.current = target; };
@@ -51,6 +67,7 @@ export function CliConnect({ runtime, allowDisconnect = false, className }: {
   if (waiting) message = ui("브라우저에서 {0} 로그인을 마치면 자동으로 연결됩니다.", [runtime.label]);
   else if (runtime.available) message = ui("계정 연결됨");
   else if (!runtime.installed || unsupported) message = runtime.detail ? ui(runtime.detail) : ui("미감지");
+  else if (terminalSince !== undefined) message = ui("터미널에서 {0} 로그인을 마치면 자동으로 확인합니다.", [runtime.label]);
   else if (login?.state === "failed" && login.detail) message = ui(login.detail);
   else message = ui("{0} 계정 연결이 필요합니다.", [runtime.label]);
 
@@ -72,17 +89,28 @@ export function CliConnect({ runtime, allowDisconnect = false, className }: {
             </Button>
           </>
         ) : runtime.available ? (
-          allowDisconnect && (
+          allowDisconnect && (inApp ? (
             <Button ref={disconnectButton} type="button" size="compact" variant="ghost" disabled={busy}
               onClick={() => { account.disconnect.reset(); setConfirming(true); }}>
               {ui("연결 해제")}
             </Button>
-          )
+          ) : (
+            <span className="text-meta text-muted-foreground">{ui("{0}의 로그인 해제는 {0}에서 직접 하세요.", [runtime.label])}</span>
+          ))
         ) : runtime.installed && !unsupported ? (
-          <Button ref={connectButton} type="button" size="compact" variant="outline" disabled={busy}
-            onClick={() => account.start.mutate(undefined, { onSuccess: () => focusSoon(cancelButton) })}>
-            {login?.state === "failed" ? ui("다시 연결") : ui("{0} 연결", [runtime.label])}
-          </Button>
+          <>
+            {inApp && (
+              <Button ref={connectButton} type="button" size="compact" variant="outline" disabled={busy}
+                onClick={() => account.start.mutate(undefined, { onSuccess: () => focusSoon(cancelButton) })}>
+                {login?.state === "failed" ? ui("다시 연결") : ui("{0} 연결", [runtime.label])}
+              </Button>
+            )}
+            <Button type="button" size="compact" variant={inApp ? "ghost" : "outline"} disabled={busy}
+              title={ui("운영체제 터미널을 열고 {0}의 공식 로그인 명령을 실행합니다.", [runtime.label])}
+              onClick={() => account.terminal.mutate(undefined, { onSuccess: () => setTerminalSince(Date.now()) })}>
+              <SquareTerminal aria-hidden="true" />{ui("터미널에서 연결")}
+            </Button>
+          </>
         ) : installUrl && (
           <a href={installUrl} target="_blank" rel="noreferrer"
             className="text-link focus-visible:outline-ring underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2">

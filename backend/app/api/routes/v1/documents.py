@@ -36,6 +36,7 @@ from app.schemas.documents import (
     WorkspaceWorkbookImport,
     WorkspaceWorkbookRead,
 )
+from app.services.analytics import track
 from app.services.documents import DocumentService, editor
 from app.services.kordoc import render_hancom_page
 from app.services.monitoring.notice_review import NoticeChanged
@@ -181,7 +182,9 @@ async def preview_text_review(
 @router.post("/runs/{run_id}/approve", response_model=RunRead)
 async def approve(run_id: UUID, body: RunApprove, service: Service) -> Any:
     try:
-        return await service.approve(run_id, body)
+        approved = await service.approve(run_id, body)
+        track("document_approved")
+        return approved
     except NoticeChanged as exc:
         # A normal response lets the session commit the hold and invalidate the stale copy.
         return JSONResponse(

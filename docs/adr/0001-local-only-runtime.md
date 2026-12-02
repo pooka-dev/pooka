@@ -19,4 +19,6 @@ pooka의 주 흐름은 사용자 기기의 문서와 브라우저 세션을 활�
 
 데스크톱 실행과 패키징은 Electron으로 운영한다. [macOS WebKit 후보의 검토와 종료](0010-macos-system-webkit.md)
 
+2026-12-02부터 사용자가 켠 설치에 한해 허용 목록의 사용 통계를 GA4로 보낸다. 앱 화면은 외부 스크립트 없이 그대로 두고 백엔드가 전송한다. [ADR 0022](0022-opt-in-usage-statistics.md)
+
 [제품 목표](../product-plan.md#제품-목표) · [현재 사양](../specs/README.md)
