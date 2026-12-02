@@ -11,10 +11,12 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.core.exceptions import BadRequestError, ExternalServiceError
+from app.services.monitoring.browser import Capture
 from app.services.protected_runtime import cli, doctor
 from app.services.protected_runtime.live_input import (
     FollowupInput,
     PageDecision,
+    PageLogin,
     find_input,
 )
 from tests import test_agent_page_tool as claude_pages
@@ -91,7 +93,7 @@ def synthetic_codex(
     return binary, wire
 
 
-async def run_codex(binary: Path, room: UUID, decide, *, owner: UUID | None = None):
+async def run_codex(binary: Path, room: UUID, decide, *, owner: UUID | None = None, login=None):
     owner = owner or uuid4()
     request = cli.CliRequest(
         engine="codex",
@@ -114,6 +116,8 @@ async def run_codex(binary: Path, room: UUID, decide, *, owner: UUID | None = No
                 run = UUID(item["run"])
             if item["type"] == "page_request":
                 await decide(find_input(owner, room, run), item["request"])
+            if item["type"] == "page_read" and item["page"].get("waiting") and login:
+                await login(find_input(owner, room, run), item["page"])
     return seen
 
 
@@ -268,3 +272,73 @@ async def test_the_doctor_turns_on_the_codex_page_tool_from_0_172(monkeypatch) -
             AsyncMock(side_effect=[(0, version), (0, "stdio://"), (1, "Not logged in")]),
         )
         assert (await doctor._cli("codex")).page_tool is expected
+
+
+async def allow(live, request):
+    await live.decide_page(PageDecision(request=request["id"], allow=True))
+
+
+@pytest.mark.anyio
+async def test_a_page_that_needs_a_sign_in_waits_for_the_user_and_is_read_again(
+    tmp_path, chat_db, browser
+) -> None:
+    browser.side_effect = [
+        Capture("WAITING_AUTH", space=3),
+        Capture("COLLECTED", f"회원 {NAME} 전용 공지", final_url="https://example.com/events"),
+    ]
+    binary, wire = synthetic_codex(tmp_path, [{"arguments": {"url": "https://example.com/events"}}])
+    waits = []
+
+    async def signed_in(live, page):
+        waits.append(page)
+        with pytest.raises(BadRequestError):
+            live.resolve_login(PageLogin(request="another", retry=True))
+        live.resolve_login(PageLogin(request=page["id"], retry=True))
+
+    seen = await run_codex(binary, chat_db, allow, login=signed_in)
+
+    assert [(page["status"], page["need"], page["seconds"]) for page in waits] == [
+        ("login", "login", cli.PAGE_LOGIN_SECONDS)
+    ]
+    assert browser.await_count == 2
+    first, again = browser.await_args_list
+    # The read after the sign-in reuses the handed-over tab.
+    assert again.args[0] == first.args[0] and again.args[3] == 3 and first.args[3] is None
+    statuses = [item["page"]["status"] for item in seen if item["type"] == "page_read"]
+    assert statuses == ["reading", "login", "reading", "read"]
+    sent = [json.loads(line) for line in wire.read_text().splitlines()]
+    page = next(row["result"] for row in sent if row.get("id") == 100)
+    assert page["success"] and NAME not in page["contentItems"][0]["text"]
+
+
+@pytest.mark.anyio
+async def test_an_unanswered_sign_in_tells_the_runner_and_the_run_finishes(
+    tmp_path, chat_db, browser, monkeypatch
+) -> None:
+    monkeypatch.setattr(cli, "PAGE_LOGIN_SECONDS", 0.2)
+    browser.return_value = Capture("WAITING_AUTH", space=3)
+    binary, _ = synthetic_codex(tmp_path, [{"arguments": {"url": "https://example.com/events"}}])
+
+    seen = await run_codex(binary, chat_db, allow)
+
+    assert browser.await_count == 1
+    final = [item["page"] for item in seen if item["type"] == "page_read"][-1]
+    assert final["status"] == "login" and "waiting" not in final
+    assert "error: 이 페이지는 로그인이 필요한데" in answer(seen)
+    assert seen[-1]["type"] == "done"
+
+
+@pytest.mark.anyio
+async def test_no_sign_in_wait_when_the_run_vault_is_about_to_expire(
+    tmp_path, chat_db, browser, monkeypatch
+) -> None:
+    monkeypatch.setattr(cli, "RUN_VAULT_LIMIT", 80.0)
+    browser.return_value = Capture("WAITING_AUTH", space=3)
+    binary, _ = synthetic_codex(tmp_path, [{"arguments": {"url": "https://example.com/events"}}])
+
+    seen = await run_codex(binary, chat_db, allow)
+
+    assert not [
+        item for item in seen if item["type"] == "page_read" and item["page"].get("waiting")
+    ]
+    assert "error: 이 페이지는 로그인이 필요한데" in answer(seen)

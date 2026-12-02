@@ -17,6 +17,11 @@ export type CliPageReadData = {
   truncated?: boolean;
   preview?: string;
   message?: string;
+  /** The runner's tool call waits while the user signs in to this page in `browser`. */
+  waiting?: boolean;
+  seconds?: number;
+  browser?: PageBrowser;
+  need?: "login" | "captcha";
 };
 
 const PAGE_STATUSES = new Set(["reading", "read", "login", "error", "refused"]);
@@ -133,6 +138,9 @@ export function cliEventStream(
               ...(page.truncated === true ? { truncated: true } : {}),
               ...(typeof page.preview === "string" ? { preview: page.preview } : {}),
               ...(typeof page.message === "string" ? { message: page.message } : {}),
+              ...(page.waiting === true && typeof page.seconds === "number" ? { waiting: true, seconds: page.seconds } : {}),
+              ...(isPageBrowser(page.browser) ? { browser: page.browser } : {}),
+              ...(page.need === "login" || page.need === "captcha" ? { need: page.need } : {}),
             },
           });
           return;

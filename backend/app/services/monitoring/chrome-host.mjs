@@ -94,6 +94,9 @@ async function captureOnce(input) {
         "Page.addScriptToEvaluateOnNewDocument", { source: QUIET_PERMISSIONS },
       ));
       await page.goto(input.url, { waitUntil: "load", timeout: 15000 });
+    } else if (input.mode === "chat" && page.url() !== input.url) {
+      // After a sign-in a chat read opens the requested page in the same tab, then closes it.
+      await page.goto(input.url, { waitUntil: "load", timeout: 15000 });
     }
     const result = await read(page, input);
     if (result.status === "WAITING_AUTH" || result.status === "WAITING_CAPTCHA") {

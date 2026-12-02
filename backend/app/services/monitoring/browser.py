@@ -84,6 +84,7 @@ async def capture_page(
     skip_captcha: bool = False,
     chrome_owner: UUID | None = None,
     chat: bool = False,
+    ego_profile: str | None = None,
 ) -> Capture:
     request = {
         "run": str(run_id),
@@ -94,6 +95,7 @@ async def capture_page(
         "responseScope": response_scope,
         "deadline": int((time.time() + CAPTURE_TIMEOUT - _CHILD_MARGIN) * 1000),
         **({"mode": "chat"} if chat else {}),
+        **({"profile": ego_profile} if ego_profile else {}),
     }
     if chrome_owner is not None:
         return await _chrome_request(chrome_owner, request, response_scope, skip_captcha)

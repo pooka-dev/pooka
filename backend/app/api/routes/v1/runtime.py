@@ -13,6 +13,7 @@ from app.api.deps import ConversationSvc, CurrentUser, DBSession, DBWriteSession
 from app.core.exceptions import NotFoundError, ValidationError
 from app.db.models.conversation import Conversation
 from app.db.session import get_db_context
+from app.schemas.browser_profile import BrowserProfiles, ProfileChoice, ProfileImport
 from app.schemas.runtime import (
     CliAccountStatus,
     CliEngine,
@@ -25,6 +26,7 @@ from app.schemas.runtime import (
 )
 from app.services.analytics import track
 from app.services.monitoring.browser import open_chrome_profile
+from app.services.monitoring.profiles import BrowserProfileService
 from app.services.protected_runtime import (
     AliasChoice,
     CliAccountService,
@@ -66,6 +68,7 @@ from app.services.protected_runtime.live_input import (
     FollowupReceipt,
     PageDecision,
     PageDecisionReceipt,
+    PageLogin,
     find_input,
 )
 from app.services.web_reading import WebReadingService
@@ -82,6 +85,21 @@ async def chrome_profile(user: CurrentUser) -> dict[str, str]:
             message="Chrome 업무 프로필을 열지 못했습니다. Chrome 설치를 확인하세요."
         )
     return {"status": result.status}
+
+
+@router.get("/browser-profiles", response_model=BrowserProfiles)
+async def browser_profiles(user: CurrentUser, db: DBSession) -> Any:
+    return await BrowserProfileService(db).read(user.id)
+
+
+@router.put("/browser-profile", response_model=BrowserProfiles)
+async def choose_browser_profile(body: ProfileChoice, user: CurrentUser, db: DBSession) -> Any:
+    return await BrowserProfileService(db).choose(user.id, body)
+
+
+@router.post("/browser-profiles/import", response_model=BrowserProfiles)
+async def import_browser_profile(body: ProfileImport, user: CurrentUser, db: DBSession) -> Any:
+    return await BrowserProfileService(db).import_profile(user.id, body)
 
 
 @router.get("/doctor", response_model=DoctorReport)
@@ -319,6 +337,18 @@ async def cli_page_decision(
 ) -> Any:
     await _owner(room, user, conversations)
     return await find_input(user.id, room, run).decide_page(body)
+
+
+@router.post("/rooms/{room}/cli-runs/{run}/page-logins", response_model=PageDecisionReceipt)
+async def cli_page_login(
+    room: UUID,
+    run: UUID,
+    body: PageLogin,
+    user: CurrentUser,
+    conversations: ConversationSvc,
+) -> Any:
+    await _owner(room, user, conversations)
+    return find_input(user.id, room, run).resolve_login(body)
 
 
 @router.post("/rooms/{room}/cli-runs/{run}/answer", response_model=FollowupReceipt)

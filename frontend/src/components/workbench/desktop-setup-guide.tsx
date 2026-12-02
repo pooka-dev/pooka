@@ -1,6 +1,7 @@
 "use client";
 
 import { MonitorBrowserSelect, type MonitorBrowser } from "./monitor-browser";
+import { BrowserProfileSettings } from "./browser-profiles";
 import { CliConnect, isCliAccount } from "./cli-connect";
 import { UsageStatisticsNote } from "@/components/settings/usage-statistics";
 import { useAnalytics } from "@/domain/analytics/use-analytics";
@@ -68,6 +69,7 @@ export function DesktopSetupGuide({ settings = false }: { settings?: boolean }) 
         ? ui("웹 예약에는 ego lite를 권장합니다. 새 브라우저 프로필에서는 업무 사이트마다 처음 한 번 직접 로그인하세요. 로그인이 만료되면 해당 회차가 기다립니다.")
         : ui("이 컴퓨터에 Claude Code, Codex 또는 Antigravity CLI를 설치한 뒤 연결을 누르고 사용 중인 계정으로 로그인하세요. 하나만 연결하면 채팅을 시작할 수 있습니다.")}</p>
       {browserStep && <MonitorBrowserSelect value={browser} onChange={setChoice} />}
+      {browserStep && browser === "ego-lite" && <BrowserProfileSettings />}
       {browserStep && analytics.status?.available && analytics.status.consent === null && (
         <div className="space-y-1">
           <label className="text-body flex items-start gap-2">

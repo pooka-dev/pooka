@@ -36,6 +36,8 @@ class User(Base, TimestampMixin):
     is_app_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     avatar_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     monitor_browser: Mapped[str] = mapped_column(default="ego-lite", server_default="ego-lite")
+    # The ego lite profile chosen in settings; None means ego lite's own default profile.
+    browser_profile: Mapped[str | None] = mapped_column(String(200), nullable=True)
     onboarding_completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
     @property

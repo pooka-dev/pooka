@@ -28,5 +28,6 @@
 | 0022 | [선택형 사용 통계(GA4 Measurement Protocol)](0022-opt-in-usage-statistics.md) | 채택 · 0001에 예외 추가 |
 | 0023 | [Antigravity CLI(`agy`) 일반 채팅 실행기](0023-antigravity-cli-runner.md) | 채택 · 0002에 실행기 추가 |
 | 0024 | [Codex 페이지 읽기 도구와 읽을 브라우저 선택](0024-codex-page-tool-and-browser-choice.md) | 채택 · 0021 범위 확장 |
+| 0025 | [사용자의 브라우저 세션으로 읽기: 프로필 선택·가져오기와 읽는 중 로그인](0025-user-browser-session.md) | 채택 · 0021 로그인 처리 변경 |
 
 새 결정은 다음 번호의 `NNNN-<slug>.md`에 날짜, 상태, 맥락, 선택지, 결정과 영향을 기록합니다. 이전 결정을 대체하면 두 ADR을 서로 연결합니다. 결정의 이력은 이곳에 모읍니다. 현재 동작과 검증 기준은 [사양](../specs/README.md)과 [검증 가이드](../testing.md), 진행 상태는 [현재 사양](../specs/README.md)에 둡니다.

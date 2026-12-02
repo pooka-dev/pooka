@@ -1,5 +1,4 @@
 // Only the serialized rule comes from the host. Page content is always data.
-const MONITOR_PROFILE_INDEX = 1; // One-based position in the ego-lite profile list.
 
 class Stage extends Error {
   constructor(reason) {
@@ -21,8 +20,13 @@ function beforeDeadline(step, reason) {
   ]).finally(() => clearTimeout(timer));
 }
 
+// The profile chosen in settings, or ego lite's own default profile with the user's sign-ins.
+// A chosen profile that no longer exists is not replaced by another person's profile.
 async function createMonitorSpace() {
-  const profile = (await beforeDeadline(profiles(), "browser_unreachable"))[MONITOR_PROFILE_INDEX - 1];
+  const list = await beforeDeadline(profiles(), "browser_unreachable");
+  const profile = input.profile
+    ? list.find((entry) => entry.id === input.profile)
+    : list.find((entry) => entry.isDefault === true) ?? list[0];
   if (typeof profile?.id !== "string" || !profile.id) throw new Stage("no_profile");
   return taskSpace("pooka " + input.run, { profileId: profile.id });
 }
@@ -56,6 +60,8 @@ try {
       page = active.label
         ? task.page(active.label)
         : await task.adopt(active.page);
+    // After a sign-in a chat read opens the requested page in the same tab, then closes it.
+    else if (input.mode === "chat") await beforeDeadline(page.goto(input.url), "timeout");
   }
   const result = await inspectPage(page, input);
   if (result.status === "WAITING_AUTH" || result.status === "WAITING_CAPTCHA") {

@@ -41,6 +41,17 @@ describe("authenticated workbench forwarding", () => {
     );
     expect(workbenchBackendPath("POST", ["runtime", "cli-accounts", "codex", "login", "code"])).toBeUndefined();
   });
+  it("lets the app choose and import the browser profile and answer a sign-in wait", () => {
+    expect(workbenchBackendPath("GET", ["runtime", "browser-profiles"])).toBe("/api/v1/runtime/browser-profiles");
+    expect(workbenchBackendPath("PUT", ["runtime", "browser-profile"])).toBe("/api/v1/runtime/browser-profile");
+    expect(workbenchBackendPath("POST", ["runtime", "browser-profiles", "import"])).toBe(
+      "/api/v1/runtime/browser-profiles/import",
+    );
+    expect(workbenchBackendPath("DELETE", ["runtime", "browser-profiles"])).toBeUndefined();
+    const id = "00000000-0000-4000-8000-000000000001";
+    const login = ["runtime", "rooms", id, "cli-runs", id, "page-logins"];
+    expect(workbenchBackendPath("POST", login)).toBe("/api/v1/" + login.join("/"));
+  });
   it("lets the app read and set the device's usage-statistics choice", () => {
     expect(workbenchBackendPath("GET", ["analytics"])).toBe("/api/v1/analytics");
     expect(workbenchBackendPath("PUT", ["analytics"])).toBe("/api/v1/analytics");

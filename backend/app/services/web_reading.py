@@ -18,7 +18,7 @@ from app.core.exceptions import ValidationError
 from app.schemas.monitor import MonitorBrowser
 from app.schemas.runtime import WebSourceRead, WebSourceReason, WebSourceStatus
 from app.services.monitoring.browser import capture_page
-from app.services.monitoring.service import default_browser
+from app.services.monitoring.service import default_browser, ego_profile
 
 _STATUSES: frozenset[str] = frozenset(get_args(WebSourceStatus))
 _REASONS: dict[str, WebSourceReason] = {
@@ -144,6 +144,7 @@ class WebReadingService:
         *,
         stay_on_host: bool = False,
         browser: MonitorBrowser | None = None,
+        resume: tuple[UUID, int] | None = None,
     ) -> WebSourceRead:
         """Read one page in `browser`, or the user's chosen browser.
 
@@ -155,13 +156,15 @@ class WebReadingService:
         _READING.add(owner)
         try:
             browser = browser or await default_browser(self.db, room)
+            run, space = resume or (uuid4(), None)
             capture = await capture_page(
-                uuid4(),
+                run,
                 target,
                 "body",
-                None,
+                space,
                 chat=True,
                 chrome_owner=owner if browser == "chrome" else None,
+                ego_profile=await ego_profile(self.db, owner) if browser == "ego-lite" else None,
             )
         finally:
             _READING.discard(owner)
@@ -184,4 +187,5 @@ class WebReadingService:
             text=capture.text if status == "COLLECTED" else None,
             truncated=capture.truncated,
             reason=reason if status == "BROWSER_ERROR" else None,
+            resume=(run, capture.space) if capture.space is not None else None,
         )

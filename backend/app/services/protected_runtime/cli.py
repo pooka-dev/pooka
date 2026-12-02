@@ -25,6 +25,8 @@ from app.schemas.runtime import CliEffort, CliEngine
 from app.services.analytics import track
 from app.services.protected_runtime.agent_pages import (
     PAGE_APPROVAL_SECONDS,
+    PAGE_LOGIN_ATTEMPTS,
+    PAGE_LOGIN_SECONDS,
     RUN_VAULT_LIMIT,
     address_problem,
     page_browsers,
@@ -445,14 +447,53 @@ async def stream_cli(
                                             "status": "reading",
                                         },
                                     )
+                                    browser_choice = live.page_browsers.pop(chunk.identifier, None)
                                     outcome = await read_for_agent(
                                         chunk.identifier,
                                         owner,
                                         room,
                                         chunk.url,
                                         live.mask_page,
-                                        live.page_browsers.pop(chunk.identifier, None),
+                                        browser_choice,
                                     )
+                                    for _ in range(PAGE_LOGIN_ATTEMPTS):
+                                        # The runner's tool call waits while the user signs in,
+                                        # only as long as the run's vault can still restore output.
+                                        wait = min(
+                                            PAGE_LOGIN_SECONDS,
+                                            vault.time_left(limit=RUN_VAULT_LIMIT) - 60,
+                                        )
+                                        if not outcome.login or wait < 30:
+                                            break
+                                        vault.keep_alive(wait + 60, limit=RUN_VAULT_LIMIT)
+                                        live.expect_login(chunk.identifier)
+                                        yield event(
+                                            "page_read",
+                                            page={
+                                                **outcome.event,
+                                                "waiting": True,
+                                                "seconds": int(wait),
+                                            },
+                                        )
+                                        if not await live.wait_login(chunk.identifier, wait):
+                                            break
+                                        yield event(
+                                            "page_read",
+                                            page={
+                                                "id": chunk.identifier,
+                                                "url": chunk.url,
+                                                "status": "reading",
+                                            },
+                                        )
+                                        outcome = await read_for_agent(
+                                            chunk.identifier,
+                                            owner,
+                                            room,
+                                            chunk.url,
+                                            live.mask_page,
+                                            browser_choice,
+                                            outcome.resume,
+                                        )
                                     async with live.lock:
                                         await live.channel.page_result(
                                             chunk, outcome.text, error=outcome.error

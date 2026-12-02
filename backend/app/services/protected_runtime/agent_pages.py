@@ -21,6 +21,9 @@ from app.services.protected_runtime.privacy import ProtectionError
 
 PAGE_TEXT_LIMIT = 12_000
 PAGE_APPROVAL_SECONDS = 60
+# While the user signs in, the runner's tool call stays open; then the page is read again.
+PAGE_LOGIN_SECONDS = 180
+PAGE_LOGIN_ATTEMPTS = 2
 # A run may wait on the user; the vault stays usable for at most this long after the run starts.
 RUN_VAULT_LIMIT = 600.0
 # Pseudonym tokens such as `[P1#4f2a]`. Restoring them into an address could send a real value
@@ -36,6 +39,10 @@ class PageOutcome:
     text: str
     error: bool
     event: dict[str, Any] = field(default_factory=dict)
+    # The page needs a sign-in or security check in the user's browser.
+    login: bool = False
+    # The tab handed to the user; the read after the sign-in reuses it.
+    resume: tuple[UUID, int] | None = None
 
 
 def address_problem(url: str, issued: Callable[[str], bool] = lambda _: False) -> str | None:
@@ -90,6 +97,7 @@ async def read_for_agent(
     url: str,
     mask: Any,
     browser: MonitorBrowser | None = None,
+    resume: tuple[UUID, int] | None = None,
 ) -> PageOutcome:
     """Read once in the user's browser and pseudonymize the text with the run's vault.
 
@@ -100,7 +108,7 @@ async def read_for_agent(
     try:
         async with get_db_context() as db:
             result = await WebReadingService(db).read(
-                room, owner, url, stay_on_host=True, browser=browser
+                room, owner, url, stay_on_host=True, browser=browser, resume=resume
             )
     except ValidationError as exc:
         return _failure(identifier, url, "error", exc.message)
@@ -111,13 +119,18 @@ async def read_for_agent(
     browser = "Chrome" if result.browser == "chrome" else "ego lite"
     if result.status in {"WAITING_AUTH", "WAITING_CAPTCHA"}:
         need = "로그인" if result.status == "WAITING_AUTH" else "보안 확인"
-        return _failure(
+        outcome = _failure(
             identifier,
             url,
             "login",
-            f"이 페이지는 {need}이 필요합니다. 사용자에게 {browser} 창에서 {need}을 마친 뒤 "
-            "다시 요청해 달라고 안내하세요.",
+            f"이 페이지는 {need}이 필요한데 사용자가 시간 안에 마치지 않았습니다. 사용자에게 "
+            f"{browser} 창에서 {need}을 마친 뒤 다시 요청해 달라고 안내하세요.",
         )
+        outcome.login = True
+        outcome.resume = result.resume
+        outcome.event["browser"] = result.browser
+        outcome.event["need"] = "captcha" if result.status == "WAITING_CAPTCHA" else "login"
+        return outcome
     if result.status != "COLLECTED" or not result.text:
         reason = {
             "moved": "다른 사이트로 이동해 본문을 쓰지 않았습니다.",

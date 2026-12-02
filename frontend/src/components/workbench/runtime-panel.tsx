@@ -15,6 +15,7 @@ import { ROUTES } from "@/lib/constants";
 import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
 import { UsageGuidance } from "./usage-guidance";
 import { UsageStatisticsSettings } from "@/components/settings/usage-statistics";
+import { BrowserProfileSettings } from "./browser-profiles";
 import {
   Notice,
   WorkbenchStatus,
@@ -215,6 +216,7 @@ export function RuntimePanel({ roomId }: { roomId?: string }) {
       ) : (
         <>
           {query.data && <DesktopInformation doctor={query.data} />}
+          <BrowserProfileSettings />
           <section className={sectionClass}><UsageGuidance /></section>
           <UsageStatisticsSettings />
           <LocalModelPanel refreshDoctor={query.refetch} />

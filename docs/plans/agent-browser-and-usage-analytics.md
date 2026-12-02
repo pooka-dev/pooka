@@ -264,6 +264,31 @@ GA4 속성을 만들고 측정 ID와 Measurement Protocol API secret을 발급�
 3. 카드에서 Chrome을 고르면 Chrome 업무 프로필로 읽는다. Codex에서 로그인한 사이트를 Claude Code도 로그인 상태로 읽는다.
 4. ego lite로 korea.kr을 읽으면 권한 프롬프트 없이 본문을 읽는다. gov.kr은 ego lite로 1,800자 이상을 읽는다.
 
+## 7. 사용자의 브라우저 세션(2026-12-02)
+
+### 요청
+
+에이전트가 사용자의 로그인 세션으로 읽어야 한다. 로그인이 필요하면 사용자가 로그인하게 하고, 기존 프로필을 고르면 그 프로필을 바로 쓰게 한다.
+
+### 실측
+
+| 항목 | 결과 |
+| --- | --- |
+| ego lite 프로필 순서 | `profiles()`가 `Profile 3`(다른 사람), `Profile 1`(사용자 기본, `isDefault`), `Profile 2` 순서로 준다. 읽기 스크립트는 첫 항목을 써서 다른 사람의 프로필로 읽었다. github.com은 `Profile 1`에서 로그인 상태, `Profile 3`에서 로그아웃 상태였다. |
+| 다른 브라우저 프로필 | `ego-browser import list`가 Chrome의 `Default`·`Profile 2`·`Profile 6`을 찾는다. `import --browser chrome --profile <dir> --no-default`는 기존 프로필을 두고 새 프로필을 더한다. |
+| 평소 Chrome 프로필 | Chrome 136 이상은 기본 사용자 데이터 폴더의 원격 디버깅을 막고, 실행 중인 프로필은 잠겨 있다. 직접 자동화하지 않는다. |
+| 도구 호출 대기 | 도구 답을 200초 미뤘을 때 Claude Code 2.1.332와 Codex 0.172 모두 기다렸다가 정상으로 턴을 마쳤다. |
+
+### 결정
+
+[ADR 0025](../adr/0025-user-browser-session.md)
+
+- 설정과 시작 가이드에서 ego lite 프로필을 고른다. 고르지 않으면 ego lite 기본 프로필을 쓴다. 채팅 읽기·에이전트 읽기·웹 예약이 같은 프로필을 쓴다.
+- 다른 브라우저 프로필은 확인 후 ego lite의 공식 가져오기로 들여오고, 새 프로필을 읽기에 쓴다.
+- 에이전트 읽기가 로그인을 만나면 도구 호출을 열어 둔 채 **로그인 완료 · 다시 읽기**를 기다린다(180초, 두 번).
+
+**상태:** 완료. 실제 ego lite로 기본 프로필 선택(github.com 로그인 상태)을 확인했다. 가져오기와 읽는 중 로그인은 가짜 ego lite·가짜 Codex로 시험했다. 사용자의 ego lite에 프로필을 더하고 로그인 창을 넘기는 일이라 실제 실행은 사용자가 확인한다.
+
 ## 작업 순서와 검증
 
 1. 완료: CI `harness`와 스모크 기대값 수정, 브라우저 진단.

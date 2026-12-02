@@ -872,7 +872,12 @@ function InteractiveThread({
               </p>
             )}
             {schedule.card}
-            {current?.pages?.length ? <CliPageReads pages={current.pages} /> : null}
+            {current?.pages?.length ? (
+              <CliPageReads pages={current.pages} disabled={!live || current.phase === "stopping"}
+                loginEndpoint={current.run
+                  ? `/api/workbench/runtime/rooms/${current.room}/cli-runs/${current.run}/page-logins`
+                  : undefined} />
+            ) : null}
             {current?.run && current.pageRequest && busy && (
               <CliPageRequest
                 key={current.pageRequest.id}

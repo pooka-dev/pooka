@@ -107,12 +107,62 @@ const outcome: Record<CliPageReadData["status"], { tone: StatusTone; title: stri
   refused: { tone: "danger", title: "읽지 않은 주소" },
 };
 
+/** The user signs in in their browser while the runner's tool call waits, then the page is read again. */
+function PageLogin({ page, endpoint, disabled }: { page: CliPageReadData; endpoint?: string; disabled: boolean }) {
+  const ui = useWorkspaceText();
+  const [error, setError] = useState("");
+  const [sending, setSending] = useState(false);
+  const browser = page.browser ? BROWSER_LABEL[page.browser] : ui("브라우저");
+  const need = page.need === "captcha" ? ui("보안 확인") : ui("로그인");
+
+  async function answer(retry: boolean) {
+    if (!endpoint || disabled || sending) return;
+    setSending(true);
+    setError("");
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ request: page.id, retry }),
+      });
+      const result = await response.json();
+      if (!response.ok || result.decided !== true) {
+        throw new Error(typeof result.detail === "string" ? result.detail : ui("결정을 전달하지 못했습니다."));
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : ui("결정을 전달하지 못했습니다."));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <StatusWidget kind="page-login" tone="attention"
+      title={page.need === "captcha" ? ui("보안 확인 필요") : ui("로그인 필요")}
+      meta={`${host(page.url)} · ${browser}`}
+      detail={ui("{0} 창에서 {1}을 마친 뒤 {1} 완료를 누르면 같은 페이지를 다시 읽습니다. {2}초 안에 누르지 않으면 읽지 않고 계속합니다.", [browser, need, page.seconds ?? 0])}
+      action={<>
+        <Button type="button" size="compact" disabled={disabled || sending || !endpoint} onClick={() => void answer(true)}>
+          {ui("{0} 완료 · 다시 읽기", [need])}
+        </Button>
+        <Button type="button" size="compact" variant="outline" disabled={disabled || sending || !endpoint}
+          onClick={() => void answer(false)}>{ui("읽지 않고 계속")}</Button>
+        {error && <p role="alert" className="text-status-danger text-meta w-full">{error}</p>}
+      </>} />
+  );
+}
+
 /** What each approved or refused page read sent, so the user can see the masked text afterwards. */
-export function CliPageReads({ pages }: { pages: CliPageReadData[] }) {
+export function CliPageReads({ pages, loginEndpoint, disabled = false }: {
+  pages: CliPageReadData[];
+  loginEndpoint?: string;
+  disabled?: boolean;
+}) {
   const ui = useWorkspaceText();
   return (
     <div className="grid gap-1" aria-label={ui("에이전트 페이지 읽기")}>
       {pages.map((page) => {
+        if (page.waiting) return <PageLogin key={page.id} page={page} endpoint={loginEndpoint} disabled={disabled} />;
         const { tone, title } = outcome[page.status];
         const size = page.chars === undefined ? "" : ui(page.truncated ? "{0}자 · 앞부분만" : "{0}자", [page.chars]);
         return (

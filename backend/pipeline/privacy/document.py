@@ -387,6 +387,10 @@ class DocumentVault:
         self._check()
         yield from self._dictionary_spans(*_shadow(text))
 
+    def time_left(self, *, limit: float) -> float:
+        """Seconds this vault can still be kept alive under `limit` from creation."""
+        return max(0.0, self._created + limit - time.monotonic())
+
     def keep_alive(self, seconds: float, *, limit: float) -> None:
         """Extend the lifetime while a run waits on the user, never past `limit` from creation."""
         self._check()

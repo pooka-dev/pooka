@@ -1,4 +1,5 @@
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -58,6 +59,8 @@ class WebSourceRead(BaseModel):
     text: str | None = None
     truncated: bool = False
     reason: WebSourceReason | None = None
+    # The browser tab handed to the user for a sign-in, so the next read reuses it.
+    resume: tuple[UUID, int] | None = Field(default=None, exclude=True)
 
 
 class CliAccountStatus(BaseModel):

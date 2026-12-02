@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { CliPageRequest } from "./cli-page-request";
+import { CliPageReads, CliPageRequest } from "./cli-page-request";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -74,4 +74,25 @@ it("closes itself when the approval time runs out", () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("lets the user finish signing in and read the page again, or continue without it", async () => {
+  const post = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(JSON.stringify({ decided: true }), { status: 200 }),
+  );
+  const login = "/api/workbench/runtime/rooms/r/cli-runs/u/page-logins";
+  render(<CliPageReads loginEndpoint={login} pages={[{
+    id: "p1", url: "https://example.com/members", status: "login", waiting: true, seconds: 180,
+    browser: "chrome", need: "login",
+  }]} />);
+
+  expect(screen.getByText("로그인 필요")).toBeVisible();
+  expect(screen.getByText("example.com · Chrome")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "로그인 완료 · 다시 읽기" }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith(login, expect.objectContaining({ method: "POST" })));
+  expect(JSON.parse(String(post.mock.calls[0]![1]?.body))).toEqual({ request: "p1", retry: true });
+
+  fireEvent.click(screen.getByRole("button", { name: "읽지 않고 계속" }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+  expect(JSON.parse(String(post.mock.calls[1]![1]?.body))).toEqual({ request: "p1", retry: false });
 });

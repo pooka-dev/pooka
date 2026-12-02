@@ -75,6 +75,13 @@ class PageDecisionReceipt(BaseModel):
     decided: bool
 
 
+class PageLogin(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    request: str = Field(min_length=1, max_length=100)
+    # True: the user finished signing in, read again. False: continue without the page.
+    retry: bool
+
+
 # Page text can be long; the masking check gets more time than typed input but still ends.
 _PAGE_MASK_SECONDS = 10.0
 
@@ -91,6 +98,7 @@ class LiveInput:
             ClaudeContinuation(page_tool=True) if mode == "claude" else CodexPageChannel()
         )
         self.page_browsers: dict[str, MonitorBrowser] = {}
+        self._logins: dict[str, asyncio.Future[bool]] = {}
         self.lock = asyncio.Lock()
         self._page_timer: asyncio.Task[None] | None = None
         self._closed_pages: list[str] = []
@@ -164,6 +172,29 @@ class LiveInput:
             if not body.allow:
                 track("agent_page_read", result="denied")
             return PageDecisionReceipt(decided=True)
+
+    def expect_login(self, identifier: str) -> None:
+        """Opened before the card is shown, so an immediate answer is not lost."""
+        self._logins[identifier] = asyncio.get_running_loop().create_future()
+
+    async def wait_login(self, identifier: str, seconds: float) -> bool:
+        """Whether the user signed in and wants the page read again; no answer in time is no."""
+        future = self._logins.get(identifier)
+        if future is None:
+            return False
+        try:
+            return await asyncio.wait_for(future, seconds)
+        except TimeoutError:
+            return False
+        finally:
+            self._logins.pop(identifier, None)
+
+    def resolve_login(self, body: PageLogin) -> PageDecisionReceipt:
+        future = self._logins.get(body.request)
+        if future is None or future.done():
+            raise BadRequestError(message="이미 끝난 로그인 대기입니다.")
+        future.set_result(body.retry)
+        return PageDecisionReceipt(decided=True)
 
     async def mask_label(self, label: str) -> str:
         """Preserve exact run tokens in a provider choice and inspect the remaining text."""
