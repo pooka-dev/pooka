@@ -81,7 +81,7 @@ export function DesktopSetupGuide({ settings = false }: { settings?: boolean }) 
         </div>
       )}
       {browserStep && browser === "chrome" && <>
-        <p className={hintClass}>{ui("POOKA 전용 Chrome 창에서 업무 사이트에 로그인하세요. 새 예약은 이 프로필을 사용합니다.")}</p>
+        <p className={hintClass}>{ui("Chrome은 창 없이 읽고, 로그인이 필요한 페이지를 만나면 그때만 POOKA 전용 Chrome 창을 띄웁니다. 미리 로그인해 두려면 아래에서 창을 여세요. 새 예약과 에이전트 읽기는 이 프로필을 씁니다.")}</p>
         <Button size="sm" variant="outline" disabled={openChrome.isPending}
           onClick={() => openChrome.mutate()}>{ui("Chrome 업무 프로필 열기")}</Button>
         <Notice error={openChrome.error} />

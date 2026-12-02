@@ -72,7 +72,9 @@ async function main() {
   }
   let channel = await existing({ upgrade: input.space == null });
   if (!channel) {
-    if (input.space != null) return { status: "CHROME_TAB_CLOSED" };
+    if (input.space != null && input.mode !== "chat") return { status: "CHROME_TAB_CLOSED" };
+    // Chrome was quit during a sign-in; the sign-in is saved, so a chat read starts anew.
+    input.space = null;
     await mkdir(profile, { recursive: true, mode: 0o700 });
     const host = fileURLToPath(new URL("./chrome-host.mjs", import.meta.url));
     const child = spawn(process.execPath, [host, profile, executable, version], {

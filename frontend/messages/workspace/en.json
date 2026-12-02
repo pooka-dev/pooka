@@ -1538,7 +1538,6 @@
   "웹 예약 브라우저": "Browser for web schedules",
   "ego lite (권장)": "ego lite (recommended)",
   "Chrome 업무 프로필 열기": "Open Chrome work profile",
-  "POOKA 전용 Chrome 창에서 업무 사이트에 로그인하세요. 새 예약은 이 프로필을 사용합니다.": "Sign in to your work sites in the dedicated POOKA Chrome window. New schedules will use this profile.",
   "Chrome 업무 프로필을 열지 못했습니다. Chrome 설치를 확인하세요.": "Could not open the Chrome work profile. Check your Chrome installation.",
   "Chrome 설치 필요": "Chrome installation required",
   "Chrome 작업 탭이 닫힘": "Chrome task tab closed",
@@ -1707,5 +1706,7 @@
   "{0} 창에서 {1}을 마친 뒤 {1} 완료를 누르면 같은 페이지를 다시 읽습니다. {2}초 안에 누르지 않으면 읽지 않고 계속합니다.": "Finish the {1} in the {0} window, then choose {1} done to read the same page again. Without an answer in {2} seconds, the run continues without the page.",
   "{0} 완료 · 다시 읽기": "{0} done · read again",
   "읽지 않고 계속": "Continue without it",
-  "ego lite에 없는 프로필 ({0})": "Profile missing from ego lite ({0})"
+  "ego lite에 없는 프로필 ({0})": "Profile missing from ego lite ({0})",
+  "Chrome은 창 없이 읽고, 로그인이 필요한 페이지를 만나면 그때만 POOKA 전용 Chrome 창을 띄웁니다. 미리 로그인해 두려면 아래에서 창을 여세요. 새 예약과 에이전트 읽기는 이 프로필을 씁니다.": "Chrome reads without a window and opens POOKA's own Chrome window only when a page needs a sign-in. To sign in ahead of time, open the window below. New schedules and agent reads use this profile.",
+  "Chrome 업무 프로필 (창 없이 읽기)": "Chrome work profile (reads without a window)"
 }

@@ -13,7 +13,7 @@ export function MonitorBrowserSelect({ value, onChange }: {
       {ui("웹 예약 브라우저")}
       <select className={selectClass} value={value} onChange={(e) => onChange(e.target.value === "chrome" ? "chrome" : "ego-lite")}>
         <option value="ego-lite">{ui("ego lite (권장)")}</option>
-        <option value="chrome">{ui("Chrome 업무 프로필")}</option>
+        <option value="chrome">{ui("Chrome 업무 프로필 (창 없이 읽기)")}</option>
       </select>
     </label>
   );
