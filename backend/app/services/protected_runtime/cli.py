@@ -25,8 +25,11 @@ from app.schemas.runtime import CliEffort, CliEngine
 from app.services.analytics import track
 from app.services.protected_runtime.agent_pages import (
     PAGE_APPROVAL_SECONDS,
+    PAGE_LOGIN_ATTEMPTS,
+    PAGE_LOGIN_SECONDS,
     RUN_VAULT_LIMIT,
     address_problem,
+    page_browsers,
     read_for_agent,
 )
 from app.services.protected_runtime.chat_models import CLI_MODELS
@@ -55,14 +58,16 @@ from app.services.protected_runtime.session_view import bind_signal, open_feed, 
 from app.services.storage_budget import StorageFull
 from pipeline.runtime import (
     MAX_OUTPUT,
-    ClaudePageRead,
-    ClaudePageRequest,
-    ClaudePageRequestCancelled,
+    ClaudeContinuation,
     ClaudeQuestion,
     ClaudeQuestionCancelled,
     LocalCliError,
+    PageRead,
+    PageRequest,
+    PageRequestCancelled,
     open_cli_process,
     stream_claude_live,
+    stream_codex_pages,
     stream_local_cli,
 )
 from pipeline.runtime import cli_environment as cli_environment
@@ -72,6 +77,8 @@ class CliRequest(CliDestination):
     text: str = Field(min_length=1, max_length=CLI_TEXT_LIMIT)
     selection: CliInputSelection | None = None
     live_input: bool = False
+    # Codex's approval-gated page tool; Claude Code gets it through live input.
+    page_tool: bool = False
     allow_external: Literal[True]
     protected: Literal[False]
 
@@ -320,11 +327,16 @@ async def stream_cli(
                     terms=[*terms, *aliases, *aliases.values()],
                 )
                 bind_signal(feed)
-                with register_input(
-                    owner, room, feed.id, vault, request.engine == "claude" and request.live_input
-                ) as live:
-                    start = {"run": str(feed.id), "engine": request.engine}
-                    if live is not None:
+                page_mode: Literal["claude", "codex"] | None = (
+                    "claude"
+                    if request.engine == "claude" and request.live_input
+                    else "codex"
+                    if request.engine == "codex" and request.page_tool
+                    else None
+                )
+                with register_input(owner, room, feed.id, vault, page_mode) as live:
+                    start: dict[str, Any] = {"run": str(feed.id), "engine": request.engine}
+                    if live is not None and page_mode == "claude":
                         start["followup"] = "queued"
                     if len(prompt.encode()) <= _MAX_INPUT_DISPLAY_BYTES:
                         yield event("start", **start, prepared_input=prompt)
@@ -352,6 +364,17 @@ async def stream_cli(
                                 on_status=run_signal,
                                 continuation=live.channel,
                             )
+                            if isinstance(live.channel, ClaudeContinuation)
+                            else stream_codex_pages(
+                                binary,
+                                cwd,
+                                approved_text=prompt,
+                                model=request.model or CLI_MODELS["codex"],
+                                effort=request.effort,
+                                channel=live.channel,
+                                on_status=run_signal,
+                                fast=request.fast,
+                            )
                         )
                         async with aclosing(output) as output:
                             while True:
@@ -372,12 +395,12 @@ async def stream_cli(
                                 if isinstance(chunk, ClaudeQuestionCancelled):
                                     yield event("question_cancelled", id=chunk.identifier)
                                     continue
-                                if isinstance(chunk, ClaudePageRequestCancelled):
+                                if isinstance(chunk, PageRequestCancelled):
                                     if live is not None:
                                         live.close_page()
                                     yield event("page_request_closed", id=chunk.identifier)
                                     continue
-                                if isinstance(chunk, ClaudePageRequest) and live is not None:
+                                if isinstance(chunk, PageRequest) and live is not None:
                                     if problem := address_problem(chunk.url, vault.mentions_token):
                                         async with live.lock:
                                             await live.channel.decide(chunk, False, problem)
@@ -398,17 +421,20 @@ async def stream_cli(
                                     waiting = asyncio.get_running_loop().time()
                                     vault.keep_alive(deadline - waiting + 30, limit=RUN_VAULT_LIMIT)
                                     live.open_page(chunk, PAGE_APPROVAL_SECONDS)
+                                    chosen, installed = await page_browsers(room)
                                     yield event(
                                         "page_request",
                                         request={
                                             "id": chunk.identifier,
                                             "url": chunk.url,
                                             "seconds": PAGE_APPROVAL_SECONDS,
+                                            "browser": chosen,
+                                            "browsers": installed,
                                         },
                                     )
                                     continue
                                 if (
-                                    isinstance(chunk, ClaudePageRead)
+                                    isinstance(chunk, PageRead)
                                     and live is not None
                                     and owner is not None
                                 ):
@@ -421,9 +447,53 @@ async def stream_cli(
                                             "status": "reading",
                                         },
                                     )
+                                    browser_choice = live.page_browsers.pop(chunk.identifier, None)
                                     outcome = await read_for_agent(
-                                        chunk.identifier, owner, room, chunk.url, live.mask_page
+                                        chunk.identifier,
+                                        owner,
+                                        room,
+                                        chunk.url,
+                                        live.mask_page,
+                                        browser_choice,
                                     )
+                                    for _ in range(PAGE_LOGIN_ATTEMPTS):
+                                        # The runner's tool call waits while the user signs in,
+                                        # only as long as the run's vault can still restore output.
+                                        wait = min(
+                                            PAGE_LOGIN_SECONDS,
+                                            vault.time_left(limit=RUN_VAULT_LIMIT) - 60,
+                                        )
+                                        if not outcome.login or wait < 30:
+                                            break
+                                        vault.keep_alive(wait + 60, limit=RUN_VAULT_LIMIT)
+                                        live.expect_login(chunk.identifier)
+                                        yield event(
+                                            "page_read",
+                                            page={
+                                                **outcome.event,
+                                                "waiting": True,
+                                                "seconds": int(wait),
+                                            },
+                                        )
+                                        if not await live.wait_login(chunk.identifier, wait):
+                                            break
+                                        yield event(
+                                            "page_read",
+                                            page={
+                                                "id": chunk.identifier,
+                                                "url": chunk.url,
+                                                "status": "reading",
+                                            },
+                                        )
+                                        outcome = await read_for_agent(
+                                            chunk.identifier,
+                                            owner,
+                                            room,
+                                            chunk.url,
+                                            live.mask_page,
+                                            browser_choice,
+                                            outcome.resume,
+                                        )
                                     async with live.lock:
                                         await live.channel.page_result(
                                             chunk, outcome.text, error=outcome.error

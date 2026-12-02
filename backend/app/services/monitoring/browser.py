@@ -84,6 +84,7 @@ async def capture_page(
     skip_captcha: bool = False,
     chrome_owner: UUID | None = None,
     chat: bool = False,
+    ego_profile: str | None = None,
 ) -> Capture:
     request = {
         "run": str(run_id),
@@ -94,6 +95,7 @@ async def capture_page(
         "responseScope": response_scope,
         "deadline": int((time.time() + CAPTURE_TIMEOUT - _CHILD_MARGIN) * 1000),
         **({"mode": "chat"} if chat else {}),
+        **({"profile": ego_profile} if ego_profile else {}),
     }
     if chrome_owner is not None:
         return await _chrome_request(chrome_owner, request, response_scope, skip_captcha)
@@ -102,7 +104,7 @@ async def capture_page(
         return Capture("BROWSER_MISSING")
     shared = Path(__file__).with_name("inspect-page.mjs").read_text(encoding="utf8")
     # ego-browser executes an inline script; the Chrome driver imports the same ES module.
-    shared = shared.removesuffix("export { inspectPage };\n")
+    shared = shared.removesuffix("export { inspectPage, QUIET_PERMISSIONS };\n")
     script = Path(__file__).with_name("read-page.mjs").read_text(encoding="utf8")
     body = "const input = " + json.dumps(request) + ";\n" + shared + script
     return await _child((binary, "nodejs"), body, response_scope, skip_captcha)
@@ -203,7 +205,9 @@ async def _child(
             if fields and fields[0] == b"POOKA_RESULT":
                 records.append(fields[1] if len(fields) == 2 else b"")
         if len(records) != 1:
-            return _failed("no_result", output)
+            # ego lite stops the script and hands the task to the user when a site asks for a permission.
+            prompt = b"permission prompt" in bytes(output).lower()
+            return _failed("browser_prompt" if prompt else "no_result", output)
         result = json.loads(records[0])
         if not isinstance(result, dict):
             return _failed("bad_result", output)

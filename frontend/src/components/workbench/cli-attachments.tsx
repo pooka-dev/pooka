@@ -31,7 +31,7 @@ export type WebSourceResult = {
   browser: "ego-lite" | "chrome";
   text?: string | null;
   truncated?: boolean;
-  reason?: "timeout" | "browser_unreachable" | "no_profile" | "browser_start" | null;
+  reason?: "timeout" | "browser_unreachable" | "no_profile" | "browser_start" | "browser_prompt" | null;
 };
 export type ReadPage = (url: string) => Promise<WebSourceResult>;
 
@@ -69,6 +69,8 @@ function webOutcome(result: WebSourceResult): Partial<Attachment> {
           return { status: "error", error: "ego lite에 사용할 프로필이 없습니다. ego lite에서 프로필을 만든 뒤 다시 읽으세요." };
         case "browser_start":
           return { status: "error", error: "{0}을 시작하지 못했습니다. 설정 → 실행 환경에서 브라우저를 확인하세요.", errorArgs: [browser] };
+        case "browser_prompt":
+          return { status: "error", error: "사이트가 {0}에 권한 요청 창을 띄웠습니다. 창에서 요청을 처리한 뒤 다시 읽으세요.", errorArgs: [browser] };
         default:
           return { status: "error", error: "페이지를 읽지 못했습니다. {0}이 실행 중인지 확인한 뒤 다시 읽으세요.", errorArgs: [browser] };
       }

@@ -1,10 +1,11 @@
-"""Pages a live Claude run asks to read, after the user approves each one.
+"""Pages a Claude Code or Codex run asks to read, after the user approves each one.
 
 Only pseudonymized page text goes back to the runner. Browser sessions, cookies and the original
 text stay on this device, and the text is not added to the room's saved prompt.
 """
 
 import re
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -15,10 +16,14 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.exceptions import ValidationError
 from app.db.session import get_db_context
+from app.schemas.monitor import MonitorBrowser
 from app.services.protected_runtime.privacy import ProtectionError
 
 PAGE_TEXT_LIMIT = 12_000
 PAGE_APPROVAL_SECONDS = 60
+# While the user signs in, the runner's tool call stays open; then the page is read again.
+PAGE_LOGIN_SECONDS = 180
+PAGE_LOGIN_ATTEMPTS = 2
 # A run may wait on the user; the vault stays usable for at most this long after the run starts.
 RUN_VAULT_LIMIT = 600.0
 # Pseudonym tokens such as `[P1#4f2a]`. Restoring them into an address could send a real value
@@ -34,6 +39,10 @@ class PageOutcome:
     text: str
     error: bool
     event: dict[str, Any] = field(default_factory=dict)
+    # The page needs a sign-in or security check in the user's browser.
+    login: bool = False
+    # The tab handed to the user; the read after the sign-in reuses it.
+    resume: tuple[UUID, int] | None = None
 
 
 def address_problem(url: str, issued: Callable[[str], bool] = lambda _: False) -> str | None:
@@ -63,15 +72,44 @@ def _failure(identifier: str, url: str, status: str, message: str) -> PageOutcom
     )
 
 
+async def page_browsers(room: UUID) -> tuple[MonitorBrowser, list[MonitorBrowser]]:
+    """The room owner's chosen browser and the installed ones a read can use instead."""
+    from app.services.monitoring import chrome
+    from app.services.monitoring.service import default_browser
+
+    installed: list[MonitorBrowser] = []
+    if shutil.which("ego-browser"):
+        installed.append("ego-lite")
+    if chrome.executable():
+        installed.append("chrome")
+    try:
+        async with get_db_context() as db:
+            chosen = await default_browser(db, room)
+    except SQLAlchemyError:
+        chosen = "ego-lite"
+    return chosen, installed
+
+
 async def read_for_agent(
-    identifier: str, owner: UUID, room: UUID, url: str, mask: Any
+    identifier: str,
+    owner: UUID,
+    room: UUID,
+    url: str,
+    mask: Any,
+    browser: MonitorBrowser | None = None,
+    resume: tuple[UUID, int] | None = None,
 ) -> PageOutcome:
-    """Read once in the user's browser and pseudonymize the text with the run's vault."""
+    """Read once in the user's browser and pseudonymize the text with the run's vault.
+
+    Every runner reads through the same per-user browser profile, so one sign-in serves all.
+    """
     from app.services.web_reading import WebReadingService
 
     try:
         async with get_db_context() as db:
-            result = await WebReadingService(db).read(room, owner, url, stay_on_host=True)
+            result = await WebReadingService(db).read(
+                room, owner, url, stay_on_host=True, browser=browser, resume=resume
+            )
     except ValidationError as exc:
         return _failure(identifier, url, "error", exc.message)
     except (SQLAlchemyError, OSError):
@@ -81,17 +119,24 @@ async def read_for_agent(
     browser = "Chrome" if result.browser == "chrome" else "ego lite"
     if result.status in {"WAITING_AUTH", "WAITING_CAPTCHA"}:
         need = "로그인" if result.status == "WAITING_AUTH" else "보안 확인"
-        return _failure(
+        outcome = _failure(
             identifier,
             url,
             "login",
-            f"이 페이지는 {need}이 필요합니다. 사용자에게 {browser} 창에서 {need}을 마친 뒤 "
-            "다시 요청해 달라고 안내하세요.",
+            f"이 페이지는 {need}이 필요한데 사용자가 시간 안에 마치지 않았습니다. 사용자에게 "
+            f"{browser} 창에서 {need}을 마친 뒤 다시 요청해 달라고 안내하세요.",
         )
+        outcome.login = True
+        outcome.resume = result.resume
+        outcome.event["browser"] = result.browser
+        outcome.event["need"] = "captcha" if result.status == "WAITING_CAPTCHA" else "login"
+        return outcome
     if result.status != "COLLECTED" or not result.text:
         reason = {
             "moved": "다른 사이트로 이동해 본문을 쓰지 않았습니다.",
             "timeout": "페이지가 제한 시간 안에 열리지 않았습니다.",
+            "browser_prompt": f"사이트가 {browser}에 권한 요청 창을 띄워 읽지 못했습니다. "
+            f"사용자에게 {browser} 창에서 요청을 처리한 뒤 다시 요청해 달라고 안내하세요.",
         }.get(result.reason or "", f"페이지를 읽지 못했습니다. {browser} 상태를 확인하세요.")
         return _failure(identifier, url, "error", reason)
     # Sites that cut strings by UTF-16 length can leave half an emoji, which cannot be sent.

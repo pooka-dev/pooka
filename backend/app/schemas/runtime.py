@@ -1,4 +1,5 @@
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -46,7 +47,9 @@ WebSourceStatus = Literal[
 
 
 # Why a read stopped, when the browser said so. Codes only; details stay in the local log.
-WebSourceReason = Literal["timeout", "browser_unreachable", "no_profile", "browser_start", "moved"]
+WebSourceReason = Literal[
+    "timeout", "browser_unreachable", "no_profile", "browser_start", "browser_prompt", "moved"
+]
 
 
 class WebSourceRead(BaseModel):
@@ -56,6 +59,8 @@ class WebSourceRead(BaseModel):
     text: str | None = None
     truncated: bool = False
     reason: WebSourceReason | None = None
+    # The browser tab handed to the user for a sign-in, so the next read reuses it.
+    resume: tuple[UUID, int] | None = Field(default=None, exclude=True)
 
 
 class CliAccountStatus(BaseModel):

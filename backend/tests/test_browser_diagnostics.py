@@ -56,6 +56,11 @@ async def test_a_script_reason_is_kept_and_details_stay_in_the_local_log(
         ("import sys\nsys.stdin.read()\nprint('nothing')\n", "no_result"),
         (
             "import sys\nsys.stdin.read()\n"
+            "print('A browser permission prompt for notifications has appeared.')\n",
+            "browser_prompt",
+        ),
+        (
+            "import sys\nsys.stdin.read()\n"
             'print(\'POOKA_RESULT {"status":"BROWSER_ERROR","reason":"Bad Reason!"}\')\n',
             "unexpected_status",
         ),
@@ -118,7 +123,12 @@ async def test_the_browser_script_receives_a_deadline_before_the_host_timeout(
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("capture_reason", "shown"),
-    [("timeout", "timeout"), ("chrome_start", "browser_start"), ("exit", None)],
+    [
+        ("timeout", "timeout"),
+        ("chrome_start", "browser_start"),
+        ("browser_prompt", "browser_prompt"),
+        ("exit", None),
+    ],
 )
 async def test_a_chat_read_shows_only_known_reasons(
     monkeypatch: pytest.MonkeyPatch, capture_reason: str, shown: str | None

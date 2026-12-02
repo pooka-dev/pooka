@@ -1,3 +1,25 @@
+// Runs before each read's page scripts: a permission prompt would stop ego lite and hand the task to the user.
+const QUIET_PERMISSIONS = `(() => {
+  const denied = () => Promise.resolve("denied");
+  try {
+    if (window.Notification) {
+      Object.defineProperty(Notification, "permission", { get: () => "denied" });
+      Notification.requestPermission = denied;
+    }
+  } catch {}
+  try {
+    if (navigator.geolocation) {
+      const refuse = (_found, failed) => failed && failed({ code: 1, message: "denied" });
+      navigator.geolocation.getCurrentPosition = refuse;
+      navigator.geolocation.watchPosition = (found, failed) => { refuse(found, failed); return 0; };
+    }
+  } catch {}
+  try {
+    if (window.PushManager)
+      PushManager.prototype.subscribe = () => Promise.reject(new DOMException("denied", "NotAllowedError"));
+  } catch {}
+})();`;
+
 function valuesAt(document, field) {
   let values = [document];
   for (const part of field.split(".")) {
@@ -49,7 +71,8 @@ async function readVisible(page, input) {
       if ([...credentials].some(isVisible) || (redirected && signIn.test(here.pathname)))
         return { auth: true };
 
-      const nodes = document.querySelectorAll(selector);
+      // A chat read takes the whole document; some sites ship markup that parses into two bodies.
+      const nodes = chat ? [document.body].filter(Boolean) : document.querySelectorAll(selector);
       const region = nodes.length === 1 && isVisible(nodes[0]) ? nodes[0] : null;
       const challengeFrames = document.querySelectorAll(
         'iframe[src*="/recaptcha/"],iframe[src*="hcaptcha.com/"],iframe[src*="challenges.cloudflare.com/"]',
@@ -184,8 +207,24 @@ async function responseField(page, scope, input) {
   }
 }
 
+// Script-rendered pages keep changing after load: a chat read waits until two reads 0.5 s apart
+// agree, for at most 6 s and never past the capture deadline.
+async function settledVisible(page, input) {
+  const until = Math.min(Date.now() + 6000, (input.deadline ?? Date.now() + 45000) - 8000);
+  let last = null;
+  for (;;) {
+    const current = await readVisible(page, input).catch(() => null);
+    if (current?.auth || current?.captcha) return current;
+    if (current?.text && last?.text?.length === current.text.length && last.finalUrl === current.finalUrl)
+      return current;
+    if (Date.now() + 500 > until) return current ?? last ?? { error: true };
+    last = current;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+}
+
 async function inspectPage(page, input) {
-  let result = await readVisible(page, input);
+  let result = input.mode === "chat" ? await settledVisible(page, input) : await readVisible(page, input);
   if (input.responseScope && !result.auth && !result.captcha)
     result = result.text
       ? await responseField(page, input.responseScope, input)
@@ -204,4 +243,4 @@ async function inspectPage(page, input) {
   return { status: "INCOMPLETE" };
 }
 
-export { inspectPage };
+export { inspectPage, QUIET_PERMISSIONS };

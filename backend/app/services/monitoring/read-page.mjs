@@ -1,5 +1,4 @@
 // Only the serialized rule comes from the host. Page content is always data.
-const MONITOR_PROFILE_INDEX = 1; // One-based position in the ego-lite profile list.
 
 class Stage extends Error {
   constructor(reason) {
@@ -21,14 +20,20 @@ function beforeDeadline(step, reason) {
   ]).finally(() => clearTimeout(timer));
 }
 
+// The profile chosen in settings, or ego lite's own default profile with the user's sign-ins.
+// A chosen profile that no longer exists is not replaced by another person's profile.
 async function createMonitorSpace() {
-  const profile = (await beforeDeadline(profiles(), "browser_unreachable"))[MONITOR_PROFILE_INDEX - 1];
+  const list = await beforeDeadline(profiles(), "browser_unreachable");
+  const profile = input.profile
+    ? list.find((entry) => entry.id === input.profile)
+    : list.find((entry) => entry.isDefault === true) ?? list[0];
   if (typeof profile?.id !== "string" || !profile.id) throw new Stage("no_profile");
   return taskSpace("pooka " + input.run, { profileId: profile.id });
 }
 
 let task;
 let delegated = false;
+let quietScript;
 try {
   task =
     input.space === null
@@ -37,7 +42,16 @@ try {
           throw new Stage("space_gone");
         });
   let page = task.page("p1");
-  if (input.space === null) await beforeDeadline(page.goto(input.url), "timeout");
+  if (input.space === null) {
+    // Best effort: a page that still asks for a permission is reported as browser_prompt.
+    // The timer is cleared so the script exits as soon as the read ends.
+    let timer;
+    quietScript = await Promise.race([
+      (async () => page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: QUIET_PERMISSIONS }))(),
+      new Promise((resolve) => { timer = setTimeout(resolve, 3000); }),
+    ]).catch(() => undefined).finally(() => clearTimeout(timer));
+    await beforeDeadline(page.goto(input.url), "timeout");
+  }
   else {
     const active = (await task.tabs()).find(
       (tab) => tab.active && tab.url === input.url,
@@ -46,9 +60,15 @@ try {
       page = active.label
         ? task.page(active.label)
         : await task.adopt(active.page);
+    // After a sign-in a chat read opens the requested page in the same tab, then closes it.
+    else if (input.mode === "chat") await beforeDeadline(page.goto(input.url), "timeout");
   }
   const result = await inspectPage(page, input);
   if (result.status === "WAITING_AUTH" || result.status === "WAITING_CAPTCHA") {
+    // The user signs in with the site's own permission prompts.
+    if (quietScript?.identifier)
+      await page.cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: quietScript.identifier })
+        .catch(() => {});
     await task.handOff();
     delegated = true;
     result.space = task.spaceId;

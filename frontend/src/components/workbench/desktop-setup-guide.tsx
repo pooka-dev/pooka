@@ -1,6 +1,7 @@
 "use client";
 
 import { MonitorBrowserSelect, type MonitorBrowser } from "./monitor-browser";
+import { BrowserProfileSettings } from "./browser-profiles";
 import { CliConnect, isCliAccount } from "./cli-connect";
 import { UsageStatisticsNote } from "@/components/settings/usage-statistics";
 import { useAnalytics } from "@/domain/analytics/use-analytics";
@@ -68,6 +69,7 @@ export function DesktopSetupGuide({ settings = false }: { settings?: boolean }) 
         ? ui("웹 예약에는 ego lite를 권장합니다. 새 브라우저 프로필에서는 업무 사이트마다 처음 한 번 직접 로그인하세요. 로그인이 만료되면 해당 회차가 기다립니다.")
         : ui("이 컴퓨터에 Claude Code, Codex 또는 Antigravity CLI를 설치한 뒤 연결을 누르고 사용 중인 계정으로 로그인하세요. 하나만 연결하면 채팅을 시작할 수 있습니다.")}</p>
       {browserStep && <MonitorBrowserSelect value={browser} onChange={setChoice} />}
+      {browserStep && browser === "ego-lite" && <BrowserProfileSettings />}
       {browserStep && analytics.status?.available && analytics.status.consent === null && (
         <div className="space-y-1">
           <label className="text-body flex items-start gap-2">
@@ -79,7 +81,7 @@ export function DesktopSetupGuide({ settings = false }: { settings?: boolean }) 
         </div>
       )}
       {browserStep && browser === "chrome" && <>
-        <p className={hintClass}>{ui("POOKA 전용 Chrome 창에서 업무 사이트에 로그인하세요. 새 예약은 이 프로필을 사용합니다.")}</p>
+        <p className={hintClass}>{ui("Chrome은 창 없이 읽고, 로그인이 필요한 페이지를 만나면 그때만 POOKA 전용 Chrome 창을 띄웁니다. 미리 로그인해 두려면 아래에서 창을 여세요. 새 예약과 에이전트 읽기는 이 프로필을 씁니다.")}</p>
         <Button size="sm" variant="outline" disabled={openChrome.isPending}
           onClick={() => openChrome.mutate()}>{ui("Chrome 업무 프로필 열기")}</Button>
         <Notice error={openChrome.error} />

@@ -99,6 +99,11 @@ async def default_browser(db: AsyncSession, room: UUID) -> MonitorBrowser:
     return "chrome" if choice == "chrome" else "ego-lite"
 
 
+async def ego_profile(db: AsyncSession, owner: UUID) -> str | None:
+    """The ego lite profile the user chose; None reads with ego lite's own default profile."""
+    return await db.scalar(select(User.browser_profile).where(User.id == owner))
+
+
 async def create(
     db: AsyncSession, room: UUID, body: MonitorInput, *, first_due: datetime | None = None
 ) -> MonitorRule:
@@ -704,6 +709,7 @@ async def read_canvas(
 class CaptureOptions(TypedDict, total=False):
     skip_captcha: bool
     chrome_owner: UUID
+    ego_profile: str
 
 
 async def run_job(
@@ -720,10 +726,16 @@ async def run_job(
     async with sessions() as db:
         options = (
             await db.execute(
-                select(MonitorRule.skip_captcha, MonitorRun.browser, Conversation.user_id)
+                select(
+                    MonitorRule.skip_captcha,
+                    MonitorRun.browser,
+                    Conversation.user_id,
+                    User.browser_profile,
+                )
                 .select_from(MonitorRun)
                 .join(MonitorRule, MonitorRule.active_id == MonitorRun.id)
                 .join(Conversation, Conversation.id == MonitorRule.conversation_id)
+                .outerjoin(User, User.id == Conversation.user_id)
                 .where(
                     MonitorRun.id == run_id,
                     MonitorRun.status == "RUNNING",
@@ -738,6 +750,8 @@ async def run_job(
         capture_options["skip_captcha"] = True
     if options.browser == "chrome":
         capture_options["chrome_owner"] = options.user_id
+    elif options.browser_profile:
+        capture_options["ego_profile"] = options.browser_profile
     capture_page_fn = capture or capture_page
     result = await capture_page_fn(*job, **capture_options)
     if result.status == "CANVAS_READY" and result.image is not None:

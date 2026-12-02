@@ -142,3 +142,49 @@ async def test_one_user_reads_one_page_at_a_time(monkeypatch) -> None:
         await service.read(uuid4(), owner, "https://example.com/")
     release.set()
     assert (await first).status == "COLLECTED"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("approved", "final", "kept"),
+    [
+        ("https://www.gov.kr/portal/main", "https://plus.gov.kr/", True),
+        ("https://example.com/", "https://www.example.com/events", True),
+        ("https://a.co.kr/", "https://b.co.kr/", False),
+        ("https://example.com/", "https://example.com.evil.net/", False),
+        ("https://plus.gov.kr/", "https://gov.kr/", False),
+        ("https://github.io/", "https://someone.github.io/", False),
+    ],
+)
+async def test_an_agent_read_keeps_a_page_that_moved_only_within_the_approved_site(
+    monkeypatch, approved: str, final: str, kept: bool
+) -> None:
+    resolve_to(monkeypatch, "93.184.215.14")
+    monkeypatch.setattr(
+        web_reading,
+        "capture_page",
+        AsyncMock(return_value=Capture("COLLECTED", "본문", final_url=final)),
+    )
+    monkeypatch.setattr(web_reading, "default_browser", AsyncMock(return_value="ego-lite"))
+
+    result = await WebReadingService(AsyncMock()).read(
+        uuid4(), uuid4(), approved, stay_on_host=True
+    )
+
+    assert (result.text == "본문") is kept
+    assert result.reason == (None if kept else "moved")
+
+
+@pytest.mark.anyio
+async def test_a_read_uses_the_browser_picked_for_it_over_the_setting(monkeypatch) -> None:
+    resolve_to(monkeypatch, "93.184.215.14")
+    capture = AsyncMock(return_value=Capture("COLLECTED", "본문", final_url="https://example.com/"))
+    monkeypatch.setattr(web_reading, "capture_page", capture)
+    monkeypatch.setattr(web_reading, "default_browser", AsyncMock(return_value="ego-lite"))
+    owner = uuid4()
+
+    result = await WebReadingService(AsyncMock()).read(
+        uuid4(), owner, "https://example.com/", browser="chrome"
+    )
+
+    assert result.browser == "chrome" and capture.await_args.kwargs["chrome_owner"] == owner
