@@ -115,6 +115,8 @@ class RuntimeInfo(BaseModel):
     model: str | None = None
     protocol: Literal["ready", "unsupported", "unknown"] = "unknown"
     live_input: bool = False
+    # POOKA's approval-gated page tool for this runner.
+    page_tool: bool = False
     version: str | None = None
     models: list[RuntimeModel] = Field(default_factory=list)
     legacy_model: str | None = None
@@ -243,6 +245,9 @@ async def _cli(
                 )
                 return base
             base.protocol = "ready"
+            # Dynamic tools were measured on 0.172.0; older app servers run without the page tool.
+            release = re.match(r"(\d+)\.(\d+)\.(\d+)", base.version or "")
+            base.page_tool = bool(release) and tuple(map(int, release.groups())) >= (0, 172, 0)
             code, msg = await _probe(path, "login", "status")
             if code or "logged in using chatgpt" not in msg.lower():
                 base.auth = "not_configured"
@@ -312,6 +317,7 @@ async def _cli(
                 and platform.machine() == "arm64"
                 and "--input-format" in help_text
             )
+            base.page_tool = base.live_input
             _, msg = await _probe(path, "auth", "status")
             status = json.loads(msg)
             if (
@@ -468,6 +474,10 @@ async def check_cli(request: CliRequest) -> str:
             for model in models
         ):
             raise ExternalServiceError(message="모델, 노력 수준 또는 속도를 다시 선택하세요.")
+    if request.page_tool and (request.engine != "codex" or not state.page_tool):
+        raise ExternalServiceError(
+            message="이 실행기 버전에서는 페이지 읽기 도구를 사용할 수 없습니다."
+        )
     if request.live_input and not state.live_input:
         raise ExternalServiceError(
             message="이 실행기와 플랫폼에서는 실행 중 입력을 사용할 수 없습니다."

@@ -29,6 +29,7 @@ async function createMonitorSpace() {
 
 let task;
 let delegated = false;
+let quietScript;
 try {
   task =
     input.space === null
@@ -37,7 +38,16 @@ try {
           throw new Stage("space_gone");
         });
   let page = task.page("p1");
-  if (input.space === null) await beforeDeadline(page.goto(input.url), "timeout");
+  if (input.space === null) {
+    // Best effort: a page that still asks for a permission is reported as browser_prompt.
+    // The timer is cleared so the script exits as soon as the read ends.
+    let timer;
+    quietScript = await Promise.race([
+      (async () => page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: QUIET_PERMISSIONS }))(),
+      new Promise((resolve) => { timer = setTimeout(resolve, 3000); }),
+    ]).catch(() => undefined).finally(() => clearTimeout(timer));
+    await beforeDeadline(page.goto(input.url), "timeout");
+  }
   else {
     const active = (await task.tabs()).find(
       (tab) => tab.active && tab.url === input.url,
@@ -49,6 +59,10 @@ try {
   }
   const result = await inspectPage(page, input);
   if (result.status === "WAITING_AUTH" || result.status === "WAITING_CAPTCHA") {
+    // The user signs in with the site's own permission prompts.
+    if (quietScript?.identifier)
+      await page.cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: quietScript.identifier })
+        .catch(() => {});
     await task.handOff();
     delegated = true;
     result.space = task.spaceId;

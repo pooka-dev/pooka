@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ValidationError
+from app.schemas.monitor import MonitorBrowser
 from app.schemas.runtime import WebSourceRead, WebSourceReason, WebSourceStatus
 from app.services.monitoring.browser import capture_page
 from app.services.monitoring.service import default_browser
@@ -26,6 +27,7 @@ _REASONS: dict[str, WebSourceReason] = {
     "no_profile": "no_profile",
     "chrome_start": "browser_start",
     "node_missing": "browser_start",
+    "browser_prompt": "browser_prompt",
 }
 _LOCAL_MESSAGE = "이 기기나 내부망 주소는 읽을 수 없습니다."
 # One read per user at a time: each read holds a browser task in the shared monitoring profile.
@@ -79,6 +81,36 @@ def _site(host: str) -> str:
     return host.removeprefix("www.")
 
 
+# Hosts whose subdomains belong to different owners; an approval of one covers only itself.
+_SHARED_HOSTS = frozenset(
+    {
+        "github.io",
+        "pages.dev",
+        "workers.dev",
+        "vercel.app",
+        "netlify.app",
+        "herokuapp.com",
+        "web.app",
+        "firebaseapp.com",
+        "appspot.com",
+        "blogspot.com",
+        "azurewebsites.net",
+        "cloudfront.net",
+        "notion.site",
+        "tistory.com",
+    }
+)
+
+
+def _covered(final_host: str, approved_host: str) -> bool:
+    """An approval covers its host and that host's subdomains (gov.kr → plus.gov.kr), no other site."""
+    site = _site(approved_host)
+    final = _site(final_host)
+    if final == site:
+        return True
+    return site not in _SHARED_HOSTS and final.endswith("." + site)
+
+
 async def resolves_publicly(host: str) -> bool:
     """Every address the name resolves to is public, so the browser cannot reach a local service."""
     address = _numeric_host(host)
@@ -105,15 +137,24 @@ class WebReadingService:
         self.db = db
 
     async def read(
-        self, room: UUID, owner: UUID, url: str, *, stay_on_host: bool = False
+        self,
+        room: UUID,
+        owner: UUID,
+        url: str,
+        *,
+        stay_on_host: bool = False,
+        browser: MonitorBrowser | None = None,
     ) -> WebSourceRead:
-        """Read one page. With `stay_on_host`, a page that moved to another host is not used."""
+        """Read one page in `browser`, or the user's chosen browser.
+
+        With `stay_on_host`, a page that moved to another host is not used.
+        """
         target = await _checked_public(url)
         if owner in _READING:
             raise ValidationError(message="다른 페이지를 읽는 중입니다. 잠시 후 다시 시도하세요.")
         _READING.add(owner)
         try:
-            browser = await default_browser(self.db, room)
+            browser = browser or await default_browser(self.db, room)
             capture = await capture_page(
                 uuid4(),
                 target,
@@ -130,8 +171,8 @@ class WebReadingService:
         if status == "COLLECTED" and capture.final_url:
             try:
                 await _checked_public(capture.final_url)
-                if stay_on_host and _site(checked_url(capture.final_url)[1]) != _site(
-                    checked_url(target)[1]
+                if stay_on_host and not _covered(
+                    checked_url(capture.final_url)[1], checked_url(target)[1]
                 ):
                     status, reason = "BROWSER_ERROR", "moved"
             except ValidationError:

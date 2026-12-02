@@ -121,6 +121,8 @@ export interface RuntimeInfo {
   label: string;
   installed: boolean;
   live_input?: boolean;
+  /** POOKA's approval-gated page tool: Claude Code through live input, Codex through its app server. */
+  page_tool?: boolean;
   version?: string | null;
   models?: RuntimeModel[];
   legacy_model?: string | null;

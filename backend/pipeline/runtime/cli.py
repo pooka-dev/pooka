@@ -155,7 +155,7 @@ async def _rpc(
 
 
 @asynccontextmanager
-async def _codex_connection(binary: str, cwd: str):
+async def _codex_connection(binary: str, cwd: str, *, experimental: bool = False):
     opts = [
         "app-server",
         "--listen",
@@ -181,7 +181,11 @@ async def _codex_connection(binary: str, cwd: str):
     ):
         opts.extend(["--disable", name])
     async with open_cli_process(binary, opts, cwd) as proc:
-        await _rpc(proc, 1, "initialize", {"clientInfo": {"name": "pooka", "version": "1"}})
+        hello: dict[str, Any] = {"clientInfo": {"name": "pooka", "version": "1"}}
+        if experimental:
+            # Dynamic tools (POOKA's page tool) are an experimental app-server API.
+            hello["capabilities"] = {"experimentalApi": True}
+        await _rpc(proc, 1, "initialize", hello)
         await _send(proc, {"method": "initialized"})
         account = await _rpc(proc, 2, "account/read", {"refreshToken": False})
         account_info = account.get("account")
@@ -225,9 +229,9 @@ def codex_supports_fast(row: dict[str, Any]) -> bool:
 
 @asynccontextmanager
 async def codex_session(
-    binary: str, cwd: str, *, model: str, fast: bool = False
+    binary: str, cwd: str, *, model: str, fast: bool = False, experimental: bool = False
 ) -> AsyncGenerator[tuple[asyncio.subprocess.Process, set[str]]]:
-    async with _codex_connection(binary, cwd) as proc:
+    async with _codex_connection(binary, cwd, experimental=experimental) as proc:
         async for row in _codex_models(proc):
             if row.get("model") == model:
                 if fast and not codex_supports_fast(row):
@@ -432,8 +436,11 @@ async def _codex(
     model: str,
     on_status: Callable[[CliStatus], None],
     fast: bool = False,
-) -> AsyncGenerator[str]:
-    async with codex_session(binary, cwd, model=model, fast=fast) as (proc, efforts):
+    page: "CodexPageChannel | None" = None,
+) -> AsyncGenerator["CodexEvent"]:
+    async with codex_session(
+        binary, cwd, model=model, fast=fast, experimental=page is not None
+    ) as (proc, efforts):
         if effort not in efforts:
             raise LocalCliError("선택한 노력 수준을 이 Codex 모델에서 지원하지 않습니다.")
         session = await _rpc(
@@ -448,7 +455,15 @@ async def _codex(
                 "ephemeral": True,
                 "sandbox": "read-only",
                 "approvalPolicy": "on-request",
-                "developerInstructions": "Answer this text only. Do not use any tools, files or actions.",
+                **(
+                    {"dynamicTools": [_CODEX_PAGE_TOOL], "developerInstructions": _CODEX_PAGE_RULES}
+                    if page is not None
+                    else {
+                        "developerInstructions": (
+                            "Answer this text only. Do not use any tools, files or actions."
+                        )
+                    }
+                ),
             },
         )
         if session.get("model") != model or session.get("modelProvider") != "openai":
@@ -477,38 +492,73 @@ async def _codex(
         if not isinstance(turn, str) or not turn:
             raise LocalCliError()
         on_status("ready")
-        emitted = 0
-        for _ in range(8192):
-            if early:
-                frame = early.popleft()
-            else:
-                frame, _ = await _read(proc)
-            if "method" in frame and "id" in frame:
+        if page is not None:
+            page.attach(proc)
+        try:
+            async for item in _codex_turn(proc, early, thread, turn, page):
+                yield item
+        finally:
+            if page is not None:
+                page.detach()
+
+
+async def _codex_turn(
+    proc: asyncio.subprocess.Process,
+    early: deque[dict[str, Any]],
+    thread: str,
+    turn: str,
+    page: "CodexPageChannel | None",
+) -> AsyncGenerator["CodexEvent"]:
+    emitted = 0
+    message: object = None
+    for _ in range(8192):
+        if early:
+            frame = early.popleft()
+        else:
+            frame, _ = await _read(proc)
+        if "method" in frame and "id" in frame:
+            if page is None or frame.get("method") != "item/tool/call":
                 raise LocalCliError("이 채팅은 도구와 권한 요청을 지원하지 않습니다.")
-            method = frame.get("method")
-            params = _notice_params(frame)
-            if params is None or params.get("threadId") != thread:
+            asked = await page.ask(frame, thread, turn)
+            if asked is None:
                 continue
-            if method == "model/rerouted" and params.get("turnId") == turn:
-                raise LocalCliError("Codex가 다른 모델로 전환해 실행을 중단했습니다.")
-            if method == "item/agentMessage/delta" and params.get("turnId") == turn:
-                delta = params.get("delta")
-                if not isinstance(delta, str):
+            # A tool call ends the current assistant message.
+            if message is not None:
+                yield "\n\n"
+                message = None
+            yield asked
+            read = await page.approved(asked)
+            if read is not None:
+                yield read
+            continue
+        method = frame.get("method")
+        params = _notice_params(frame)
+        if params is None or params.get("threadId") != thread:
+            continue
+        if method == "model/rerouted" and params.get("turnId") == turn:
+            raise LocalCliError("Codex가 다른 모델로 전환해 실행을 중단했습니다.")
+        if method == "item/agentMessage/delta" and params.get("turnId") == turn:
+            delta = params.get("delta")
+            if not isinstance(delta, str):
+                raise LocalCliError()
+            item_id = params.get("itemId")
+            if message is not None and item_id != message:
+                yield "\n\n"
+            message = item_id
+            emitted += len(delta)
+            if emitted > MAX_OUTPUT:
+                raise LocalCliError()
+            yield delta
+        if method == "turn/completed":
+            completed = _mapping(params.get("turn"))
+            completed_id = completed.get("id")
+            if not isinstance(completed_id, str) or not completed_id:
+                raise LocalCliError()
+            if completed_id == turn:
+                if completed.get("status") != "completed":
                     raise LocalCliError()
-                emitted += len(delta)
-                if emitted > MAX_OUTPUT:
-                    raise LocalCliError()
-                yield delta
-            if method == "turn/completed":
-                completed = _mapping(params.get("turn"))
-                completed_id = completed.get("id")
-                if not isinstance(completed_id, str) or not completed_id:
-                    raise LocalCliError()
-                if completed_id == turn:
-                    if completed.get("status") != "completed":
-                        raise LocalCliError()
-                    return
-        raise LocalCliError()
+                return
+    raise LocalCliError()
 
 
 @dataclass(frozen=True)
@@ -587,36 +637,31 @@ _PAGE_TOOL_SPEC = {
 
 
 @dataclass(frozen=True)
-class ClaudePageRequest:
+class PageRequest:
     """The model asked to read a page; the user decides before anything opens."""
 
     identifier: str
-    provider_id: str
+    provider_id: int | str
     url: str
 
 
 @dataclass(frozen=True)
-class ClaudePageRequestCancelled:
+class PageRequestCancelled:
     identifier: str
 
 
 @dataclass(frozen=True)
-class ClaudePageRead:
+class PageRead:
     """An approved read the host performs, then answers with `page_result`."""
 
     identifier: str
-    provider_id: str
+    provider_id: int | str
     rpc_id: int | str
     url: str
 
 
 ClaudeEvent = (
-    str
-    | ClaudeQuestion
-    | ClaudeQuestionCancelled
-    | ClaudePageRequest
-    | ClaudePageRequestCancelled
-    | ClaudePageRead
+    str | ClaudeQuestion | ClaudeQuestionCancelled | PageRequest | PageRequestCancelled | PageRead
 )
 
 
@@ -629,9 +674,9 @@ class ClaudeContinuation:
         self._sent = 0
         self.question: ClaudeQuestion | None = None
         self.page_tool = page_tool
-        self.page_request: ClaudePageRequest | None = None
-        self.page_reading: ClaudePageRead | None = None
-        self._approved: ClaudePageRequest | None = None
+        self.page_request: PageRequest | None = None
+        self.page_reading: PageRead | None = None
+        self._approved: PageRequest | None = None
         self.page_requests = 0
 
     @property
@@ -716,7 +761,7 @@ class ClaudeContinuation:
     async def _mcp_reply(self, request_id: str, message: dict[str, Any]) -> None:
         await self._respond(request_id, {"mcp_response": {"jsonrpc": "2.0", **message}})
 
-    async def mcp(self, frame: dict[str, Any]) -> ClaudePageRead | None:
+    async def mcp(self, frame: dict[str, Any]) -> PageRead | None:
         """Answer the in-process MCP server: list the one page tool and hand over approved calls."""
         request_id = frame.get("request_id")
         request = _mapping(frame.get("request"))
@@ -764,7 +809,7 @@ class ClaudeContinuation:
                     request_id, rpc_id, "승인되지 않은 페이지 읽기입니다.", error=True
                 )
                 return None
-            self.page_reading = ClaudePageRead(approved.identifier, request_id, rpc_id, url)
+            self.page_reading = PageRead(approved.identifier, request_id, rpc_id, url)
             return self.page_reading
         if rpc_id is None:  # Notifications such as notifications/initialized need no result.
             await self._mcp_reply(request_id, {"result": {}})
@@ -774,7 +819,7 @@ class ClaudeContinuation:
         )
         return None
 
-    def ask_page(self, frame: dict[str, Any]) -> ClaudePageRequest | str:
+    def ask_page(self, frame: dict[str, Any]) -> PageRequest | str:
         """Start one approval, or return why this request is refused without asking the user."""
         identifier = frame.get("request_id")
         request = _mapping(frame.get("request"))
@@ -788,27 +833,28 @@ class ClaudeContinuation:
         if self.page_requests >= PAGE_REQUEST_LIMIT:
             return f"이 실행의 페이지 읽기 요청 한도({PAGE_REQUEST_LIMIT}회)를 넘었습니다."
         self.page_requests += 1
-        self.page_request = ClaudePageRequest(str(uuid4()), identifier, url)
+        self.page_request = PageRequest(str(uuid4()), identifier, url)
         return self.page_request
 
     async def refuse(self, provider_id: str, message: str) -> None:
         await self._respond(provider_id, {"behavior": "deny", "message": message})
 
-    async def decide(self, request: ClaudePageRequest, allow: bool, message: str = "") -> None:
+    async def decide(self, request: PageRequest, allow: bool, message: str = "") -> None:
         if self.page_request is not request:
             raise LocalCliError("이미 종료된 페이지 읽기 요청입니다.")
         self.page_request = None
         if allow:
             self._approved = request
             await self._respond(
-                request.provider_id, {"behavior": "allow", "updatedInput": {"url": request.url}}
+                str(request.provider_id),
+                {"behavior": "allow", "updatedInput": {"url": request.url}},
             )
         else:
             await self.refuse(
-                request.provider_id, message or "사용자가 이 페이지 읽기를 거부했습니다."
+                str(request.provider_id), message or "사용자가 이 페이지 읽기를 거부했습니다."
             )
 
-    def cancel_page(self, provider_id: object) -> ClaudePageRequest | None:
+    def cancel_page(self, provider_id: object) -> PageRequest | None:
         approved = self._approved
         if approved is not None and provider_id == approved.provider_id:
             # Claude Code withdrew a call it was allowed to make; free the one-read slot.
@@ -831,11 +877,11 @@ class ClaudeContinuation:
             },
         )
 
-    async def page_result(self, read: ClaudePageRead, text: str, *, error: bool) -> None:
+    async def page_result(self, read: PageRead, text: str, *, error: bool) -> None:
         if self.page_reading is not read:
             raise LocalCliError("이미 종료된 페이지 읽기입니다.")
         self.page_reading = None
-        await self.page_answer(read.provider_id, read.rpc_id, text, error=error)
+        await self.page_answer(str(read.provider_id), read.rpc_id, text, error=error)
 
     def finished_turn(self) -> bool:
         # An approval unused by the end of a turn cannot be used later.
@@ -849,6 +895,141 @@ class ClaudeContinuation:
         self.page_request = None
         self.page_reading = None
         self._approved = None
+
+
+CodexEvent = str | PageRequest | PageRead
+_CODEX_PAGE_TOOL = {
+    "type": "function",
+    "name": PAGE_TOOL,
+    "description": _PAGE_TOOL_SPEC["description"],
+    "inputSchema": _PAGE_TOOL_SPEC["inputSchema"],
+}
+_CODEX_PAGE_RULES = (
+    "Answer in text. Do not use files, the shell or any other action. When the user asks about a "
+    "specific web page, you may call read_web_page with its full address; the user approves each read."
+)
+
+
+class CodexPageChannel:
+    """Approval-gated page reads for one Codex turn, answered through `item/tool/call`.
+
+    Codex waits for each tool answer, so the turn reader waits for the user's decision too.
+    """
+
+    # Codex runs take no live input here; these keep the follow-up routes closed.
+    available = False
+    has_capacity = False
+    question = None
+
+    def __init__(self) -> None:
+        self._proc: asyncio.subprocess.Process | None = None
+        self.page_request: PageRequest | None = None
+        self.page_reading: PageRead | None = None
+        self.page_requests = 0
+        self._decision: asyncio.Future[bool] | None = None
+
+    @property
+    def page_busy(self) -> bool:
+        return self.page_request is not None or self.page_reading is not None
+
+    def attach(self, proc: asyncio.subprocess.Process) -> None:
+        self._proc = proc
+
+    async def _reply(self, rpc_id: int | str, text: str, *, success: bool) -> None:
+        proc = self._proc
+        if proc is None:
+            raise LocalCliError("실행이 끝나 도구 응답을 보낼 수 없습니다.")
+        try:
+            await _send(
+                proc,
+                {
+                    "id": rpc_id,
+                    "result": {
+                        "contentItems": [{"type": "inputText", "text": text}],
+                        "success": success,
+                    },
+                },
+            )
+        except (OSError, RuntimeError) as exc:
+            self.detach()
+            raise LocalCliError("도구 응답의 전달을 확인하지 못했습니다.") from exc
+
+    async def ask(self, frame: dict[str, Any], thread: str, turn: str) -> PageRequest | None:
+        """Start one approval, or refuse the call at once and return None."""
+        rpc_id = frame.get("id")
+        if isinstance(rpc_id, bool) or not isinstance(rpc_id, int | str) or len(str(rpc_id)) > 100:
+            raise LocalCliError("도구 요청을 확인할 수 없습니다.")
+        params = _mapping(frame.get("params"))
+        url = _mapping(params.get("arguments")).get("url")
+        refusal = None
+        if (
+            params.get("threadId") != thread
+            or params.get("turnId") != turn
+            or params.get("tool") != PAGE_TOOL
+            or params.get("namespace") is not None
+        ):
+            refusal = "이 도구는 사용할 수 없습니다."
+        elif not isinstance(url, str) or not 1 <= len(url) <= 2048:
+            refusal = "읽을 주소를 확인할 수 없습니다."
+        elif self.page_busy:
+            refusal = "한 번에 한 페이지만 읽을 수 있습니다. 앞의 읽기가 끝난 뒤 다시 요청하세요."
+        elif self.page_requests >= PAGE_REQUEST_LIMIT:
+            refusal = f"이 실행의 페이지 읽기 요청 한도({PAGE_REQUEST_LIMIT}회)를 넘었습니다."
+        if refusal is not None or not isinstance(url, str):
+            await self._reply(rpc_id, refusal or "", success=False)
+            return None
+        self.page_requests += 1
+        self._decision = asyncio.get_running_loop().create_future()
+        self.page_request = PageRequest(str(uuid4()), rpc_id, url)
+        return self.page_request
+
+    async def refuse(self, provider_id: int | str, message: str) -> None:
+        await self._reply(provider_id, message, success=False)
+
+    async def decide(self, request: PageRequest, allow: bool, message: str = "") -> None:
+        if self.page_request is not request:
+            raise LocalCliError("이미 종료된 페이지 읽기 요청입니다.")
+        self.page_request = None
+        decision = self._decision
+        try:
+            if not allow:
+                await self.refuse(
+                    request.provider_id, message or "사용자가 이 페이지 읽기를 거부했습니다."
+                )
+        finally:
+            if decision is not None and not decision.done():
+                decision.set_result(allow)
+
+    async def approved(self, request: PageRequest) -> PageRead | None:
+        """Wait for the user's decision; an allowed request becomes the read the host performs."""
+        decision = self._decision
+        if decision is None:
+            raise LocalCliError("이미 종료된 페이지 읽기 요청입니다.")
+        allow = await decision
+        self._decision = None
+        if not allow or self._proc is None:
+            return None
+        self.page_reading = PageRead(
+            request.identifier, request.provider_id, request.provider_id, request.url
+        )
+        return self.page_reading
+
+    def cancel_page(self, provider_id: object) -> PageRequest | None:
+        # Codex does not withdraw a dynamic tool call while it waits for the answer.
+        return None
+
+    async def page_result(self, read: PageRead, text: str, *, error: bool) -> None:
+        if self.page_reading is not read:
+            raise LocalCliError("이미 종료된 페이지 읽기입니다.")
+        self.page_reading = None
+        await self._reply(read.rpc_id, text, success=not error)
+
+    def detach(self) -> None:
+        self._proc = None
+        self.page_request = None
+        self.page_reading = None
+        if self._decision is not None and not self._decision.done():
+            self._decision.set_result(False)
 
 
 def _user_input(approved_text: str) -> dict[str, Any]:
@@ -998,7 +1179,7 @@ async def _claude(
                 if continuation is not None and kind == "control_cancel_request":
                     page = continuation.cancel_page(frame.get("request_id"))
                     if page is not None:
-                        yield ClaudePageRequestCancelled(page.identifier)
+                        yield PageRequestCancelled(page.identifier)
                         continue
                     pending = continuation.question
                     if pending is not None and frame.get("request_id") == pending.provider_id:
@@ -1098,6 +1279,21 @@ async def stream_local_cli(
             if not isinstance(item, str):
                 raise LocalCliError("이 채팅은 도구와 권한 요청을 지원하지 않습니다.")
             yield item
+
+
+def stream_codex_pages(
+    binary: str,
+    cwd: str,
+    *,
+    approved_text: str,
+    model: str,
+    effort: str,
+    channel: CodexPageChannel,
+    on_status: Callable[[CliStatus], None] = _ignore_status,
+    fast: bool = False,
+) -> AsyncGenerator[CodexEvent]:
+    """A Codex turn with POOKA's approval-gated page tool; other tools stay off."""
+    return _codex(binary, cwd, approved_text, effort, model, on_status, fast, page=channel)
 
 
 def stream_claude_live(

@@ -1,13 +1,18 @@
-"""Authenticated continuation of a live Claude run through the same RAM vault."""
+"""Authenticated continuation of a live Claude run, and page approvals for Claude Code and Codex.
+
+Both go through the run's RAM vault.
+"""
 
 import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from app.core.exceptions import BadRequestError, NotFoundError
+from app.schemas.monitor import MonitorBrowser
 from app.services.analytics import track
 from app.services.protected_runtime.input_plan import (
     CLI_TEXT_LIMIT,
@@ -21,7 +26,7 @@ from app.services.protected_runtime.input_plan import (
 from app.services.protected_runtime.ner import ner_spans
 from app.services.protected_runtime.preview import revoke_previews
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
-from pipeline.runtime import ClaudeContinuation, ClaudePageRequest, LocalCliError
+from pipeline.runtime import ClaudeContinuation, CodexPageChannel, LocalCliError, PageRequest
 
 
 class FollowupInput(BaseModel):
@@ -62,6 +67,8 @@ class PageDecision(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     request: str = Field(min_length=1, max_length=100)
     allow: bool
+    # One read only; the setting's browser stays the default.
+    browser: MonitorBrowser | None = None
 
 
 class PageDecisionReceipt(BaseModel):
@@ -72,12 +79,18 @@ class PageDecisionReceipt(BaseModel):
 _PAGE_MASK_SECONDS = 10.0
 
 
+PageMode = Literal["claude", "codex"]
+
+
 class LiveInput:
-    def __init__(self, vault: DocumentVault, scope: str) -> None:
+    def __init__(self, vault: DocumentVault, scope: str, mode: PageMode = "claude") -> None:
         self.vault = vault
         self.scope = scope
         self.generation = 0
-        self.channel = ClaudeContinuation(page_tool=True)
+        self.channel: ClaudeContinuation | CodexPageChannel = (
+            ClaudeContinuation(page_tool=True) if mode == "claude" else CodexPageChannel()
+        )
+        self.page_browsers: dict[str, MonitorBrowser] = {}
         self.lock = asyncio.Lock()
         self._page_timer: asyncio.Task[None] | None = None
         self._closed_pages: list[str] = []
@@ -107,7 +120,7 @@ class LiveInput:
             raise ProtectionError(message="페이지의 개인정보 검사를 완료하지 못했습니다.") from exc
         return self.vault.mask(text, entities=spans, include_known=True)
 
-    def open_page(self, request: ClaudePageRequest, seconds: float) -> None:
+    def open_page(self, request: PageRequest, seconds: float) -> None:
         """Wait for the user's decision; no answer in time is a refusal."""
         self.close_page()
 
@@ -141,6 +154,8 @@ class LiveInput:
             if request is None or request.identifier != body.request:
                 raise BadRequestError(message="이미 끝난 페이지 읽기 요청입니다.")
             self.close_page()
+            if body.allow and body.browser is not None:
+                self.page_browsers[request.identifier] = body.browser
             try:
                 await self.channel.decide(request, body.allow)
             except LocalCliError as exc:
@@ -169,7 +184,17 @@ class LiveInput:
         self.generation += 1
         revoke_previews(self.scope)
 
+    def _claude(self) -> ClaudeContinuation:
+        if not isinstance(self.channel, ClaudeContinuation):
+            raise BadRequestError(
+                message="이 실행은 추가 입력을 받지 않습니다.",
+                code="CLI_FOLLOWUP_NOT_ACCEPTED",
+                details={"available": False},
+            )
+        return self.channel
+
     async def plan(self, body: FollowupPlanRequest) -> CliInputPlanRead:
+        self._claude()
         async with self.lock:
             if not self.channel.available:
                 raise BadRequestError(message="실행 연결 또는 추가 입력 한도를 확인하세요.")
@@ -211,7 +236,7 @@ class LiveInput:
                 with branch:
                     self.vault.merge_selected(branch, masked)
             try:
-                await self.channel.append(masked)
+                await self._claude().append(masked)
             except LocalCliError as exc:
                 raise BadRequestError(message=str(exc)) from exc
             self.sent[body.attempt] = (body.text, masked)
@@ -220,8 +245,9 @@ class LiveInput:
             return FollowupReceipt(queued=True, preview=masked, available=self.channel.has_capacity)
 
     async def answer(self, body: AnswerInput) -> FollowupReceipt:
+        channel = self._claude()
         async with self.lock:
-            question = self.channel.question
+            question = channel.question
             if (
                 question is None
                 or question.identifier != body.question
@@ -243,7 +269,7 @@ class LiveInput:
                     originals.append(reply.text)
                     masked.append(await self.mask(reply.text))
             try:
-                await self.channel.answer(question, masked)
+                await channel.answer(question, masked)
             except LocalCliError as exc:
                 raise BadRequestError(message=str(exc)) from exc
             self.history.extend(originals)
@@ -256,13 +282,14 @@ _active: dict[tuple[UUID, UUID, UUID], LiveInput] = {}
 
 @contextmanager
 def register_input(
-    owner: UUID | None, room: UUID, run: UUID, vault: DocumentVault, enabled: bool
+    owner: UUID | None, room: UUID, run: UUID, vault: DocumentVault, mode: PageMode | None
 ) -> Iterator[LiveInput | None]:
-    if not enabled or owner is None:
+    """Claude live input with its page tool, Codex's page tool alone, or nothing."""
+    if mode is None or owner is None:
         yield None
         return
     key = owner, room, run
-    live = _active[key] = LiveInput(vault, f"{owner}:{room}:cli-live:{run}")
+    live = _active[key] = LiveInput(vault, f"{owner}:{room}:cli-live:{run}", mode)
     try:
         yield live
     finally:

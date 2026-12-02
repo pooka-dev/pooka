@@ -59,3 +59,5 @@
 - **지원 범위:** 실시간 입력은 Claude Code 2.1.332 macOS arm64에서만 켜진다. 다른 버전과 Codex에는 도구가 없다. 이 경우 "브라우저"·"ego browser" 요청에 주소를 붙여 넣으라는 안내를 보인다.
 - **Codex:** App Server의 `dynamicTools`는 실험 API 선택과 서버 요청 처리가 필요해 별도 결정으로 남긴다.
 - **API:** 새 엔드포인트는 `POST /runtime/rooms/{room}/cli-runs/{run}/page-requests`(`{request, allow}`)이다. 실행 스트림에는 `page_request`, `page_request_closed`, `page_read` 이벤트가 추가된다.
+
+2026-12-02 추가: Codex 0.172 이상에도 같은 도구를 주고, 승인 카드에서 읽을 브라우저를 고르며, 승인한 호스트의 하위 도메인 이동을 허용한다. [ADR 0024](0024-codex-page-tool-and-browser-choice.md)

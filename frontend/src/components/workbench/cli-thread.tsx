@@ -100,6 +100,7 @@ type Submission = InputDestination & {
   preferenceModel?: string;
   selection?: { id: string; fragment: number };
   liveInput: boolean;
+  pageTool?: boolean;
   original?: string;
   remainder?: string;
 };
@@ -468,6 +469,7 @@ function InteractiveThread({
                 text: pick.text,
                 ...(pick.selection ? { selection: pick.selection } : {}),
                 ...(pick.liveInput ? { live_input: true } : {}),
+                ...(pick.pageTool && pick.engine === "codex" ? { page_tool: true } : {}),
                 allow_external: true,
                 protected: false,
               }),
@@ -554,6 +556,9 @@ function InteractiveThread({
       remainder,
       liveInput: available.some(
         (item) => item.id === destination.engine && item.live_input === true,
+      ),
+      pageTool: available.some(
+        (item) => item.id === destination.engine && item.page_tool === true,
       ),
       savePreference: !activeRoom.current || !preference || preferenceError,
       preferenceModel: defaultSelected && destination.engine === engine && destination.model === model
@@ -872,6 +877,7 @@ function InteractiveThread({
               <CliPageRequest
                 key={current.pageRequest.id}
                 request={current.pageRequest}
+                runner={runnerLabel(current.engine)}
                 endpoint={`/api/workbench/runtime/rooms/${current.room}/cli-runs/${current.run}/page-requests`}
                 disabled={!live || current.phase === "stopping"}
                 onDecided={() =>
@@ -1073,7 +1079,7 @@ function Composer({
   const canSubmit = Boolean((text.trim() || attachments.ready) && !attachments.blocked &&
     readyToSend && !pending && !inputReview);
   const unreadUrls = draftUrls(text).filter((url) => !attachments.items.some((item) => item.url === url));
-  const pageTool = engine === "claude" && !!engines.find((item) => item.id === engine)?.live_input;
+  const pageTool = !!engines.find((item) => item.id === engine)?.page_tool;
   const asksBrowser = !pageTool && !draftUrls(text).length && BROWSER_REQUEST.test(text);
   const submitLatest = useRef<(explicitMessage?: string, withoutPages?: boolean) => void>(() => {});
   useEffect(() => {

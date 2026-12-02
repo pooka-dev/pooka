@@ -5,7 +5,9 @@ export type CliQuestionData = {
   items: { prompt: string; choices: string[] }[];
 };
 
-export type CliPageRequestData = { id: string; url: string; seconds: number };
+export type PageBrowser = "ego-lite" | "chrome";
+export type CliPageRequestData = { id: string; url: string; seconds: number; browser?: PageBrowser; browsers?: PageBrowser[] };
+const isPageBrowser = (value: unknown): value is PageBrowser => value === "ego-lite" || value === "chrome";
 
 export type CliPageReadData = {
   id: string;
@@ -99,7 +101,17 @@ export function cliEventStream(
           if (typeof request?.id !== "string" || typeof request.url !== "string" || typeof request.seconds !== "number") {
             throw new Error("페이지 읽기 요청을 확인하지 못했습니다.");
           }
-          onStatus?.({ type: "page_request", request: { id: request.id, url: request.url, seconds: request.seconds } });
+          const browsers = Array.isArray(request.browsers) ? request.browsers.filter(isPageBrowser) : [];
+          onStatus?.({
+            type: "page_request",
+            request: {
+              id: request.id,
+              url: request.url,
+              seconds: request.seconds,
+              ...(isPageBrowser(request.browser) ? { browser: request.browser } : {}),
+              browsers,
+            },
+          });
           return;
         }
         if (item.type === "page_request_closed" && typeof item.id === "string") {

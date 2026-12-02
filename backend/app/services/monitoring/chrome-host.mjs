@@ -4,9 +4,9 @@ import { chmod, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promise
 import http from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { inspectPage } from "./inspect-page.mjs";
+import { inspectPage, QUIET_PERMISSIONS } from "./inspect-page.mjs";
 
-const [profile, executablePath] = process.argv.slice(2);
+const [profile, executablePath, version] = process.argv.slice(2);
 const require = createRequire(import.meta.url);
 let core;
 try { core = require("playwright-core"); }
@@ -27,6 +27,9 @@ const privateDir = windows ? null : await mkdtemp("/tmp/pooka-chrome-");
 const socket = windows ? "\\\\.\\pipe\\pooka-chrome-" + randomUUID() : path.join(privateDir, "work.sock");
 const descriptor = path.join(profile, "channel.json");
 const waiting = new Map();
+let reading = 0;
+// A window the user asked to open stays theirs until Chrome closes.
+let userOpened = false;
 
 async function read(page, input) {
   const session = await context.newCDPSession(page);
@@ -63,6 +66,11 @@ async function read(page, input) {
 }
 
 async function capture(input) {
+  reading += 1;
+  try { return await captureOnce(input); } finally { reading -= 1; }
+}
+
+async function captureOnce(input) {
   let page;
   if (input.space != null) {
     const prior = waiting.get(input.run);
@@ -76,10 +84,21 @@ async function capture(input) {
   }
   const deadline = setTimeout(() => { void page.close().catch(() => {}); }, 32000);
   let handedOver = false;
+  // Only a fresh read tab gets it, and it is removed before a sign-in hand-over.
+  let quiet;
+  let quietScript;
   try {
-    if (input.space == null) await page.goto(input.url, { waitUntil: "load", timeout: 15000 });
+    if (input.space == null) {
+      quiet = await context.newCDPSession(page);
+      ({ identifier: quietScript } = await quiet.send(
+        "Page.addScriptToEvaluateOnNewDocument", { source: QUIET_PERMISSIONS },
+      ));
+      await page.goto(input.url, { waitUntil: "load", timeout: 15000 });
+    }
     const result = await read(page, input);
     if (result.status === "WAITING_AUTH" || result.status === "WAITING_CAPTCHA") {
+      await quiet?.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: quietScript })
+        .catch(() => {});
       await page.bringToFront();
       const ticket = randomInt(1, 2 ** 31);
       const timer = setTimeout(() => waiting.delete(input.run), 61 * 60000);
@@ -90,6 +109,7 @@ async function capture(input) {
     return result;
   } finally {
     clearTimeout(deadline);
+    await quiet?.detach().catch(() => {});
     if (!handedOver) await page.close().catch(() => {});
   }
 }
@@ -107,8 +127,17 @@ const server = http.createServer(async (req, res) => {
       if (data.length > 32768) throw new Error("Invalid request");
     }
     let result;
-    if (req.url === "/ping") result = { ready: true };
+    // Tabs the user opened (a sign-in, for example) also keep the host running.
+    const idle = !userOpened && reading === 0 && waiting.size === 0
+      && context.pages().every((page) => page.url() === "about:blank");
+    if (req.url === "/ping") result = { ready: true, version, idle };
+    else if (req.url === "/retire") {
+      // Only an idle host closes; a tab waiting for the user's sign-in keeps the old host.
+      result = { retired: idle };
+      if (idle) setTimeout(() => { void context.close().catch(() => {}); }, 50);
+    }
     else if (req.url === "/open") {
+      userOpened = true;
       const page = await context.newPage();
       await page.bringToFront();
       result = { status: "CHROME_OPEN" };
