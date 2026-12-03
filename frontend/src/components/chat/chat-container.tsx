@@ -484,6 +484,8 @@ export function ChatContainer({
               }}
               onOpenNotice={item=>{setWorkbenchOpen(false);showSchedules(item);}}
               invoker={workbenchOpener.current ?? headerWorkbenchButton.current}
+              // A room created from the empty chat replaces its card with the toolbar button.
+              returnFocus={() => headerWorkbenchButton.current}
             />
             {panels.preview && edge("previewWidth", "미리보기 너비 조절", "workspace-file-preview")}
             <FilePreviewPanel roomId={currentConversationId} docked={panels.preview}
