@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { BrandMark } from "./brand-mark";
 import { GuardedLink, useNavigationOnClose } from "./guarded-link";
 import {
   Activity,
@@ -12,7 +13,6 @@ import {
   Search,
   Settings,
   ShieldCheck,
-  Sparkles,
   Star,
   UserCircle,
   Users,
@@ -223,14 +223,9 @@ export function Header() {
             </Button>
           </DialogTrigger>
 
-          <Button variant="ghost" asChild>
+          <Button variant="ghost" className="[&_svg]:size-5" asChild>
             <GuardedLink href={ROUTES.DASHBOARD} aria-label={APP_NAME} tabIndex={0} data-app-brand-link>
-              <span
-                aria-hidden="true"
-                className="bg-foreground text-background inline-flex size-6 items-center justify-center rounded-md"
-              >
-                <Sparkles />
-              </span>
+              <BrandMark />
               <span className="hidden font-semibold sm:inline">{APP_NAME}</span>
             </GuardedLink>
           </Button>

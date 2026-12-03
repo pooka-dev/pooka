@@ -29,8 +29,13 @@
       "release-channel.cjs",
       "release-channel.json",
       "package.json",
-      "tray.png"
+      "tray.png",
+      "tray@1.5x.png",
+      "tray@2x.png",
+      "trayTemplate.png",
+      "trayTemplate@2x.png"
     ],
+    "icon": "icons/icon.png",
     "extraResources": [
       {
         "from": "stage",

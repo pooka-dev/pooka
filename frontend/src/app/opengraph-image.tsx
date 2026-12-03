@@ -1,5 +1,6 @@
 import { ImageResponse } from "next/og";
 
+import { BRAND_MARK } from "@/lib/brand-mark";
 import { SITE } from "@/lib/seo";
 
 export const alt = `${SITE.name} — ${SITE.tagline}`;
@@ -28,14 +29,12 @@ export default function OpengraphImage() {
     >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-          <div
-            style={{
-              width: 14,
-              height: 14,
-              borderRadius: 9999,
-              background: "#C5F94A",
-            }}
-          />
+          <svg width={36} height={36} viewBox={BRAND_MARK.viewBox}>
+            <path d={BRAND_MARK.body} fill={BRAND_MARK.bodyFill} stroke={BRAND_MARK.outline}
+              strokeWidth={BRAND_MARK.bodyStroke} strokeLinejoin="round" />
+            <path d={BRAND_MARK.visor} fill={BRAND_MARK.visorDark} stroke={BRAND_MARK.outline}
+              strokeWidth={BRAND_MARK.visorStroke} strokeLinejoin="round" />
+          </svg>
           <span style={{ fontSize: 26, fontWeight: 700, letterSpacing: "-0.01em" }}>
             {SITE.name}
           </span>

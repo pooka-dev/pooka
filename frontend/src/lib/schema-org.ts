@@ -10,7 +10,7 @@ export function organizationSchema() {
     "@type": "Organization",
     name: SITE.name,
     url: SITE.url,
-    logo: `${SITE.url}/icon`,
+    logo: `${SITE.url}/icon.svg`,
     description: SITE.description,
   };
 }

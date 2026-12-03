@@ -1093,6 +1093,37 @@
   .prose-marketing > :last-child {
     margin-bottom: 0;
   }
+
+  /* Same color rules as src/app/icon.svg, keyed to the app theme instead of the OS scheme. */
+  .brand-mark-visor {
+    fill: #007a5e;
+  }
+  :root.dark .brand-mark-visor {
+    fill: #10b981;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not(.light) .brand-mark-visor {
+      fill: #10b981;
+    }
+  }
+  .brand-mark [data-brand-mark="contrast"] {
+    display: none;
+    fill: currentColor;
+  }
+  @media (prefers-contrast: more), (forced-colors: active) {
+    .brand-mark [data-brand-mark="color"] {
+      display: none;
+    }
+    .brand-mark [data-brand-mark="contrast"] {
+      display: inline;
+    }
+  }
+  @media (forced-colors: active) {
+    .brand-mark [data-brand-mark="contrast"] {
+      forced-color-adjust: none;
+      fill: CanvasText;
+    }
+  }
 }
 
 /* =========================================================================
