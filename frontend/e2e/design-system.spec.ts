@@ -192,11 +192,11 @@ for (const theme of ["light", "dark"] as const) {
     const send = page.getByRole("button", { name: "Send to Claude Code" });
     await input.fill("합성 문서와 예약의 다음 작업을 확인해 주세요.");
     await expect(send).toBeEnabled();
-    await expect(input).toHaveAccessibleDescription(/External processing · claude-opus-5-5/);
+    await expect(input).toHaveAccessibleDescription("Detected personal data is masked on this device");
     const composer = input.locator("xpath=ancestor::form");
     await expect(composer).toHaveCSS("padding-top", "8px");
-    await expect(composer).toHaveCSS("border-top-left-radius", "12px");
-    await expect.poll(async () => Math.round((await send.boundingBox())!.height)).toBe(36);
+    await expect(composer).toHaveCSS("border-top-left-radius", "8px");
+    await expect.poll(async () => Math.round((await send.boundingBox())!.height)).toBe(32);
     await expectNoHorizontalOverflow(page.locator("html"));
     await page.screenshot({ path: testInfo.outputPath("chat.png") });
 

@@ -183,11 +183,12 @@ async function approveWorkbook(app, page, root) {
     page.getByRole("button", { name: "로컬 초안 생성" }).click(),
   ]);
   if (!draft.ok()) assert.fail(`Workbook draft returned HTTP ${draft.status()}: ${await draft.text()}`);
-  await page.getByRole("button", { name: "변경안 검토" }).waitFor();
+  // The chat's status widget offers the same action once the draft waits for review.
+  await documentPane.getByRole("button", { name: "변경안 검토" }).waitFor();
   const listState = await page.evaluate(async () => (await fetch("/api/conversations?include_workspace_status=true")).json());
   assert.ok(listState.attention_count > 0);
   assert.ok(listState.items.some((room) => room.activity?.attention === "document" && room.activity.changed_cells === 1));
-  await page.getByRole("button", { name: "변경안 검토" }).click();
+  await documentPane.getByRole("button", { name: "변경안 검토" }).click();
   const changeDialog = documentPane.getByRole("region", { name: "변경 선택" });
   await changeDialog.waitFor();
   assert.equal(await page.getByRole("textbox", { name: "CLI 입력" }).inputValue(), "문서 작업 중 작성한 초안");
@@ -823,7 +824,8 @@ async function checkChatControls(page) {
     .waitFor({ state: "hidden", timeout: 30000 });
   if (await settings.isDisabled()) {
     assert.ok(await page.getByRole("button", { name: "CLI에 보내기" }).isDisabled());
-    await page.getByRole("button", { name: "다시 점검" }).waitFor();
+    // The setup guide and the composer status each offer a recheck.
+    await page.getByRole("button", { name: "다시 점검" }).first().waitFor();
     return;
   }
   await settings.click();

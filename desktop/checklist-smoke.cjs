@@ -13,6 +13,7 @@ const { _electron: electron } = require(resolveFrontend("playwright"));
 
 const title = "주간 마감 확인";
 const labels = ["남은 업무 확인", "마감 자료 보관", "담당자에게 인계"];
+const scheduleRequest = "매주 금요일 4시에 이 방에 마감 체크리스트를 올려 줘.";
 
 async function dismissCookieNotice(page) {
   const button = page.getByRole("button", { name: /선택 쿠키 거부|Reject optional/ });
@@ -30,7 +31,7 @@ test(
     const evidence = fs.mkdtempSync(path.join(outputRoot, "pooka-checklist-evidence-"));
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), "pooka-checklist-profile-"));
     fs.writeFileSync(path.join(profile, "workspace-view.json"), JSON.stringify({ locale: "ko" }), { mode: 0o600 });
-    const report = { executable, cliPosts: 0, registrations: 0, missedApprovals: 0, steps: [] };
+    const report = { executable, cliPosts: 0, registrations: 0, missedApprovals: 0, otherConfirms: 0, steps: [] };
     t.diagnostic("Evidence: " + evidence);
     function record(action, details = {}) {
       report.steps.push({ action, time: new Date().toISOString(), ...details });
@@ -61,8 +62,9 @@ test(
         if (request.url().endsWith("/cli-chat")) report.cliPosts++;
         if (request.url().endsWith("/confirm")) {
           if (request.url().includes("/proposals/")) report.registrations++;
-          else report.missedApprovals++;
+          else report.otherConfirms++;
         }
+        if (request.url().endsWith("/schedules/missed/run")) report.missedApprovals++;
       });
       return page;
     }
@@ -87,7 +89,7 @@ test(
       const input = page.getByLabel("CLI 입력");
       await input.waitFor();
       await dismissCookieNotice(page);
-      await input.fill("매주 금요일 4시에 이 방에 마감 체크리스트를 올려 줘.");
+      await input.fill(scheduleRequest);
       await page.getByRole("button", { name: "예약 제안 보기" }).click();
       const proposal = page.getByRole("region", { name: "예약 제안" });
       await expect(proposal.getByLabel("업무")).toHaveValue("checklist");
@@ -178,10 +180,11 @@ test(
         db.close();
       }
       page = await start();
-      const review = page.getByRole("region", { name: "예약", exact: true });
+      // Missed runs open in a pane beside the chat; the composer stays available.
+      const review = page.getByRole("complementary", { name: "놓친 예약", exact: true });
       await expect(review.getByRole("heading", { name: title })).toBeVisible({ timeout: 20000 });
       await dismissCookieNotice(page);
-      assert.equal(await page.getByLabel("CLI 입력").count(), 0);
+      await page.getByLabel("CLI 입력").waitFor();
       const before = await data(page, historyPath);
       assert.equal(before.filter((run) => run.status === "CHECKLIST_POSTED").length, 1);
       assert.ok(before.find((run) => run.id === initial[0].id).checklist[0].checked);
@@ -194,7 +197,10 @@ test(
       });
       await review.getByRole("button", { name: "지금 한 번 실행" }).click();
       await review.waitFor({ state: "hidden" });
-      await page.getByRole("button", { name: "채팅방 열기", exact: true }).click();
+      await page
+        .getByRole("complementary", { name: "대화", exact: true })
+        .getByRole("button", { name: scheduleRequest, exact: true })
+        .click();
       await expect(page.getByLabel("채팅 메시지").getByText(title, { exact: true })).toHaveCount(
         2,
         { timeout: 20000 },
@@ -224,6 +230,7 @@ test(
       assert.equal(report.registrations, 1);
       assert.equal(report.cliPosts, 0);
       assert.equal(report.missedApprovals, 1);
+      assert.equal(report.otherConfirms, 0);
       record("밀린 세 회차를 한 번 실행, 새 체크리스트는 미완료 3개, 이전 체크는 유지", {
         actualMissed: missed[0].missed_count,
         runs: history.map((run) => ({
