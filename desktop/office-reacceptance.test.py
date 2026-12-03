@@ -174,6 +174,77 @@ class OfficeEvidenceTests(unittest.TestCase):
             "Original or partial marker remains in the masked archive", row["issues"]
         )
 
+    def test_copies_drop_specified_parts_and_restores_keep_them_dropped(self):
+        sample = next(
+            item for item in MANIFEST if item["file"] == "creator-structure.hwpx"
+        )
+        source = FIXTURES / sample["file"]
+        reported = sorted(item["reported"] for item in sample["removed"])
+        creator = '<opf:meta name="creator" content="공개"/>'.encode()
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder)
+            with ZipFile(source) as archive:
+                parts = {
+                    name: archive.read(name)
+                    for name in archive.namelist()
+                    if name != "Preview/PrvText.txt"
+                }
+            self.assertEqual(parts["Contents/content.hpf"].count(creator), 1)
+            parts["Contents/content.hpf"] = parts["Contents/content.hpf"].replace(
+                creator, b""
+            )
+            variants = {
+                "copy.hwpx": parts,
+                "renamed.hwpx": parts
+                | {
+                    "Contents/content.hpf": parts["Contents/content.hpf"].replace(
+                        b'content="kordoc"', b'content="other"'
+                    )
+                },
+            }
+            for name, members in variants.items():
+                with ZipFile(output / name, "w") as archive:
+                    for part, data in members.items():
+                        archive.writestr(part, data)
+
+            def issues(artifact, removed_parts):
+                row = {
+                    "issues": [],
+                    "overMask": [],
+                    "operations": {
+                        "mask": {
+                            "status": 200,
+                            "hasData": True,
+                            "artifact": artifact,
+                            "changed": 1,
+                            "removedParts": removed_parts,
+                        },
+                        "verify": {"status": 200},
+                        "restore": {"status": 200, "artifact": artifact, "changed": 1},
+                    },
+                }
+                anchors = HARNESS["preflight"](row, sample, source, False)
+                HARNESS["assess"](row, sample, anchors, output, source)
+                return row["issues"]
+
+            self.assertEqual(issues("copy.hwpx", reported), [])
+            self.assertEqual(
+                issues("copy.hwpx", reported[1:]),
+                ["Removed parts differ from the fixture expectation"],
+            )
+            self.assertIn(
+                "Restored logical text or attributes differ from the input",
+                issues("renamed.hwpx", reported),
+            )
+            (output / "input.hwpx").write_bytes(source.read_bytes())
+            kept = issues("input.hwpx", reported)
+            self.assertIn("ZIP part set changed during restore", kept)
+            self.assertIn(
+                "Removed structure remains after restore: "
+                "['Contents/content.hpf:creator', 'Preview/PrvText.txt']",
+                kept,
+            )
+
     def test_network_summary_excludes_addresses_and_gates_connected_hosts(self):
         raw = (
             "lo0: flags=8049<UP,LOOPBACK,RUNNING> mtu 16384\n"

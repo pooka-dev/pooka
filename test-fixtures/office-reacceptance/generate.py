@@ -129,6 +129,11 @@ def anchor(
     }
 
 
+def removal(part, xpath=None, reported=None):
+    """A part or node that a copy drops and its restore keeps dropped, as `removed_parts` reports it."""
+    return {"part": part, "xpath": xpath, "reported": part if xpath is None else reported}
+
+
 def add_core(parts, author, *, extended=False):
     fields = ""
     if extended:
@@ -571,7 +576,7 @@ def samples():
     yield (
         "numeric-id-block.xlsx",
         numeric,
-        "block",
+        "mask",
         [marker("숫자 셀 주민번호", text, SHEET)],
         [],
     )
@@ -626,7 +631,7 @@ def samples():
         yield (
             f"{attribute.lower()}-block.hwpx",
             parts,
-            "block",
+            "pass" if attribute == "creator" else "block",
             [marker(label, text, PACKAGE)],
             [],
         )
@@ -748,10 +753,23 @@ def main():
     manifest = []
     unsupported_parts = {
         "note-block.xlsx",
+        "revision-block.xlsx",
         "history-block.hwpx",
         "comments-extended-block.docx",
         "people-block.docx",
         "custom-xml-block.docx",
+    }
+    unchecked_structure = {"settings-block.hwpx": SETTING, "font-block.hwpx": HANCOM_HEADER}
+    creator = removal(PACKAGE, ".//{*}meta[@name='creator']", PACKAGE + ":creator")
+    removed = {
+        "user-fields.docx": [
+            removal(APP, "./{*}Company", APP + "#Company"),
+            removal(APP, "./{*}Manager", APP + "#Manager"),
+        ],
+        "creator-block.hwpx": [creator],
+        "creator-structure.hwpx": [creator],
+        # Masking a numeric cell clears every formula cache; Excel recalculates on load.
+        "numeric-id-block.xlsx": [removal(SHEET, ".//{*}c[{*}f]/{*}v")],
     }
     for name, parts, expected, markers, anchors in samples():
         data = package(parts)
@@ -763,9 +781,22 @@ def main():
                 "expected": expected,
                 "nativeExpected": expected,
                 "blockDetail": (
-                    (UNSUPPORTED if name in unsupported_parts else IMMUTABLE)
+                    (
+                        UNSUPPORTED
+                        if name in unsupported_parts
+                        else f"검사할 수 없는 문서 구조 속성입니다. [{unchecked_structure[name]}]"
+                        if name in unchecked_structure
+                        else IMMUTABLE
+                    )
                     if expected == "block"
                     else None
+                ),
+                # The installed app removes the HWPX preview text with its Office repeat-value check.
+                "removed": (
+                    ([removal(PREVIEW)] if name.endswith(".hwpx") else [])
+                    + removed.get(name, [])
+                    if expected != "block"
+                    else []
                 ),
                 "markers": markers,
                 "anchors": anchors,

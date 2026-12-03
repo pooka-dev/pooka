@@ -9,11 +9,13 @@ XLSX는 OfficeCLI로 만든 `master.xlsx`, HWPX는 kordoc으로 만든 `notice.h
 | 판정 | 기준 |
 | --- | --- |
 | 통과 | 구조 대조군에서 치환 0건, 같은 방의 사본 검사·복원 성공, 원본 SHA-256 불변 |
-| 가림 | 치환 1건 이상, ZIP 내 전체·부분 표식 잔존 0건, 같은 방의 검사·복원 성공, 전체 논리 텍스트와 속성 복원, 원본 SHA-256 불변, 지정 구조 유지 |
+| 가림 | 치환 1건 이상, ZIP 내 전체·부분 표식 잔존 0건, 같은 방의 검사·복원 성공, 사양상 제거 항목을 뺀 전체 논리 텍스트와 속성 복원, 원본 SHA-256 불변, 지정 구조 유지 |
 | 차단 | HTTP 400 `FILE_PROTECTION_REJECTED`, 매니페스트의 구체적 사유와 일치, 사본 0건 |
 | 편집기 부품 기대 차단 | 사본 0건이며 제품 거절 상세에 단일 기본 부품의 정확한 ZIP 경로나 필드 경로가 들어 있다. 함께 거절될 만한 다른 부품과 XML 구문이 없어야 한다. 통과·실패 집계에서 제외한다. |
 | 과가림 | 공개값이 사본에서 가려졌거나 치환 건수가 원문의 표식 발생 수를 초과하면 `over-mask`를 기록한다. 공개값은 복원 후 원래대로 돌아와야 한다. 머리말 정렬처럼 지정된 구조가 손상되면 실패로 기록한다. |
 | 관찰 | `header-name-format.xlsx`의 `김&B민수` 가림과 서식 변화를 기록한다. 원문이나 부분 표식이 남으면 실패다. |
+
+설치본은 사본에서 HWPX 미리보기 텍스트 `Preview/PrvText.txt`, HWPX `Contents/content.hpf`의 작성자·마지막 저장자, DOCX `docProps/app.xml`의 `Company`·`Manager`를 제거하고 복원본에서도 되살리지 않는다. 숫자 셀을 가린 통합 문서는 수식 캐시를 비우고 복원한 뒤에도 비워 둔다. 매니페스트의 `removed`에 표본별로 제거되는 부품이나 XML 노드와 API의 `removed_parts` 값을 기록한다. 하네스는 입력에서 이 항목만 뺀 기준으로 사본의 ZIP 구성과 지정 구조, 복원본의 논리 텍스트·속성과 표식 위치를 대조한다. 결과의 `removedParts`가 기대와 다르거나 제거 항목이 사본·복원본에 남아 있으면 실패다. 재저장본에는 생성 표본의 제거 목록 중 입력에 있는 항목만 적용한다. 편집기가 추가한 작성자·회사 정보를 제품이 제거하거나, 미리보기 텍스트를 지우면서 `META-INF/container.xml`·`content.hpf`의 선언도 함께 지우거나, 숫자 셀을 가리면서 `calcPr@fullCalcOnLoad`를 지정하면 자동 판정은 실패로 기록한다. 이 경우 차이가 사양상 제거·변경뿐인지 직접 확인한다. [메타데이터 처리](specs/protected-runtime.md#편집기가-저장한-개인정보-메타데이터) · [Office 반복 원문 검증](specs/protected-runtime.md#office-반복-원문-검증) · [숫자 셀과 수식 캐시](specs/xlsx-structure-catalogue.md#숫자-셀과-표시-서식)
 
 구조 HWPX의 원래 견적액 `15000`을 유지하고 보호용 연락처만 제거했다. 합성 사용자 표본에는 인명 U+FFA0, 전화 U+200B, 주민번호 U+2060, 이메일 U+034F와 주소가 들어 있다. 머리말·바닥말·공유 문자열·각주·미주·주석·이력·속성은 아래 표와 매니페스트의 ZIP 위치를 따른다.
 
@@ -21,27 +23,27 @@ XLSX는 OfficeCLI로 만든 `master.xlsx`, HWPX는 kordoc으로 만든 `notice.h
 | --- | --- | --- | --- |
 | `structure.xlsx` | 통과 | 수식 · 병합 · 공개 수치 12000 | `f12adf272434490573358bfe235d91ec45d15f78b27002c88214b416f857e6e2` |
 | `structure.docx` | 통과 | 공개 본문 | `7148091d5ef81b26b7860568043384b1a6985cf1be2b7cfa2de3f16124b3b4f6` |
-| `structure.hwpx` | 통과 | 표 · 공개 수치 15000 · 공개 미리보기 15000 | `0ea8bb41fd97c53be63e7c92e9a75569cf96ad1f67aa75d7ee9bc45e2a547b08` |
+| `structure.hwpx` | 통과 | 표 · 공개 수치 15000 · 공개 미리보기 15000(제거) | `0ea8bb41fd97c53be63e7c92e9a75569cf96ad1f67aa75d7ee9bc45e2a547b08` |
 | `user-fields.xlsx` | 가림 | 인명·U+FFA0 · 전화·U+200B · 주민번호·U+2060 · 주소 · 이메일·U+034F · 작성자 · oddHeader · oddFooter · evenHeader · evenFooter · firstHeader · firstFooter · 수식 · 병합 · 공개 수치 12000 | `033ecfb4247c7a9d360f8ff22c129662d25e2ca1294752e296d5887e9278caa9` |
 | `shared-strings.xlsx` | 가림 | 공유 문자열 분할 이메일 · 수식 · 병합 · 공개 수치 12000 | `64040b9adf1f4964d3138bddc3bb21c787a006aca382348694f4b49550ab6be8` |
 | `header-control.xlsx` | 가림 | 인명·U+FFA0 · 전화·U+200B · 주민번호·U+2060 · 주소 · 이메일·U+034F · 작성자 · oddHeader · oddFooter · evenHeader · evenFooter · firstHeader · firstFooter · 수식 · 병합 · 공개 수치 12000 · 머리말 가운데 정렬 | `6de065076153de948ca2e2da7f504b1a230d8b8e32e25b0b2e9cb914ae8a924d` |
 | `header-name-format.xlsx` | 관찰 | 서식 문자로 분절된 인명 · 수식 · 병합 · 공개 수치 12000 | `3935f8b479a9df7605fa9ae5afbede929741cd8a81726912bc4e772428f735e9` |
-| `user-fields.docx` | 가림 | 인명·U+FFA0 · 전화·U+200B · 주민번호·U+2060 · 주소 · 작성자 · 주석 작성자 · 주석 본문 · 머리말 · 변경 이력 작성자 · 삽입 이력 · 삭제 이력 · 내부 하이퍼링크 표시 이메일·U+034F · 바닥말 · 각주 · 미주 · 핵심 속성 title · 핵심 속성 subject · 핵심 속성 keywords · 핵심 속성 lastModifiedBy · 앱 속성 Company · 앱 속성 Manager · 내부 링크 · 공개 본문 | `eb4fce40e467b61269c962fdee1567e1ebbed76bcb82e60b399ebfc4227ea2ba` |
-| `user-fields.hwpx` | 가림 | 인명·U+FFA0 · 전화·U+200B · 주민번호·U+2060 · 주소 · 표 셀·미리보기 · 이메일·U+034F·미리보기 · 머리말 · 표 · 공개 수치 15000 · 공개 미리보기 15000 | `8aadb593a465563344458f3a25aa748c6b8145142532537f5f00f848f9619b50` |
+| `user-fields.docx` | 가림 | 인명·U+FFA0 · 전화·U+200B · 주민번호·U+2060 · 주소 · 작성자 · 주석 작성자 · 주석 본문 · 머리말 · 변경 이력 작성자 · 삽입 이력 · 삭제 이력 · 내부 하이퍼링크 표시 이메일·U+034F · 바닥말 · 각주 · 미주 · 핵심 속성 title · 핵심 속성 subject · 핵심 속성 keywords · 핵심 속성 lastModifiedBy · 앱 속성 Company(제거) · 앱 속성 Manager(제거) · 내부 링크 · 공개 본문 | `eb4fce40e467b61269c962fdee1567e1ebbed76bcb82e60b399ebfc4227ea2ba` |
+| `user-fields.hwpx` | 가림 | 인명·U+FFA0 · 전화·U+200B · 주민번호·U+2060 · 주소 · 표 셀·미리보기 · 이메일·U+034F·미리보기 · 머리말 · 표 · 공개 수치 15000 · 공개 미리보기 15000(제거) | `8aadb593a465563344458f3a25aa748c6b8145142532537f5f00f848f9619b50` |
 | `excel-365.xlsx` | 가림 | 전화 · 일반 셀 · 수식 · 병합 · 공개 수치 12000 · 편집기 구문 | `4eca0adb2d2da907781333948fdd6e508e9aab9e408aed71bb8f2704477844f0` |
 | `word-365.docx` | 가림 | 분할 전화 · 이력 작성자 · 공개 본문 · 편집기 구문 | `5acb0158e260e448c11756b84a10ee0a089ae1411f4e634d3616abb8c6c9aec0` |
-| `hancom-2016.hwpx` | 가림 | 표 셀·미리보기 · 표 · 공개 수치 15000 · 공개 미리보기 15000 · 편집기 구문 | `1ebf161e226fc342c5652495e9c572582014929b164ee04774f3ad30ae684310` |
+| `hancom-2016.hwpx` | 가림 | 표 셀·미리보기 · 표 · 공개 수치 15000 · 공개 미리보기 15000(제거) · 편집기 구문 | `1ebf161e226fc342c5652495e9c572582014929b164ee04774f3ad30ae684310` |
 | `custom-properties-block.xlsx` | 차단 | 사용자 속성 | `ad7e33508098812d9fecd9e9e6624d8d04e1467ceb0f6af76060aafe0b2de69b` |
 | `custom-properties-block.docx` | 차단 | 사용자 속성 | `ee700e14cf695058511f56f3d58d7d82e3901e1cb5a6ecbd9faad4d3d6687889` |
 | `hyperlink-display-block.xlsx` | 차단 | 링크 표시 속성 | `36e609194c14b4bf3b99229d2550b6f428179512ff1c493bef4e02aecbe1f14e` |
 | `hyperlink-display-structure.xlsx` | 통과 | 수식 · 병합 · 공개 수치 12000 · 공개 링크 표시 | `9d7d4d9de64fba37aa17256827dac97354b0120a3bd9b761061fd5c43c82415d` |
-| `numeric-id-block.xlsx` | 차단 | 숫자 셀 주민번호 | `ade3537a89a630c40d07127424d940db4a3e1a24cd38b426772016b7b73cc2ec` |
+| `numeric-id-block.xlsx` | 가림 | 숫자 셀 주민번호 · 수식 캐시(제거) | `ade3537a89a630c40d07127424d940db4a3e1a24cd38b426772016b7b73cc2ec` |
 | `note-block.xlsx` | 차단 | 셀 메모 | `3f7c53e4a72aade6011dd86b4dca7c22ebb42cce278bb57633bd3bbb3b0aa190` |
 | `revision-block.xlsx` | 차단 | 변경 이력 작성자 | `56c11d2ec49e927145d95dc7c169ba8f43f22ce26064d96e364a1002af20576e` |
-| `creator-block.hwpx` | 차단 | 작성자 | `fb1fb19d13bd79282c8b4ac0e17460c32ceb4646df7b4e9af96e7bd15b1fbd9e` |
-| `creator-structure.hwpx` | 통과 | 표 · 공개 수치 15000 · 공개 미리보기 15000 · 작성자 | `75abc0c25a0a994c5d34cecdd2cad8e1f13394f0f29e72233ad27dd7d464ce70` |
+| `creator-block.hwpx` | 통과 | 작성자(제거) | `fb1fb19d13bd79282c8b4ac0e17460c32ceb4646df7b4e9af96e7bd15b1fbd9e` |
+| `creator-structure.hwpx` | 통과 | 표 · 공개 수치 15000 · 공개 미리보기 15000(제거) · 작성자(제거) | `75abc0c25a0a994c5d34cecdd2cad8e1f13394f0f29e72233ad27dd7d464ce70` |
 | `review-block.hwpx` | 차단 | 사용자 속성 | `e8f6f80058b7b2b0e926ab8aa43a0a4a57fdd77f90acb34832259f379a445e87` |
-| `review-structure.hwpx` | 통과 | 표 · 공개 수치 15000 · 공개 미리보기 15000 · 사용자 속성 | `cd784dd652c0b2e427506e5c3f9d9aacf5cde1b139b68a5a51eb6e1dc11b3d00` |
+| `review-structure.hwpx` | 통과 | 표 · 공개 수치 15000 · 공개 미리보기 15000(제거) · 사용자 속성 | `cd784dd652c0b2e427506e5c3f9d9aacf5cde1b139b68a5a51eb6e1dc11b3d00` |
 | `settings-block.hwpx` | 차단 | 앱 설정 속성 | `890063a225e25b85ce3c174a9db423803f662f44853dda5e14529cc8e11a2a0c` |
 | `font-block.hwpx` | 차단 | 문서 헤더 글꼴 | `abb0f271ae8d8e559cdc8912d3d8977fc282ae0505657046c1c192da9d32ecea` |
 | `note-block.hwpx` | 차단 | 메모 | `83c6e81dd74b8bb1a630d443bbf647948d17c2b0fe0c0a70e4ef54730ae5326f` |
@@ -141,7 +143,7 @@ Windows에서는 같은 인수로 `py -3 -B desktop/office-evidence-audit.py`를
 
 ## 출시 노트용 지원 범위 초안
 
-가명 사본은 앱이 검사할 수 있는 XLSX·DOCX·HWPX XML 구성에서 생성됩니다. 편집기에서 추가한 일부 부품은 사본 생성을 중단시킵니다. Excel 계산 체인 `calcChain`, 인쇄 설정, `absPath`가 포함된 `AlternateContent`, Word 확장 주석·사용자 목록과 사용자 XML, 한컴 미리보기 이미지·일부 미리보기 텍스트 인코딩·`container.rdf`가 이에 해당할 수 있습니다. 한컴 작성자나 마지막 저장자 값은 보존해야 하는 위치에서 개인정보가 발견되면 차단됩니다. 실제 지원 범위는 출시 후보에서 편집기 빌드별로 확인합니다.
+가명 사본은 앱이 검사할 수 있는 XLSX·DOCX·HWPX XML 구성에서 생성됩니다. 편집기에서 추가한 일부 부품은 사본 생성을 중단시킵니다. Excel 계산 체인 `calcChain`, 인쇄 설정, `absPath`가 포함된 `AlternateContent`, Word 확장 주석·사용자 목록과 사용자 XML, 한컴 미리보기 이미지·일부 미리보기 텍스트 인코딩·`container.rdf`가 이에 해당할 수 있습니다. 한컴 작성자·마지막 저장자와 미리보기 텍스트, Word 문서 속성의 회사·관리자는 사본에서 제거되며 복원해도 되살아나지 않습니다. 실제 지원 범위는 출시 후보에서 편집기 빌드별로 확인합니다.
 
 ## 결과 기록 양식
 
@@ -206,3 +208,9 @@ B1 전 양성 대조는 `7addf18`에 기록한 `round3-no-inject-final/result.js
 백엔드 전체 1,393건 통과·36건 건너뜀, 관련 백엔드 회귀 334건 통과·2건 건너뜀, B1·CPU NER 선택 시험 15건 통과, Office 하네스 14건 통과, 데스크톱 29건 통과·Windows 전용 1건 건너뜀이다. B1 선택 시험은 임시 HOME·네트워크 금지 Seatbelt의 NER와 OCR을 각각 포함한다. 기존 OCR+NER 결합 시험(`test_document_workflow.py:952`)은 `DOCUMENT_NER_MANIFEST`의 설정이 필요하다. 이 실행에서는 파일 보호 픽스처용 `POOKA_PINNED_NER_TEST_MANIFEST`만 설정해 결합 시험을 건너뛰었다. 이번 DMG는 `korean-ner` 프로필로 빌드했다. 기본 Electron 앱의 오프라인 실행, 배포 서명·공증, Windows 및 실제 편집기 인수는 남아 있다.
 
 로컬 증거는 `.e2e-evidence/b1-packaged/`에 있다. 원본 JSON은 `no-inject-docx/`, `no-inject-all/`, `inject-all/`, `python-guard-unset/`, `python-guard-0/`의 `result.json`이다. `comparison.json`은 다섯 실행과 기존 양성 대조를 대조한다. 같은 폴더에 `commands.md`, `artifact-sha256.json`, `installation.json`, `import-audit.txt`와 `direct-bundled-ner.json`을 보관했다. `merge-resolution.diff`는 `git show --remerge-diff --format=fuller 33b3adc`의 출력이다.
+
+## Windows x64 개발 실행
+
+2026-12-04 Windows 11 Pro 26200 x64에서 `af62fe9`의 서명하지 않은 `desktop/dist/win-unpacked`를 검사했다. 사이드카에는 `140ad27`의 NER 네이티브 라이브러리 사전 로드를 적용했다. 출시 매니페스트의 소스 커밋은 `af62fe9`로 남아 있다. 생성 표본 31건 중 기준 충족 25건, 과가림 5건, 관찰 1건이었고 실패한 사례는 없었다. 과가림 5건은 HWPX의 공개 수치 `15000`이다. 고정 한국어 NER이 4~5자리 숫자를 우편번호로 분류해 가렸고 복원 후 돌아왔다. 사본의 전체·부분 표식, 사양상 제거 항목을 뺀 복원 논리 텍스트·속성 차이, 기대와 다른 `removedParts`는 각각 0건이었다. ORT 저장소 0건, NER 전용 인명 왕복 4건, 임시 HOME 시험 표식 0건이었다. 연결된 PC에서 실행해 네트워크 게이트는 실패했다.
+
+사전 로드가 없는 `af62fe9` 사이드카로 실행하면 첫 NER 요청이 멈춰 31건 모두 요청 제한 시간 25초를 넘겼다. 다른 실행 한 번은 앱 종료 직후 임시 HOME의 `AppData\Local\Microsoft\Windows\INetCache\Content.IE5`를 검사하다 접근 거부로 중단돼 사례 결과를 남기지 못했다. 같은 조건의 다른 실행에서는 재현되지 않았다. 로컬 증거는 검증 PC의 `%LOCALAPPDATA%\pooka-e2e\20261203\evidence\office-generated-removed-3\result.json`에 있다.

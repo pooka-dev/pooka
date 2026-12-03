@@ -99,6 +99,59 @@ def missing_anchors(path, anchors):
     return missing
 
 
+def without_removed(source, removed, target):
+    """Write the input as a copy and its restore keep it, and return the removals found in it."""
+    applied = []
+    edited = {}
+    with ZipFile(source) as archive:
+        names = set(archive.namelist())
+        for item in removed:
+            if item["part"] not in names:
+                continue
+            if item["xpath"] is None:
+                applied.append(item)
+                continue
+            if item["part"] not in edited:
+                edited[item["part"]] = ElementTree.fromstring(archive.read(item["part"]))
+            root = edited[item["part"]]
+            parents = {child: parent for parent in root.iter() for child in parent}
+            nodes = root.findall(item["xpath"])
+            for node in nodes:
+                parents[node].remove(node)
+            if nodes:
+                applied.append(item)
+        dropped = {item["part"] for item in applied if item["xpath"] is None}
+        with ZipFile(target, "w") as result:
+            result.comment = archive.comment
+            for member in archive.infolist():
+                if member.is_dir() or member.filename in dropped:
+                    continue
+                result.writestr(
+                    member,
+                    ElementTree.tostring(edited[member.filename], encoding="utf-8")
+                    if member.filename in edited
+                    else archive.read(member),
+                )
+    return applied
+
+
+def remaining_removals(path, applied):
+    with ZipFile(path) as archive:
+        names = set(archive.namelist())
+        return sorted(
+            item["reported"] or f"{item['part']} {item['xpath']}"
+            for item in applied
+            if item["part"] in names
+            and (
+                item["xpath"] is None
+                or ElementTree.fromstring(archive.read(item["part"])).find(
+                    item["xpath"]
+                )
+                is not None
+            )
+        )
+
+
 def preflight(row, sample, path, resaved, policy=None):
     row["inputSha256"] = EVIDENCE["sha256"](path)
     if not resaved and row["inputSha256"] != sample["sha256"]:
@@ -135,6 +188,13 @@ def preflight(row, sample, path, resaved, policy=None):
     missing = missing_anchors(path, anchors)
     if missing:
         raise ValueError(f"Input structure missing: {missing}")
+    if not resaved:
+        with tempfile.TemporaryDirectory() as folder:
+            applied = without_removed(
+                path, sample.get("removed", []), Path(folder) / path.name
+            )
+        if len(applied) != len(sample.get("removed", [])):
+            raise ValueError("Input lacks a part or node the fixture expects removed")
     row["markers"] = []
     for marker in sample["markers"]:
         observed = marker_locations(path, marker["text"])
@@ -212,6 +272,24 @@ def assess(row, sample, anchors, output, source=None):
         row["overMask"].append(
             f"Changed {mask['changed']} spans for {expected_spans} source markers"
         )
+    with tempfile.TemporaryDirectory() as folder:
+        # Copies drop the specified parts and nodes, and restores keep them dropped.
+        reference = Path(folder) / source.name
+        applied = without_removed(source, sample.get("removed", []), reference)
+        check_copies(row, sample, anchors, output, reference, applied)
+
+
+def check_copies(row, sample, anchors, output, reference, applied):
+    result = row["operations"]
+    mask = result["mask"]
+    row["removedParts"] = sorted(mask.get("removedParts") or [])
+    if row["removedParts"] != sorted(
+        item["reported"] for item in applied if item["reported"]
+    ):
+        row["issues"].append("Removed parts differ from the fixture expectation")
+    reference_parts = package_parts(reference)
+    dropped = missing_anchors(reference, anchors)
+    anchors = [item for item in anchors if item["label"] not in dropped]
     row["residualMarkerCount"] = None
     for operation in ("mask", "restore"):
         step = result.get(operation, {})
@@ -219,8 +297,13 @@ def assess(row, sample, anchors, output, source=None):
             row["issues"].append(f"Missing {operation} artifact")
             continue
         path = output / step["artifact"]
-        if package_parts(path) != row["inputParts"]:
+        if package_parts(path) != reference_parts:
             row["issues"].append(f"ZIP part set changed during {operation}")
+        remaining = remaining_removals(path, applied)
+        if remaining:
+            row["issues"].append(
+                f"Removed structure remains after {operation}: {remaining}"
+            )
         strict_anchors = (
             anchors
             if operation == "restore"
@@ -257,7 +340,7 @@ def assess(row, sample, anchors, output, source=None):
                 row["issues"].append(finding)
         else:
             row["restoredLogicalDifferences"] = RESAVE["changed_text_parts"](
-                source, path
+                reference, path
             )
             if row["restoredLogicalDifferences"]:
                 row["issues"].append(
@@ -266,7 +349,7 @@ def assess(row, sample, anchors, output, source=None):
             for observed, marker in zip(row["markers"], sample["markers"], strict=True):
                 restored = marker_locations(path, marker["text"])
                 observed["restoredParts"] = restored
-                if set(restored) != set(observed["inputParts"]):
+                if set(restored) != set(marker_locations(reference, marker["text"])):
                     row["issues"].append(
                         f"Marker did not round trip in the same parts: {marker['label']}"
                     )
