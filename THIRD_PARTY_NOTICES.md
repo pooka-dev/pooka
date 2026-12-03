@@ -176,6 +176,40 @@ The optional `archify-mcp` extra uses `mcp` and `mcp-types`, both resolved to
 2.3.0 in `backend/uv.lock`. The published Python packages include their MIT
 notices. [Upstream project](https://github.com/modelcontextprotocol/python-sdk)
 
+## Vendored UI components — MIT
+
+`frontend/src/components/8starlabs-ui/` adapts components from [8starlabs UI](https://ui.8starlabs.com/), copyright (c) 2025 Tham Kei Lok. `frontend/src/components/kibo-ui/` adapts components from [Kibo UI](https://www.kibo-ui.com/), copyright (c) 2023 — Present shadcnblocks. Each folder keeps the upstream MIT `LICENSE`, and each file names its source and the pooka changes.
+
+The primitive components in `frontend/src/components/ui/`, such as the accordion, dialog and select, are adapted from [shadcn/ui](https://ui.shadcn.com/). They came with the full-stack-ai-agent-template baseline, and some, such as the dialog and select, carry later pooka changes. shadcn/ui is distributed under the following license.
+
+```
+MIT License
+
+Copyright (c) 2023 shadcn
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Brand icons — CC BY 4.0 and CC0
+
+`frontend/src/components/marketing/brand-icon.tsx` draws the AWS, Microsoft and Slack marks from [Font Awesome Free](https://fontawesome.com/) 6 through [react-icons](https://github.com/react-icons/react-icons) 5.7.0. Font Awesome Free icons are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) by Fonticons, Inc. The other marks come from [Simple Icons](https://simpleicons.org/) (CC0 1.0). The marks remain trademarks of their owners and identify the services pooka connects to.
+
 ## Desktop runtime and chat components
 
 The installer includes Electron, its Chromium notices, CPython, Node.js and the
