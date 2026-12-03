@@ -37,6 +37,23 @@ if bundled_ner.is_file() and not (
 ):
     os.environ["POOKA_BUNDLED_NER_MANIFEST"] = str(bundled_ner)
 
+if sys.platform == "win32":
+    # Importing these native libraries on a worker thread for the first NER request can deadlock
+    # on the Windows loader lock against a thread start, so load them before any worker exists.
+    # NER uses numpy only for small arrays; one OpenBLAS thread avoids ~0.5 GB of committed buffers.
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+    from importlib import import_module
+    from importlib.util import find_spec
+
+    preload = ("numpy", "onnxruntime", "tokenizers")
+    if all(find_spec(name) for name in preload):
+        try:
+            for name in preload:
+                import_module(name)
+        except (ImportError, OSError):
+            # A missing runtime DLL fails only NER, which reports it on first use, not the app start.
+            pass
+
 
 import uvicorn
 from alembic import command
