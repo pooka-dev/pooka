@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { unstable_cache } from "next/cache";
-import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight, BookOpen, Download, Globe2, HardDrive, Layers2, ScanLine, Sparkles } from "lucide-react";
 
@@ -21,7 +20,7 @@ import { JsonLd } from "@/components/seo/json-ld";
 import { SITE } from "@/lib/seo";
 import styles from "./landing.module.css";
 
-const artwork = "/landing/workspace-still-life.webp";
+const shareImage = "/opengraph-image";
 const brandLine = "Bring your agent. Own your workflow.";
 const getDownloadStatus = unstable_cache(async () => {
   try {
@@ -52,9 +51,9 @@ export async function generateMetadata({ searchParams }: Props): Promise<Metadat
       description,
       url: "/",
       locale: lang === "ko" ? "ko_KR" : "en_US",
-      images: [artwork],
+      images: [shareImage],
     },
-    twitter: { card: "summary_large_image", title, description, images: [artwork] },
+    twitter: { card: "summary_large_image", title, description, images: [shareImage] },
   };
 }
 
@@ -123,8 +122,7 @@ export default async function LandingPage({ searchParams }: Props) {
               Bring your agent.
               <br />
               <em>
-                Own your
-                <br className={styles.artBreak} /> workflow.
+                Own your workflow.
               </em>
             </h1>
             <p className={styles.intro}>{t("description")}</p>
@@ -144,9 +142,6 @@ export default async function LandingPage({ searchParams }: Props) {
                 </a>
               )}
             </div>
-          </div>
-          <div className={styles.art}>
-            <Image src={artwork} alt="" fill sizes="(max-width: 760px) 100vw, 52vw" priority />
           </div>
         </section>
 
