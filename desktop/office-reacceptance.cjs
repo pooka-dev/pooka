@@ -58,11 +58,13 @@ async function accept(send, entry, output, row) {
     const step = {
       status, code: body.code, detail: body.detail, changed: body.changed,
       unresolved: body.unresolved, sha256: body.sha256, hasData: body.data != null,
+      removedParts: body.removed_parts,
     };
     row[operation] = step;
     if (status !== 200 || entry.expected === "block") return;
     if (body.operation !== operation || !Number.isSafeInteger(step.changed) ||
-        step.changed < 0 || step.unresolved !== 0) {
+        step.changed < 0 || step.unresolved !== 0 || !Array.isArray(step.removedParts) ||
+        !step.removedParts.every((part) => typeof part === "string")) {
       throw Error("Invalid " + operation + " response");
     }
     if (operation === "verify") {

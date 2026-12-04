@@ -283,7 +283,8 @@ async function start() {
       await view.loadURL(ui + "/chat");
     },
   });
-  tray = new Tray(path.join(__dirname, "tray.png"));
+  // macOS recolors *Template images for the menu bar; other platforms show the color mark.
+  tray = new Tray(path.join(__dirname, process.platform === "darwin" ? "trayTemplate.png" : "tray.png"));
   tray.setToolTip("pooka");
   const installedVersion = app.getVersion();
   const installedTag = `v${installedVersion}`;

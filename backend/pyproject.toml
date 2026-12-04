@@ -11,7 +11,7 @@ license-files = [
     "skills/ARCHIFY-NOTICE",
 ]
 authors = [
-    { name = "Your Name", email = "your@email.com" },
+    { name = "pooka contributors" },
 ]
 
 dependencies = [

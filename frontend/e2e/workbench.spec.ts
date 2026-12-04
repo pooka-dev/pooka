@@ -87,7 +87,8 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   await page.getByLabel("새 값").fill("15000");
   await page.getByRole("button", { name: "로컬 초안 생성" }).click();
   await expect(page.getByText("현재 확정본", { exact: true })).toHaveCount(0);
-  const review = page.getByRole("button", { name: "변경안 검토" });
+  // The room's status widget in the chat offers the same action; review from the document pane.
+  const review = dialog.getByRole("button", { name: "변경안 검토" });
   const changes = page.getByRole("region", { name: "변경 선택" });
   let approvalRequests = 0;
   page.on("request", (request) => {
@@ -730,7 +731,8 @@ test("a one-time request stays in the composer and recurring web checks still se
   await proposal.getByRole("button", { name: "취소", exact: true }).click();
   await input.fill("매일 오전 9시에 https://example.com/notice 확인해 줘");
   await page.getByRole("button", { name: "예약 제안 보기" }).click();
-  await expect(proposal.getByLabel("업무")).toHaveValue("web");
+  // A web task adds the browser choice, whose "Chrome 업무 프로필" option also matches "업무".
+  await expect(proposal.getByLabel(/^업무/)).toHaveValue("web");
   expect(writes.filter((path) => /\/(cli-chat|proposals|confirm)$/.test(path))).toHaveLength(0);
 });
 
@@ -904,7 +906,8 @@ test("a user edits an existing Excel cell and approves it without a source file"
   const draft = await page.request.get((await downloads[0]!.getAttribute("href"))!);
   expect(draft.ok()).toBeTruthy();
   expect(draft.headers()["content-type"]).toContain("spreadsheetml");
-  await page.getByRole("button", { name: "변경안 검토" }).click();
+  await page.getByRole("complementary", { name: "문서 작업", exact: true })
+    .getByRole("button", { name: "변경안 검토" }).click();
   const changes = page.getByRole("region", { name: "변경 선택" });
   await expect(changes.getByText("사용자 직접 수정", { exact: true })).toBeVisible();
   await changes.getByRole("button", { name: "확인", exact: true }).click();
@@ -1073,7 +1076,8 @@ test("a correction attached during review takes the user back to the same blocke
     await expect(page.getByRole("button", { name: "공지 등록 변경 확정" })).toHaveCount(0);
     await page.getByRole("button", { name: "이 회차 다시 준비" }).click();
     await page.getByRole("button", { name: "문서 변경 내역 열기" }).click();
-    await page.getByRole("button", { name: "변경안 검토" }).click();
+    await page.getByRole("complementary", { name: "문서 작업", exact: true })
+      .getByRole("button", { name: "변경안 검토" }).click();
     await expect(review.getByText("예약 공지", { exact: true })).toBeVisible();
   });
 });

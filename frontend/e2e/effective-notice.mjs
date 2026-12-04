@@ -71,9 +71,9 @@ export async function exerciseEffectiveNotice(page, room, capture = async () => 
   await noticeEvidence.locator("summary").click();
   await expect(noticeEvidence.getByText("해제됨", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "문서 변경 내역 열기" }).click();
-  const panel = page.getByRole("dialog", { name: "문서 작업", exact: true });
+  const panel = page.getByRole("complementary", { name: "문서 작업", exact: true });
   await panel.getByRole("button", { name: "변경안 검토" }).click();
-  const review = page.getByRole("alertdialog", { name: "변경 선택" });
+  const review = panel.getByRole("region", { name: "변경 선택" });
   await expect(review.getByText("예약 공지", { exact: true })).toBeVisible();
   await review.getByText("변경 근거 1개").click();
   await expect(review.locator("blockquote")).toContainText("R2");
@@ -88,7 +88,7 @@ export async function exerciseEffectiveNotice(page, room, capture = async () => 
   );
   await review.getByRole("button", { name: "확인", exact: true }).click();
   const document = await (await accepted).json();
-  await expect(panel.getByText("확정", { exact: true })).toBeVisible();
+  await expect(panel.getByRole("heading", { name: "확정", exact: true })).toBeVisible();
   expect(approvals).toHaveLength(1);
   expect(approvals[0]).toContain("/conversations/" + room + "/");
   await panel.getByRole("button", { name: "원래 회차 열기" }).click();

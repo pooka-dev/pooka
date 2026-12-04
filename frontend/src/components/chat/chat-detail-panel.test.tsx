@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { WorkspaceGridHost } from "@/components/layout/workspace-grid";
@@ -77,6 +77,63 @@ it("returns to the latest opener when a second reading item replaces the first",
   fireEvent.click(latest);
   fireEvent.click(screen.getByRole("button", { name: "출처 닫기" }));
   await waitFor(() => expect(latest).toHaveFocus());
+});
+
+it("returns focus to the control that replaced an opener that left the page", async () => {
+  function Example() {
+    const [open, setOpen] = useState(false);
+    const [room, setRoom] = useState(false);
+    const toolbar = useRef<HTMLButtonElement>(null);
+    return (
+      <>
+        {room ? (
+          <button key="toolbar" ref={toolbar} type="button">문서 작업 열기</button>
+        ) : (
+          <button key="card" type="button" onClick={() => setOpen(true)}>문서 작업 카드</button>
+        )}
+        {open && (
+          <ChatDetailPanel title="문서 작업" closeLabel="닫기" returnFocus={() => toolbar.current}
+            onClose={() => setOpen(false)}>
+            <button type="button" onClick={() => setRoom(true)}>작업용 채팅방 만들기</button>
+          </ChatDetailPanel>
+        )}
+      </>
+    );
+  }
+
+  render(<Example />);
+  const card = screen.getByRole("button", { name: "문서 작업 카드" });
+  card.focus();
+  fireEvent.click(card);
+  const create = screen.getByRole("button", { name: "작업용 채팅방 만들기" });
+  fireEvent.click(create);
+  create.focus();
+  fireEvent.keyDown(create, { key: "Escape" });
+  await waitFor(() => expect(screen.getByRole("button", { name: "문서 작업 열기" })).toHaveFocus());
+});
+
+it("falls back to the room heading rather than the enclosing main", async () => {
+  function Example() {
+    const [open, setOpen] = useState(false);
+    return (
+      <main tabIndex={-1}>
+        <h1 data-chat-room-heading tabIndex={-1}>납품 확인</h1>
+        {!open && <button type="button" onClick={() => setOpen(true)}>출처 열기</button>}
+        {open && (
+          <ChatDetailPanel title="출처" closeLabel="출처 닫기" onClose={() => setOpen(false)}>
+            본문
+          </ChatDetailPanel>
+        )}
+      </main>
+    );
+  }
+
+  render(<Example />);
+  const opener = screen.getByRole("button", { name: "출처 열기" });
+  opener.focus();
+  fireEvent.click(opener);
+  fireEvent.click(screen.getByRole("button", { name: "출처 닫기" }));
+  await waitFor(() => expect(screen.getByRole("heading", { name: "납품 확인" })).toHaveFocus());
 });
 
 it("keeps the same reader, scroll and keyboard focus while switching between the dock and the work grid", async () => {

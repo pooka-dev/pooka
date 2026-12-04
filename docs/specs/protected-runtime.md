@@ -213,7 +213,7 @@ XLSX의 홀수·짝수·첫 페이지 머리말과 바닥말은 워크시트와 
 - 고정 목록은 Microsoft Office User, Microsoft Office, Microsoft Excel, Microsoft Word, Microsoft PowerPoint, Microsoft Macintosh Excel, Microsoft Macintosh Word, Microsoft Macintosh PowerPoint, OfficeCLI, Apache POI, openpyxl, XlsxWriter, python-docx, LibreOffice, NPOI, EPPlus, ClosedXML, Aspose, Hancom Office, 한컴오피스, Administrator, admin, user, owner, 사용자, 작성자입니다.
 - 이메일에서는 전체 주소와 3자 이상인 로컬 부분을 가림 용어로 씁니다. 로컬 부분을 구분자로 나눈 이름 조각에는 아래 구성 토큰 규칙을 적용합니다. 도메인과 최상위 도메인은 이메일 주소 전체가 반복될 때 함께 가립니다.
 
-XLSX 머리말·바닥말은 코드가 포함된 원시 값과 구역별 표시 런을 검사합니다. 셀, 공유 문자열, Word 본문·머리말·지원하는 주석에서 같은 작성자 값을 가립니다. 보호값이 서식 코드와 겹쳐 안전하게 바꿀 수 없으면 차단합니다. `docProps/app.xml`의 `Manager`와 `Company`에는 기존 값 검사를 적용합니다. 같은 방에서 사본을 검증할 때도 핵심 속성에 남은 작성자 토큰을 통해 해당 값의 잔존을 확인합니다.
+XLSX 머리말·바닥말은 코드가 포함된 원시 값과 구역별 표시 런을 검사합니다. 셀, 공유 문자열, Word 본문·머리말·지원하는 주석에서 같은 작성자 값을 가립니다. 보호값이 서식 코드와 겹쳐 안전하게 바꿀 수 없으면 차단합니다. XLSX `docProps/app.xml`의 `Manager`와 `Company`에는 기존 값 검사를 적용합니다. DOCX에서는 두 요소를 사본에서 제거하고 복원본에서도 되살리지 않습니다. [Word 구조 속성](word-hwpx-structure-catalogue.md) 같은 방에서 사본을 검증할 때도 핵심 속성에 남은 작성자 토큰을 통해 해당 값의 잔존을 확인합니다.
 
 구성 토큰은 왼쪽 토큰 경계가 있어야 검사합니다. 오른쪽 경계가 있거나 다음 조사·호칭 또는 영어 굴절이 토큰 끝에 붙으면 일치로 봅니다. 성을 뗀 한글 이름은 두 자 이상, 라틴 구성 토큰은 세 자 이상을 검사합니다. 공개 문구에 같은 구성 토큰이 있어도 사본 생성을 차단합니다.
 

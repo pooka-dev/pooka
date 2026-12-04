@@ -1,6 +1,7 @@
 {
   "name": "pooka-browser-shim",
   "private": true,
+  "license": "MIT",
   "description": "Removable test-only stand-in for the ego-browser nodejs command. Not ego-lite.",
   "type": "module",
   "engines": {

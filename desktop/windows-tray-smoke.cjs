@@ -115,7 +115,8 @@ async function main(output, executablePath) {
   let stage = "launch";
 
   async function workspacePort(page) {
-    await page.waitForURL(/\/chat\/?$/, { timeout: 30_000 });
+    // A reopened window keeps the selected room in ?id=.
+    await page.waitForURL(/\/chat\/?(\?.*)?$/, { timeout: 30_000 });
     const port = Number(new URL(page.url()).port);
     ports.add(port);
     return port;
@@ -240,11 +241,13 @@ async function main(output, executablePath) {
     try {
       db?.close();
       if (app) {
+        // Playwright no longer resolves the Electron process after close.
+        const child = app.process();
         await app.close();
         await Promise.all(Array.from(ports, (port) =>
           waitFor(() => portClosed(port), "A desktop loopback port remained open"),
         ));
-        checks.run.appExited = app.process().exitCode !== null || app.process().signalCode !== null;
+        checks.run.appExited = child.exitCode !== null || child.signalCode !== null;
         assert.ok(checks.run.appExited, "The installed app should exit");
       }
     } finally {

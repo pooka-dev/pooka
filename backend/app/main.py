@@ -105,10 +105,6 @@ A FastAPI project
         docs_url=docs_url,
         redoc_url=redoc_url,
         openapi_tags=openapi_tags,
-        contact={
-            "name": "Your Name",
-            "email": "your@email.com",
-        },
         license_info={
             "name": "MIT",
             "identifier": "MIT",

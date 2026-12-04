@@ -6,7 +6,7 @@ import { useFilePreviewStore } from "@/stores/file-preview-store";
 import { useMutation } from "@tanstack/react-query";
 import { useConversationStore } from "@/stores/conversation-store";
 import { Button } from "@/components/ui/button";
-import { ChatDetailPanel } from "@/components/chat/chat-detail-panel";
+import { ChatDetailPanel, returnPanelFocus } from "@/components/chat/chat-detail-panel";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ChatMessageFile } from "@/types";
 import type {AttentionItem} from "./attention";
@@ -60,7 +60,7 @@ export function DocumentDialog({
   busy,
   open,
   onOpenChange,
-  invoker, onOpenNotice, createRoom,
+  invoker, returnFocus, onOpenNotice, createRoom,
 }: {
   target?: DocumentTarget;
   files: ChatMessageFile[];
@@ -68,6 +68,7 @@ export function DocumentDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   invoker?: HTMLElement | null;
+  returnFocus?: () => HTMLElement | null;
   createRoom: (title: string) => Promise<string>;
   onOpenNotice?: (target:AttentionItem)=>void;
 }) {
@@ -89,7 +90,7 @@ export function DocumentDialog({
     }
     useFilePreviewStore.getState().guard(() => {
       onOpenChange(false);
-      requestAnimationFrame(() => invoker?.focus({ preventScroll: true }));
+      requestAnimationFrame(() => returnPanelFocus(invoker, returnFocus));
     }, undefined, "workbench");
     return false;
   }
@@ -103,7 +104,7 @@ export function DocumentDialog({
   return (
     <NoticeNavigation.Provider value={dirty ? undefined : onOpenNotice}>
       <ChatDetailPanel panelId="workspace-document" title={ui("문서 작업")} closeLabel={ui("닫기")} invoker={invoker}
-        onClose={close}>
+        returnFocus={returnFocus} onClose={close}>
         {currentConversationId ? (
           <RoomContent key={[currentConversationId, target?.runId, target?.source?.id, generation].join(":")}
             roomId={currentConversationId} files={files} dirty={dirty} onDirty={setDirty}

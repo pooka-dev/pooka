@@ -15,6 +15,23 @@ import { Button } from "@/components/ui/button";
 import { useWorkspaceGridHost, useWorkspaceLayout } from "@/components/layout/workspace-grid";
 import styles from "./conversation-layout.module.css";
 
+/** Focuses the control that opened a panel or replaced it, else the room or schedule heading, else main. */
+export function returnPanelFocus(
+  opener: HTMLElement | null | undefined,
+  returnFocus?: () => HTMLElement | null | undefined,
+) {
+  (opener?.isConnected ? opener : returnFocus?.())?.focus({ preventScroll: true });
+  // main encloses the headings, so try them first; a hidden heading does not take focus.
+  const fallbacks = [
+    ...document.querySelectorAll<HTMLElement>("[data-chat-room-heading], [data-schedule-heading]"),
+    document.querySelector<HTMLElement>("main"),
+  ];
+  for (const target of fallbacks) {
+    if (document.activeElement !== document.body) break;
+    target?.focus({ preventScroll: true });
+  }
+}
+
 interface ChatDetailPanelProps {
   title: string;
   subtitle?: string;
@@ -24,6 +41,8 @@ interface ChatDetailPanelProps {
   focusOnOpen?: boolean;
   closeLabel: string;
   invoker?: HTMLElement | null;
+  /** Control that takes focus on close when the opener has left the page, such as a button that replaced it. */
+  returnFocus?: () => HTMLElement | null | undefined;
   onClose: () => void | boolean;
   actions?: ReactNode;
   children: ReactNode;
@@ -38,6 +57,7 @@ export function ChatDetailPanel({
   focusOnOpen = true,
   closeLabel,
   invoker,
+  returnFocus,
   onClose,
   actions,
   children,
@@ -83,14 +103,8 @@ export function ChatDetailPanel({
 
   const close = useCallback(() => {
     if (onClose() === false) return;
-    requestAnimationFrame(() => {
-      const trigger = opener.current;
-      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
-      if (document.activeElement === document.body)
-        document.querySelector<HTMLElement>("[data-chat-room-heading], [data-schedule-heading], main")
-          ?.focus({ preventScroll: true });
-    });
-  }, [onClose]);
+    requestAnimationFrame(() => returnPanelFocus(opener.current, returnFocus));
+  }, [onClose, returnFocus]);
 
   useEffect(() => {
     const region = sidebar.current;

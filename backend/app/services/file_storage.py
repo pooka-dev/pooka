@@ -24,10 +24,13 @@ def file_signature(stat: os.stat_result) -> list[int]:
 
 
 def fingerprint(path: Path) -> FileFingerprint:
+    # On Windows, st_ctime is the creation time for a path but the change time for an open handle,
+    # so the stored signature comes from the path and the handle is matched without ctime.
+    before = file_signature(path.stat())
     with path.open("rb") as stream:
-        before = file_signature(os.fstat(stream.fileno()))
+        opened = file_signature(os.fstat(stream.fileno()))
         sha = hashlib.file_digest(stream, "sha256").hexdigest()
-    if file_signature(path.stat()) != before:
+    if opened[:4] != before[:4] or file_signature(path.stat()) != before:
         raise OSError("Attachment changed while hashing")
     return {"signature": before, "sha256": sha}
 

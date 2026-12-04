@@ -7,6 +7,7 @@
       "expected": "pass",
       "nativeExpected": "pass",
       "blockDetail": null,
+      "removed": [],
       "markers": [],
       "anchors": [
         {
@@ -44,6 +45,7 @@
       "expected": "pass",
       "nativeExpected": "pass",
       "blockDetail": null,
+      "removed": [],
       "markers": [],
       "anchors": [
         {
@@ -63,6 +65,13 @@
       "expected": "pass",
       "nativeExpected": "pass",
       "blockDetail": null,
+      "removed": [
+        {
+          "part": "Preview/PrvText.txt",
+          "xpath": null,
+          "reported": "Preview/PrvText.txt"
+        }
+      ],
       "markers": [],
       "anchors": [
         {
@@ -100,6 +109,7 @@
       "expected": "mask",
       "nativeExpected": "mask",
       "blockDetail": null,
+      "removed": [],
       "markers": [
         {
           "label": "인명·U+FFA0",
@@ -294,6 +304,7 @@
       "expected": "mask",
       "nativeExpected": "mask",
       "blockDetail": null,
+      "removed": [],
       "markers": [
         {
           "label": "공유 문자열 분할 이메일",
@@ -345,6 +356,7 @@
       "expected": "mask",
       "nativeExpected": "mask",
       "blockDetail": null,
+      "removed": [],
       "markers": [
         {
           "label": "인명·U+FFA0",
@@ -548,6 +560,7 @@
       "expected": "observe",
       "nativeExpected": "observe",
       "blockDetail": null,
+      "removed": [],
       "markers": [
         {
           "label": "서식 문자로 분절된 인명",
@@ -599,6 +612,18 @@
       "expected": "mask",
       "nativeExpected": "mask",
       "blockDetail": null,
+      "removed": [
+        {
+          "part": "docProps/app.xml",
+          "xpath": "./{*}Company",
+          "reported": "docProps/app.xml#Company"
+        },
+        {
+          "part": "docProps/app.xml",
+          "xpath": "./{*}Manager",
+          "reported": "docProps/app.xml#Manager"
+        }
+      ],
       "markers": [
         {
           "label": "인명·U+FFA0",
@@ -919,6 +944,13 @@
       "expected": "mask",
       "nativeExpected": "mask",
       "blockDetail": null,
+      "removed": [
+        {
+          "part": "Preview/PrvText.txt",
+          "xpath": null,
+          "reported": "Preview/PrvText.txt"
+        }
+      ],
       "markers": [
         {
           "label": "인명·U+FFA0",
@@ -1047,6 +1079,7 @@
       "expected": "mask",
       "nativeExpected": "mask",
       "blockDetail": null,
+      "removed": [],
       "markers": [
         {
           "label": "전화",
@@ -1126,6 +1159,7 @@
       "expected": "mask",
       "nativeExpected": "mask",
       "blockDetail": null,
+      "removed": [],
       "markers": [
         {
           "label": "분할 전화",
@@ -1187,6 +1221,13 @@
       "expected": "mask",
       "nativeExpected": "mask",
       "blockDetail": null,
+      "removed": [
+        {
+          "part": "Preview/PrvText.txt",
+          "xpath": null,
+          "reported": "Preview/PrvText.txt"
+        }
+      ],
       "markers": [
         {
           "label": "표 셀·미리보기",
@@ -1245,6 +1286,7 @@
       "expected": "block",
       "nativeExpected": "block",
       "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "removed": [],
       "markers": [
         {
           "label": "사용자 속성",
@@ -1268,6 +1310,7 @@
       "expected": "block",
       "nativeExpected": "block",
       "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "removed": [],
       "markers": [
         {
           "label": "사용자 속성",
@@ -1291,6 +1334,7 @@
       "expected": "block",
       "nativeExpected": "block",
       "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "removed": [],
       "markers": [
         {
           "label": "링크 표시 속성",
@@ -1314,6 +1358,7 @@
       "expected": "pass",
       "nativeExpected": "pass",
       "blockDetail": null,
+      "removed": [],
       "markers": [],
       "anchors": [
         {
@@ -1357,9 +1402,16 @@
     {
       "file": "numeric-id-block.xlsx",
       "sha256": "ade3537a89a630c40d07127424d940db4a3e1a24cd38b426772016b7b73cc2ec",
-      "expected": "block",
-      "nativeExpected": "block",
-      "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "expected": "mask",
+      "nativeExpected": "mask",
+      "blockDetail": null,
+      "removed": [
+        {
+          "part": "xl/worksheets/sheet1.xml",
+          "xpath": ".//{*}c[{*}f]/{*}v",
+          "reported": null
+        }
+      ],
       "markers": [
         {
           "label": "숫자 셀 주민번호",
@@ -1380,6 +1432,7 @@
       "expected": "block",
       "nativeExpected": "block",
       "blockDetail": "지원하지 않거나 검사할 수 없는 파일 구성이 있습니다.",
+      "removed": [],
       "markers": [
         {
           "label": "셀 메모",
@@ -1402,7 +1455,8 @@
       "sha256": "56c11d2ec49e927145d95dc7c169ba8f43f22ce26064d96e364a1002af20576e",
       "expected": "block",
       "nativeExpected": "block",
-      "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "blockDetail": "지원하지 않거나 검사할 수 없는 파일 구성이 있습니다.",
+      "removed": [],
       "markers": [
         {
           "label": "변경 이력 작성자",
@@ -1423,9 +1477,21 @@
     {
       "file": "creator-block.hwpx",
       "sha256": "fb1fb19d13bd79282c8b4ac0e17460c32ceb4646df7b4e9af96e7bd15b1fbd9e",
-      "expected": "block",
-      "nativeExpected": "block",
-      "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "expected": "pass",
+      "nativeExpected": "pass",
+      "blockDetail": null,
+      "removed": [
+        {
+          "part": "Preview/PrvText.txt",
+          "xpath": null,
+          "reported": "Preview/PrvText.txt"
+        },
+        {
+          "part": "Contents/content.hpf",
+          "xpath": ".//{*}meta[@name='creator']",
+          "reported": "Contents/content.hpf:creator"
+        }
+      ],
       "markers": [
         {
           "label": "작성자",
@@ -1449,6 +1515,18 @@
       "expected": "pass",
       "nativeExpected": "pass",
       "blockDetail": null,
+      "removed": [
+        {
+          "part": "Preview/PrvText.txt",
+          "xpath": null,
+          "reported": "Preview/PrvText.txt"
+        },
+        {
+          "part": "Contents/content.hpf",
+          "xpath": ".//{*}meta[@name='creator']",
+          "reported": "Contents/content.hpf:creator"
+        }
+      ],
       "markers": [],
       "anchors": [
         {
@@ -1495,6 +1573,7 @@
       "expected": "block",
       "nativeExpected": "block",
       "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "removed": [],
       "markers": [
         {
           "label": "사용자 속성",
@@ -1518,6 +1597,13 @@
       "expected": "pass",
       "nativeExpected": "pass",
       "blockDetail": null,
+      "removed": [
+        {
+          "part": "Preview/PrvText.txt",
+          "xpath": null,
+          "reported": "Preview/PrvText.txt"
+        }
+      ],
       "markers": [],
       "anchors": [
         {
@@ -1563,7 +1649,8 @@
       "sha256": "890063a225e25b85ce3c174a9db423803f662f44853dda5e14529cc8e11a2a0c",
       "expected": "block",
       "nativeExpected": "block",
-      "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "blockDetail": "검사할 수 없는 문서 구조 속성입니다. [settings.xml]",
+      "removed": [],
       "markers": [
         {
           "label": "앱 설정 속성",
@@ -1586,7 +1673,8 @@
       "sha256": "abb0f271ae8d8e559cdc8912d3d8977fc282ae0505657046c1c192da9d32ecea",
       "expected": "block",
       "nativeExpected": "block",
-      "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "blockDetail": "검사할 수 없는 문서 구조 속성입니다. [Contents/header.xml]",
+      "removed": [],
       "markers": [
         {
           "label": "문서 헤더 글꼴",
@@ -1610,6 +1698,7 @@
       "expected": "block",
       "nativeExpected": "block",
       "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "removed": [],
       "markers": [
         {
           "label": "메모",
@@ -1633,6 +1722,7 @@
       "expected": "block",
       "nativeExpected": "block",
       "blockDetail": "안전하게 바꿀 수 없는 위치에 가릴 값이 있습니다.",
+      "removed": [],
       "markers": [
         {
           "label": "하이퍼링크 이름",
@@ -1656,6 +1746,7 @@
       "expected": "block",
       "nativeExpected": "block",
       "blockDetail": "지원하지 않거나 검사할 수 없는 파일 구성이 있습니다.",
+      "removed": [],
       "markers": [
         {
           "label": "변경 이력",
@@ -1679,6 +1770,7 @@
       "expected": "block",
       "nativeExpected": "block",
       "blockDetail": "지원하지 않거나 검사할 수 없는 파일 구성이 있습니다.",
+      "removed": [],
       "markers": [],
       "anchors": [
         {
@@ -1698,6 +1790,7 @@
       "expected": "block",
       "nativeExpected": "block",
       "blockDetail": "지원하지 않거나 검사할 수 없는 파일 구성이 있습니다.",
+      "removed": [],
       "markers": [
         {
           "label": "사람 목록",
@@ -1731,6 +1824,7 @@
       "expected": "block",
       "nativeExpected": "block",
       "blockDetail": "지원하지 않거나 검사할 수 없는 파일 구성이 있습니다.",
+      "removed": [],
       "markers": [
         {
           "label": "임의 XML",

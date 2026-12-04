@@ -1,6 +1,7 @@
 {
   "name": "pooka-kordoc",
   "private": true,
+  "license": "MIT",
   "dependencies": {
     "kordoc": "4.25.14"
   }

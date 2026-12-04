@@ -2,6 +2,7 @@
   "name": "pooka-frontend",
   "version": "0.1.1",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1 -p 3000",
     "build": "next build",

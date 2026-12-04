@@ -25,7 +25,7 @@ test.beforeEach(async ({ page, baseURL }) => {
 test("the destination button and Enter each send a single CLI message", async ({ page }) => {
   const input = page.getByRole("textbox", { name: "CLI 입력" });
   const send = page.getByRole("button", { name: "Claude Code로 보내기" });
-  const runtimeSettings = page.getByRole("button", { name: /실행기 설정 Claude Code · 보통/ });
+  const runtimeSettings = page.getByRole("button", { name: /실행기 설정 Claude Code · Default \(claude-opus-5-5\) · 보통/ });
   await runtimeSettings.click();
   const selected = page.getByRole("combobox", { name: "실행기", exact: true });
   await expect(selected).toHaveValue("claude");

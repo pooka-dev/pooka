@@ -19,7 +19,9 @@ make install officecli archify kordoc
 make desktop
 ```
 
-깨끗한 체크아웃에서 설치본을 만들려면 먼저 `make officecli kordoc`를 실행한다. `make desktop-package`는 프런트엔드를 빌드하고 CPython, Node, 준비한 문서 런타임, 라이선스 고지를 앱에 스테이징한다. macOS에서는 DMG, Windows에서는 NSIS 설치 파일이 `desktop/dist/`에 생성된다. 기본 번들은 고정한 VeilKit 코어와 CPU용 한국어 NER·가중치를 포함한다. 이미지 OCR은 별도 빌드 선택 사항이다. 작은 빌드는 `POOKA_DESKTOP_EXTRAS='' make desktop-package`로 만들 수 있다.
+깨끗한 체크아웃에서 설치본을 만들려면 먼저 `make officecli kordoc`를 실행한다. `make desktop-package`는 프런트엔드를 빌드하고 CPython, Node, 준비한 문서 런타임, 라이선스 고지를 앱에 스테이징한다. macOS에서는 DMG, Windows에서는 NSIS 설치 파일이 `desktop/dist/`에 생성된다. 기본 번들은 고정한 VeilKit 코어와 CPU용 한국어 NER·가중치를 포함한다. 이미지 OCR은 별도 빌드 선택 사항이다. 작은 빌드는 `POOKA_DESKTOP_EXTRAS='' make desktop-package`로 만들 수 있다. Windows 사이드카는 첫 NER 요청 전에 주 스레드에서 NumPy·ONNX Runtime·tokenizers를 불러오고 OpenBLAS를 한 스레드로 제한한다. 작업 스레드에서 처음 불러오면 Windows 로더 잠금 때문에 첫 가명처리가 멈출 수 있다.
+
+앱·설치 파일 아이콘, 웹 파비콘과 앱 머리글 로고는 pooka 랜딩과 같은 캐릭터 로고를 쓴다. 트레이는 Windows에서 컬러 로고, macOS 메뉴 막대에서 템플릿 실루엣을 표시한다. `desktop/icons/`의 SVG를 바꾸면 `node desktop/render-icons.cjs`로 앱·트레이 PNG를 다시 만든다.
 
 Electron 기본 패키지는 Archify 런타임을 제외하며 다이어그램 도구가 비활성화된다. 로컬 검증용으로 포함하려면 `make archify` 후 패키징 명령에 `POOKA_DESKTOP_BUNDLE_ARCHIFY=1`을 지정한다. Next.js는 원본 URL에서 이미지를 제공하며 Sharp와 libvips는 배포 번들에서 제외된다. [배포 결정](../adr/0012-release-runtime-dependencies.md)
 
