@@ -158,7 +158,7 @@ export function RuntimePanel({ roomId }: { roomId?: string }) {
   const runActive = useCliRunGuardStore((state) => state.busy);
   return (
     <div className="space-y-4">
-      {!roomId && <DesktopSetupGuide settings />}
+      {!roomId && <DesktopSetupGuide />}
       <section className={sectionClass}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-heading font-semibold">{ui("실행 환경 점검")}</h3>

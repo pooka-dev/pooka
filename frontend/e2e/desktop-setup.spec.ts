@@ -19,7 +19,7 @@ test("a desktop profile sets up its agent and browser before finishing the guide
     ],
   } }));
   await page.goto("/chat");
-  const guide = page.getByRole("region", { name: "시작 가이드" });
+  const guide = page.getByRole("complementary", { name: "시작 가이드" });
   await expect(guide.getByRole("heading", { name: /1\/2/ })).toBeVisible();
   await expect(guide.getByText("Codex CLI 계정 연결이 필요합니다.")).toBeVisible();
   await expect(guide.getByRole("link", { name: "설치 안내" })).toHaveAttribute("href", "https://code.claude.com/docs/en/setup");
@@ -56,5 +56,59 @@ test("a desktop profile sets up its agent and browser before finishing the guide
   await expect(guide).toHaveCount(0);
   await page.goto("/settings/runtime");
   await page.getByRole("button", { name: "시작 가이드 열기" }).click();
+  await expect(page.getByRole("region", { name: "시작 가이드" }).getByRole("heading", { name: /1\/2/ })).toBeVisible();
+});
+
+test("the setup guide opens beside the chat without moving the composer", async ({ page, baseURL }) => {
+  const account = { email: `setup-${randomUUID()}@example.com`, password: randomUUID() + "Aa1!" };
+  expect((await page.request.post("/api/auth/register", { data: account })).status()).toBe(201);
+  expect((await page.request.post("/api/auth/login", { data: account })).ok()).toBeTruthy();
+  await page.context().addCookies([{ name: "pooka_locale", value: "ko", url: baseURL! }]);
+  await page.addInitScript(() => Object.defineProperty(window, "agentKitDesktop", { value: {} }));
+  await page.route("**/api/workbench/runtime/doctor", route => route.fulfill({ json: {
+    priorities: { chat: [], document: [], web: [] },
+    runtimes: [
+      { id: "claude", label: "Claude Code", installed: false, available: false, install_url: "https://code.claude.com/docs/en/setup" },
+      { id: "codex", label: "Codex CLI", installed: true, available: false, auth: "not_configured", protocol: "ready" },
+    ],
+  } }));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/chat");
+  const guide = page.getByRole("complementary", { name: "시작 가이드" });
+  const composer = page.locator("#cli-message-input");
   await expect(guide.getByRole("heading", { name: /1\/2/ })).toBeVisible();
+  await expect(composer).toBeVisible();
+  // The guide opened by itself, so typing in the chat still works and focus stays out of the guide.
+  await composer.fill("첫 질문 초안");
+  const centre = async () => {
+    const box = (await composer.boundingBox())!;
+    return box.y + box.height / 2;
+  };
+  // Sample once the grid has settled: two reads 100 ms apart agree.
+  let withGuide = 0;
+  await expect.poll(async () => {
+    const first = await centre();
+    await page.waitForTimeout(100);
+    withGuide = await centre();
+    return Math.abs(withGuide - first);
+  }).toBe(0);
+  const chat = page.getByRole("region", { name: "에이전트 대화" });
+  // The chat keeps a one-line status; connecting happens in the guide only.
+  await expect(chat.getByText("Claude Code, Codex 또는 Antigravity CLI를 연결하면 채팅을 시작할 수 있습니다.")).toBeVisible();
+  await expect(chat.getByRole("button", { name: "실행기 연결" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "시작 가이드 닫기" }).click();
+  await expect(guide).toHaveCount(0);
+  await expect.poll(async () => Math.abs((await centre()) - withGuide)).toBeLessThanOrEqual(4);
+  await expect(composer).toHaveValue("첫 질문 초안");
+
+  await page.reload();
+  await expect(composer).toBeVisible();
+  await expect(chat.getByRole("button", { name: "실행기 연결" })).toBeVisible();
+  await expect(guide).toHaveCount(0);
+  await chat.getByRole("button", { name: "실행기 연결" }).click();
+  await expect(guide.getByRole("heading", { name: /1\/2/ })).toBeFocused();
+  await expect(guide.getByRole("button", { name: "Codex CLI 연결" })).toBeVisible();
+  await page.getByRole("button", { name: "시작 가이드 닫기" }).click();
+  await expect(chat.getByRole("button", { name: "실행기 연결" })).toBeFocused();
 });
