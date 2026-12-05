@@ -29,3 +29,7 @@
 - 정식 릴리스마다 macOS·Windows 러너 시간이 든다. 서명 인증서를 갖추면 서명 빌드로 바꾸고 이 첨부를 다시 검토한다.
 
 [데스크톱 릴리스](../desktop-release.md#unsigned-test-installers-on-each-stable-release) · [README 설치 안내](../../README.md#install-the-desktop-app)
+
+## 2026-12-06 변경
+
+hosted runner에서 설치본 스모크(`installed demo chat…`), Windows 트레이·예약·CIM 메모리 측정이 반복 실패해 첨부가 한 번도 되지 않았다(v0.1.2 첨부 0개). **Local desktop installers**에서 이 단계들을 빼고 번들 구조·서명 전 해시·Windows 무인 설치와 버전 확인만 남긴다. 설치본 스모크와 메모리 측정은 실기기 인수에서 실행한다. [Windows 설치 CI](../testing.md#windows-installer-ci) · [기기 인수](../desktop-acceptance.md)

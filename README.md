@@ -14,7 +14,7 @@ Chat with the Claude Code, Codex or Antigravity CLI account on your computer, or
 
 ## Install the desktop app
 
-Each stable release on this repository's **Releases** page includes the desktop installers. When a stable release is published, the **Attach desktop installers** workflow builds them from the release tag, runs the installer smoke checks and attaches the files below. If a release has no installers yet, the workflow has not passed for that tag.
+Each stable release on this repository's **Releases** page includes the desktop installers. When a stable release is published, the **Attach desktop installers** workflow builds them from the release tag, checks the packaged runtime and a silent Windows install, and attaches the files below. If a release has no installers yet, the workflow has not passed for that tag.
 
 | File | For |
 | --- | --- |
