@@ -10,6 +10,8 @@ export interface AddedAccount {
   created_at: string;
   active: boolean;
   signed_in: boolean;
+  /** A run started with this account is still going; the server refuses removal until it ends. */
+  in_use: boolean;
   account: RuntimeAccount | null;
 }
 

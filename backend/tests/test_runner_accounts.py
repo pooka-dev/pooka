@@ -200,6 +200,7 @@ async def test_account_routes(
             "created_at": None,
             "active": False,
             "signed_in": False,
+            "in_use": False,
             "account": None,
         }
         account = body["account"]["id"]
@@ -276,8 +277,10 @@ async def test_an_account_in_use_cannot_be_removed(tmp_path: Path) -> None:
     runner_accounts.activate("codex", added.id)
     async with pipeline_cli.open_cli_process(str(script), [], str(tmp_path), engine="codex"):
         runner_accounts.activate("codex", None)  # switching away does not free the running folder
+        assert runner_accounts.in_use(added)
         with pytest.raises(ValidationError):
             runner_accounts.remove("codex", added.id)
+    assert not runner_accounts.in_use(added)
     runner_accounts.remove("codex", added.id)
     assert not runner_accounts.home(added).exists()
 

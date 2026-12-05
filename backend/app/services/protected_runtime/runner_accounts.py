@@ -211,9 +211,14 @@ def activate(engine: str, account_id: str | None) -> None:
     apply_active()
 
 
+def in_use(account: RunnerAccount) -> bool:
+    """Whether a CLI run started by this app still uses this account's folder."""
+    return folder_in_use(str(home(account)))
+
+
 def ensure_removable(engine: str, account_id: str) -> RunnerAccount:
     account = get(engine, account_id)
-    if folder_in_use(str(home(account))):
+    if in_use(account):
         raise ValidationError(
             message="이 계정으로 실행 중인 작업이 있습니다. 작업이 끝난 뒤 지우세요.",
             details={"engine": engine},
