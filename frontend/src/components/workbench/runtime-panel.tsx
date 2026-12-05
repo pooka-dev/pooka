@@ -7,6 +7,7 @@ import { ArrowUp, ArrowDown } from "lucide-react";
 import { isApiRunner } from "@/api/api-keys";
 import { ApiKeyConnect } from "./api-key-connect";
 import { CliConnect, isCliAccount } from "./cli-connect";
+import { DefaultModelSelect } from "./default-model-select";
 import { DesktopSetupGuide } from "./desktop-setup-guide";
 import { StoragePanel } from "./storage-panel";
 import { LocalModelPanel } from "./local-model-panel";
@@ -194,6 +195,7 @@ export function RuntimePanel({ roomId }: { roomId?: string }) {
             ) : isApiRunner(r.id) ? (
               <ApiKeyConnect runtime={{ ...r, id: r.id }} />
             ) : <p className={hintClass}>{r.detail && ui(r.detail)}</p>}
+            {!roomId && (isCliAccount(r.id) || isApiRunner(r.id)) && <DefaultModelSelect runtime={r} />}
             {!isCliAccount(r.id) && !isApiRunner(r.id) && !r.installed && safeLink(r.install_url) && (
               <a
                 className="text-link underline underline-offset-2"

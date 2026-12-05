@@ -8,6 +8,7 @@ four characters at most.
 
 import asyncio
 import logging
+import re
 import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -65,7 +66,8 @@ class ApiProvider:
     # switches) or proxies cannot send the key and chat anywhere but the host the screen shows.
     base_url: str
     console_url: str
-    # Release-selected default; the key's own model list decides what is offered.
+    # The release's candidate: leads models without release dates, and stands in until the
+    # key's list is read. The key's own list decides what is offered.
     default_model: str
     prefix: str
     excluded: tuple[str, ...] = ()
@@ -136,10 +138,27 @@ def _usable(engine: ApiEngine, model_id: str) -> bool:
     )
 
 
-def _order(engine: ApiEngine, ids: list[str]) -> list[str]:
-    usable = sorted({model_id for model_id in ids if _usable(engine, model_id)}, reverse=True)
-    default = PROVIDERS[engine].default_model
-    return [default, *(m for m in usable if m != default)] if default in usable else usable
+def _version(model_id: str) -> tuple[tuple[int, int | str], ...]:
+    return tuple(
+        (1, int(part)) if part.isdigit() else (0, part) for part in re.findall(r"\d+|\D+", model_id)
+    )
+
+
+def _order(engine: ApiEngine, listed: list[tuple[str, float | None]]) -> list[str]:
+    """Newest first by the provider's release date. Without dates (Google), the release's
+    candidate leads, then stable models before previews, then higher version numbers."""
+    created = {model_id: when or 0.0 for model_id, when in listed if _usable(engine, model_id)}
+    candidate = PROVIDERS[engine].default_model
+    return sorted(
+        created,
+        key=lambda model_id: (
+            created[model_id],
+            model_id == candidate,
+            not any(word in model_id for word in ("preview", "exp")),
+            _version(model_id),
+        ),
+        reverse=True,
+    )
 
 
 @asynccontextmanager
@@ -177,17 +196,21 @@ async def _client(engine: ApiEngine, key: str, timeout: float) -> AsyncGenerator
         await http.aclose()
 
 
-async def _list_models(engine: ApiEngine, key: str) -> list[str]:
-    """Ask the provider which models this key can use. Listing models is not billed."""
+async def _list_models(engine: ApiEngine, key: str) -> list[tuple[str, float | None]]:
+    """Ask the provider which models this key can use, with release times where it reports them.
+    Listing models is not billed."""
     async with asyncio.timeout(_LIST_SECONDS), _client(engine, key, _LIST_SECONDS) as client:
         if engine == "anthropic":
-            return [model.id async for model in client.models.list(limit=100)]
+            return [
+                (model.id, model.created_at.timestamp())
+                async for model in client.models.list(limit=100)
+            ]
         if engine == "openai":
-            return [model.id async for model in client.models.list()]
-        names = []
+            return [(model.id, float(model.created)) async for model in client.models.list()]
+        names: list[tuple[str, float | None]] = []
         async for model in await client.aio.models.list(config={"page_size": 100}):
             if model.name and "generateContent" in (model.supported_actions or ["generateContent"]):
-                names.append(model.name.removeprefix("models/"))
+                names.append((model.name.removeprefix("models/"), None))
         return names
 
 
@@ -275,7 +298,7 @@ def connected(engine: ApiEngine) -> bool:
 
 
 async def available_models(engine: ApiEngine) -> list[str]:
-    """The key's chat models, release default first. Listed once per key; a failure waits a minute."""
+    """The key's chat models, newest first. Listed once per key; a failure waits a minute."""
     connection = _connections.get(engine)
     if connection is None:
         return []

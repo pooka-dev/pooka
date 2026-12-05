@@ -124,6 +124,8 @@ class RuntimeInfo(BaseModel):
     version: str | None = None
     models: list[RuntimeModel] = Field(default_factory=list)
     legacy_model: str | None = None
+    # The default model the user chose for this runner; `model` follows it while it is listed.
+    saved_model: str | None = None
 
 
 class DesktopRelease(BaseModel):
@@ -423,6 +425,7 @@ async def _api(engine: ApiEngine) -> RuntimeInfo:
         location="external",
         install_url=provider.console_url,
         protocol="ready" if ready else "unknown",
+        # Without a saved choice the newest listed model is the default.
         model=models[0] if ready else None,
         models=[
             RuntimeModel(
@@ -440,12 +443,25 @@ async def _api(engine: ApiEngine) -> RuntimeInfo:
     )
 
 
-async def discover(local_model: LocalModelConfig | None = None) -> list[RuntimeInfo]:
+def _apply_default_models(runtimes: list[RuntimeInfo], saved: dict[str, str]) -> None:
+    for runtime in runtimes:
+        choice = saved.get(runtime.id)
+        if choice is None:
+            continue
+        runtime.saved_model = choice
+        if any(model.id == choice for model in runtime.models):
+            runtime.model = choice
+
+
+async def discover(
+    local_model: LocalModelConfig | None = None, default_models: dict[str, str] | None = None
+) -> list[RuntimeInfo]:
     local, *executables = await asyncio.gather(
         _local(local_model),
         *(_cli(name) for name in _CATALOG),
         *(_api(name) for name in API_ENGINES),
     )
+    _apply_default_models(executables, default_models or {})
     ready = managed_model_ready()
     managed = RuntimeInfo(
         id="managed",

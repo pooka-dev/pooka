@@ -40,7 +40,7 @@ def _listing(monkeypatch, result):
         assert key == KEY
         if isinstance(result, Exception):
             raise result
-        return result
+        return [(model_id, None) for model_id in result]
 
     monkeypatch.setattr(api_runners, "_list_models", list_models)
 
@@ -51,7 +51,7 @@ async def test_a_checked_key_is_kept_and_shown_only_by_its_last_four_characters(
     status = await api_runners.connect("anthropic", KEY, verify=True)
     assert status.hint == "a1F3"
     assert KEY not in status.model_dump_json()
-    # The release default comes first; models outside the provider's chat family are left out.
+    # Without release dates the release's candidate leads; other families are left out.
     assert status.models == ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
     assert api_runners.disconnect("anthropic").connected is False
 

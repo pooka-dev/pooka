@@ -59,3 +59,17 @@ class RuntimeLocalModel(Base):
     )
     base_url: Mapped[str] = mapped_column(String(256))
     model: Mapped[str] = mapped_column(String(256))
+
+
+class RuntimeDefaultModel(Base):
+    """A chat runner's default model the user chose. Without one the runner picks the newest."""
+
+    __tablename__ = "runtime_default_models"
+    user_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    engine: Mapped[str] = mapped_column(String(16), primary_key=True)
+    model: Mapped[str] = mapped_column(String(128))
+
+    def __repr__(self) -> str:
+        return f"<RuntimeDefaultModel(engine={self.engine}, model={self.model})>"

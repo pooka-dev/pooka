@@ -22,6 +22,13 @@ class CliPreferencesUpdate(CliPreferencesRead):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
+class DefaultModelChoice(BaseModel):
+    """A runner's default model; None goes back to the automatic choice."""
+
+    model_config = ConfigDict(extra="forbid")
+    model: CliModelId | None = None
+
+
 class CliTranscriptRead(BaseModel):
     messages: list[dict[str, str]]
     preferences: CliPreferencesRead | None

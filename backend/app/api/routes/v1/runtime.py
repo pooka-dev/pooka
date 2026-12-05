@@ -18,12 +18,14 @@ from app.schemas.runtime import (
     ApiEngine,
     ApiKeyInput,
     ApiKeyStatus,
+    ChatEngine,
     CliAccountStatus,
     CliEngine,
     CliLoginCode,
     CliPreferencesRead,
     CliPreferencesUpdate,
     CliTranscriptRead,
+    DefaultModelChoice,
     WebSourceRead,
     WebSourceRequest,
 )
@@ -48,6 +50,7 @@ from app.services.protected_runtime import (
     probe_models,
     read_aliases,
     read_cli_preferences,
+    read_default_models,
     read_local_model,
     read_priorities,
     recent_cli_turns,
@@ -55,6 +58,7 @@ from app.services.protected_runtime import (
     run_feed,
     save_alias,
     save_cli_preferences,
+    save_default_model,
     save_local_model,
     stream_cli,
     until_disconnect,
@@ -111,10 +115,19 @@ async def import_browser_profile(body: ProfileImport, user: CurrentUser, db: DBS
 @router.get("/doctor", response_model=DoctorReport)
 async def doctor(user: CurrentUser, db: DBSession) -> Any:
     return DoctorReport(
-        runtimes=await discover(await read_local_model(db, user.id)),
+        runtimes=await discover(
+            await read_local_model(db, user.id), await read_default_models(db, user.id)
+        ),
         priorities=await read_priorities(db, user.id),
         desktop=await desktop_release(db),
     )
+
+
+@router.put("/default-models/{engine}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
+async def choose_default_model(
+    engine: ChatEngine, body: DefaultModelChoice, user: CurrentUser, db: DBWriteSession
+) -> None:
+    await save_default_model(db, user.id, engine, body)
 
 
 @router.post("/cli-accounts/{engine}/login", response_model=CliAccountStatus)

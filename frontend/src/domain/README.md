@@ -6,6 +6,8 @@
 
 [CLI 계정 훅](runtime/use-cli-account.ts)은 실행기별 로그인 상태를 `['cli-account', 사용자 ID, 실행기]`로 조회하고 대기 중에는 1.5초마다 다시 읽는다. 대기에서 연결로 바뀌거나 연결을 해제하면 실행 환경 점검(`['workbench', 사용자 ID, 'runtime/doctor']`)을 무효화한다.
 
+[기본 모델 훅](runtime/use-default-model.ts)은 채팅 실행기의 기본 모델을 저장하고 실행 환경 점검을 무효화한다. 점검 결과의 `model`이 저장한 모델을, `saved_model`이 사용자의 선택을 알려 준다.
+
 [사용 통계 훅](analytics/use-analytics.ts)은 이 설치의 동의 상태를 `['analytics', 사용자 ID]`로 조회한다. 동의했을 때만 화면 경로가 바뀔 때마다 한 번 보내며, 백엔드가 알려진 경로 템플릿만 남긴다.
 
 [장부 훅](documents/editor.ts)은 방·장부별 그리드와 초안을 조회하고, 편집 화면을 닫으면 원문 조회 캐시를 회수한다. 쓰기는 현재 버전과 편집 리비전을 함께 보낸다.
