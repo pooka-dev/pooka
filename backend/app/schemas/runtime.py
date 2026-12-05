@@ -77,6 +77,8 @@ class WebSourceRead(BaseModel):
 class CliAccountStatus(BaseModel):
     engine: CliEngine
     state: Literal["idle", "waiting", "connected", "failed"]
+    # The added account this sign-in belongs to; None is the system default.
+    account: str | None = None
     url: str | None = None
     detail: str | None = None
 

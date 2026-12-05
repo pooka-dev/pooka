@@ -1,6 +1,7 @@
 """Local CLI diagnostics. Never launch login or send a test prompt; sign-in lives in cli_account."""
 
 import asyncio
+import base64
 import json
 import os
 import platform
@@ -19,7 +20,7 @@ from app.core.config import settings
 from app.core.exceptions import ExternalServiceError
 from app.schemas.runtime import API_ENGINES, ApiEngine, CliEffort, CliEngine
 from app.services.monitoring import chrome
-from app.services.protected_runtime import api_runners
+from app.services.protected_runtime import api_runners, runner_accounts
 from app.services.protected_runtime.chat_models import CLI_MODELS
 from app.services.protected_runtime.cli import CliRequest
 from app.services.protected_runtime.connection import LocalModelConfig, loopback
@@ -104,6 +105,95 @@ async def _model_catalog(engine: CliEngine, executable: str) -> list[RuntimeMode
     return models
 
 
+class RuntimeAccount(BaseModel):
+    """Who the runner is signed in as. Shown on this device only; never logged or exported."""
+
+    source: Literal["system", "added"] = "system"
+    # The added account's id and name; empty for the system default.
+    id: str | None = None
+    label: str | None = None
+    email: str | None = None
+    plan: str | None = None
+    method: str | None = None
+
+
+def _clean(value: object) -> str | None:
+    return value.strip()[:200] if isinstance(value, str) and value.strip() else None
+
+
+def claude_account(status: dict) -> RuntimeAccount:
+    return RuntimeAccount(
+        email=_clean(status.get("email")),
+        plan=_clean(status.get("subscriptionType")) or _clean(status.get("planTier")),
+        method=_clean(status.get("authMethod")),
+    )
+
+
+def codex_account(home: Path) -> RuntimeAccount | None:
+    """Keep only the email, plan and login mode from Codex's auth.json; nothing else leaves this function."""
+    try:
+        data = json.loads((home / "auth.json").read_text(encoding="utf8"))
+        method = _clean(data.get("auth_mode"))
+        id_token = (data.get("tokens") or {}).get("id_token")
+        if not isinstance(id_token, str) or id_token.count(".") != 2:
+            return RuntimeAccount(method=method)
+        payload = id_token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        auth = claims.get("https://api.openai.com/auth") or {}
+        return RuntimeAccount(
+            email=_clean(claims.get("email")),
+            plan=_clean(auth.get("chatgpt_plan_type")) if isinstance(auth, dict) else None,
+            method=method,
+        )
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def codex_home() -> Path | None:
+    # The same environment the runner is launched with decides which auth.json Codex reads.
+    environment = cli_environment("codex")
+    configured = environment.get("CODEX_HOME")
+    if configured:
+        # Codex neither expands `~` nor resolves relative paths against our working directory.
+        return Path(configured) if Path(configured).is_absolute() else None
+    if os.name == "nt":
+        return Path.home() / ".codex"  # Codex uses the user profile on Windows, not HOME
+    return Path(environment.get("HOME") or Path.home()) / ".codex"
+
+
+def _with_active(engine: str, account: RuntimeAccount | None) -> RuntimeAccount | None:
+    listed, active = runner_accounts.accounts(engine)
+    chosen = next((a for a in listed if a.id == active), None)
+    # A vanished folder runs on the system default, so the label must not claim otherwise.
+    if chosen is None or not runner_accounts.home(chosen).is_dir():
+        return account
+    base = account or RuntimeAccount()
+    return base.model_copy(update={"source": "added", "id": chosen.id, "label": chosen.label})
+
+
+async def account_identity(engine: str, folder: Path) -> RuntimeAccount | None:
+    """Who an added account's folder is signed in as, or None when it is not signed in."""
+    if engine == "codex":
+        account = codex_account(folder)
+        return account if account and (account.email or account.method) else None
+    path = resolve_cli("claude")
+    if not path:
+        return None
+    try:
+        code, msg = await _probe(path, "auth", "status", engine="claude", home=str(folder))
+        status = json.loads(msg)
+    except (OSError, TimeoutError, ValueError):
+        return None
+    if (
+        code
+        or status.get("loggedIn") is not True
+        or status.get("authMethod") != "claude.ai"
+        or status.get("apiProvider") != "firstParty"
+    ):
+        return None
+    return claude_account(status)
+
+
 class RuntimeInfo(BaseModel):
     id: str
     label: str
@@ -126,6 +216,7 @@ class RuntimeInfo(BaseModel):
     legacy_model: str | None = None
     # The default model the user chose for this runner; `model` follows it while it is listed.
     saved_model: str | None = None
+    account: RuntimeAccount | None = None
 
 
 class DesktopRelease(BaseModel):
@@ -165,13 +256,15 @@ async def desktop_release(db: AsyncSession) -> DesktopRelease | None:
     )
 
 
-async def _probe(binary: str, *args: str) -> tuple[int, str]:
+async def _probe(
+    binary: str, *args: str, engine: str | None = None, home: str | None = None
+) -> tuple[int, str]:
     with tempfile.TemporaryDirectory(prefix="pooka-doctor-") as cwd:
         proc = await asyncio.create_subprocess_exec(
             binary,
             *args,
             cwd=cwd,
-            env=cli_environment(),
+            env=cli_environment(engine, home=home),
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
@@ -235,7 +328,7 @@ async def _cli(
         base.auth = "not_required"
         # --version answers without starting the browser, and catches a link left by an update.
         try:
-            code, output = await _probe(path, "--version")
+            code, output = await _probe(path, "--version", engine=engine)
         except (OSError, TimeoutError, ValueError):
             code, output = 1, ""
         match = re.search(r"ego-browser\s+(\d+(?:\.\d+)+)", output)
@@ -247,12 +340,12 @@ async def _cli(
         base.available = True
         return base
     try:
-        code, version = await _probe(path, "--version")
+        code, version = await _probe(path, "--version", engine=engine)
         match = re.search(r"\b\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?\b", version)
         if not code and match:
             base.version = match.group(0)
         if engine == "codex":
-            _, help_text = await _probe(path, "app-server", "--help")
+            _, help_text = await _probe(path, "app-server", "--help", engine=engine)
             if "stdio://" not in help_text:
                 base.protocol = "unsupported"
                 base.detail = (
@@ -263,16 +356,19 @@ async def _cli(
             # Dynamic tools were measured on 0.172.0; older app servers run without the page tool.
             release = re.match(r"(\d+)\.(\d+)\.(\d+)", base.version or "")
             base.page_tool = bool(release) and tuple(map(int, release.groups())) >= (0, 172, 0)
-            code, msg = await _probe(path, "login", "status")
+            code, msg = await _probe(path, "login", "status", engine=engine)
             if code or "logged in using chatgpt" not in msg.lower():
                 base.auth = "not_configured"
+                base.account = _with_active("codex", None)
                 base.detail = (
                     "Codex 계정 연결이 필요합니다. 연결을 눌러 ChatGPT 계정으로 로그인하세요."
                 )
                 return base
             base.auth = "configured"
+            home = codex_home()
+            base.account = _with_active("codex", codex_account(home) if home else None)
         elif engine == "agy":
-            _, help_text = await _probe(path, "--help")
+            _, help_text = await _probe(path, "--help", engine=engine)
             if any(
                 flag not in help_text
                 for flag in (
@@ -308,7 +404,7 @@ async def _cli(
                     "Claude Opus 5.5를 사용하려면 Claude Code 2.1.280 이상으로 업데이트하세요."
                 )
                 return base
-            _, help_text = await _probe(path, "--help")
+            _, help_text = await _probe(path, "--help", engine=engine)
             if any(
                 flag not in help_text
                 for flag in (
@@ -333,7 +429,7 @@ async def _cli(
                 and "--input-format" in help_text
             )
             base.page_tool = base.live_input
-            _, msg = await _probe(path, "auth", "status")
+            _, msg = await _probe(path, "auth", "status", engine=engine)
             status = json.loads(msg)
             if (
                 status.get("loggedIn") is True
@@ -341,8 +437,10 @@ async def _cli(
                 and status.get("apiProvider") == "firstParty"
             ):
                 base.auth = "configured"
+                base.account = _with_active("claude", claude_account(status))
             else:
                 base.auth = "not_configured"
+                base.account = _with_active("claude", None)
                 base.detail = "Claude Code 계정 연결이 필요합니다. 연결을 눌러 Claude 구독 계정으로 로그인하세요."
         if probe_catalog and base.auth == "configured" and engine in {"codex", "claude"}:
             base.models = await _model_catalog(engine, path)

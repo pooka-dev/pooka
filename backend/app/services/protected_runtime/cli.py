@@ -23,6 +23,7 @@ from app.core.exceptions import AppException, ExternalServiceError
 from app.db.session import get_db_context
 from app.schemas.runtime import CliEffort, CliEngine
 from app.services.analytics import track
+from app.services.protected_runtime import runner_accounts
 from app.services.protected_runtime.agent_pages import (
     PAGE_APPROVAL_SECONDS,
     PAGE_LOGIN_ATTEMPTS,
@@ -145,10 +146,10 @@ def _room_workdir_path(room: UUID) -> Path:
     return _workdir_root() / str(room)
 
 
-def _cli_project_dir(workdir: Path) -> Path:
-    """Where Claude Code keeps the project state of a working directory."""
-    config = os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude")
-    return Path(config) / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(workdir))
+def _cli_project_dirs(workdir: Path) -> list[Path]:
+    """Where Claude Code keeps the project state of a working directory, for every account."""
+    name = re.sub(r"[^A-Za-z0-9]", "-", str(workdir))
+    return [config / "projects" / name for config in runner_accounts.homes("claude")]
 
 
 def _empty(path: Path) -> None:
@@ -238,10 +239,10 @@ def forget_room_workdir(room: UUID) -> None:
     path = _room_workdir_path(room)
     shutil.rmtree(path, ignore_errors=True)
     _lock_path(room).unlink(missing_ok=True)
-    project = _cli_project_dir(path)
-    for folder in (project / "memory", project):
-        with suppress(OSError):
-            folder.rmdir()
+    for project in _cli_project_dirs(path):
+        for folder in (project / "memory", project):
+            with suppress(OSError):
+                folder.rmdir()
 
 
 def _chat_prompt(vault: DocumentVault, text: str, history: list[tuple[str, str]]) -> str:

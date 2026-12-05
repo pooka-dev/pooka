@@ -39,7 +39,10 @@ export function CliConnect({ runtime, allowDisconnect = false, className }: {
   const connectButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const disconnectButton = useRef<HTMLButtonElement>(null);
-  const login = account.status;
+  // Sign-in state is per CLI; another account's sign-in belongs to the account list, not here.
+  const added = runtime.account?.source === "added" ? runtime.account.id ?? null : null;
+  const login = (account.status?.account ?? null) === added ? account.status : undefined;
+  const otherWaiting = account.status?.state === "waiting" && login === undefined;
   const waiting = login?.state === "waiting";
   const signInUrl = waiting ? safeLink(login.url) : undefined;
   const installUrl = safeLink(runtime.install_url);
@@ -79,7 +82,8 @@ export function CliConnect({ runtime, allowDisconnect = false, className }: {
   });
 
   let message: string;
-  if (waiting) message = ui("브라우저에서 {0} 로그인을 마치면 자동으로 연결됩니다.", [runtime.label]);
+  if (otherWaiting) message = ui("다른 {0} 계정의 로그인이 진행 중입니다.", [runtime.label]);
+  else if (waiting) message = ui("브라우저에서 {0} 로그인을 마치면 자동으로 연결됩니다.", [runtime.label]);
   else if (runtime.available) message = ui("계정 연결됨");
   else if (installing) message = ui("터미널에서 {0} 설치를 마치면 자동으로 확인합니다.", [runtime.label]);
   else if (!runtime.installed || unsupported) message = runtime.detail ? ui(runtime.detail) : ui("미감지");
@@ -91,7 +95,10 @@ export function CliConnect({ runtime, allowDisconnect = false, className }: {
     <div className={cn("text-body min-w-0 space-y-1", className)}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <span role="status" className="min-w-0 wrap-anywhere">{message}</span>
-        {waiting ? (
+        {otherWaiting ? (
+          <Button type="button" size="compact" variant="ghost" disabled={busy}
+            onClick={() => account.cancel.mutate(undefined)}>{ui("그 로그인 취소")}</Button>
+        ) : waiting ? (
           <>
             {signInUrl && (
               <a href={signInUrl} target="_blank" rel="noreferrer"
@@ -105,7 +112,7 @@ export function CliConnect({ runtime, allowDisconnect = false, className }: {
             </Button>
           </>
         ) : runtime.available ? (
-          allowDisconnect && (inApp ? (
+          allowDisconnect && !added && (inApp ? (
             <Button ref={disconnectButton} type="button" size="compact" variant="ghost" disabled={busy}
               onClick={() => { account.disconnect.reset(); setConfirming(true); }}>
               {ui("연결 해제")}
@@ -117,17 +124,17 @@ export function CliConnect({ runtime, allowDisconnect = false, className }: {
           <>
             {inApp && (
               <Button ref={connectButton} type="button" size="compact" variant="outline" disabled={busy}
-                onClick={() => account.start.mutate(undefined, { onSuccess: () => focusSoon(cancelButton) })}>
+                onClick={() => account.start.mutate(added, { onSuccess: () => focusSoon(cancelButton) })}>
                 {login?.state === "failed" ? ui("다시 연결") : ui("{0} 연결", [runtime.label])}
               </Button>
             )}
-            <Button type="button" size="compact" variant={inApp ? "ghost" : "outline"} disabled={busy}
+            {!added && <Button type="button" size="compact" variant={inApp ? "ghost" : "outline"} disabled={busy}
               title={ui("운영체제 터미널을 열고 {0}의 공식 로그인 명령을 실행합니다.", [runtime.label])}
               onClick={() => account.terminal.mutate(undefined, {
                 onSuccess: () => setTerminal({ since: Date.now(), install: false }),
               })}>
               <SquareTerminal aria-hidden="true" />{ui("터미널에서 연결")}
-            </Button>
+            </Button>}
           </>
         ) : (
           <>
@@ -158,7 +165,8 @@ export function CliConnect({ runtime, allowDisconnect = false, className }: {
         <InstallCommandDetails command={runtime.install_command}
           onCopied={() => setTerminal({ since: Date.now(), install: true })} />
       )}
-      {waiting && runtime.id === "claude" && (
+      {/* In settings the account list owns an added account's code input. */}
+      {waiting && runtime.id === "claude" && !(allowDisconnect && added) && (
         <details className="text-meta">
           <summary className="cursor-pointer">{ui("브라우저에 로그인 코드가 표시되나요?")}</summary>
           <form className="mt-1 flex min-w-0 flex-wrap items-center gap-2" onSubmit={(event) => {

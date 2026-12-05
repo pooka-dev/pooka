@@ -116,6 +116,16 @@ export interface RuntimeModel {
   fast?: boolean;
 }
 
+export interface RuntimeAccount {
+  source: "system" | "added";
+  /** The added account's id and name; absent for the system default. */
+  id?: string | null;
+  label?: string | null;
+  email?: string | null;
+  plan?: string | null;
+  method?: string | null;
+}
+
 export interface RuntimeInfo {
   id: string;
   label: string;
@@ -127,6 +137,8 @@ export interface RuntimeInfo {
   models?: RuntimeModel[];
   legacy_model?: string | null;
   saved_model?: string | null;
+  /** The account the runner is signed in as on this device. Shown locally only; never saved or exported. */
+  account?: RuntimeAccount | null;
   auth: "unknown" | "not_required" | "not_configured" | "configured";
   protocol?: "ready" | "unsupported" | "unknown";
   protected: boolean;

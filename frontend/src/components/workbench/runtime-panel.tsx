@@ -8,6 +8,8 @@ import { isApiRunner } from "@/api/api-keys";
 import { ApiKeyConnect } from "./api-key-connect";
 import { CliConnect, isCliAccount } from "./cli-connect";
 import { DefaultModelSelect } from "./default-model-select";
+import { RunnerAccounts, useAccountSummary } from "./runner-accounts";
+import { RunnerUsagePanel } from "./runner-usage";
 import { DesktopSetupGuide } from "./desktop-setup-guide";
 import { StoragePanel } from "./storage-panel";
 import { LocalModelPanel } from "./local-model-panel";
@@ -30,6 +32,7 @@ import {
   useWorkbenchAction,
   useWorkbenchData,
   type Doctor,
+  type RuntimeInfo,
   type TaskType,
 } from "./shared";
 
@@ -155,6 +158,25 @@ function Routing({ doctor, refresh }: { doctor: Doctor; refresh: () => Promise<u
   );
 }
 
+const isAccountEngine = (id: string): id is "claude" | "codex" => id === "claude" || id === "codex";
+
+export function RuntimeAccountRow({ runtime }: { runtime: RuntimeInfo }) {
+  const ui = useWorkspaceText();
+  const summary = useAccountSummary();
+  if (!isCliAccount(runtime.id) || runtime.auth !== "configured") return null;
+  const account = runtime.account;
+  const name = account?.source === "added" && account.label ? account.label : ui("시스템 기본값");
+  return (
+    <div className="rounded-md border px-3 py-2" data-testid={`runtime-account-${runtime.id}`}>
+      <div className="flex flex-wrap items-center gap-1">
+        <span className="font-medium">{name}</span>
+        <WorkbenchStatus tone="success">{ui("활성")}</WorkbenchStatus>
+      </div>
+      <p className={hintClass}>{summary(account, ui("이 기기의 기본 로그인을 사용합니다."))}</p>
+    </div>
+  );
+}
+
 export function RuntimePanel({ roomId }: { roomId?: string }) {
   const ui = useWorkspaceText();
   const query = useWorkbenchData<Doctor>("runtime/doctor");
@@ -190,12 +212,19 @@ export function RuntimePanel({ roomId }: { roomId?: string }) {
                 {r.protected && r.available ? ui("보호 실행 가능") : ui("보호 실행 불가")}
               </WorkbenchStatus>
             </div>
+            {!roomId && isAccountEngine(r.id) && r.installed && r.protocol !== "unsupported"
+              ? <RunnerAccounts runtime={{ ...r, id: r.id }} />
+              : <RuntimeAccountRow runtime={r} />}
             {isCliAccount(r.id) ? (
               <CliConnect runtime={{ ...r, id: r.id }} allowDisconnect={!roomId} />
             ) : isApiRunner(r.id) ? (
               <ApiKeyConnect runtime={{ ...r, id: r.id }} />
             ) : <p className={hintClass}>{r.detail && ui(r.detail)}</p>}
             {!roomId && (isCliAccount(r.id) || isApiRunner(r.id)) && <DefaultModelSelect runtime={r} />}
+            {!roomId && (r.id === "claude" || r.id === "agy") && r.available && (
+              <RunnerUsagePanel engine={r.id} label={r.label}
+                account={r.account?.source === "added" ? r.account.id : null} />
+            )}
             {!isCliAccount(r.id) && !isApiRunner(r.id) && !r.installed && safeLink(r.install_url) && (
               <a
                 className="text-link underline underline-offset-2"

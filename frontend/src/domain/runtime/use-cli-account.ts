@@ -35,6 +35,7 @@ export function useCliAccount(engine: CliAccountEngine) {
   useEffect(() => {
     if (previous.current === "waiting" && state === "connected") {
       void client.invalidateQueries({ queryKey: doctor });
+      void client.invalidateQueries({ queryKey: ["runner-accounts", userId, engine] });
     }
     previous.current = state;
   });
@@ -43,7 +44,10 @@ export function useCliAccount(engine: CliAccountEngine) {
     await client.cancelQueries({ queryKey: key });
     client.setQueryData(key, data);
   };
-  const start = useMutation({ mutationFn: () => startCliLogin(engine), onSuccess: store });
+  const start = useMutation({
+    mutationFn: (account?: string | null) => startCliLogin(engine, account),
+    onSuccess: store,
+  });
   const cancel = useMutation({ mutationFn: () => cancelCliLogin(engine), onSuccess: store });
   const submitCode = useMutation({
     mutationFn: (code: string) => submitCliLoginCode(engine, code),
