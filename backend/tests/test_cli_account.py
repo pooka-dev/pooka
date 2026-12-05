@@ -252,13 +252,20 @@ async def test_the_terminal_button_runs_only_the_official_sign_in(
     assert f"{tmp_path / 'fake-cli'} auth login --claudeai" in body
     assert script.stat().st_mode & 0o777 == 0o700
 
+    opened: list[tuple[list[str], int]] = []
+    monkeypatch.setattr(
+        cli_account.subprocess,
+        "Popen",
+        lambda command, *, creationflags, **kwargs: opened.append((command, creationflags)),
+    )
     monkeypatch.setattr(cli_account.sys, "platform", "win32")
     await CliAccountService().open_terminal("codex")
-    assert ran[-1][-2:] == [str(tmp_path / "fake-cli"), "login"]
+    # Started in a new console directly: `cmd /c start TITLE` would run TITLE as the program.
+    assert opened[-1] == (["cmd.exe", "/k", str(tmp_path / "fake-cli"), "login"], 0x10)
 
     def broken(command, **kwargs):
         raise OSError("no terminal")
 
-    monkeypatch.setattr(cli_account.subprocess, "run", broken)
+    monkeypatch.setattr(cli_account.subprocess, "Popen", broken)
     with pytest.raises(ExternalServiceError):
         await CliAccountService().open_terminal("codex")

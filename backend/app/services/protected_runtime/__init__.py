@@ -1,5 +1,11 @@
+from app.services.protected_runtime.api_runners import connect as connect_api_key
+from app.services.protected_runtime.api_runners import disconnect as disconnect_api_key
 from app.services.protected_runtime.cli import CliRequest, cli_history, recent_cli_turns, stream_cli
-from app.services.protected_runtime.cli_account import CliAccountService, stop_cli_logins
+from app.services.protected_runtime.cli_account import (
+    CliAccountService,
+    open_installer,
+    stop_cli_logins,
+)
 from app.services.protected_runtime.connection import LocalModelConfig, until_disconnect
 from app.services.protected_runtime.doctor import DoctorReport, check_cli, discover
 from app.services.protected_runtime.engines import (
@@ -16,11 +22,13 @@ from app.services.protected_runtime.preferences import (
     probe_models,
     read_aliases,
     read_cli_preferences,
+    read_default_models,
     read_local_model,
     read_priorities,
     room_dictionary,
     save_alias,
     save_cli_preferences,
+    save_default_model,
     save_local_model,
     update_priority,
 )
@@ -44,13 +52,17 @@ __all__ = [
     "alias_candidates",
     "check_cli",
     "cli_history",
+    "connect_api_key",
+    "disconnect_api_key",
     "discover",
     "forget_alias",
     "forget_room",
+    "open_installer",
     "preview_protected_document",
     "probe_models",
     "read_aliases",
     "read_cli_preferences",
+    "read_default_models",
     "read_local_model",
     "read_priorities",
     "recent_cli_turns",
@@ -59,6 +71,7 @@ __all__ = [
     "run_protected_document",
     "save_alias",
     "save_cli_preferences",
+    "save_default_model",
     "save_local_model",
     "stop_cli_logins",
     "stream_cli",

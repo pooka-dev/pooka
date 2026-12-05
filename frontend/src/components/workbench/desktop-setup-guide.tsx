@@ -3,6 +3,9 @@
 import { MonitorBrowserSelect, type MonitorBrowser } from "./monitor-browser";
 import { BrowserProfileSettings } from "./browser-profiles";
 import { CliConnect, isCliAccount } from "./cli-connect";
+import { EgoLiteInstall } from "./runner-install";
+import { ApiKeyConnect, useApiKeyBridge } from "./api-key-connect";
+import { isApiRunner, type ApiRunner } from "@/api/api-keys";
 import { UsageStatisticsNote } from "@/components/settings/usage-statistics";
 import { useAnalytics } from "@/domain/analytics/use-analytics";
 import { apiClient } from "@/lib/api-client";
@@ -12,59 +15,136 @@ import { useCompleteDesktopSetup } from "@/domain/desktop/use-complete-desktop-s
 import { Button } from "@/components/ui/button";
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useAuthStore } from "@/stores";
+import type { User } from "@/types";
+import { useSetupGuideStore, type SetupGuideStep } from "@/stores/setup-guide-store";
+import { ChatDetailPanel, returnPanelFocus } from "@/components/chat/chat-detail-panel";
 import { Notice, hintClass, safeLink, useWorkbenchData, type Doctor, type RuntimeInfo } from "./shared";
 
 function browserStatus(row: RuntimeInfo) {
   return row.installed ? "감지됨" : "미감지";
 }
 
-export function DesktopSetupGuide({ settings = false }: { settings?: boolean }) {
+export function useDesktopShell() {
+  const [desktop, setDesktop] = useState(false);
+  useEffect(() => setDesktop("agentKitDesktop" in window), []);
+  return desktop;
+}
+
+/** Settings → Runtime: a launcher that opens the guide in place. */
+export function DesktopSetupGuide() {
   const ui = useWorkspaceText();
   const user = useAuthStore((state) => state.user);
-  const [desktop, setDesktop] = useState(false);
+  const desktop = useDesktopShell();
   const [opened, setOpened] = useState(false);
-  const [browserStep, setBrowserStep] = useState(false);
-  const title = useRef<HTMLHeadingElement>(null);
   const launcher = useRef<HTMLButtonElement>(null);
-  const visible = desktop && !!user && (settings ? opened : !user.onboarding_completed_at);
-  const doctor = useWorkbenchData<Doctor>("runtime/doctor", false, visible);
+
+  if (!desktop || !user) return null;
+  if (!opened) return (
+    <Button ref={launcher} variant="outline" onClick={() => setOpened(true)}>
+      {ui("시작 가이드 열기")}
+    </Button>
+  );
+  return (
+    <section aria-label={ui("시작 가이드")} className="bg-card rounded-card space-y-3 border p-4">
+      <SetupGuideSteps user={user} focusOnStart onDone={() => {
+        setOpened(false);
+        requestAnimationFrame(() => launcher.current?.focus());
+      }} />
+    </section>
+  );
+}
+
+/**
+ * Chat: the guide opens in the work grid beside the chat, so the composer keeps its place.
+ * A new profile sees it once on its own; closing it without finishing keeps it closed on this device.
+ */
+export function SetupGuidePanel() {
+  const ui = useWorkspaceText();
+  const user = useAuthStore((state) => state.user);
+  const desktop = useDesktopShell();
+  const { open, automatic, step, invoker, dismissed, show, close, dismiss } = useSetupGuideStore();
+  const firstRun = !!user && !user.onboarding_completed_at && !dismissed.includes(user.id);
+  const offered = useRef<string>(undefined);
+
+  useEffect(() => {
+    // A guide left open by the previous account in this tab must not carry over.
+    if (offered.current !== user?.id) close();
+    offered.current = user?.id;
+    if (desktop && user && firstRun) show({ automatic: true });
+  }, [desktop, user, firstRun, show, close]);
+
+  if (!desktop || !user || !open) return null;
+  // The chat hides its opener while the guide is open, so focus returns to it once it is back.
+  const opener = () => document.querySelector<HTMLElement>("[data-setup-guide-opener]");
+  return (
+    <ChatDetailPanel
+      title={ui("시작 가이드")}
+      closeLabel={ui("시작 가이드 닫기")}
+      focusOnOpen={!automatic}
+      invoker={invoker}
+      returnFocus={opener}
+      onClose={() => {
+        if (!user.onboarding_completed_at) dismiss(user.id);
+        close();
+      }}
+    >
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+        <SetupGuideSteps key={step} user={user} initialStep={step} focusOnStart={!automatic} skipConnected={automatic}
+          onDone={() => {
+            close();
+            requestAnimationFrame(() => returnPanelFocus(invoker, opener));
+          }} />
+      </div>
+    </ChatDetailPanel>
+  );
+}
+
+function SetupGuideSteps({ user, initialStep = "runner", focusOnStart = false, skipConnected = false, onDone }: {
+  user: User;
+  initialStep?: SetupGuideStep;
+  focusOnStart?: boolean;
+  /** Start at the browser step when a chat runner is already connected. */
+  skipConnected?: boolean;
+  onDone: () => void;
+}) {
+  const ui = useWorkspaceText();
+  const [browserStep, setBrowserStep] = useState(initialStep === "browser");
+  const title = useRef<HTMLHeadingElement>(null);
+  const doctor = useWorkbenchData<Doctor>("runtime/doctor", false, true);
   const [choice, setChoice] = useState<MonitorBrowser>();
-  const browser = choice ?? user?.monitor_browser ?? "ego-lite";
+  const browser = choice ?? user.monitor_browser ?? "ego-lite";
   const openChrome = useMutation({ mutationFn: () => apiClient.post("/workbench/runtime/chrome-profile") });
   const complete = useCompleteDesktopSetup();
   const analytics = useAnalytics();
   const [shareUsage, setShareUsage] = useState(false);
-  useEffect(() => setDesktop("agentKitDesktop" in window), []);
+  const skipped = useRef(!skipConnected);
+  const keysAvailable = useApiKeyBridge();
+
+  useEffect(() => {
+    if (focusOnStart) title.current?.focus();
+  }, [focusOnStart]);
+
+  useEffect(() => {
+    if (skipped.current || !doctor.data) return;
+    skipped.current = true;
+    if (doctor.data.runtimes.some((row) => (isCliAccount(row.id) || isApiRunner(row.id)) && row.available))
+      setBrowserStep(true);
+  }, [doctor.data]);
 
   function changeStep(browser: boolean) {
     setBrowserStep(browser);
     requestAnimationFrame(() => title.current?.focus());
   }
 
-  function closeGuide() {
-    setOpened(false);
-    setChoice(undefined);
-    openChrome.reset();
-    setBrowserStep(false);
-    requestAnimationFrame(() => {
-      if (settings) launcher.current?.focus();
-      else document.getElementById("main")?.focus();
-    });
-  }
-
-  if (!desktop || !user) return null;
-  if (!visible) return settings && (
-    <Button ref={launcher} variant="outline" onClick={() => { setOpened(true); changeStep(false); }}>
-      {ui("시작 가이드 열기")}
-    </Button>
-  );
-
   const rows = doctor.data?.runtimes.filter(r => browserStep ? r.id === browser : isCliAccount(r.id));
+  const apiRows = keysAvailable && !browserStep
+    ? (doctor.data?.runtimes ?? []).filter((r): r is RuntimeInfo & { id: ApiRunner } => isApiRunner(r.id))
+    : [];
   return (
-    <section aria-label={ui("시작 가이드")} className="max-h-[50dvh] shrink-0 space-y-3 overflow-y-auto border-b bg-card p-4">
-      <h2 ref={title} tabIndex={-1} className="text-heading font-semibold">
+    <>
+      <h3 ref={title} tabIndex={-1} className="text-heading font-semibold">
         {browserStep ? ui("2/2 · 브라우저 설정") : ui("1/2 · 채팅 실행기 연결")}
-      </h2>
+      </h3>
       <p className="text-body">{browserStep
         ? ui("웹 예약에는 ego lite를 권장합니다. 새 브라우저 프로필에서는 업무 사이트마다 처음 한 번 직접 로그인하세요. 로그인이 만료되면 해당 회차가 기다립니다.")
         : ui("이 컴퓨터에 Claude Code, Codex 또는 Antigravity CLI를 설치한 뒤 연결을 누르고 사용 중인 계정으로 로그인하세요. 하나만 연결하면 채팅을 시작할 수 있습니다.")}</p>
@@ -98,6 +178,14 @@ export function DesktopSetupGuide({ settings = false }: { settings?: boolean }) 
               </div>
             );
           }
+          if (row.id === "ego-lite") {
+            return (
+              <div key={row.id} className="text-body flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <strong>{row.label}</strong>
+                <EgoLiteInstall runtime={row} />
+              </div>
+            );
+          }
           const url = safeLink(row.install_url);
           return (
             <div key={row.id} className="text-body flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -110,6 +198,18 @@ export function DesktopSetupGuide({ settings = false }: { settings?: boolean }) 
           );
         })}
       </div>
+      {apiRows.length > 0 && (
+        <details className="space-y-2" open={apiRows.some((r) => r.available)}>
+          <summary className="text-body cursor-pointer font-medium">{ui("CLI 없이 쓰기 · API 키로 연결")}</summary>
+          <p className={hintClass}>{ui("터미널을 쓸 수 없으면 공급자 API 키로 채팅할 수 있습니다. 사용량은 공급자 계정에 과금됩니다. 보호 문서 실행에는 쓸 수 없습니다.")}</p>
+          {apiRows.map((row) => (
+            <div key={row.id} className="text-body flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <strong>{row.label}</strong>
+              <ApiKeyConnect runtime={row} className="flex-1" />
+            </div>
+          ))}
+        </details>
+      )}
       {browserStep && !rows?.length && <a className="text-body text-link underline" href={browser === "chrome" ? "https://www.google.com/chrome/" : "https://lite.ego.app/"} target="_blank" rel="noreferrer">
         {ui("{0} 공식 안내", [browser === "chrome" ? "Google Chrome" : "ego lite"])}
       </a>}
@@ -120,12 +220,12 @@ export function DesktopSetupGuide({ settings = false }: { settings?: boolean }) 
         {browserStep ? <Button size="sm" disabled={complete.isPending} onClick={() => {
           // Usage statistics stay undecided unless the box is ticked.
           if (shareUsage) analytics.consent.mutate(true);
-          if (user.onboarding_completed_at && browser === (user.monitor_browser ?? "ego-lite")) closeGuide();
-          else complete.mutate(browser, { onSuccess: closeGuide });
+          if (user.onboarding_completed_at && browser === (user.monitor_browser ?? "ego-lite")) onDone();
+          else complete.mutate(browser, { onSuccess: onDone });
         }}>{ui("가이드 마치기")}</Button> : <Button size="sm" onClick={() => changeStep(true)}>
           {ui("브라우저 설정으로")}
         </Button>}
       </div>
-    </section>
+    </>
   );
 }

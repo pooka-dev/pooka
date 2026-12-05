@@ -23,8 +23,11 @@ import { ChatControls } from "@/components/chat/chat-controls";
 import { MessageList } from "@/components/chat/message-list";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { isApiRunner } from "@/api/api-keys";
 import type { CliAccountEngine } from "@/api/cli-accounts";
 import { CliConnect, isCliAccount } from "./cli-connect";
+import { useDesktopShell } from "./desktop-setup-guide";
+import { useSetupGuideStore } from "@/stores/setup-guide-store";
 import { WorkspaceChatSlot } from "@/components/layout/workspace-grid";
 import { RunActivity, type RunStep } from "./run-activity";
 import {
@@ -123,7 +126,10 @@ interface CliThreadProps {
 }
 
 /** The runner name a response shows, independent of the doctor's longer labels. */
-const RUNNER_LABEL: Record<string, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
+const RUNNER_LABEL: Record<string, string> = {
+  claude: "Claude Code", codex: "Codex", agy: "Antigravity",
+  anthropic: "Anthropic API", openai: "OpenAI API", google: "Google API",
+};
 const runnerLabel = (engine: string) => RUNNER_LABEL[engine] ?? engine;
 
 /** Chat-side state of the latest attempt. `accepted` waits for the server's run id. */
@@ -186,8 +192,9 @@ export function CliThread({
     gcTime: 0,
     retry: false,
   });
+  // API key runners join once a key is connected; until then the setup guide offers them.
   const candidates = orderedRuntimes(doctor.data, "chat").filter(
-    (r) => isCliAccount(r.id),
+    (r) => isCliAccount(r.id) || (isApiRunner(r.id) && r.available),
   );
   const historyError = openedRoom && !history.data && history.error;
   if ((openedRoom && history.isPending) || historyError) {
@@ -305,6 +312,8 @@ function InteractiveThread({
     (selectedModel?.efforts.includes("medium") ? "medium" : selectedModel?.efforts[0]) ?? "medium";
   const ready = !checking && !doctorError && !!runtimeChoice &&
     (!catalog?.length || selectedModel?.efforts.includes(effort) === true);
+  const desktop = useDesktopShell();
+  const guideOpen = useSetupGuideStore((state) => state.open);
   const [error, setError] = useState<Error | null>(null);
   const [inputError, setInputError] = useState<Error | null>(null);
   const [preferenceError, setPreferenceError] = useState(false);
@@ -834,7 +843,12 @@ function InteractiveThread({
                           ? ui("{0}를 사용할 수 없습니다.", [runnerLabel(engine)])
                           : ui("Claude Code, Codex 또는 Antigravity CLI를 연결하면 채팅을 시작할 수 있습니다.")}
                     </p>
-                    {engines
+                    {desktop ? !guideOpen && (
+                      <Button type="button" size="compact" variant="outline" className="mt-1 mr-1" data-setup-guide-opener
+                        onClick={(event) => useSetupGuideStore.getState().show({ invoker: event.currentTarget })}>
+                        {ui("실행기 연결")}
+                      </Button>
+                    ) : engines
                       .filter((r) => !r.available)
                       .map((r) => isCliAccount(r.id) ? (
                         <div className="mt-1 flex min-w-0 flex-wrap items-baseline gap-x-2" key={r.id}>

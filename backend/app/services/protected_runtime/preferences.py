@@ -10,12 +10,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.exceptions import ExternalServiceError, ValidationError
-from app.schemas.runtime import AliasChoice, CliPreferencesRead, CliPreferencesUpdate
+from app.schemas.runtime import (
+    AliasChoice,
+    ChatEngine,
+    CliPreferencesRead,
+    CliPreferencesUpdate,
+    DefaultModelChoice,
+)
 from app.services.protected_runtime.connection import LocalModelConfig, loopback
 from app.services.protected_runtime.engines import read_json
 from app.services.protected_runtime.models import (
     RoomAlias,
     RoomCliPreferences,
+    RuntimeDefaultModel,
     RuntimeLocalModel,
     RuntimePriority,
 )
@@ -96,6 +103,32 @@ async def save_cli_preferences(
     stmt = insert(RoomCliPreferences).values(conversation_id=room, **values)
     await db.execute(stmt.on_conflict_do_update(index_elements=["conversation_id"], set_=values))
     return CliPreferencesRead.model_validate(values)
+
+
+async def read_default_models(db: AsyncSession, user_id: UUID) -> dict[str, str]:
+    rows = await db.scalars(
+        select(RuntimeDefaultModel).where(RuntimeDefaultModel.user_id == user_id)
+    )
+    return {row.engine: row.model for row in rows}
+
+
+async def save_default_model(
+    db: AsyncSession, user_id: UUID, engine: ChatEngine, choice: DefaultModelChoice
+) -> None:
+    """Keep the chosen model even when the runner stops listing it; Doctor then falls back."""
+    if choice.model is None:
+        await db.execute(
+            delete(RuntimeDefaultModel).where(
+                RuntimeDefaultModel.user_id == user_id, RuntimeDefaultModel.engine == engine
+            )
+        )
+        return
+    stmt = insert(RuntimeDefaultModel).values(user_id=user_id, engine=engine, model=choice.model)
+    await db.execute(
+        stmt.on_conflict_do_update(
+            index_elements=["user_id", "engine"], set_={"model": choice.model}
+        )
+    )
 
 
 async def read_aliases(db: AsyncSession, conversation_id: UUID) -> list[AliasChoice]:

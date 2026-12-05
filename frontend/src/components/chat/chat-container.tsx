@@ -26,7 +26,7 @@ import { MissedSchedules, useMissedSchedules } from "@/components/workbench/miss
 import { FilePreviewPanel, WorkspaceDiscardDialog } from "./file-preview-panel";
 import { WorkspaceFiles } from "./workspace-files";
 import { SourcesPanel } from "./sources-panel";
-import { DesktopSetupGuide } from "@/components/workbench/desktop-setup-guide";
+import { SetupGuidePanel } from "@/components/workbench/desktop-setup-guide";
 import { ChatEmptyState } from "./chat-empty-state";
 import { ConversationSidebar } from "./conversation-sidebar";
 import { PaneDivider } from "./pane-divider";
@@ -442,7 +442,6 @@ export function ChatContainer({
                   )}
                 </div>
               </header>
-              <DesktopSetupGuide />
               {scriptedDemo ? (
                 <ScriptedDemoThread>{documentEntry}</ScriptedDemoThread>
               ) : (
@@ -507,6 +506,7 @@ export function ChatContainer({
                 useFilePreviewStore.getState().openWorkspace({ roomId: currentConversationId, filename }, invoker);
               }} />}
             <SourcesPanel />
+            <SetupGuidePanel />
             <WorkspaceDiscardDialog />
           </div>
         </A2uiHostProvider>

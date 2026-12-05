@@ -8,7 +8,7 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Literal, get_args
+from typing import Literal, cast, get_args
 
 import httpx
 from pydantic import BaseModel, Field
@@ -17,13 +17,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.exceptions import ExternalServiceError
-from app.schemas.runtime import CliEffort, CliEngine
+from app.schemas.runtime import API_ENGINES, ApiEngine, CliEffort, CliEngine
 from app.services.monitoring import chrome
+from app.services.protected_runtime import api_runners
 from app.services.protected_runtime.chat_models import CLI_MODELS
 from app.services.protected_runtime.cli import CliRequest
 from app.services.protected_runtime.connection import LocalModelConfig, loopback
 from app.services.protected_runtime.engines import connection, managed_model_ready, read_json
 from app.services.protected_runtime.executables import resolve_cli
+from app.services.protected_runtime.installers import InstallTarget, install_command
 from app.services.protected_runtime.isolated_claude import supported_binary
 from app.services.protected_runtime.privacy import ProtectionError
 from pipeline.runtime import LocalCliError, cli_environment
@@ -111,6 +113,8 @@ class RuntimeInfo(BaseModel):
     available: bool = False
     location: Literal["local", "external"]
     install_url: str | None = None
+    # The vendor's official one-line installer for this device's OS, shown for copying.
+    install_command: str | None = None
     detail: str
     model: str | None = None
     protocol: Literal["ready", "unsupported", "unknown"] = "unknown"
@@ -120,6 +124,8 @@ class RuntimeInfo(BaseModel):
     version: str | None = None
     models: list[RuntimeModel] = Field(default_factory=list)
     legacy_model: str | None = None
+    # The default model the user chose for this runner; `model` follows it while it is listed.
+    saved_model: str | None = None
 
 
 class DesktopRelease(BaseModel):
@@ -202,16 +208,25 @@ async def _cli(
             install_url=url,
             detail="Chrome 업무 프로필" if installed else "Chrome 설치 필요",
         )
-    path = executable or (resolve_cli(command) if engine in CLI_MODELS else shutil.which(command))
+    installable = engine in CLI_MODELS or engine == "ego-lite"
+    path = executable or (resolve_cli(command) if installable else shutil.which(command))
+    command_line = install_command(cast(InstallTarget, engine)) if installable else None
     base = RuntimeInfo(
         id=engine,
         label=label,
         installed=bool(path),
         location="local" if engine == "ego-lite" else "external",
         install_url=url,
+        install_command=command_line,
         model=CLI_MODELS.get(engine),
         legacy_model=CLI_MODELS.get(engine),
-        detail=f"{command} 실행 파일을 찾을 수 없습니다. 공식 CLI를 설치하고 pooka를 다시 여세요.",
+        detail=(
+            f"{label}가 설치되어 있지 않습니다. 터미널에서 설치를 누르거나 설치 명령을 실행한 뒤 다시 점검하세요."
+            if engine in CLI_MODELS
+            else "ego lite가 설치되어 있지 않습니다. 터미널에서 설치한 뒤 ego lite 첫 설정을 마치고 다시 점검하세요."
+            if command_line
+            else "ego lite가 설치되어 있지 않습니다. 공식 안내에서 내려받아 첫 설정을 마친 뒤 다시 점검하세요."
+        ),
     )
     if not path:
         return base
@@ -390,10 +405,63 @@ async def _local(cfg: LocalModelConfig | None = None) -> RuntimeInfo:
     return status
 
 
-async def discover(local_model: LocalModelConfig | None = None) -> list[RuntimeInfo]:
-    local, *executables = await asyncio.gather(
-        _local(local_model), *(_cli(name) for name in _CATALOG)
+async def _api(engine: ApiEngine) -> RuntimeInfo:
+    provider = api_runners.PROVIDERS[engine]
+    models = await api_runners.available_models(engine)
+    status = api_runners.key_status(engine)
+    ready = status.connected and not status.rejected
+    if ready:
+        detail = f"연결됨 · ••••{status.hint} · 이 기기 → {provider.host}"
+    elif status.rejected:
+        detail = f"{provider.label}가 ••••{status.hint} 키를 거부했습니다. 연결을 해제하고 새 키로 연결하세요."
+    else:
+        detail = "API 키 연결 필요"
+    return RuntimeInfo(
+        id=engine,
+        label=provider.label,
+        installed=status.connected,
+        auth="configured" if ready else "not_configured",
+        available=ready,
+        location="external",
+        install_url=provider.console_url,
+        protocol="ready" if ready else "unknown",
+        # Without a saved choice the newest listed model is the default.
+        model=models[0] if ready else None,
+        models=[
+            RuntimeModel(
+                id=model_id,
+                label=model_id,
+                efforts=list(api_runners.API_EFFORTS),
+                default_effort="medium",
+                default=index == 0,
+            )
+            for index, model_id in enumerate(models)
+        ]
+        if ready
+        else [],
+        detail=detail,
     )
+
+
+def _apply_default_models(runtimes: list[RuntimeInfo], saved: dict[str, str]) -> None:
+    for runtime in runtimes:
+        choice = saved.get(runtime.id)
+        if choice is None:
+            continue
+        runtime.saved_model = choice
+        if any(model.id == choice for model in runtime.models):
+            runtime.model = choice
+
+
+async def discover(
+    local_model: LocalModelConfig | None = None, default_models: dict[str, str] | None = None
+) -> list[RuntimeInfo]:
+    local, *executables = await asyncio.gather(
+        _local(local_model),
+        *(_cli(name) for name in _CATALOG),
+        *(_api(name) for name in API_ENGINES),
+    )
+    _apply_default_models(executables, default_models or {})
     ready = managed_model_ready()
     managed = RuntimeInfo(
         id="managed",
@@ -450,8 +518,26 @@ async def discover(local_model: LocalModelConfig | None = None) -> list[RuntimeI
     return [*executables, local, managed, *isolated, company]
 
 
+async def _check_api(engine: ApiEngine, request: CliRequest) -> str:
+    if not api_runners.connected(engine):
+        raise ExternalServiceError(
+            message=f"{api_runners.PROVIDERS[engine].label} 키를 먼저 연결하세요."
+        )
+    # Text chat only for now (ADR 0028): no page tool, live input or fast mode.
+    if request.fast or request.page_tool or request.live_input:
+        raise ExternalServiceError(message="API 키 실행기는 텍스트 대화만 지원합니다.")
+    models = await api_runners.available_models(engine)
+    # Without a chosen model the runner uses the first listed one, so that one is checked.
+    if request.effort not in api_runners.API_EFFORTS or (request.model or models[0]) not in models:
+        raise ExternalServiceError(message="모델, 노력 수준 또는 속도를 다시 선택하세요.")
+    return engine
+
+
 async def check_cli(request: CliRequest) -> str:
-    path = resolve_cli(request.engine)
+    engine = request.engine
+    if engine == "anthropic" or engine == "openai" or engine == "google":
+        return await _check_api(engine, request)
+    path = resolve_cli(engine)
     if not path:
         raise ExternalServiceError(message="공식 CLI를 설치하고 pooka를 다시 여세요.")
     state = await _cli(request.engine, executable=path, probe_catalog=False)
@@ -464,7 +550,7 @@ async def check_cli(request: CliRequest) -> str:
     if model_id is not None:
         try:
             # The Antigravity check already listed its models to confirm the sign-in.
-            models = state.models or await _model_catalog(request.engine, path)
+            models = state.models or await _model_catalog(engine, path)
         except (LocalCliError, OSError, TimeoutError, ValueError) as exc:
             raise ExternalServiceError(message="실행기의 모델 목록을 확인할 수 없습니다.") from exc
         if not any(

@@ -32,6 +32,7 @@ from app.services.protected_runtime.agent_pages import (
     page_browsers,
     read_for_agent,
 )
+from app.services.protected_runtime.api_runners import stream_api
 from app.services.protected_runtime.chat_models import CLI_MODELS
 from app.services.protected_runtime.engines import protected_projection
 from app.services.protected_runtime.input_plan import (
@@ -120,6 +121,15 @@ async def _stream_local_cli(
 _codex = partial(_stream_local_cli, "codex")
 _claude = partial(_stream_local_cli, "claude")
 _agy = partial(_stream_local_cli, "agy")
+
+
+def _runner(engine: str) -> Callable[..., AsyncGenerator[str]]:
+    local: dict[str, Callable[..., AsyncGenerator[str]]] = {
+        "codex": _codex,
+        "claude": _claude,
+        "agy": _agy,
+    }
+    return local.get(engine) or partial(stream_api, engine)
 
 
 def _workdir_root() -> Path:
@@ -316,7 +326,7 @@ async def stream_cli(
         ):
             stream = RestoredStream(vault)
             with room_workdir(room) as cwd:
-                runner = {"codex": _codex, "claude": _claude, "agy": _agy}[request.engine]
+                runner = _runner(request.engine)
                 chunks = []
                 total = 0
                 feed = open_feed(

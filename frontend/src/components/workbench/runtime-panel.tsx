@@ -4,7 +4,10 @@ import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowUp, ArrowDown } from "lucide-react";
+import { isApiRunner } from "@/api/api-keys";
+import { ApiKeyConnect } from "./api-key-connect";
 import { CliConnect, isCliAccount } from "./cli-connect";
+import { DefaultModelSelect } from "./default-model-select";
 import { DesktopSetupGuide } from "./desktop-setup-guide";
 import { StoragePanel } from "./storage-panel";
 import { LocalModelPanel } from "./local-model-panel";
@@ -158,7 +161,7 @@ export function RuntimePanel({ roomId }: { roomId?: string }) {
   const runActive = useCliRunGuardStore((state) => state.busy);
   return (
     <div className="space-y-4">
-      {!roomId && <DesktopSetupGuide settings />}
+      {!roomId && <DesktopSetupGuide />}
       <section className={sectionClass}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-heading font-semibold">{ui("실행 환경 점검")}</h3>
@@ -189,8 +192,11 @@ export function RuntimePanel({ roomId }: { roomId?: string }) {
             </div>
             {isCliAccount(r.id) ? (
               <CliConnect runtime={{ ...r, id: r.id }} allowDisconnect={!roomId} />
+            ) : isApiRunner(r.id) ? (
+              <ApiKeyConnect runtime={{ ...r, id: r.id }} />
             ) : <p className={hintClass}>{r.detail && ui(r.detail)}</p>}
-            {!isCliAccount(r.id) && !r.installed && safeLink(r.install_url) && (
+            {!roomId && (isCliAccount(r.id) || isApiRunner(r.id)) && <DefaultModelSelect runtime={r} />}
+            {!isCliAccount(r.id) && !isApiRunner(r.id) && !r.installed && safeLink(r.install_url) && (
               <a
                 className="text-link underline underline-offset-2"
                 href={safeLink(r.install_url)}

@@ -4,23 +4,28 @@ from collections.abc import AsyncGenerator
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Query, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.types import Receive, Scope, Send
 
-from app.api.deps import ConversationSvc, CurrentUser, DBSession, DBWriteSession
+from app.api.deps import ConversationSvc, CurrentUser, DBSession, DBWriteSession, ValidAPIKey
 from app.core.exceptions import NotFoundError, ValidationError
 from app.db.models.conversation import Conversation
 from app.db.session import get_db_context
 from app.schemas.browser_profile import BrowserProfiles, ProfileChoice, ProfileImport
 from app.schemas.runtime import (
+    ApiEngine,
+    ApiKeyInput,
+    ApiKeyStatus,
+    ChatEngine,
     CliAccountStatus,
     CliEngine,
     CliLoginCode,
     CliPreferencesRead,
     CliPreferencesUpdate,
     CliTranscriptRead,
+    DefaultModelChoice,
     WebSourceRead,
     WebSourceRequest,
 )
@@ -37,11 +42,15 @@ from app.services.protected_runtime import (
     alias_candidates,
     check_cli,
     cli_history,
+    connect_api_key,
+    disconnect_api_key,
     discover,
     forget_alias,
+    open_installer,
     probe_models,
     read_aliases,
     read_cli_preferences,
+    read_default_models,
     read_local_model,
     read_priorities,
     recent_cli_turns,
@@ -49,6 +58,7 @@ from app.services.protected_runtime import (
     run_feed,
     save_alias,
     save_cli_preferences,
+    save_default_model,
     save_local_model,
     stream_cli,
     until_disconnect,
@@ -105,10 +115,19 @@ async def import_browser_profile(body: ProfileImport, user: CurrentUser, db: DBS
 @router.get("/doctor", response_model=DoctorReport)
 async def doctor(user: CurrentUser, db: DBSession) -> Any:
     return DoctorReport(
-        runtimes=await discover(await read_local_model(db, user.id)),
+        runtimes=await discover(
+            await read_local_model(db, user.id), await read_default_models(db, user.id)
+        ),
         priorities=await read_priorities(db, user.id),
         desktop=await desktop_release(db),
     )
+
+
+@router.put("/default-models/{engine}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
+async def choose_default_model(
+    engine: ChatEngine, body: DefaultModelChoice, user: CurrentUser, db: DBWriteSession
+) -> None:
+    await save_default_model(db, user.id, engine, body)
 
 
 @router.post("/cli-accounts/{engine}/login", response_model=CliAccountStatus)
@@ -131,6 +150,17 @@ async def open_cli_terminal(engine: CliEngine, user: CurrentUser) -> Any:
     return await CliAccountService().open_terminal(engine)
 
 
+@router.post("/cli-accounts/{engine}/install", response_model=CliAccountStatus)
+async def open_cli_install(engine: CliEngine, user: CurrentUser) -> Any:
+    return await CliAccountService().open_install_terminal(engine)
+
+
+@router.post("/installers/ego-lite", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
+async def open_ego_lite_install(user: CurrentUser) -> None:
+    """Open the terminal on ego lite's official macOS installer, which the user confirms there."""
+    await open_installer("ego-lite")
+
+
 @router.delete("/cli-accounts/{engine}/login", response_model=CliAccountStatus)
 async def cancel_cli_login(engine: CliEngine, user: CurrentUser) -> Any:
     return await CliAccountService().cancel_login(engine)
@@ -139,6 +169,21 @@ async def cancel_cli_login(engine: CliEngine, user: CurrentUser) -> Any:
 @router.delete("/cli-accounts/{engine}", response_model=CliAccountStatus)
 async def disconnect_cli_account(engine: CliEngine, user: CurrentUser) -> Any:
     return await CliAccountService().logout(engine)
+
+
+# Only the desktop main process holds the app key: it decrypts the user's provider key from the
+# OS keychain and hands it over here. The app screen never sends or receives the key.
+@router.put("/api-keys/{engine}", response_model=ApiKeyStatus)
+async def connect_api_runner(engine: ApiEngine, body: ApiKeyInput, _: ValidAPIKey) -> Any:
+    connected = await connect_api_key(engine, body.key, verify=body.verify)
+    if body.verify:
+        track("api_runner_connected", provider=engine)
+    return connected
+
+
+@router.delete("/api-keys/{engine}", response_model=ApiKeyStatus)
+async def disconnect_api_runner(engine: ApiEngine, _: ValidAPIKey) -> Any:
+    return disconnect_api_key(engine)
 
 
 @router.put("/priorities", response_model=dict[str, list[str]])

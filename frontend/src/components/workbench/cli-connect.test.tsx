@@ -163,3 +163,42 @@ it("connects Antigravity CLI only through the terminal and leaves its sign-out t
   expect(screen.queryByRole("button", { name: "연결 해제" })).toBeNull();
   expect(screen.getByText("Antigravity CLI의 로그인 해제는 Antigravity CLI에서 직접 하세요.")).toBeVisible();
 });
+
+it("installs a missing CLI from the terminal and moves on to signing in once it is found", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    vi.spyOn(apiClient, "get").mockResolvedValue(status("idle"));
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue(status("idle"));
+    const command = "curl -fsSL https://chatgpt.com/codex/install.sh | sh";
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const missing = codex({ installed: false, install_command: command, detail: "Codex CLI가 설치되어 있지 않습니다." });
+    const { rerender } = render(
+      <QueryClientProvider client={client}><CliConnect runtime={missing} /></QueryClientProvider>,
+    );
+    expect(screen.queryByRole("button", { name: "Codex CLI 연결" })).toBeNull();
+    fireEvent.click(screen.getByText("설치 명령 보기"));
+    expect(screen.getByText(command)).toBeVisible();
+
+    fireEvent.click(await screen.findByRole("button", { name: "터미널에서 설치" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/workbench/runtime/cli-accounts/codex/install"));
+    expect(await screen.findByText("터미널에서 Codex CLI 설치를 마치면 자동으로 확인합니다.")).toBeVisible();
+    invalidate.mockClear();
+    await vi.advanceTimersByTimeAsync(5_100);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["workbench", undefined, "runtime/doctor"] });
+
+    rerender(<QueryClientProvider client={client}><CliConnect runtime={codex({ install_command: command })} /></QueryClientProvider>);
+    expect(await screen.findByText("Codex CLI 계정 연결이 필요합니다.")).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Codex CLI 연결" })).toHaveFocus());
+    expect(screen.queryByText("설치 명령 보기")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("offers an update from the terminal when the installed CLI is too old", async () => {
+  vi.spyOn(apiClient, "get").mockResolvedValue(status("idle"));
+  show(codex({ protocol: "unsupported", install_command: "curl -fsSL https://chatgpt.com/codex/install.sh | sh" }));
+  expect(await screen.findByRole("button", { name: "터미널에서 업데이트" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "업데이트 안내" })).toBeVisible();
+});
