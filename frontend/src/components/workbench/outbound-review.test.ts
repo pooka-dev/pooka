@@ -1,6 +1,13 @@
-import { expect, it } from "vitest";
-import { ApiError } from "@/lib/api-client";
-import { adaptOutboundFailure, adaptOutboundPreview, outboundApproval } from "./outbound-review";
+import { afterEach, expect, it, vi } from "vitest";
+import { ApiError, apiClient } from "@/lib/api-client";
+import {
+  adaptOutboundFailure,
+  adaptOutboundPreview,
+  documentReviewAdapter,
+  outboundApproval,
+} from "./outbound-review";
+
+afterEach(() => vi.restoreAllMocks());
 
 const preview = {
   preview_id: "synthetic-once",
@@ -62,6 +69,53 @@ it("binds separate review and consent to a single unexpired preview", () => {
   expect(outboundApproval(warning, 90, 89, true, true)).toEqual({
     kind: "review-and-consent",
     previewId: preview.preview_id,
+    bodySha256: preview.body_sha256,
+    destination: preview.destination,
+  });
+});
+
+it("follows the server confirmation and never infers review from the body", () => {
+  const residual = { ...preview, confirmation: "review-and-consent", residual_text: [{ evidence_ref: "e1" }] };
+  expect(adaptOutboundPreview(residual)).toMatchObject({ kind: "review-required" });
+  expect(adaptOutboundPreview(residual, { kind: "safe" })).toMatchObject({ kind: "review-required" });
+  expect(adaptOutboundPreview({ ...preview, confirmation: "consent", residual_text: [] })).toMatchObject({
+    kind: "safe",
+  });
+  expect(adaptOutboundPreview({ ...preview, body: '{"text":"Synthetic prose"}' })).toMatchObject({
+    kind: "legacy",
+  });
+  expect(adaptOutboundPreview({ ...preview, confirmation: "skip-review" })).toEqual({ kind: "unavailable" });
+});
+
+it("maps a remaining known value to the known-value block and a missing review to a fresh preview", () => {
+  const known = adaptOutboundFailure(new ApiError(422, "synthetic", { code: "KNOWN_VALUE_REMAINS" }));
+  expect(known).toEqual({ kind: "blocked", reason: "known-value" });
+  expect(outboundApproval(known, 90, 1, true, true)).toBeUndefined();
+  expect(
+    adaptOutboundFailure(new ApiError(422, "synthetic", { code: "REVIEW_CONFIRMATION_REQUIRED" })),
+  ).toEqual({ kind: "expired" });
+});
+
+it("sends the review confirmation for the reviewed body and destination with the consent", async () => {
+  const post = vi.spyOn(apiClient, "post").mockResolvedValue({});
+  const scope = { engine: "managed", evidence_refs: ["e1"] };
+  await documentReviewAdapter.execute("/run", scope, {
+    kind: "review-and-consent",
+    previewId: "once",
+    bodySha256: "a".repeat(64),
+    destination: preview.destination,
+  });
+  expect(post).toHaveBeenLastCalledWith("/run/execute", {
+    ...scope,
+    allow_external: true,
+    preview_id: "once",
+    review_confirmation: { reviewed: true, body_sha256: "a".repeat(64), destination: preview.destination },
+  });
+  await documentReviewAdapter.execute("/run", scope, { kind: "consent", previewId: "plain" });
+  expect(post).toHaveBeenLastCalledWith("/run/execute", {
+    ...scope,
+    allow_external: true,
+    preview_id: "plain",
   });
 });
 

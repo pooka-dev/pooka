@@ -126,7 +126,12 @@ it("gates the English consent behind a distinct review and resets both on a fres
   fireEvent.click(screen.getByRole("checkbox", { name: /I agree to send/ }));
   fireEvent.click(screen.getByRole("button", { name: "Execute with the approved content" }));
   await waitFor(() =>
-    expect(execute).toHaveBeenCalledWith({ kind: "review-and-consent", previewId: "new" }),
+    expect(execute).toHaveBeenCalledWith({
+      kind: "review-and-consent",
+      previewId: "new",
+      bodySha256: preview.body_sha256,
+      destination: preview.destination,
+    }),
   );
 });
 
@@ -143,6 +148,18 @@ it.each([
   fireEvent.click(screen.getByRole("button", { name: "발췌 다시 선택" }));
   expect(recover).toHaveBeenCalledWith("evidence");
   expect(execute).not.toHaveBeenCalled();
+});
+
+it("turns a known value found at execution into the known-value block with recovery", async () => {
+  const { execute, trigger } = renderPreview({ decision: { kind: "safe" } });
+  execute.mockRejectedValue(new ApiError(422, "synthetic", { code: "KNOWN_VALUE_REMAINS" }));
+  fireEvent.click(trigger);
+  fireEvent.click(await screen.findByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "승인한 내용으로 실행" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/가리기로 지정한 값이 남아 있습니다/);
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.getByRole("button", { name: "마스킹 표현 추가" })).toBeVisible();
+  expect(execute).toHaveBeenCalledTimes(1);
 });
 
 it("requires another approval when the server rejects an expired preview", async () => {
