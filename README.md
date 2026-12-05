@@ -14,7 +14,7 @@ Chat with the Claude Code or Codex account on your computer. Keep source files, 
 
 ## Install the desktop app
 
-Each stable release on this repository's **Releases** page includes the desktop installers. When a stable release is published, the **Attach desktop installers** workflow builds them from the release tag, runs the installer smoke checks and attaches:
+Each stable release on this repository's **Releases** page includes the desktop installers. When a stable release is published, the **Attach desktop installers** workflow builds them from the release tag, checks the packaged runtime and a silent Windows install, and attaches:
 
 | File | For |
 | --- | --- |

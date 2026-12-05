@@ -234,13 +234,13 @@ For a valid physical run, divide bytes by 1,000,000 to report MB or by 1,048,576
 
 ### Windows installer CI
 
-The Windows job in [Local desktop installers](../.github/workflows/desktop-package.yml) runs the existing desktop smoke against the NSIS-installed executable and runs a separate tray smoke with a disposable profile. The existing smoke covers reopening an approved workbook.
+The Windows job in [Local desktop installers](../.github/workflows/desktop-package.yml) builds the NSIS installer, installs it silently into a temporary folder and checks the installed version and source commit. It does not launch the app. Since 2026-12-06 the installed smoke, the tray smoke and the CIM memory summary run only on a real device, because hosted runners failed them repeatedly. Run them with `npm --prefix desktop run test:smoke` and `node desktop/windows-tray-smoke.cjs <evidence-dir> <pooka.exe>` against the installed app. [Device checklist](desktop-acceptance.md)
 
 The tray smoke requests 10 seconds of CIM working-set samples per state at one-second intervals. The window gives a slow PowerShell/CIM startup time to complete and requires at least two observations before the scheduled occurrence. Set `POOKA_WINDOWS_TRAY_SAMPLE_SECONDS` to 1–30 for a manual smoke run. The physical procedure uses 60 seconds per idle state.
 
 The smoke verifies two successive occurrences from one synthetic schedule with a two-minute interval. After the second post, it disables the rule as soon as the workspace reloads and before the third occurrence is due. It then rechecks the same room and the database for exactly two posts and zero duplicates. Runner cleanup gives installed processes time to exit and marks forced termination or leftover profiles as a failure.
 
-Dispatch with `platform=windows` and confirm the job is green and the `pooka-windows-memory-ci-<arch>` artifact has `valid: true`. A failed run publishes the available JSON. On cancellation only Windows cleanup runs. The installer checksum file is written after the smoke and summary checks pass. Actions are pinned by tag. Pinning to commit SHAs is a repository-wide follow-up.
+On a device, summarize the samples with `node desktop/collect-windows-memory.cjs summarize --environment physical --output <evidence-dir>` and confirm `valid: true`. In CI the installer checksum file is written after the silent install check passes. Actions are pinned by tag. Pinning to commit SHAs is a repository-wide follow-up.
 
 Run `node --test desktop/sample-memory.test.cjs desktop/windows-tray-smoke.test.cjs` for mocked CIM snapshots, partial results, summary validation and occurrence counting. The live sampler test also runs when the test host is Windows.
 
