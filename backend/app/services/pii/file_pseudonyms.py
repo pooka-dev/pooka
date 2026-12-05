@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import hashlib
+import logging
 import sqlite3
 import time
 from uuid import UUID
@@ -11,7 +12,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.exceptions import AlreadyExistsError, BadRequestError, NotFoundError
+from app.core.exceptions import AlreadyExistsError, AppException, BadRequestError, NotFoundError
 from app.repositories import file_pseudonym as repo
 from app.schemas.file_pseudonyms import FileProtectionInput, FileProtectionResult
 from app.services.conversation import ConversationService
@@ -30,10 +31,12 @@ from pipeline.file_pseudonyms import (
     restore,
     verify,
 )
+from pipeline.file_pseudonyms.known_values import OFFICE_SUFFIXES, matcher_factory
 
 # Stay below the JSON proxy's 5 MiB body cap, including Base64 and request fields.
 _MAX_UPLOAD = min(MAX_BYTES, 3 * 1024 * 1024)
 _DETECTION_SLOT = asyncio.Semaphore(1)
+_logger = logging.getLogger(__name__)
 
 
 def _decode(value: str) -> bytes:
@@ -75,6 +78,11 @@ def _detected_spans(
     return spans
 
 
+def _office_copy_checked(suffix: str) -> bool:
+    """ADR 0008 (2026-12-06): issue Office copies only with the copy-only original check."""
+    return suffix not in OFFICE_SUFFIXES or matcher_factory(suffix) is not None
+
+
 def _operate(
     request: FileProtectionInput, data: bytes, vault: Vault, terms: dict[str, str]
 ) -> tuple[bytes | None, Report]:
@@ -92,6 +100,12 @@ def _operate(
         raise BadRequestError(
             message="검증된 한국어 개인정보 탐지기를 활성화한 뒤 가명 사본을 만들 수 있습니다.",
             code="FILE_NER_REQUIRED",
+        )
+    if request.operation == "mask" and not _office_copy_checked(suffix):
+        raise BadRequestError(
+            message="이 실행 환경은 Word·한컴·Excel 사본의 원문 잔존 검사를 지원하지 않아 "
+            "가명 사본을 만들지 않았습니다.",
+            code="FILE_OFFICE_VERIFIER_REQUIRED",
         )
     deadline = time.monotonic() + 15.0
     cached: dict[tuple[str, bool], list[tuple[int, int]]] = {}
@@ -178,6 +192,15 @@ class FilePseudonymService:
                 output, report = await asyncio.to_thread(_operate, request, data, vault, terms)
             except (FileProtectionError, ProtectionError) as exc:
                 raise BadRequestError(message=str(exc), code="FILE_PROTECTION_REJECTED") from exc
+            except AppException:
+                raise
+            except Exception as exc:
+                # Exception text and tracebacks can carry document values; log only the type.
+                _logger.warning("File protection stopped by %s", type(exc).__name__)
+                raise BadRequestError(
+                    message="파일 검사를 끝내지 못해 결과 파일을 만들지 않았습니다.",
+                    code="FILE_PROTECTION_INCOMPLETE",
+                ) from None
         if output is not None and len(output) > _MAX_UPLOAD:
             raise BadRequestError(message="가명 처리한 파일이 저장 한도인 3 MiB를 넘습니다.")
         if request.operation == "mask" and (

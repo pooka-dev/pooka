@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.api.deps import get_current_user, get_db_session
 from app.core.config import settings
 from app.core.crypto import encrypt_value
+from app.core.exceptions import BadRequestError
 from app.db.models import Conversation, User
 from app.db.session import create_sqlite_engine
 from app.main import app
@@ -136,6 +137,18 @@ def _docx(
 
 def _find(text: str) -> list[tuple[int, int]]:
     return [match.span() for match in re.finditer(r"010-0000-\d{4}", text)]
+
+
+_OFFICE_COPY_CHECKED = service._office_copy_checked
+
+
+@pytest.fixture(autouse=True)
+def matcher_free_office_issuance(monkeypatch):
+    """Most service cases exercise the pipeline's matcher-free Office policy behind the gate.
+
+    Tests of the ADR 0008 issuance gate restore ``_OFFICE_COPY_CHECKED``.
+    """
+    monkeypatch.setattr(service, "_office_copy_checked", lambda _suffix: True)
 
 
 @pytest.fixture
@@ -5004,6 +5017,91 @@ async def test_pseudonym_http_needs_pinned_detector_for_export(protected_room, m
     assert _PHONE not in response.content
 
 
+def test_office_copy_gate_requires_the_copy_only_matcher(monkeypatch) -> None:
+    monkeypatch.setattr(service, "matcher_factory", lambda _suffix: None)
+    assert [_OFFICE_COPY_CHECKED(s) for s in (".docx", ".hwpx", ".xlsx")] == [False] * 3
+    assert all(_OFFICE_COPY_CHECKED(s) for s in (".txt", ".md", ".csv"))
+    monkeypatch.setattr(service, "matcher_factory", lambda _suffix: object())
+    assert all(_OFFICE_COPY_CHECKED(s) for s in (".docx", ".hwpx", ".xlsx"))
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fmt", ["docx", "hwpx", "xlsx"])
+async def test_office_copy_is_not_issued_without_copy_only_check(
+    fmt, protected_room, sqlite_db_path, monkeypatch
+) -> None:
+    client, room, *_ = protected_room
+    path = f"/api/v1/conversations/{room.id}/file-pseudonyms"
+    monkeypatch.delenv("POOKA_FILE_PSEUDONYMS_VEILKIT_MANIFEST", raising=False)
+    monkeypatch.setattr(service, "_office_copy_checked", _OFFICE_COPY_CHECKED)
+    monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
+    monkeypatch.setattr(service, "ensure_ner_profile", lambda *_: None)
+    monkeypatch.setattr(service, "ner_spans", lambda _: [])
+    source = {
+        "docx": _docx(),
+        "hwpx": _hwpx_sample(),
+        "xlsx": _xlsx_with_cells({1: [("A1", "str", _PHONE.decode(), "")]}),
+    }[fmt]
+    response = await client.post(path, json={**_body("mask", source), "format": fmt})
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "FILE_OFFICE_VERIFIER_REQUIRED"
+    assert "data" not in response.json() and _PHONE not in response.content
+    with closing(sqlite3.connect(sqlite_db_path)) as connection:
+        assert connection.execute("SELECT count(*) FROM file_pseudonym_vaults").fetchone() == (0,)
+    text_copy = await client.post(path, json=_body("mask", _OWNER_SOURCE))
+    assert text_copy.status_code == 200
+    assert _PHONE not in base64.b64decode(text_copy.json()["data"])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("failure", "code", "message"),
+    [
+        (FileProtectionError(RESIDUE_ERROR), "FILE_PROTECTION_REJECTED", RESIDUE_ERROR),
+        (
+            RuntimeError("담당자 정하늘 010-0000-9876"),
+            "FILE_PROTECTION_INCOMPLETE",
+            "파일 검사를 끝내지 못해 결과 파일을 만들지 않았습니다.",
+        ),
+    ],
+)
+async def test_failed_office_inspection_issues_no_copy_and_names_only_the_reason(
+    failure, code, message, protected_room, sqlite_db_path, monkeypatch, caplog
+) -> None:
+    client, room, *_ = protected_room
+    path = f"/api/v1/conversations/{room.id}/file-pseudonyms"
+    monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
+    monkeypatch.setattr(service, "ensure_ner_profile", lambda *_: None)
+
+    def fail(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr(service, "mask", fail)
+    monkeypatch.setattr(service, "verify", fail)
+    for operation in ("mask", "verify"):
+        response = await client.post(path, json={**_body(operation, _docx()), "format": "docx"})
+        assert response.status_code == 400 and "data" not in response.json()
+        assert response.json()["error"]["code"] == code
+        assert response.json()["error"]["message"] == message
+        assert "정하늘" not in response.text and _PHONE not in response.content
+    assert "정하늘" not in caplog.text and _PHONE.decode() not in caplog.text
+    with closing(sqlite3.connect(sqlite_db_path)) as connection:
+        assert connection.execute("SELECT count(*) FROM file_pseudonym_vaults").fetchone() == (0,)
+
+
+def test_detection_timeout_stops_office_copy(monkeypatch) -> None:
+    monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
+    monkeypatch.setattr(service, "ensure_ner_profile", lambda *_: None)
+    clock = iter([0.0])
+    monkeypatch.setattr(service.time, "monotonic", lambda: next(clock, 16.0))
+    vault = Vault()
+    with pytest.raises(FileProtectionError, match="시간이 초과"):
+        service._operate(
+            FileProtectionInput(operation="mask", format="docx", data=""), _docx(), vault, {}
+        )
+    assert not vault.entries
+
+
 @pytest.mark.anyio
 async def test_veilkit_word_hyphens_are_masked_verified_and_restored(
     protected_room, monkeypatch
@@ -7248,30 +7346,14 @@ def test_word_effects_part_requires_the_standard_style_fallback(base_styles):
             mask(source, ".docx", detect=lambda _: [], vault=Vault())
 
 
-class _ContextDependentNameResidue(AssertionError):
-    pass
-
-
-@pytest.mark.parametrize(
-    "policy",
-    [
-        pytest.param(
-            "release",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=_ContextDependentNameResidue,
-                reason="안정판 VeilKit에는 문맥 의존 원문 전파가 적용되지 않음",
-            ),
-        ),
-        "qualification",
-    ],
-)
+@pytest.mark.parametrize("policy", ["matcher_free", "known_values"])
 @pytest.mark.parametrize("fmt", ["docx", "hwpx", "xlsx"])
 def test_package_consistently_masks_context_dependent_names(
     fmt, policy, pinned_ner_manifest, monkeypatch
 ):
-    if policy == "release":
+    if policy == "matcher_free":
         monkeypatch.delenv("POOKA_FILE_PSEUDONYMS_VEILKIT_MANIFEST", raising=False)
+        monkeypatch.setattr(service, "_office_copy_checked", _OFFICE_COPY_CHECKED)
     else:
         _require_office_qualification()
     name = "정하늘"
@@ -7305,6 +7387,13 @@ def test_package_consistently_masks_context_dependent_names(
             FileProtectionInput(operation=op, format=fmt, data=""), data, vault, {}
         )
 
+    if policy == "matcher_free":
+        # Without copy-only checks the first mention stayed in the copy; the copy is not issued.
+        with pytest.raises(BadRequestError) as blocked:
+            operate("mask", source)
+        assert blocked.value.code == "FILE_OFFICE_VERIFIER_REQUIRED"
+        assert name not in blocked.value.message and not vault.entries
+        return
     copy, _ = operate("mask", source)
     assert name in vault.entries.values()
     operate("verify", copy)
@@ -7315,23 +7404,14 @@ def test_package_consistently_masks_context_dependent_names(
         ZipFile(io.BytesIO(recovered)) as restored,
         ZipFile(io.BytesIO(source)) as orig,
     ):
-        remaining = []
         for part in parts:
             if part == _PREVIEW:
-                if policy == "qualification":
-                    assert part not in masked.namelist() and part not in restored.namelist()
-                    continue
-                text = masked.read(part).decode("utf-16")
-                assert restored.read(part) == orig.read(part)
-            else:
-                text = "".join(etree.fromstring(masked.read(part)).itertext())
-                assert list(etree.fromstring(restored.read(part)).itertext()) == list(
-                    etree.fromstring(orig.read(part)).itertext()
-                )
-            if name in text:
-                remaining.append(part)
-        if remaining:
-            raise _ContextDependentNameResidue(", ".join(remaining))
+                assert part not in masked.namelist() and part not in restored.namelist()
+                continue
+            assert name not in "".join(etree.fromstring(masked.read(part)).itertext())
+            assert list(etree.fromstring(restored.read(part)).itertext()) == list(
+                etree.fromstring(orig.read(part)).itertext()
+            )
 
 
 def _require_office_qualification() -> None:
