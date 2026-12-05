@@ -84,6 +84,7 @@ from app.services.protected_runtime.live_input import (
     find_input,
 )
 from app.services.protected_runtime.runner_accounts import ACCOUNT_ID, AccountEngine
+from app.services.protected_runtime.runner_usage import RunnerUsage, UsageEngine, read_usage
 from app.services.web_reading import WebReadingService
 from pipeline.runtime import block_folder, unblock_folder
 from pipeline.schedule_intent import is_one_time_reminder, looks_like_schedule
@@ -292,6 +293,14 @@ async def remove_runner_account(
     finally:
         unblock_folder(folder)
     return await _list_accounts(engine)
+
+
+@router.get("/runner-usage/{engine}", response_model=RunnerUsage)
+async def runner_usage(
+    engine: UsageEngine, user: CurrentUser, refresh: Annotated[bool, Query()] = False
+) -> Any:
+    """Plan usage of the runner's active account, read with the CLI's own command."""
+    return await read_usage(engine, refresh=refresh)
 
 
 # Only the desktop main process holds the app key: it decrypts the user's provider key from the

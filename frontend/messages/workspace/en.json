@@ -1762,5 +1762,20 @@
   "계정을 찾을 수 없습니다.": "The account was not found.",
   "이 실행기는 계정을 추가할 수 없습니다.": "This runner cannot add accounts.",
   "계정은 실행기마다 8개까지 추가할 수 있습니다.": "You can add up to 8 accounts per runner.",
-  "이 계정으로 실행 중인 작업이 있습니다. 작업이 끝난 뒤 지우세요.": "A run is using this account. Remove it after the run finishes."
+  "이 계정으로 실행 중인 작업이 있습니다. 작업이 끝난 뒤 지우세요.": "A run is using this account. Remove it after the run finishes.",
+  "현재 세션": "Current session",
+  "이번 주 (전체 모델)": "This week (all models)",
+  "{0} 초기화": "resets {0}",
+  "{0} 사용량": "{0} usage",
+  "{0} 사용량 주기적 조회": "Check {0} usage periodically",
+  "사용량을 확인하고 있습니다…": "Checking usage…",
+  "{0}% 사용": "{0}% used",
+  "켜면 이 화면을 연 동안 5분마다 사용량을 확인합니다. 모델 요청은 보내지 않습니다.": "When on, usage is checked every 5 minutes while this screen is open. No model request is sent.",
+  "실행기를 찾을 수 없습니다.": "The runner was not found.",
+  "이 계정의 사용량 정보를 받지 못했습니다.": "No usage information was returned for this account.",
+  "사용량을 확인하지 못했습니다. 로그인 상태를 점검한 뒤 다시 시도하세요.": "Usage could not be checked. Check the sign-in, then try again.",
+  "이 Claude Code 버전에서는 사용량을 조회하지 않습니다. Claude Code를 업데이트하세요.": "Usage is not checked on this Claude Code version. Update Claude Code.",
+  "이 Claude Code 버전은 사용량을 안전하게 알려 주지 않아 조회를 멈췄습니다.": "This Claude Code version does not report usage safely, so checks have stopped.",
+  "이 계정을 지우는 중입니다. 다른 계정을 고른 뒤 다시 실행하세요.": "This account is being removed. Choose another account and run again.",
+  "사용량을 확인하지 못했습니다. 다시 시도하세요.": "Usage could not be checked. Try again."
 }
