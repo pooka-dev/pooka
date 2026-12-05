@@ -1,6 +1,7 @@
 """Local CLI diagnostics. Never launch login or send a test prompt; sign-in lives in cli_account."""
 
 import asyncio
+import base64
 import json
 import os
 import platform
@@ -104,6 +105,59 @@ async def _model_catalog(engine: CliEngine, executable: str) -> list[RuntimeMode
     return models
 
 
+class RuntimeAccount(BaseModel):
+    """Who the runner is signed in as. Shown on this device only; never logged or exported."""
+
+    source: Literal["system"] = "system"
+    email: str | None = None
+    plan: str | None = None
+    method: str | None = None
+
+
+def _clean(value: object) -> str | None:
+    return value.strip()[:200] if isinstance(value, str) and value.strip() else None
+
+
+def claude_account(status: dict) -> RuntimeAccount:
+    return RuntimeAccount(
+        email=_clean(status.get("email")),
+        plan=_clean(status.get("subscriptionType")) or _clean(status.get("planTier")),
+        method=_clean(status.get("authMethod")),
+    )
+
+
+def codex_account(home: Path) -> RuntimeAccount | None:
+    """Keep only the email, plan and login mode from Codex's auth.json; nothing else leaves this function."""
+    try:
+        data = json.loads((home / "auth.json").read_text(encoding="utf8"))
+        method = _clean(data.get("auth_mode"))
+        id_token = (data.get("tokens") or {}).get("id_token")
+        if not isinstance(id_token, str) or id_token.count(".") != 2:
+            return RuntimeAccount(method=method)
+        payload = id_token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        auth = claims.get("https://api.openai.com/auth") or {}
+        return RuntimeAccount(
+            email=_clean(claims.get("email")),
+            plan=_clean(auth.get("chatgpt_plan_type")) if isinstance(auth, dict) else None,
+            method=method,
+        )
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def codex_home() -> Path | None:
+    # The same environment the runner is launched with decides which auth.json Codex reads.
+    environment = cli_environment()
+    configured = environment.get("CODEX_HOME")
+    if configured:
+        # Codex neither expands `~` nor resolves relative paths against our working directory.
+        return Path(configured) if Path(configured).is_absolute() else None
+    if os.name == "nt":
+        return Path.home() / ".codex"  # Codex uses the user profile on Windows, not HOME
+    return Path(environment.get("HOME") or Path.home()) / ".codex"
+
+
 class RuntimeInfo(BaseModel):
     id: str
     label: str
@@ -126,6 +180,7 @@ class RuntimeInfo(BaseModel):
     legacy_model: str | None = None
     # The default model the user chose for this runner; `model` follows it while it is listed.
     saved_model: str | None = None
+    account: RuntimeAccount | None = None
 
 
 class DesktopRelease(BaseModel):
@@ -271,6 +326,8 @@ async def _cli(
                 )
                 return base
             base.auth = "configured"
+            home = codex_home()
+            base.account = codex_account(home) if home else None
         elif engine == "agy":
             _, help_text = await _probe(path, "--help")
             if any(
@@ -341,6 +398,7 @@ async def _cli(
                 and status.get("apiProvider") == "firstParty"
             ):
                 base.auth = "configured"
+                base.account = claude_account(status)
             else:
                 base.auth = "not_configured"
                 base.detail = "Claude Code 계정 연결이 필요합니다. 연결을 눌러 Claude 구독 계정으로 로그인하세요."

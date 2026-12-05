@@ -1841,3 +1841,80 @@ def test_documents_use_the_same_vault_free_token_check():
     # Without a vault a bare inner part is indistinguishable from an ordinary code.
     for value in ("15000", "#12", "[이슈 #12]", "C# 1#2", "A1#12", "P1#d5", "[P1", "[P1d5]"):
         assert not privacy.token_shaped(f"값 {value}"), value
+
+
+@pytest.mark.anyio
+async def test_cli_doctor_reports_the_signed_in_account(monkeypatch, tmp_path):
+    monkeypatch.setattr(doctor, "resolve_cli", lambda command: "/tmp/" + command)
+    monkeypatch.setattr(doctor, "discover_cli_models", AsyncMock(return_value=[]))
+    flags = (
+        "--effort --model --tools --strict-mcp-config --no-session-persistence --setting-sources"
+    )
+    status = json.dumps(
+        {
+            "loggedIn": True,
+            "authMethod": "claude.ai",
+            "apiProvider": "firstParty",
+            "email": "fixture@example.com",
+            "subscriptionType": "max",
+        }
+    )
+    monkeypatch.setattr(
+        doctor, "_probe", AsyncMock(side_effect=[(0, "2.1.280"), (0, flags), (0, status)])
+    )
+    claude = await doctor._cli("claude", probe_catalog=False)
+    assert claude.account == doctor.RuntimeAccount(
+        email="fixture@example.com", plan="max", method="claude.ai"
+    )
+
+    def token(claims: dict) -> str:
+        body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+        return f"header.{body}.signature"
+
+    home = tmp_path / ".codex"
+    home.mkdir()
+    (home / "auth.json").write_text(
+        json.dumps(
+            {
+                "auth_mode": "chatgpt",
+                "tokens": {
+                    "id_token": token(
+                        {
+                            "email": "fixture@example.com",
+                            "https://api.openai.com/auth": {"chatgpt_plan_type": "pro"},
+                        }
+                    ),
+                    "access_token": "secret-access",
+                    "refresh_token": "secret-refresh",
+                },
+            }
+        )
+    )
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.setattr(
+        doctor,
+        "_probe",
+        AsyncMock(side_effect=[(0, "0.172.0"), (0, "stdio://"), (0, "Logged in using ChatGPT")]),
+    )
+    codex = await doctor._cli("codex", probe_catalog=False)
+    assert codex.account == doctor.RuntimeAccount(
+        email="fixture@example.com", plan="pro", method="chatgpt"
+    )
+    assert "secret" not in codex.model_dump_json()
+
+    (home / "auth.json").write_text("{not json")
+    assert doctor.codex_account(home) is None
+    assert doctor.codex_account(tmp_path / "missing") is None
+    (home / "auth.json").write_text(json.dumps({"auth_mode": "apikey", "OPENAI_API_KEY": "sk-x"}))
+    assert doctor.codex_account(home) == doctor.RuntimeAccount(method="apikey")
+
+
+def test_codex_home_matches_how_the_cli_resolves_it(monkeypatch, tmp_path):
+    monkeypatch.setenv("CODEX_HOME", "relative/codex")
+    assert doctor.codex_home() is None
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    assert doctor.codex_home() == tmp_path
+    monkeypatch.delenv("CODEX_HOME")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(doctor.os, "name", "posix")
+    assert doctor.codex_home() == tmp_path / ".codex"

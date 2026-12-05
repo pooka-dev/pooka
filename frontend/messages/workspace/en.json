@@ -1739,5 +1739,10 @@
   "기본 모델": "Default model",
   "자동 · {0}": "Automatic · {0}",
   "자동 (최신 모델)": "Automatic (newest model)",
-  "고른 기본 모델 {0}을(를) 이 실행기에서 찾을 수 없어 자동으로 고른 모델을 씁니다.": "{0}, the default model you chose, is no longer offered by this runner, so the automatic choice is used."
+  "고른 기본 모델 {0}을(를) 이 실행기에서 찾을 수 없어 자동으로 고른 모델을 씁니다.": "{0}, the default model you chose, is no longer offered by this runner, so the automatic choice is used.",
+  "시스템 기본값": "System default",
+  "활성": "Active",
+  "이 기기의 기본 로그인을 사용합니다.": "Uses this device's default sign-in.",
+  "Claude 구독": "Claude subscription",
+  "ChatGPT 계정": "ChatGPT account"
 }
