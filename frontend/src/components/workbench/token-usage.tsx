@@ -7,11 +7,21 @@ import { useTokenUsage } from "@/domain/runtime/use-token-usage";
 import { useWorkspaceText, type WorkspaceText } from "@/lib/workspace-copy";
 import { hintClass } from "./shared";
 
-/** Saved and live API runner replies by message id. CLI replies have no entry. */
-export const ReplyUsageContext = createContext<ReadonlyMap<string, TokenUsage>>(new Map());
+export interface ReplyUsage {
+  /** Saved and live API runner replies by message id. CLI replies have no entry. */
+  byId: ReadonlyMap<string, TokenUsage>;
+  /**
+   * The usage of the run that was just saved. The thread keeps the stream's message id unless
+   * it collides with another, so the last message also takes this value.
+   */
+  latest?: TokenUsage;
+}
 
-export function useReplyUsage(messageId: string) {
-  return useContext(ReplyUsageContext).get(messageId);
+export const ReplyUsageContext = createContext<ReplyUsage>({ byId: new Map() });
+
+export function useReplyUsage(messageId: string, isLast: boolean) {
+  const { byId, latest } = useContext(ReplyUsageContext);
+  return byId.get(messageId) ?? (isLast ? latest : undefined);
 }
 
 function count(ui: WorkspaceText, value: number) {

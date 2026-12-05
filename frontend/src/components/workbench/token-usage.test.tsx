@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { TokenUsageList } from "@/api/token-usage";
 import { apiClient } from "@/lib/api-client";
 import { WorkspaceCopyProvider } from "@/lib/workspace-copy";
-import { ReplyTokenUsage, TokenUsageSummary } from "./token-usage";
+import { ReplyTokenUsage, ReplyUsageContext, TokenUsageSummary, useReplyUsage } from "./token-usage";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -65,6 +65,25 @@ it("totals a runner across saved chats, or in the open room", async () => {
   show(<TokenUsageSummary engine="anthropic" room={room} />);
   expect(await screen.findByText("이 방의 토큰 사용량")).toBeInTheDocument();
   expect(get).toHaveBeenCalledWith(`/workbench/runtime/rooms/${room}/token-usage`, expect.anything());
+});
+
+it("attaches the just-saved run's usage to the last message when its id did not match", () => {
+  const usage = { ...totals.items[0]!, engine: "openai" as const, model: "gpt-5.6-sol" };
+  const saved = { ...usage, input_tokens: 1 };
+  function Row({ id, isLast }: { id: string; isLast: boolean }) {
+    const found = useReplyUsage(id, isLast);
+    return <p data-testid={id}>{found ? found.input_tokens : "none"}</p>;
+  }
+  show(
+    <ReplyUsageContext.Provider value={{ byId: new Map([["history-1", saved]]), latest: usage }}>
+      <Row id="history-1" isLast={false} />
+      <Row id="cli-reply" isLast={false} />
+      <Row id="adopted-elsewhere" isLast />
+    </ReplyUsageContext.Provider>,
+  );
+  expect(screen.getByTestId("history-1")).toHaveTextContent("1");
+  expect(screen.getByTestId("cli-reply")).toHaveTextContent("none");
+  expect(screen.getByTestId("adopted-elsewhere")).toHaveTextContent("12000");
 });
 
 it("shows nothing for a runner without saved usage", async () => {

@@ -21,7 +21,8 @@ function CliMessageRow() {
   const ui = useWorkspaceText();
   const role = useAuiState((state) => state.message.role);
   const id = useAuiState((state) => state.message.id);
-  const usage = useReplyUsage(id);
+  const isLast = useAuiState((state) => state.message.isLast);
+  const usage = useReplyUsage(id, isLast);
   return (
     <MessagePrimitive.Root
       className={

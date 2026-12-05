@@ -153,6 +153,7 @@ interface CurrentRun {
   comparison?: CliInputComparison;
   inputDisplayLimited?: boolean;
   startedAt?: number;
+  usage?: TokenUsage;
 }
 const LIVE: ReadonlySet<ChatPhase> = new Set(["accepted", "connecting", "running", "stopping"]);
 /** Leaving or stopping now ends this attempt (saving included: the answer is not stored yet). */
@@ -470,7 +471,7 @@ function InteractiveThread({
                 case "saving":
                   return { ...run, phase: "saving" };
                 case "done":
-                  return { ...run, phase: "saved" };
+                  return { ...run, phase: "saved", usage: status.usage };
                 case "error":
                   return {
                     ...run,
@@ -552,9 +553,13 @@ function InteractiveThread({
     });
     return { adapters: { history: adapter }, historyTimes, historyUsage };
   });
+  const latestUsage = current?.phase === "saved" ? current.usage : undefined;
   const replyUsage = useMemo(
-    () => (liveUsage.size ? new Map([...historyUsage, ...liveUsage]) : historyUsage),
-    [historyUsage, liveUsage],
+    () => ({
+      byId: liveUsage.size ? new Map([...historyUsage, ...liveUsage]) : historyUsage,
+      latest: latestUsage,
+    }),
+    [historyUsage, liveUsage, latestUsage],
   );
   const runtime = useAgUiRuntime({ agent, adapters, onError: setError });
   draft.current = (text, remainder) => {
