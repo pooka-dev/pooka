@@ -84,7 +84,13 @@ describe("authenticated workbench forwarding", () => {
       undefined,
     );
   });
-  it("forwards runner usage and default model requests only for supported runners", () => {
+  it("reads token usage totals and runner settings only through their own operations", () => {
+    expect(workbenchBackendPath("GET", ["runtime", "token-usage"])).toBe("/api/v1/runtime/token-usage");
+    expect(workbenchBackendPath("GET", ["runtime", "rooms", id, "token-usage"])).toBe(
+      `/api/v1/runtime/rooms/${id}/token-usage`,
+    );
+    expect(workbenchBackendPath("POST", ["runtime", "token-usage"])).toBeUndefined();
+    expect(workbenchBackendPath("GET", ["runtime", "rooms", "room", "token-usage"])).toBeUndefined();
     expect(workbenchBackendPath("GET", ["runtime", "runner-usage", "claude"])).toBe(
       "/api/v1/runtime/runner-usage/claude",
     );

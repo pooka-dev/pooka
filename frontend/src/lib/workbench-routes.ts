@@ -20,6 +20,8 @@ const allowed = {
     "analytics",
     cliLogin,
     "runtime/local-model",
+    "runtime/token-usage",
+    `runtime/rooms/${uuid}/token-usage`,
     "runtime/runner-usage/(?:claude|agy)",
     `${room}/workspace`,
     runs,

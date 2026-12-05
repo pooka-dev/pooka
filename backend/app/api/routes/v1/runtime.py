@@ -27,6 +27,7 @@ from app.schemas.runtime import (
     CliPreferencesUpdate,
     CliTranscriptRead,
     DefaultModelChoice,
+    TokenUsageList,
     WebSourceRead,
     WebSourceRequest,
 )
@@ -63,6 +64,7 @@ from app.services.protected_runtime import (
     save_default_model,
     save_local_model,
     stream_cli,
+    token_usage_totals,
     until_disconnect,
     update_priority,
 )
@@ -392,6 +394,23 @@ async def cli_transcript(
     return CliTranscriptRead(
         messages=history["messages"], preferences=await read_cli_preferences(db, room)
     )
+
+
+@router.get("/token-usage", response_model=TokenUsageList)
+async def token_usage(user: CurrentUser, db: DBSession) -> Any:
+    """Tokens each API key runner used across the user's saved rooms."""
+    items = await token_usage_totals(db, user_id=user.id)
+    return TokenUsageList(items=items, total=len(items))
+
+
+@router.get("/rooms/{room}/token-usage", response_model=TokenUsageList)
+async def room_token_usage(
+    room: UUID, user: CurrentUser, db: DBSession, conversations: ConversationSvc
+) -> Any:
+    """Tokens each API key runner used in one room."""
+    await _owner(room, user, conversations)
+    items = await token_usage_totals(db, user_id=user.id, room=room)
+    return TokenUsageList(items=items, total=len(items))
 
 
 @router.put("/rooms/{room}/cli-preferences", response_model=CliPreferencesRead)

@@ -10,6 +10,7 @@ import { CliConnect, isCliAccount } from "./cli-connect";
 import { DefaultModelSelect } from "./default-model-select";
 import { RunnerAccounts, useAccountSummary } from "./runner-accounts";
 import { RunnerUsagePanel } from "./runner-usage";
+import { TokenUsageSummary } from "./token-usage";
 import { DesktopSetupGuide } from "./desktop-setup-guide";
 import { StoragePanel } from "./storage-panel";
 import { LocalModelPanel } from "./local-model-panel";
@@ -225,6 +226,7 @@ export function RuntimePanel({ roomId }: { roomId?: string }) {
               <RunnerUsagePanel engine={r.id} label={r.label}
                 account={r.account?.source === "added" ? r.account.id : null} />
             )}
+            {isApiRunner(r.id) && <TokenUsageSummary engine={r.id} room={roomId} />}
             {!isCliAccount(r.id) && !isApiRunner(r.id) && !r.installed && safeLink(r.install_url) && (
               <a
                 className="text-link underline underline-offset-2"

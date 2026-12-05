@@ -6,6 +6,7 @@ import { MessagePrimitive, ThreadPrimitive, useAuiState } from "@assistant-ui/re
 import { MarkdownContent } from "@/components/chat/markdown-content";
 import { MessageList } from "@/components/chat/message-list";
 import { SentAttachments, splitAttachments } from "./cli-attachments";
+import { ReplyTokenUsage, useReplyUsage } from "./token-usage";
 import type { ChatMessage } from "@/types";
 
 const markdownParts = { Text: ({ text }: { text: string }) => <MarkdownContent content={text} /> };
@@ -19,6 +20,8 @@ const userParts = { Text: UserText };
 function CliMessageRow() {
   const ui = useWorkspaceText();
   const role = useAuiState((state) => state.message.role);
+  const id = useAuiState((state) => state.message.id);
+  const usage = useReplyUsage(id);
   return (
     <MessagePrimitive.Root
       className={
@@ -31,6 +34,7 @@ function CliMessageRow() {
       <div className="text-chat-content wrap-anywhere whitespace-pre-wrap">
         <MessagePrimitive.Parts components={role === "assistant" ? markdownParts : userParts} />
       </div>
+      {role === "assistant" && usage && <ReplyTokenUsage usage={usage} />}
     </MessagePrimitive.Root>
   );
 }

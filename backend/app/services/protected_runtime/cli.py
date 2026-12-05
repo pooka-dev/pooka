@@ -33,7 +33,7 @@ from app.services.protected_runtime.agent_pages import (
     page_browsers,
     read_for_agent,
 )
-from app.services.protected_runtime.api_runners import stream_api
+from app.services.protected_runtime.api_runners import TurnUsage, stream_api
 from app.services.protected_runtime.chat_models import CLI_MODELS
 from app.services.protected_runtime.engines import protected_projection
 from app.services.protected_runtime.input_plan import (
@@ -124,8 +124,8 @@ _claude = partial(_stream_local_cli, "claude")
 _agy = partial(_stream_local_cli, "agy")
 
 
-def _runner(engine: str) -> Callable[..., AsyncGenerator[str]]:
-    local: dict[str, Callable[..., AsyncGenerator[str]]] = {
+def _runner(engine: str) -> Callable[..., AsyncGenerator[str | TurnUsage]]:
+    local: dict[str, Callable[..., AsyncGenerator[str | TurnUsage]]] = {
         "codex": _codex,
         "claude": _claude,
         "agy": _agy,
@@ -330,6 +330,7 @@ async def stream_cli(
                 runner = _runner(request.engine)
                 chunks = []
                 total = 0
+                usage: TurnUsage | None = None
                 feed = open_feed(
                     room,
                     owner,
@@ -533,6 +534,9 @@ async def stream_cli(
                                         },
                                     )
                                     continue
+                                if isinstance(chunk, TurnUsage) and chunk.engine == request.engine:
+                                    usage = chunk
+                                    continue
                                 if not isinstance(chunk, str):
                                     raise ExternalServiceError()
                                 total += len(chunk)
@@ -571,6 +575,7 @@ async def stream_cli(
                     prompt=local_prompt,
                     answer="".join(chunks),
                     started_at=started_at,
+                    usage=usage,
                 )
                 if saved is None:
                     raise ExternalServiceError(
@@ -584,7 +589,7 @@ async def stream_cli(
             feed.stopping("중단됨 · 답변 저장 여부를 확인하지 못했습니다")
             raise
         feed.close("saved", "채팅 답변 저장 완료")
-        yield event("done")
+        yield event("done") if usage is None else event("done", usage=usage.as_dict())
     except ExternalServiceError as exc:
         message = (
             exc.message
