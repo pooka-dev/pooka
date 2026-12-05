@@ -214,3 +214,11 @@ B1 전 양성 대조는 `7addf18`에 기록한 `round3-no-inject-final/result.js
 2026-12-04 Windows 11 Pro 26200 x64에서 `af62fe9`의 서명하지 않은 `desktop/dist/win-unpacked`를 검사했다. 사이드카에는 `140ad27`의 NER 네이티브 라이브러리 사전 로드를 적용했다. 출시 매니페스트의 소스 커밋은 `af62fe9`로 남아 있다. 생성 표본 31건 중 기준 충족 25건, 과가림 5건, 관찰 1건이었고 실패한 사례는 없었다. 과가림 5건은 HWPX의 공개 수치 `15000`이다. 고정 한국어 NER이 4~5자리 숫자를 우편번호로 분류해 가렸고 복원 후 돌아왔다. 사본의 전체·부분 표식, 사양상 제거 항목을 뺀 복원 논리 텍스트·속성 차이, 기대와 다른 `removedParts`는 각각 0건이었다. ORT 저장소 0건, NER 전용 인명 왕복 4건, 임시 HOME 시험 표식 0건이었다. 연결된 PC에서 실행해 네트워크 게이트는 실패했다.
 
 사전 로드가 없는 `af62fe9` 사이드카로 실행하면 첫 NER 요청이 멈춰 31건 모두 요청 제한 시간 25초를 넘겼다. 다른 실행 한 번은 앱 종료 직후 임시 HOME의 `AppData\Local\Microsoft\Windows\INetCache\Content.IE5`를 검사하다 접근 거부로 중단돼 사례 결과를 남기지 못했다. 같은 조건의 다른 실행에서는 재현되지 않았다. 로컬 증거는 검증 PC의 `%LOCALAPPDATA%\pooka-e2e\20261203\evidence\office-generated-removed-3\result.json`에 있다.
+
+## Windows x64 설치본 실행
+
+2026-12-04 Windows 11 Pro 26200 x64에서 `42d1a3ed9e5ea522a53a37e883ef7ca281f0f443`으로 만든 서명하지 않은 NSIS 설치본을 검사했다. 설치본은 개발 사용자 계정의 새 경로에 `/S /D=`로 설치했고 종료 코드는 0이었다. 설치본·실행 파일·매니페스트 SHA-256은 `26609ade79b60a0befb5d88f6561d0a287aa15219d81cdc8b29f8a2d675036b5`, `08b274b040214f7c3bb3dbcd5245d31c722b328512bce42361a74a48fb8cf60d`, `0fe160eaf424d281c97127772c2eb7d3b6e94970d1ffa41bf8dd8559145c365c`이다. Authenticode 서명은 없다. 설치 기록 JSON과 설치 PowerShell 기록이 하네스의 설치본 연결 검사를 통과했다.
+
+생성 표본 31건은 기준 충족 25건, 과가림 5건, 관찰 1건으로 개발 실행과 같았다. 과가림 5건은 HWPX 공개 수치 `15000`이고 관찰 1건은 `header-name-format.xlsx`의 인명 두 구간 치환이다. 사본의 전체·부분 표식, 사양상 제거 항목을 뺀 복원 논리 차이와 기대와 다른 `removedParts`는 각각 0건이었다. 주입 모드에서 ORT 저장소 0건, NER 전용 인명 왕복 4건, `bundle.onnxruntimeTestFiles` 빈 배열, 임시 HOME 시험 표식 0건이었다. B1 비주입 `user-fields.docx`도 기준을 충족했고 ORT 저장소 0건, NER 왕복 1건이었다. 패키징된 시작 코드의 `PII_MODE` 선언은 `rules`였다.
+
+두 실행 모두 게이트에서 실패했다. 연결된 PC여서 네트워크 게이트가 실패했다. 비공개 표식 감사는 사용자 이름과 홈 경로를 찾았는데, 하네스 `result.json`에 기록된 설치본·실행 파일 경로였다. 가명 사본·복원본과 다른 증거 파일에서는 표식이 나오지 않았다. 임시 OS 사용자 또는 VM에 설치하면 해당 경로가 운영자 홈 밖에 있게 된다. 서명 후보, 오프라인 임시 VM과 방화벽·ETW 기록, Word·Excel 재저장은 이 PC에서 수행하지 않았다. 이 PC에는 Microsoft Office가 설치돼 있지 않다. 로컬 증거는 검증 PC의 `%LOCALAPPDATA%\pooka-e2e\20261204-accept\evidence\`에 있다.

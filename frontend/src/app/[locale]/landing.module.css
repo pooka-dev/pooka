@@ -103,7 +103,6 @@
 }
 .hero {
   display: grid;
-  grid-template-columns: 1.02fr 1fr;
   align-items: center;
   gap: clamp(25px, 4vw, 65px);
   padding-block: clamp(38px, 4.7vw, 78px);
@@ -137,9 +136,6 @@
 .hero h1 em {
   font-style: normal;
   color: var(--landing-green);
-}
-.artBreak {
-  display: none;
 }
 .intro {
   max-width: 440px;
@@ -176,17 +172,6 @@
   color: var(--landing-ink);
   font-size: 15px;
   font-weight: 570;
-}
-.art {
-  position: relative;
-  aspect-ratio: 1.25;
-  overflow: hidden;
-  border-radius: 8px;
-  background: var(--landing-tint);
-}
-.art img {
-  object-fit: cover;
-  object-position: 55% center;
 }
 .principles {
   border-block: 1px solid var(--landing-rule);
@@ -329,14 +314,8 @@
   font-size: 13px;
 }
 @media (min-width: 761px) and (max-width: 1100px) {
-  .artBreak {
-    display: initial;
-  }
   .hero {
     gap: 24px;
-  }
-  .art {
-    aspect-ratio: 1.05;
   }
 }
 @media (max-width: 760px) {
@@ -373,10 +352,6 @@
   }
   .actions {
     margin-top: 21px;
-  }
-  .art {
-    aspect-ratio: 1.94;
-    max-height: 330px;
   }
   .principleGrid {
     grid-template-columns: 1fr;
