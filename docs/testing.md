@@ -103,7 +103,7 @@ bun run test:e2e:headed
 
 ## Product Workbench E2E
 
-The `test-frontend` CI job runs the product workbench scenarios in Chromium.
+The `test-frontend` job in the manually run CI workflow runs the product workbench scenarios in Chromium.
 It starts FastAPI and a production Next.js build on loopback with a disposable
 SQLite database, media directory and demo model. The CI command selects
 `e2e/workbench.spec.ts`. To include the other Chromium suites, omit the file
@@ -604,8 +604,8 @@ node desktop/effective-notice-smoke.cjs "$POOKA_SMOKE_EXECUTABLE" "$EVIDENCE_DIR
 
 | 실행 범위 | 검증과 기록 |
 | --- | --- |
-| **기본 CI** | 라이브러리 계약, 단계별 HTTP, 임시 SQLite·파일과 가상 전송으로 제품 E2E를 실행한다. 업로드용 kordoc 의존성은 필요 시 고정 변환 결과로 대체하고, HWPX 좌표는 실제 XML에서 읽는다. 계약·코퍼스와 평가 API는 `backend/tests/`에서 기본 수집한다. |
-| **네이티브 검증** | 실제 계정에 로그인한 지원 Claude Code와 Codex로 각각 합성 한 턴의 시작·청크·완료·저장을 확인한다. 실제 HWP 바이너리 업로드→초안 의존 경로, 보호 Claude CLI·로컬 추론 서버·kordoc·NER·ego-lite·OCR는 설치와 버전을 붙여 별도로 실행한다. 의존성 부재는 해당 네이티브 케이스를 건너뛴 이유로 기록한다. |
+| **기본 CI** | CI는 현재 수동 실행(`workflow_dispatch`)만 한다. 같은 범위를 로컬에서 `make test`로 실행하고 결과를 PR의 Verification에 적는다. 라이브러리 계약, 단계별 HTTP, 임시 SQLite·파일과 가상 전송으로 제품 E2E를 실행한다. 업로드용 kordoc 의존성은 필요 시 고정 변환 결과로 대체하고, HWPX 좌표는 실제 XML에서 읽는다. 계약·코퍼스와 평가 API는 `backend/tests/`에서 기본 수집한다. |
+| **네이티브 검증** | 실제 계정에 로그인한 지원 Claude Code와 Codex로 각각 합성 한 턴의 시작·청크·완료·저장을 확인한다. 실제 HWP 바이너리 업로드→초안 의존 경로, 보호 Claude CLI·로컬 추론 서버·kordoc·NER·ego-lite·OCR는 설치와 버전을 붙여 별도로 실행한다. 의존성 부재는 해당 네이티브 케이스를 건너뛴 이유로 기록한다. Antigravity CLI와 API 키 실행기의 실제 왕복은 아직 네이티브 케이스가 없다. |
 | **품질 점수** | 추출은 일치한 구조·좌표 수와 부분 추출을, 엔티티 연결은 후보 recall@k·자동 연결 적용률·오병합·검토 대기를 보고한다. PII는 정답 구간의 완전 가림과 공개 구간 보존을 발생 위치별로 센다. 초기 품질 목표는 HWP 표 구조 복원 98% 이상, 웹 변경 오탐 5% 미만, 모델 원응답 스키마 준수 99% 이상, 필수 토큰 원형 유지 99.5% 이상이다. 근거 없는 제안은 따로 집계한다. [계층별 품질 목표](specs/agent-pipeline.md#여섯-계층의-책임과-평가-목표) |
 | **보호·불변조건** | 앱 관리 보호 전송의 고정 데이터에서 정상 요청은 발신 1회, 차단 요청은 0회, 보호 원문 노출은 0건이다. 일반 구독 CLI는 승인·차단 시 로컬 프로세스 시작과 가명 입력 전달 횟수를 검사한다. 승인 전 확정본 교체와 중복 게시가 0건이고, 원본·수식·서식·병합·범위 밖 값은 전건 보존된다. |
 | **독립 통계·자원** | 합성 소규모 회귀와 별도 평가 데이터를 구분한다. 오류 0건을 가정한 단측 95% 이항 상한에서 누락 1% 미만은 PII 유형마다 독립 구간 299개, 오병합 0.1% 미만은 독립 자동 연결 결정 2,995개가 필요하다. 자료군 중복, 표본 부족 또는 분모 0으로 독립 평가가 성립하지 않는 유형은 판정을 보류한다. 유형·자료군·표본 수와 콜드/웜 소요, Windows 전체 앱 피크 700 MB 목표를 검증 가이드에 기록한다. |

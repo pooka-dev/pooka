@@ -10,7 +10,7 @@ The main open-source integrations are listed below.
 | [Archify](https://github.com/tt-a1i/archify) v3.3.0 | Apache-2.0 for the software; see [asset notices](../THIRD_PARTY_NOTICES.md#archify--apache-license-20) | The agent draws checked diagrams (10 types) as an interactive viewer + SVG | Pinned package run by Node.js (`make archify` or local Compose) + an adapted skill in `backend/skills/archify/`. Release builds exclude the renderer. |
 | [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) 2.3.0 | MIT | Local CLI clients can call the Archify diagram tools over stdio | Optional `archify-mcp` extra. See [Local CLI agents](#local-cli-agents). |
 
-Ordinary desktop chat runs Claude Code or Codex over a local child process. The following diagrams describe the developer WebSocket and document tools. [Desktop chat, models and effort](specs/protected-runtime.md)
+Ordinary desktop chat runs Claude Code, Codex or Antigravity CLI as a local child process, or streams through PydanticAI with a user-connected provider API key. The following diagrams describe the developer WebSocket and document tools. [Desktop chat, models and effort](specs/protected-runtime.md)
 
 ## The big picture
 
@@ -327,7 +327,7 @@ browser, keep `make run-demo` running and start the frontend in a second
 terminal with `POOKA_SMOKE_DEMO=1 npm --prefix frontend run dev`. Sign in to the
 local app and open `/chat?demo=1`.
 
-For ordinary chat, sign in using Claude Code or Codex and choose an effort
+For ordinary chat, connect a CLI or an API key and choose a model and an effort
 level in pooka. [Model configuration](../ENV_VARS.md#llm--ai)
 
 The backend release image includes the pinned OfficeCLI binary with ICU and

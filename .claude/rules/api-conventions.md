@@ -48,7 +48,7 @@ async def list_items(
 
 - `CurrentUser` — JWT Bearer token (any authenticated user)
 - `CurrentAdmin` — JWT + admin role check via `RoleChecker`
-- `ValidAPIKey` — shared key from the `X-API-Key` header (available; no current route uses it)
+- `ValidAPIKey` — shared key from the `X-API-Key` header (used by `PUT`/`DELETE /runtime/api-keys/{engine}`, called only by the desktop main process)
 
 ```python
 # Protected endpoint

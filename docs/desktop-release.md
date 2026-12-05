@@ -1,10 +1,10 @@
 # Desktop release
 
-Prepare the signed macOS arm64 DMG and Windows x64 NSIS installer from the same stable tag. The app embeds the pinned VeilKit Python core and the Korean NER model. The installer runs without a system Python, Node.js, Office or Hancom installation. Claude Code and Codex connect to the user's installed CLI and account when the user chooses AI chat. [Current desktop behavior](specs/desktop-runtime.md) · [Release decision](adr/0013-local-xlsx-and-stable-release.md)
+Prepare the signed macOS arm64 DMG and Windows x64 NSIS installer from the same stable tag. The app embeds the pinned VeilKit Python core and the Korean NER model. The installer runs without a system Python, Node.js, Office or Hancom installation. Chat runners connect to the user's installed CLI account (Claude Code, Codex, Antigravity CLI) or to a provider API key the user enters in the app. [Current desktop behavior](specs/desktop-runtime.md) · [Release decision](adr/0013-local-xlsx-and-stable-release.md)
 
 ## Public download links
 
-The private `pooka-dev/pooka` repo owns the source and acceptance evidence. The public `pooka-dev/pooka-downloads` repo archives the signed installers, SHA256SUMS and third-party notices for every stable tag. GitHub Releases serves each file up to its per-file limit of 2 GiB (exclusive). A landing page on GitHub Pages can use the same links as plain HTML anchors. Publishing changes the latest download without redeploying the page. [Distribution decision](adr/0014-public-desktop-downloads.md) · [GitHub Releases assets](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) · [Latest asset links](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)
+The `pooka-dev/pooka` source repo owns the source and acceptance evidence. The public `pooka-dev/pooka-downloads` repo archives the signed installers, SHA256SUMS and third-party notices for every stable tag. GitHub Releases serves each file up to its per-file limit of 2 GiB (exclusive). A landing page on GitHub Pages can use the same links as plain HTML anchors. Publishing changes the latest download without redeploying the page. [Distribution decision](adr/0014-public-desktop-downloads.md) · [GitHub Releases assets](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) · [Latest asset links](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)
 
 | Platform | Fixed link |
 | --- | --- |
@@ -16,10 +16,10 @@ In the `pooka-dev` organization's **Installed GitHub Apps**, include `pooka-down
 
 ## Build and qualify each installer
 
-1. Run **Production Release** to create the stable version, tag and GitHub draft. Use the existing version and draft when rerunning installer checks. If the tag exists and draft creation failed, create a draft for that exact tag with the prior release notes.
+1. Run **Production Release** to create the stable version and tag and publish its GitHub Release directly. Use the existing tag when rerunning installer checks.
 2. Check out that tag separately on both platforms. Prepare the pinned document tools and run the desktop build. Use the Mac signing script with its Developer ID and notarytool keychain profile. Build the Windows NSIS installer with the configured Windows signing identity. Keep the final, signed bytes for install and update testing.
 3. Install the downloaded DMG into Applications on a clean Mac. On Windows, run the EXE and open the installed app. The **Local desktop installers** workflow also exercises the actual Windows installer in a temporary location. Test the final signed files on the supported OS versions. Include a network-disabled launch, local document editing, confirmation and reopening, upgrade from an existing profile, and recovery. Apply the Mac file format, reservation and document acceptance checks. [Device checklist and evidence commands](desktop-acceptance.md) · [Mac acceptance](adr/0011-mac-release-scope.md)
-4. On each installer, record the app version, source commit, OS build and installer SHA-256. Attach the files to the draft using the exact names below. Renaming preserves the installer bytes. Include the build's third-party notices and platform SBOMs.
+4. On each installer, record the app version, source commit, OS build and installer SHA-256. Attach the files to that tag's release using the exact names below. Renaming preserves the installer bytes. Include the build's third-party notices and platform SBOMs.
 5. Once the publishing workflow is on the default branch, run **Publish verified desktop stable** for the existing tag. The workflow verifies both signatures, receipts, packaged identities and inventories. It archives the verified files in the source repo, then puts the same signed bytes under the fixed names in a public draft. After GitHub reports matching digests for both installers and the accompanying files, the workflow publishes the draft and marks it latest if its version is newer. The signing identity variables are `POOKA_MACOS_TEAM_ID` and `POOKA_WINDOWS_CERT_SHA256`.
 
 Build on a clean Git checkout so the installed runtime records the tag's source commit. On each signing host, scan the installed application directory to collect a CycloneDX inventory. Use the same Syft version for both platforms and the matching source name `pooka-macos-arm64` or `pooka-windows-x64`. For example, Syft 1.57.2 can scan the copied Mac app with `syft scan 'dir:/Applications/pooka.app' --source-name pooka-macos-arm64 --source-version "$APP_VERSION" -o cyclonedx-json=macos-sbom.json`. The checked-in notice also covers bundled binaries and weights that have no package-manager metadata. [Syft releases](https://github.com/anchore/syft/releases/tag/v1.57.2)
@@ -36,7 +36,7 @@ Until the signing identities exist, every published stable release carries unsig
 
 - The workflow file must exist at the release tag. For a release created before it landed, run it manually with the tag.
 - Canary pre-releases are skipped because their `package.json` still holds the previous stable version.
-- The source repository is private, so only its members can download these files. Public downloads stay in `pooka-downloads` and remain signed-only.
+- These `-test` files are public on the source repository's release page. Signed downloads stay in `pooka-downloads`.
 - **Publish verified desktop stable** downloads only the exact signed names below, so the `-test` files never enter signature verification.
 
 The [README](../README.md#install-the-desktop-app) explains the first-launch confirmation on macOS and Windows for these builds.

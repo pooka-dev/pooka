@@ -67,4 +67,6 @@ Will run ruff + (frontend lint if present) on every commit. Bypass with `--no-ve
 - [ ] Tests added for new code paths; `uv run pytest` green
 - [ ] If schema changed: alembic migration committed (`uv run alembic revision --autogenerate -m "..."`)
 - [ ] Updated `ENV_VARS.md` if new env vars added
+- [ ] PR targets `develop` and keeps every section of `.github/pull_request_template.md`
+- [ ] CI runs only by manual dispatch for now: record local `make lint`, `make test` and frontend `lint`/`type-check`/`test:run` results under `## Verification`
 - [ ] Commit subjects and the PR title follow Conventional Commits (release notes group commits by type)

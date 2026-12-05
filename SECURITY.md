@@ -18,7 +18,7 @@ We aim to acknowledge within 48h and ship a fix within 7 days for high-severity 
 - **JWT (`HS256`)** signed with `SECRET_KEY`. Access token TTL = `ACCESS_TOKEN_EXPIRE_MINUTES` (default 30 min). Refresh token TTL = `REFRESH_TOKEN_EXPIRE_MINUTES` (default 7 days).
 - **Password hashing:** `bcrypt` called directly. Plain passwords never persisted.
 - **Stateless JWT** — no DB session table. `/auth/logout` is a no-op; clients drop their tokens.
-- **API key** — `settings.API_KEY` is checked by the `ValidAPIKey` dependency through the `X-API-Key` header with `secrets.compare_digest()`. No current route depends on it.
+- **API key** — `settings.API_KEY` is checked by the `ValidAPIKey` dependency through the `X-API-Key` header with `secrets.compare_digest()`. Only `PUT`/`DELETE /runtime/api-keys/{engine}` depend on it. The Electron main process holds the key; app screen requests never carry it.
 
 ### Authorization
 

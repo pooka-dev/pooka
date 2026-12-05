@@ -8,13 +8,13 @@ An open-source, local-first AI workspace.
 **AI는 자유롭게, 업무는 나의 방식대로.**<br>
 내 컴퓨터에서 시작하는 오픈소스 AI 업무 공간.
 
-Chat with the Claude Code or Codex account on your computer. Keep source files, recurring checks, and approved documents in the conversation where you use them.
+Chat with the Claude Code, Codex or Antigravity CLI account on your computer, or with your own Anthropic, OpenAI or Google API key. Keep source files, recurring checks, and approved documents in the conversation where you use them.
 
 [Desktop quick start](docs/specs/desktop-runtime.md) · [Current capabilities](docs/specs/README.md) · [Known limitations](docs/known-limitations.md)
 
 ## Install the desktop app
 
-Each stable release on this repository's **Releases** page includes the desktop installers. When a stable release is published, the **Attach desktop installers** workflow builds them from the release tag, runs the installer smoke checks and attaches:
+Each stable release on this repository's **Releases** page includes the desktop installers. When a stable release is published, the **Attach desktop installers** workflow builds them from the release tag, runs the installer smoke checks and attaches the files below. If a release has no installers yet, the workflow has not passed for that tag.
 
 | File | For |
 | --- | --- |
@@ -32,7 +32,7 @@ Each stable release on this repository's **Releases** page includes the desktop 
 
 ### Install a chat runner
 
-pooka chats through a CLI you install and sign in to yourself. The setup guide can start each vendor's official installer in your terminal (**Install in Terminal**, `터미널에서 설치`), or you can run it yourself. None of them needs Node.js or administrator rights.
+pooka chats through a CLI you install and sign in to yourself. The setup guide can start each vendor's official installer in your terminal (**Install in Terminal**, `터미널에서 설치`), or you can run it yourself. None of them needs Node.js or administrator rights. If you cannot install a CLI, choose **Connect with an API key** in the same step. The key stays in the OS keychain, is used for text chat only and is never passed to a CLI.
 
 | Runner | macOS · Linux | Windows (PowerShell) |
 | --- | --- | --- |
@@ -84,7 +84,7 @@ See the [third-party notices](THIRD_PARTY_NOTICES.md) for attribution and distri
 
 ## Start a chat
 
-Install Claude Code or Codex on this computer, then choose **Connect** under **Settings → Runtime** (or in the chat's runner notice) and sign in with your subscription in the browser. Then choose the CLI and effort in the chat composer. [Claude Code setup](https://code.claude.com/docs/en/setup) · [Codex setup](https://developers.openai.com/codex/cli/) · [Supported execution modes](docs/specs/protected-runtime.md)
+Install Claude Code, Codex or Antigravity CLI on this computer, then choose **Connect** under **Settings → Runtime** (Antigravity: **Connect in Terminal**) and sign in with your subscription, or connect a provider API key. Then choose the runner, model and effort in the chat composer. [Claude Code setup](https://code.claude.com/docs/en/setup) · [Codex setup](https://developers.openai.com/codex/cli/) · [Supported execution modes](docs/specs/protected-runtime.md)
 
 See how to [connect a CLI client to the local Archify MCP server](docs/integration.md#local-cli-agents).
 
@@ -114,7 +114,7 @@ catalog reflect the available runtimes. See [ENV_VARS.md](ENV_VARS.md).
 
 | Component | Technology |
 |-----------|-----------|
-| **Backend** | FastAPI + Pydantic v2, installed CLI adapters and PydanticAI document demo |
+| **Backend** | FastAPI + Pydantic v2, installed CLI adapters, PydanticAI API-key runners and document demo |
 | **Generative UI** | A2UI v1.0 — `a2ui-agent-sdk` / `@a2ui/react` |
 | **Documents** | OfficeCLI v1.0.163 (single binary, no Office needed) |
 | **Hancom attachments** | kordoc 4.25.14 on Node.js 20+ |

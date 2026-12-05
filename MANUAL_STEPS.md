@@ -11,8 +11,8 @@
 
 ## Optional model configuration
 
-`make run-demo` uses a scripted model. Chat uses the Claude Code or Codex CLI
-signed in on this computer and needs no provider key
+`make run-demo` uses a scripted model. Chat uses the Claude Code, Codex or Antigravity CLI
+signed in on this computer, or a provider API key connected in the desktop app; no key goes in `.env`
 ([chat runtime](ENV_VARS.md#llm--ai)). Optional document inference uses the
 `DOCUMENT_*` settings in
 [document proposal runtime](ENV_VARS.md#document-proposal-runtime).
@@ -35,10 +35,11 @@ and login from the [local UI](http://127.0.0.1:3000).
   Add the signing certificate's SHA-256 fingerprint as `POOKA_WINDOWS_CERT_SHA256`
   in the source repo's Actions variables. [Actions variables](https://github.com/pooka-dev/pooka/settings/variables/actions)
 - [ ] Merge the download changes into `develop` and run **Production Release**
-  from a canary that includes them to create the stable tag and private draft.
+  from a canary that includes them. It creates the stable tag and publishes the
+  GitHub Release directly.
 - [ ] Build the Mac DMG and Windows EXE from that tag. Sign both installers,
   notarize and staple the DMG, and test both final files. Attach the installers,
-  acceptance records, inventories, and notices to the private draft.
+  acceptance records, inventories, and notices to that stable release.
   [Build and acceptance details](docs/desktop-release.md#build-and-qualify-each-installer)
 - [ ] Run **Publish verified desktop stable** for the tag. After publication,
   open both fixed download links while signed out of GitHub and compare the

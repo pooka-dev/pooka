@@ -1,6 +1,6 @@
 # ADR 0021 · Claude Code의 승인형 페이지 읽기 도구
 
-2026-12-02 · 채택 · [ADR 0002](0002-subscription-cli-chat.md)의 "일반 채팅은 도구 없이 실행" 원칙에 예외 하나를 더한다
+2026-12-02 · 채택 · [ADR 0002](0002-subscription-cli-chat.md)의 "일반 채팅은 도구 없이 실행" 원칙에 예외 하나를 더한다 · 로그인 처리는 [ADR 0025](0025-user-browser-session.md)가 바꿨다
 
 ## 맥락
 
