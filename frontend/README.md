@@ -42,7 +42,7 @@ The UI and API use these settings on different sides of the connection.
   service name. `BACKEND_URL` is the opposite: it is resolved inside the
   container, so a service name is exactly right there.
 
-The demo WebSocket is enabled with `AI_MODEL=demo` in a local or development backend. The Electron bridge supplies the backend loopback port, and the WebKit candidate supplies its own loopback WebSocket origin. [Demo settings](../docs/specs/protected-runtime.md) · [Desktop execution](../docs/specs/desktop-runtime.md)
+The demo WebSocket is enabled with `AI_MODEL=demo` in a local or development backend. The Electron bridge supplies the backend loopback port. [Demo settings](../docs/specs/protected-runtime.md) · [Desktop execution](../docs/specs/desktop-runtime.md)
 
 ## Scripts
 

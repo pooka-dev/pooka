@@ -25,7 +25,7 @@ starting values for local development.
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `SECRET_KEY` | **required in production build** | (local placeholder) | JWT signing key. Rotating invalidates all tokens |
-| `API_KEY` | **required in production build** | (local placeholder) | Shared key checked by `ValidAPIKey` through the `X-API-Key` header. No current route uses it. |
+| `API_KEY` | **required in production build** | (local placeholder) | Shared key checked by `ValidAPIKey` through the `X-API-Key` header. The desktop main process uses it to pass connected provider API keys to `PUT`/`DELETE /runtime/api-keys/{engine}`. |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | optional | `30` | JWT access token lifetime |
 | `REFRESH_TOKEN_EXPIRE_MINUTES` | optional | `10080` | JWT refresh token lifetime (7 days) |
 
@@ -45,7 +45,7 @@ variable to a fresh path when testing migrations or running a second instance.
 |---|---|---|
 | `AI_MODEL` | `cli` | Account-based desktop chat. Developers can explicitly enable the scripted WebSocket demo with `demo` in a local or development environment. |
 
-Sign in to Claude Code or Codex on this computer. The chat composer sends the selected effort to the CLI. Optional document processing endpoints have separate settings below. [Supported chat models](docs/specs/protected-runtime.md)
+Sign in to Claude Code, Codex or Antigravity CLI on this computer, or connect an Anthropic, OpenAI or Google API key in the desktop app. API keys are kept in the OS keychain and are not environment variables. The chat composer sends the selected effort to the CLI. Optional document processing endpoints have separate settings below. [Supported chat models](docs/specs/protected-runtime.md)
 
 ## OfficeCLI document tools
 
@@ -95,9 +95,21 @@ Sign in to Claude Code or Codex on this computer. The chat composer sends the se
 | `PII_LOCAL_TIMEOUT_SECONDS` | optional | `30` | Per request to the local model |
 | `PII_STRICT` | optional | `false` | `true` refuses a turn when the configured tier cannot run; `false` falls back to rules and tells the user |
 | `PII_BLOCK_IMAGES` | optional | `true` | Withhold attached images from the model while PII mode is on (they cannot be masked) |
+| `FILE_PSEUDONYMS_REMOVE_XLSX_PRINTER_SETTINGS` | optional | `true` | Remove printer-settings parts from XLSX pseudonym copies instead of blocking the copy |
+| `DOCUMENT_TEXT_REVIEW_EXPERIMENT` | optional | `off` | Opt-in VeilKit text review for protected documents: `off`, `manual` or `candidates` |
 
-`PII_MODE=local` uses a local detection model. The chat model is selected
-by the selected CLI in ordinary chat.
+`PII_MODE=local` uses a local detection model. In ordinary chat, the selected runner
+(a CLI or a connected API key) supplies the model list.
+
+## Usage statistics
+
+Opt-in per installation ([ADR 0022](docs/adr/0022-opt-in-usage-statistics.md)). Release builds set these from `runtime/analytics.json`, which `desktop/stage.cjs` writes from `POOKA_ANALYTICS_MEASUREMENT_ID` and `POOKA_ANALYTICS_API_SECRET`. Unset means no consent prompt and nothing is sent.
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `ANALYTICS_MEASUREMENT_ID` | optional | — | GA4 measurement ID (`G-…`) |
+| `ANALYTICS_API_SECRET` | optional | — | GA4 Measurement Protocol secret |
+| `ANALYTICS_DEBUG` | optional | `false` | Send to the GA4 validation endpoint instead |
 
 ## Frontend (`frontend/.env.local`)
 

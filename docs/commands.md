@@ -33,6 +33,8 @@ See [desktop behavior](specs/desktop-runtime.md) for launch, tray and data paths
 | `make routes` | Show all registered API routes |
 | `make test` | Run tests with verbose output |
 | `make test-cov` | Run tests with coverage report (HTML + terminal) |
+| `make test-phase1` / `make test-phase2` | Run one phase of the offline backend and frontend phase-mock scenarios |
+| `make test-phase-mocks` | Run both phase-mock suites |
 | `make format` | Auto-format code with ruff |
 | `make lint` | Lint and type-check code (ruff + ty) |
 | `make clean` | Remove cache files (__pycache__, .pytest_cache, etc.) |

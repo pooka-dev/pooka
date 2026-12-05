@@ -20,7 +20,7 @@ make run
 Start the frontend in a second terminal with `cd frontend && bun install && bun dev`.
 Open the [local UI](http://127.0.0.1:3000) or check
 [backend readiness](http://127.0.0.1:8000/api/v1/health/ready).
-For chat, sign in to Claude Code or Codex on the same computer. For a local production frontend
+For chat, sign in to Claude Code, Codex or Antigravity CLI on the same computer. API-key runners are available only in the desktop app. For a local production frontend
 build over HTTP, set `COOKIE_SECURE=false` when starting it on loopback.
 
 ## Data and updates
@@ -44,7 +44,7 @@ single-service helpers for the same stack. See
 [commands](commands.md#local-containers-optional).
 
 The local Compose backend uses the `development-archify` build target for
-diagram testing. The default Docker build and CI use the `release` target,
+diagram testing. The default Docker build and the manually run CI use the `release` target,
 which excludes the Archify renderer and its artwork.
 
 The frontend container uses Node.js and the checked-in npm lockfile. The source-run frontend is available with Bun

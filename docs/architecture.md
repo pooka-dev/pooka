@@ -112,7 +112,7 @@ services, which in turn delegate to repositories.
    [Desktop app session](permissions.md#desktop-app-session).
 
 3. **API Key** -- `ValidAPIKey` checks the `X-API-Key` header with
-   `secrets.compare_digest`. No current route uses it.
+   `secrets.compare_digest`. Only the desktop main process calls the API-key runner routes with it.
 
 ### Roles and access
 

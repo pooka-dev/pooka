@@ -1,7 +1,7 @@
 # 0014 GitHub Releases를 쓰는 데스크톱 설치와 업데이트
 
 - 날짜 2026-11-29
-- 상태 채택 · 첫 공개 안정판 인수 대기
+- 상태 채택 · 첫 공개 안정판 인수 대기 · 2026-12-06 확인: `pooka-dev/pooka`는 공개 저장소가 됐고 **Production Release**가 GitHub Release를 바로 게시한다. 서명 없는 테스트 설치 파일은 [ADR 0020](0020-unsigned-installers-on-releases.md)에 따라 소스 저장소 릴리스에 첨부한다. 서명 설치 파일의 `pooka-downloads` 공개 결정은 유지한다.
 
 ## 맥락
 
@@ -16,3 +16,7 @@
 ## 대안과 영향
 
 별도 S3 버킷과 CDN을 쓰면 호스트와 캐시를 관리해야 한다. GitHub Releases는 파일 보관과 최신 버전 주소를 한곳에서 제공한다. 공개 저장소의 GitHub Pages는 정적 랜딩이 필요할 때 사용할 수 있다. 설치 파일의 전송은 Releases가 담당한다. [GitHub Pages 소개](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages) · [GitHub Releases 한도](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)
+
+## 2026-12-06 서명 공개 보류
+
+서명 자격이 없어 `pooka-downloads`의 서명 설치 파일 공개와 **Publish verified desktop stable**은 보류한다. 그동안 소스 저장소 릴리스의 서명 없는 테스트 설치 파일이 배포 경로다. [서명 없는 배포 유지](0013-local-xlsx-and-stable-release.md#2026-12-06-서명-없는-배포-유지)
