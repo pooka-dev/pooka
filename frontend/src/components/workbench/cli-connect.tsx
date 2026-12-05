@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { useCliAccount } from "@/domain/runtime/use-cli-account";
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { cn } from "@/lib/utils";
+import { AntigravityMethodSelect, type AntigravityMethod } from "./antigravity-login-method";
 import { InstallCommandDetails } from "./runner-install";
 import { Notice, safeLink, type RuntimeInfo } from "./shared";
 
@@ -16,8 +17,8 @@ export function isCliAccount(id: string): id is CliAccountEngine {
   return id === "codex" || id === "claude" || id === "agy";
 }
 
-/** Antigravity CLI has no separate sign-in or sign-out command, so it connects only in the terminal. */
-const terminalOnly = (id: CliAccountEngine) => id === "agy";
+/** Antigravity CLI has no sign-out command; the user signs out in the CLI itself. */
+const signsOutInCli = (id: CliAccountEngine) => id === "agy";
 
 /**
  * Connects one installed CLI to the user's subscription account. The CLI's own sign-in opens the
@@ -32,6 +33,7 @@ export function CliConnect({ runtime, allowDisconnect = false, className }: {
   const account = useCliAccount(runtime.id);
   const [confirming, setConfirming] = useState(false);
   const [code, setCode] = useState("");
+  const [method, setMethod] = useState<AntigravityMethod>("google");
   // After the terminal opens, check the doctor every 5 s: 5 minutes for a sign-in, 10 for an install.
   const [terminal, setTerminal] = useState<{ since: number; install: boolean }>();
   const terminalSince = terminal?.since;
@@ -47,7 +49,9 @@ export function CliConnect({ runtime, allowDisconnect = false, className }: {
   const signInUrl = waiting ? safeLink(login.url) : undefined;
   const installUrl = safeLink(runtime.install_url);
   const unsupported = runtime.protocol === "unsupported";
-  const inApp = !terminalOnly(runtime.id);
+  const agy = runtime.id === "agy";
+  const inApp = !agy || method === "google";
+  const viaTerminal = !agy || method !== "api-key";
   const busy = account.start.isPending || account.cancel.isPending || account.submitCode.isPending
     || account.terminal.isPending || account.install.isPending || account.disconnect.isPending;
   const { recheck } = account;
@@ -83,6 +87,7 @@ export function CliConnect({ runtime, allowDisconnect = false, className }: {
 
   let message: string;
   if (otherWaiting) message = ui("다른 {0} 계정의 로그인이 진행 중입니다.", [runtime.label]);
+  else if (waiting && agy) message = ui("로그인 페이지에서 Google 계정으로 로그인한 뒤 표시된 코드를 붙여넣으세요.");
   else if (waiting) message = ui("브라우저에서 {0} 로그인을 마치면 자동으로 연결됩니다.", [runtime.label]);
   else if (runtime.available) message = ui("계정 연결됨");
   else if (installing) message = ui("터미널에서 {0} 설치를 마치면 자동으로 확인합니다.", [runtime.label]);
@@ -91,8 +96,26 @@ export function CliConnect({ runtime, allowDisconnect = false, className }: {
   else if (login?.state === "failed" && login.detail) message = ui(login.detail);
   else message = ui("{0} 계정 연결이 필요합니다.", [runtime.label]);
 
+  const codeForm = (
+    <form className="text-meta mt-1 flex min-w-0 flex-wrap items-center gap-2" onSubmit={(event) => {
+      event.preventDefault();
+      const value = code.trim();
+      if (value) account.submitCode.mutate(value, { onSuccess: () => setCode("") });
+    }}>
+      <Input aria-label={ui("로그인 코드")} value={code} autoComplete="off" spellCheck={false}
+        placeholder={agy ? ui("코드 또는 도착한 페이지 주소") : undefined}
+        className="h-8 w-56 max-w-full" onChange={(event) => setCode(event.target.value)} />
+      <Button type="submit" size="compact" variant="outline" disabled={!code.trim() || busy}>
+        {ui("코드 보내기")}
+      </Button>
+    </form>
+  );
+
   return (
     <div className={cn("text-body min-w-0 space-y-1", className)}>
+      {agy && installed && !runtime.available && !waiting && !otherWaiting && terminalSince === undefined && (
+        <AntigravityMethodSelect value={method} onChange={setMethod} disabled={busy} />
+      )}
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <span role="status" className="min-w-0 wrap-anywhere">{message}</span>
         {otherWaiting ? (
@@ -112,7 +135,7 @@ export function CliConnect({ runtime, allowDisconnect = false, className }: {
             </Button>
           </>
         ) : runtime.available ? (
-          allowDisconnect && !added && (inApp ? (
+          allowDisconnect && !added && (!signsOutInCli(runtime.id) ? (
             <Button ref={disconnectButton} type="button" size="compact" variant="ghost" disabled={busy}
               onClick={() => { account.disconnect.reset(); setConfirming(true); }}>
               {ui("연결 해제")}
@@ -128,7 +151,7 @@ export function CliConnect({ runtime, allowDisconnect = false, className }: {
                 {login?.state === "failed" ? ui("다시 연결") : ui("{0} 연결", [runtime.label])}
               </Button>
             )}
-            {!added && <Button type="button" size="compact" variant={inApp ? "ghost" : "outline"} disabled={busy}
+            {!added && viaTerminal && <Button type="button" size="compact" variant={inApp ? "ghost" : "outline"} disabled={busy}
               title={ui("운영체제 터미널을 열고 {0}의 공식 로그인 명령을 실행합니다.", [runtime.label])}
               onClick={() => account.terminal.mutate(undefined, {
                 onSuccess: () => setTerminal({ since: Date.now(), install: false }),
@@ -169,19 +192,11 @@ export function CliConnect({ runtime, allowDisconnect = false, className }: {
       {waiting && runtime.id === "claude" && !(allowDisconnect && added) && (
         <details className="text-meta">
           <summary className="cursor-pointer">{ui("브라우저에 로그인 코드가 표시되나요?")}</summary>
-          <form className="mt-1 flex min-w-0 flex-wrap items-center gap-2" onSubmit={(event) => {
-            event.preventDefault();
-            const value = code.trim();
-            if (value) account.submitCode.mutate(value, { onSuccess: () => setCode("") });
-          }}>
-            <Input aria-label={ui("로그인 코드")} value={code} autoComplete="off" spellCheck={false}
-              className="h-8 w-56 max-w-full" onChange={(event) => setCode(event.target.value)} />
-            <Button type="submit" size="compact" variant="outline" disabled={!code.trim() || busy}>
-              {ui("코드 보내기")}
-            </Button>
-          </form>
+          {codeForm}
         </details>
       )}
+      {/* Antigravity's sign-in page always shows a code instead of returning to the CLI. */}
+      {waiting && agy && !(allowDisconnect && added) && codeForm}
       {!confirming && <Notice error={account.error} />}
       <ConfirmDialog
         open={confirming}

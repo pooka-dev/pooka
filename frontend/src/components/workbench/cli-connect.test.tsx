@@ -139,21 +139,62 @@ it("opens the terminal sign-in and checks the runtime again until it connects", 
   }
 });
 
-it("connects Antigravity CLI only through the terminal and leaves its sign-out to the CLI", async () => {
-  vi.spyOn(apiClient, "get").mockResolvedValue({ ...status("idle"), engine: "agy" });
-  const post = vi.spyOn(apiClient, "post").mockResolvedValue({ ...status("idle"), engine: "agy" });
-  const agy = { ...codex({ label: "Antigravity CLI" }), id: "agy" as const };
-  const { unmount } = render(
+const agy = { ...codex({ label: "Antigravity CLI" }), id: "agy" as const };
+const agyLogin = "/workbench/runtime/cli-accounts/agy/login";
+const googleSignIn = "https://accounts.google.com/o/oauth2/auth?client_id=app&state=abc";
+
+it("signs Antigravity CLI in with Google in the app through a pasted code", async () => {
+  const replies = [{ ...status("idle"), engine: "agy" as const }];
+  const waiting = { ...status("waiting", googleSignIn), engine: "agy" as const };
+  vi.spyOn(apiClient, "get").mockImplementation(async () => replies.shift() ?? waiting);
+  const post = vi.spyOn(apiClient, "post").mockResolvedValue(waiting);
+  render(
     <QueryClientProvider client={new QueryClient()}>
       <CliConnect runtime={agy} allowDisconnect />
     </QueryClientProvider>,
   );
   expect(await screen.findByText("Antigravity CLI 계정 연결이 필요합니다.")).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "로그인 방식" })).toHaveValue("google");
+  fireEvent.click(screen.getByRole("button", { name: "Antigravity CLI 연결" }));
+
+  await waitFor(() => expect(post).toHaveBeenCalledWith(agyLogin));
+  expect(await screen.findByText("로그인 페이지에서 Google 계정으로 로그인한 뒤 표시된 코드를 붙여넣으세요.")).toBeVisible();
+  expect(screen.getByRole("link", { name: "로그인 페이지 열기" })).toHaveAttribute("href", googleSignIn);
+  expect(screen.queryByRole("combobox", { name: "로그인 방식" })).toBeNull();
+  fireEvent.change(screen.getByRole("textbox", { name: "로그인 코드" }), { target: { value: " 4/0Ab-code " } });
+  fireEvent.click(screen.getByRole("button", { name: "코드 보내기" }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith(`${agyLogin}/code`, { code: "4/0Ab-code" }));
+});
+
+it("sends a Google Cloud sign-in to the terminal and a Gemini API key to the Google API runner", async () => {
+  vi.spyOn(apiClient, "get").mockResolvedValue({ ...status("idle"), engine: "agy" });
+  const post = vi.spyOn(apiClient, "post").mockResolvedValue({ ...status("idle"), engine: "agy" });
+  const { unmount } = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CliConnect runtime={agy} allowDisconnect />
+    </QueryClientProvider>,
+  );
+  const method = await screen.findByRole("combobox", { name: "로그인 방식" });
+  fireEvent.change(method, { target: { value: "cloud" } });
   expect(screen.queryByRole("button", { name: "Antigravity CLI 연결" })).toBeNull();
+  expect(screen.getByText(/Use a Google Cloud project/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "터미널에서 연결" }));
   await waitFor(() => expect(post).toHaveBeenCalledWith("/workbench/runtime/cli-accounts/agy/terminal"));
   unmount();
 
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CliConnect runtime={agy} allowDisconnect />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(await screen.findByRole("combobox", { name: "로그인 방식" }), { target: { value: "api-key" } });
+  expect(screen.getByText(/Gemini API 키는 Antigravity CLI에 넘기지 않습니다/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Antigravity CLI 연결" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "터미널에서 연결" })).toBeNull();
+});
+
+it("leaves Antigravity CLI's sign-out to the CLI", async () => {
+  vi.spyOn(apiClient, "get").mockResolvedValue({ ...status("idle"), engine: "agy" });
   render(
     <QueryClientProvider client={new QueryClient()}>
       <CliConnect runtime={{ ...agy, available: true, auth: "configured" }} allowDisconnect />

@@ -102,4 +102,5 @@ class ApiKeyInput(BaseModel):
 
 class CliLoginCode(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    code: str = Field(min_length=1, max_length=512)
+    # Antigravity also takes the full address of the page the sign-in lands on.
+    code: str = Field(min_length=1, max_length=2048)
