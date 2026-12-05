@@ -1,4 +1,4 @@
-"""Connecting the device's Claude Code and Codex accounts through each CLI's own sign-in."""
+"""Connecting the device's Claude Code, Codex and Antigravity accounts through each CLI's own sign-in."""
 
 import asyncio
 import os
@@ -17,6 +17,20 @@ from app.services.protected_runtime import cli_account
 from app.services.protected_runtime.cli_account import CliAccountService, sign_in_url
 
 SIGN_IN = "https://auth.openai.com/oauth/authorize?client_id=app&state=abc"
+GOOGLE_SIGN_IN = (
+    "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=app"
+    "&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&state=abc"
+)
+# The prompts `agy acp --login` 1.5.25 printed before it read the code (seen 2026-12-06).
+AGY_LOGIN = r"""echo "$@" > {record}
+printf 'Open this link in a browser to log in with Google:\n\n  %s\n\n' '{url}'
+printf 'Then paste the authorization code, or the full URL of the page you land on, and press Enter: '
+read code
+echo "$code" >> {record}
+case "$code" in https://antigravity.google/*|good-code) exit 0 ;; esac
+echo "couldn't log in: token exchange failed"
+exit 1
+"""
 
 
 @pytest.fixture
@@ -52,6 +66,10 @@ async def settled(service: CliAccountService, engine, state: str) -> None:
             "https://claude.ai/oauth/authorize?code=true",
         ),
         ("claude", SIGN_IN, None),
+        ("agy", f"Open this link to log in with Google:\n\n  {GOOGLE_SIGN_IN}\n", GOOGLE_SIGN_IN),
+        ("agy", "https://accounts.google.com.example.net/o/oauth2/auth", None),
+        ("agy", "https://antigravity.google/oauth-callback?code=x", None),
+        ("agy", SIGN_IN, None),
     ],
 )
 def test_sign_in_url_keeps_only_the_vendor_sign_in_page(engine, output, expected) -> None:
@@ -269,3 +287,90 @@ async def test_the_terminal_button_runs_only_the_official_sign_in(
     monkeypatch.setattr(cli_account.subprocess, "Popen", broken)
     with pytest.raises(ExternalServiceError):
         await CliAccountService().open_terminal("codex")
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("logins")
+async def test_antigravity_signs_in_with_google_through_a_pasted_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = tmp_path / "record"
+    fake_cli(tmp_path, monkeypatch, AGY_LOGIN.format(record=record, url=GOOGLE_SIGN_IN))
+    service = CliAccountService()
+
+    assert (await service.start_login("agy")).state == "waiting"
+    async with asyncio.timeout(5):
+        while service.status("agy").url is None:
+            await asyncio.sleep(0.02)
+    assert service.status("agy").url == GOOGLE_SIGN_IN
+    with pytest.raises(ValidationError):
+        await service.submit_code("agy", "code with spaces")
+    with pytest.raises(ValidationError):
+        await service.submit_code("agy", "code\x1b[2K")
+
+    landed = "https://antigravity.google/oauth-callback?state=abc&code=4/0Ab-x&scope=email%20openid"
+    await service.submit_code("agy", f"  {landed}  ")
+
+    await settled(service, "agy", "connected")
+    assert record.read_text().splitlines() == ["acp --login", landed]
+    assert service.status("agy").url is None
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("logins")
+async def test_a_rejected_antigravity_code_asks_to_connect_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = tmp_path / "record"
+    fake_cli(tmp_path, monkeypatch, AGY_LOGIN.format(record=record, url=GOOGLE_SIGN_IN))
+    service = CliAccountService()
+    await service.start_login("agy")
+    await service.submit_code("agy", "bogus")
+    await settled(service, "agy", "failed")
+    assert (
+        service.status("agy").detail
+        == "Antigravity CLI 로그인을 마치지 못했습니다. 다시 연결하세요."
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("logins")
+async def test_a_sign_in_link_split_across_reads_is_shown_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head, tail = GOOGLE_SIGN_IN[:60], GOOGLE_SIGN_IN[60:]
+    fake_cli(
+        tmp_path,
+        monkeypatch,
+        f"printf '  %s' '{head}'\nsleep 0.5\nprintf '%s\\n' '{tail}'\nsleep 30\n",
+    )
+    service = CliAccountService()
+    await service.start_login("agy")
+    async with asyncio.timeout(5):
+        while service.status("agy").url is None:
+            await asyncio.sleep(0.02)
+    assert service.status("agy").url == GOOGLE_SIGN_IN
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("logins")
+async def test_the_code_route_takes_a_full_landing_page_address(
+    client: AsyncClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = tmp_path / "record"
+    fake_cli(tmp_path, monkeypatch, AGY_LOGIN.format(record=record, url=GOOGLE_SIGN_IN))
+    app.dependency_overrides[get_current_user] = lambda: MagicMock(id=uuid4())
+    try:
+        started = await client.post("/api/v1/runtime/cli-accounts/agy/login")
+        assert started.json()["state"] == "waiting"
+        too_long = await client.post(
+            "/api/v1/runtime/cli-accounts/agy/login/code", json={"code": "x" * 2049}
+        )
+        assert too_long.status_code == 422
+        landed = "https://antigravity.google/oauth-callback?code=" + "x" * 900
+        sent = await client.post(
+            "/api/v1/runtime/cli-accounts/agy/login/code", json={"code": landed}
+        )
+        assert sent.status_code == 200
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)

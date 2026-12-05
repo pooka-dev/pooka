@@ -139,9 +139,7 @@ async def test_a_tool_step_another_model_or_a_failed_turn_ends_the_run(
 
 
 @pytest.mark.anyio
-async def test_antigravity_connects_only_through_the_terminal() -> None:
-    with pytest.raises(ValidationError):
-        await CliAccountService().start_login("agy")
+async def test_antigravity_sign_out_stays_in_the_cli() -> None:
     with pytest.raises(ValidationError):
         await CliAccountService().logout("agy")
 

@@ -1,4 +1,4 @@
-"""Connect and disconnect the device's Claude Code and Codex accounts from the app.
+"""Connect and disconnect the device's Claude Code, Codex and Antigravity CLI accounts from the app.
 
 POOKA starts each CLI's own sign-in command. The CLI opens the user's browser and keeps its
 credentials in its usual place, so POOKA never reads or stores the tokens.
@@ -30,6 +30,8 @@ _OUTPUT_LIMIT = 64 * 1024
 _LOGIN_ARGS: dict[CliEngine, tuple[str, ...]] = {
     "codex": ("login",),
     "claude": ("auth", "login", "--claudeai"),
+    # Google account sign-in: prints a link and reads the code the callback page shows from stdin.
+    "agy": ("acp", "--login"),
 }
 _LOGOUT_ARGS: dict[CliEngine, tuple[str, ...]] = {
     "codex": ("logout",),
@@ -41,7 +43,10 @@ _SIGN_IN_HOSTS: dict[CliEngine, frozenset[str]] = {
     "claude": frozenset(
         {"claude.ai", "claude.com", "platform.claude.com", "console.anthropic.com"}
     ),
+    "agy": frozenset({"accounts.google.com"}),
 }
+# CLIs whose sign-in waits for a code the user pastes from the sign-in page.
+_CODE_ENGINES: frozenset[CliEngine] = frozenset({"claude", "agy"})
 _URL = re.compile(r"https://[^\s\"'<>\x1b]+")
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _LABELS: dict[CliEngine, str] = {
@@ -67,10 +72,11 @@ def _account_environment(engine: CliEngine, account: str | None) -> dict[str, st
     return environment
 
 
-def _terminal_only(engine: CliEngine) -> None:
-    if engine == "agy":
+def _no_logout_command(engine: CliEngine) -> None:
+    if engine not in _LOGOUT_ARGS:
         raise ValidationError(
-            message="Antigravity CLI는 터미널에서 연결하세요.", details={"engine": engine}
+            message="Antigravity CLI의 로그인 해제는 Antigravity CLI에서 직접 하세요.",
+            details={"engine": engine},
         )
 
 
@@ -178,8 +184,12 @@ _LOGINS: dict[CliEngine, _Login] = {}
 _STARTING: dict[CliEngine, asyncio.Lock] = {}
 
 
-def sign_in_url(engine: CliEngine, output: str) -> str | None:
-    for match in _URL.finditer(_ANSI.sub("", output)):
+def sign_in_url(engine: CliEngine, output: str, *, partial: bool = False) -> str | None:
+    """The vendor sign-in link in ``output``; with ``partial``, a link may still be arriving."""
+    text = _ANSI.sub("", output)
+    for match in _URL.finditer(text):
+        if partial and match.end() == len(text):
+            continue
         url = match.group(0).rstrip(".,;)")
         parts = urlsplit(url)
         if parts.hostname in _SIGN_IN_HOSTS[engine] and not parts.username and not parts.password:
@@ -210,7 +220,7 @@ async def _watch(engine: CliEngine, login: _Login) -> None:
             if len(output) < _OUTPUT_LIMIT:
                 output.extend(chunk[: _OUTPUT_LIMIT - len(output)])
                 if login.url is None:
-                    login.url = sign_in_url(engine, output.decode(errors="replace"))
+                    login.url = sign_in_url(engine, output.decode(errors="replace"), partial=True)
 
     reader = asyncio.create_task(read())
     try:
@@ -301,7 +311,6 @@ class CliAccountService:
             return await self._start_login(engine, account)
 
     async def _start_login(self, engine: CliEngine, account: str | None) -> CliAccountStatus:
-        _terminal_only(engine)
         env = _account_environment(engine, account)
         current = _LOGINS.get(engine)
         if current is not None and current.state == "waiting" and current.account == account:
@@ -338,12 +347,13 @@ class CliAccountService:
         login = _LOGINS.get(engine)
         value = code.strip()
         if (
-            engine != "claude"
+            engine not in _CODE_ENGINES
             or login is None
             or login.state != "waiting"
             or login.proc.stdin is None
             or not value
             or any(ch.isspace() for ch in value)
+            or not value.isprintable()
         ):
             raise ValidationError(
                 message="로그인 코드를 보낼 수 없습니다. 연결을 다시 시작하세요.",
@@ -384,7 +394,7 @@ class CliAccountService:
         return _status(engine)
 
     async def logout(self, engine: CliEngine, account: str | None = None) -> CliAccountStatus:
-        _terminal_only(engine)
+        _no_logout_command(engine)
         env = _account_environment(engine, account)
         binary = _executable(engine)
         await _cancel(engine, account)

@@ -390,9 +390,7 @@ async def _cli(
                 base.models = await _model_catalog("agy", path)
             except (LocalCliError, TimeoutError):
                 base.auth = "not_configured"
-                base.detail = (
-                    "Antigravity CLI 계정 연결이 필요합니다. 터미널에서 연결을 눌러 로그인하세요."
-                )
+                base.detail = "Antigravity CLI 계정 연결이 필요합니다. 연결을 눌러 Google 계정으로 로그인하세요."
                 return base
             base.auth = "configured"
             base.model = next((model.id for model in base.models if model.default), None)
