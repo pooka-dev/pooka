@@ -816,6 +816,16 @@ function waitForExit(pid) {
   }, `runtime child ${pid} should exit`);
 }
 
+// A profile without finished onboarding opens the setup guide beside the chat once.
+// The workspace layout checks below expect only the room, chat, preview and file panes.
+async function closeSetupGuide(page, { required }) {
+  const guide = page.getByRole("complementary", { name: "시작 가이드", exact: true });
+  if (required) await guide.waitFor({ timeout: 30000 });
+  else if (!(await guide.isVisible())) return;
+  await guide.getByRole("button", { name: "시작 가이드 닫기", exact: true }).click();
+  await guide.waitFor({ state: "hidden" });
+}
+
 async function checkChatControls(page) {
   const settings = page.getByRole("button", { name: /실행기 설정/ });
   await settings.waitFor();
@@ -1243,6 +1253,7 @@ test(
         }
         await page.locator('html[lang="ko"]').waitFor();
         await page.getByRole("button", { name: "문서 작업 열기" }).first().waitFor();
+        await closeSetupGuide(page, { required: launch === 0 });
         if (launch === 0 && !source) await checkRuntimeDiagnostics(app, page, root);
         await checkChatControls(page);
         if (launch === 0) {

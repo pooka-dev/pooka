@@ -126,7 +126,12 @@ async function main(output, executablePath) {
     const port = await workspacePort(page);
     const cookies = page.getByRole("button", { name: "선택 쿠키 거부" });
     if (await cookies.isVisible()) await cookies.click();
-    await page.getByRole("button", { name: roomTitle, exact: true }).click({ timeout: 20_000 });
+    const room = page.getByRole("button", { name: roomTitle, exact: true });
+    // A new profile opens the setup guide beside the chat once; close it so the room list keeps its place.
+    const closeGuide = page.getByRole("button", { name: "시작 가이드 닫기", exact: true });
+    await room.or(closeGuide).first().waitFor({ timeout: 20_000 });
+    if (await closeGuide.isVisible()) await closeGuide.click();
+    await room.click({ timeout: 20_000 });
     return port;
   }
 
