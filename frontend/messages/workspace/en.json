@@ -1708,5 +1708,21 @@
   "읽지 않고 계속": "Continue without it",
   "ego lite에 없는 프로필 ({0})": "Profile missing from ego lite ({0})",
   "Chrome은 창 없이 읽고, 로그인이 필요한 페이지를 만나면 그때만 POOKA 전용 Chrome 창을 띄웁니다. 미리 로그인해 두려면 아래에서 창을 여세요. 새 예약과 에이전트 읽기는 이 프로필을 씁니다.": "Chrome reads without a window and opens POOKA's own Chrome window only when a page needs a sign-in. To sign in ahead of time, open the window below. New schedules and agent reads use this profile.",
-  "Chrome 업무 프로필 (창 없이 읽기)": "Chrome work profile (reads without a window)"
+  "Chrome 업무 프로필 (창 없이 읽기)": "Chrome work profile (reads without a window)",
+  "시작 가이드 닫기": "Close setup guide",
+  "실행기 연결": "Connect a runner",
+  "터미널에서 설치": "Install in Terminal",
+  "터미널에서 업데이트": "Update in Terminal",
+  "터미널에서 {0} 설치를 마치면 자동으로 확인합니다.": "Finish installing {0} in Terminal; pooka checks again automatically.",
+  "운영체제 터미널을 열고 {0}의 공식 설치 명령을 보여 줍니다. 실행 전에 터미널에서 확인합니다.": "Opens your terminal with the official {0} installer. You confirm it there before it runs.",
+  "설치 명령 보기": "Show install command",
+  "설치 명령 복사": "Copy install command",
+  "설치 명령 복사됨": "Install command copied",
+  "터미널에 붙여 넣어 실행하면 POOKA가 설치를 자동으로 확인합니다.": "Paste it into a terminal and run it; pooka checks for the install automatically.",
+  "Claude Code가 설치되어 있지 않습니다. 터미널에서 설치를 누르거나 설치 명령을 실행한 뒤 다시 점검하세요.": "Claude Code is not installed. Choose Install in Terminal or run the install command, then check again.",
+  "Codex CLI가 설치되어 있지 않습니다. 터미널에서 설치를 누르거나 설치 명령을 실행한 뒤 다시 점검하세요.": "Codex CLI is not installed. Choose Install in Terminal or run the install command, then check again.",
+  "Antigravity CLI가 설치되어 있지 않습니다. 터미널에서 설치를 누르거나 설치 명령을 실행한 뒤 다시 점검하세요.": "Antigravity CLI is not installed. Choose Install in Terminal or run the install command, then check again.",
+  "터미널에서 {0} 설치와 첫 설정을 마치면 자동으로 확인합니다.": "Finish installing {0} in Terminal and its first-run setup; pooka checks again automatically.",
+  "ego lite가 설치되어 있지 않습니다. 터미널에서 설치한 뒤 ego lite 첫 설정을 마치고 다시 점검하세요.": "ego lite is not installed. Install it in Terminal, finish ego lite's first-run setup, then check again.",
+  "ego lite가 설치되어 있지 않습니다. 공식 안내에서 내려받아 첫 설정을 마친 뒤 다시 점검하세요.": "ego lite is not installed. Download it from the official page, finish its first-run setup, then check again."
 }

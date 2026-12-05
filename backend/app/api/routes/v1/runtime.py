@@ -4,7 +4,7 @@ from collections.abc import AsyncGenerator
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Query, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.types import Receive, Scope, Send
@@ -39,6 +39,7 @@ from app.services.protected_runtime import (
     cli_history,
     discover,
     forget_alias,
+    open_installer,
     probe_models,
     read_aliases,
     read_cli_preferences,
@@ -129,6 +130,17 @@ async def submit_cli_login_code(engine: CliEngine, body: CliLoginCode, user: Cur
 @router.post("/cli-accounts/{engine}/terminal", response_model=CliAccountStatus)
 async def open_cli_terminal(engine: CliEngine, user: CurrentUser) -> Any:
     return await CliAccountService().open_terminal(engine)
+
+
+@router.post("/cli-accounts/{engine}/install", response_model=CliAccountStatus)
+async def open_cli_install(engine: CliEngine, user: CurrentUser) -> Any:
+    return await CliAccountService().open_install_terminal(engine)
+
+
+@router.post("/installers/ego-lite", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
+async def open_ego_lite_install(user: CurrentUser) -> None:
+    """Open the terminal on ego lite's official macOS installer, which the user confirms there."""
+    await open_installer("ego-lite")
 
 
 @router.delete("/cli-accounts/{engine}/login", response_model=CliAccountStatus)

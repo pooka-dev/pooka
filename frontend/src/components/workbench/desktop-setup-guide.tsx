@@ -3,6 +3,7 @@
 import { MonitorBrowserSelect, type MonitorBrowser } from "./monitor-browser";
 import { BrowserProfileSettings } from "./browser-profiles";
 import { CliConnect, isCliAccount } from "./cli-connect";
+import { EgoLiteInstall } from "./runner-install";
 import { UsageStatisticsNote } from "@/components/settings/usage-statistics";
 import { useAnalytics } from "@/domain/analytics/use-analytics";
 import { apiClient } from "@/lib/api-client";
@@ -167,6 +168,14 @@ function SetupGuideSteps({ user, initialStep = "runner", focusOnStart = false, s
               <div key={row.id} className="text-body flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 <strong>{row.label}</strong>
                 <CliConnect runtime={{ ...row, id: row.id }} className="flex-1" />
+              </div>
+            );
+          }
+          if (row.id === "ego-lite") {
+            return (
+              <div key={row.id} className="text-body flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <strong>{row.label}</strong>
+                <EgoLiteInstall runtime={row} />
               </div>
             );
           }

@@ -27,6 +27,11 @@ export function openCliTerminal(engine: CliAccountEngine) {
   return apiClient.post<CliAccountStatus>(`/workbench/runtime/cli-accounts/${engine}/terminal`);
 }
 
+/** Opens the terminal on the vendor's official installer, which asks the user before it runs. */
+export function openCliInstall(engine: CliAccountEngine) {
+  return apiClient.post<CliAccountStatus>(`/workbench/runtime/cli-accounts/${engine}/install`);
+}
+
 export function disconnectCliAccount(engine: CliAccountEngine) {
   return apiClient.delete<CliAccountStatus>(`/workbench/runtime/cli-accounts/${engine}`);
 }

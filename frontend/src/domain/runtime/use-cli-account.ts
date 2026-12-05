@@ -6,6 +6,7 @@ import {
   cancelCliLogin,
   disconnectCliAccount,
   readCliLogin,
+  openCliInstall,
   openCliTerminal,
   startCliLogin,
   submitCliLoginCode,
@@ -49,6 +50,7 @@ export function useCliAccount(engine: CliAccountEngine) {
     onSuccess: store,
   });
   const terminal = useMutation({ mutationFn: () => openCliTerminal(engine), onSuccess: store });
+  const install = useMutation({ mutationFn: () => openCliInstall(engine), onSuccess: store });
   const disconnect = useMutation({
     mutationFn: () => disconnectCliAccount(engine),
     onSuccess: async (data) => {
@@ -63,12 +65,13 @@ export function useCliAccount(engine: CliAccountEngine) {
   );
   return {
     status: status.data,
-    error: start.error ?? cancel.error ?? submitCode.error ?? terminal.error ?? disconnect.error
-      ?? status.error,
+    error: start.error ?? cancel.error ?? submitCode.error ?? terminal.error ?? install.error
+      ?? disconnect.error ?? status.error,
     start,
     cancel,
     submitCode,
     terminal,
+    install,
     recheck,
     disconnect,
   };

@@ -30,6 +30,20 @@ Each stable release on this repository's **Releases** page includes the desktop 
 
 [Installation and updates](docs/specs/desktop-runtime.md#설치-파일과-업데이트) · [Release workflow](docs/desktop-release.md#unsigned-test-installers-on-each-stable-release)
 
+### Install a chat runner
+
+pooka chats through a CLI you install and sign in to yourself. The setup guide can start each vendor's official installer in your terminal (**Install in Terminal**, `터미널에서 설치`), or you can run it yourself. None of them needs Node.js or administrator rights.
+
+| Runner | macOS · Linux | Windows (PowerShell) |
+| --- | --- | --- |
+| Claude Code | `curl -fsSL https://claude.ai/install.sh \| bash` | `irm https://claude.ai/install.ps1 \| iex` |
+| Codex CLI | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | `irm https://chatgpt.com/codex/install.ps1 \| iex` |
+| Antigravity CLI | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | `irm https://antigravity.google/cli/install.ps1 \| iex` |
+
+Web schedules recommend the ego lite browser. On macOS the guide installs it the same way from its official script (`curl -fsSL https://raw.githubusercontent.com/citrolabs/ego-lite/main/skills/ego-browser/scripts/install.sh | sh`); on Windows, download it from [lite.ego.app](https://lite.ego.app/). Finish ego lite's first-run setup so it registers the `ego-browser` command.
+
+The same commands, with a confirmation prompt, are in [`install-runner.sh`](backend/app/services/protected_runtime/runner_install/install-runner.sh) and [`install-runner.ps1`](backend/app/services/protected_runtime/runner_install/install-runner.ps1). pooka finds the new CLI without a restart; then choose **Connect** (`연결`) to sign in.
+
 ## From an HWPX notice to an approved Excel copy
 
 A sample Korean supplier notice changes the quote amount from **12,000 to 15,000**. Open **Document work** (`문서 작업`) beside the chat, choose the notice as the source for `Sheet1!B4`, review the proposed change, and approve a new workbook version. The chat keeps a status card for the same work, so you can see what is waiting without leaving the conversation. This example runs locally without a model account. [Try the same example](docs/specs/document-review.md#예제-실행)

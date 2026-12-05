@@ -21,6 +21,7 @@ from app.core.exceptions import ExternalServiceError, ValidationError
 from app.schemas.runtime import CliAccountStatus, CliEngine
 from app.services.analytics import track
 from app.services.protected_runtime.executables import resolve_cli
+from app.services.protected_runtime.installers import SCRIPTS, InstallTarget, can_install
 from pipeline.runtime import cli_environment
 
 LOGIN_TIMEOUT = 600.0
@@ -63,8 +64,13 @@ def _terminal_only(engine: CliEngine) -> None:
         )
 
 
-def _terminal_command(binary: str, args: tuple[str, ...]) -> list[str]:
-    """Open the platform terminal running one fixed sign-in command."""
+def _terminal_command(
+    binary: str,
+    args: tuple[str, ...],
+    *,
+    done: str = "로그인을 마쳤으면 이 창을 닫고 POOKA로 돌아가세요.",
+) -> list[str]:
+    """Open the platform terminal running one fixed command."""
     if sys.platform == "darwin":
         script = tempfile.NamedTemporaryFile(  # noqa: SIM115 - Terminal reads it after we return.
             "w", prefix="pooka-connect-", suffix=".command", delete=False, encoding="utf8"
@@ -74,16 +80,77 @@ def _terminal_command(binary: str, args: tuple[str, ...]) -> list[str]:
                 "#!/bin/zsh\n"
                 f"rm -f {shlex.quote(script.name)}\n"
                 f"{shlex.join([binary, *args])}\n"
-                "echo\necho '로그인을 마쳤으면 이 창을 닫고 POOKA로 돌아가세요.'\n"
+                f"echo\necho {shlex.quote(done)}\n"
             )
         os.chmod(script.name, 0o700)
         return ["/usr/bin/open", "-a", "Terminal", script.name]
     if sys.platform == "win32":
-        return ["cmd.exe", "/c", "start", "POOKA", "cmd.exe", "/k", binary, *args]
+        return ["cmd.exe", "/k", binary, *args]
     terminal = shutil.which("x-terminal-emulator") or shutil.which("gnome-terminal")
     if not terminal:
         raise ExternalServiceError(message="이 기기에서 열 수 있는 터미널을 찾지 못했습니다.")
     return [terminal, "--", binary, *args]
+
+
+def _install_command(target: InstallTarget) -> list[str]:
+    """Open the terminal on the bundled script, which shows the official installer and asks first."""
+    if not can_install(target):
+        raise ValidationError(
+            message="이 운영체제에서는 앱에서 설치할 수 없습니다. 공식 안내에서 내려받으세요.",
+            details={"target": target},
+        )
+    if sys.platform == "win32":
+        script = str(SCRIPTS / "install-runner.ps1")
+        return [
+            "powershell.exe",
+            "-NoProfile",
+            "-NoExit",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            script,
+            "-Runner",
+            target,
+        ]
+    return _terminal_command(
+        "/bin/sh", (str(SCRIPTS / "install-runner.sh"), target), done="이 창을 닫아도 됩니다."
+    )
+
+
+def _launch(command: list[str]) -> None:
+    """Start a terminal command without waiting for the user to finish in it."""
+    if sys.platform == "win32":
+        # A new console window, started directly so no path passes through cmd.exe's `start` parsing.
+        subprocess.Popen(
+            command,
+            env=cli_environment(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10),
+        )
+        return
+    subprocess.run(
+        command,
+        env=cli_environment(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=15,
+        check=True,
+    )
+
+
+async def open_installer(target: InstallTarget) -> None:
+    """Run the vendor's official installer in the user's terminal, after the user confirms there."""
+    command = _install_command(target)
+    try:
+        await asyncio.to_thread(_launch, command)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ExternalServiceError(
+            message="터미널을 열지 못했습니다. 설치 명령을 복사해 터미널에서 직접 실행하세요.",
+            details={"target": target},
+        ) from exc
 
 
 @dataclass
@@ -266,22 +333,17 @@ class CliAccountService:
         binary = _executable(engine)
         await _cancel(engine)
         try:
-            command = _terminal_command(binary, _TERMINAL_ARGS[engine])
-            await asyncio.to_thread(
-                subprocess.run,
-                command,
-                env=cli_environment(),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=15,
-                check=True,
-            )
+            await asyncio.to_thread(_launch, _terminal_command(binary, _TERMINAL_ARGS[engine]))
         except (OSError, subprocess.SubprocessError) as exc:
             raise ExternalServiceError(
                 message="터미널을 열지 못했습니다. 터미널에서 직접 로그인하세요.",
                 details={"engine": engine},
             ) from exc
+        return _status(engine)
+
+    async def open_install_terminal(self, engine: CliEngine) -> CliAccountStatus:
+        await _cancel(engine)
+        await open_installer(engine)
         return _status(engine)
 
     async def cancel_login(self, engine: CliEngine) -> CliAccountStatus:

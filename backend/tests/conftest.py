@@ -147,3 +147,11 @@ def _isolated_office_workspaces(tmp_path_factory, monkeypatch):
     yield
     facade.get_office_service.cache_clear()
     diagram_facade.get_diagram_service.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _fixed_cli_search_path(monkeypatch):
+    """A missing CLI must not make tests read the developer's login shell or change PATH."""
+    from pipeline.runtime import executables
+
+    monkeypatch.setattr(executables, "refresh_search_path", lambda: False)

@@ -12,7 +12,8 @@ test("a desktop profile sets up its agent and browser before finishing the guide
   await page.route("**/api/workbench/runtime/doctor", route => route.fulfill({ json: {
     priorities: { chat: [], document: [], web: [] },
     runtimes: [
-      { id: "claude", label: "Claude Code", installed: false, available: false, install_url: "https://code.claude.com/docs/en/setup" },
+      { id: "claude", label: "Claude Code", installed: false, available: false, install_url: "https://code.claude.com/docs/en/setup",
+        install_command: "curl -fsSL https://claude.ai/install.sh | bash" },
       { id: "codex", label: "Codex CLI", installed: true, available: connected, auth: connected ? "configured" : "not_configured", protocol: "ready" },
       { id: "chrome", label: "Google Chrome", installed: true, available: true },
       { id: "ego-lite", label: "ego lite", installed, available: installed, install_url: "https://lite.ego.app/" },
@@ -23,6 +24,10 @@ test("a desktop profile sets up its agent and browser before finishing the guide
   await expect(guide.getByRole("heading", { name: /1\/2/ })).toBeVisible();
   await expect(guide.getByText("Codex CLI 계정 연결이 필요합니다.")).toBeVisible();
   await expect(guide.getByRole("link", { name: "설치 안내" })).toHaveAttribute("href", "https://code.claude.com/docs/en/setup");
+  await page.route("**/api/workbench/runtime/cli-accounts/claude/install", route =>
+    route.fulfill({ json: { engine: "claude", state: "idle", url: null, detail: null } }));
+  await guide.getByRole("button", { name: "터미널에서 설치" }).click();
+  await expect(guide.getByText("터미널에서 Claude Code 설치를 마치면 자동으로 확인합니다.")).toBeVisible();
   let login: { engine: string; state: string; url: string | null; detail: null } = { engine: "codex", state: "idle", url: null, detail: null };
   await page.route("**/api/workbench/runtime/cli-accounts/codex/login", route => {
     if (route.request().method() === "POST") login = { ...login, state: "waiting", url: "https://auth.openai.com/oauth/authorize?client_id=demo" };

@@ -8,7 +8,7 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Literal, get_args
+from typing import Literal, cast, get_args
 
 import httpx
 from pydantic import BaseModel, Field
@@ -24,6 +24,7 @@ from app.services.protected_runtime.cli import CliRequest
 from app.services.protected_runtime.connection import LocalModelConfig, loopback
 from app.services.protected_runtime.engines import connection, managed_model_ready, read_json
 from app.services.protected_runtime.executables import resolve_cli
+from app.services.protected_runtime.installers import InstallTarget, install_command
 from app.services.protected_runtime.isolated_claude import supported_binary
 from app.services.protected_runtime.privacy import ProtectionError
 from pipeline.runtime import LocalCliError, cli_environment
@@ -111,6 +112,8 @@ class RuntimeInfo(BaseModel):
     available: bool = False
     location: Literal["local", "external"]
     install_url: str | None = None
+    # The vendor's official one-line installer for this device's OS, shown for copying.
+    install_command: str | None = None
     detail: str
     model: str | None = None
     protocol: Literal["ready", "unsupported", "unknown"] = "unknown"
@@ -202,16 +205,25 @@ async def _cli(
             install_url=url,
             detail="Chrome 업무 프로필" if installed else "Chrome 설치 필요",
         )
-    path = executable or (resolve_cli(command) if engine in CLI_MODELS else shutil.which(command))
+    installable = engine in CLI_MODELS or engine == "ego-lite"
+    path = executable or (resolve_cli(command) if installable else shutil.which(command))
+    command_line = install_command(cast(InstallTarget, engine)) if installable else None
     base = RuntimeInfo(
         id=engine,
         label=label,
         installed=bool(path),
         location="local" if engine == "ego-lite" else "external",
         install_url=url,
+        install_command=command_line,
         model=CLI_MODELS.get(engine),
         legacy_model=CLI_MODELS.get(engine),
-        detail=f"{command} 실행 파일을 찾을 수 없습니다. 공식 CLI를 설치하고 pooka를 다시 여세요.",
+        detail=(
+            f"{label}가 설치되어 있지 않습니다. 터미널에서 설치를 누르거나 설치 명령을 실행한 뒤 다시 점검하세요."
+            if engine in CLI_MODELS
+            else "ego lite가 설치되어 있지 않습니다. 터미널에서 설치한 뒤 ego lite 첫 설정을 마치고 다시 점검하세요."
+            if command_line
+            else "ego lite가 설치되어 있지 않습니다. 공식 안내에서 내려받아 첫 설정을 마친 뒤 다시 점검하세요."
+        ),
     )
     if not path:
         return base
@@ -392,7 +404,8 @@ async def _local(cfg: LocalModelConfig | None = None) -> RuntimeInfo:
 
 async def discover(local_model: LocalModelConfig | None = None) -> list[RuntimeInfo]:
     local, *executables = await asyncio.gather(
-        _local(local_model), *(_cli(name) for name in _CATALOG)
+        _local(local_model),
+        *(_cli(name) for name in _CATALOG),
     )
     ready = managed_model_ready()
     managed = RuntimeInfo(
@@ -451,7 +464,8 @@ async def discover(local_model: LocalModelConfig | None = None) -> list[RuntimeI
 
 
 async def check_cli(request: CliRequest) -> str:
-    path = resolve_cli(request.engine)
+    engine = request.engine
+    path = resolve_cli(engine)
     if not path:
         raise ExternalServiceError(message="공식 CLI를 설치하고 pooka를 다시 여세요.")
     state = await _cli(request.engine, executable=path, probe_catalog=False)
@@ -464,7 +478,7 @@ async def check_cli(request: CliRequest) -> str:
     if model_id is not None:
         try:
             # The Antigravity check already listed its models to confirm the sign-in.
-            models = state.models or await _model_catalog(request.engine, path)
+            models = state.models or await _model_catalog(engine, path)
         except (LocalCliError, OSError, TimeoutError, ValueError) as exc:
             raise ExternalServiceError(message="실행기의 모델 목록을 확인할 수 없습니다.") from exc
         if not any(

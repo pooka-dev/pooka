@@ -1,5 +1,9 @@
 from app.services.protected_runtime.cli import CliRequest, cli_history, recent_cli_turns, stream_cli
-from app.services.protected_runtime.cli_account import CliAccountService, stop_cli_logins
+from app.services.protected_runtime.cli_account import (
+    CliAccountService,
+    open_installer,
+    stop_cli_logins,
+)
 from app.services.protected_runtime.connection import LocalModelConfig, until_disconnect
 from app.services.protected_runtime.doctor import DoctorReport, check_cli, discover
 from app.services.protected_runtime.engines import (
@@ -47,6 +51,7 @@ __all__ = [
     "discover",
     "forget_alias",
     "forget_room",
+    "open_installer",
     "preview_protected_document",
     "probe_models",
     "read_aliases",

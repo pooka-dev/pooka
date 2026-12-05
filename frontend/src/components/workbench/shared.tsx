@@ -132,6 +132,8 @@ export interface RuntimeInfo {
   available: boolean;
   location: "local" | "external";
   install_url: string | null;
+  /** Official one-line installer for this device's OS (chat runners only). */
+  install_command?: string | null;
   detail: string;
   model: string | null;
 }
