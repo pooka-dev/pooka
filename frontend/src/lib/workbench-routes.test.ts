@@ -84,6 +84,16 @@ describe("authenticated workbench forwarding", () => {
       undefined,
     );
   });
+  it("forwards runner usage and default model requests only for supported runners", () => {
+    expect(workbenchBackendPath("GET", ["runtime", "runner-usage", "claude"])).toBe(
+      "/api/v1/runtime/runner-usage/claude",
+    );
+    expect(workbenchBackendPath("GET", ["runtime", "runner-usage", "codex"])).toBeUndefined();
+    expect(workbenchBackendPath("PUT", ["runtime", "default-models", "anthropic"])).toBe(
+      "/api/v1/runtime/default-models/anthropic",
+    );
+    expect(workbenchBackendPath("PUT", ["runtime", "default-models", "gemini"])).toBeUndefined();
+  });
   it("rejects external targets, unexpected routes, and methods", () => {
     for (const path of [
       ["..", "auth"],
