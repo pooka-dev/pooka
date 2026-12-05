@@ -27,6 +27,7 @@ from app.services.protected_runtime.outbound_guard import (
 from app.services.protected_runtime.preview import (
     Approved,
     PreviewExpiredError,
+    ReviewConfirmation,
     claim_review,
     consent_binding,
     consume,
@@ -143,7 +144,8 @@ def _mask_fields(
     underlying: str,
     *,
     review_fields: list[MaskedField] | None = None,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """Return the projection and the fields that still carry free text after masking."""
     external = underlying in _EXTERNAL
     fields: list[tuple[MaskedField, str]] = []
 
@@ -166,28 +168,46 @@ def _mask_fields(
             {"evidence_ref": k, "text": mask(v, evidence_ref=k)} for k, v in evidence.items()
         ],
     }
+    residual: list[dict[str, str]] = []
     if external and review_fields is None:
         verify_masked_fields(vault, fields)
-        _verify_free_text(vault, projection, [instruction, *targets.values(), *evidence.values()])
-    return projection
+        residual = _verify_free_text(
+            vault, projection, [instruction, *targets.values(), *evidence.values()]
+        )
+    return projection, residual
 
 
 def _verify_free_text(
     vault: DocumentVault, projection: dict[str, Any], originals: list[str]
-) -> None:
+) -> list[dict[str, str]]:
+    """Block free text without verified NER. With it, return the fields that need user review.
+
+    The check is the presence of letters outside issued tokens and exact app-authored strings,
+    never a detection count or a language guess.
+    """
+    located = [
+        ({"field": "instruction"}, projection["instruction"]),
+        *(({"target_ref": item["target_ref"]}, item["text"]) for item in projection["targets"]),
+        *(
+            ({"evidence_ref": item["evidence_ref"]}, item["text"])
+            for item in projection["evidence"]
+        ),
+    ]
+    residual = [
+        location
+        for original, (location, text) in zip(originals, located, strict=True)
+        if original not in _APP_AUTHORED and vault.free_text(text)
+    ]
     # Rules alone miss unmarked names, so free text requires verified NER before external dispatch.
-    if active_profile()[0] is None:
-        texts = [
-            projection["instruction"],
-            *(item["text"] for item in projection["targets"]),
-            *(item["text"] for item in projection["evidence"]),
-        ]
-        if any(
-            vault.free_text(text)
-            for original, text in zip(originals, texts, strict=True)
-            if original not in _APP_AUTHORED
-        ):
-            raise ProtectionError(message=_RULES_ONLY)
+    if residual and active_profile()[0] is None:
+        raise ProtectionError(message=_RULES_ONLY)
+    return residual
+
+
+def _review_decision(response: dict[str, Any], residual: list[dict[str, str]]) -> dict[str, Any]:
+    response["confirmation"] = "review-and-consent" if residual else "consent"
+    response["residual_text"] = residual
+    return response
 
 
 async def completion(url: str, headers: dict[str, str], body: bytes) -> tuple[str, dict[str, int]]:
@@ -359,9 +379,9 @@ async def _document_payload(
     proposal_schema: dict[str, Any],
     terms: dict[str, str] | None,
     aliases: dict[str, str] | None,
-) -> tuple[DocumentVault, dict[str, Any], bytes, bytes | None]:
+) -> tuple[DocumentVault, dict[str, Any], bytes, bytes | None, list[dict[str, str]]]:
     _validate_document_fields(targets, evidence, instruction)
-    vault, projection = await _prepare_projection(
+    vault, (projection, residual) = await _prepare_projection(
         lambda vault: _mask_fields(vault, targets, evidence, instruction, underlying),
         terms,
         aliases,
@@ -379,7 +399,7 @@ async def _document_payload(
                 message="요청 본문을 만들 수 없습니다. 자료에 깨진 문자가 있는지 확인하세요."
             ) from None
         raise
-    return vault, data, body, checked_digest
+    return vault, data, body, checked_digest, residual
 
 
 def _text_review_policy(underlying: str) -> str | None:
@@ -482,41 +502,56 @@ async def preview_protected_document(
         review_id = text_review.review_id
         draft = claim_review(scope, review_id, binding)
 
-        def apply(vault: DocumentVault) -> tuple[bytes, bytes]:
+        def apply(vault: DocumentVault) -> tuple[bytes, bytes, list[dict[str, str]]]:
             try:
                 projection = draft.project(text_review, review_policy)
-                _verify_free_text(
+                residual = _verify_free_text(
                     vault, projection, [instruction, *targets.values(), *evidence.values()]
                 )
                 data = _document_data(model, projection, proposal_schema)
-                return _checked_document_body(data)
+                return (*_checked_document_body(data), residual)
             except ProtectionError:
                 raise
             except Exception:
                 raise ProtectionError(message="발신 본문을 확인할 수 없습니다.") from None
 
         try:
-            vault, (body, checked_digest) = await _prepare_projection(apply, resuming=draft.vault)
+            vault, (body, checked_digest, residual) = await _prepare_projection(
+                apply, resuming=draft.vault
+            )
             await recheck_before_remember(vault)
-            return remember(
-                scope,
-                binding,
-                vault,
-                body,
-                endpoint(url),
-                checked_document_digest=checked_digest,
-                claimed_review=review_id,
+            return _review_decision(
+                remember(
+                    scope,
+                    binding,
+                    vault,
+                    body,
+                    endpoint(url),
+                    checked_document_digest=checked_digest,
+                    claimed_review=review_id,
+                    review_required=bool(residual),
+                ),
+                residual,
             )
         finally:
             discard_review_claim(scope, review_id)
     if text_review is not None or preview_mode == "review":
         raise PreviewExpiredError()
-    vault, _, body, checked_digest = await _document_payload(
+    vault, _, body, checked_digest, residual = await _document_payload(
         underlying, model, targets, evidence, instruction, proposal_schema, terms, aliases
     )
     await recheck_before_remember(vault)
-    return remember(
-        scope, binding, vault, body, endpoint(url), checked_document_digest=checked_digest
+    return _review_decision(
+        remember(
+            scope,
+            binding,
+            vault,
+            body,
+            endpoint(url),
+            checked_document_digest=checked_digest,
+            review_required=bool(residual),
+        ),
+        residual,
     )
 
 
@@ -535,8 +570,13 @@ async def run_protected_document(
     aliases: dict[str, str] | None = None,
     column_binding: str = "",
     before_send: Callable[[], Awaitable[None]] | None = None,
+    review_confirmation: ReviewConfirmation | None = None,
 ) -> dict[str, Any]:
-    """Refs and schema must come from the authenticated document service, never the external model."""
+    """Refs and schema must come from the authenticated document service, never the external model.
+
+    A preview with residual free text sends only with ``review_confirmation`` naming its exact body
+    digest and destination. Without a preview, residual free text never leaves the device.
+    """
     isolated = engine in {"claude-local", "claude-managed"}
     underlying = engine.removeprefix("claude-") if isolated else engine
     url, model, headers = connection(underlying, allow_external, local_model)
@@ -560,7 +600,7 @@ async def run_protected_document(
     else:
         if review_policy is not None:
             raise PreviewExpiredError()
-        vault, data, body, checked_digest = await _document_payload(
+        vault, data, body, checked_digest, residual = await _document_payload(
             underlying, model, targets, evidence, instruction, proposal_schema, terms, aliases
         )
         approved = Approved(
@@ -569,11 +609,14 @@ async def run_protected_document(
             body,
             consent_binding(endpoint(url), body),
             checked_document_digest=checked_digest,
+            review_required=bool(residual),
         )
+        review_confirmation = None
     with approved.vault as vault:
         verify_consent(endpoint(url), approved.body, approved.consent)
         if underlying in _EXTERNAL:
             require_checked_body(approved.body, approved.checked_document_digest)
+        approved.verify_review(endpoint(url), review_confirmation)
         try:
 
             async def infer() -> str:

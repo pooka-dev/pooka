@@ -901,10 +901,15 @@ class DocumentService:
         from app.services.protected_runtime import (
             PreviewExpiredError,
             ProtectionError,
+            ReviewConfirmation,
             run_protected_document,
         )
 
         sessions = async_sessionmaker(self.db.bind, expire_on_commit=False)
+        confirmed = request.review_confirmation
+        review_confirmation = (
+            ReviewConfirmation(confirmed.body_sha256, confirmed.destination) if confirmed else None
+        )
 
         async def prepare() -> _SelectedExecution:
             selected = await self._execution_context(run_id, request)
@@ -934,6 +939,7 @@ class DocumentService:
                     allow_external=request.allow_external,
                     preview_id=request.preview_id,
                     before_send=before_send,
+                    review_confirmation=review_confirmation,
                 )
 
         def decode(raw: dict[str, Any]) -> Proposal:
