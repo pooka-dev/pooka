@@ -12,6 +12,7 @@ from app.db.models.document import DocumentRun, WorkbookHead
 from app.db.models.monitor import MonitorRule, MonitorRun
 from app.db.models.file_pseudonym import FilePseudonymVault
 from app.services.protected_runtime.models import (
+    ApiTurnUsage,
     CliTurn,
     RoomAlias,
     RoomCliPreferences,
@@ -32,6 +33,7 @@ __all__ = [
     "MonitorRule",
     "MonitorRun",
     "FilePseudonymVault",
+    "ApiTurnUsage",
     "CliTurn",
     "RoomAlias",
     "RoomCliPreferences",

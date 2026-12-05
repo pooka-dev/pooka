@@ -52,6 +52,9 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
         if (value !== null) target.searchParams.set(key, value);
       }
     }
+    if (request.method === "GET" && path.includes("/runtime/runner-usage/")) {
+      if (request.nextUrl.searchParams.get("refresh") === "true") target.searchParams.set("refresh", "true");
+    }
     const sessionEvents = request.method === "GET" && path.endsWith("/events");
     const workbookFile = request.method === "GET" && (/\/(approved|draft)-file$/.test(path));
     if (sessionEvents) {

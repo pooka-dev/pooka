@@ -1,4 +1,5 @@
 import { EventType, PROTOCOL_VERSION, type AGUIEvent } from "@ag-ui/client";
+import { parseTokenUsage, type TokenUsage } from "@/api/token-usage";
 
 export type CliQuestionData = {
   id: string;
@@ -44,7 +45,8 @@ export type CliStatus =
   | { type: "page_request_closed"; id: string }
   | { type: "page_read"; page: CliPageReadData }
   | { type: "saving" }
-  | { type: "done" }
+  /** `usage` comes with API key runner replies whose provider reported token counts. */
+  | { type: "done"; messageId?: string; usage?: TokenUsage }
   | { type: "error"; text: string; deliveryUnknown: boolean };
 
 export function cliEventStream(
@@ -160,7 +162,8 @@ export function cliEventStream(
           if (started) emit({ type: EventType.TEXT_MESSAGE_END, messageId });
           emit({ type: EventType.RUN_FINISHED, threadId, runId });
           finished = true;
-          onStatus?.({ type: "done" });
+          const usage = parseTokenUsage(item.usage);
+          onStatus?.(usage && started ? { type: "done", messageId, usage } : { type: "done" });
         } else if (item.type === "error") {
           throw new ReportedFailure(item.text || "CLI 실행이 중단됐습니다.");
         }

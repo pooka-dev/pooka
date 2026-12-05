@@ -29,8 +29,46 @@ class DefaultModelChoice(BaseModel):
     model: CliModelId | None = None
 
 
+class TokenUsageRead(BaseModel):
+    """Tokens one API runner turn used, as the provider reported them.
+
+    `input_tokens` includes cached input on every provider and `output_tokens` includes
+    reasoning, so `total_tokens` is their sum.
+    """
+
+    engine: ApiEngine
+    model: str
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+
+
+class TokenUsageTotal(BaseModel):
+    engine: ApiEngine
+    turns: int
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+
+
+class TokenUsageList(BaseModel):
+    items: list[TokenUsageTotal]
+    total: int
+
+
+class CliMessageRead(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+    started_at: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    usage: TokenUsageRead | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
 class CliTranscriptRead(BaseModel):
-    messages: list[dict[str, str]]
+    messages: list[CliMessageRead]
     preferences: CliPreferencesRead | None
 
 

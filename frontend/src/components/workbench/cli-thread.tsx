@@ -24,12 +24,15 @@ import { MessageList } from "@/components/chat/message-list";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { isApiRunner } from "@/api/api-keys";
+import { parseTokenUsage, type TokenUsage } from "@/api/token-usage";
+import { useRefreshTokenUsage } from "@/domain/runtime/use-token-usage";
 import type { CliAccountEngine } from "@/api/cli-accounts";
 import { CliConnect, isCliAccount } from "./cli-connect";
 import { useDesktopShell } from "./desktop-setup-guide";
 import { useSetupGuideStore } from "@/stores/setup-guide-store";
 import { WorkspaceChatSlot } from "@/components/layout/workspace-grid";
 import { RunActivity, type RunStep } from "./run-activity";
+import { ReplyUsageContext } from "./token-usage";
 import {
   AttachmentChips, AttachmentPicker, draftUrls, PageSuggestions, ScreenDropOverlay, useComposerAttachments,
   useScreenFileInput, type WebSourceResult,
@@ -95,7 +98,7 @@ function withAttachments(text: string, attachments: string) {
   return text.trim() ? `${text.trim()}\n\n${attachments}` : attachments;
 }
 
-type CliMessage = { role: "user" | "assistant"; content: string; started_at?: string };
+type CliMessage = { role: "user" | "assistant"; content: string; started_at?: string; usage?: unknown };
 type CliTranscript = { messages: CliMessage[]; preferences?: CliChatPreference | null };
 type Submission = InputDestination & {
   text: string;
@@ -150,6 +153,7 @@ interface CurrentRun {
   comparison?: CliInputComparison;
   inputDisplayLimited?: boolean;
   startedAt?: number;
+  usage?: TokenUsage;
 }
 const LIVE: ReadonlySet<ChatPhase> = new Set(["accepted", "connecting", "running", "stopping"]);
 /** Leaving or stopping now ends this attempt (saving included: the answer is not stored yet). */
@@ -333,6 +337,13 @@ function InteractiveThread({
   const [current, setCurrent] = useState<CurrentRun | null>(null);
   const track = useRef<(change: (run: CurrentRun) => CurrentRun | null) => void>(() => {});
   track.current = (change) => setCurrent((run) => (run ? change(run) : run));
+  const [liveUsage, setLiveUsage] = useState<ReadonlyMap<string, TokenUsage>>(() => new Map());
+  const refreshTokenUsage = useRefreshTokenUsage();
+  const usageSaved = useRef<(messageId: string, usage: TokenUsage) => void>(() => {});
+  usageSaved.current = (messageId, usage) => {
+    setLiveUsage((saved) => new Map(saved).set(messageId, usage));
+    void refreshTokenUsage();
+  };
   const draft = useRef<(text: string, remainder?: string) => boolean>(() => false);
   const runKey = useRef<string | null>(null);
   const stoppingForQueue = useRef<string | null>(null);
@@ -416,7 +427,10 @@ function InteractiveThread({
               issued = status.run;
               if (runKey.current === attempt && !init.signal?.aborted) setIncludeRecent(true);
             }
-            if (status.type === "done") recordSavedTurn();
+            if (status.type === "done") {
+              recordSavedTurn();
+              if (status.messageId && status.usage) usageSaved.current(status.messageId, status.usage);
+            }
             if (status.type === "error" && pick.original && runKey.current === attempt)
               draft.current(pick.original, pick.remainder);
             update((run) => {
@@ -457,7 +471,7 @@ function InteractiveThread({
                 case "saving":
                   return { ...run, phase: "saving" };
                 case "done":
-                  return { ...run, phase: "saved" };
+                  return { ...run, phase: "saved", usage: status.usage };
                 case "error":
                   return {
                     ...run,
@@ -518,7 +532,7 @@ function InteractiveThread({
     [agent],
   );
 
-  const [{ adapters, historyTimes }] = useState(() => {
+  const [{ adapters, historyTimes, historyUsage }] = useState(() => {
     const saved = history.map((m, i): Message => ({
       id: "history-" + i,
       role: m.role,
@@ -532,8 +546,21 @@ function InteractiveThread({
         return [message.id, start ? Date.parse(start) : null] as const;
       }),
     );
-    return { adapters: { history: adapter }, historyTimes };
+    const historyUsage = new Map<string, TokenUsage>();
+    history.forEach((message, index) => {
+      const usage = message.role === "assistant" ? parseTokenUsage(message.usage) : undefined;
+      if (usage) historyUsage.set("history-" + index, usage);
+    });
+    return { adapters: { history: adapter }, historyTimes, historyUsage };
   });
+  const latestUsage = current?.phase === "saved" ? current.usage : undefined;
+  const replyUsage = useMemo(
+    () => ({
+      byId: liveUsage.size ? new Map([...historyUsage, ...liveUsage]) : historyUsage,
+      latest: latestUsage,
+    }),
+    [historyUsage, liveUsage, latestUsage],
+  );
   const runtime = useAgUiRuntime({ agent, adapters, onError: setError });
   draft.current = (text, remainder) => {
     const composer = runtime.thread.composer;
@@ -754,7 +781,9 @@ function InteractiveThread({
         >
           <div data-reading-column="messages" className={`${layout.readingColumn} space-y-4`}>
             {!empty && children}
-            <RoomTimeline saved={savedMessages} historyTimes={historyTimes} activity={activity} />
+            <ReplyUsageContext.Provider value={replyUsage}>
+              <RoomTimeline saved={savedMessages} historyTimes={historyTimes} activity={activity} />
+            </ReplyUsageContext.Provider>
             {widgets}
           </div>
         </ThreadPrimitive.Viewport>

@@ -1787,5 +1787,16 @@
   "터미널에서 Use a Google Cloud project를 고른 뒤 프로젝트와 결제 방식을 정하세요.": "In Terminal, choose Use a Google Cloud project, then pick the project and billing.",
   "Gemini API 키는 Antigravity CLI에 넘기지 않습니다. 실행 환경의 Google API에 키를 연결하면 POOKA가 Gemini API로 직접 채팅합니다.": "POOKA doesn't pass a Gemini API key to Antigravity CLI. Connect the key to Google API under Runtime and POOKA chats with the Gemini API directly.",
   "로그인 페이지에서 Google 계정으로 로그인한 뒤 표시된 코드를 붙여넣으세요.": "Sign in with your Google account on the sign-in page, then paste the code it shows.",
-  "코드 또는 도착한 페이지 주소": "Code or the address of the page you land on"
+  "코드 또는 도착한 페이지 주소": "Code or the address of the page you land on",
+  "입력 {0} · 출력 {1} 토큰": "{0} input · {1} output tokens",
+  "캐시 {0}": "{0} cached",
+  "{0} · 합계 {1} 토큰": "{0} · {1} tokens total",
+  "토큰 사용량을 불러오지 못했습니다.": "Couldn't load token usage.",
+  "{0}회": "{0} replies",
+  "입력 {0}": "{0} input",
+  "출력 {0}": "{0} output",
+  "합계 {0} 토큰": "{0} tokens total",
+  "이 방의 토큰 사용량": "Token usage in this room",
+  "저장된 대화의 토큰 사용량": "Token usage in saved chats",
+  "공급자가 보고한 토큰 수입니다. 요금은 공급자 콘솔에서 확인하세요.": "Token counts reported by the provider. Check charges in the provider console."
 }
