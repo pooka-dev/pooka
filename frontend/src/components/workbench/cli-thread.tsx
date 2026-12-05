@@ -23,6 +23,7 @@ import { ChatControls } from "@/components/chat/chat-controls";
 import { MessageList } from "@/components/chat/message-list";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { isApiRunner } from "@/api/api-keys";
 import type { CliAccountEngine } from "@/api/cli-accounts";
 import { CliConnect, isCliAccount } from "./cli-connect";
 import { useDesktopShell } from "./desktop-setup-guide";
@@ -125,7 +126,10 @@ interface CliThreadProps {
 }
 
 /** The runner name a response shows, independent of the doctor's longer labels. */
-const RUNNER_LABEL: Record<string, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
+const RUNNER_LABEL: Record<string, string> = {
+  claude: "Claude Code", codex: "Codex", agy: "Antigravity",
+  anthropic: "Anthropic API", openai: "OpenAI API", google: "Google API",
+};
 const runnerLabel = (engine: string) => RUNNER_LABEL[engine] ?? engine;
 
 /** Chat-side state of the latest attempt. `accepted` waits for the server's run id. */
@@ -188,8 +192,9 @@ export function CliThread({
     gcTime: 0,
     retry: false,
   });
+  // API key runners join once a key is connected; until then the setup guide offers them.
   const candidates = orderedRuntimes(doctor.data, "chat").filter(
-    (r) => isCliAccount(r.id),
+    (r) => isCliAccount(r.id) || (isApiRunner(r.id) && r.available),
   );
   const historyError = openedRoom && !history.data && history.error;
   if ((openedRoom && history.isPending) || historyError) {

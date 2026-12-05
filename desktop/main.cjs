@@ -7,6 +7,7 @@ const {
   powerMonitor,
   dialog,
   shell,
+  safeStorage,
 } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
@@ -26,6 +27,7 @@ const {
 
 const { readWorkspaceView, registerWorkspaceView } = require("./workspace-view.cjs");
 const { registerApprovedExport } = require("./approved-export.cjs");
+const { createApiKeys, registerApiKeys } = require("./api-keys.cjs");
 const { isLocalDocument, openDocument } = require("./preview.cjs");
 const { installers, isStableTag, checkDesktopUpdate } = require("./release-channel.cjs");
 const nativeMessages = require("./native-messages.json");
@@ -134,6 +136,8 @@ async function start() {
   };
   const api = await startSidecar(p, env, children, onExit);
   const apiURL = "http://127.0.0.1:" + api.port;
+  const apiKeys = createApiKeys({ profile: data, apiURL, appKey: env.API_KEY, safeStorage });
+  await apiKeys.load();
   const webEnv = {
     AGENT_KIT_SESSION: secret,
     BACKEND_URL: apiURL,
@@ -252,6 +256,7 @@ async function start() {
         }
       });
       registerApprovedExport(view, { origin: ui, token, profile: data, dialog, copy });
+      registerApiKeys(view.webContents, ui, apiKeys);
       view.webContents.on("will-navigate", (event, url) => {
         if (new URL(url).origin !== ui) event.preventDefault();
       });

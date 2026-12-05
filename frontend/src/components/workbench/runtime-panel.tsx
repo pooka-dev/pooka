@@ -4,6 +4,8 @@ import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowUp, ArrowDown } from "lucide-react";
+import { isApiRunner } from "@/api/api-keys";
+import { ApiKeyConnect } from "./api-key-connect";
 import { CliConnect, isCliAccount } from "./cli-connect";
 import { DesktopSetupGuide } from "./desktop-setup-guide";
 import { StoragePanel } from "./storage-panel";
@@ -189,8 +191,10 @@ export function RuntimePanel({ roomId }: { roomId?: string }) {
             </div>
             {isCliAccount(r.id) ? (
               <CliConnect runtime={{ ...r, id: r.id }} allowDisconnect={!roomId} />
+            ) : isApiRunner(r.id) ? (
+              <ApiKeyConnect runtime={{ ...r, id: r.id }} />
             ) : <p className={hintClass}>{r.detail && ui(r.detail)}</p>}
-            {!isCliAccount(r.id) && !r.installed && safeLink(r.install_url) && (
+            {!isCliAccount(r.id) && !isApiRunner(r.id) && !r.installed && safeLink(r.install_url) && (
               <a
                 className="text-link underline underline-offset-2"
                 href={safeLink(r.install_url)}

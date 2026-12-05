@@ -9,12 +9,15 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.types import Receive, Scope, Send
 
-from app.api.deps import ConversationSvc, CurrentUser, DBSession, DBWriteSession
+from app.api.deps import ConversationSvc, CurrentUser, DBSession, DBWriteSession, ValidAPIKey
 from app.core.exceptions import NotFoundError, ValidationError
 from app.db.models.conversation import Conversation
 from app.db.session import get_db_context
 from app.schemas.browser_profile import BrowserProfiles, ProfileChoice, ProfileImport
 from app.schemas.runtime import (
+    ApiEngine,
+    ApiKeyInput,
+    ApiKeyStatus,
     CliAccountStatus,
     CliEngine,
     CliLoginCode,
@@ -37,6 +40,8 @@ from app.services.protected_runtime import (
     alias_candidates,
     check_cli,
     cli_history,
+    connect_api_key,
+    disconnect_api_key,
     discover,
     forget_alias,
     open_installer,
@@ -151,6 +156,21 @@ async def cancel_cli_login(engine: CliEngine, user: CurrentUser) -> Any:
 @router.delete("/cli-accounts/{engine}", response_model=CliAccountStatus)
 async def disconnect_cli_account(engine: CliEngine, user: CurrentUser) -> Any:
     return await CliAccountService().logout(engine)
+
+
+# Only the desktop main process holds the app key: it decrypts the user's provider key from the
+# OS keychain and hands it over here. The app screen never sends or receives the key.
+@router.put("/api-keys/{engine}", response_model=ApiKeyStatus)
+async def connect_api_runner(engine: ApiEngine, body: ApiKeyInput, _: ValidAPIKey) -> Any:
+    connected = await connect_api_key(engine, body.key, verify=body.verify)
+    if body.verify:
+        track("api_runner_connected", provider=engine)
+    return connected
+
+
+@router.delete("/api-keys/{engine}", response_model=ApiKeyStatus)
+async def disconnect_api_runner(engine: ApiEngine, _: ValidAPIKey) -> Any:
+    return disconnect_api_key(engine)
 
 
 @router.put("/priorities", response_model=dict[str, list[str]])

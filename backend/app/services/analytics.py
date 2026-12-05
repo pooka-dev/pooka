@@ -38,6 +38,7 @@ _EVENTS: dict[str, dict[str, frozenset[str] | type]] = {
     "app_open": {"app_version": str, "platform": _PLATFORMS},
     "page_view": {"page": frozenset()},  # Checked against the page templates below.
     "runner_connected": {"engine": frozenset({"codex", "claude", "agy"})},
+    "api_runner_connected": {"provider": frozenset({"anthropic", "openai", "google"})},
     "attachment_added": {"kind": frozenset({"file", "page"})},
     "agent_page_read": {"result": frozenset({"read", "login", "error", "refused", "denied"})},
     "document_approved": {},

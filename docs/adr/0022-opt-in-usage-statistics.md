@@ -36,7 +36,7 @@
 
 **이벤트**
 
-- 보내는 이벤트는 `app_open`, `page_view`, `runner_connected`, `attachment_added`, `agent_page_read`, `document_approved`, `schedule_created`뿐이다. 값은 각각 정해진 목록이나 짧은 버전 문자열만 받는다.
+- 보내는 이벤트는 `app_open`, `page_view`, `runner_connected`, `api_runner_connected`(공급자 이름만, [ADR 0028](0028-api-key-chat-runners.md)), `attachment_added`, `agent_page_read`, `document_approved`, `schedule_created`뿐이다. 값은 각각 정해진 목록이나 짧은 버전 문자열만 받는다.
 - `page_view`는 서버가 아는 경로 템플릿(`/chat`, `/chat/:room`, `/settings/runtime` 등)으로만 바꿔 보낸다. 원래 경로·쿼리·방 ID는 보내지 않는다.
 - 메시지, 파일 이름, 주소, 방 제목, 계정 정보는 보낼 수 없다.
 - 실행기·첨부·페이지 읽기·문서·예약 이벤트는 백엔드에서 만든다. 모든 이벤트에 `session_id`와 `engagement_time_msec`를 넣는다.

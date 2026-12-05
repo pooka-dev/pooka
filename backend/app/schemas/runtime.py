@@ -1,15 +1,19 @@
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 CliEngine = Literal["codex", "claude", "agy"]
+# Chat runners that call a provider with the user's own API key (ADR 0028).
+ApiEngine = Literal["anthropic", "openai", "google"]
+API_ENGINES: tuple[ApiEngine, ...] = get_args(ApiEngine)
+ChatEngine = Literal["codex", "claude", "agy", "anthropic", "openai", "google"]
 CliEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
 CliModelId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")]
 
 
 class CliPreferencesRead(BaseModel):
-    engine: CliEngine
+    engine: ChatEngine
     effort: CliEffort
     model: CliModelId | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -68,6 +72,23 @@ class CliAccountStatus(BaseModel):
     state: Literal["idle", "waiting", "connected", "failed"]
     url: str | None = None
     detail: str | None = None
+
+
+class ApiKeyStatus(BaseModel):
+    engine: ApiEngine
+    connected: bool
+    # The provider refused the saved key when its models were listed.
+    rejected: bool = False
+    # The key's last four characters. The key itself is never returned.
+    hint: str | None = None
+    models: list[str] | None = None
+
+
+class ApiKeyInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Unconstrained here: a failed constraint would echo the key in the 422 body. The service checks it.
+    key: str = Field(repr=False)
+    verify: bool = True
 
 
 class CliLoginCode(BaseModel):

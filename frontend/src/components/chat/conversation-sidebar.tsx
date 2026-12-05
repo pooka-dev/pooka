@@ -27,6 +27,7 @@ import {
   Orbit,
   Sparkles,
   Trash2,
+  KeyRound,
   type LucideIcon,
 } from "lucide-react";
 import { APP_NAME, ROUTES } from "@/lib/constants";
@@ -39,8 +40,13 @@ import { useWorkspaceViewStore } from "@/stores/workspace-view-store";
 import styles from "./conversation-layout.module.css";
 
 type RoomEngine = NonNullable<NonNullable<Conversation["activity"]>["engine"]>;
-const ENGINE_LABEL: Record<RoomEngine, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
-const ENGINE_ICON: Record<RoomEngine, LucideIcon> = { claude: Sparkles, codex: Code2, agy: Orbit };
+const ENGINE_LABEL: Record<RoomEngine, string> = {
+  claude: "Claude Code", codex: "Codex", agy: "Antigravity",
+  anthropic: "Anthropic API", openai: "OpenAI API", google: "Google API",
+};
+const ENGINE_ICON: Record<RoomEngine, LucideIcon> = {
+  claude: Sparkles, codex: Code2, agy: Orbit, anthropic: KeyRound, openai: KeyRound, google: KeyRound,
+};
 
 interface ConversationItemProps {
   conversation: Conversation;

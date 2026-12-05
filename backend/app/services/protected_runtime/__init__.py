@@ -1,3 +1,5 @@
+from app.services.protected_runtime.api_runners import connect as connect_api_key
+from app.services.protected_runtime.api_runners import disconnect as disconnect_api_key
 from app.services.protected_runtime.cli import CliRequest, cli_history, recent_cli_turns, stream_cli
 from app.services.protected_runtime.cli_account import (
     CliAccountService,
@@ -48,6 +50,8 @@ __all__ = [
     "alias_candidates",
     "check_cli",
     "cli_history",
+    "connect_api_key",
+    "disconnect_api_key",
     "discover",
     "forget_alias",
     "forget_room",

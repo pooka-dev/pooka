@@ -17,8 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.exceptions import ExternalServiceError
-from app.schemas.runtime import CliEffort, CliEngine
+from app.schemas.runtime import API_ENGINES, ApiEngine, CliEffort, CliEngine
 from app.services.monitoring import chrome
+from app.services.protected_runtime import api_runners
 from app.services.protected_runtime.chat_models import CLI_MODELS
 from app.services.protected_runtime.cli import CliRequest
 from app.services.protected_runtime.connection import LocalModelConfig, loopback
@@ -402,10 +403,48 @@ async def _local(cfg: LocalModelConfig | None = None) -> RuntimeInfo:
     return status
 
 
+async def _api(engine: ApiEngine) -> RuntimeInfo:
+    provider = api_runners.PROVIDERS[engine]
+    models = await api_runners.available_models(engine)
+    status = api_runners.key_status(engine)
+    ready = status.connected and not status.rejected
+    if ready:
+        detail = f"연결됨 · ••••{status.hint} · 이 기기 → {provider.host}"
+    elif status.rejected:
+        detail = f"{provider.label}가 ••••{status.hint} 키를 거부했습니다. 연결을 해제하고 새 키로 연결하세요."
+    else:
+        detail = "API 키 연결 필요"
+    return RuntimeInfo(
+        id=engine,
+        label=provider.label,
+        installed=status.connected,
+        auth="configured" if ready else "not_configured",
+        available=ready,
+        location="external",
+        install_url=provider.console_url,
+        protocol="ready" if ready else "unknown",
+        model=models[0] if ready else None,
+        models=[
+            RuntimeModel(
+                id=model_id,
+                label=model_id,
+                efforts=list(api_runners.API_EFFORTS),
+                default_effort="medium",
+                default=index == 0,
+            )
+            for index, model_id in enumerate(models)
+        ]
+        if ready
+        else [],
+        detail=detail,
+    )
+
+
 async def discover(local_model: LocalModelConfig | None = None) -> list[RuntimeInfo]:
     local, *executables = await asyncio.gather(
         _local(local_model),
         *(_cli(name) for name in _CATALOG),
+        *(_api(name) for name in API_ENGINES),
     )
     ready = managed_model_ready()
     managed = RuntimeInfo(
@@ -463,8 +502,25 @@ async def discover(local_model: LocalModelConfig | None = None) -> list[RuntimeI
     return [*executables, local, managed, *isolated, company]
 
 
+async def _check_api(engine: ApiEngine, request: CliRequest) -> str:
+    if not api_runners.connected(engine):
+        raise ExternalServiceError(
+            message=f"{api_runners.PROVIDERS[engine].label} 키를 먼저 연결하세요."
+        )
+    # Text chat only for now (ADR 0028): no page tool, live input or fast mode.
+    if request.fast or request.page_tool or request.live_input:
+        raise ExternalServiceError(message="API 키 실행기는 텍스트 대화만 지원합니다.")
+    models = await api_runners.available_models(engine)
+    # Without a chosen model the runner uses the first listed one, so that one is checked.
+    if request.effort not in api_runners.API_EFFORTS or (request.model or models[0]) not in models:
+        raise ExternalServiceError(message="모델, 노력 수준 또는 속도를 다시 선택하세요.")
+    return engine
+
+
 async def check_cli(request: CliRequest) -> str:
     engine = request.engine
+    if engine == "anthropic" or engine == "openai" or engine == "google":
+        return await _check_api(engine, request)
     path = resolve_cli(engine)
     if not path:
         raise ExternalServiceError(message="공식 CLI를 설치하고 pooka를 다시 여세요.")

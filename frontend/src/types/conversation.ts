@@ -10,7 +10,7 @@ export interface Conversation {
   is_demo: boolean;
   active_knowledge_base_ids?: string[];
   activity?: {
-    engine: "claude" | "codex" | "agy" | null;
+    engine: "claude" | "codex" | "agy" | "anthropic" | "openai" | "google" | null;
     attention: "login" | "captcha" | "consent" | "notice" | "document" | null;
     changed_cells: number;
   } | null;

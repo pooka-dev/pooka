@@ -4,6 +4,8 @@ import { MonitorBrowserSelect, type MonitorBrowser } from "./monitor-browser";
 import { BrowserProfileSettings } from "./browser-profiles";
 import { CliConnect, isCliAccount } from "./cli-connect";
 import { EgoLiteInstall } from "./runner-install";
+import { ApiKeyConnect, useApiKeyBridge } from "./api-key-connect";
+import { isApiRunner, type ApiRunner } from "@/api/api-keys";
 import { UsageStatisticsNote } from "@/components/settings/usage-statistics";
 import { useAnalytics } from "@/domain/analytics/use-analytics";
 import { apiClient } from "@/lib/api-client";
@@ -116,6 +118,7 @@ function SetupGuideSteps({ user, initialStep = "runner", focusOnStart = false, s
   const analytics = useAnalytics();
   const [shareUsage, setShareUsage] = useState(false);
   const skipped = useRef(!skipConnected);
+  const keysAvailable = useApiKeyBridge();
 
   useEffect(() => {
     if (focusOnStart) title.current?.focus();
@@ -124,7 +127,8 @@ function SetupGuideSteps({ user, initialStep = "runner", focusOnStart = false, s
   useEffect(() => {
     if (skipped.current || !doctor.data) return;
     skipped.current = true;
-    if (doctor.data.runtimes.some((row) => isCliAccount(row.id) && row.available)) setBrowserStep(true);
+    if (doctor.data.runtimes.some((row) => (isCliAccount(row.id) || isApiRunner(row.id)) && row.available))
+      setBrowserStep(true);
   }, [doctor.data]);
 
   function changeStep(browser: boolean) {
@@ -133,6 +137,9 @@ function SetupGuideSteps({ user, initialStep = "runner", focusOnStart = false, s
   }
 
   const rows = doctor.data?.runtimes.filter(r => browserStep ? r.id === browser : isCliAccount(r.id));
+  const apiRows = keysAvailable && !browserStep
+    ? (doctor.data?.runtimes ?? []).filter((r): r is RuntimeInfo & { id: ApiRunner } => isApiRunner(r.id))
+    : [];
   return (
     <>
       <h3 ref={title} tabIndex={-1} className="text-heading font-semibold">
@@ -191,6 +198,18 @@ function SetupGuideSteps({ user, initialStep = "runner", focusOnStart = false, s
           );
         })}
       </div>
+      {apiRows.length > 0 && (
+        <details className="space-y-2" open={apiRows.some((r) => r.available)}>
+          <summary className="text-body cursor-pointer font-medium">{ui("CLI 없이 쓰기 · API 키로 연결")}</summary>
+          <p className={hintClass}>{ui("터미널을 쓸 수 없으면 공급자 API 키로 채팅할 수 있습니다. 사용량은 공급자 계정에 과금됩니다. 보호 문서 실행에는 쓸 수 없습니다.")}</p>
+          {apiRows.map((row) => (
+            <div key={row.id} className="text-body flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <strong>{row.label}</strong>
+              <ApiKeyConnect runtime={row} className="flex-1" />
+            </div>
+          ))}
+        </details>
+      )}
       {browserStep && !rows?.length && <a className="text-body text-link underline" href={browser === "chrome" ? "https://www.google.com/chrome/" : "https://lite.ego.app/"} target="_blank" rel="noreferrer">
         {ui("{0} 공식 안내", [browser === "chrome" ? "Google Chrome" : "ego lite"])}
       </a>}
