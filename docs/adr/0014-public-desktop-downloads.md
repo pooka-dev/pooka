@@ -1,7 +1,7 @@
 # 0014 GitHub Releases를 쓰는 데스크톱 설치와 업데이트
 
 - 날짜 2026-11-29
-- 상태 채택 · 첫 공개 안정판 인수 대기
+- 상태 채택 · 첫 공개 안정판 인수 대기 · 2026-12-06 확인: `pooka-dev/pooka`는 공개 저장소가 됐고 **Production Release**가 GitHub Release를 바로 게시한다. 서명 없는 테스트 설치 파일은 [ADR 0020](0020-unsigned-installers-on-releases.md)에 따라 소스 저장소 릴리스에 첨부한다. 서명 설치 파일의 `pooka-downloads` 공개 결정은 유지한다.
 
 ## 맥락
 

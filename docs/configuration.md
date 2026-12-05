@@ -56,7 +56,7 @@ The chat upload API uses a separate 10 MiB limit. See
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `API_KEY` | `change-me-in-production` | Shared key checked by the `ValidAPIKey` dependency. No current route uses it |
+| `API_KEY` | `change-me-in-production` | Shared key checked by the `ValidAPIKey` dependency. The desktop app uses it only for the API-key runner routes |
 | `API_KEY_HEADER` | `X-API-Key` | HTTP header name for API key |
 
 
@@ -72,7 +72,7 @@ file. Initialize it with `make db-upgrade`.
 
 ## AI Agent
 
-Ordinary chat uses the local Claude Code or Codex executable and its signed-in account. Pick a CLI and low, medium (default), or high effort in the composer. Model IDs are part of the application release. `AI_MODEL` defaults to `cli`. The explicit `demo` option enables the scripted developer WebSocket in local or development mode. [Chat model policy](specs/protected-runtime.md) · [Environment variables](../ENV_VARS.md#llm--ai)
+Ordinary chat uses Claude Code, Codex or Antigravity CLI with its signed-in account, or a provider API key connected in the desktop app. Pick a runner, a model and an effort level the runner reports in the composer. **Settings → Runtime** lets you choose a default model per runner; otherwise the newest or release-selected model is used. `AI_MODEL` defaults to `cli`. The explicit `demo` option enables the scripted developer WebSocket in local or development mode. [Chat model policy](specs/protected-runtime.md) · [Environment variables](../ENV_VARS.md#llm--ai)
 
 ## CORS
 

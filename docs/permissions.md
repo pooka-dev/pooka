@@ -27,7 +27,7 @@ These are defined in `app/api/deps.py` and used throughout the route layer:
 | `CurrentSuperuser` | `Depends(get_current_active_superuser)` | Admin role required (legacy alias, unused) |
 | `CurrentAppAdmin` | `Depends(_require_app_admin)` | `is_app_admin` flag required (unused) |
 | `CurrentUserWS` | `Depends(get_current_user_ws)` | Authenticated WebSocket user |
-| `ValidAPIKey` | `Depends(verify_api_key)` | Valid `X-API-Key` header (unused) |
+| `ValidAPIKey` | `Depends(verify_api_key)` | Valid `X-API-Key` header (`/runtime/api-keys/{engine}`) |
 
 ## Endpoint Access Matrix
 
@@ -54,7 +54,8 @@ per-launch session header. See [Desktop app session](#desktop-app-session).
 | `documents.py` | `/conversations/{id}/documents` | `CurrentUser` plus conversation ownership |
 | `file_pseudonyms.py` | `/conversations/{room}/file-pseudonyms` | `CurrentUser` plus conversation ownership |
 | `monitors.py` | `/conversations/{room}/monitors`, `/attention`, `/schedules/missed` | `CurrentUser` |
-| `runtime.py` | `/runtime` | `CurrentUser` |
+| `runtime.py` | `/runtime` | `CurrentUser`; `ValidAPIKey` for `PUT`/`DELETE /runtime/api-keys/{engine}` |
+| `analytics.py` | `/analytics` | `CurrentUser` |
 | `storage.py` | `/storage` | `CurrentUser` |
 | `pages.py` | `/pages` | `CurrentUser` |
 | `me_slash_commands.py` | `/me/slash-commands` | `CurrentUser` |
@@ -148,7 +149,7 @@ conversation belongs to the user.
 | `/conversations/{room}/file-pseudonyms/...` | Pseudonymized file copies and restore. [Protected execution](specs/protected-runtime.md#파일-가명-사본과-복원) |
 | `/conversations/{room}/monitors/...` | Page monitors and schedules |
 | `/attention`, `/schedules/missed` | Rooms that need attention and schedules missed while the app was closed |
-| `/runtime/...` | CLI chat, runtime doctor, aliases and the local model. [Protected execution](specs/protected-runtime.md) |
+| `/runtime/...` | CLI chat, API-key runners, runner installers, default models, runtime doctor, aliases and the local model. [Protected execution](specs/protected-runtime.md) |
 | `/storage` | Storage usage and limit |
 | `/pages` | Saved pages |
 | `/me/slash-commands/...` | The user's slash commands |
@@ -250,7 +251,7 @@ chat_file = await file_upload_svc.get_user_file(file_id, current_user.id)
 
 `verify_api_key` (alias `ValidAPIKey`) validates the `X-API-Key` header
 (configurable via `API_KEY_HEADER`) against `API_KEY` with constant-time
-comparison. No current route depends on it.
+comparison. Only the API-key runner routes depend on it.
 
 ## Creating Users
 
