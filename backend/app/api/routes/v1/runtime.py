@@ -1,10 +1,11 @@
 import asyncio
 import json
+import logging
 from collections.abc import AsyncGenerator
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request, status
+from fastapi import APIRouter, Path, Query, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.types import Receive, Scope, Send
@@ -56,6 +57,7 @@ from app.services.protected_runtime import (
     recent_cli_turns,
     room_dictionary,
     run_feed,
+    runner_accounts,
     save_alias,
     save_cli_preferences,
     save_default_model,
@@ -64,7 +66,7 @@ from app.services.protected_runtime import (
     until_disconnect,
     update_priority,
 )
-from app.services.protected_runtime.doctor import desktop_release
+from app.services.protected_runtime.doctor import RuntimeAccount, account_identity, desktop_release
 from app.services.protected_runtime.input_plan import (
     CliInputPlanRead,
     CliInputPlanRequest,
@@ -81,9 +83,12 @@ from app.services.protected_runtime.live_input import (
     PageLogin,
     find_input,
 )
+from app.services.protected_runtime.runner_accounts import ACCOUNT_ID, AccountEngine
 from app.services.web_reading import WebReadingService
+from pipeline.runtime import block_folder, unblock_folder
 from pipeline.schedule_intent import is_one_time_reminder, looks_like_schedule
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/runtime", tags=["runtime"])
 
 
@@ -169,6 +174,124 @@ async def cancel_cli_login(engine: CliEngine, user: CurrentUser) -> Any:
 @router.delete("/cli-accounts/{engine}", response_model=CliAccountStatus)
 async def disconnect_cli_account(engine: CliEngine, user: CurrentUser) -> Any:
     return await CliAccountService().logout(engine)
+
+
+class AddedAccountRead(BaseModel):
+    id: str
+    label: str
+    created_at: str
+    active: bool
+    signed_in: bool
+    account: RuntimeAccount | None = None
+
+
+class RunnerAccountList(BaseModel):
+    engine: AccountEngine
+    # None while the system default account is active.
+    active: str | None
+    accounts: list[AddedAccountRead]
+
+
+class AddAccountInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: str | None = Field(default=None, max_length=60)
+
+
+class ActiveAccountChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    account: str | None = Field(default=None, pattern=r"^[0-9a-f]{16}$")
+
+
+class AddedAccountLogin(BaseModel):
+    account: AddedAccountRead
+    login: CliAccountStatus
+
+
+async def _list_accounts(engine: AccountEngine) -> RunnerAccountList:
+    listed, active = runner_accounts.accounts(engine)
+    identities = await asyncio.gather(
+        *(account_identity(engine, runner_accounts.home(a)) for a in listed)
+    )
+    return RunnerAccountList(
+        engine=engine,
+        active=active,
+        accounts=[
+            AddedAccountRead(
+                id=a.id,
+                label=a.label,
+                created_at=a.created_at,
+                active=a.id == active,
+                signed_in=identity is not None,
+                account=identity,
+            )
+            for a, identity in zip(listed, identities, strict=True)
+        ],
+    )
+
+
+@router.get("/runner-accounts/{engine}", response_model=RunnerAccountList)
+async def list_runner_accounts(engine: AccountEngine, user: CurrentUser) -> Any:
+    return await _list_accounts(engine)
+
+
+@router.post("/runner-accounts/{engine}", response_model=AddedAccountLogin)
+async def add_runner_account(
+    engine: AccountEngine, body: AddAccountInput, user: CurrentUser
+) -> Any:
+    """Create an account folder and start the CLI's own sign-in in it."""
+    added = runner_accounts.add(engine, body.label)
+    try:
+        login = await CliAccountService().start_login(engine, added.id)
+    except BaseException:
+        runner_accounts.remove(engine, added.id)
+        raise
+    listing = await _list_accounts(engine)
+    return AddedAccountLogin(
+        account=next(a for a in listing.accounts if a.id == added.id), login=login
+    )
+
+
+AccountId = Annotated[str, Path(pattern=ACCOUNT_ID)]
+
+
+@router.post("/runner-accounts/{engine}/{account}/login", response_model=CliAccountStatus)
+async def sign_in_runner_account(
+    engine: AccountEngine, account: AccountId, user: CurrentUser
+) -> Any:
+    runner_accounts.get(engine, account)
+    return await CliAccountService().start_login(engine, account)
+
+
+@router.put("/runner-accounts/{engine}/active", response_model=RunnerAccountList)
+async def choose_runner_account(
+    engine: AccountEngine, body: ActiveAccountChoice, user: CurrentUser
+) -> Any:
+    """New CLI runs use this account; runs already in progress keep the one they started with."""
+    runner_accounts.activate(engine, body.account)
+    return await _list_accounts(engine)
+
+
+@router.delete("/runner-accounts/{engine}/{account}", response_model=RunnerAccountList)
+async def remove_runner_account(
+    engine: AccountEngine, account: AccountId, user: CurrentUser
+) -> Any:
+    chosen = runner_accounts.ensure_removable(engine, account)
+    folder = str(runner_accounts.home(chosen))
+    # No new run may start on the account between this check and its deletion.
+    block_folder(folder)
+    try:
+        # Signing out removes keychain items the CLI keeps outside the folder. A missing CLI or a
+        # failed sign-out still removes the account, as the user asked.
+        try:
+            await CliAccountService().logout(engine, account)
+        except Exception as exc:
+            logger.warning(
+                "Sign-out before removing a %s account failed: %s", engine, type(exc).__name__
+            )
+        runner_accounts.remove(engine, account)
+    finally:
+        unblock_folder(folder)
+    return await _list_accounts(engine)
 
 
 # Only the desktop main process holds the app key: it decrypts the user's provider key from the

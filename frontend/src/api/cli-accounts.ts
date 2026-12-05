@@ -7,6 +7,8 @@ export interface CliAccountStatus {
   state: "idle" | "waiting" | "connected" | "failed";
   url: string | null;
   detail: string | null;
+  /** The added account this sign-in belongs to; null is the system default. */
+  account?: string | null;
 }
 
 const login = (engine: CliAccountEngine) => `/workbench/runtime/cli-accounts/${engine}/login`;
@@ -15,8 +17,11 @@ export function readCliLogin(engine: CliAccountEngine, signal?: AbortSignal) {
   return apiClient.get<CliAccountStatus>(login(engine), { signal });
 }
 
-export function startCliLogin(engine: CliAccountEngine) {
-  return apiClient.post<CliAccountStatus>(login(engine));
+/** Signs in the system default, or one added account's own folder when `account` is given. */
+export function startCliLogin(engine: CliAccountEngine, account?: string | null) {
+  return account
+    ? apiClient.post<CliAccountStatus>(`/workbench/runtime/runner-accounts/${engine}/${account}/login`)
+    : apiClient.post<CliAccountStatus>(login(engine));
 }
 
 export function cancelCliLogin(engine: CliAccountEngine) {

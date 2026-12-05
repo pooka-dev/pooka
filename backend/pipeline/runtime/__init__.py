@@ -1,6 +1,7 @@
 """Local Claude Code, Codex and Antigravity CLI adapters, without app dependencies."""
 
 from pipeline.runtime.cli import (
+    ACCOUNT_VARIABLES,
     MAX_OUTPUT,
     PAGE_REQUEST_LIMIT,
     ClaudeContinuation,
@@ -13,16 +14,21 @@ from pipeline.runtime.cli import (
     PageRead,
     PageRequest,
     PageRequestCancelled,
+    block_folder,
     cli_environment,
     codex_session,
+    folder_in_use,
     open_cli_process,
+    set_account_home,
     stream_claude_live,
     stream_codex_pages,
     stream_local_cli,
+    unblock_folder,
 )
 from pipeline.runtime.executables import resolve_cli
 
 __all__ = [
+    "ACCOUNT_VARIABLES",
     "MAX_OUTPUT",
     "PAGE_REQUEST_LIMIT",
     "ClaudeContinuation",
@@ -35,11 +41,15 @@ __all__ = [
     "PageRead",
     "PageRequest",
     "PageRequestCancelled",
+    "block_folder",
     "cli_environment",
     "codex_session",
+    "folder_in_use",
     "open_cli_process",
     "resolve_cli",
+    "set_account_home",
     "stream_claude_live",
     "stream_codex_pages",
     "stream_local_cli",
+    "unblock_folder",
 ]

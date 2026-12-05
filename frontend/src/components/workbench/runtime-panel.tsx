@@ -8,6 +8,7 @@ import { isApiRunner } from "@/api/api-keys";
 import { ApiKeyConnect } from "./api-key-connect";
 import { CliConnect, isCliAccount } from "./cli-connect";
 import { DefaultModelSelect } from "./default-model-select";
+import { RunnerAccounts, useAccountSummary } from "./runner-accounts";
 import { DesktopSetupGuide } from "./desktop-setup-guide";
 import { StoragePanel } from "./storage-panel";
 import { LocalModelPanel } from "./local-model-panel";
@@ -156,31 +157,21 @@ function Routing({ doctor, refresh }: { doctor: Doctor; refresh: () => Promise<u
   );
 }
 
-const methodNames: Record<string, string> = {
-  "claude.ai": "Claude 구독",
-  chatgpt: "ChatGPT 계정",
-};
-
-const planName = (plan: string) => plan.charAt(0).toUpperCase() + plan.slice(1);
+const isAccountEngine = (id: string): id is "claude" | "codex" => id === "claude" || id === "codex";
 
 export function RuntimeAccountRow({ runtime }: { runtime: RuntimeInfo }) {
   const ui = useWorkspaceText();
+  const summary = useAccountSummary();
   if (!isCliAccount(runtime.id) || runtime.auth !== "configured") return null;
   const account = runtime.account;
-  const details = [
-    account?.method ? ui(methodNames[account.method] ?? account.method) : null,
-    account?.plan ? planName(account.plan) : null,
-  ].filter(Boolean).join(" · ");
+  const name = account?.source === "added" && account.label ? account.label : ui("시스템 기본값");
   return (
     <div className="rounded-md border px-3 py-2" data-testid={`runtime-account-${runtime.id}`}>
       <div className="flex flex-wrap items-center gap-1">
-        <span className="font-medium">{ui("시스템 기본값")}</span>
+        <span className="font-medium">{name}</span>
         <WorkbenchStatus tone="success">{ui("활성")}</WorkbenchStatus>
       </div>
-      <p className={hintClass}>
-        {account?.email ?? ui("이 기기의 기본 로그인을 사용합니다.")}
-        {details && <span className="text-muted-foreground"> · {details}</span>}
-      </p>
+      <p className={hintClass}>{summary(account, ui("이 기기의 기본 로그인을 사용합니다."))}</p>
     </div>
   );
 }
@@ -220,7 +211,9 @@ export function RuntimePanel({ roomId }: { roomId?: string }) {
                 {r.protected && r.available ? ui("보호 실행 가능") : ui("보호 실행 불가")}
               </WorkbenchStatus>
             </div>
-            <RuntimeAccountRow runtime={r} />
+            {!roomId && isAccountEngine(r.id) && r.installed && r.protocol !== "unsupported"
+              ? <RunnerAccounts runtime={{ ...r, id: r.id }} />
+              : <RuntimeAccountRow runtime={r} />}
             {isCliAccount(r.id) ? (
               <CliConnect runtime={{ ...r, id: r.id }} allowDisconnect={!roomId} />
             ) : isApiRunner(r.id) ? (

@@ -1534,7 +1534,7 @@ async def test_cli_turns_of_one_room_share_one_empty_workdir_removed_with_the_ro
         # Outside any repository: the temporary directory, never the app or source folder.
         assert Path(seen[0]).parent == tmp_path.resolve() / "pooka-cli-rooms"
         # Claude Code leaves an empty project per working directory; a non-empty one stays.
-        projects = [cli._cli_project_dir(Path(cwd)) for cwd in (seen[0], seen[2])]
+        projects = [cli._cli_project_dirs(Path(cwd))[0] for cwd in (seen[0], seen[2])]
         for project in projects:
             (project / "memory").mkdir(parents=True)
         (projects[1] / "memory" / "kept.md").write_text("x")

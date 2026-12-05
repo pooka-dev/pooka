@@ -117,7 +117,10 @@ export interface RuntimeModel {
 }
 
 export interface RuntimeAccount {
-  source: "system";
+  source: "system" | "added";
+  /** The added account's id and name; absent for the system default. */
+  id?: string | null;
+  label?: string | null;
   email?: string | null;
   plan?: string | null;
   method?: string | null;

@@ -112,7 +112,7 @@ async def test_codex_early_notification_limits_and_validation(boundary, monkeypa
         message = "알림"
 
     @asynccontextmanager
-    async def child(binary, options, cwd):
+    async def child(binary, options, cwd, **_launch):
         yield pipes
 
     monkeypatch.setattr(local_runtime, "open_cli_process", child)
@@ -136,7 +136,7 @@ async def test_standalone_codex_bounds_cumulative_output(monkeypatch, tmp_path):
     pipes.frames = ack + delta * 2
 
     @asynccontextmanager
-    async def child(binary, options, cwd):
+    async def child(binary, options, cwd, **_launch):
         yield pipes
 
     monkeypatch.setattr(local_runtime, "open_cli_process", child)
@@ -165,7 +165,7 @@ async def test_standalone_codex_rejects_completion_without_turn_id(monkeypatch, 
     pipes.frames = b"".join(prefix) + json.dumps(frame).encode() + b"\n" + terminal
 
     @asynccontextmanager
-    async def child(binary, options, cwd):
+    async def child(binary, options, cwd, **_launch):
         yield pipes
 
     monkeypatch.setattr(local_runtime, "open_cli_process", child)
@@ -180,7 +180,7 @@ async def test_standalone_claude_rejects_non_object_event(monkeypatch, tmp_path)
     pipes.frames = b'{"type":"stream_event","event":null}\n'
 
     @asynccontextmanager
-    async def child(binary, options, cwd):
+    async def child(binary, options, cwd, **_launch):
         yield pipes
 
     monkeypatch.setattr(local_runtime, "open_cli_process", child)
@@ -233,7 +233,7 @@ async def test_subscription_cli(case, sessions, monkeypatch, tmp_path):
     disconnected = False
 
     @asynccontextmanager
-    async def child(binary, options, cwd):
+    async def child(binary, options, cwd, **_launch):
         starts.append(options)
         try:
             yield pipes

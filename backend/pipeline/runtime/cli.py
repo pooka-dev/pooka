@@ -28,7 +28,47 @@ _TURN_ACK_BUFFER_BYTES = 1024 * 1024
 _TURN_NOTIFICATIONS = ("item/agentMessage/delta", "turn/completed", "model/rerouted")
 
 
-def cli_environment() -> dict[str, str]:
+# The folder variable that gives each CLI its own sign-in and state.
+ACCOUNT_VARIABLES = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
+_account_homes: dict[str, str] = {}
+_folders_in_use: dict[str, int] = {}
+_folders_being_removed: set[str] = set()
+
+
+def block_folder(folder: str) -> None:
+    """Refuse new processes on an account folder while it is signed out and deleted."""
+    _folders_being_removed.add(folder)
+
+
+def unblock_folder(folder: str) -> None:
+    _folders_being_removed.discard(folder)
+
+
+def _release(folder: str) -> None:
+    left = _folders_in_use.get(folder, 0) - 1
+    if left > 0:
+        _folders_in_use[folder] = left
+    else:
+        _folders_in_use.pop(folder, None)
+
+
+def folder_in_use(folder: str) -> bool:
+    """Whether a CLI process started by this app still runs with this account folder."""
+    return _folders_in_use.get(folder, 0) > 0
+
+
+def set_account_home(engine: str, home: str | None) -> None:
+    """Choose the sign-in folder new processes of this CLI use; None means the system default."""
+    if engine not in ACCOUNT_VARIABLES:
+        raise ValueError(f"{engine} has no separate account folder")
+    if home is None:
+        _account_homes.pop(engine, None)
+    else:
+        _account_homes[engine] = home
+
+
+def cli_environment(engine: str | None = None, *, home: str | None = None) -> dict[str, str]:
+    """The environment for a CLI process. ``engine`` applies its active account; ``home`` forces one."""
     # Keep app credentials out of the CLI; USER locates the macOS Keychain login.
     allowed = (
         "HOME",
@@ -47,40 +87,68 @@ def cli_environment() -> dict[str, str]:
         "CODEX_HOME",
         "CLAUDE_CONFIG_DIR",
     )
-    return {key: os.environ[key] for key in allowed if key in os.environ}
+    environment = {key: os.environ[key] for key in allowed if key in os.environ}
+    variable = ACCOUNT_VARIABLES.get(engine or "")
+    chosen = home if home is not None else _account_homes.get(engine or "")
+    # A folder removed while the app runs falls back to the system default.
+    if variable and chosen and (home is not None or os.path.isdir(chosen)):
+        environment[variable] = chosen
+    return environment
 
 
 @asynccontextmanager
 async def open_cli_process(
-    binary: str, args: list[str], cwd: str, *, isolated_env: dict[str, str] | None = None
+    binary: str,
+    args: list[str],
+    cwd: str,
+    *,
+    engine: str | None = None,
+    isolated_env: dict[str, str] | None = None,
 ) -> AsyncGenerator[asyncio.subprocess.Process]:
-    proc = await asyncio.create_subprocess_exec(
-        binary,
-        *args,
-        cwd=cwd,
-        env=cli_environment() if isolated_env is None else isolated_env,
-        limit=MAX_OUTPUT,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-        start_new_session=os.name == "posix",
-    )
+    env = cli_environment(engine) if isolated_env is None else isolated_env
+    # Count the account folder while the process runs, so it cannot be deleted under the run.
+    folder = env.get(ACCOUNT_VARIABLES.get(engine or "", ""), "")
+    if folder and folder in _folders_being_removed:
+        raise LocalCliError("이 계정을 지우는 중입니다. 다른 계정을 고른 뒤 다시 실행하세요.")
+    _folders_in_use[folder] = _folders_in_use.get(folder, 0) + 1
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            binary,
+            *args,
+            cwd=cwd,
+            env=env,
+            limit=MAX_OUTPUT,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            start_new_session=os.name == "posix",
+        )
+    except BaseException:
+        _release(folder)
+        raise
     try:
         yield proc
     finally:
-        if proc.returncode is None:
-            with suppress(ProcessLookupError):
-                if os.name == "posix" and os.getpgid(proc.pid) == proc.pid:
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except PermissionError:
-                        if proc.returncode is None:
-                            proc.kill()
-                else:
-                    proc.kill()
-        # Consume residual pipes so a full pipe cannot hang wait() during disconnect.
-        with suppress(TimeoutError, BrokenPipeError, ConnectionResetError):
-            await asyncio.wait_for(proc.communicate(), timeout=2)
+        try:
+            await _stop(proc)
+        finally:
+            _release(folder)
+
+
+async def _stop(proc: asyncio.subprocess.Process) -> None:
+    if proc.returncode is None:
+        with suppress(ProcessLookupError):
+            if os.name == "posix" and os.getpgid(proc.pid) == proc.pid:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except PermissionError:
+                    if proc.returncode is None:
+                        proc.kill()
+            else:
+                proc.kill()
+    # Consume residual pipes so a full pipe cannot hang wait() during disconnect.
+    with suppress(TimeoutError, BrokenPipeError, ConnectionResetError):
+        await asyncio.wait_for(proc.communicate(), timeout=2)
 
 
 async def _send(proc: asyncio.subprocess.Process, frame: dict[str, Any]) -> None:
@@ -180,7 +248,7 @@ async def _codex_connection(binary: str, cwd: str, *, experimental: bool = False
         "multi_agent_v2",
     ):
         opts.extend(["--disable", name])
-    async with open_cli_process(binary, opts, cwd) as proc:
+    async with open_cli_process(binary, opts, cwd, engine="codex") as proc:
         hello: dict[str, Any] = {"clientInfo": {"name": "pooka", "version": "1"}}
         if experimental:
             # Dynamic tools (POOKA's page tool) are an experimental app-server API.
@@ -286,7 +354,7 @@ def agy_catalog(listing: str) -> list[dict[str, Any]]:
 
 
 async def _agy_models(binary: str, cwd: str) -> list[dict[str, Any]]:
-    async with open_cli_process(binary, ["models"], cwd) as proc:
+    async with open_cli_process(binary, ["models"], cwd, engine="agy") as proc:
         assert proc.stdin is not None and proc.stdout is not None
         proc.stdin.close()
         output = bytearray()
@@ -328,7 +396,7 @@ async def discover_cli_models(engine: CliEngine, binary: str) -> list[dict[str, 
             "",
             "--no-session-persistence",
         ]
-        async with open_cli_process(binary, opts, cwd) as proc:
+        async with open_cli_process(binary, opts, cwd, engine="claude") as proc:
             await _send(
                 proc,
                 {
@@ -376,7 +444,7 @@ async def _agy(
         "--effort",
         effort,
     ]
-    async with open_cli_process(binary, opts, cwd) as proc:
+    async with open_cli_process(binary, opts, cwd, engine="agy") as proc:
         assert proc.stdin is not None
         proc.stdin.close()
         on_status("sent")
@@ -1085,10 +1153,14 @@ async def _claude(
             ]
         )
     launch = (
-        open_cli_process(binary, opts, cwd)
+        open_cli_process(binary, opts, cwd, engine="claude")
         if continuation is None
         else open_cli_process(
-            binary, opts, cwd, isolated_env={**cli_environment(), "ENABLE_TOOL_SEARCH": "false"}
+            binary,
+            opts,
+            cwd,
+            engine="claude",
+            isolated_env={**cli_environment("claude"), "ENABLE_TOOL_SEARCH": "false"},
         )
     )
     async with launch as proc:

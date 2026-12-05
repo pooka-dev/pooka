@@ -20,9 +20,10 @@ from urllib.parse import urlsplit
 from app.core.exceptions import ExternalServiceError, ValidationError
 from app.schemas.runtime import CliAccountStatus, CliEngine
 from app.services.analytics import track
+from app.services.protected_runtime import runner_accounts
 from app.services.protected_runtime.executables import resolve_cli
 from app.services.protected_runtime.installers import SCRIPTS, InstallTarget, can_install
-from pipeline.runtime import cli_environment
+from pipeline.runtime import ACCOUNT_VARIABLES, cli_environment
 
 LOGIN_TIMEOUT = 600.0
 _OUTPUT_LIMIT = 64 * 1024
@@ -55,6 +56,15 @@ _TERMINAL_ARGS: dict[CliEngine, tuple[str, ...]] = {
     # Antigravity CLI signs in when it starts without arguments.
     "agy": (),
 }
+
+
+def _account_environment(engine: CliEngine, account: str | None) -> dict[str, str]:
+    """The system default sign-in, or the folder of one added account."""
+    environment = cli_environment()
+    if account is not None:
+        chosen = runner_accounts.get(engine, account)
+        environment[ACCOUNT_VARIABLES[chosen.engine]] = str(runner_accounts.home(chosen))
+    return environment
 
 
 def _terminal_only(engine: CliEngine) -> None:
@@ -157,6 +167,7 @@ async def open_installer(target: InstallTarget) -> None:
 class _Login:
     proc: asyncio.subprocess.Process
     workdir: str
+    account: str | None = None
     state: str = "waiting"
     url: str | None = None
     detail: str | None = None
@@ -234,6 +245,7 @@ def _status(engine: CliEngine) -> CliAccountStatus:
         return CliAccountStatus(engine=engine, state="idle")
     return CliAccountStatus(
         engine=engine,
+        account=login.account,
         state=login.state,  # type: ignore[arg-type]
         url=login.url if login.state == "waiting" else None,
         detail=login.detail,
@@ -250,7 +262,24 @@ def _executable(engine: CliEngine) -> str:
     return path
 
 
-async def _cancel(engine: CliEngine) -> None:
+def _busy_with_other(engine: CliEngine, account: str | None) -> None:
+    """One sign-in per CLI: refuse rather than silently end another account's sign-in."""
+    current = _LOGINS.get(engine)
+    if current is not None and current.state == "waiting" and current.account != account:
+        raise ValidationError(
+            message="다른 계정의 로그인이 진행 중입니다. 그 로그인을 마치거나 취소한 뒤 다시 시도하세요.",
+            details={"engine": engine},
+        )
+
+
+_ANY_ACCOUNT = object()
+
+
+async def _cancel(engine: CliEngine, account: object = _ANY_ACCOUNT) -> None:
+    """Cancel the sign-in in progress; with ``account``, only when it belongs to that account."""
+    current = _LOGINS.get(engine)
+    if current is not None and account is not _ANY_ACCOUNT and current.account != account:
+        return
     login = _LOGINS.pop(engine, None)
     if login is None:
         return
@@ -267,15 +296,17 @@ class CliAccountService:
     def status(self, engine: CliEngine) -> CliAccountStatus:
         return _status(engine)
 
-    async def start_login(self, engine: CliEngine) -> CliAccountStatus:
+    async def start_login(self, engine: CliEngine, account: str | None = None) -> CliAccountStatus:
         async with _STARTING.setdefault(engine, asyncio.Lock()):
-            return await self._start_login(engine)
+            return await self._start_login(engine, account)
 
-    async def _start_login(self, engine: CliEngine) -> CliAccountStatus:
+    async def _start_login(self, engine: CliEngine, account: str | None) -> CliAccountStatus:
         _terminal_only(engine)
+        env = _account_environment(engine, account)
         current = _LOGINS.get(engine)
-        if current is not None and current.state == "waiting":
+        if current is not None and current.state == "waiting" and current.account == account:
             return _status(engine)
+        _busy_with_other(engine, account)
         binary = _executable(engine)
         await _cancel(engine)
         workdir = tempfile.mkdtemp(prefix="pooka-login-")
@@ -285,7 +316,7 @@ class CliAccountService:
                 binary,
                 *_LOGIN_ARGS[engine],
                 cwd=workdir,
-                env=cli_environment(),
+                env=env,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
@@ -297,7 +328,7 @@ class CliAccountService:
                 message=f"{_LABELS[engine]} 로그인을 시작하지 못했습니다.",
                 details={"engine": engine},
             ) from exc
-        login = _Login(proc=proc, workdir=workdir)
+        login = _Login(proc=proc, workdir=workdir, account=account)
         login.watcher = asyncio.create_task(_watch(engine, login), name=f"cli-login-{engine}")
         _LOGINS[engine] = login
         return _status(engine)
@@ -331,6 +362,7 @@ class CliAccountService:
     async def open_terminal(self, engine: CliEngine) -> CliAccountStatus:
         """Run the CLI's sign-in in the user's terminal, for flows that need typing there."""
         binary = _executable(engine)
+        _busy_with_other(engine, None)
         await _cancel(engine)
         try:
             await asyncio.to_thread(_launch, _terminal_command(binary, _TERMINAL_ARGS[engine]))
@@ -342,7 +374,8 @@ class CliAccountService:
         return _status(engine)
 
     async def open_install_terminal(self, engine: CliEngine) -> CliAccountStatus:
-        await _cancel(engine)
+        _busy_with_other(engine, None)
+        await _cancel(engine, None)
         await open_installer(engine)
         return _status(engine)
 
@@ -350,16 +383,17 @@ class CliAccountService:
         await _cancel(engine)
         return _status(engine)
 
-    async def logout(self, engine: CliEngine) -> CliAccountStatus:
+    async def logout(self, engine: CliEngine, account: str | None = None) -> CliAccountStatus:
         _terminal_only(engine)
+        env = _account_environment(engine, account)
         binary = _executable(engine)
-        await _cancel(engine)
+        await _cancel(engine, account)
         with tempfile.TemporaryDirectory(prefix="pooka-logout-") as cwd:
             proc = await asyncio.create_subprocess_exec(
                 binary,
                 *_LOGOUT_ARGS[engine],
                 cwd=cwd,
-                env=cli_environment(),
+                env=env,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
