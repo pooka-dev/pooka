@@ -163,6 +163,15 @@ Custom commands are auto-discovered from `app/commands/`. Run them via:
 uv run pooka cmd <command-name> [options]
 ```
 
+| Command | Purpose |
+| --- | --- |
+| `archify-mcp` | Serve the local Archify tools over MCP stdio for a CLI agent |
+| `cleanup` | Delete records older than `--days` (default 90); `--dry-run` previews, `--force` skips the prompt |
+| `hello` | Example command used by the guide below |
+| `install-korean-ner` | Install and verify the optional pinned KoELECTRA Korean PII model (`--destination`) |
+| `pii-proxy` | Serve the protected text-only terminal proxy on loopback (`--port`, default 8893) |
+| `seed` | Create sample data (`--count`, `--clear`, `--dry-run`, `--users/--no-users`) (unrelated to `make seed`, which creates the development admin in the container) |
+
 ## Adding Custom Commands
 
 Commands are auto-discovered from `app/commands/`. Create a new file:
