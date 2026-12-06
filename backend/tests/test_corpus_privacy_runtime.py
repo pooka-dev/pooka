@@ -93,8 +93,17 @@ async def test_protected_excerpt_across_managed_transport(case, monkeypatch, tmp
         shown = await engines.preview_protected_document(**args)
         assert not sent_bodies
         shown_bodies.append(shown["body"])
+        # A consenting user also confirms the residual-text review in the same preview (007-A).
+        reviewed = source["consent"] and shown["confirmation"] == "review-and-consent"
         reply = await engines.run_protected_document(
-            **args, preview_id=shown["preview_id"], allow_external=source["consent"]
+            **args,
+            preview_id=shown["preview_id"],
+            allow_external=source["consent"],
+            review_confirmation=(
+                engines.ReviewConfirmation(shown["body_sha256"], shown["destination"])
+                if reviewed
+                else None
+            ),
         )
     except ProtectionError:
         outcome = "BLOCKED"

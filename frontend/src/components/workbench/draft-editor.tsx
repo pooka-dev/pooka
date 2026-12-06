@@ -5,7 +5,7 @@ import { useId, useRef, useState } from "react";
 import { AliasPanel, type WorkAlias } from "./alias-panel";
 import { ColumnRules, useColumnRules } from "./column-rules";
 import { ExternalPreview } from "./external-preview";
-import { adaptOutboundPreview, type OutboundReviewAdapter } from "./outbound-review";
+import { documentReviewAdapter, type OutboundReviewAdapter } from "./outbound-review";
 import { outboundReviewText } from "./outbound-review-copy";
 import type { ReviewRecovery } from "./outbound-review-feedback";
 import { Button } from "@/components/ui/button";
@@ -26,25 +26,12 @@ import {
   type DocumentRun,
 } from "./shared";
 
-const legacyReviewAdapter: OutboundReviewAdapter = {
-  async prepare(path, scope) {
-    const response = await apiClient.post(path + "/preview", { ...scope, allow_external: false });
-    return adaptOutboundPreview(response);
-  },
-  execute(path, scope, approval) {
-    if (approval.kind !== "consent") {
-      return Promise.reject(new Error("Unsupported outbound review decision."));
-    }
-    return apiClient.post(path + "/execute", { ...scope, allow_external: true, preview_id: approval.previewId });
-  },
-};
-
 export function DraftEditor({
   run,
   roomId,
   path,
   refresh,
-  reviewAdapter = legacyReviewAdapter,
+  reviewAdapter = documentReviewAdapter,
   openLatestEdit,
 }: {
   run: DocumentRun;

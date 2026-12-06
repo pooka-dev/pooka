@@ -1,7 +1,7 @@
 "use client";
 
 import { Plus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { AccountEngine, AddedAccount } from "@/api/runner-accounts";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -51,6 +51,13 @@ export function RunnerAccounts({ runtime }: { runtime: RuntimeInfo & { id: Accou
   const signInUrl = status?.state === "waiting" ? safeLink(status.url) : undefined;
   const busy = accounts.add.isPending || accounts.choose.isPending || accounts.remove.isPending
     || login.start.isPending || login.cancel.isPending;
+  const running = (account: AddedAccount) => account.in_use || (account.id === active && runActive);
+  const refetchAccounts = accounts.refetch;
+
+  // `in_use` is read with the list, so read it again when a chat run ends.
+  useEffect(() => {
+    if (!runActive) void refetchAccounts();
+  }, [runActive, refetchAccounts]);
 
   const choose = (account: string | null) => accounts.choose.mutate(account, {
     onSuccess: () => setSwitched(runActive),
@@ -121,8 +128,8 @@ export function RunnerAccounts({ runtime }: { runtime: RuntimeInfo & { id: Accou
                 onClick={() => choose(account.id)}>{ui("사용")}</Button>
             )}
             <Button type="button" size="compact" variant="ghost"
-              disabled={busy || signingIn === account.id || (account.id === active && runActive)}
-              title={account.id === active && runActive ? ui("실행이 끝난 뒤 지울 수 있습니다.") : undefined}
+              disabled={busy || signingIn === account.id || running(account)}
+              title={running(account) ? ui("실행이 끝난 뒤 지울 수 있습니다.") : undefined}
               onClick={() => setRemoving(account)}>{ui("삭제")}</Button>
           </>,
         ))}

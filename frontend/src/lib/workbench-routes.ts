@@ -5,6 +5,8 @@ const columns = `${runs}/${uuid}/column-rules`;
 const column = `${columns}/[a-fA-F0-9]{32}`;
 const monitors = `${room}/monitors`;
 const cliLogin = "runtime/cli-accounts/(?:codex|claude|agy)/login";
+const runnerAccounts = "runtime/runner-accounts/(?:codex|claude)";
+const runnerAccount = `${runnerAccounts}/[0-9a-f]{16}`;
 
 // Only these operations may receive the session's bearer token from this proxy.
 const allowed = {
@@ -19,10 +21,11 @@ const allowed = {
     "runtime/browser-profiles",
     "analytics",
     cliLogin,
+    runnerAccounts,
+    "runtime/runner-usage/(?:claude|agy)",
     "runtime/local-model",
     "runtime/token-usage",
     `runtime/rooms/${uuid}/token-usage`,
-    "runtime/runner-usage/(?:claude|agy)",
     `${room}/workspace`,
     runs,
     `${room}/documents/workbooks/${uuid}`,
@@ -47,7 +50,10 @@ const allowed = {
     "analytics/page-views",
     cliLogin,
     "runtime/cli-accounts/claude/login/code",
-    "runtime/cli-accounts/(?:codex|claude|agy)/terminal",
+    "runtime/cli-accounts/(?:codex|claude|agy)/(?:terminal|install)",
+    "runtime/installers/ego-lite",
+    runnerAccounts,
+    `${runnerAccount}/login`,
     "pages",
     `runtime/rooms/${uuid}/alias-candidates`,
     `runtime/rooms/${uuid}/cli-input-plan`,
@@ -75,12 +81,13 @@ const allowed = {
     "runtime/priorities",
     "runtime/browser-profile",
     "runtime/local-model",
-    "runtime/default-models/(?:claude|codex|agy|anthropic|openai|google)",
+    "runtime/default-models/(?:codex|claude|agy|anthropic|openai|google)",
+    `${runnerAccounts}/active`,
     "analytics",
     "storage",
   ],
   PATCH: [`${monitors}/${uuid}/notices`, `${monitors}/${uuid}`, `${monitors}/${uuid}/runs/${uuid}/checklist/(?:[0-9]|1[0-9])`],
-  DELETE: [cliLogin, "runtime/cli-accounts/(?:codex|claude|agy)", `${room}/documents/workbooks/${uuid}/edits/${uuid}`, column, `pages/${uuid}`, `runtime/rooms/${uuid}/aliases`, `${monitors}/${uuid}`, `${monitors}/proposals/${uuid}`],
+  DELETE: [cliLogin, "runtime/cli-accounts/(?:codex|claude|agy)", runnerAccount, `${room}/documents/workbooks/${uuid}/edits/${uuid}`, column, `pages/${uuid}`, `runtime/rooms/${uuid}/aliases`, `${monitors}/${uuid}`, `${monitors}/proposals/${uuid}`],
 };
 const routes = new Map(
   Object.entries(allowed).map(([method, paths]) => [

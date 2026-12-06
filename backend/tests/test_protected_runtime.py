@@ -27,6 +27,8 @@ from app.services.protected_runtime import (
     DocumentVault,
     PriorityUpdate,
     ProtectionError,
+    ReviewConfirmation,
+    ReviewConfirmationError,
     alias_candidates,
     cli,
     doctor,
@@ -264,7 +266,18 @@ async def test_real_serialized_http_request_contains_only_masked_fields(monkeypa
         "instruction": "홍길동의 변경안",
         "proposal_schema": {"type": "object"},
     }
-    result = await run_protected_document(**args)
+    with pytest.raises(ReviewConfirmationError):
+        await run_protected_document(**args)
+    assert not captured
+    preview_args = {key: value for key, value in args.items() if key != "allow_external"}
+    shown = await engines.preview_protected_document(scope="room/serialized", **preview_args)
+    assert shown["confirmation"] == "review-and-consent"
+    result = await run_protected_document(
+        scope="room/serialized",
+        preview_id=shown["preview_id"],
+        review_confirmation=ReviewConfirmation(shown["body_sha256"], shown["destination"]),
+        **args,
+    )
     assert (
         len(captured) == 1 and str(captured[0].url) == "https://api.openai.com/v1/chat/completions"
     )
@@ -904,9 +917,9 @@ async def test_company_requires_configured_https_and_consent_and_cannot_redirect
     )
     args = {
         "engine": "company",
-        "instruction": "근거",
+        "instruction": engines.DOCUMENT_INSTRUCTION,
         "evidence": {"e": "010-2345-6789"},
-        "targets": {"t": "셀"},
+        "targets": {"t": engines.DEFAULT_TARGET_TEXT},
         "proposal_schema": {},
     }
     with pytest.raises(ProtectionError):
@@ -1168,7 +1181,11 @@ async def test_preview_shows_the_wire_bytes_and_their_endpoint(monkeypatch, veri
     assert json.loads(body) == shown["payload"]
     assert "홍길동" not in shown["body"] and "010-2345" not in shown["body"] and not seen
     await run_protected_document(
-        scope="room/bytes", preview_id=shown["preview_id"], allow_external=True, **args
+        scope="room/bytes",
+        preview_id=shown["preview_id"],
+        allow_external=True,
+        review_confirmation=ReviewConfirmation(shown["body_sha256"], shown["destination"]),
+        **args,
     )
     (sent,) = seen
     assert sent.content == body and str(sent.url) == shown["destination"]

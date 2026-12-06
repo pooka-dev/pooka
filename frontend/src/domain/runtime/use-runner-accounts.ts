@@ -46,6 +46,7 @@ export function useRunnerAccounts(engine: AccountEngine) {
   return {
     list: list.data,
     pending: list.isPending,
+    refetch: list.refetch,
     error: add.error ?? choose.error ?? remove.error ?? list.error,
     add,
     choose,

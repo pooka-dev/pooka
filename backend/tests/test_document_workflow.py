@@ -187,6 +187,19 @@ async def workflow(tmp_path, run_alembic, sqlite_db_path, monkeypatch, request):
         await engine.dispose()
 
 
+def _review(prepared: dict) -> dict:
+    """The 007-A review confirmation a user gives with consent when the preview asks for it."""
+    if prepared.get("confirmation") != "review-and-consent":
+        return {}
+    return {
+        "review_confirmation": {
+            "reviewed": True,
+            "body_sha256": prepared["body_sha256"],
+            "destination": prepared["destination"],
+        }
+    }
+
+
 class FixtureWorkbook:
     """Replay known workbook responses without calling the selected implementation."""
 
@@ -672,7 +685,7 @@ async def test_external_approval_sends_exactly_the_selected_one_use_preview(work
         request["source_id"],
     ]:
         assert private not in preview
-    execution = {**body, "preview_id": prepared["preview_id"]}
+    execution = {**body, "preview_id": prepared["preview_id"], **_review(prepared)}
     assert (await client.post(url + "/execute", json=execution)).status_code == 422
     foreign = (await client.post(path, json=request)).json()
     foreign_url = path + "/" + foreign["id"]
@@ -1176,7 +1189,12 @@ async def test_filler_only_remembered_column_values_are_skipped(
     )
     result = await client.post(
         url + "/execute",
-        json={**args, "allow_external": True, "preview_id": prepared["preview_id"]},
+        json={
+            **args,
+            "allow_external": True,
+            "preview_id": prepared["preview_id"],
+            **_review(prepared),
+        },
     )
     assert result.status_code == 200, result.text
     assert captured == [(prepared["destination"], body.encode())]
@@ -1715,7 +1733,12 @@ async def test_column_removal_requires_confirmation_and_expires_only_affected_pr
             }
         ],
     )
-    consent = {**args, "allow_external": True, "preview_id": fresh["preview_id"]}
+    consent = {
+        **args,
+        "allow_external": True,
+        "preview_id": fresh["preview_id"],
+        **_review(fresh),
+    }
     assert (await client.post(url + "/execute", json=consent)).status_code == 200
     assert (await client.post(url + "/execute", json=consent)).status_code == 409
     assert captured == [(fresh["destination"], fresh["body"].encode())]
@@ -1723,7 +1746,12 @@ async def test_column_removal_requires_confirmation_and_expires_only_affected_pr
     reply["changes"][0]["evidence_refs"] = unrelated_args["evidence_refs"]
     unchanged = await client.post(
         unrelated_url + "/execute",
-        json={**unrelated_args, "allow_external": True, "preview_id": unaffected["preview_id"]},
+        json={
+            **unrelated_args,
+            "allow_external": True,
+            "preview_id": unaffected["preview_id"],
+            **_review(unaffected),
+        },
     )
     assert unchanged.status_code == 200, unchanged.text
     assert captured[1:] == [(unaffected["destination"], unaffected["body"].encode())]
@@ -1856,7 +1884,11 @@ async def test_column_removal_blocks_overlapping_preparation_and_dispatch(
             args.update(engine="claude-managed")
         preview = await client.post(url + "/preview", json=args)
         assert preview.status_code == 200, preview.text
-        args.update(preview_id=preview.json()["preview_id"], allow_external=True)
+        args.update(
+            preview_id=preview.json()["preview_id"],
+            allow_external=True,
+            **_review(preview.json()),
+        )
     paused = Event()
     resume = Event()
     if pause_during_recheck:
@@ -2416,6 +2448,7 @@ async def test_workbook_editor_masks_current_revision_and_expires_previous_previ
             **current_body,
             "preview_id": current["preview_id"],
             "allow_external": True,
+            **_review(current),
         },
     )
     assert rejected.status_code >= 400

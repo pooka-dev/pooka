@@ -51,12 +51,14 @@ __all__ = [
     "GroundingIssue",
     "ModelChange",
     "ModelProposal",
+    "OutboundReviewConfirmation",
     "Proposal",
     "ProtectedCellBlockDetails",
     "ProtectedCellLocation",
     "RedactionInput",
     "RedactionResult",
     "Reference",
+    "ResidualTextLocation",
     "ReviewedChange",
     "RowKeyIssue",
     "RunApprove",
@@ -175,12 +177,20 @@ class _ExecutionRequest(Contract, Generic[_Engine]):
     evidence_refs: list[Reference] = Field(min_length=1, max_length=32)
 
 
+class OutboundReviewConfirmation(Contract):
+    """The user read the residual free text of this exact previewed body before consenting."""
+
+    reviewed: Literal[True]
+    body_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    destination: str = Field(min_length=1, max_length=2048)
+
+
 class RunExecute(
     _ExecutionRequest[
         Literal["local", "managed", "codex", "claude", "claude-local", "claude-managed", "company"]
     ]
 ):
-    pass
+    review_confirmation: OutboundReviewConfirmation | None = None
 
 
 class ProtectedCellLocation(Contract):
@@ -201,6 +211,12 @@ class RunTextReviewRequest(_ExecutionRequest[Literal["managed", "claude-managed"
     text_review: TextReviewSelections | None = None
 
 
+class ResidualTextLocation(Contract):
+    field: Literal["instruction"] | None = None
+    target_ref: Reference | None = None
+    evidence_ref: Reference | None = None
+
+
 class RunPreviewRead(Contract):
     preview_id: str
     expires_in_seconds: int
@@ -213,6 +229,10 @@ class RunPreviewRead(Contract):
     skipped_protected_cells: list[ProtectedCellLocation] = Field(
         default_factory=list, max_length=32
     )
+    # `review-and-consent`: user-written free text remains after verified NER. Execution then
+    # needs `review_confirmation` for this body and destination together with the consent.
+    confirmation: Literal["consent", "review-and-consent"] = "consent"
+    residual_text: list[ResidualTextLocation] = Field(default_factory=list)
 
 
 class TextReviewCandidateRead(Contract):

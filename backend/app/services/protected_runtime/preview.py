@@ -24,6 +24,22 @@ class PreviewExpiredError(ProtectionError):
     message = "발신 미리보기가 만료되었거나 선택 범위가 바뀌었습니다."
 
 
+class ReviewConfirmationError(PreviewExpiredError):
+    code = "REVIEW_CONFIRMATION_REQUIRED"
+    message = (
+        "남은 문장 검토 확인과 전송 동의를 같은 미리보기에서 함께 받아야 합니다. "
+        "전송 내용을 다시 확인하세요."
+    )
+
+
+@dataclass(frozen=True)
+class ReviewConfirmation:
+    """The reviewed preview's exact body digest and destination, echoed by the user's client."""
+
+    body_sha256: str
+    destination: str
+
+
 _TTL = 90
 _LOCK = threading.Lock()
 
@@ -49,10 +65,24 @@ class Approved:
     consent: bytes
     deadline: float | None = None
     checked_document_digest: bytes | None = None
+    review_required: bool = False
 
     @property
     def expired(self) -> bool:
         return self.deadline is not None and time.monotonic() >= self.deadline
+
+    def verify_review(self, destination: str, confirmation: ReviewConfirmation | None) -> None:
+        """Require the review confirmation for residual free text, bound to these bytes."""
+        if confirmation is None:
+            if self.review_required:
+                raise ReviewConfirmationError()
+            return
+        digest = hashlib.sha256(self.body).hexdigest().encode()
+        if not (
+            secrets.compare_digest(digest, confirmation.body_sha256.encode())
+            and secrets.compare_digest(destination.encode(), confirmation.destination.encode())
+        ):
+            raise ReviewConfirmationError()
 
 
 @dataclass
@@ -128,6 +158,7 @@ def remember(
     *,
     checked_document_digest: bytes | None = None,
     claimed_review: str | None = None,
+    review_required: bool = False,
 ) -> dict[str, Any]:
     """Hold one preview per scope. The response shows the bytes that a consent will send."""
     try:
@@ -141,7 +172,13 @@ def remember(
     identifier = secrets.token_urlsafe(32)
     deadline = time.monotonic() + _TTL
     approved = Approved(
-        vault, payload, body, consent_binding(destination, body), deadline, checked_document_digest
+        vault,
+        payload,
+        body,
+        consent_binding(destination, body),
+        deadline,
+        checked_document_digest,
+        review_required,
     )
     _hold(scope, identifier, binding, approved, deadline, claimed_review=claimed_review)
     return {

@@ -436,6 +436,63 @@ it("sends only the preview identifier and reviewed scope through the current exe
   expect(post).toHaveBeenCalledTimes(2);
 });
 
+it("asks for review and consent together when the server reports residual text", async () => {
+  mockDoctor([runtime, localRuntime]);
+  const post = vi.spyOn(apiClient, "post").mockResolvedValue({
+    ...preview,
+    confirmation: "review-and-consent",
+    residual_text: [{ field: null, target_ref: null, evidence_ref: "e1" }],
+  });
+  const { clickPreview } = renderDraft();
+  fireEvent.click(screen.getByLabelText(/합성상호 납품 완료/));
+  await clickPreview();
+  const review = await screen.findByRole("region", { name: "외부 전송 확인" });
+  expect(within(review).getByRole("heading", { name: "발췌를 확인하세요" })).toBeVisible();
+  expect(within(review).getByText("남은 문장이 있는 위치")).toBeVisible();
+  for (const action of ["마스킹 표현 추가", "발췌 다시 선택", "기기 내 실행기 선택", "변경 값 직접 입력"]) {
+    expect(within(review).getByRole("button", { name: action })).toBeVisible();
+  }
+  const consent = within(review).getByRole("checkbox", { name: /전송하는 데 동의/ });
+  expect(consent).toBeDisabled();
+  fireEvent.click(within(review).getByRole("checkbox", { name: /남은 문장에서/ }));
+  fireEvent.click(consent);
+  fireEvent.click(within(review).getByRole("button", { name: "승인한 내용으로 실행" }));
+  await waitFor(() =>
+    expect(post).toHaveBeenLastCalledWith("/unit/execute", {
+      engine: "managed",
+      evidence_refs: ["e1"],
+      allow_external: true,
+      preview_id: preview.preview_id,
+      review_confirmation: {
+        reviewed: true,
+        body_sha256: preview.body_sha256,
+        destination: preview.destination,
+      },
+    }),
+  );
+  expect(post).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the single consent for a structured-only preview", async () => {
+  mockDoctor([runtime]);
+  const post = vi.spyOn(apiClient, "post").mockResolvedValue({ ...preview, confirmation: "consent", residual_text: [] });
+  const { clickPreview } = renderDraft();
+  fireEvent.click(screen.getByLabelText(/합성상호 납품 완료/));
+  await clickPreview();
+  expect(await screen.findByText(/가명 토큰과 숫자·기호, 앱의 고정 문구만 남았습니다/)).toBeVisible();
+  expect(screen.queryByRole("checkbox", { name: /남은 문장에서/ })).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", { name: /전송하는 데 동의/ }));
+  fireEvent.click(screen.getByRole("button", { name: "승인한 내용으로 실행" }));
+  await waitFor(() =>
+    expect(post).toHaveBeenLastCalledWith("/unit/execute", {
+      engine: "managed",
+      evidence_refs: ["e1"],
+      allow_external: true,
+      preview_id: preview.preview_id,
+    }),
+  );
+});
+
 it("refreshes the run after an external execution fails", async () => {
   mockDoctor([runtime]);
   const prepare = vi.fn().mockResolvedValue(adaptOutboundPreview(preview));

@@ -44,6 +44,13 @@ const copy = {
     "다시 시도하거나 발췌와 실행기 설정을 확인하세요.",
     "Try again or check the excerpts and runner settings.",
   ],
+  structuredOnly: [
+    "가명 토큰과 숫자·기호, 앱의 고정 문구만 남았습니다. 받는 주소와 내용을 확인한 뒤 전송에 동의하세요.",
+    "Only pseudonym tokens, numbers, symbols, and fixed app text remain. Check the destination and content before you agree to send.",
+  ],
+  residualPlaces: ["남은 문장이 있는 위치", "Where text remains"],
+  residualTarget: ["변경할 셀 설명", "Target cell description"],
+  residualInstruction: ["요청 지시문", "Request instruction"],
   reviewed: [
     "남은 문장에서 추가로 가릴 정보가 있는지 확인했습니다.",
     "I checked the remaining text for information that needs masking.",

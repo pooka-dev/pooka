@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { executeDocumentRun, previewDocumentRun } from "@/api/document-runs";
 import type { WorkAlias } from "./alias-panel";
 
 export interface ExecutionScope {
@@ -16,6 +17,16 @@ const previewResponse = z.object({
   body: z.string().min(1),
   body_sha256: z.string().regex(/^[0-9a-f]{64}$/),
   body_bytes: z.number().int().positive(),
+  confirmation: z.enum(["consent", "review-and-consent"]).optional(),
+  residual_text: z
+    .array(
+      z.object({
+        field: z.string().nullish(),
+        target_ref: z.string().nullish(),
+        evidence_ref: z.string().nullish(),
+      }),
+    )
+    .optional(),
 });
 
 export type OutboundPreview = z.infer<typeof previewResponse>;
@@ -40,22 +51,29 @@ export type OutboundReview = PreparedPreview | OutboundReviewFailure;
 
 export type OutboundApproval =
   | { kind: "consent"; previewId: string }
-  | { kind: "review-and-consent"; previewId: string };
+  | { kind: "review-and-consent"; previewId: string; bodySha256: string; destination: string };
 
 export interface OutboundReviewAdapter {
   prepare(path: string, scope: ExecutionScope): Promise<OutboundReview>;
   execute(path: string, scope: ExecutionScope, approval: OutboundApproval): Promise<unknown>;
 }
 
+/** The server's `confirmation` decides unless a caller adds a stricter decision. Without it the preview is `legacy`. */
 export function adaptOutboundPreview(
   response: unknown,
   decision?: OutboundReviewDecision,
 ): OutboundReview {
   if (decision?.kind === "blocked") return decision;
-  const preview = previewResponse.safeParse(response);
-  return preview.success
-    ? { kind: decision?.kind ?? "legacy", preview: preview.data }
-    : { kind: "unavailable" };
+  const parsed = previewResponse.safeParse(response);
+  if (!parsed.success) return { kind: "unavailable" };
+  const preview = parsed.data;
+  const server =
+    preview.confirmation === "review-and-consent"
+      ? "review-required"
+      : preview.confirmation === "consent"
+        ? "safe"
+        : "legacy";
+  return { kind: server === "review-required" ? server : (decision?.kind ?? server), preview };
 }
 
 const rulesOnly =
@@ -64,7 +82,8 @@ const rulesOnly =
 
 export function adaptOutboundFailure(error: unknown): OutboundReviewFailure {
   const code = error instanceof Error && "code" in error ? error.code : undefined;
-  if (code === "PREVIEW_EXPIRED") return { kind: "expired" };
+  if (code === "PREVIEW_EXPIRED" || code === "REVIEW_CONFIRMATION_REQUIRED") return { kind: "expired" };
+  if (code === "KNOWN_VALUE_REMAINS") return { kind: "blocked", reason: "known-value" };
   if (code === "VERSION_CONFLICT") return { kind: "version-conflict" };
   if (code !== "PROTECTION_BLOCKED" || !(error instanceof Error)) return { kind: "unavailable" };
 
@@ -88,7 +107,28 @@ export function outboundApproval(
   consent: boolean,
 ): OutboundApproval | undefined {
   if (!review || !("preview" in review) || now >= expiresAt || !consent) return;
-  const previewId = review.preview.preview_id;
+  const { preview_id: previewId, body_sha256: bodySha256, destination } = review.preview;
   if (review.kind !== "review-required") return { kind: "consent", previewId };
-  if (reviewed) return { kind: "review-and-consent", previewId };
+  if (reviewed) return { kind: "review-and-consent", previewId, bodySha256, destination };
 }
+
+/** The document run's `/preview` and `/execute` contract, including the 007-A review confirmation. */
+export const documentReviewAdapter: OutboundReviewAdapter = {
+  async prepare(path, scope) {
+    return adaptOutboundPreview(await previewDocumentRun(path, { ...scope, allow_external: false }));
+  },
+  execute(path, scope, approval) {
+    return executeDocumentRun(path, {
+      ...scope,
+      allow_external: true,
+      preview_id: approval.previewId,
+      ...(approval.kind === "review-and-consent" && {
+        review_confirmation: {
+          reviewed: true,
+          body_sha256: approval.bodySha256,
+          destination: approval.destination,
+        },
+      }),
+    });
+  },
+};

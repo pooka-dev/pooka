@@ -39,6 +39,7 @@ const listing = (overrides: Partial<RunnerAccountList> = {}): RunnerAccountList 
       created_at: "2026-12-06T00:00:00+00:00",
       active: false,
       signed_in: true,
+      in_use: false,
       account: { source: "system", email: "work@example.com", plan: "pro", method: "chatgpt" },
     },
     {
@@ -47,6 +48,7 @@ const listing = (overrides: Partial<RunnerAccountList> = {}): RunnerAccountList 
       created_at: "2026-12-06T00:00:00+00:00",
       active: false,
       signed_in: false,
+      in_use: false,
       account: null,
     },
   ],
@@ -143,4 +145,19 @@ it("lets the user cancel another account's sign-in from the connect panel and th
   show(<CliConnect runtime={codex({ account: added })} allowDisconnect />);
   fireEvent.click(await screen.findByRole("button", { name: "그 로그인 취소" }));
   await waitFor(() => expect(cancel).toHaveBeenCalledWith("/workbench/runtime/cli-accounts/codex/login"));
+});
+
+it("keeps the delete button off for an inactive account a run still uses", async () => {
+  const busy = listing();
+  busy.accounts = busy.accounts.map((account, index) => (index === 0 ? { ...account, in_use: true } : account));
+  vi.spyOn(apiClient, "get").mockImplementation(async (path: string) => {
+    if (path === base) return busy;
+    return { engine: "codex", state: "idle", url: null, detail: null };
+  });
+  show(<RunnerAccounts runtime={codex()} />);
+
+  const work = await screen.findByTestId("runner-account-codex-a1b2c3d4e5f60718");
+  expect(within(work).getByRole("button", { name: "삭제" })).toBeDisabled();
+  const spare = screen.getByTestId("runner-account-codex-0123456789abcdef");
+  expect(within(spare).getByRole("button", { name: "삭제" })).toBeEnabled();
 });
