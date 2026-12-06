@@ -52,6 +52,30 @@ describe("authenticated workbench forwarding", () => {
     const login = ["runtime", "rooms", id, "cli-runs", id, "page-logins"];
     expect(workbenchBackendPath("POST", login)).toBe("/api/v1/" + login.join("/"));
   });
+  it("lets the runtime settings manage added runner accounts, usage, installers and default models", () => {
+    const api = (path: string) => "/api/v1/" + path;
+    for (const engine of ["claude", "codex"]) {
+      const base = `runtime/runner-accounts/${engine}`;
+      for (const method of ["GET", "POST"]) expect(workbenchBackendPath(method, base.split("/"))).toBe(api(base));
+      expect(workbenchBackendPath("PUT", [...base.split("/"), "active"])).toBe(api(base + "/active"));
+      const account = [...base.split("/"), "0123456789abcdef"];
+      expect(workbenchBackendPath("DELETE", account)).toBe(api(account.join("/")));
+      expect(workbenchBackendPath("POST", [...account, "login"])).toBe(api(account.join("/") + "/login"));
+      expect(workbenchBackendPath("DELETE", [...base.split("/"), "active"])).toBeUndefined();
+      expect(workbenchBackendPath("DELETE", [...base.split("/"), "0123456789ABCDEF"])).toBeUndefined();
+    }
+    expect(workbenchBackendPath("GET", ["runtime", "runner-accounts", "agy"])).toBeUndefined();
+    for (const engine of ["claude", "agy"]) {
+      expect(workbenchBackendPath("GET", ["runtime", "runner-usage", engine])).toBe(api("runtime/runner-usage/" + engine));
+    }
+    expect(workbenchBackendPath("GET", ["runtime", "runner-usage", "codex"])).toBeUndefined();
+    expect(workbenchBackendPath("POST", ["runtime", "cli-accounts", "codex", "install"])).toBe(
+      api("runtime/cli-accounts/codex/install"),
+    );
+    expect(workbenchBackendPath("POST", ["runtime", "installers", "ego-lite"])).toBe(api("runtime/installers/ego-lite"));
+    expect(workbenchBackendPath("PUT", ["runtime", "default-models", "claude"])).toBe(api("runtime/default-models/claude"));
+    expect(workbenchBackendPath("PUT", ["runtime", "default-models", "gemini"])).toBeUndefined();
+  });
   it("lets the app read and set the device's usage-statistics choice", () => {
     expect(workbenchBackendPath("GET", ["analytics"])).toBe("/api/v1/analytics");
     expect(workbenchBackendPath("PUT", ["analytics"])).toBe("/api/v1/analytics");
