@@ -29,6 +29,8 @@ from app.services.protected_runtime import (
     KnownValueError,
     PreviewExpiredError,
     ProtectionError,
+    ReviewConfirmation,
+    ReviewConfirmationError,
     engines,
     preview,
 )
@@ -226,6 +228,20 @@ def _args(engine: str, **overrides) -> dict:
     }
 
 
+RESIDUAL_TEXTS = [
+    pytest.param("합성 회의에서 납품 일정을 논의했다", id="korean"),
+    pytest.param("Synthetic minutes mention a delivery review", id="english"),
+    pytest.param("합성 minutes: 납품 review 완료", id="mixed"),
+]
+
+
+def _confirm(shown: dict, **changes: str) -> ReviewConfirmation:
+    return ReviewConfirmation(
+        changes.get("body_sha256", shown["body_sha256"]),
+        changes.get("destination", shown["destination"]),
+    )
+
+
 def _leave_residue(monkeypatch, selected: str, first_remaining: int) -> None:
     mask = DocumentVault.mask
 
@@ -361,7 +377,10 @@ async def test_partial_hangul_cluster_passes_but_whole_known_value_blocks(
     projection = json.loads(shown["payload"]["messages"][1]["content"])
     assert projection["evidence"][0]["text"] == public
     await engines.run_protected_document(
-        **args, allow_external=True, preview_id=shown["preview_id"]
+        **args,
+        allow_external=True,
+        preview_id=shown["preview_id"],
+        review_confirmation=_confirm(shown),
     )
     assert receiver.dials == receiver.connections == len(receiver.requests) == 1
 
@@ -421,7 +440,10 @@ async def test_ner_only_value_keeps_accents_and_blocks_exact_embedded_repeat(
     projection = json.loads(shown["payload"]["messages"][1]["content"])
     assert projection["evidence"][1]["text"] == args["evidence"]["public"]
     await engines.run_protected_document(
-        **args, allow_external=True, preview_id=shown["preview_id"]
+        **args,
+        allow_external=True,
+        preview_id=shown["preview_id"],
+        review_confirmation=_confirm(shown),
     )
     assert receiver.dials == receiver.connections == len(receiver.requests) == 1
 
@@ -450,7 +472,10 @@ async def test_bounded_short_variants_keep_attached_public_values(receiver, veri
     assert [e["text"] for e in projection["evidence"][: len(public)]] == list(public.values())
     assert all(TOKEN.search(e["text"]) for e in projection["evidence"][len(public) :])
     await engines.run_protected_document(
-        **args, allow_external=True, preview_id=shown["preview_id"]
+        **args,
+        allow_external=True,
+        preview_id=shown["preview_id"],
+        review_confirmation=_confirm(shown),
     )
     assert receiver.dials == receiver.connections == len(receiver.requests) == 1
 
@@ -463,7 +488,10 @@ async def test_exact_single_ascii_token_inside_public_word_is_exempt(
     args = _args("company", terms={"cat": "TERM"}, evidence={"public": "catalogue"})
     shown = await engines.preview_protected_document(**args)
     await engines.run_protected_document(
-        **args, allow_external=True, preview_id=shown["preview_id"]
+        **args,
+        allow_external=True,
+        preview_id=shown["preview_id"],
+        review_confirmation=_confirm(shown),
     )
     assert receiver.dials == receiver.connections == len(receiver.requests) == 1
 
@@ -556,7 +584,10 @@ async def test_independent_public_fragments_and_short_values_pass(
     assert [e["text"] for e in shown_projection["evidence"]][-1] == args["evidence"]["public"]
     assert all(TOKEN.fullmatch(e["text"]) for e in shown_projection["evidence"][:2])
     await engines.run_protected_document(
-        **args, allow_external=True, preview_id=shown["preview_id"]
+        **args,
+        allow_external=True,
+        preview_id=shown["preview_id"],
+        review_confirmation=_confirm(shown),
     )
     assert receiver.dials == receiver.connections == 1 and len(receiver.requests) == 1
 
@@ -738,3 +769,203 @@ async def test_product_blocks_residue_with_no_draft_or_head_change(
         assert db.execute("SELECT current_file_id FROM workbook_heads").fetchone() == (
             UUID(approved_id).hex,
         )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("engine", EXTERNAL_ENGINES)
+@pytest.mark.parametrize("text", RESIDUAL_TEXTS)
+async def test_residual_free_text_sends_once_only_with_review_and_consent(
+    engine, text, receiver, verified_ner
+):
+    args = _args(engine, evidence={"e": text})
+
+    async def prepare() -> dict:
+        shown = await engines.preview_protected_document(**args)
+        assert shown["confirmation"] == "review-and-consent"
+        assert shown["residual_text"] == [{"evidence_ref": "e"}]
+        return shown
+
+    async def rejected(preview_id: str, confirmation: ReviewConfirmation | None, error=None):
+        with pytest.raises(error or ReviewConfirmationError):
+            await engines.run_protected_document(
+                **args,
+                allow_external=True,
+                preview_id=preview_id,
+                review_confirmation=confirmation,
+            )
+
+    shown = await prepare()
+    await rejected(shown["preview_id"], None)
+    # Any attempt consumes the preview, so a later valid confirmation cannot reuse it.
+    await rejected(shown["preview_id"], _confirm(shown), PreviewExpiredError)
+    for changed in (
+        {"body_sha256": "0" * 64},
+        {"destination": shown["destination"].replace("/v1/", "/v2/")},
+    ):
+        shown = await prepare()
+        await rejected(shown["preview_id"], _confirm(shown, **changed))
+    replaced = await prepare()
+    shown = await prepare()
+    await rejected(replaced["preview_id"], _confirm(replaced), PreviewExpiredError)
+    with pytest.raises(ReviewConfirmationError):
+        await engines.run_protected_document(**args, allow_external=True)
+    with pytest.raises(PreviewExpiredError):
+        await engines.run_protected_document(
+            **{**args, "scope": "outbound-guard/other-room"},
+            allow_external=True,
+            preview_id=shown["preview_id"],
+            review_confirmation=_confirm(shown),
+        )
+    assert receiver.dials == receiver.connections == 0 and not receiver.requests
+
+    shown = await prepare()
+    result = await engines.run_protected_document(
+        **args,
+        allow_external=True,
+        preview_id=shown["preview_id"],
+        review_confirmation=_confirm(shown),
+    )
+    assert result == {"changes": []}
+    ((url, body),) = receiver.requests
+    assert url == shown["destination"] and body == shown["body"].encode()
+    assert hashlib.sha256(body).hexdigest() == shown["body_sha256"]
+    await rejected(shown["preview_id"], _confirm(shown), PreviewExpiredError)
+    assert receiver.dials == receiver.connections == 1 and len(receiver.requests) == 1
+
+
+@pytest.mark.anyio
+async def test_expired_review_and_consent_never_dials(receiver, verified_ner):
+    args = _args("company", evidence={"e": "Synthetic minutes mention a delivery review"})
+    shown = await engines.preview_protected_document(**args)
+    (held,) = [item for item in preview._held.values() if item.identifier == shown["preview_id"]]
+    held.item = replace(held.item, deadline=0.0)
+    with pytest.raises(PreviewExpiredError):
+        await engines.run_protected_document(
+            **args,
+            allow_external=True,
+            preview_id=shown["preview_id"],
+            review_confirmation=_confirm(shown),
+        )
+    assert receiver.dials == receiver.connections == 0 and not receiver.requests
+
+
+@pytest.mark.anyio
+async def test_concurrent_confirmed_requests_send_at_most_once(receiver, verified_ner):
+    args = _args("managed", evidence={"e": "합성 minutes: 납품 review 완료"})
+    shown = await engines.preview_protected_document(**args)
+    outcomes: list[object] = []
+
+    async def submit() -> None:
+        try:
+            outcomes.append(
+                await engines.run_protected_document(
+                    **args,
+                    allow_external=True,
+                    preview_id=shown["preview_id"],
+                    review_confirmation=_confirm(shown),
+                )
+            )
+        except PreviewExpiredError as exc:
+            outcomes.append(exc)
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(submit)
+        group.start_soon(submit)
+    assert sum(outcome == {"changes": []} for outcome in outcomes) == 1
+    assert receiver.dials == receiver.connections == len(receiver.requests) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("engine", EXTERNAL_ENGINES)
+async def test_structured_only_projection_keeps_the_single_consent(engine, receiver, verified_ner):
+    args = _args(engine, terms={"Saffron Orchard": "ORG"}, evidence={"e": "Saffron Orchard 25000"})
+    shown = await engines.preview_protected_document(**args)
+    assert shown["confirmation"] == "consent" and shown["residual_text"] == []
+    mismatched = await engines.preview_protected_document(**args)
+    with pytest.raises(ReviewConfirmationError):
+        await engines.run_protected_document(
+            **args,
+            allow_external=True,
+            preview_id=mismatched["preview_id"],
+            review_confirmation=_confirm(mismatched, body_sha256="0" * 64),
+        )
+    assert receiver.dials == receiver.connections == 0
+    shown = await engines.preview_protected_document(**args)
+    await engines.run_protected_document(
+        **args, allow_external=True, preview_id=shown["preview_id"]
+    )
+    assert receiver.dials == receiver.connections == len(receiver.requests) == 1
+
+
+@pytest.mark.anyio
+async def test_known_value_still_blocks_before_any_review(receiver, verified_ner, monkeypatch):
+    term = "Northwind Orchard"
+    args = _args("managed", terms={term: "TERM"}, evidence={"selected": f"{term} 검토"})
+    _leave_residue(monkeypatch, f"{term} 검토", 0)
+    with pytest.raises(KnownValueError):
+        await engines.preview_protected_document(**args)
+    assert args["scope"] not in preview._held
+    assert receiver.dials == receiver.connections == 0 and not receiver.requests
+
+
+@pytest.mark.anyio
+async def test_product_route_requires_review_and_consent_for_residual_text(
+    workflow, receiver, verified_ner
+):
+    client, path, inputs, _, _ = workflow
+    prose = "Synthetic minutes mention a delivery review"
+    source = await client.post(
+        "/api/v1/files/upload", files={"file": ("minutes.txt", prose.encode(), "text/plain")}
+    )
+    assert source.status_code == 201, source.text
+    created = await client.post(path, json={**inputs, "source_id": source.json()["id"]})
+    assert created.status_code == 201, created.text
+    run = created.json()
+    run_url = f"{path}/{run['id']}"
+    (ref,) = [item["evidence_ref"] for item in run["evidence"] if item["text"] == prose]
+    args = {"engine": "managed", "evidence_refs": [ref]}
+
+    async def prepare() -> dict:
+        response = await client.post(run_url + "/preview", json=args)
+        assert response.status_code == 200, response.text
+        shown = response.json()
+        assert shown["confirmation"] == "review-and-consent"
+        assert {"field": None, "target_ref": None, "evidence_ref": ref} in shown["residual_text"]
+        return shown
+
+    def execution(shown: dict, **confirmation: object) -> dict:
+        body = {**args, "allow_external": True, "preview_id": shown["preview_id"]}
+        if confirmation:
+            body["review_confirmation"] = {
+                "reviewed": True,
+                "body_sha256": shown["body_sha256"],
+                "destination": shown["destination"],
+                **confirmation,
+            }
+        return body
+
+    shown = await prepare()
+    missing = await client.post(run_url + "/execute", json=execution(shown))
+    assert missing.status_code == 422
+    assert missing.json()["error"]["code"] == ReviewConfirmationError.code
+    assert (await client.get(run_url)).json()["status"] == "READY"
+    reused = await client.post(run_url + "/execute", json=execution(shown, reviewed=True))
+    assert reused.status_code == 422
+    assert reused.json()["error"]["code"] == PreviewExpiredError.code
+    shown = await prepare()
+    unreviewed = await client.post(run_url + "/execute", json=execution(shown, reviewed=False))
+    assert unreviewed.status_code == 422
+    stale = await client.post(run_url + "/execute", json=execution(shown, body_sha256="0" * 64))
+    assert stale.json()["error"]["code"] == ReviewConfirmationError.code
+    assert receiver.dials == receiver.connections == 0 and not receiver.requests
+
+    shown = await prepare()
+    sent = await client.post(run_url + "/execute", json=execution(shown, reviewed=True))
+    # The synthetic receiver answers with an empty, schema-less proposal, so the run fails after
+    # the single confirmed send instead of drafting.
+    assert sent.json()["error"]["code"] == "INVALID_PROPOSAL", sent.text
+    ((url, body),) = receiver.requests
+    assert url == shown["destination"] and body == shown["body"].encode()
+    again = await client.post(run_url + "/execute", json=execution(shown, reviewed=True))
+    assert again.status_code in {409, 422}
+    assert receiver.dials == receiver.connections == len(receiver.requests) == 1

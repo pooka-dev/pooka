@@ -51,6 +51,9 @@ export function OutboundReviewFeedback({
     case "review-required":
       detail = text("reviewWarning");
       break;
+    case "safe":
+      detail = text("structuredOnly");
+      break;
     case "legacy":
       detail = ui(
         "이번에 {0}에 보낼 내용입니다. 원문이 남아 있으면 마스킹 표현을 추가한 뒤 다시 확인하세요.",

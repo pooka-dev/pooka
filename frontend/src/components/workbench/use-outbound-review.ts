@@ -98,7 +98,7 @@ export function useOutboundReview(
     } catch (error) {
       const failure = adaptOutboundFailure(error);
       if (failure.kind === "expired") expire(preview);
-      else if (failure.kind === "version-conflict") {
+      else if (failure.kind === "version-conflict" || failure.kind === "blocked") {
         setSession({ phase: "checked", review: failure, expiresAt: 0 });
       } else {
         setSession({ phase: "execute-error", error });

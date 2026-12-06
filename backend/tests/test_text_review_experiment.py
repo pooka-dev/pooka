@@ -25,6 +25,8 @@ from app.services.protected_runtime import (
     DocumentVault,
     PreviewExpiredError,
     ProtectionError,
+    ReviewConfirmation,
+    ReviewConfirmationError,
     engines,
 )
 from app.services.protected_runtime.preview import revoke_previews
@@ -309,8 +311,23 @@ async def test_candidates_and_manual_add_use_one_vault_and_send_exact_bytes(
         await engines.run_protected_document(
             **outbound, preview_id=pending["review_id"], allow_external=True
         )
+    # The kept public prose still needs the 007-A review confirmation with the consent.
+    assert final["confirmation"] == "review-and-consent"
+    with pytest.raises(ReviewConfirmationError):
+        await engines.run_protected_document(
+            **outbound, preview_id=final["preview_id"], allow_external=True
+        )
+    pending = await engines.preview_protected_document(**outbound)
+    segment = next(s for s in pending["segments"] if s["ref"] == "evidence" and s["candidates"])
+    keep = [_select(segment, "김가람")] if keep_candidate else []
+    final = await _apply(outbound, pending, keep=keep, add=[_select(segment, "내부표현")])
+    token = next(value for value in TOKEN.findall(_evidence(final)["evidence"]) if value[1] == "W")
+    sent.return_value = json.dumps({"changes": [{"value": token}]})
     result = await engines.run_protected_document(
-        **outbound, preview_id=final["preview_id"], allow_external=True
+        **outbound,
+        preview_id=final["preview_id"],
+        allow_external=True,
+        review_confirmation=ReviewConfirmation(final["body_sha256"], final["destination"]),
     )
     assert result == {"changes": [{"value": "내부표현"}]}
     sent.assert_awaited_once()

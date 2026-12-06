@@ -32,7 +32,11 @@ from app.services.protected_runtime.preferences import (
     save_local_model,
     update_priority,
 )
-from app.services.protected_runtime.preview import PreviewExpiredError
+from app.services.protected_runtime.preview import (
+    PreviewExpiredError,
+    ReviewConfirmation,
+    ReviewConfirmationError,
+)
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError, alias_candidates
 from app.services.protected_runtime.session_view import forget_room, run_feed
 
@@ -49,6 +53,8 @@ __all__ = [
     "PreviewExpiredError",
     "PriorityUpdate",
     "ProtectionError",
+    "ReviewConfirmation",
+    "ReviewConfirmationError",
     "alias_candidates",
     "check_cli",
     "cli_history",

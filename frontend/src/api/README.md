@@ -12,5 +12,6 @@
 | [실행기 기본 모델](default-models.ts) | `PUT /api/workbench/runtime/default-models/{engine}` (`{ model }`, `null`이면 자동) | 본문 없음(204) |
 
 | [장부 편집 요청](document-editor.ts) | 방의 XLSX 조회와 초안 생성 | 원문 셀·기준판·편집 리비전 또는 작업 응답 전체 |
+| [문서 작업 발신](document-runs.ts) | `POST …/documents/runs/{run}/preview`·`/execute` (`allow_external`, `preview_id`, 남은 문장이 있으면 `review_confirmation`) | 미리보기 본문·해시·주소와 `confirmation`·`residual_text`, 또는 작업 응답 전체 |
 
 상태·대화 수 조회는 대시보드에서 사용한다. `src/app/api`의 [Next.js Route Handler](../app/README.md)가 실제 브라우저 URL을 제공한다. 기존 파일 전송, 작업 공간과 일부 채팅 API의 현재 위치는 [공용 모듈](../lib/README.md)을 참조한다.

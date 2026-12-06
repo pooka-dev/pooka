@@ -12,6 +12,15 @@ export function OutboundPreviewBody({
 }) {
   const ui = useWorkspaceText();
   const messages = Array.isArray(preview.payload.messages) ? preview.payload.messages : [];
+  const text = (key: Parameters<typeof outboundReviewText>[1]) =>
+    outboundReviewText(ui.locale, key);
+  const residual = (preview.residual_text ?? []).map((place) =>
+    place.evidence_ref
+      ? (excerpts.find((e) => e.evidence_ref === place.evidence_ref)?.location ?? place.evidence_ref)
+      : place.target_ref
+        ? text("residualTarget")
+        : text("residualInstruction"),
+  );
   return (
     <div className="min-w-0 space-y-3">
       <dl className="text-body min-w-0 space-y-2 wrap-anywhere">
@@ -25,6 +34,18 @@ export function OutboundPreviewBody({
             </ul>
           </dd>
         </div>
+        {residual.length > 0 && (
+          <div>
+            <dt className="font-medium">{text("residualPlaces")}</dt>
+            <dd>
+              <ul className="list-disc space-y-1 pl-5">
+                {[...new Set(residual)].map((place) => (
+                  <li key={place}>{place}</li>
+                ))}
+              </ul>
+            </dd>
+          </div>
+        )}
         <div>
           <dt className="font-medium">{ui("받는 주소")}</dt>
           <dd>{preview.destination}</dd>
