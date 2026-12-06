@@ -535,8 +535,20 @@ async def test_portal_handoff_delta_to_approved_workbook(database, monkeypatch, 
             await docs.approve(fixed.id, RunApprove(base_version_id=fixed.base_version_id))
         ).is_current
 
-        draft = await prepare_draft(
+        detached = await prepare_draft(
             docs, book.id, corrected.source_file_id, {"B4": 18000, "A4": "가상거래처 변경"}
+        )
+        # An approval that skips the open ledger edit draft would discard it.
+        with pytest.raises(AlreadyExistsError) as error:
+            await docs.approve(detached.id, RunApprove(base_version_id=detached.base_version_id))
+        assert error.value.code == "VERSION_CONFLICT"
+
+        draft = await prepare_draft(
+            docs,
+            book.id,
+            corrected.source_file_id,
+            {"B4": 18000, "A4": "가상거래처 변경"},
+            edit_id=edit.id,
         )
         assert draft.base_version_id == book.id == stale.base_version_id
         approval = RunApprove(base_version_id=draft.base_version_id)
