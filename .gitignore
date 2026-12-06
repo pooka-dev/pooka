@@ -124,3 +124,6 @@ backend/media/
 
 .archify
 .e2e-evidence/
+
+# Local graphify code graph (see CLAUDE.md)
+/graphify-out/
