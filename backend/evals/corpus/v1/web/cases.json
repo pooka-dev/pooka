@@ -322,6 +322,7 @@
       "current_snapshot_text": "공통 제목\n12000",
       "current_snapshot_scope": {
         "room": "room-a",
+        "browser": "ego-lite",
         "account": "acct-a",
         "url": "https://vendor.example/notices",
         "selector": "main",
@@ -380,6 +381,7 @@
       "current_snapshot_text": "공통 제목\n12000",
       "current_snapshot_scope": {
         "room": "room-a",
+        "browser": "ego-lite",
         "account": "acct-a",
         "url": "https://vendor.example/notices",
         "selector": "main",
@@ -446,6 +448,7 @@
       "current_snapshot_text": "공통 제목\n15000\n010-0000-0001",
       "current_snapshot_scope": {
         "room": "room-a",
+        "browser": "ego-lite",
         "account": "acct-a",
         "url": "https://vendor.example/notices",
         "selector": "main",
@@ -515,6 +518,7 @@
       "current_snapshot_text": "공통 제목\n12000",
       "current_snapshot_scope": {
         "room": "room-a",
+        "browser": "ego-lite",
         "account": "acct-a",
         "url": "https://vendor.example/notices",
         "selector": "main",
@@ -575,6 +579,7 @@
       "current_snapshot_text": "공통 제목\n12000",
       "current_snapshot_scope": {
         "room": "room-a",
+        "browser": "ego-lite",
         "account": "acct-a",
         "url": "https://vendor.example/notices",
         "selector": "main",
@@ -635,6 +640,7 @@
       "current_snapshot_text": "공통 제목\n90000",
       "current_snapshot_scope": {
         "room": "room-a",
+        "browser": "ego-lite",
         "account": "acct-b",
         "url": "https://vendor.example/notices",
         "selector": "main",
@@ -695,6 +701,7 @@
       "current_snapshot_text": "공통 제목\n95000",
       "current_snapshot_scope": {
         "room": "room-a",
+        "browser": "ego-lite",
         "account": "acct-b",
         "url": "https://vendor.example/notices",
         "selector": "main",
@@ -762,6 +769,7 @@
       "current_snapshot_text": "공통 제목\n12000",
       "current_snapshot_scope": {
         "room": "room-a",
+        "browser": "ego-lite",
         "account": "acct-a",
         "url": "https://vendor.example/notices",
         "selector": "main",
@@ -821,6 +829,7 @@
       "current_snapshot_text": "공통 제목\n12000",
       "current_snapshot_scope": {
         "room": "room-a",
+        "browser": "ego-lite",
         "account": "acct-a",
         "url": "https://vendor.example/notices",
         "selector": "main",
