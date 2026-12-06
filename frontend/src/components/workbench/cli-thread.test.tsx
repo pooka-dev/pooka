@@ -1123,3 +1123,46 @@ it("tells a runner without the page tool to paste the address instead", async ()
   fireEvent.change(input, { target: { value: "ego browser로 https://mail.example.com 확인해줘" } });
   await waitFor(() => expect(screen.queryByText(hint)).toBeNull());
 });
+
+const replyUsage = {
+  engine: "anthropic",
+  model: "claude-opus-5-5",
+  input_tokens: 1234,
+  output_tokens: 56,
+  total_tokens: 1290,
+  cache_read_tokens: 1000,
+  cache_write_tokens: 0,
+};
+
+it("shows the saved token usage under an API runner reply and none under a CLI reply", async () => {
+  vi.mocked(apiClient.get)
+    .mockImplementationOnce(async () => doctor)
+    .mockImplementationOnce(async () => ({
+      messages: [
+        { role: "user", content: "CLI 질문" },
+        { role: "assistant", content: "CLI 답변" },
+        { role: "user", content: "API 질문" },
+        { role: "assistant", content: "API 답변", usage: replyUsage },
+      ],
+    }));
+  renderThread();
+  const usage = await screen.findByTestId("reply-token-usage");
+  expect(usage).toHaveTextContent("입력 1,234 · 출력 56 토큰 · 캐시 1,000");
+  expect(usage).toHaveAttribute("title", "claude-opus-5-5 · 합계 1,290 토큰");
+  expect(screen.getAllByTestId("reply-token-usage")).toHaveLength(1);
+  expect(usage.parentElement).toHaveTextContent("API 답변");
+});
+
+it("shows a new reply's token usage once the server saved it", async () => {
+  await send();
+  expect(screen.queryByTestId("reply-token-usage")).toBeNull();
+  await act(async () => {
+    chat?.enqueue(line({ type: "saving", text: "" }));
+    chat?.enqueue(line({ type: "done", text: "", usage: { ...replyUsage, cache_read_tokens: 0 } }));
+    chat?.close();
+  });
+  const usage = await screen.findByTestId("reply-token-usage");
+  expect(usage).toHaveTextContent("입력 1,234 · 출력 56 토큰");
+  expect(usage).not.toHaveTextContent("캐시");
+  expect(usage.parentElement).toHaveTextContent("납품 예정일은");
+});

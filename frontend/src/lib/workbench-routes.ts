@@ -24,6 +24,8 @@ const allowed = {
     runnerAccounts,
     "runtime/runner-usage/(?:claude|agy)",
     "runtime/local-model",
+    "runtime/token-usage",
+    `runtime/rooms/${uuid}/token-usage`,
     `${room}/workspace`,
     runs,
     `${room}/documents/workbooks/${uuid}`,

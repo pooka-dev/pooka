@@ -15,6 +15,7 @@ from app.services.protected_runtime.engines import (
     run_protected_document,
 )
 from app.services.protected_runtime.outbound_guard import KnownValueError
+from app.services.protected_runtime.persistence import token_usage_totals
 from app.services.protected_runtime.preferences import (
     AliasChoice,
     PriorityUpdate,
@@ -81,6 +82,7 @@ __all__ = [
     "save_local_model",
     "stop_cli_logins",
     "stream_cli",
+    "token_usage_totals",
     "until_disconnect",
     "update_priority",
 ]

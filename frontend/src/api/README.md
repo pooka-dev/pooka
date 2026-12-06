@@ -10,6 +10,7 @@
 | [사용 통계](analytics.ts) | `GET`·`PUT /api/workbench/analytics`, `POST /api/workbench/analytics/page-views` | 이 설치의 사용 가능 여부와 동의 상태 |
 | [CLI 계정 연결](cli-accounts.ts) | `/api/workbench/runtime/cli-accounts/{codex\|claude}/login`의 `GET`·`POST`·`DELETE`, Claude 코드 `POST …/login/code`, 연결 해제 `DELETE …/{engine}` | 로그인 상태(`idle`·`waiting`·`connected`·`failed`), 로그인 페이지 주소와 실패 이유 |
 | [실행기 기본 모델](default-models.ts) | `PUT /api/workbench/runtime/default-models/{engine}` (`{ model }`, `null`이면 자동) | 본문 없음(204) |
+| [API 키 실행기 토큰 사용량](token-usage.ts) | `GET /api/workbench/runtime/token-usage`, 방별 `GET …/runtime/rooms/{room}/token-usage` | `TokenUsageList` 전체 (`items`: 실행기별 응답 수·입력·출력·합계·캐시 토큰, `total`) |
 
 | [장부 편집 요청](document-editor.ts) | 방의 XLSX 조회와 초안 생성 | 원문 셀·기준판·편집 리비전 또는 작업 응답 전체 |
 | [문서 작업 발신](document-runs.ts) | `POST …/documents/runs/{run}/preview`·`/execute` (`allow_external`, `preview_id`, 남은 문장이 있으면 `review_confirmation`) | 미리보기 본문·해시·주소와 `confirmation`·`residual_text`, 또는 작업 응답 전체 |

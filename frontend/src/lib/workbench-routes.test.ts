@@ -108,6 +108,22 @@ describe("authenticated workbench forwarding", () => {
       undefined,
     );
   });
+  it("reads token usage totals and runner settings only through their own operations", () => {
+    expect(workbenchBackendPath("GET", ["runtime", "token-usage"])).toBe("/api/v1/runtime/token-usage");
+    expect(workbenchBackendPath("GET", ["runtime", "rooms", id, "token-usage"])).toBe(
+      `/api/v1/runtime/rooms/${id}/token-usage`,
+    );
+    expect(workbenchBackendPath("POST", ["runtime", "token-usage"])).toBeUndefined();
+    expect(workbenchBackendPath("GET", ["runtime", "rooms", "room", "token-usage"])).toBeUndefined();
+    expect(workbenchBackendPath("GET", ["runtime", "runner-usage", "claude"])).toBe(
+      "/api/v1/runtime/runner-usage/claude",
+    );
+    expect(workbenchBackendPath("GET", ["runtime", "runner-usage", "codex"])).toBeUndefined();
+    expect(workbenchBackendPath("PUT", ["runtime", "default-models", "anthropic"])).toBe(
+      "/api/v1/runtime/default-models/anthropic",
+    );
+    expect(workbenchBackendPath("PUT", ["runtime", "default-models", "gemini"])).toBeUndefined();
+  });
   it("rejects external targets, unexpected routes, and methods", () => {
     for (const path of [
       ["..", "auth"],
