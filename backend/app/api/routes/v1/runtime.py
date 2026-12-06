@@ -183,6 +183,8 @@ class AddedAccountRead(BaseModel):
     created_at: str
     active: bool
     signed_in: bool
+    # A run started with this account is still going, so it cannot be removed yet.
+    in_use: bool = False
     account: RuntimeAccount | None = None
 
 
@@ -223,6 +225,7 @@ async def _list_accounts(engine: AccountEngine) -> RunnerAccountList:
                 created_at=a.created_at,
                 active=a.id == active,
                 signed_in=identity is not None,
+                in_use=runner_accounts.in_use(a),
                 account=identity,
             )
             for a, identity in zip(listed, identities, strict=True)
