@@ -33,11 +33,11 @@ export function PendingMessages({ messages, onCancel }: PendingMessagesProps) {
           <li
             key={m.id}
             className={cn(
-              "group flex items-start gap-2 rounded-lg px-2 py-1.5 text-sm",
+              "group flex items-start gap-2 rounded-lg px-2 py-1.5 text-body",
               "bg-foreground/[0.03] hover:bg-foreground/[0.06] transition-colors",
             )}
           >
-            <span className="text-foreground/45 mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center font-mono text-[10px]">
+            <span className="text-foreground/45 mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center font-mono text-meta">
               {i + 1}
             </span>
             <div className="min-w-0 flex-1">

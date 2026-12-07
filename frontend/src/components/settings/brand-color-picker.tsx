@@ -145,8 +145,8 @@ export function BrandColorPicker() {
               {isActive && <Check className="h-4 w-4" style={{ color: `oklch(${p.fgL}% 0 0)` }} />}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-foreground text-sm font-semibold">{p.label}</p>
-              <p className="text-foreground/55 truncate text-xs">{p.description}</p>
+              <p className="text-foreground text-body font-semibold">{p.label}</p>
+              <p className="text-foreground/55 truncate text-meta">{p.description}</p>
             </div>
           </button>
         );

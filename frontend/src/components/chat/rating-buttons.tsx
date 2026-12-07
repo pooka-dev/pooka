@@ -166,7 +166,7 @@ export function RatingButtons({
             <ThumbsUp className="h-4 w-4" />
           )}
           {ratingCount && ratingCount.likes > 0 && (
-            <span className="ml-1 text-xs">{ratingCount.likes}</span>
+            <span className="ml-1 text-meta">{ratingCount.likes}</span>
           )}
         </button>
 
@@ -188,7 +188,7 @@ export function RatingButtons({
             <ThumbsDown className="h-4 w-4" />
           )}
           {ratingCount && ratingCount.dislikes > 0 && (
-            <span className="ml-1 text-xs">{ratingCount.dislikes}</span>
+            <span className="ml-1 text-meta">{ratingCount.dislikes}</span>
           )}
         </button>
       </div>
@@ -205,7 +205,7 @@ export function RatingButtons({
             maxLength={2000}
           />
           <div className="flex items-center justify-between">
-            <span className="text-muted-foreground text-xs">{comment.length} / 2000</span>
+            <span className="text-muted-foreground text-meta">{comment.length} / 2000</span>
             <div className="flex flex-wrap gap-2">
               <Button variant="ghost" onClick={handleCloseDialog} disabled={isLoading}>
                 {tc("cancel")}

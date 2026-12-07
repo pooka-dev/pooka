@@ -42,7 +42,7 @@ export function RAGSearchResults({ result }: { result: string }) {
   if (items.length === 0) {
     if (result.includes("No relevant documents")) {
       return (
-        <div className="text-muted-foreground flex items-center gap-2 py-2 text-sm">
+        <div className="text-muted-foreground flex items-center gap-2 py-2 text-body">
           <Search className="h-4 w-4" />
           {ui("No relevant documents found")}
         </div>
@@ -108,7 +108,7 @@ function RAGSourceGroup({
     <div>
       <div className="bg-foreground/[0.02] flex items-center gap-2 px-3 py-2">
         <FileText className="text-foreground/55 h-3.5 w-3.5 shrink-0" />
-        <span className="text-foreground truncate text-xs font-medium" title={source}>
+        <span className="text-foreground truncate text-body font-medium" title={source}>
           {source}
         </span>
         <span className="text-foreground/45 ml-auto text-meta">
@@ -134,13 +134,13 @@ function RAGSourceGroup({
                 onClick={() => onToggle(chunk.index)}
                 className="hover:bg-foreground/[0.02] flex w-full items-start gap-2.5 px-3 py-2 text-left transition-colors"
               >
-                <span className="bg-foreground/8 text-foreground/65 mt-0.5 inline-flex h-5 min-w-[1.5rem] shrink-0 items-center justify-center rounded px-1 font-mono text-[10px] tabular-nums">
+                <span className="bg-foreground/8 text-foreground/65 mt-0.5 inline-flex h-5 min-w-[1.5rem] shrink-0 items-center justify-center rounded px-1 font-mono text-meta tabular-nums">
                   {chunk.index}
                 </span>
                 <div className="min-w-0 flex-1">
                   <p
                     className={cn(
-                      "text-foreground/80 text-xs leading-relaxed",
+                      "text-foreground/80 text-body leading-relaxed",
                       !isOpen && "line-clamp-2",
                     )}
                   >
@@ -159,7 +159,7 @@ function RAGSourceGroup({
                   )}
                 </div>
                 <div className="mt-0.5 flex shrink-0 items-center gap-1.5">
-                  <span className="text-foreground/55 font-mono text-[10px] tabular-nums">
+                  <span className="text-foreground/55 font-mono text-meta tabular-nums">
                     {parseFloat(chunk.score).toFixed(2)}
                   </span>
                   <ScoreDot score={parseFloat(chunk.score) || 0} />

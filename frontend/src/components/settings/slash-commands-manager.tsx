@@ -133,7 +133,7 @@ export function SlashCommandsManager() {
   return (
     <div className="space-y-8">
       {error && (
-        <div className="border-destructive/30 bg-destructive/5 text-destructive flex items-center justify-between rounded-xl border px-4 py-3 text-sm">
+        <div className="border-destructive/30 bg-destructive/5 text-destructive flex items-center justify-between rounded-xl border px-4 py-3 text-body">
           <span>{error}</span>
           <Button size="sm" variant="ghost" onClick={() => refresh()}>
             {ui("Retry")}
@@ -144,8 +144,8 @@ export function SlashCommandsManager() {
       <section className="space-y-3">
         <div className="flex items-baseline justify-between gap-3">
           <div>
-            <h3 className="text-foreground text-sm font-semibold">{ui("Built-in commands")}</h3>
-            <p className="text-foreground/55 mt-0.5 text-xs">
+            <h3 className="text-foreground text-heading">{ui("Built-in commands")}</h3>
+            <p className="text-foreground/55 mt-0.5 text-meta">
               {ui("Disable any you don't want to see in the palette.")}
             </p>
           </div>
@@ -157,16 +157,16 @@ export function SlashCommandsManager() {
               <li key={cmd.name} className="flex items-center gap-4 px-4 py-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-2">
-                    <code className="text-foreground bg-foreground/8 rounded px-1.5 py-0.5 font-mono text-xs">
+                    <code className="text-foreground bg-foreground/8 rounded px-1.5 py-0.5 font-mono text-body">
                       /{cmd.name}
                     </code>
                     {cmd.action.kind === "client" && (
-                      <span className="text-foreground/45 font-mono text-[10px] tracking-wider uppercase">
+                      <span className="text-foreground/45 font-mono text-meta tracking-wider uppercase">
                         {ui("local")}
                       </span>
                     )}
                   </div>
-                  <p className="text-foreground/65 mt-1 text-xs">{cmd.description}</p>
+                  <p className="text-foreground/65 mt-1 text-meta">{cmd.description}</p>
                 </div>
                 <Switch
                   checked={enabled}
@@ -183,8 +183,8 @@ export function SlashCommandsManager() {
       <section className="space-y-3">
         <div className="flex items-baseline justify-between gap-3">
           <div>
-            <h3 className="text-foreground text-sm font-semibold">{ui("Your custom commands")}</h3>
-            <p className="text-foreground/55 mt-0.5 text-xs">
+            <h3 className="text-foreground text-heading">{ui("Your custom commands")}</h3>
+            <p className="text-foreground/55 mt-0.5 text-meta">
               {ui("Slash shortcuts for prompts you type often. Typing")} <code>/name</code> {ui("in chat sends the stored prompt.")}
             </p>
           </div>
@@ -205,11 +205,11 @@ export function SlashCommandsManager() {
               <li key={record.id} className="flex items-start gap-4 px-4 py-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-2">
-                    <code className="text-foreground bg-foreground/8 rounded px-1.5 py-0.5 font-mono text-xs">
+                    <code className="text-foreground bg-foreground/8 rounded px-1.5 py-0.5 font-mono text-body">
                       /{record.name}
                     </code>
                   </div>
-                  <p className="text-foreground/65 mt-1 line-clamp-2 text-xs">{record.prompt}</p>
+                  <p className="text-foreground/65 mt-1 line-clamp-2 text-meta">{record.prompt}</p>
                 </div>
                 <Switch
                   checked={record.is_enabled}
@@ -251,7 +251,7 @@ export function SlashCommandsManager() {
             <div>
               <Label htmlFor="cmd-name">{ui("Name")}</Label>
               <div className="mt-1.5 flex items-center gap-2">
-                <span className="text-foreground/45 font-mono text-sm">/</span>
+                <span className="text-foreground/45 font-mono text-body">/</span>
                 <Input
                   id="cmd-name"
                   value={draftName}
@@ -261,7 +261,7 @@ export function SlashCommandsManager() {
                   autoFocus
                 />
               </div>
-              <p className="text-foreground/45 mt-1 text-[11px]">
+              <p className="text-foreground/45 mt-1 text-meta">
                 {ui("Lowercase letters, digits, hyphens. Max 32 chars.")}
               </p>
             </div>
@@ -274,16 +274,16 @@ export function SlashCommandsManager() {
                 placeholder={ui("Summarize the conversation as a checklist of action items.")}
                 rows={6}
                 maxLength={10_000}
-                className="mt-1.5 font-mono text-sm"
+                className="mt-1.5 font-mono text-body"
               />
-              <p className="text-foreground/45 mt-1 text-[11px]">
+              <p className="text-foreground/45 mt-1 text-meta">
                 {ui("Sent as a regular user message when you type")} <code>/{draftName || "name"}</code>.
               </p>
             </div>
             {editingId !== "new" && (
               <div className="flex items-center gap-3">
                 <Switch id="cmd-enabled" checked={draftEnabled} onCheckedChange={setDraftEnabled} />
-                <Label htmlFor="cmd-enabled" className="text-sm font-normal">
+                <Label htmlFor="cmd-enabled" className="text-body font-normal">
                   {ui("Enabled")}
                 </Label>
               </div>

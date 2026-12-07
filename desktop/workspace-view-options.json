@@ -13,17 +13,8 @@
     "accent": "default",
     "uiScale": 100,
     "uiFont": "app",
-    "chatFont": "app",
-    "composerFont": "app",
-    "chatSize": 12,
-    "chatLineHeight": 145,
-    "composerSize": 11,
-    "roomListSize": 12,
-    "fileListSize": 12,
-    "panelSize": 12,
-    "widgetSize": 12,
-    "statusSize": 12,
-    "codeSize": 12
+    "baseSize": 12,
+    "chatLineHeight": 145
   },
   "ranges": {
     "density": { "min": 24, "max": 64, "step": 1 },
@@ -32,22 +23,13 @@
     "filesWidth": { "min": 192, "max": 360, "step": 1 },
     "readingWidth": { "min": 480, "max": 1440, "step": 1 },
     "uiScale": { "min": 70, "max": 200, "step": 1 },
-    "chatSize": { "min": 10, "max": 32, "step": 1 },
-    "chatLineHeight": { "min": 110, "max": 220, "step": 5 },
-    "composerSize": { "min": 10, "max": 28, "step": 1 },
-    "roomListSize": { "min": 11, "max": 20, "step": 1 },
-    "fileListSize": { "min": 11, "max": 20, "step": 1 },
-    "panelSize": { "min": 11, "max": 24, "step": 1 },
-    "widgetSize": { "min": 11, "max": 24, "step": 1 },
-    "statusSize": { "min": 11, "max": 22, "step": 1 },
-    "codeSize": { "min": 11, "max": 24, "step": 1 }
+    "baseSize": { "min": 11, "max": 20, "step": 1 },
+    "chatLineHeight": { "min": 110, "max": 220, "step": 5 }
   },
   "legacy": {
     "density": { "compact": 28, "standard": 32, "comfortable": 40 },
     "roomWidth": { "narrow": 200, "standard": 240, "wide": 288 },
     "readingWidth": { "focused": 736, "standard": 960 }
   },
-  "previousDefaults": {
-    "chatSize": 13
-  }
+  "previousDefaults": {}
 }

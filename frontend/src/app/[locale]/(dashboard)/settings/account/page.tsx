@@ -176,8 +176,8 @@ export default function AccountSettingsPage() {
             <AlertTriangle className="h-4 w-4" />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-foreground text-sm font-semibold">{ui("This is irreversible")}</p>
-            <p className="text-muted-foreground mt-0.5 text-xs leading-relaxed">
+            <p className="text-foreground text-body font-semibold">{ui("This is irreversible")}</p>
+            <p className="text-muted-foreground mt-0.5 text-meta">
               {ui("All conversations, knowledge base contents, API keys, and personal data will be permanently deleted. Active subscriptions will be canceled.")}
             </p>
           </div>

@@ -149,7 +149,7 @@ export function ToolCallCard({ toolCall, defaultExpanded = false, inline = false
             )}
           />
           {isRunning ? (
-            <span className="text-foreground/80 flex min-w-0 items-center gap-1.5 text-sm font-medium">
+            <span className="text-foreground/80 flex min-w-0 items-center gap-1.5 text-body font-medium">
               <span className="truncate">{liveCaption}</span>
               <span className="flex shrink-0 gap-0.5" aria-hidden="true">
                 <span className="bg-brand/70 h-1 w-1 animate-bounce rounded-full [animation-delay:0ms]" />
@@ -158,10 +158,10 @@ export function ToolCallCard({ toolCall, defaultExpanded = false, inline = false
               </span>
             </span>
           ) : (
-            <span className="truncate text-sm font-medium">{friendlyName}</span>
+            <span className="truncate text-body font-medium">{friendlyName}</span>
           )}
           {inputHint && !isRunning ? (
-            <span className="text-muted-foreground min-w-0 flex-1 truncate text-xs italic">
+            <span className="text-muted-foreground min-w-0 flex-1 truncate text-meta italic">
               {inputHint}
             </span>
           ) : null}

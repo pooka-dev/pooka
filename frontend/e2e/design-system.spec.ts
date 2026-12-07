@@ -35,6 +35,12 @@ async function expectNoHorizontalOverflow(target: Locator) {
     .toBeLessThanOrEqual(1);
 }
 
+const destinationIcon = (scope: Locator) =>
+  scope.locator("button[aria-pressed] > svg").first().evaluate((svg) => ({
+    width: svg.getBoundingClientRect().width,
+    text: parseFloat(getComputedStyle(svg.parentElement!).fontSize),
+  }));
+
 const setValue = async (input: Locator, value: string) => {
   await input.evaluate((el: HTMLInputElement, next) => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, next);
@@ -72,7 +78,10 @@ test("appearance settings keep the chat open and restore each group independentl
   const range = (label: string, value: number) => setValue(slider(label), String(value));
   await expect(sidebar).toHaveCSS("width", "240px");
   await expect(sidebar.getByRole("button", { name: "Workspace layout" })).toHaveCount(0);
-  expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(36);
+  await expect.poll(async () => (await row.boundingBox())!.height).toBeGreaterThanOrEqual(32);
+  const icon = await destinationIcon(sidebar);
+  expect(icon.text).toBe(12);
+  expect(icon.width).toBeCloseTo(16, 1);
   await expect(reading).toHaveCSS("width", "960px");
   await button.press("Enter");
   await page.getByRole("menuitem", { name: "Appearance settings" }).press("Enter");
@@ -86,14 +95,14 @@ test("appearance settings keep the chat open and restore each group independentl
   await expect(messages).toHaveCSS("width", "735px");
   expect((await header.boundingBox())!.width).toBeGreaterThan(735);
   await expect(sidebar).toHaveCSS("width", "287px");
-  expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(36);
+  await expect.poll(async () => (await row.boundingBox())!.height).toBeGreaterThanOrEqual(28);
   await expect(row).toHaveCSS("font-size", "12px");
   await expect(roomHeading).toHaveText(title);
   await expect(draft).toHaveValue("확인할 납기를 작성 중입니다.");
 
   await page.reload();
   await expect(sidebar).toHaveCSS("width", "287px");
-  expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(36);
+  await expect.poll(async () => (await row.boundingBox())!.height).toBeGreaterThanOrEqual(28);
   await expect(reading).toHaveCSS("width", "735px");
   await button.click();
   await page.getByRole("menuitem", { name: "Appearance settings" }).click();
@@ -102,7 +111,7 @@ test("appearance settings keep the chat open and restore each group independentl
   await range("Row spacing", 40);
   await page.keyboard.press("Escape");
   await expect(sidebar).toHaveCSS("width", "200px");
-  expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(40);
+  await expect.poll(async () => (await row.boundingBox())!.height).toBeGreaterThanOrEqual(40);
   expect((await reading.boundingBox())!.width).toBeGreaterThan(960);
   // Reproduce a non-overlay scrollbar and a transcript taller than its viewport.
   const scrollFixture = await page.addStyleTag({
@@ -132,32 +141,36 @@ test("appearance settings keep the chat open and restore each group independentl
   await expect(sidebar).toBeHidden();
   await expect(slider("Row spacing")).toHaveValue("40");
   await range("Interface size", 125);
-  await panel.getByRole("combobox", { name: "Chat font" }).selectOption("custom");
+  await panel.getByRole("combobox", { name: "App font" }).selectOption("custom");
   await panel.getByRole("textbox", { name: "Installed font family" }).fill("Georgia");
   await panel.getByRole("button", { name: "Apply font" }).click();
   await setValue(panel.getByLabel("Theme accent color"), "#174a63");
   await expect(page.locator("html")).toHaveCSS("--pooka-action", "#174a63");
   await range("Chat line spacing", 160);
-  await range("Chat text size", 18);
-  await range("Composer text size", 12);
-  await expect(panel.getByText("The supplier notice confirms a revised delivery date.")).toHaveCSS("font-size", "22.5px");
+  await range("Base text size", 16);
+  await expect(panel.getByText("The supplier notice confirms a revised delivery date.")).toHaveCSS("font-size", "20px");
   await expect(page.locator("html")).toHaveCSS("font-size", "20px");
   await expectNoHorizontalOverflow(panel);
   await page.keyboard.press("Escape");
   await expect(button).toBeFocused();
-  await expect(draft).toHaveCSS("font-size", "15px");
-  await expect(draft).toHaveCSS("font-family", /Pretendard/);
+  await expect(draft).toHaveCSS("font-size", "20px");
+  await expect(draft).toHaveCSS("font-family", /Georgia/);
   const opener = page.getByRole("button", { name: "Open conversations" });
   await opener.click();
   const drawer = page.getByRole("complementary", { name: "Conversations" });
   await expect(drawer).toBeVisible();
+  const scaled = await destinationIcon(drawer);
+  expect(scaled.text).toBe(20);
+  expect(scaled.width).toBeCloseTo(26.67, 1);
+  const attentionIcon = drawer.getByRole("button", { name: "Needs attention" }).locator("svg");
+  expect((await attentionIcon.boundingBox())!.width).toBeCloseTo(26.67, 1);
   await page.keyboard.press("Escape");
   await expect(opener).toBeFocused();
   await expectNoHorizontalOverflow(page.locator("html"));
 
   await page.goto("/settings");
   await expect(page).toHaveURL(/\/settings\/appearance$/);
-  await expect(slider("Chat text size")).toHaveValue("18");
+  await expect(slider("Base text size")).toHaveValue("16");
   await expect(slider("Chat line spacing")).toHaveValue("160");
   await expect(page.locator("html")).toHaveCSS("--pooka-action", "#174a63");
   await page.getByRole("checkbox", { name: "Use full chat width" }).uncheck();
@@ -169,7 +182,7 @@ test("appearance settings keep the chat open and restore each group independentl
   await range("Interface size", 151);
   await expectNoHorizontalOverflow(page.locator("html"));
   await expectNoHorizontalOverflow(page.getByRole("main"));
-  await page.getByRole("button", { name: "Restore chat defaults" }).click();
+  await page.getByRole("button", { name: "Restore text defaults" }).click();
   await expect(extraLarge).toHaveValue("151");
   await expect(slider("Row spacing")).toHaveValue("40");
   await page.getByRole("button", { name: "Restore interface defaults" }).click();
@@ -177,7 +190,7 @@ test("appearance settings keep the chat open and restore each group independentl
   await page.goto("/chat");
   await page.setViewportSize({ width: 1320, height: 860 });
   await expect(sidebar).toHaveCSS("width", "240px");
-  expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(36);
+  await expect.poll(async () => (await row.boundingBox())!.height).toBeGreaterThanOrEqual(32);
   await expect(reading).toHaveCSS("width", "960px");
 });
 
@@ -254,11 +267,12 @@ test("a short stacked window keeps the composer last and switches between chat a
   await expect(view.getByRole("button", { name: "Work" })).toHaveAttribute("aria-pressed", "true");
   await expect(footer).toBeHidden();
   await panel.getByRole("button", { name: "Easier to read" }).click();
-  await expect(panel.getByRole("slider", { name: "Chat text size" })).toHaveValue("14");
-  await expect(panel.getByRole("slider", { name: "Composer text size" })).toHaveValue("13");
+  await expect(panel.getByRole("slider", { name: "Base text size" })).toHaveValue("14");
   await expect(panel.getByRole("button", { name: "Easier to read" })).toHaveAttribute("aria-pressed", "true");
+  await panel.getByRole("button", { name: "Standard" }).click();
+  await expect(panel.getByRole("slider", { name: "Base text size" })).toHaveValue("13");
   await panel.getByRole("button", { name: "Compact" }).click();
-  await expect(panel.getByRole("slider", { name: "Chat text size" })).toHaveValue("12");
+  await expect(panel.getByRole("slider", { name: "Base text size" })).toHaveValue("12");
 
   await view.getByRole("button", { name: "Chat" }).click();
   await expect(footer).toBeVisible();

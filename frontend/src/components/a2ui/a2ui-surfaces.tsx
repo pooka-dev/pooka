@@ -60,7 +60,7 @@ class SurfaceErrorBoundary extends Component<{ children: ReactNode }, { error: E
   render() {
     if (this.state.error) {
       return (
-        <p className="text-destructive rounded-lg border px-3 py-2 text-xs">
+        <p className="text-destructive rounded-lg border px-3 py-2 text-meta">
           This UI could not be displayed: {this.state.error.message}
         </p>
       );
@@ -132,7 +132,7 @@ export default function A2uiSurfaces({ messages }: A2uiSurfacesProps) {
 
   if (error) {
     return (
-      <p className="text-destructive rounded-lg border px-3 py-2 text-xs">
+      <p className="text-destructive rounded-lg border px-3 py-2 text-meta">
         {ui("This UI could not be displayed:")} {error}
       </p>
     );

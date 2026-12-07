@@ -65,12 +65,12 @@ export function FormField({
       )}
       {control}
       {description && !error && (
-        <p id={descId} className="text-muted-foreground text-xs leading-relaxed">
+        <p id={descId} className="text-muted-foreground text-meta">
           {description}
         </p>
       )}
       {error && (
-        <p id={errId} className="text-destructive text-xs leading-relaxed">
+        <p id={errId} className="text-destructive text-meta">
           {error}
         </p>
       )}

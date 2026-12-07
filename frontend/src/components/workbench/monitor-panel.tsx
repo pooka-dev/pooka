@@ -251,7 +251,7 @@ function MonitorForm({
           <summary className={disclosureClass}>{ui("YAML 설정 가져오기")}</summary>
           <Textarea
             aria-label={ui("예약 YAML")}
-            className="mt-2 font-mono text-xs"
+            className="mt-2 font-mono text-body"
             value={yaml}
             onChange={(e) => setYaml(e.target.value)}
             placeholder={

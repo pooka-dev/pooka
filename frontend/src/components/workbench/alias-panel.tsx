@@ -58,7 +58,7 @@ export function AliasPanel({
       {query.data && (
         <ul className="divide-y">
           {query.data.map((a) => (
-            <li key={a.alias} className="flex items-center justify-between gap-2 py-1 text-sm">
+            <li key={a.alias} className="flex items-center justify-between gap-2 py-1 text-body">
               <span className="break-all">
                 {a.alias} → {a.canonical}
               </span>
@@ -120,7 +120,7 @@ export function AliasPanel({
           </label>
         </div>
         <details>
-          <summary className="cursor-pointer text-sm">{ui("유사한 기준 표기 찾기")}</summary>
+          <summary className="cursor-pointer text-body">{ui("유사한 기준 표기 찾기")}</summary>
           <label className={fieldClass}>{ui("기준표 후보 (한 줄에 한 개)")}
             <textarea
               className={selectClass}
@@ -167,7 +167,7 @@ export function AliasPanel({
                 <li className={hintClass}>{ui("검토할 후보가 없습니다.")}</li>
               ) : (
                 candidates.map(([name, score]) => (
-                  <li key={name} className="flex items-center gap-2 text-sm">
+                  <li key={name} className="flex items-center gap-2 text-body">
                     <span className="mr-auto">
                       {ui("{0} · 유사도 {1}", [name, score])}
                     </span>

@@ -20,17 +20,8 @@ export type WorkspaceView = {
   accent: string;
   uiScale: number;
   uiFont: string;
-  chatFont: string;
-  composerFont: string;
-  chatSize: number;
+  baseSize: number;
   chatLineHeight: number;
-  composerSize: number;
-  roomListSize: number;
-  fileListSize: number;
-  panelSize: number;
-  widgetSize: number;
-  statusSize: number;
-  codeSize: number;
 };
 
 type WorkspaceViewState = WorkspaceView & {
@@ -48,7 +39,7 @@ interface DesktopPreferences {
 
 export const workspaceViewDefaults = schema.defaults as WorkspaceView;
 export const workspaceViewRanges = schema.ranges;
-export const isWorkspaceFont = (value: string) => isValue("chatFont", value);
+export const isWorkspaceFont = (value: string) => isValue("uiFont", value);
 const key = "pooka.workspace-view.v2";
 const legacyPrefix = "pooka.workspace-view.v1.";
 const legacyThemeKey = "theme-storage";
@@ -62,8 +53,8 @@ function desktopPreferences() {
   ) return bridge as DesktopPreferences;
 }
 
-function parseView(values: unknown, existing?: boolean): WorkspaceView {
-  return readValues(values, existing) as WorkspaceView;
+function parseView(values: unknown): WorkspaceView {
+  return readValues(values) as WorkspaceView;
 }
 
 function legacyTheme(): WorkspaceView["theme"] | undefined {
@@ -90,12 +81,12 @@ function readBrowserView(initialLocale?: Locale) {
     }
     return parseView({ ...stored, locale: stored.locale ?? locale });
   }
-  const values = Object.fromEntries(fields.map((field) => [
+  const legacyFields = [...fields, "chatSize", "chatFont", "composerFont"];
+  const values = Object.fromEntries(legacyFields.map((field) => [
     field, localStorage.getItem(legacyPrefix + field),
   ]));
   const theme = values.theme ?? legacyTheme();
-  const existing = theme != null || Object.values(values).some((value) => value !== null);
-  return parseView({ ...values, locale, theme }, existing);
+  return parseView({ ...values, locale, theme });
 }
 
 function onBrowserStorage(event: StorageEvent) {

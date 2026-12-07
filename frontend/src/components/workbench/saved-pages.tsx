@@ -30,7 +30,7 @@ export function SavedPages({
     position >= 0;
   return (
     <details>
-      <summary className="cursor-pointer text-sm">{ui("내 페이지 목록")}</summary>
+      <summary className="cursor-pointer text-body">{ui("내 페이지 목록")}</summary>
       <div className="mt-2 space-y-2">
         <p className={hintClass}>{ui("저장한 주소와 읽기 범위를 다른 채팅방에서도 불러올 수 있습니다.")}</p>
         <select
@@ -53,7 +53,7 @@ export function SavedPages({
             </option>
           ))}
         </select>
-        <label className="flex items-center gap-2 text-sm">{ui("정렬 순서")}
+        <label className="flex items-center gap-2 text-body">{ui("정렬 순서")}
           <input
             className="w-20 rounded border px-2"
             type="number"

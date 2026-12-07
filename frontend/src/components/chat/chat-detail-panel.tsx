@@ -119,14 +119,14 @@ export function ChatDetailPanel({
   }, [close, docked, grid]);
 
   const surface = (
-    <aside ref={sidebar} id={panelId} aria-labelledby={titleId} data-text-area="panel"
+    <aside ref={sidebar} id={panelId} aria-labelledby={titleId}
       className="bg-background relative flex min-h-0 min-w-0 shrink-0 flex-col overflow-clip"
       style={docked ? { width } : undefined}>
       <header data-workspace-toolbar="panel"
         className={`${styles.toolbar} flex shrink-0 items-center gap-2 px-3`}>
         <div className="flex min-w-0 flex-1 items-baseline gap-2">
           <h2 ref={heading} id={titleId} tabIndex={-1} title={title}
-            className="min-w-0 truncate text-sm font-semibold outline-none">{title}</h2>
+            className="min-w-0 truncate text-heading outline-none">{title}</h2>
           {subtitle && <p title={subtitle} className="text-meta text-muted-foreground min-w-0 truncate">{subtitle}</p>}
         </div>
         <div className="flex shrink-0 items-center gap-1">

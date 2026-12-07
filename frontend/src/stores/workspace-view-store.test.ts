@@ -1,8 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 const storageKey = "pooka.workspace-view.v1.";
-// Profiles saved before the smaller text defaults keep the chat and composer sizes they showed.
-const earlier = { chatSize: 13, composerSize: 12 };
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.resetModules();
@@ -23,13 +21,12 @@ it("keeps an existing web layout when the reading-width preference is missing", 
     readingWidth: 960,
     theme: "dark",
     uiScale: 100,
-    chatFont: "systemSerif",
-    composerFont: "app",
-    ...earlier,
+    uiFont: "systemSerif",
+    baseSize: 12,
   });
   // A second tab changes the density before its storage event arrives.
   localStorage.setItem(storageKey + "density", "comfortable");
-  useWorkspaceViewStore.getState().setView({ readingWidth: 735, composerFont: "Apple SD Gothic Neo" });
+  useWorkspaceViewStore.getState().setView({ readingWidth: 735, uiFont: "Apple SD Gothic Neo" });
   expect(useWorkspaceViewStore.getState()).toMatchObject({
     density: 40,
     roomWidth: 288,
@@ -37,7 +34,7 @@ it("keeps an existing web layout when the reading-width preference is missing", 
   });
   const key = "pooka.workspace-view.v2";
   const stored = JSON.parse(localStorage.getItem(key)!);
-  expect(stored).toMatchObject({ density: 40, readingWidth: 735, chatFont: "systemSerif", composerFont: "Apple SD Gothic Neo" });
+  expect(stored).toMatchObject({ density: 40, readingWidth: 735, uiFont: "Apple SD Gothic Neo" });
   localStorage.setItem(key, JSON.stringify({ ...stored, roomWidth: 201 }));
   window.dispatchEvent(new StorageEvent("storage", { key }));
   expect(useWorkspaceViewStore.getState().roomWidth).toBe(201);
@@ -67,14 +64,13 @@ it("keeps the newest native choice when an earlier save reports an error late", 
     await import("./workspace-view-store");
   await initializeWorkspaceView();
   const { setView, retrySave } = useWorkspaceViewStore.getState();
-  setView({ density: 40, chatFont: "systemSerif" });
+  setView({ density: 40, uiFont: "systemSerif" });
   setView({ readingFullWidth: true, uiScale: 123 });
   expect(setWorkspaceView.mock.lastCall).toEqual([
     {
       ...workspaceViewDefaults,
-      ...earlier,
       density: 40,
-      chatFont: "systemSerif",
+      uiFont: "systemSerif",
       readingFullWidth: true,
       uiScale: 123,
     },
@@ -101,28 +97,29 @@ it("moves a same-origin legacy desktop theme into its existing profile", async (
   const { initializeWorkspaceView, useWorkspaceViewStore, workspaceViewDefaults } =
     await import("./workspace-view-store");
   await initializeWorkspaceView();
-  expect(write).toHaveBeenCalledWith({ ...workspaceViewDefaults, ...earlier, roomWidth: 288, theme: "dark" });
+  expect(write).toHaveBeenCalledWith({ ...workspaceViewDefaults, roomWidth: 288, theme: "dark" });
   expect(useWorkspaceViewStore.getState()).toMatchObject({ error: false, ready: true, theme: "dark" });
 });
 
-it("starts a new web profile with the smaller text defaults and derives a missing composer size", async () => {
+it("starts a new web profile at 12px base size and migrates legacy chatSize and chatFont", async () => {
   const first = await import("./workspace-view-store");
   await first.initializeWorkspaceView();
   expect(first.useWorkspaceViewStore.getState()).toMatchObject({
-    chatSize: 12, composerSize: 11, roomListSize: 12, panelSize: 12, statusSize: 12,
+    baseSize: 12,
+    uiFont: "app",
   });
   vi.resetModules();
-  localStorage.setItem("pooka.workspace-view.v2", JSON.stringify({ chatSize: 18, theme: "dark" }));
+  localStorage.setItem("pooka.workspace-view.v2", JSON.stringify({ chatSize: 18, chatFont: "systemSerif", theme: "dark" }));
   const second = await import("./workspace-view-store");
   await second.initializeWorkspaceView();
-  expect(second.useWorkspaceViewStore.getState()).toMatchObject({ chatSize: 18, composerSize: 12, theme: "dark" });
+  expect(second.useWorkspaceViewStore.getState()).toMatchObject({ baseSize: 18, uiFont: "systemSerif", theme: "dark" });
 });
 
-it("keeps a saved composer size apart from the chat size", async () => {
-  localStorage.setItem("pooka.workspace-view.v2", JSON.stringify({ chatSize: 18, composerSize: 16, roomListSize: 14 }));
+it("keeps a saved base size and clamps out-of-range legacy chat sizes", async () => {
+  localStorage.setItem("pooka.workspace-view.v2", JSON.stringify({ baseSize: 14, chatSize: 28 }));
   const { initializeWorkspaceView, useWorkspaceViewStore } = await import("./workspace-view-store");
   await initializeWorkspaceView();
-  expect(useWorkspaceViewStore.getState()).toMatchObject({ chatSize: 18, composerSize: 16, roomListSize: 14 });
+  expect(useWorkspaceViewStore.getState()).toMatchObject({ baseSize: 14 });
 });
 
 it("does not write defaults when native JSON fails to load", async () => {

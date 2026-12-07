@@ -58,14 +58,14 @@ export function DataTable<T>({
   return (
     <div className={cn("border-border bg-card overflow-hidden rounded-xl border", className)}>
       <div className="scrollbar-thin overflow-x-auto">
-        <table className="w-full border-collapse text-sm">
+        <table className="w-full border-collapse text-body">
           <thead>
             <tr className="border-border border-b">
               {columns.map((col) => (
                 <th
                   key={col.key}
                   className={cn(
-                    "text-muted-foreground px-4 py-2.5 font-mono text-[11px] font-medium tracking-wider uppercase",
+                    "text-muted-foreground px-4 py-2.5 font-mono text-meta font-medium tracking-wider uppercase",
                     alignClass[col.align ?? "left"],
                     col.hideBelow && hideBelowClass[col.hideBelow],
                     col.className,
@@ -125,7 +125,7 @@ export function DataTable<T>({
       </div>
 
       {showEmpty && (
-        <div className="text-muted-foreground px-4 py-12 text-center text-sm">
+        <div className="text-muted-foreground px-4 py-12 text-center text-body">
           {empty ?? "No results."}
         </div>
       )}

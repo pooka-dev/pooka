@@ -79,7 +79,7 @@ export function PublicSearch({ path, select }: { path: string; select: (result: 
         </Button>
         <Notice error={action.error} />
         {link && (
-          <div className="space-y-1 text-sm" role="status">
+          <div className="space-y-1 text-body" role="status">
             <a
               className="text-link underline underline-offset-2"
               href={link}
@@ -109,7 +109,7 @@ export function PublicSearch({ path, select }: { path: string; select: (result: 
                 onClick={() => select(row)}
               >
                 {row.title}
-                <span className="text-muted-foreground block text-xs">
+                <span className="text-muted-foreground block text-meta">
                   {new URL(row.url).hostname}
                 </span>
               </Button>

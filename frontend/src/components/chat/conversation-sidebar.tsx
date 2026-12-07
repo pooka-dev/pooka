@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { APP_NAME, ROUTES } from "@/lib/constants";
 import { GuardedLink } from "@/components/layout/guarded-link";
+import { BrandMark } from "@/components/layout/brand-mark";
 import { WorkspaceUtilities } from "./workspace-utilities";
 import { RoomListToggle, useRoomListShortcut } from "./room-list-toggle";
 import type { Conversation } from "@/types";
@@ -85,6 +86,7 @@ function ConversationItem({
   const t = useTranslations("chat");
   const ko = useLocale() === "ko";
   const descriptionId = useId();
+  const timeId = useId();
   const [isEditing, setIsEditing] = useState(false);
   const [editTitle, setEditTitle] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -150,24 +152,24 @@ function ConversationItem({
           type="button"
           aria-current={isActive ? "page" : undefined}
           aria-label={displayTitle}
-          aria-describedby={descriptionId}
+          aria-describedby={`${descriptionId} ${timeId}`}
           title={`${displayTitle} · ${date}`}
           className={cn(
             styles.roomAction,
-            "text-body focus-visible:outline-ring grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 rounded-md py-1 pr-1 pl-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2",
+            "text-body focus-visible:outline-ring grid min-w-0 grid-cols-[auto_minmax(0,1fr)] content-center items-start gap-x-2 rounded-md py-1 pr-1 pl-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2",
             isActive && "font-semibold",
           )}
           onClick={onSelect}
         >
-          <EngineIcon aria-hidden="true" className="text-muted-foreground row-span-2 mt-0.5 size-3.5" />
-          <span className="flex min-w-0 items-center gap-1.5">
+          <EngineIcon aria-hidden="true" className="text-muted-foreground row-span-2 mt-[0.15em] size-[calc(7em/6)]" />
+          <span className="flex min-w-0 items-baseline gap-1.5">
             <span className="min-w-0 truncate">{displayTitle}</span>
-            {(pending || running) && <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", pending ? "bg-status-warning" : "bg-status-success")} />}
+            {(pending || running) && <span aria-hidden="true" className={cn("size-1.5 shrink-0 self-center rounded-full", pending ? "bg-status-warning" : "bg-status-success")} />}
+            <time id={timeId} dateTime={updated} className="text-meta text-muted-foreground ml-auto shrink-0 font-normal">{relativeRoomTime(updated, ui.locale)}</time>
           </span>
-          <span id={descriptionId} className="text-meta text-muted-foreground flex min-w-0 items-center justify-between gap-1.5 font-normal">
+          <span id={descriptionId} className="text-meta text-muted-foreground flex min-w-0 items-center gap-1.5 font-normal empty:hidden">
             {engine && <span className={status ? "sr-only" : "min-w-0 truncate"}>{engine}</span>}
             {status && <span className={cn("min-w-0 truncate", pending && "text-status-warning")}>{status}</span>}
-            <time dateTime={updated} className="ml-auto shrink-0">{relativeRoomTime(updated, ui.locale)}</time>
           </span>
         </button>
       )}
@@ -507,15 +509,16 @@ export function ConversationSidebar({ className, width, docked = true, compactMo
 
   return (
     <aside id="workspace-conversations" ref={aside} aria-label={t("conversations")}
-      data-room-width={roomWidth} data-density={density} data-text-area="room-list" hidden={!visible}
+      data-room-width={roomWidth} data-density={density} hidden={!visible}
       style={{ width: compact ? "min(42%, 15rem)" : width }}
       className={cn(styles.roomList, styles.sidebarSurface, "shrink-0 flex-col",
         compact && "border-workspace-divider border-r", visible && "flex", className)}>
       <div data-native-primary-toolbar data-workspace-toolbar="rooms"
         className={cn(styles.toolbar, "flex shrink-0 items-center gap-1 px-2")}>
         <GuardedLink href={ROUTES.DASHBOARD} data-app-brand-link
-          className="focus-visible:outline-ring min-w-0 flex-1 truncate rounded-sm text-sm font-semibold focus-visible:outline-2">
-          {APP_NAME}
+          className="focus-visible:outline-ring flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-heading focus-visible:outline-2">
+          <BrandMark className="size-[1.2em]" />
+          <span className="min-w-0 truncate">{APP_NAME}</span>
         </GuardedLink>
         <div data-room-titlebar-actions className="ml-auto flex shrink-0 items-center gap-1">
           {newChatControl(newChat)}
@@ -548,13 +551,13 @@ function SidebarDestination({
       }}
       aria-pressed={active}
       className={cn(
-        "min-h-control focus-visible:outline-ring flex min-w-0 items-center gap-2.5 rounded-md px-2 py-1 text-left text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 pointer-coarse:min-h-11",
+        "min-h-control focus-visible:outline-ring flex min-w-0 items-center gap-2.5 rounded-md px-2 py-1 text-left text-body focus-visible:outline-2 focus-visible:-outline-offset-2 pointer-coarse:min-h-11",
         active
           ? "bg-foreground/6 text-foreground font-medium"
           : "text-foreground hover:bg-muted",
       )}
     >
-      <Icon className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+      <Icon className="text-muted-foreground size-[calc(4em/3)] shrink-0" aria-hidden="true" />
       <span className="min-w-0 wrap-anywhere">{label}</span>
     </button>
   );

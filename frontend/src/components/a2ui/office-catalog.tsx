@@ -64,7 +64,7 @@ export function OfficeDocumentCard({
 
   if (!conversationId) {
     return (
-      <div className="text-muted-foreground rounded-xl border px-3 py-2 text-sm">
+      <div className="text-muted-foreground rounded-xl border px-3 py-2 text-body">
         {file} (open the conversation to view this document)
       </div>
     );
@@ -87,7 +87,7 @@ export function OfficeDocumentCard({
       >
         <Icon className="text-muted-foreground size-5 shrink-0" aria-hidden="true" />
         <span className="grid min-w-0 gap-0.5">
-          <span className="truncate text-sm font-medium">{title || file}</span>
+          <span className="truncate text-body font-medium">{title || file}</span>
           <span className="text-meta text-muted-foreground truncate">{title ? file : ext}</span>
         </span>
       </button>
@@ -101,7 +101,7 @@ export function OfficeDocumentCard({
           <Icon className="h-4.5 w-4.5" />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium">{title || file}</div>
+          <div className="truncate text-body font-medium">{title || file}</div>
           <div className="text-muted-foreground truncate text-meta">
             {title ? `${file} · ` : ""}
             {ext}
@@ -130,7 +130,7 @@ export function OfficeDocumentCard({
           <a
             href={downloadUrl}
             download={file}
-            className="bg-foreground text-background inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium"
+            className="bg-foreground text-background inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-meta font-medium"
           >
             <Download className="h-3.5 w-3.5" />
             {ui("Download")}
@@ -192,7 +192,7 @@ export function DiagramCard({
 
   if (!conversationId || !isHtml) {
     return (
-      <div className="text-muted-foreground rounded-xl border px-3 py-2 text-sm">
+      <div className="text-muted-foreground rounded-xl border px-3 py-2 text-body">
         {file} {isHtml ? "(open the conversation to view this diagram)" : "(not a diagram file)"}
       </div>
     );
@@ -207,7 +207,7 @@ export function DiagramCard({
           <Workflow className="h-4.5 w-4.5" />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium">{title || file}</div>
+          <div className="truncate text-body font-medium">{title || file}</div>
           <div className="text-muted-foreground truncate text-meta">
             {title ? `${file} · ` : ""}{ui("Diagram")}
           </div>
@@ -246,7 +246,7 @@ export function DiagramCard({
           <a
             href={workspaceFileUrl(conversationId, file)}
             download={file}
-            className="bg-foreground text-background inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium"
+            className="bg-foreground text-background inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-meta font-medium"
           >
             <Download className="h-3.5 w-3.5" />
             HTML

@@ -50,7 +50,7 @@ export function DarkThemePicker() {
               borderColor: colors?.input ?? "#8c8886",
             }}
           />
-          <span className="font-mono text-xs font-semibold">Aa</span>
+          <span className="font-mono text-meta font-semibold">Aa</span>
           <span
             className="size-2.5 rounded-sm"
             style={{ backgroundColor: colors?.accent ?? "#ededed" }}

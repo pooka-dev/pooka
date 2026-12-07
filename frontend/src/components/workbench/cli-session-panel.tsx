@@ -220,7 +220,7 @@ function SessionPanel({
         onScroll={onScroll}
         className="bg-card min-h-10 flex-1 [scrollbar-gutter:stable] overflow-auto border-y px-4 [overflow-anchor:none]"
       >
-        <ol data-text-area="code" className="divide-y">
+        <ol className="divide-y">
           {state.rows.map((row) => (
             <OutputRow key={row.kind === "event" ? row.seq : `gap-${row.from}`} row={row} clock={clock} />
           ))}
