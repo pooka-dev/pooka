@@ -107,7 +107,7 @@ test("legacy settings migrate per field and malformed JSON is reported", (t) => 
     target,
     JSON.stringify({ density: "unknown", roomWidth: "wide", darkTheme: "removed-theme" }),
   );
-  assert.deepEqual(app.read(), { ...defaults, roomWidth: 288 });
+  assert.deepEqual(app.read(), { ...defaults, roomWidth: 288, baseSize: 13 });
   app.write(selected);
   for (const invalid of [
     null,
@@ -142,9 +142,12 @@ test("legacy per-area text sizes and separate fonts migrate onto the single base
   fs.writeFileSync(target, JSON.stringify({ ...selected, baseSize: undefined, chatSize: 10 }));
   assert.equal(app.read().baseSize, 11);
   fs.writeFileSync(target, JSON.stringify({ uiFont: "app", composerFont: "Courier New" }));
-  assert.deepEqual(app.read(), { ...defaults, uiFont: "Courier New" });
+  assert.deepEqual(app.read(), { ...defaults, uiFont: "Courier New", baseSize: 13 });
+  // A profile saved before any text size setting keeps the 13px chat it showed.
   fs.writeFileSync(target, JSON.stringify({ locale: "ko" }));
-  assert.deepEqual(app.read(), { ...defaults, locale: "ko" });
+  assert.deepEqual(app.read(), { ...defaults, locale: "ko", baseSize: 13 });
+  fs.writeFileSync(target, JSON.stringify({ ...selected, baseSize: undefined, chatSize: "  " }));
+  assert.equal(app.read().baseSize, 13);
 });
 
 test("an unwritable destination reports the failure and discards the temporary file", (t) => {

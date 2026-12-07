@@ -18,6 +18,7 @@ function isValue(key, value) {
 }
 
 function clampBaseSize(value) {
+  if (typeof value === "string" && value.trim() === "") return undefined;
   const num = typeof value === "string" ? Number(value) : value;
   if (typeof num !== "number" || !Number.isFinite(num)) return undefined;
   const { min, max } = schema.ranges.baseSize;
@@ -26,15 +27,18 @@ function clampBaseSize(value) {
 
 /**
  * Existing profiles saved with per-area font sizes or separate chat/composer fonts
- * migrate once onto the single app font and base text size.
+ * migrate once onto the single app font and base text size. A profile saved before
+ * any text size setting keeps the chat size it showed then.
  */
-function readValues(stored) {
+function readValues(stored, existing = stored !== null && typeof stored === "object") {
   const values = Object.fromEntries(fields.map((key) => {
     let value = stored?.[key];
     if (key === "readingFullWidth" && (value === null || value === undefined) && stored?.readingWidth === "full")
       value = true;
-    if (key === "baseSize" && (value === null || value === undefined) && stored?.chatSize != null)
-      value = clampBaseSize(stored.chatSize);
+    if (key === "baseSize" && (value === null || value === undefined)) {
+      const legacy = clampBaseSize(stored?.chatSize);
+      value = legacy ?? (existing ? schema.previousDefaults.baseSize : undefined);
+    }
     if (key === "uiFont" && (!isValue("uiFont", value) || value === "app")) {
       for (const fallback of [stored?.chatFont, stored?.composerFont]) {
         if (isValue("uiFont", fallback) && fallback !== "app") {

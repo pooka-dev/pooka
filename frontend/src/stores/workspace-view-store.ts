@@ -53,8 +53,8 @@ function desktopPreferences() {
   ) return bridge as DesktopPreferences;
 }
 
-function parseView(values: unknown): WorkspaceView {
-  return readValues(values) as WorkspaceView;
+function parseView(values: unknown, existing?: boolean): WorkspaceView {
+  return readValues(values, existing) as WorkspaceView;
 }
 
 function legacyTheme(): WorkspaceView["theme"] | undefined {
@@ -86,7 +86,8 @@ function readBrowserView(initialLocale?: Locale) {
     field, localStorage.getItem(legacyPrefix + field),
   ]));
   const theme = values.theme ?? legacyTheme();
-  return parseView({ ...values, locale, theme });
+  const existing = theme != null || Object.values(values).some((value) => value !== null);
+  return parseView({ ...values, locale, theme }, existing);
 }
 
 function onBrowserStorage(event: StorageEvent) {

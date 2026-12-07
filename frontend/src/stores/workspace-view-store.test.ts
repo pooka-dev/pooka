@@ -22,7 +22,7 @@ it("keeps an existing web layout when the reading-width preference is missing", 
     theme: "dark",
     uiScale: 100,
     uiFont: "systemSerif",
-    baseSize: 12,
+    baseSize: 13,
   });
   // A second tab changes the density before its storage event arrives.
   localStorage.setItem(storageKey + "density", "comfortable");
@@ -73,6 +73,7 @@ it("keeps the newest native choice when an earlier save reports an error late", 
       uiFont: "systemSerif",
       readingFullWidth: true,
       uiScale: 123,
+      baseSize: 13,
     },
   ]);
   failFirst(new Error("Earlier save failed"));
@@ -97,7 +98,7 @@ it("moves a same-origin legacy desktop theme into its existing profile", async (
   const { initializeWorkspaceView, useWorkspaceViewStore, workspaceViewDefaults } =
     await import("./workspace-view-store");
   await initializeWorkspaceView();
-  expect(write).toHaveBeenCalledWith({ ...workspaceViewDefaults, roomWidth: 288, theme: "dark" });
+  expect(write).toHaveBeenCalledWith({ ...workspaceViewDefaults, roomWidth: 288, theme: "dark", baseSize: 13 });
   expect(useWorkspaceViewStore.getState()).toMatchObject({ error: false, ready: true, theme: "dark" });
 });
 
@@ -113,6 +114,13 @@ it("starts a new web profile at 12px base size and migrates legacy chatSize and 
   const second = await import("./workspace-view-store");
   await second.initializeWorkspaceView();
   expect(second.useWorkspaceViewStore.getState()).toMatchObject({ baseSize: 18, uiFont: "systemSerif", theme: "dark" });
+});
+
+it("keeps the 13px chat of a legacy web profile saved before text size settings", async () => {
+  localStorage.setItem(storageKey + "density", "40");
+  const { initializeWorkspaceView, useWorkspaceViewStore } = await import("./workspace-view-store");
+  await initializeWorkspaceView();
+  expect(useWorkspaceViewStore.getState()).toMatchObject({ density: 40, baseSize: 13 });
 });
 
 it("keeps a saved base size and clamps out-of-range legacy chat sizes", async () => {

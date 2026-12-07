@@ -31,5 +31,7 @@
     "roomWidth": { "narrow": 200, "standard": 240, "wide": 288 },
     "readingWidth": { "focused": 736, "standard": 960 }
   },
-  "previousDefaults": {}
+  "previousDefaults": {
+    "baseSize": 13
+  }
 }

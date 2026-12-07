@@ -65,7 +65,7 @@ export function MarkdownContent({ content, onCiteClick }: MarkdownContentProps) 
           if (isInline) {
             return (
               <code
-                className="bg-foreground/8 text-foreground rounded px-1.5 py-0.5 font-mono text-meta"
+                className="bg-foreground/8 text-foreground rounded px-1.5 py-0.5 font-mono text-[length:max(var(--text-meta),0.85em)]"
                 {...props}
               >
                 {children}
