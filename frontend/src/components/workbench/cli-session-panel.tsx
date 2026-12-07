@@ -220,7 +220,7 @@ function SessionPanel({
         onScroll={onScroll}
         className="bg-card min-h-10 flex-1 [scrollbar-gutter:stable] overflow-auto border-y px-4 [overflow-anchor:none]"
       >
-        <ol data-text-area="code" className="divide-y">
+        <ol className="divide-y">
           {state.rows.map((row) => (
             <OutputRow key={row.kind === "event" ? row.seq : `gap-${row.from}`} row={row} clock={clock} />
           ))}
@@ -273,10 +273,10 @@ function OutputRow({ row, clock }: { row: SessionRow; clock: Intl.DateTimeFormat
       : ui(text);
   }
   return (
-    <li data-source={row.source} className="grid grid-cols-[7ch_minmax(0,1fr)] gap-2.5 py-2.5">
+    <li data-source={row.source} className="grid grid-cols-[auto_minmax(0,1fr)] gap-2.5 py-2.5">
       <time
         dateTime={row.at}
-        className="text-meta text-muted-foreground font-mono leading-5 tabular-nums"
+        className="text-meta text-muted-foreground font-mono whitespace-nowrap tabular-nums"
       >
         {Number.isNaN(at.getTime()) ? "" : clock.format(at)}
       </time>

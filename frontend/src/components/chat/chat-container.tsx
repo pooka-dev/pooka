@@ -394,7 +394,7 @@ export function ChatContainer({
                     data-chat-room-heading
                     ref={chatHeading}
                     tabIndex={-1}
-                    className="text-foreground min-w-0 truncate text-sm font-semibold"
+                    className="text-foreground min-w-0 truncate text-heading"
                     title={title}
                   >
                     {title || (currentConversationId ? ui("대화") : ui("새 대화"))}

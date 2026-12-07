@@ -78,7 +78,7 @@ export function NoticeManagement({
   if (!scope && fixed)
     return (
       <details className="space-y-2">
-        <summary>{ui("고정값 예약 전환")}</summary>
+        <summary className="text-body cursor-pointer font-medium">{ui("고정값 예약 전환")}</summary>
         <p className={hintClass}>
           {ui("현재 고정값 · {0} · {1} · {2}", [
             name(fixed.workbook_id),
@@ -93,10 +93,10 @@ export function NoticeManagement({
         )}
         {preview ? (
           <>
-            <h4 ref={previewHeading} tabIndex={-1}>
+            <h4 ref={previewHeading} tabIndex={-1} className="text-body font-semibold">
               {ui("전환 내용 확인")}
             </h4>
-            <p>{ui("다음에 생성되는 회차부터 아래 공지 범위를 적용합니다.")}</p>
+            <p className="text-body">{ui("다음에 생성되는 회차부터 아래 공지 범위를 적용합니다.")}</p>
             <NoticeScopeSummary scope={draft} files={files} timezone={timezone} />
             <Button
               type="button"
@@ -161,11 +161,11 @@ export function NoticeManagement({
     );
   return (
     <details className="space-y-2">
-      <summary>{ui("공지 등록 관리")}</summary>
+      <summary className="text-body cursor-pointer font-medium">{ui("공지 등록 관리")}</summary>
       <NoticeScopeSummary scope={scope} timezone={timezone} files={files} />
       {preview ? (
         <div className="space-y-2">
-          <h4 ref={previewHeading} tabIndex={-1}>
+          <h4 ref={previewHeading} tabIndex={-1} className="text-body font-semibold">
             {ui("등록 변경 확인")}
           </h4>
           <ul>

@@ -1,7 +1,7 @@
 /**
  * Adapted from Kibo UI Status (MIT, see ../LICENSE): https://www.kibo-ui.com/components/status
  * pooka changes: design-system tones on a 10% tint instead of Badge colors, no ping animation,
- * 24px (20px in tables) chip with 12/16 text.
+ * 24px (20px in tables) chip with `text-meta` (11/15 at the 12px default).
  */
 import type { HTMLAttributes } from "react";
 
@@ -25,7 +25,7 @@ export const Status = ({ tone, size = "default", className, ...props }: StatusPr
   <span
     data-tone={tone}
     className={cn(
-      "inline-flex max-w-full items-center gap-1 rounded-[4px] px-2 text-xs leading-4 font-medium",
+      "inline-flex max-w-full items-center gap-1 rounded-[4px] px-2 text-meta font-medium",
       size === "default" ? "min-h-6" : "min-h-5",
       toneClasses[tone],
       className,

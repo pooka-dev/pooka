@@ -110,7 +110,7 @@ export function MissedSchedules({
         {rows.map((row) => (
           <li key={row.rule_id} className={sectionClass}>
             <div>
-              <h2 className="text-heading font-semibold wrap-anywhere">{row.rule_name}</h2>
+              <h3 className="text-body font-semibold wrap-anywhere">{row.rule_name}</h3>
               <p className={hintClass}>
                 {ui("{0} · {1}회", [row.room_title || ui("대화"), row.missed_count])}
               </p>

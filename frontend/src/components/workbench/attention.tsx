@@ -61,14 +61,14 @@ export function Attention({
 
   return (
     <>
-      <Button ref={trigger} type="button" size="compact" variant={open ? "secondary" : "ghost"}
-        className="w-full justify-start gap-2 px-2" aria-label={ui("확인 필요")}
+      <Button ref={trigger} type="button" variant={open ? "secondary" : "ghost"}
+        className="w-full justify-start gap-2.5 px-2 font-normal pointer-coarse:min-h-11 [&_svg]:size-[calc(4em/3)]" aria-label={ui("확인 필요")}
         aria-expanded={open} disabled={selecting}
         aria-describedby={count ? "workspace-attention-count" : undefined}
         onClick={() => { setSelectionError(""); setOpen(!open); }}>
-        <ListChecks aria-hidden="true" />
+        <ListChecks aria-hidden="true" className="text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate text-left">{ui("확인 필요")}</span>
-        {!!count && <span id="workspace-attention-count" className="bg-status-warning/15 text-status-warning rounded-full px-1.5 text-xs tabular-nums">{count}</span>}
+        {!!count && <span id="workspace-attention-count" className="bg-status-warning/15 text-status-warning rounded-full px-1.5 text-meta tabular-nums">{count}</span>}
       </Button>
       {open && <ChatDetailPanel title={ui("확인 필요")} closeLabel={ui("닫기")} invoker={trigger.current}
         onClose={() => { if (selecting) return false; setOpen(false); }}>

@@ -41,7 +41,7 @@ export function PageHeader({
     <div className={cn("mb-6 md:mb-8", className)}>
       {breadcrumbs && breadcrumbs.length > 0 && (
         <nav aria-label={ui("Breadcrumb")} className="mb-3">
-          <ol className="text-muted-foreground flex flex-wrap items-center gap-1.5 text-xs">
+          <ol className="text-muted-foreground flex flex-wrap items-center gap-1.5 text-meta">
             {breadcrumbs.map((c, i) => {
               const last = i === breadcrumbs.length - 1;
               return (
@@ -69,16 +69,16 @@ export function PageHeader({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
           {eyebrow && (
-            <p className="text-muted-foreground mb-2 flex items-center gap-2 font-mono text-[11px] font-medium tracking-[0.12em] uppercase">
+            <p className="text-muted-foreground mb-2 flex items-center gap-2 font-mono text-meta font-medium tracking-[0.12em] uppercase">
               <span aria-hidden className="bg-foreground/25 h-px w-5" />
               {eyebrow}
             </p>
           )}
-          <h1 className="text-foreground font-display text-[1.7rem] leading-[1.1] font-semibold tracking-[-0.02em] text-balance md:text-[2rem]">
+          <h1 className="text-foreground font-display text-title text-balance">
             {title}
           </h1>
           {description && (
-            <p className="text-muted-foreground mt-2 max-w-2xl text-[15px] leading-relaxed text-pretty">
+            <p className="text-muted-foreground mt-2 max-w-2xl text-body text-pretty">
               {description}
             </p>
           )}

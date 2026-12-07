@@ -59,7 +59,7 @@ export default function AuthCallbackPage() {
   return (
     <div className="flex min-h-[50vh] items-center justify-center">
       {error ? (
-        <p className="text-foreground/65 text-sm">{ui("Sign-in failed. Redirecting…")}</p>
+        <p className="text-foreground/65 text-body">{ui("Sign-in failed. Redirecting…")}</p>
       ) : (
         <LoadingState variant="dot-pulse" label="Completing sign-in…" />
       )}

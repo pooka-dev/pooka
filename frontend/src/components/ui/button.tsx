@@ -7,7 +7,7 @@ const buttonVariants = cva(
   // Design system v2: heights come from the control tokens and grow with text (min-height);
   // hover and press change instantly; focus is a 2px ring outline offset by 2px. Labels stay on
   // one line while there is room and wrap (between words first) only when the row runs out.
-  "inline-flex items-center justify-center gap-2 rounded-md text-center text-sm leading-5 font-medium wrap-anywhere focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+  "inline-flex items-center justify-center gap-2 rounded-md text-center text-body font-medium wrap-anywhere focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
@@ -21,7 +21,7 @@ const buttonVariants = cva(
       },
       size: {
         /** 28px: opens or assists inside rows, panel heads and the composer. */
-        compact: "min-h-control-compact px-2 py-0.5 text-xs leading-4",
+        compact: "min-h-control-compact px-2 py-0.5 text-meta",
         /** 32px: standard control. `sm` is kept for existing call sites. */
         default: "min-h-control px-3 py-1",
         sm: "min-h-control px-3 py-1",

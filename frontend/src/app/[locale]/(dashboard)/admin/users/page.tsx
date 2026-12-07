@@ -114,17 +114,17 @@ export default function AdminUsersPage() {
         ),
         cell: (u) => (
           <div className="flex min-w-0 items-center gap-3">
-            <Avatar className="h-8 w-8 shrink-0">
+            <Avatar className="size-[2.5em] min-h-8 min-w-8 shrink-0 text-meta">
               <AvatarImage src={`/api/users/avatar/${u.id}`} alt={u.email} />
-              <AvatarFallback className="text-[10px]">
+              <AvatarFallback className="text-meta">
                 {getInitials(u.full_name || u.email)}
               </AvatarFallback>
             </Avatar>
             <div className="min-w-0">
-              <p className="text-foreground truncate text-sm font-medium">
+              <p className="text-foreground truncate text-body font-medium">
                 {u.full_name || u.email.split("@")[0]}
               </p>
-              <p className="text-muted-foreground truncate text-xs">{u.email}</p>
+              <p className="text-muted-foreground truncate text-meta">{u.email}</p>
             </div>
           </div>
         ),
@@ -135,7 +135,7 @@ export default function AdminUsersPage() {
         header: "Role",
         cell: (u) => (
           <div className="flex items-center gap-1.5">
-            <span className="text-sm capitalize">{u.role}</span>
+            <span className="text-body capitalize">{u.role}</span>
             {u.is_app_admin && (
               <Badge variant="outline" className="gap-0.5 font-normal">
                 <Shield className="h-2.5 w-2.5" />
@@ -179,7 +179,7 @@ export default function AdminUsersPage() {
           </SortHeader>
         ),
         cell: (u) => (
-          <span className="text-muted-foreground text-sm">
+          <span className="text-muted-foreground text-body">
             {formatDate(u.created_at)}
           </span>
         ),
@@ -235,7 +235,7 @@ export default function AdminUsersPage() {
           </SelectContent>
         </Select>
 
-        <span className="text-muted-foreground ml-auto text-xs">
+        <span className="text-muted-foreground ml-auto text-meta">
           {total.toLocaleString()} {ui("total")}
         </span>
       </div>
@@ -251,7 +251,7 @@ export default function AdminUsersPage() {
 
       {total > 0 && (
         <div className="border-border bg-card flex items-center justify-between rounded-xl border px-4 py-3">
-          <span className="text-muted-foreground text-sm">
+          <span className="text-muted-foreground text-body">
             {start}–{end} {ui("of")} {total.toLocaleString()}
           </span>
           <div className="flex items-center gap-1">
@@ -264,7 +264,7 @@ export default function AdminUsersPage() {
             >
               <ChevronLeft className="h-4 w-4" />
             </Button>
-            <span className="text-muted-foreground px-2 text-sm">
+            <span className="text-muted-foreground px-2 text-body">
               {page + 1} / {totalPages}
             </span>
             <Button
@@ -309,7 +309,7 @@ function SortHeader({
       type="button"
       onClick={onClick}
       className={cn(
-        "hover:text-foreground inline-flex items-center gap-1 text-left font-mono text-[11px] font-medium tracking-wider uppercase transition-colors",
+        "hover:text-foreground inline-flex items-center gap-1 text-left font-mono text-meta font-medium tracking-wider uppercase transition-colors",
         active ? "text-foreground" : "text-muted-foreground",
       )}
     >

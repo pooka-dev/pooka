@@ -291,7 +291,7 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
 
   return (
     <section className={sectionClass} aria-label={ui("예약 제안")}>
-      <h3 ref={heading} tabIndex={-1} className="text-heading font-semibold">
+      <h3 ref={heading} tabIndex={-1} className="text-body font-semibold">
         {proposal ? ui("예약 내용 확인") : ui("새 예약 제안")}
       </h3>
       {proposal ? (

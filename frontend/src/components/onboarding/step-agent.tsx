@@ -75,8 +75,8 @@ export function StepAgent() {
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <p className="text-foreground text-base font-semibold">{agent.name}</p>
-                  <p className="text-muted-foreground text-xs">{agent.tagline}</p>
+                  <p className="text-foreground text-heading font-semibold">{agent.name}</p>
+                  <p className="text-muted-foreground text-meta">{agent.tagline}</p>
                 </div>
                 <span
                   className={cn(
@@ -89,11 +89,11 @@ export function StepAgent() {
                   {isSelected && <Check className="h-3 w-3" />}
                 </span>
               </div>
-              <p className="text-muted-foreground mt-1 text-sm leading-relaxed">
+              <p className="text-muted-foreground mt-1 text-body leading-relaxed">
                 {agent.description}
               </p>
               {agent.recommended && (
-                <span className="bg-muted text-foreground border-border absolute -top-2 right-4 rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase">
+                <span className="bg-muted text-foreground border-border absolute -top-2 right-4 rounded-full border px-2 py-0.5 text-meta font-semibold tracking-wide uppercase">
                   Recommended
                 </span>
               )}

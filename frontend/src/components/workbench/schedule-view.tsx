@@ -43,7 +43,7 @@ export function ScheduleView({
         className={`${styles.toolbar} flex shrink-0 items-center gap-2 px-3`}>
         {roomListAction && <RoomListToggle action={roomListAction} />}
         <WorkspaceBackButton onBack={onBack} />
-        <h1 ref={heading} data-chat-room-heading data-schedule-heading tabIndex={-1} className="min-w-0 truncate text-sm font-semibold">
+        <h1 ref={heading} data-chat-room-heading data-schedule-heading tabIndex={-1} className="min-w-0 truncate text-heading">
           {ui("예약 작업")}
         </h1>
         <div className="ml-auto flex items-center gap-1">

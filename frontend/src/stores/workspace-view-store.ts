@@ -20,17 +20,8 @@ export type WorkspaceView = {
   accent: string;
   uiScale: number;
   uiFont: string;
-  chatFont: string;
-  composerFont: string;
-  chatSize: number;
+  baseSize: number;
   chatLineHeight: number;
-  composerSize: number;
-  roomListSize: number;
-  fileListSize: number;
-  panelSize: number;
-  widgetSize: number;
-  statusSize: number;
-  codeSize: number;
 };
 
 type WorkspaceViewState = WorkspaceView & {
@@ -48,7 +39,7 @@ interface DesktopPreferences {
 
 export const workspaceViewDefaults = schema.defaults as WorkspaceView;
 export const workspaceViewRanges = schema.ranges;
-export const isWorkspaceFont = (value: string) => isValue("chatFont", value);
+export const isWorkspaceFont = (value: string) => isValue("uiFont", value);
 const key = "pooka.workspace-view.v2";
 const legacyPrefix = "pooka.workspace-view.v1.";
 const legacyThemeKey = "theme-storage";
@@ -88,9 +79,10 @@ function readBrowserView(initialLocale?: Locale) {
     if (!stored || typeof stored !== "object" || Array.isArray(stored)) {
       throw new TypeError("Invalid workspace view settings");
     }
-    return parseView({ ...stored, locale: stored.locale ?? locale });
+    return parseView({ ...stored, locale: stored.locale ?? locale }, Object.keys(stored).length > 0);
   }
-  const values = Object.fromEntries(fields.map((field) => [
+  const legacyFields = [...fields, "chatSize", "chatFont", "composerFont"];
+  const values = Object.fromEntries(legacyFields.map((field) => [
     field, localStorage.getItem(legacyPrefix + field),
   ]));
   const theme = values.theme ?? legacyTheme();
@@ -116,7 +108,7 @@ export const useWorkspaceViewStore = create<WorkspaceViewState>((set, get) => ({
   setView(change) {
     const current = get();
     if (!current.ready) return;
-    const view = parseView({ ...current, ...change });
+    const view = parseView({ ...current, ...change }, false);
     const lastChange = ++revision;
     set({ ...view, error: false });
     const failed = () => {
@@ -128,7 +120,7 @@ export const useWorkspaceViewStore = create<WorkspaceViewState>((set, get) => ({
       void desktop.setWorkspaceView(view).catch(failed);
     } else {
       try {
-        const shared = parseView({ ...readBrowserView(), ...change });
+        const shared = parseView({ ...readBrowserView(), ...change }, false);
         localStorage.setItem(key, JSON.stringify(shared));
         set(shared);
       } catch {
@@ -159,7 +151,8 @@ export async function initializeWorkspaceView(initialLocale?: Locale): Promise<v
         // Legacy web storage is optional in a desktop profile.
       }
     }
-    const view = parseView({ ...stored, theme });
+    const existing = Object.keys(stored).length > 0 || theme !== undefined;
+    const view = parseView({ ...stored, theme }, existing);
     try {
       if (theme !== undefined && stored.theme === undefined) await desktop.setWorkspaceView(view);
       useWorkspaceViewStore.setState({ ...view, ready: true, error: false });

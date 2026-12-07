@@ -37,7 +37,7 @@ import {
 import { useAuth } from "@/hooks";
 import { useActiveRoute } from "@/lib/active-route";
 import { APP_NAME, ROUTES } from "@/lib/constants";
-import { isAppAdmin } from "@/lib/utils";
+import { cn, isAppAdmin } from "@/lib/utils";
 import { useAuthStore } from "@/stores";
 import { useFilePreviewStore } from "@/stores/file-preview-store";
 import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
@@ -137,9 +137,12 @@ export function AccountMenu({ workspace = false }: { workspace?: boolean }) {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button type="button" variant="ghost" size={workspace ? "icon-sm" : "icon"}
-          className={workspace ? "pointer-coarse:size-11" : undefined}
+          className={cn(
+            "size-auto p-0.5",
+            workspace ? "min-h-control-compact min-w-control-compact pointer-coarse:min-h-11 pointer-coarse:min-w-11" : "min-h-control min-w-control",
+          )}
           aria-label={t("account")} title={t("account")}>
-          <Avatar className="size-6">
+          <Avatar className="size-[2.18em] min-h-6 min-w-6 text-meta">
             {user?.avatar_url && (
               <AvatarImage src={`/api/users/avatar/${user.id}?v=${avatarVersion}`} alt="" />
             )}

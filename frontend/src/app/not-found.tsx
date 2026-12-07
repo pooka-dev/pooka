@@ -12,12 +12,12 @@ export default async function NotFound() {
   const locale = isLocale(detected) ? detected : defaultLocale;
   const ui = (key: string) => workspaceText(locale, key);
   return (
-    <div className="bg-background flex min-h-screen flex-col items-center justify-center px-4 text-center">
-      <p className="text-brand text-sm font-semibold tracking-wider uppercase">404</p>
-      <h1 className="text-foreground mt-2 text-4xl font-bold tracking-tight sm:text-5xl">
+    <div className="bg-background text-body flex min-h-screen flex-col items-center justify-center px-4 text-center">
+      <p className="text-brand text-meta font-semibold tracking-wider uppercase">404</p>
+      <h1 className="text-foreground mt-2 text-title">
         {ui("Page not found")}
       </h1>
-      <p className="text-muted-foreground mt-4">
+      <p className="text-muted-foreground mt-4 text-body">
         {ui("The page was moved or no longer exists.")}
       </p>
       <div className="mt-8 flex flex-wrap items-center justify-center gap-3">

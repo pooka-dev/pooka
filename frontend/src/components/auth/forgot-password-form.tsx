@@ -56,14 +56,14 @@ export function ForgotPasswordForm() {
           <h1 className="text-display-md text-foreground [&_em]:font-accent [&_em]:font-normal [&_em]:italic">
             {ui("Link sent.")} <em>{ui("On its way.")}</em>
           </h1>
-          <p className="text-foreground/70 text-sm">
+          <p className="text-foreground/70 text-body">
             {ui("If an account exists for")} <span className="text-foreground font-medium">{email}</span>,
             you&apos;ll get a reset link in a moment. It expires in 1 hour.
           </p>
         </div>
         <Link
           href={ROUTES.LOGIN}
-          className="text-foreground/65 hover:text-foreground inline-flex items-center gap-2 text-sm font-medium"
+          className="text-foreground/65 hover:text-foreground inline-flex items-center gap-2 text-body font-medium"
         >
           <ArrowLeft className="h-4 w-4" />
           {ui("Back to sign in")}
@@ -79,7 +79,7 @@ export function ForgotPasswordForm() {
         <h1 className="text-display-md text-foreground [&_em]:font-accent [&_em]:font-normal [&_em]:italic">
           {ui("Happens to the")} <em>{ui("best of us.")}</em>
         </h1>
-        <p className="text-foreground/65 text-sm">
+        <p className="text-foreground/65 text-body">
           {ui("Drop your email below — we'll send you a one-time link to set a new password.")}
         </p>
       </div>
@@ -88,7 +88,7 @@ export function ForgotPasswordForm() {
         <div className="space-y-1.5">
           <Label
             htmlFor="email"
-            className="text-foreground/80 text-xs font-medium tracking-wider uppercase"
+            className="text-foreground/80 text-meta font-medium tracking-wider uppercase"
           >
             {t("email")}
           </Label>
@@ -106,7 +106,7 @@ export function ForgotPasswordForm() {
         </div>
 
         {error && (
-          <p className="border-destructive/30 bg-destructive/5 text-destructive rounded-lg border px-3 py-2 text-sm">
+          <p className="border-destructive/30 bg-destructive/5 text-destructive rounded-lg border px-3 py-2 text-body">
             {error}
           </p>
         )}
@@ -114,7 +114,7 @@ export function ForgotPasswordForm() {
         <Button
           type="submit"
           disabled={isLoading}
-          className="bg-foreground text-background hover:bg-foreground/90 h-12 w-full rounded-full text-base font-medium"
+          className="bg-foreground text-background hover:bg-foreground/90 min-h-12 w-full rounded-full py-2 text-body font-medium"
         >
           {isLoading ? (
             "Sending…"
@@ -128,7 +128,7 @@ export function ForgotPasswordForm() {
 
         <Link
           href={ROUTES.LOGIN}
-          className="text-foreground/55 hover:text-foreground mt-2 inline-flex items-center gap-2 text-sm font-medium"
+          className="text-foreground/55 hover:text-foreground mt-2 inline-flex items-center gap-2 text-body font-medium"
         >
           <ArrowLeft className="h-4 w-4" />
           {ui("Back to sign in")}

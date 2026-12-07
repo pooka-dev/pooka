@@ -47,14 +47,17 @@ export function MarkdownContent({ content, onCiteClick }: MarkdownContentProps) 
           return (
             <div className="group border-border bg-muted my-3 overflow-hidden rounded-xl border">
               {(lang || codeContent) && (
-                <div className="border-foreground/8 text-foreground/55 flex items-center justify-between border-b px-3 py-1.5 font-mono text-[10px] tracking-wider uppercase">
+                <div className="border-foreground/8 text-foreground/55 flex items-center justify-between border-b px-3 py-1.5 font-mono text-meta tracking-wider uppercase">
                   <span>{lang ?? "text"}</span>
                   {codeContent && (
                     <CopyButton text={codeContent} className="opacity-100 transition-opacity" />
                   )}
                 </div>
               )}
-              <pre className="overflow-x-auto p-3.5 text-[12.5px] leading-relaxed" {...props}>
+              <pre
+                className="overflow-x-auto p-3.5 text-body leading-relaxed [&_code]:rounded-none [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[length:inherit]"
+                {...props}
+              >
                 {children}
               </pre>
             </div>
@@ -65,7 +68,7 @@ export function MarkdownContent({ content, onCiteClick }: MarkdownContentProps) 
           if (isInline) {
             return (
               <code
-                className="bg-foreground/8 text-foreground rounded px-1.5 py-0.5 font-mono text-[0.85em]"
+                className="bg-foreground/8 text-foreground rounded px-1.5 py-0.5 font-mono text-[length:max(var(--text-meta),0.85em)]"
                 {...props}
               >
                 {children}
@@ -102,7 +105,7 @@ export function MarkdownContent({ content, onCiteClick }: MarkdownContentProps) 
                     e.preventDefault();
                     onCiteClick(n, e.currentTarget);
                   }}
-                  className="bg-foreground/10 text-foreground/70 hover:bg-foreground/20 mx-0.5 inline-flex h-[1.1em] cursor-pointer items-center rounded px-1 align-middle font-mono text-[0.72em] font-semibold tabular-nums transition-colors"
+                  className="bg-foreground/10 text-foreground/70 hover:bg-foreground/20 mx-0.5 inline-flex cursor-pointer items-center rounded px-1 align-middle font-mono text-meta font-semibold tabular-nums transition-colors"
                   title={`Source [${n}]`}
                 >
                   {n}
@@ -163,7 +166,7 @@ export function MarkdownContent({ content, onCiteClick }: MarkdownContentProps) 
         h1({ children, ...props }) {
           return (
             <h1
-              className="mt-4 mb-2 text-[1.2em] font-bold tracking-tight first:mt-0"
+              className="mt-4 mb-2 text-title first:mt-0"
               {...props}
             >
               {children}
@@ -173,7 +176,7 @@ export function MarkdownContent({ content, onCiteClick }: MarkdownContentProps) 
         h2({ children, ...props }) {
           return (
             <h2
-              className="mt-4 mb-2 text-[1.12em] font-semibold tracking-tight first:mt-0"
+              className="mt-4 mb-2 text-heading first:mt-0"
               {...props}
             >
               {children}
@@ -182,7 +185,7 @@ export function MarkdownContent({ content, onCiteClick }: MarkdownContentProps) 
         },
         h3({ children, ...props }) {
           return (
-            <h3 className="mt-3 mb-2 text-[1em] font-semibold first:mt-0" {...props}>
+            <h3 className="mt-3 mb-2 text-body font-semibold first:mt-0" {...props}>
               {children}
             </h3>
           );
@@ -200,7 +203,7 @@ export function MarkdownContent({ content, onCiteClick }: MarkdownContentProps) 
         table({ children, ...props }) {
           return (
             <div className="border-foreground/10 my-3 overflow-x-auto rounded-lg border">
-              <table className="min-w-full text-sm" {...props}>
+              <table className="min-w-full text-body" {...props}>
                 {children}
               </table>
             </div>
@@ -216,7 +219,7 @@ export function MarkdownContent({ content, onCiteClick }: MarkdownContentProps) 
         th({ children, ...props }) {
           return (
             <th
-              className="border-foreground/10 border-b px-3 py-2 text-left font-mono text-[11px] font-semibold tracking-wider uppercase"
+              className="border-foreground/10 border-b px-3 py-2 text-left font-mono text-meta font-semibold tracking-wider uppercase"
               {...props}
             >
               {children}

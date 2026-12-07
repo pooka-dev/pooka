@@ -34,17 +34,17 @@ export default async function ResetPasswordPage({ searchParams }: PageProps) {
         <div className="space-y-2">
           <span className="eyebrow text-foreground/55">Reset password</span>
           <h1 className="text-display-md text-foreground">Missing or expired link</h1>
-          <p className="text-foreground/70 text-sm">
+          <p className="text-foreground/70 text-body">
             This page expects a token from your reset email. Request a new link to continue.
           </p>
         </div>
         <Link
           href={ROUTES.FORGOT_PASSWORD}
-          className="bg-foreground text-background hover:bg-foreground/90 inline-flex h-11 items-center justify-center gap-2 rounded-full px-5 text-sm font-medium transition-colors"
+          className="bg-foreground text-background hover:bg-foreground/90 inline-flex h-11 items-center justify-center gap-2 rounded-full px-5 text-body font-medium transition-colors"
         >
           Request a new link
         </Link>
-        <p className="text-foreground/55 text-xs">
+        <p className="text-foreground/55 text-meta">
           Or{" "}
           <Link
             href={ROUTES.LOGIN}

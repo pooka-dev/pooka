@@ -150,7 +150,7 @@ function MonitorForm({
     const proposalPath = path + "/proposals/" + accepted.id;
     return (
       <section className={sectionClass} aria-label={ui("예약 내용 확인")}>
-        <h4 className="text-heading font-semibold">{form.name}</h4>
+        <h4 className="text-body font-semibold">{form.name}</h4>
         <p className={hintClass}>
           {form.browser === "chrome" ? "Chrome" : "ego lite"} · {form.url} · {form.selector}
         </p>
@@ -251,7 +251,7 @@ function MonitorForm({
           <summary className={disclosureClass}>{ui("YAML 설정 가져오기")}</summary>
           <Textarea
             aria-label={ui("예약 YAML")}
-            className="mt-2 font-mono text-xs"
+            className="mt-2 font-mono text-body"
             value={yaml}
             onChange={(e) => setYaml(e.target.value)}
             placeholder={
@@ -624,7 +624,7 @@ function RuleCard({
   return (
     <section className={sectionClass} aria-busy={busy}>
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <h3 ref={heading} tabIndex={target ? -1 : undefined} className="text-heading min-w-0 font-semibold wrap-anywhere">{r.name}</h3>
+        <h3 ref={heading} tabIndex={target ? -1 : undefined} className="text-body min-w-0 font-semibold wrap-anywhere">{r.name}</h3>
         <WorkbenchStatus live>{r.enabled ? ui("예약 켜짐") : ui("예약 꺼짐")}</WorkbenchStatus>
       </div>
       <p className={hintClass}>
@@ -809,7 +809,7 @@ export function MonitorPanel({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-heading font-semibold">{target ? ui("선택한 회차") : ui("이 방의 예약")}</h3>
+        <h3 className="text-body font-semibold">{target ? ui("선택한 회차") : ui("이 방의 예약")}</h3>
         {target ? (
           <Button size="sm" variant="outline" onClick={() => setShowList(true)}>{ui("예약 목록으로")}</Button>
         ) : (
@@ -851,7 +851,7 @@ export function MonitorPanel({
       )}
       {adding && (
         <section className={sectionClass}>
-          <h3 className="text-heading font-semibold">{ui("새 예약")}</h3>
+          <h3 className="text-body font-semibold">{ui("새 예약")}</h3>
           <MonitorForm
             path={"/workbench/" + path}
             saved={async () => {

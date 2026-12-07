@@ -41,7 +41,7 @@ export function CheckpointRestore({ path, version, current, disabled, restore, r
       <Button ref={trigger} hidden={open} size="decision" type="button" variant="outline"
         disabled={disabled} onClick={() => changeOpen(true)}>{ui("복원할 변경 비교")}</Button>
       {open && <section className="border-workspace-divider min-w-0 space-y-3 rounded-md border p-3">
-        <h3 ref={heading} tabIndex={-1} className="text-heading">{ui("현재 확정본과 복원할 버전")}</h3>
+        <h3 ref={heading} tabIndex={-1} className="text-body font-semibold">{ui("현재 확정본과 복원할 버전")}</h3>
         <p className={hintClass}>{current.draft_file_id?.slice(0, 8)} → {version.draft_file_id?.slice(0, 8)}</p>
         {preview.isFetching && <p role="status">{ui("기록을 불러오고 있습니다…")}</p>}
         <Notice error={preview.error ?? action.error} />

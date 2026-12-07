@@ -32,7 +32,7 @@ export function QuickActions() {
   const ui = useWorkspaceText();
   return (
     <div className="border-border bg-card rounded-xl border p-4 sm:p-5">
-      <h2 className="text-foreground/55 mb-2.5 font-mono text-[11px] tracking-wider uppercase">
+      <h2 className="text-foreground/55 mb-2.5 font-mono text-meta tracking-wider uppercase">
         {ui("Quick actions")}
       </h2>
       <div className="flex flex-wrap gap-1.5">
@@ -48,7 +48,7 @@ function ActionPill({ action }: { action: Action }) {
   const inner = (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
+        "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-meta font-medium transition-colors",
         action.featured
           ? "bg-foreground text-background border-foreground hover:bg-foreground/90"
           : "border-foreground/15 text-foreground hover:border-foreground/40 hover:bg-foreground/[0.04]",

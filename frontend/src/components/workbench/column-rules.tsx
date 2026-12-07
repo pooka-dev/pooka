@@ -232,7 +232,7 @@ export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rul
     <>
       <div className="space-y-1">
         <details>
-          <summary className="cursor-pointer text-sm">{ui("기억할 보호 열")}</summary>
+          <summary className="cursor-pointer text-body">{ui("기억할 보호 열")}</summary>
           <div className="mt-2 space-y-2">
             <p className={hintClass}>
               {ui("같은 채팅방에서 이 통합문서의 선택 열을 다시 사용할 때 적용합니다.")}
@@ -281,7 +281,7 @@ export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rul
         )}
       </div>
       {open && <section aria-label={ui("보호 열 규칙을 해제할까요?")} className="border-workspace-divider space-y-3 rounded-md border p-3">
-        <h3 ref={reviewHeading} tabIndex={-1} className="text-heading">{ui("보호 열 규칙을 해제할까요?")}</h3>
+        <h3 ref={reviewHeading} tabIndex={-1} className="text-body font-semibold">{ui("보호 열 규칙을 해제할까요?")}</h3>
         <p className={hintClass}>{ui(
           "이 열을 선택하는 다음 실행에서는 이 규칙으로만 가리던 값이 전송 내용에 남을 수 있습니다.",
         )}</p>
@@ -291,7 +291,7 @@ export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rul
           </p>
         )}
         {impact && (
-          <div className="space-y-1 text-sm wrap-anywhere">
+          <div className="space-y-1 text-body wrap-anywhere">
             <p className="font-medium">
               {ui("이 채팅방 · {0} · {1} {2}열", [
                 run.workbook_filename,

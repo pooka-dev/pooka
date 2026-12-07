@@ -96,7 +96,7 @@ export function WorkbookEditor({ room, workbook, reload, headChanging, onSaved, 
   return (
     <section className={sectionClass}>
       {onAsk && <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-heading font-semibold">{data?.filename ?? ui("장부 편집")}</h3>
+        <h3 className="text-body font-semibold">{data?.filename ?? ui("장부 편집")}</h3>
         <Button type="button" variant="ghost" disabled={busy} onClick={() => {
           if (dirty || editing || unapplied) setClosing(true);
           else onClose?.();

@@ -172,21 +172,21 @@ export function ShareDialog({
             )}
           </div>
           {shareLink && (
-            <p className="text-muted-foreground text-xs break-all">
+            <p className="text-muted-foreground text-meta break-all">
               {copied ? "Copied!" : shareLink}
             </p>
           )}
 
           {shares.length > 0 && (
             <div className="space-y-2">
-              <p className="text-sm font-medium">{t("sharedWith")}</p>
+              <p className="text-body font-medium">{t("sharedWith")}</p>
               {shares.map((share) => (
                 <div
                   key={share.id}
                   className="flex items-center justify-between rounded-md border p-2"
                 >
                   <div className="flex items-center gap-2">
-                    <span className="text-sm">
+                    <span className="text-body">
                       {share.shared_with_email || share.shared_with || "Link"}
                     </span>
                     <Badge variant="secondary">{share.permission}</Badge>

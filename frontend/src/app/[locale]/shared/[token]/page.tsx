@@ -29,11 +29,11 @@ export default async function SharedConversationPage({ params }: SharedConversat
 
   if (!data || !data.conversation) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
+      <div className="text-body flex min-h-screen items-center justify-center">
         <div className="text-center">
           <MessageSquare className="text-muted-foreground mx-auto h-12 w-12" />
-          <h1 className="mt-4 text-xl font-semibold">{ui("Share link not found")}</h1>
-          <p className="text-muted-foreground mt-2">
+          <h1 className="mt-4 text-title">{ui("Share link not found")}</h1>
+          <p className="text-muted-foreground mt-2 text-body">
             {ui("This share link may have expired or been revoked.")}
           </p>
         </div>
@@ -45,10 +45,10 @@ export default async function SharedConversationPage({ params }: SharedConversat
   const messages = conversation.messages || [];
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-8">
+    <div className="text-body mx-auto max-w-3xl px-4 py-8">
       <div className="mb-6 border-b pb-4">
-        <h1 className="text-xl font-semibold">{conversation.title || ui("Shared conversation")}</h1>
-        <p className="text-muted-foreground text-sm">
+        <h1 className="text-title">{conversation.title || ui("Shared conversation")}</h1>
+        <p className="text-muted-foreground text-body">
           {ui(share.permission === "view" ? "Shared conversation · Read only" : "Shared conversation · View and edit")}
         </p>
       </div>
@@ -64,14 +64,14 @@ export default async function SharedConversationPage({ params }: SharedConversat
                 msg.role === "user" ? "bg-primary text-primary-foreground" : "bg-muted"
               }`}
             >
-              <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
-              <p className="mt-1 text-xs opacity-60">{new Date(msg.created_at).toLocaleString(locale)}</p>
+              <p className="text-body whitespace-pre-wrap">{msg.content}</p>
+              <p className="mt-1 text-meta opacity-60">{new Date(msg.created_at).toLocaleString(locale)}</p>
             </div>
           </div>
         ))}
 
         {messages.length === 0 && (
-          <p className="text-muted-foreground py-12 text-center">
+          <p className="text-muted-foreground py-12 text-center text-body">
             {ui("This conversation has no messages yet.")}
           </p>
         )}

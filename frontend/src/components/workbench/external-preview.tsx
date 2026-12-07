@@ -85,7 +85,7 @@ export function ExternalPreview({
       )}
       {phase === "execute-error" && (
         <>
-          <h3 ref={resultHeading} tabIndex={-1} className="text-heading font-semibold">
+          <h3 ref={resultHeading} tabIndex={-1} className="text-body font-semibold">
             {text("executeError")}
           </h3>
           <Notice error={executeError} />

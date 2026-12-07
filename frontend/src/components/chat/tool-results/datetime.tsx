@@ -14,8 +14,8 @@ export function DateTimeResult({ result }: { result: string }) {
         <div className="flex items-center gap-2">
           <Calendar className="text-primary h-5 w-5" />
           <div>
-            <p className="text-muted-foreground text-xs">{ui("Date")}</p>
-            <p className="text-sm font-semibold">{dateMatch[1]}</p>
+            <p className="text-muted-foreground text-meta">{ui("Date")}</p>
+            <p className="text-body font-semibold">{dateMatch[1]}</p>
           </div>
         </div>
       )}
@@ -23,12 +23,12 @@ export function DateTimeResult({ result }: { result: string }) {
         <div className="flex items-center gap-2">
           <Clock className="text-primary h-5 w-5" />
           <div>
-            <p className="text-muted-foreground text-xs">{ui("Time")}</p>
-            <p className="text-sm font-semibold">{timeMatch[1]}</p>
+            <p className="text-muted-foreground text-meta">{ui("Time")}</p>
+            <p className="text-body font-semibold">{timeMatch[1]}</p>
           </div>
         </div>
       )}
-      {!dateMatch && !timeMatch && <p className="text-sm">{result}</p>}
+      {!dateMatch && !timeMatch && <p className="text-body">{result}</p>}
     </div>
   );
 }

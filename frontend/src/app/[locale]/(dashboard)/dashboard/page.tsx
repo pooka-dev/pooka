@@ -54,7 +54,7 @@ export default function DashboardPage() {
         }
       />
 
-      <div className="border-border bg-card flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border px-4 py-3 text-sm">
+      <div className="border-border bg-card flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border px-4 py-3 text-body">
         <span className="inline-flex items-center gap-2">
           <span
             aria-hidden
@@ -68,12 +68,12 @@ export default function DashboardPage() {
           </span>
         </span>
         {health.data?.version && (
-          <span className="text-muted-foreground font-mono text-xs">v{health.data.version}</span>
+          <span className="text-muted-foreground font-mono text-meta">v{health.data.version}</span>
         )}
       </div>
 
       <div className="flex items-center justify-between">
-        <h2 className="text-muted-foreground font-mono text-xs tracking-wider uppercase">
+        <h2 className="text-muted-foreground font-mono text-meta tracking-wider uppercase">
           {ui("Workspace metrics")}
         </h2>
       </div>
@@ -111,7 +111,7 @@ export default function DashboardPage() {
 
       {isAppAdmin(user) && (
         <div>
-          <h2 className="font-display text-foreground mb-3 text-base font-semibold">
+          <h2 className="font-display text-foreground mb-3 text-heading font-semibold">
             {ui("Admin actions")}
           </h2>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -154,8 +154,8 @@ function AdminTile({
         <Icon className="h-4 w-4" />
       </span>
       <div className="flex-1">
-        <p className="text-foreground text-sm font-semibold">{label}</p>
-        <p className="text-muted-foreground text-xs">{description}</p>
+        <p className="text-foreground text-body font-semibold">{label}</p>
+        <p className="text-muted-foreground text-meta">{description}</p>
       </div>
     </Link>
   );

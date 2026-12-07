@@ -49,7 +49,7 @@ export function OAuthButtons({ next, variant = "signin" }: OAuthButtonsProps) {
           <a
             key={provider}
             href={url}
-            className="border-foreground/15 hover:border-foreground/40 hover:bg-foreground/[0.03] text-foreground inline-flex h-11 w-full items-center justify-center gap-3 rounded-full border px-5 text-sm font-medium transition-colors"
+            className="border-foreground/15 hover:border-foreground/40 hover:bg-foreground/[0.03] text-foreground inline-flex min-h-11 w-full items-center justify-center gap-3 rounded-full border px-5 py-2 text-body font-medium transition-colors"
           >
             <BrandIcon name={ICON[provider]} className="h-4 w-4" aria-hidden />
             {label}
@@ -74,7 +74,7 @@ export function OAuthDivider({ label = "or" }: { label?: string }) {
   return (
     <div className="flex items-center gap-3">
       <span className="bg-foreground/15 h-px flex-1" />
-      <span className="text-foreground/45 font-mono text-[11px] tracking-wider uppercase">
+      <span className="text-foreground/45 font-mono text-meta tracking-wider uppercase">
         {label}
       </span>
       <span className="bg-foreground/15 h-px flex-1" />

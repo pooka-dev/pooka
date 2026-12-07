@@ -79,7 +79,7 @@ export function SheetTitle({
   children: React.ReactNode;
   className?: string;
 }) {
-  return <h2 className={cn("text-lg font-semibold", className)}>{children}</h2>;
+  return <h2 className={cn("text-heading", className)}>{children}</h2>;
 }
 
 export function SheetClose({ onClick, className }: { onClick: () => void; className?: string }) {

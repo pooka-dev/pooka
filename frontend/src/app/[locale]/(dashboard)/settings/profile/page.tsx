@@ -173,7 +173,7 @@ export default function ProfileSettingsPage() {
                 unoptimized
               />
             ) : (
-              <span className="text-foreground text-lg font-semibold">
+              <span className="text-foreground text-heading">
                 {(user.full_name || user.email).slice(0, 2).toUpperCase()}
               </span>
             )}
@@ -202,7 +202,7 @@ export default function ProfileSettingsPage() {
                   ? ui("Replace avatar")
                   : ui("Upload avatar")}
             </Button>
-            <p className="text-muted-foreground mt-2 text-xs">
+            <p className="text-muted-foreground mt-2 text-meta">
               {isAppAdmin(user) ? "Admin · " : ""}{ui("Member since")}{" "}
               {formatDate(user.created_at)}
             </p>
@@ -278,7 +278,7 @@ export default function ProfileSettingsPage() {
               ))}
             </div>
           ) : sessions.length === 0 ? (
-            <p className="text-muted-foreground text-sm">{ui("No session data available.")}</p>
+            <p className="text-muted-foreground text-body">{ui("No session data available.")}</p>
           ) : (
             <ul className="space-y-2">
               {sessions.map((session) => (
@@ -294,15 +294,15 @@ export default function ProfileSettingsPage() {
                       <DeviceIcon type={session.device_type} />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="text-foreground flex items-center gap-2 text-sm font-medium">
+                      <p className="text-foreground flex items-center gap-2 text-body font-medium">
                         <span className="truncate">{session.device_name || "Unknown device"}</span>
                         {session.is_current && (
-                          <span className="bg-card border-border text-muted-foreground inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-medium tracking-wide uppercase">
+                          <span className="bg-card border-border text-muted-foreground inline-flex items-center rounded-md border px-2 py-0.5 text-meta font-medium tracking-wide uppercase">
                             {ui("Current")}
                           </span>
                         )}
                       </p>
-                      <p className="text-muted-foreground truncate text-xs">
+                      <p className="text-muted-foreground truncate text-meta">
                         {session.ip_address && `${session.ip_address} · `}
                         {ui("Last active")} {timeAgo(session.last_used_at)}
                       </p>

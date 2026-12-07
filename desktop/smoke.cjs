@@ -31,9 +31,8 @@ const workspaceView = {
   theme: "dark",
   darkTheme: "nord",
   uiScale: 110,
-  chatFont: "systemSerif",
-  composerFont: "Courier New",
-  chatSize: 18,
+  uiFont: "Courier New",
+  baseSize: 16,
   chatLineHeight: 160,
 };
 
@@ -713,10 +712,10 @@ async function checkDemoLayout(app, page, artifact, iframe) {
     input: parseFloat(getComputedStyle(node).fontSize),
     root: parseFloat(getComputedStyle(document.documentElement).fontSize),
   }));
-  assert.ok(Math.abs(demoSizes.input - workspaceView.composerSize * demoSizes.root / 16) < 0.1);
-  // A2UI cards are inline widgets and follow the widget text size (ADR 0017).
+  assert.ok(Math.abs(demoSizes.input - workspaceView.baseSize * demoSizes.root / 16) < 0.1);
+  // A2UI cards follow the single base text size (ADR 0031).
   assert.ok(Math.abs(parseFloat(await cardText.evaluate((node) => getComputedStyle(node).fontSize)) -
-    workspaceView.widgetSize * demoSizes.root / 16) < 0.1);
+    workspaceView.baseSize * demoSizes.root / 16) < 0.1);
   for (const name of ["Make slides", "Show how this works", "Done for now"]) {
     const button = page.getByRole("button", { name, exact: true });
     const lines = await button.evaluate((element) => {
@@ -939,6 +938,7 @@ async function checkCliQueue(page) {
     await input.waitFor();
     const toolbar = page.locator('[data-workspace-toolbar="chat"]');
     const scale = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize) / 16);
+    const toolbarText = Math.max(11, workspaceView.baseSize - 1);
     for (const name of ["전송 내용 확인", "채팅 더 보기"]) {
       const action = toolbar.getByRole("button", { name, exact: true });
       const { fontSize, iconSize, height } = await action.evaluate((button) => ({
@@ -946,7 +946,7 @@ async function checkCliQueue(page) {
         iconSize: button.querySelector("svg").getBoundingClientRect().width,
         height: button.getBoundingClientRect().height,
       }));
-      assert.ok(Math.abs(fontSize - 11 * scale) < 0.1, `${name} should use 11px type at 100%`);
+      assert.ok(Math.abs(fontSize - toolbarText * scale) < 0.1, `${name} should use ${toolbarText}px type at 100%`);
       assert.ok(Math.abs(iconSize - 14 * scale) < 0.1, `${name} should use a 14px icon at 100%`);
       assert.ok(height >= 28 * scale - 0.1, `${name} should retain a usable pointer target`);
     }
@@ -966,8 +966,8 @@ async function checkCliQueue(page) {
     await terminal.waitFor({ state: "hidden" });
     const inputSize = await input.evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
     const replySize = await reply.evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
-    assert.ok(Math.abs(inputSize - workspaceView.composerSize * scale) < 0.1);
-    assert.ok(Math.abs(replySize - workspaceView.chatSize * scale) < 0.1);
+    assert.ok(Math.abs(inputSize - workspaceView.baseSize * scale) < 0.1);
+    assert.ok(Math.abs(replySize - workspaceView.baseSize * scale) < 0.1);
     await input.fill("지금 전달할 추가 메시지");
     await input.press("Enter");
     const queue = page.getByRole("region", { name: "대기 중", exact: true });
@@ -1192,26 +1192,25 @@ test(
           await panel.getByRole("radio", { name: "Dark" }).focus();
           await page.keyboard.press("Space");
           await panel.getByRole("combobox", { name: "Dark theme" }).selectOption("nord");
-          await panel.getByRole("combobox", { name: "Chat font" }).selectOption("systemSerif");
-          const composerFont = panel.getByRole("combobox", { name: "Composer font" });
-          assert.equal(await composerFont.inputValue(), "app");
+          const appFont = panel.getByRole("combobox", { name: "App font" });
+          assert.equal(await appFont.inputValue(), "app");
           const input = page.locator("#cli-message-input");
           const inputFonts = () => input.evaluate((element) => ({
             text: getComputedStyle(element).fontFamily,
             placeholder: getComputedStyle(element, "::placeholder").fontFamily,
           }));
           await waitUntil(async () => (await inputFonts()).text.startsWith('"Pretendard Variable"'),
-            "the composer should default to Pretendard with a serif transcript");
+            "the app should default to Pretendard");
           assert.deepEqual(await input.evaluate((node) => [
             getComputedStyle(node).fontSize,
             getComputedStyle(node, "::placeholder").fontSize,
-          ]), Array(2).fill(`${defaults.composerSize}px`));
+          ]), Array(2).fill(`${defaults.baseSize}px`));
           assert.ok(await page.evaluate(async () =>
             (await document.fonts.load('12px "Pretendard Variable"', "가명 사본 확인")).length > 0));
           const defaultFonts = await inputFonts();
           assert.equal(defaultFonts.text, defaultFonts.placeholder);
-          await composerFont.selectOption("custom");
-          const fontGroup = panel.getByRole("group", { name: "Composer font" });
+          await appFont.selectOption("custom");
+          const fontGroup = panel.getByRole("group", { name: "App font" });
           const fontName = fontGroup.getByRole("textbox", { name: "Installed font family" });
           const applyFont = fontGroup.getByRole("button", { name: "Apply font" });
           await fontName.fill("Pooka Smoke Missing Font 65432");
@@ -1219,17 +1218,17 @@ test(
           const fontError = fontGroup.getByRole("alert");
           await fontError.waitFor();
           assert.equal(await fontName.getAttribute("aria-invalid"), "true");
-          assert.equal((await page.evaluate(() => window.agentKitDesktop.getWorkspaceView())).composerFont, "app");
+          assert.equal((await page.evaluate(() => window.agentKitDesktop.getWorkspaceView())).uiFont, "app");
           assert.deepEqual(await inputFonts(), defaultFonts);
-          await fontName.fill(workspaceView.composerFont);
+          await fontName.fill(workspaceView.uiFont);
           await fontError.waitFor({ state: "hidden" });
           await applyFont.click();
           await waitUntil(async () => (await inputFonts()).text.startsWith('"Courier New"'),
-            "the composer should immediately use its selected local family");
+            "the app should immediately use its selected local family");
           assert.equal((await inputFonts()).text, (await inputFonts()).placeholder);
           for (const [label, key] of [
             ["Row spacing", "density"], ["List width", "roomWidth"], ["Reading width", "readingWidth"],
-            ["Interface size", "uiScale"], ["Chat text size", "chatSize"], ["Chat line spacing", "chatLineHeight"],
+            ["Interface size", "uiScale"], ["Base text size", "baseSize"], ["Chat line spacing", "chatLineHeight"],
           ]) {
             await panel.getByRole("slider", { name: label }).evaluate((input, next) => {
               Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, next);
@@ -1249,7 +1248,7 @@ test(
           assert.deepEqual(viewSettings, workspaceView);
           await waitUntil(() => page.locator("#cli-message-input").evaluate((input) =>
             getComputedStyle(input).fontFamily.startsWith('"Courier New"')),
-          "the composer font should survive a native restart");
+          "the app font should survive a native restart");
         }
         await page.locator('html[lang="ko"]').waitFor();
         await page.getByRole("button", { name: "문서 작업 열기" }).first().waitFor();

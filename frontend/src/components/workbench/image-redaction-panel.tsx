@@ -38,7 +38,7 @@ export function ImageRedactionPanel({
   });
   return (
     <details className="rounded-md border px-3 py-2">
-      <summary className="cursor-pointer text-sm font-medium">{ui("이미지 공지에서 근거 추출")}</summary>
+      <summary className="cursor-pointer text-body font-medium">{ui("이미지 공지에서 근거 추출")}</summary>
       <div className="mt-3 space-y-3">
         <label htmlFor={inputId} className={fieldClass}>{ui("이미지 선택")}
           <Input
@@ -65,7 +65,7 @@ export function ImageRedactionPanel({
         </Button>
         <Notice error={process.error} />
         {process.data && (
-          <div className="space-y-2 text-sm" role="status">
+          <div className="space-y-2 text-body" role="status">
             <p>
               {ui("{0}줄 인식 · {1}줄 가림", [process.data.total_lines, process.data.redacted_lines])}
             </p>

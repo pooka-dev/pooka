@@ -81,7 +81,7 @@ export function ConfirmDialog({
 
         {confirmText && (
           <div className="space-y-1.5">
-            <Label htmlFor="confirm-phrase" className="text-muted-foreground text-xs">
+            <Label htmlFor="confirm-phrase" className="text-muted-foreground text-meta">
               {ui("Type")} <span className="text-foreground font-mono">{confirmText}</span> {ui("to confirm")}
             </Label>
             <Input

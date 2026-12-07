@@ -64,7 +64,7 @@ function DesktopInformation({ doctor }: { doctor: Doctor }) {
   if (!desktop) return null;
   return (
     <section className={sectionClass}>
-      <h3 className="text-heading font-semibold">{ui("앱 정보")}</h3>
+      <h3 className="text-body font-semibold">{ui("앱 정보")}</h3>
       <dl className="text-body grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
         <dt>POOKA</dt><dd>{desktop.app_version}</dd>
         <dt>VeilKit</dt><dd>{desktop.veilkit_version}</dd>
@@ -98,7 +98,7 @@ function Routing({ doctor, refresh }: { doctor: Doctor; refresh: () => Promise<u
   };
   return (
     <section className={sectionClass}>
-      <h3 className="text-heading font-semibold">{ui("실행 우선순위")}</h3>
+      <h3 className="text-body font-semibold">{ui("실행 우선순위")}</h3>
       <label className={fieldClass}>{ui("작업 유형")}
         <select
           className={selectClass}
@@ -187,7 +187,7 @@ export function RuntimePanel({ roomId }: { roomId?: string }) {
       {!roomId && <DesktopSetupGuide />}
       <section className={sectionClass}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-heading font-semibold">{ui("실행 환경 점검")}</h3>
+          <h3 className="text-body font-semibold">{ui("실행 환경 점검")}</h3>
           <Button
             size="sm"
             variant="outline"

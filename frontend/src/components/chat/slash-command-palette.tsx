@@ -32,7 +32,7 @@ export function SlashCommandPalette({
   if (commands.length === 0) {
     return (
       <div className="border-foreground/10 bg-popover absolute bottom-full left-0 mb-2 w-full max-w-sm rounded-xl border p-3 shadow-lg">
-        <p className="text-foreground/55 text-xs">
+        <p className="text-foreground/55 text-meta">
           {ui("No matching commands. Press")} <kbd className="font-mono">Esc</kbd> {ui("to dismiss.")}
         </p>
       </div>
@@ -60,11 +60,11 @@ export function SlashCommandPalette({
             )}
           >
             <div className="min-w-0 flex-1">
-              <p className="text-foreground font-mono text-xs">/{cmd.name}</p>
-              <p className="text-foreground/55 truncate text-xs">{cmd.description}</p>
+              <p className="text-foreground font-mono text-body">/{cmd.name}</p>
+              <p className="text-foreground/55 truncate text-meta">{cmd.description}</p>
             </div>
             {cmd.aliases && cmd.aliases.length > 0 && (
-              <span className="text-foreground/40 hidden font-mono text-[10px] sm:inline">
+              <span className="text-foreground/40 hidden font-mono text-meta sm:inline">
                 /{cmd.aliases[0]}
               </span>
             )}

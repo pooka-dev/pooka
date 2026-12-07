@@ -29,7 +29,7 @@ function ToolArguments({ args, showEmpty = false }: { args: unknown; showEmpty?:
   const ui = useWorkspaceText();
   if (isEmptyArgs(args)) {
     return showEmpty ? (
-      <p className="text-muted-foreground text-xs italic">{ui("No arguments")}</p>
+      <p className="text-muted-foreground text-meta italic">{ui("No arguments")}</p>
     ) : null;
   }
 
@@ -42,7 +42,7 @@ function ToolArguments({ args, showEmpty = false }: { args: unknown; showEmpty?:
         </p>
         <CopyButton text={text} className="opacity-0 group-hover:opacity-100" />
       </div>
-      <pre className="border-foreground/10 bg-background/60 scrollbar-thin overflow-x-auto rounded-lg border p-2.5 font-mono text-[11px] leading-relaxed">
+      <pre className="border-foreground/10 bg-background/60 scrollbar-thin overflow-x-auto rounded-lg border p-2.5 font-mono text-meta leading-relaxed">
         {text}
       </pre>
     </div>
@@ -62,7 +62,7 @@ export function RawToolView({ toolCall, resultText }: { toolCall: ToolCall; resu
             </p>
             <CopyButton text={resultText} className="opacity-0 group-hover:opacity-100" />
           </div>
-          <pre className="border-foreground/10 bg-background/60 max-h-72 scrollbar-thin overflow-x-auto overflow-y-auto rounded-lg border p-2.5 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap">
+          <pre className="border-foreground/10 bg-background/60 max-h-72 scrollbar-thin overflow-x-auto overflow-y-auto rounded-lg border p-2.5 font-mono text-meta leading-relaxed break-words whitespace-pre-wrap">
             {resultText}
           </pre>
         </div>
@@ -90,7 +90,7 @@ export function GenericToolResult({
 }) {
   if (toolCall.status !== "completed" && !resultText) {
     return (
-      <p className="text-muted-foreground py-2 text-xs italic">
+      <p className="text-muted-foreground py-2 text-meta italic">
         {toolCall.status === "error" ? "Tool failed." : "Running…"}
       </p>
     );
@@ -102,11 +102,11 @@ export function GenericToolResult({
       <ToolArguments args={toolCall.args} />
       {resultText &&
         (prettyJson ? (
-          <pre className="border-foreground/10 bg-background/60 max-h-80 scrollbar-thin overflow-x-auto overflow-y-auto rounded-lg border p-2.5 font-mono text-[11px] leading-relaxed">
+          <pre className="border-foreground/10 bg-background/60 max-h-80 scrollbar-thin overflow-x-auto overflow-y-auto rounded-lg border p-2.5 font-mono text-meta leading-relaxed">
             {prettyJson}
           </pre>
         ) : (
-          <p className="text-foreground/80 max-h-80 overflow-y-auto text-[13px] leading-relaxed break-words whitespace-pre-wrap">
+          <p className="text-foreground/80 max-h-80 overflow-y-auto text-body leading-relaxed break-words whitespace-pre-wrap">
             {resultText}
           </p>
         ))}

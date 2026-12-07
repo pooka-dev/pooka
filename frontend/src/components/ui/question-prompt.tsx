@@ -60,7 +60,7 @@ export function QuestionPrompt({ questions, disabled = false, onComplete }: Ques
     <div className="bg-muted/40 border-foreground/10 overflow-hidden rounded-2xl border">
       <div className="flex items-center justify-between gap-3 px-4 pt-2.5 pb-0.5">
         {total > 1 ? (
-          <span className="text-muted-foreground font-mono text-[10px] tracking-wider uppercase">
+          <span className="text-muted-foreground font-mono text-meta tracking-wider uppercase">
             {ui("Question")} {step + 1} {ui("of")} {total}
           </span>
         ) : (
@@ -160,7 +160,7 @@ function SingleQuestion({
       aria-label={ui("Question from the assistant")}
       className="outline-none"
     >
-      <p className="text-foreground px-4 pb-2.5 text-[15px] leading-snug font-medium">{question}</p>
+      <p className="text-foreground px-4 pb-2.5 text-heading">{question}</p>
 
       {hasOptions && (
         <ul className="divide-foreground/8 border-foreground/8 divide-y border-t">
@@ -180,7 +180,7 @@ function SingleQuestion({
                 >
                   <span
                     className={cn(
-                      "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-mono text-xs tabular-nums",
+                      "inline-flex min-h-[2em] min-w-[2em] shrink-0 items-center justify-center rounded-lg px-1 font-mono text-meta tabular-nums",
                       focused
                         ? "bg-foreground/10 text-foreground"
                         : "bg-foreground/5 text-muted-foreground",
@@ -188,7 +188,7 @@ function SingleQuestion({
                   >
                     {i + 1}
                   </span>
-                  <span className="text-foreground min-w-0 flex-1 truncate text-sm">{option}</span>
+                  <span className="text-foreground min-w-0 flex-1 truncate text-body">{option}</span>
                   {focused && <CornerDownLeft className="text-muted-foreground h-4 w-4 shrink-0" />}
                 </button>
               </li>
@@ -214,12 +214,11 @@ function SingleQuestion({
                   submitCustom();
                 }
               }}
-              className="text-foreground placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-sm outline-none"
+              className="text-foreground placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-body outline-none"
             />
             <Button
               type="button"
-              size="sm"
-              className="h-7 text-xs"
+              size="compact"
               disabled={disabled || !customText.trim()}
               onClick={submitCustom}
             >
@@ -233,7 +232,7 @@ function SingleQuestion({
                 type="button"
                 disabled={disabled}
                 onClick={() => setCustomOpen(true)}
-                className="text-muted-foreground hover:text-foreground flex items-center gap-2 text-sm transition-colors"
+                className="text-muted-foreground hover:text-foreground flex items-center gap-2 text-body transition-colors"
               >
                 <Pencil className="h-3.5 w-3.5" />
                 {ui("Something else")}
@@ -244,8 +243,7 @@ function SingleQuestion({
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="h-7 text-xs"
+              size="compact"
               disabled={disabled}
               onClick={onSkip}
             >

@@ -49,7 +49,7 @@ export function LoginForm() {
         <h1 className="text-display-md text-foreground [&_em]:font-accent [&_em]:font-normal [&_em]:italic">
           {ui("Sign in to")} <em>{ui("your workspace.")}</em>
         </h1>
-        <p className="text-foreground/65 text-sm">
+        <p className="text-foreground/65 text-body">
           {t("noAccount")}{" "}
           <Link
             href={ROUTES.REGISTER}
@@ -64,7 +64,7 @@ export function LoginForm() {
         <div className="space-y-1.5">
           <Label
             htmlFor="email"
-            className="text-foreground/80 text-xs font-medium tracking-wider uppercase"
+            className="text-foreground/80 text-meta font-medium tracking-wider uppercase"
           >
             {t("email")}
           </Label>
@@ -81,7 +81,7 @@ export function LoginForm() {
             className={`h-12 rounded-xl ${emailTouched && email && !emailValid ? "border-destructive" : ""}`}
           />
           {emailTouched && email && !emailValid && (
-            <p className="text-destructive text-xs">{t("emailRequired")}</p>
+            <p className="text-destructive text-meta">{t("emailRequired")}</p>
           )}
         </div>
 
@@ -89,13 +89,13 @@ export function LoginForm() {
           <div className="flex items-center justify-between">
             <Label
               htmlFor="password"
-              className="text-foreground/80 text-xs font-medium tracking-wider uppercase"
+              className="text-foreground/80 text-meta font-medium tracking-wider uppercase"
             >
               {t("password")}
             </Label>
             <Link
               href={ROUTES.FORGOT_PASSWORD}
-              className="text-foreground/55 hover:text-foreground text-xs font-medium underline-offset-4 hover:underline"
+              className="text-foreground/55 hover:text-foreground text-meta font-medium underline-offset-4 hover:underline"
             >
               {t("forgotShort")}
             </Link>
@@ -114,7 +114,7 @@ export function LoginForm() {
         </div>
 
         {error && (
-          <p className="border-destructive/30 bg-destructive/5 text-destructive rounded-lg border px-3 py-2 text-sm">
+          <p className="border-destructive/30 bg-destructive/5 text-destructive rounded-lg border px-3 py-2 text-body">
             {error}
           </p>
         )}
@@ -122,7 +122,7 @@ export function LoginForm() {
         <Button
           type="submit"
           disabled={isLoading}
-          className="bg-foreground text-background hover:bg-foreground/90 h-12 w-full rounded-full text-base font-medium"
+          className="bg-foreground text-background hover:bg-foreground/90 min-h-12 w-full rounded-full py-2 text-body font-medium"
         >
           {isLoading ? (
             t("loggingIn")

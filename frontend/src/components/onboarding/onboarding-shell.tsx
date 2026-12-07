@@ -58,7 +58,7 @@ export function OnboardingShell({
         <div className="mx-auto flex max-w-3xl items-center justify-between px-6 py-4">
           <Link
             href={ROUTES.HOME}
-            className="text-foreground inline-flex items-center gap-2 text-base font-semibold tracking-tight"
+            className="text-foreground inline-flex items-center gap-2 text-heading font-semibold tracking-tight"
           >
             <span aria-hidden className="bg-brand inline-block h-2.5 w-2.5 rounded-full" />
             {APP_NAME}
@@ -66,7 +66,7 @@ export function OnboardingShell({
           {!hideSkip && (
             <Link
               href={ROUTES.DASHBOARD}
-              className="text-muted-foreground hover:text-foreground text-xs font-medium tracking-wide uppercase"
+              className="text-muted-foreground hover:text-foreground text-meta font-medium tracking-wide uppercase"
             >
               Skip for now →
             </Link>
@@ -87,7 +87,7 @@ export function OnboardingShell({
                 <li key={s} className="flex flex-1 items-center gap-2">
                   <div
                     className={cn(
-                      "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold transition-colors",
+                      "flex size-[2em] shrink-0 items-center justify-center rounded-full text-meta font-semibold transition-colors",
                       (done || active) && "bg-foreground text-background",
                       !done && !active && "bg-muted text-muted-foreground",
                     )}
@@ -96,7 +96,7 @@ export function OnboardingShell({
                   </div>
                   <span
                     className={cn(
-                      "hidden text-[11px] font-medium tracking-wide uppercase transition-colors sm:inline",
+                      "hidden text-meta font-medium tracking-wide uppercase transition-colors sm:inline",
                       active || done ? "text-foreground" : "text-muted-foreground",
                     )}
                   >
@@ -119,12 +119,12 @@ export function OnboardingShell({
 
       <main className="mx-auto max-w-3xl px-6 py-12 md:py-20">
         <div className="space-y-3">
-          <p className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+          <p className="text-muted-foreground text-meta font-medium tracking-wide uppercase">
             Step {idx + 1} of {total}
           </p>
           <h1 className="text-display-lg text-foreground">{title}</h1>
           {description && (
-            <p className="text-muted-foreground max-w-xl text-base leading-relaxed">{description}</p>
+            <p className="text-muted-foreground max-w-xl text-body leading-relaxed">{description}</p>
           )}
         </div>
 
@@ -134,7 +134,7 @@ export function OnboardingShell({
           <button
             type="button"
             onClick={() => router.push(`/onboarding/${prevStep(step)}`)}
-            className="text-muted-foreground hover:text-foreground mt-10 inline-flex items-center gap-2 text-sm font-medium"
+            className="text-muted-foreground hover:text-foreground mt-10 inline-flex items-center gap-2 text-body font-medium"
           >
             <ArrowLeft className="h-4 w-4" />
             Back

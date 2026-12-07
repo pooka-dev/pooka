@@ -57,38 +57,38 @@ export default function MagicLinkVerifyPage() {
         {state === "verifying" && (
           <>
             <Loader2 className="text-foreground/70 mx-auto h-10 w-10 animate-spin" />
-            <h1 className="font-display text-foreground text-2xl font-bold tracking-tight">
+            <h1 className="font-display text-foreground text-title font-bold tracking-tight">
               {t("verifying")}
             </h1>
-            <p className="text-foreground/65 text-sm">{t("verifyingHint")}</p>
+            <p className="text-foreground/65 text-body">{t("verifyingHint")}</p>
           </>
         )}
         {state === "success" && (
           <>
             <CheckCircle2 className="text-brand mx-auto h-10 w-10" />
-            <h1 className="font-display text-foreground text-2xl font-bold tracking-tight">
+            <h1 className="font-display text-foreground text-title font-bold tracking-tight">
               {t("success")}
             </h1>
-            <p className="text-foreground/65 text-sm">{t("successHint")}</p>
+            <p className="text-foreground/65 text-body">{t("successHint")}</p>
           </>
         )}
         {state === "error" && (
           <>
             <AlertCircle className="text-destructive mx-auto h-10 w-10" />
-            <h1 className="font-display text-foreground text-2xl font-bold tracking-tight">
+            <h1 className="font-display text-foreground text-title font-bold tracking-tight">
               {t("errorHeading")}
             </h1>
-            <p className="text-foreground/65 text-sm">{error}</p>
+            <p className="text-foreground/65 text-body">{error}</p>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
               <Link
                 href={ROUTES.LOGIN}
-                className="border-foreground/15 hover:border-foreground/40 text-foreground inline-flex h-10 items-center gap-2 rounded-full border px-4 text-sm font-medium transition-colors"
+                className="border-foreground/15 hover:border-foreground/40 text-foreground inline-flex min-h-10 items-center gap-2 rounded-full border px-4 py-2 text-body font-medium transition-colors"
               >
                 {t("signInWithPassword")}
               </Link>
               <Link
                 href={ROUTES.FORGOT_PASSWORD}
-                className="bg-foreground text-background hover:bg-foreground/90 inline-flex h-10 items-center gap-2 rounded-full px-4 text-sm font-medium transition-colors"
+                className="bg-foreground text-background hover:bg-foreground/90 inline-flex min-h-10 items-center gap-2 rounded-full px-4 py-2 text-body font-medium transition-colors"
               >
                 {t("requestNewLink")}
               </Link>

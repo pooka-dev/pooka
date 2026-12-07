@@ -62,7 +62,7 @@ function ThinkingBlock({
           <span className="bg-foreground/40 inline-block h-1 w-1 animate-pulse rounded-full" />
         )}
       </summary>
-      <pre className="text-foreground/65 mt-2 max-h-72 overflow-y-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
+      <pre className="text-foreground/65 mt-2 max-h-72 overflow-y-auto font-mono text-meta leading-relaxed whitespace-pre-wrap">
         {text}
       </pre>
     </details>
@@ -277,7 +277,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
                     <span className="bg-muted-foreground/40 h-1.5 w-1.5 animate-bounce rounded-full [animation-delay:150ms]" />
                     <span className="bg-muted-foreground/40 h-1.5 w-1.5 animate-bounce rounded-full [animation-delay:300ms]" />
                   </div>
-                  <span className="text-muted-foreground text-xs">{ui("Thinking...")}</span>
+                  <span className="text-muted-foreground text-meta">{ui("Thinking...")}</span>
                 </div>
               )}
 
@@ -371,7 +371,7 @@ export function MessageItem({ message, groupPosition, onRegenerate }: MessageIte
         {!message.isStreaming && message.content && (
           <div className={cn("flex items-center gap-2", isUser && "flex-row-reverse")}>
             {message.timestamp && (
-              <span className="text-muted-foreground text-[10px]">
+              <span className="text-muted-foreground text-meta">
                 {new Date(message.timestamp).toLocaleTimeString(ui.locale, {
                   hour: "2-digit",
                   minute: "2-digit",
@@ -452,7 +452,7 @@ function FileChip({
         <FileText className="h-4 w-4" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="text-foreground block truncate text-sm font-medium">{filename}</span>
+        <span className="text-foreground block truncate text-body font-medium">{filename}</span>
         {ext && (
           <span className="text-foreground/55 text-meta">
             {ext}

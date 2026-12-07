@@ -32,7 +32,6 @@ export function StatusWidget({ title, tone, meta, detail, code, action, kind, cl
   const { icon: Icon, className: toneClass } = tones[tone];
   return (
     <section role="group" aria-label={title} data-status-widget={kind} data-status-tone={tone}
-      data-text-area="widget"
       className={cn("bg-card border-workspace-divider rounded-card max-w-[36rem] min-w-0 space-y-1 border px-3 py-2", className)}>
       {meta && <p className="text-meta text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-1.5">{meta}</p>}
       <p className={cn("text-body flex min-w-0 items-start gap-1.5 font-medium", toneClass)}>

@@ -142,7 +142,7 @@ function SetupGuideSteps({ user, initialStep = "runner", focusOnStart = false, s
     : [];
   return (
     <>
-      <h3 ref={title} tabIndex={-1} className="text-heading font-semibold">
+      <h3 ref={title} tabIndex={-1} className="text-body font-semibold">
         {browserStep ? ui("2/2 · 브라우저 설정") : ui("1/2 · 채팅 실행기 연결")}
       </h3>
       <p className="text-body">{browserStep

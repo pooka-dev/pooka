@@ -15,7 +15,7 @@ export function formatSkillName(name: string): string {
 export function LoadSkillResult({ resultText, status }: { resultText: string; status: string }) {
   if (!resultText || status !== "completed") {
     return (
-      <p className="text-muted-foreground py-2 text-xs italic">
+      <p className="text-muted-foreground py-2 text-meta italic">
         {status === "error" ? "Failed to load skill." : "Loading…"}
       </p>
     );
@@ -23,5 +23,5 @@ export function LoadSkillResult({ resultText, status }: { resultText: string; st
   const summary = loadedSkillSummary(resultText);
   if (!summary) return null;
 
-  return <p className="text-foreground/75 py-1 text-[13px] leading-relaxed">{summary}</p>;
+  return <p className="text-foreground/75 py-1 text-body leading-relaxed">{summary}</p>;
 }

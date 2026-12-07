@@ -82,7 +82,7 @@ function FilePicker({
         }}
       />
       {upload.isPending && (
-        <span role="status" className="text-xs">{ui("로컬에 저장 중…")}
+        <span role="status" className="text-meta">{ui("로컬에 저장 중…")}
         </span>
       )}
       <Notice error={upload.error} />

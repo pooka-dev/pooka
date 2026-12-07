@@ -121,7 +121,7 @@
   }
 }
 
-/* v2 business density: every size and line height lands on an even CSS px at a 16px root. */
+/* Single-base 4-step typography scale (ADR 0031): derived from --pooka-base-size. */
 .ds-title,
 .ds-heading {
   font-family: var(--font-display), system-ui, sans-serif;
@@ -131,19 +131,19 @@
 }
 
 .ds-title {
-  font-size: 1.125rem;
-  line-height: 1.75rem;
+  font-size: var(--text-title);
+  line-height: var(--text-title--line-height);
 }
 
 .ds-heading {
-  font-size: 1rem;
-  line-height: 1.5rem;
+  font-size: var(--text-heading);
+  line-height: var(--text-heading--line-height);
 }
 
 .ds-body,
 .ds-control[aria-invalid="true"] + p {
-  font-size: 0.875rem;
-  line-height: 1.25rem;
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
   letter-spacing: var(--gallery-tracking-normal);
   text-wrap-style: pretty;
 }
@@ -151,22 +151,22 @@
 /* Buttons and inputs take their type from the product components; labels and native selects here. */
 .ds-control-text,
 :where(:root:has([data-design-gallery])) :where(label, select) {
-  font-size: 0.875rem;
-  line-height: 1.25rem;
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
   letter-spacing: var(--gallery-tracking-normal);
 }
 
 .ds-code {
   font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 0.75rem;
-  line-height: 1rem;
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
   letter-spacing: var(--gallery-tracking-normal);
 }
 
 .ds-meta {
   color: var(--color-muted-foreground);
-  font-size: 0.75rem;
-  line-height: 1rem;
+  font-size: var(--text-meta);
+  line-height: var(--text-meta--line-height);
   letter-spacing: var(--gallery-tracking-normal);
 }
 

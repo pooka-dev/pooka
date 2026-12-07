@@ -28,13 +28,13 @@ export function SectionHeading({
     <div className={cn("flex items-start justify-between gap-3", className)}>
       <div className="min-w-0">
         {eyebrow && (
-          <p className="text-muted-foreground mb-1 font-mono text-[11px] font-medium tracking-[0.1em] uppercase">
+          <p className="text-muted-foreground mb-1 font-mono text-meta font-medium tracking-[0.1em] uppercase">
             {eyebrow}
           </p>
         )}
-        <h2 className="text-foreground text-sm font-semibold tracking-tight">{title}</h2>
+        <h2 className="text-foreground text-heading">{title}</h2>
         {description && (
-          <p className="text-muted-foreground mt-0.5 text-xs leading-relaxed">{description}</p>
+          <p className="text-muted-foreground mt-0.5 text-meta">{description}</p>
         )}
       </div>
       {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}

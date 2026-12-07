@@ -228,18 +228,18 @@ export default function SystemHealthPage() {
               )}
             </span>
             <div>
-              <p className="text-muted-foreground text-xs">{ui("Overall status")}</p>
+              <p className="text-muted-foreground text-meta">{ui("Overall status")}</p>
               <div className="mt-1 flex items-center gap-2">
                 <span
                   aria-hidden
                   className={cn("h-2 w-2 rounded-full", STATUS_DOT[overall])}
                 />
-                <p className="text-foreground text-base font-semibold">{overallLabel}</p>
+                <p className="text-foreground text-heading font-semibold">{overallLabel}</p>
               </div>
             </div>
           </div>
           {lastChecked && (
-            <span className="text-muted-foreground text-xs">
+            <span className="text-muted-foreground text-meta">
               {ui("Checked")} {lastChecked.toLocaleTimeString()}
             </span>
           )}
@@ -251,14 +251,14 @@ export default function SystemHealthPage() {
       ) : error ? (
         <div className="border-border bg-card rounded-xl border p-8 text-center">
           <AlertCircle className="text-destructive mx-auto h-6 w-6" />
-          <p className="text-foreground mt-3 text-sm font-medium">{ui("Couldn't fetch health")}</p>
-          <p className="text-muted-foreground mt-1 text-xs">{error}</p>
+          <p className="text-foreground mt-3 text-body font-medium">{ui("Couldn't fetch health")}</p>
+          <p className="text-muted-foreground mt-1 text-meta">{error}</p>
         </div>
       ) : (
         <section className="border-border bg-card rounded-xl border">
           <div className="border-border border-b px-5 py-4">
-            <h2 className="text-foreground text-sm font-semibold">{ui("Services")}</h2>
-            <p className="text-muted-foreground text-xs">
+            <h2 className="text-foreground text-heading font-semibold">{ui("Services")}</h2>
+            <p className="text-muted-foreground text-meta">
               {ui("Live readiness for each backing service. Auto-refreshes every 30s.")}
             </p>
           </div>
@@ -269,14 +269,14 @@ export default function SystemHealthPage() {
                   <s.icon className="h-4 w-4" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="text-foreground truncate text-sm font-medium">{s.name}</p>
-                  <p className="text-muted-foreground truncate text-xs">{s.description}</p>
+                  <p className="text-foreground truncate text-body font-medium">{s.name}</p>
+                  <p className="text-muted-foreground truncate text-meta">{s.description}</p>
                 </div>
                 <div className="hidden text-right sm:block">
-                  <p className="text-foreground text-xs tabular-nums">
+                  <p className="text-foreground text-meta tabular-nums">
                     {s.uptime90d.toFixed(2)}%
                   </p>
-                  <p className="text-muted-foreground text-[11px]">
+                  <p className="text-muted-foreground text-meta">
                     90d{typeof s.latencyMs === "number" ? ` · p50 ${s.latencyMs}ms` : ""}
                   </p>
                 </div>
@@ -287,7 +287,7 @@ export default function SystemHealthPage() {
                   />
                   <span
                     className={cn(
-                      "text-xs font-medium whitespace-nowrap",
+                      "text-meta font-medium whitespace-nowrap",
                       STATUS_TEXT[s.status],
                     )}
                   >
@@ -300,7 +300,7 @@ export default function SystemHealthPage() {
         </section>
       )}
 
-      <p className="text-muted-foreground text-xs">
+      <p className="text-muted-foreground text-meta">
         {ui("Backend wishlist:")} <code className="font-mono">/health/ready</code> {ui("with per-service detail. 90d uptime is currently illustrative.")}
       </p>
     </div>

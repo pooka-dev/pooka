@@ -185,7 +185,7 @@ function AudioViewer({ url, filename }: { url: string; filename: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-6">
       <FileAudio className="text-foreground/35 h-12 w-12" />
-      <p className="text-foreground/65 line-clamp-2 max-w-full text-center text-xs">{filename}</p>
+      <p className="text-foreground/65 line-clamp-2 max-w-full text-center text-meta">{filename}</p>
       <audio controls src={url} className="w-full max-w-md" />
     </div>
   );
@@ -266,13 +266,13 @@ function CsvViewer({ url }: { url: string }) {
   return (
     <div className="min-h-0 flex-1 overflow-auto p-3">
       <div className="border-foreground/10 overflow-x-auto rounded-md border">
-        <table className="min-w-full text-xs">
+        <table className="min-w-full text-body">
           <thead className="bg-foreground/[0.04] sticky top-0">
             <tr>
               {(header ?? []).map((cell, i) => (
                 <th
                   key={i}
-                  className="border-foreground/10 border-b px-2.5 py-1.5 text-left font-mono text-[10px] font-semibold tracking-wider uppercase"
+                  className="border-foreground/10 border-b px-2.5 py-1.5 text-left font-mono text-meta font-semibold tracking-wider uppercase"
                 >
                   {cell}
                 </th>
@@ -296,7 +296,7 @@ function CsvViewer({ url }: { url: string }) {
         </table>
       </div>
       {truncated && (
-        <p className="text-foreground/55 mt-2 text-center font-mono text-[10px] tracking-wider uppercase">
+        <p className="text-foreground/55 mt-2 text-center font-mono text-meta tracking-wider uppercase">
           {ui("Showing {0} of {1} rows · download to see all", [MAX_ROWS.toLocaleString(ui.locale), body.length.toLocaleString(ui.locale)])}
         </p>
       )}
@@ -399,7 +399,7 @@ function TextViewer({ url, mode, lang }: TextViewerProps) {
 
   if (mode === "markdown") {
     return (
-      <div className="prose-sm min-h-0 max-w-none flex-1 overflow-auto p-4 text-sm">
+      <div className="min-h-0 max-w-none flex-1 overflow-auto p-4 text-body">
         <MarkdownContent content={text} />
       </div>
     );
@@ -419,7 +419,7 @@ function TextViewer({ url, mode, lang }: TextViewerProps) {
   return (
     <pre
       className={cn(
-        "bg-foreground/[0.02] m-0 min-h-0 flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed",
+        "bg-foreground/[0.02] m-0 min-h-0 flex-1 overflow-auto p-4 font-mono text-body leading-relaxed",
         "whitespace-pre",
       )}
     >
@@ -436,8 +436,8 @@ function BinaryFallback({ filename }: { filename: string }) {
         <FileText className="h-6 w-6" />
       </div>
       <div>
-        <p className="text-foreground text-sm font-medium">{filename}</p>
-        <p className="text-foreground/55 mt-1 text-xs">{ui("No inline preview for this file type.")}</p>
+        <p className="text-foreground text-body font-medium">{filename}</p>
+        <p className="text-foreground/55 mt-1 text-meta">{ui("No inline preview for this file type.")}</p>
       </div>
     </div>
   );
@@ -446,7 +446,7 @@ function BinaryFallback({ filename }: { filename: string }) {
 function LoadingState() {
   const ui = useWorkspaceText();
   return (
-    <div className="text-foreground/55 flex min-h-0 flex-1 items-center justify-center gap-2 text-xs">
+    <div className="text-foreground/55 flex min-h-0 flex-1 items-center justify-center gap-2 text-meta">
       <Loader2 className="h-3.5 w-3.5 animate-spin" />
       {ui("Loading…")}
     </div>
@@ -459,17 +459,17 @@ function ErrorState({ message }: { message: string }) {
     return <EmptyState message={ui("미리보기 한도를 넘는 파일입니다. 원본을 다운로드하세요.")} />;
   }
   return (
-    <div className="text-destructive/80 flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs">
+    <div className="text-destructive/80 flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-body">
       <AlertCircle className="h-5 w-5" />
       <p>{ui("Couldn't load preview")}</p>
-      <p className="text-foreground/55 font-mono text-[10px] tracking-wider uppercase">{message}</p>
+      <p className="text-foreground/55 font-mono text-meta tracking-wider uppercase">{message}</p>
     </div>
   );
 }
 
 function EmptyState({ message }: { message: string }) {
   return (
-    <div className="text-foreground/55 flex min-h-0 flex-1 items-center justify-center text-xs">
+    <div className="text-foreground/55 flex min-h-0 flex-1 items-center justify-center text-meta">
       {message}
     </div>
   );

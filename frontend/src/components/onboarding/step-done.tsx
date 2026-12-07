@@ -29,8 +29,8 @@ export function StepDone() {
           <Sparkles className="h-5 w-5" />
         </div>
         <div className="flex-1">
-          <p className="text-foreground text-base font-semibold">Open your first chat</p>
-          <p className="text-muted-foreground mt-0.5 text-sm">
+          <p className="text-foreground text-heading font-semibold">Open your first chat</p>
+          <p className="text-muted-foreground mt-0.5 text-body">
             We&apos;ll prefill a starter prompt so you see streaming + tools in action.
           </p>
         </div>

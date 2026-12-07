@@ -16,7 +16,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         <header className="flex h-16 items-center px-6 sm:px-10">
           <Link
             href={ROUTES.HOME}
-            className="font-display text-foreground inline-flex items-center gap-2 text-base font-bold tracking-tight"
+            className="font-display text-foreground inline-flex items-center gap-2 text-heading font-bold tracking-tight"
           >
             <span aria-hidden className="bg-brand inline-block h-2.5 w-2.5 rounded-full" />
             {APP_NAME}
@@ -27,7 +27,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
           <div className="w-full max-w-md">{children}</div>
         </div>
 
-        <footer className="text-foreground/50 px-6 py-6 font-mono text-[11px] tracking-wider uppercase sm:px-10">
+        <footer className="text-foreground/50 px-6 py-6 font-mono text-meta tracking-wider uppercase sm:px-10">
           © {new Date().getFullYear()} {APP_NAME}
         </footer>
       </main>
@@ -51,14 +51,14 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
             <h2 className="text-display-lg text-foreground [&_em]:font-accent mb-6 leading-[1.05] [&_em]:font-normal [&_em]:italic">
               Ship the AI feature <em>your team</em> actually wants.
             </h2>
-            <p className="text-foreground/65 max-w-md text-base leading-relaxed">
+            <p className="text-foreground/65 max-w-md text-body leading-relaxed">
               Auth, billing, vector search, agents — already wired. You ship the product, not the
               plumbing.
             </p>
 
             <ul className="mt-10 space-y-3">
               {HIGHLIGHTS.map((line) => (
-                <li key={line} className="text-foreground/85 flex items-center gap-3 text-sm">
+                <li key={line} className="text-foreground/85 flex items-center gap-3 text-body">
                   <span aria-hidden className="bg-brand h-1.5 w-1.5 shrink-0 rounded-full" />
                   {line}
                 </li>
@@ -67,19 +67,19 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
           </div>
 
           <figure className="border-foreground/10 bg-card/40 relative z-10 max-w-md rounded-2xl border p-5 backdrop-blur-xl">
-            <blockquote className="text-foreground/90 text-sm leading-relaxed">
+            <blockquote className="text-foreground/90 text-body leading-relaxed">
               &ldquo;Replaced four SaaS tools and shipped our first AI feature in two weeks.&rdquo;
             </blockquote>
             <figcaption className="mt-4 flex items-center gap-3">
               <span
-                className="bg-brand text-brand-foreground flex h-9 w-9 items-center justify-center rounded-full font-mono text-xs font-semibold"
+                className="bg-brand text-brand-foreground flex h-9 w-9 items-center justify-center rounded-full font-mono text-meta font-semibold"
                 style={{ boxShadow: "0 0 16px var(--color-brand)" }}
               >
                 EP
               </span>
               <div>
-                <p className="text-foreground text-sm font-semibold">Eli Park</p>
-                <p className="text-foreground/55 text-xs">Founder · Vellum Labs</p>
+                <p className="text-foreground text-body font-semibold">Eli Park</p>
+                <p className="text-foreground/55 text-meta">Founder · Vellum Labs</p>
               </div>
             </figcaption>
           </figure>

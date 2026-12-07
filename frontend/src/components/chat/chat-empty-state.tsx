@@ -30,7 +30,7 @@ export function ChatEmptyState({
           className="border-workspace-divider h-auto min-w-0 justify-start gap-2 rounded-md border px-2.5 py-2 text-left">
           <Icon className="text-muted-foreground" aria-hidden="true" />
           <span className="grid min-w-0 grow">
-            <span className="wrap-anywhere leading-4">{label}</span>
+            <span className="wrap-anywhere">{label}</span>
             <span className="text-meta text-muted-foreground truncate font-normal">{detail}</span>
           </span>
         </Button>

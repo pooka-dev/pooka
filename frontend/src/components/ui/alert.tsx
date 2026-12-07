@@ -36,7 +36,7 @@ const AlertTitle = React.forwardRef<HTMLParagraphElement, React.HTMLAttributes<H
     // eslint-disable-next-line jsx-a11y/heading-has-content
     <h5
       ref={ref}
-      className={cn("font-display mb-1 leading-none font-semibold tracking-tight", className)}
+      className={cn("text-heading mb-1", className)}
       {...props}
     />
   ),
@@ -49,7 +49,7 @@ const AlertDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <div
     ref={ref}
-    className={cn("text-foreground/75 text-sm [&_p]:leading-relaxed", className)}
+    className={cn("text-foreground/75 text-body [&_p]:leading-relaxed", className)}
     {...props}
   />
 ));

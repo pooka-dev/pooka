@@ -36,7 +36,7 @@ export function WebSearchResults({
   const ui = useWorkspaceText();
   if (data.results.length === 0) {
     return (
-      <div className="text-muted-foreground flex items-center gap-2 py-2 text-sm">
+      <div className="text-muted-foreground flex items-center gap-2 py-2 text-body">
         <Globe className="h-4 w-4" />
         {ui("No web results found")}
       </div>
@@ -65,24 +65,24 @@ export function WebSearchResults({
             className="hover:bg-foreground/[0.03] block px-3 py-2.5 transition-colors"
           >
             <div className="flex items-center gap-2">
-              <span className="bg-foreground/8 text-foreground/65 inline-flex h-5 min-w-[1.5rem] shrink-0 items-center justify-center rounded px-1 font-mono text-[10px] tabular-nums">
+              <span className="bg-foreground/8 text-foreground/65 inline-flex min-h-[1.6em] min-w-[1.6em] shrink-0 items-center justify-center rounded px-1 font-mono text-meta tabular-nums">
                 {i + 1}
               </span>
-              <p className="text-foreground min-w-0 flex-1 truncate text-xs font-medium">{hit.title}</p>
+              <p className="text-foreground min-w-0 flex-1 truncate text-body font-medium">{hit.title}</p>
               {detailed && typeof hit.score === "number" && (
-                <span className="bg-brand/10 text-brand shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                <span className="bg-brand/10 text-brand shrink-0 rounded px-1.5 py-0.5 font-mono text-meta tabular-nums">
                   {(hit.score * 100).toFixed(0)}%
                 </span>
               )}
             </div>
-            <div className="text-primary mt-1 flex items-center gap-1 truncate pl-[calc(1.5rem+0.5rem)] text-[10px]">
+            <div className="text-primary mt-1 flex items-center gap-1 truncate pl-[calc(1.5rem+0.5rem)] text-meta">
               <Link className="h-2.5 w-2.5 shrink-0" />
               {displayHostname(hit.url)}
             </div>
             {hit.content && (
               <p
                 className={cn(
-                  "text-foreground/55 mt-1 pl-[calc(1.5rem+0.5rem)] text-[11px] leading-relaxed",
+                  "text-foreground/55 mt-1 pl-[calc(1.5rem+0.5rem)] text-meta leading-relaxed",
                   detailed ? "whitespace-pre-wrap" : "line-clamp-2",
                 )}
               >

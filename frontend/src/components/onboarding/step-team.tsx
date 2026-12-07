@@ -72,7 +72,7 @@ export function StepTeam() {
         <button
           type="button"
           onClick={addRow}
-          className="text-muted-foreground hover:text-foreground mt-3 inline-flex items-center gap-1.5 text-xs font-medium tracking-wide uppercase"
+          className="text-muted-foreground hover:text-foreground mt-3 inline-flex items-center gap-1.5 text-meta font-medium tracking-wide uppercase"
         >
           <Plus className="h-3.5 w-3.5" />
           Add another

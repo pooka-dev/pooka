@@ -265,7 +265,7 @@ export function ChatInput({
       onDrop={handleDrop}
     >
       {isDragging && (
-        <div className="border-foreground/40 bg-card/95 text-foreground absolute inset-0 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed text-sm font-medium backdrop-blur-sm">
+        <div className="border-foreground/40 bg-card/95 text-foreground absolute inset-0 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed text-body font-medium backdrop-blur-sm">
           <span className="flex items-center gap-2">
             <Upload className="h-4 w-4" /> {ui("Drop files to attach")}
           </span>
@@ -303,7 +303,7 @@ export function ChatInput({
               ) : (
                 <Badge variant="secondary" className="gap-1.5 pr-1">
                   <FileText className="h-3 w-3" />
-                  <span className="max-w-[150px] truncate text-xs">{file.filename}</span>
+                  <span className="max-w-[150px] truncate text-meta">{file.filename}</span>
                   <button
                     type="button"
                     onClick={() => removeFile(file.id)}

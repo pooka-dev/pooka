@@ -125,13 +125,13 @@ export default function NotificationsSettingsPage() {
       >
         <div className="border-border overflow-hidden rounded-xl border">
           <div className="border-border bg-muted grid grid-cols-[1fr_70px_70px] items-center gap-2 border-b px-5 py-3 sm:grid-cols-[1.5fr_90px_90px]">
-            <span className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+            <span className="text-muted-foreground text-meta font-medium tracking-wide uppercase">
               {ui("Category")}
             </span>
-            <span className="text-muted-foreground text-center text-[11px] font-medium tracking-wide uppercase">
+            <span className="text-muted-foreground text-center text-meta font-medium tracking-wide uppercase">
               {ui("Email")}
             </span>
-            <span className="text-muted-foreground text-center text-[11px] font-medium tracking-wide uppercase">
+            <span className="text-muted-foreground text-center text-meta font-medium tracking-wide uppercase">
               {ui("In-app")}
             </span>
           </div>
@@ -148,8 +148,8 @@ export default function NotificationsSettingsPage() {
                       <c.icon className="h-4 w-4" />
                     </span>
                     <div className="min-w-0">
-                      <p className="text-foreground text-sm font-medium">{ui(c.label)}</p>
-                      <p className="text-muted-foreground mt-0.5 text-xs leading-relaxed">
+                      <p className="text-foreground text-body font-medium">{ui(c.label)}</p>
+                      <p className="text-muted-foreground mt-0.5 text-meta">
                         {ui(c.description)}
                       </p>
                     </div>
@@ -173,7 +173,7 @@ export default function NotificationsSettingsPage() {
             })}
           </ul>
         </div>
-        <p className="text-muted-foreground mt-4 text-xs leading-relaxed">
+        <p className="text-muted-foreground mt-4 text-meta">
           {ui("Notification preferences are stored on this device.")}
         </p>
       </SectionCard>

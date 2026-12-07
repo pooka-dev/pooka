@@ -76,7 +76,7 @@ Read the [frontend rules](../.claude/rules/frontend.md) before changing a data p
 
 ## Design system
 
-The [design system specification](../docs/specs/design-system.md) defines the desktop workspace patterns and controls. Run the frontend in development and open `/dev/components#workspace` for the workspace reference and `/dev/components#flow` for the window-size prototype of widgets, panels and text sizes.
+The [design system specification](../docs/specs/design-system.md) defines the desktop workspace patterns and controls. Run the frontend in development and open `/dev/components#workspace` for the workspace reference and `/dev/components#flow` for the window-size layout prototype of widgets and panels.
 
 ## Internationalization
 

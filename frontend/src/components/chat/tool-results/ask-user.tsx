@@ -28,7 +28,7 @@ export function AskUserResult({ args, resultText }: { args: unknown; resultText:
   const ui = useWorkspaceText();
   if (resultText) {
     return (
-      <p className="text-foreground/85 py-1 text-sm leading-relaxed break-words whitespace-pre-wrap">
+      <p className="text-foreground/85 py-1 text-body leading-relaxed break-words whitespace-pre-wrap">
         {resultText}
       </p>
     );
@@ -41,17 +41,17 @@ export function AskUserResult({ args, resultText }: { args: unknown; resultText:
           {questions.length > 1 ? "Questions" : "Question"}
         </p>
         {questions.length > 0 ? (
-          <ul className="text-foreground/85 mt-0.5 space-y-1 text-sm leading-relaxed">
+          <ul className="text-foreground/85 mt-0.5 space-y-1 text-body leading-relaxed">
             {questions.map((q, i) => (
               <li key={i}>{q}</li>
             ))}
           </ul>
         ) : (
-          <p className="text-muted-foreground mt-0.5 text-xs italic">{ui("Waiting for the user…")}</p>
+          <p className="text-muted-foreground mt-0.5 text-meta italic">{ui("Waiting for the user…")}</p>
         )}
       </div>
       {questions.length > 0 && (
-        <p className="text-muted-foreground text-xs italic">{ui("Waiting for the user…")}</p>
+        <p className="text-muted-foreground text-meta italic">{ui("Waiting for the user…")}</p>
       )}
     </div>
   );

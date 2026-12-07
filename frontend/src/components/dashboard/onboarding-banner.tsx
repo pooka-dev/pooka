@@ -30,15 +30,15 @@ export function OnboardingBanner() {
         <Sparkles className="h-4 w-4" />
       </div>
       <div className="min-w-0 flex-1">
-        <p className="text-foreground text-sm font-semibold">{ui("Finish setting up your workspace")}</p>
-        <p className="text-muted-foreground mt-0.5 text-sm">
+        <p className="text-foreground text-body font-semibold">{ui("Finish setting up your workspace")}</p>
+        <p className="text-muted-foreground mt-0.5 text-body">
           {ui("Pick an agent, connect data, and invite your team — under 2 minutes.")}
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         <Link
           href={ROUTES.ONBOARDING}
-          className="bg-foreground text-background hover:bg-foreground/90 inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors"
+          className="bg-foreground text-background hover:bg-foreground/90 inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-body font-medium transition-colors"
         >
           {ui("Continue")}
           <ArrowRight className="h-3.5 w-3.5" />
