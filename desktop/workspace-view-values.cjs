@@ -17,27 +17,38 @@ function isValue(key, value) {
     value <= range.max && (value - range.min) % range.step === 0;
 }
 
-function clampBaseSize(value) {
+function parseFiniteNumber(value) {
   if (typeof value === "string" && value.trim() === "") return undefined;
   const num = typeof value === "string" ? Number(value) : value;
-  if (typeof num !== "number" || !Number.isFinite(num)) return undefined;
-  const { min, max } = schema.ranges.baseSize;
+  return typeof num === "number" && Number.isFinite(num) ? num : undefined;
+}
+
+function clampRange(key, value) {
+  const num = parseFiniteNumber(value);
+  if (num === undefined) return undefined;
+  const { min, max } = schema.ranges[key];
   return Math.min(max, Math.max(min, Math.round(num)));
 }
 
 /**
  * Existing profiles saved with per-area font sizes or separate chat/composer fonts
  * migrate once onto the single app font and base text size. A profile saved before
- * any text size setting keeps the chat size it showed then.
+ * any text size setting keeps the 13px chat it showed; a legacy chatSize above the
+ * 20px baseSize cap raises uiScale proportionally so effective text size is preserved.
  */
 function readValues(stored, existing = stored !== null && typeof stored === "object") {
+  const storedBase = clampRange("baseSize", stored?.baseSize);
+  const rawLegacyChat = storedBase === undefined ? parseFiniteNumber(stored?.chatSize) : undefined;
   const values = Object.fromEntries(fields.map((key) => {
     let value = stored?.[key];
     if (key === "readingFullWidth" && (value === null || value === undefined) && stored?.readingWidth === "full")
       value = true;
-    if (key === "baseSize" && (value === null || value === undefined)) {
-      const legacy = clampBaseSize(stored?.chatSize);
-      value = legacy ?? (existing ? schema.previousDefaults.baseSize : undefined);
+    if (typeof value === "string" && schema.ranges[key]) {
+      const preset = schema.legacy[key];
+      value = preset && Object.hasOwn(preset, value) ? preset[value] : value.trim() === "" ? undefined : Number(value);
+    }
+    if (key === "baseSize") {
+      value = storedBase ?? clampRange("baseSize", rawLegacyChat) ?? (existing ? schema.previousDefaults.baseSize : undefined);
     }
     if (key === "uiFont" && (!isValue("uiFont", value) || value === "app")) {
       for (const fallback of [stored?.chatFont, stored?.composerFont]) {
@@ -47,13 +58,12 @@ function readValues(stored, existing = stored !== null && typeof stored === "obj
         }
       }
     }
-    if (typeof value === "string" && schema.ranges[key]) {
-      const preset = schema.legacy[key];
-      value = preset && Object.hasOwn(preset, value) ? preset[value] : Number(value);
-    }
     if (isValue(key, value)) return [key, value];
     return [key, schema.defaults[key]];
   }));
+  if (rawLegacyChat !== undefined && rawLegacyChat > schema.ranges.baseSize.max) {
+    values.uiScale = clampRange("uiScale", values.uiScale * (rawLegacyChat / schema.ranges.baseSize.max)) ?? values.uiScale;
+  }
   return values;
 }
 

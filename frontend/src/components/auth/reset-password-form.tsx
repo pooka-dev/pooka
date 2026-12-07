@@ -67,14 +67,14 @@ export function ResetPasswordForm({ token }: Props) {
         <h1 className="text-display-md text-foreground [&_em]:font-accent [&_em]:font-normal [&_em]:italic">
           {t("heading")}
         </h1>
-        <p className="text-foreground/65 text-sm">{t("intro")}</p>
+        <p className="text-foreground/65 text-body">{t("intro")}</p>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-5">
         <div className="space-y-1.5">
           <Label
             htmlFor="new-pw"
-            className="text-foreground/80 text-xs font-medium tracking-wider uppercase"
+            className="text-foreground/80 text-meta font-medium tracking-wider uppercase"
           >
             {t("newPassword")}
           </Label>
@@ -109,7 +109,7 @@ export function ResetPasswordForm({ token }: Props) {
               </div>
               <p
                 aria-live="polite"
-                className="text-foreground/55 font-mono text-[11px] tracking-wider uppercase"
+                className="text-foreground/55 font-mono text-meta tracking-wider uppercase"
               >
                 {strengthLabel}
               </p>
@@ -120,7 +120,7 @@ export function ResetPasswordForm({ token }: Props) {
         <div className="space-y-1.5">
           <Label
             htmlFor="confirm-pw"
-            className="text-foreground/80 text-xs font-medium tracking-wider uppercase"
+            className="text-foreground/80 text-meta font-medium tracking-wider uppercase"
           >
             {t("confirm")}
           </Label>
@@ -135,13 +135,13 @@ export function ResetPasswordForm({ token }: Props) {
             className={`h-12 rounded-xl ${confirm && !matches ? "border-destructive" : ""}`}
           />
           {confirm && !matches && (
-            <p className="text-destructive inline-flex items-center gap-1 text-xs">
+            <p className="text-destructive inline-flex items-center gap-1 text-meta">
               <X className="h-3 w-3" />
               {t("passwordsDontMatch")}
             </p>
           )}
           {confirm && matches && (
-            <p className="text-brand inline-flex items-center gap-1 text-xs">
+            <p className="text-brand inline-flex items-center gap-1 text-meta">
               <Check className="h-3 w-3" />
               {t("passwordsMatch")}
             </p>
@@ -149,7 +149,7 @@ export function ResetPasswordForm({ token }: Props) {
         </div>
 
         {error && (
-          <p className="border-destructive/30 bg-destructive/5 text-destructive rounded-lg border px-3 py-2 text-sm">
+          <p className="border-destructive/30 bg-destructive/5 text-destructive rounded-lg border px-3 py-2 text-body">
             {error}
           </p>
         )}
@@ -157,7 +157,7 @@ export function ResetPasswordForm({ token }: Props) {
         <Button
           type="submit"
           disabled={submitting}
-          className="bg-foreground text-background hover:bg-foreground/90 h-12 w-full rounded-full text-base font-medium"
+          className="bg-foreground text-background hover:bg-foreground/90 min-h-12 w-full rounded-full py-2 text-body font-medium"
         >
           {submitting ? (
             t("submitting")
@@ -171,7 +171,7 @@ export function ResetPasswordForm({ token }: Props) {
 
         <Link
           href={ROUTES.LOGIN}
-          className="text-foreground/55 hover:text-foreground inline-flex items-center gap-2 text-sm font-medium"
+          className="text-foreground/55 hover:text-foreground inline-flex items-center gap-2 text-body font-medium"
         >
           <ArrowLeft className="h-4 w-4" />
           {t("backToSignIn")}

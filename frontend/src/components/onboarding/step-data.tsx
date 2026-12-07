@@ -81,10 +81,10 @@ export function StepData() {
       </div>
 
       {filename && (
-        <div className="border-border bg-muted mt-4 flex items-center gap-3 rounded-xl border px-4 py-3 text-sm">
+        <div className="border-border bg-muted mt-4 flex items-center gap-3 rounded-xl border px-4 py-3 text-body">
           <FileText className="text-muted-foreground h-4 w-4" />
-          <span className="text-foreground flex-1 truncate font-mono text-xs">{filename}</span>
-          <span className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+          <span className="text-foreground flex-1 truncate font-mono text-meta">{filename}</span>
+          <span className="text-muted-foreground text-meta font-medium tracking-wide uppercase">
             {uploading ? "Queueing…" : "Ready"}
           </span>
         </div>
@@ -134,8 +134,8 @@ function ChoiceCard({
         {brandIcon && <BrandIcon name={brandIcon} className="h-5 w-5" aria-hidden />}
       </div>
       <div className="flex-1">
-        <p className="text-foreground text-base font-semibold">{title}</p>
-        <p className="text-muted-foreground mt-0.5 text-sm">{description}</p>
+        <p className="text-foreground text-heading font-semibold">{title}</p>
+        <p className="text-muted-foreground mt-0.5 text-body">{description}</p>
       </div>
     </button>
   );

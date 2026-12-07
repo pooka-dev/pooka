@@ -54,7 +54,10 @@ export function MarkdownContent({ content, onCiteClick }: MarkdownContentProps) 
                   )}
                 </div>
               )}
-              <pre className="overflow-x-auto p-3.5 text-body leading-relaxed" {...props}>
+              <pre
+                className="overflow-x-auto p-3.5 text-body leading-relaxed [&_code]:rounded-none [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[length:inherit]"
+                {...props}
+              >
                 {children}
               </pre>
             </div>

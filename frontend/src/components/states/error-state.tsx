@@ -25,13 +25,13 @@ export function ErrorState({
       <div className="bg-destructive/10 text-destructive mb-4 flex h-11 w-11 items-center justify-center rounded-full">
         <AlertCircle className="h-5 w-5" />
       </div>
-      <h3 className="font-display text-foreground text-base font-semibold">{title}</h3>
-      <p className="text-foreground/60 mt-1.5 max-w-sm text-sm">{description}</p>
+      <h3 className="font-display text-foreground text-heading">{title}</h3>
+      <p className="text-foreground/60 mt-1.5 max-w-sm text-body">{description}</p>
       {cta && (
         <button
           type="button"
           onClick={cta.onClick}
-          className="border-foreground/20 hover:border-foreground/40 text-foreground mt-5 inline-flex items-center justify-center rounded-full border px-5 py-2 text-sm font-medium transition-colors"
+          className="border-foreground/20 hover:border-foreground/40 text-foreground mt-5 inline-flex items-center justify-center rounded-full border px-5 py-2 text-body font-medium transition-colors"
         >
           {cta.label}
         </button>

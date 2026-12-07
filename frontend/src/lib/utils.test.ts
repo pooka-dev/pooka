@@ -38,6 +38,13 @@ describe("cn utility function", () => {
     );
   });
 
+  it("resolves custom POOKA control spacing tokens against standard min-h and size utilities", () => {
+    expect(cn("min-h-control px-3", "min-h-12")).toBe("px-3 min-h-12");
+    expect(cn("size-control-compact", "size-auto min-h-control-compact")).toBe(
+      "size-auto min-h-control-compact",
+    );
+  });
+
   it("should handle empty input", () => {
     const result = cn();
     expect(result).toBe("");

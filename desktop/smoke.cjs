@@ -938,6 +938,7 @@ async function checkCliQueue(page) {
     await input.waitFor();
     const toolbar = page.locator('[data-workspace-toolbar="chat"]');
     const scale = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize) / 16);
+    const toolbarText = Math.max(11, workspaceView.baseSize - 1);
     for (const name of ["전송 내용 확인", "채팅 더 보기"]) {
       const action = toolbar.getByRole("button", { name, exact: true });
       const { fontSize, iconSize, height } = await action.evaluate((button) => ({
@@ -945,7 +946,7 @@ async function checkCliQueue(page) {
         iconSize: button.querySelector("svg").getBoundingClientRect().width,
         height: button.getBoundingClientRect().height,
       }));
-      assert.ok(Math.abs(fontSize - 11 * scale) < 0.1, `${name} should use 11px type at 100%`);
+      assert.ok(Math.abs(fontSize - toolbarText * scale) < 0.1, `${name} should use ${toolbarText}px type at 100%`);
       assert.ok(Math.abs(iconSize - 14 * scale) < 0.1, `${name} should use a 14px icon at 100%`);
       assert.ok(height >= 28 * scale - 0.1, `${name} should retain a usable pointer target`);
     }
@@ -1247,7 +1248,7 @@ test(
           assert.deepEqual(viewSettings, workspaceView);
           await waitUntil(() => page.locator("#cli-message-input").evaluate((input) =>
             getComputedStyle(input).fontFamily.startsWith('"Courier New"')),
-          "the composer font should survive a native restart");
+          "the app font should survive a native restart");
         }
         await page.locator('html[lang="ko"]').waitFor();
         await page.getByRole("button", { name: "문서 작업 열기" }).first().waitFor();

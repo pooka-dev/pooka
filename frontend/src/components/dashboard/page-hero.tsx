@@ -89,22 +89,22 @@ export function PageHero({
 
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
-          <p className="text-foreground/55 font-mono text-[11px] tracking-wider uppercase">
+          <p className="text-foreground/55 font-mono text-meta tracking-wider uppercase">
             {eyebrow}
           </p>
-          <h1 className="font-display text-foreground [&_em]:font-accent mt-2 text-3xl leading-[1.05] font-bold tracking-tight sm:text-4xl [&_em]:font-normal [&_em]:italic">
+          <h1 className="font-display text-foreground [&_em]:font-accent mt-2 text-title [&_em]:font-normal [&_em]:italic">
             {title}
           </h1>
-          {description && <p className="text-foreground/65 mt-4 max-w-xl text-sm">{description}</p>}
+          {description && <p className="text-foreground/65 mt-4 max-w-xl text-body">{description}</p>}
         </div>
         {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
       </div>
 
       {stats && stats.length > 0 && (
-        <div className="text-foreground/55 mt-6 flex flex-wrap items-center gap-x-6 gap-y-2 font-mono text-[11px] tracking-wider uppercase">
+        <div className="text-foreground/55 mt-6 flex flex-wrap items-center gap-x-6 gap-y-2 font-mono text-meta tracking-wider uppercase">
           {stats.map((s) => (
             <span key={s.label} className="inline-flex items-baseline gap-1.5">
-              <span className="text-foreground text-base tabular-nums">{s.value}</span>
+              <span className="text-foreground text-heading tabular-nums">{s.value}</span>
               <span>{s.label}</span>
             </span>
           ))}
@@ -121,7 +121,7 @@ export function PageHero({
                 tone === "destructive"
                   ? "bg-destructive text-destructive-foreground hover:bg-destructive/90"
                   : "bg-foreground text-background hover:bg-foreground/90",
-                "rounded-full py-2 pr-2 pl-5 text-sm font-medium",
+                "rounded-full py-2 pr-2 pl-5 text-body font-medium",
               )}
             >
               {ctaContent}
@@ -135,7 +135,7 @@ export function PageHero({
                 tone === "destructive"
                   ? "bg-destructive text-destructive-foreground hover:bg-destructive/90"
                   : "bg-foreground text-background hover:bg-foreground/90",
-                "rounded-full py-2 pr-2 pl-5 text-sm font-medium",
+                "rounded-full py-2 pr-2 pl-5 text-body font-medium",
               )}
             >
               {ctaContent}

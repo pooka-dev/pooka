@@ -37,12 +37,12 @@ const spacing = [
 ] as const;
 
 const typography = [
-  { role: "title", size: 18, line: 28, className: "ds-title", tight: true },
-  { role: "heading", size: 16, line: 24, className: "ds-heading", tight: true },
-  { role: "body", size: 14, line: 20, className: "ds-body", tight: false },
-  { role: "control", size: 14, line: 20, className: "ds-control-text font-medium", tight: false },
-  { role: "id", size: 12, line: 16, className: "ds-code", tight: false },
-  { role: "meta", size: 12, line: 16, className: "ds-meta", tight: false },
+  { role: "title", size: 16, line: 22, className: "ds-title", tight: true },
+  { role: "heading", size: 14, line: 20, className: "ds-heading", tight: true },
+  { role: "body", size: 12, line: 18, className: "ds-body", tight: false },
+  { role: "control", size: 12, line: 18, className: "ds-control-text font-medium", tight: false },
+  { role: "id", size: 12, line: 18, className: "ds-code", tight: false },
+  { role: "meta", size: 11, line: 15, className: "ds-meta", tight: false },
 ] as const;
 
 export function FoundationStory() {

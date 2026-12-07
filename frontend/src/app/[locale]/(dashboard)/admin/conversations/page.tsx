@@ -60,7 +60,7 @@ function UserAvatar({
   label: string;
   size?: "sm" | "md";
 }) {
-  const cls = size === "sm" ? "h-6 w-6 text-[10px]" : "h-7 w-7 text-[11px]";
+  const cls = size === "sm" ? "size-[2em] text-meta" : "size-[2.25em] text-meta";
   return (
     <Avatar className={cls}>
       {userId && <AvatarImage src={`/api/users/avatar/${userId}`} alt={label} />}
@@ -127,7 +127,7 @@ function DemoToggle({ conv, onToggle }: { conv: Conversation; onToggle: (id: str
         onClick={toggle}
         title={conv.is_demo ? "Remove from demos" : "Add to demos"}
         className={cn(
-          "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors",
+          "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-meta font-medium transition-colors",
           conv.is_demo
             ? "bg-brand/10 text-brand hover:bg-brand/20"
             : "bg-muted text-muted-foreground hover:bg-muted/70",
@@ -298,7 +298,7 @@ export default function AdminConversationsPage() {
         cell: (conv) => (
           <Link
             href={`${ROUTES.CHAT}?id=${conv.id}`}
-            className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 font-mono text-[11px] tracking-wider uppercase transition-colors"
+            className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 font-mono text-meta tracking-wider uppercase transition-colors"
           >
             <ExternalLink className="h-3 w-3" />
             {t("view")}
@@ -367,7 +367,7 @@ export default function AdminConversationsPage() {
         </Select>
       </div>
 
-      <div className="text-muted-foreground text-xs">{conversationsTotal} {ui("total")}</div>
+      <div className="text-muted-foreground text-meta">{conversationsTotal} {ui("total")}</div>
 
       <DataTable<Conversation>
         columns={columns}
@@ -414,7 +414,7 @@ function PaginationBar({
   const end = Math.min(total, (page + 1) * pageSize);
   return (
     <div className="flex items-center justify-between">
-      <span className="text-muted-foreground text-sm">
+      <span className="text-muted-foreground text-body">
         {start}–{end} {ui("of")} {total}
       </span>
       <div className="flex items-center gap-1">
@@ -427,7 +427,7 @@ function PaginationBar({
         >
           <ChevronLeft className="h-4 w-4" />
         </Button>
-        <span className="text-muted-foreground px-2 text-sm">
+        <span className="text-muted-foreground px-2 text-body">
           {page + 1} / {totalPages}
         </span>
         <Button

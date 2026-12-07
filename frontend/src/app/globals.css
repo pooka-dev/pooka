@@ -82,17 +82,17 @@
 
   /* Type roles: 4-step scale anchored on --pooka-base-size (12px default at 100% UI scale). */
   --text-title: calc(var(--pooka-base-size) + 0.25rem);
-  --text-title--line-height: calc(var(--text-title) + 0.375rem);
+  --text-title--line-height: max(calc(var(--text-title) + 0.375rem), calc(var(--text-title) * 1.35));
   --text-title--font-weight: 600;
   --text-title--letter-spacing: -0.02em;
   --text-heading: calc(var(--pooka-base-size) + 0.125rem);
-  --text-heading--line-height: calc(var(--text-heading) + 0.375rem);
+  --text-heading--line-height: max(calc(var(--text-heading) + 0.375rem), calc(var(--text-heading) * 1.38));
   --text-heading--font-weight: 600;
   --text-heading--letter-spacing: -0.02em;
   --text-body: var(--pooka-base-size);
-  --text-body--line-height: calc(var(--text-body) + 0.375rem);
+  --text-body--line-height: max(calc(var(--text-body) + 0.375rem), calc(var(--text-body) * 1.45));
   --text-meta: max(0.6875rem, calc(var(--pooka-base-size) - 0.0625rem));
-  --text-meta--line-height: calc(var(--text-meta) + 0.25rem);
+  --text-meta--line-height: max(calc(var(--text-meta) + 0.25rem), calc(var(--text-meta) * 1.35));
 
   /* Floating layers only; attached cards and panels have no shadow. */
   --shadow-raised: 0 1px 2px rgb(11 11 11 / 0.08), 0 0 0 1px rgb(11 11 11 / 0.04);

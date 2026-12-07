@@ -66,20 +66,39 @@ export function TokenTable() {
     const read = () => {
       const style = getComputedStyle(document.documentElement);
       const next: Record<string, string> = {};
-      for (const group of GROUPS) {
-        for (const token of group.tokens) {
-          const value = style.getPropertyValue(token.name).trim();
-          const line = style.getPropertyValue(`${token.name}--line-height`).trim();
-          next[token.name] = line ? `${value} / ${line}` : value;
+      const probe = document.createElement("span");
+      probe.style.position = "absolute";
+      probe.style.visibility = "hidden";
+      probe.style.pointerEvents = "none";
+      document.body.appendChild(probe);
+      try {
+        for (const group of GROUPS) {
+          for (const token of group.tokens) {
+            if (token.kind === "text") {
+              probe.style.fontSize = `var(${token.name})`;
+              probe.style.lineHeight = `var(${token.name}--line-height)`;
+              const computed = getComputedStyle(probe);
+              if (computed.fontSize && computed.lineHeight) {
+                next[token.name] = `${computed.fontSize} / ${computed.lineHeight}`;
+                continue;
+              }
+            }
+            const value = style.getPropertyValue(token.name).trim();
+            const line = style.getPropertyValue(`${token.name}--line-height`).trim();
+            next[token.name] = line ? `${value} / ${line}` : value;
+          }
         }
+      } finally {
+        probe.remove();
       }
       setValues(next);
     };
     read();
-    // Re-read when the gallery switches between light and dark.
+    // Re-read when the gallery switches theme or the root base size / UI scale changes.
     const host = document.querySelector("[data-design-gallery]");
     const observer = new MutationObserver(read);
     if (host) observer.observe(host, { attributes: true, attributeFilter: ["data-gallery-theme"] });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
     return () => observer.disconnect();
   }, []);
 

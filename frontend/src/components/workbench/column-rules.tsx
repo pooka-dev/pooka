@@ -281,7 +281,7 @@ export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rul
         )}
       </div>
       {open && <section aria-label={ui("보호 열 규칙을 해제할까요?")} className="border-workspace-divider space-y-3 rounded-md border p-3">
-        <h3 ref={reviewHeading} tabIndex={-1} className="text-heading">{ui("보호 열 규칙을 해제할까요?")}</h3>
+        <h3 ref={reviewHeading} tabIndex={-1} className="text-body font-semibold">{ui("보호 열 규칙을 해제할까요?")}</h3>
         <p className={hintClass}>{ui(
           "이 열을 선택하는 다음 실행에서는 이 규칙으로만 가리던 값이 전송 내용에 남을 수 있습니다.",
         )}</p>

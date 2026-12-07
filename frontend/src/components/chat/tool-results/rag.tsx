@@ -134,7 +134,7 @@ function RAGSourceGroup({
                 onClick={() => onToggle(chunk.index)}
                 className="hover:bg-foreground/[0.02] flex w-full items-start gap-2.5 px-3 py-2 text-left transition-colors"
               >
-                <span className="bg-foreground/8 text-foreground/65 mt-0.5 inline-flex h-5 min-w-[1.5rem] shrink-0 items-center justify-center rounded px-1 font-mono text-meta tabular-nums">
+                <span className="bg-foreground/8 text-foreground/65 mt-0.5 inline-flex min-h-[1.6em] min-w-[1.6em] shrink-0 items-center justify-center rounded px-1 font-mono text-meta tabular-nums">
                   {chunk.index}
                 </span>
                 <div className="min-w-0 flex-1">

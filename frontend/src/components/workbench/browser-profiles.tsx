@@ -26,7 +26,7 @@ export function BrowserProfileSettings() {
 
   return (
     <section className={sectionClass} aria-labelledby="browser-profile-title">
-      <h3 id="browser-profile-title" className="text-heading font-semibold">{ui("브라우저 로그인 세션")}</h3>
+      <h3 id="browser-profile-title" className="text-body font-semibold">{ui("브라우저 로그인 세션")}</h3>
       <p className={hintClass}>
         {ui("에이전트의 페이지 읽기와 웹 예약은 고른 ego lite 프로필의 로그인 상태를 그대로 씁니다. 로그인이 필요한 페이지는 읽는 도중 그 창에서 로그인하면 이어서 읽습니다.")}
       </p>

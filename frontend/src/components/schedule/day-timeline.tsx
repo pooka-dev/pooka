@@ -8,12 +8,12 @@ import { Status, StatusIndicator, StatusLabel } from "@/components/kibo-ui/statu
 import type { TimelineRow, TimelineSlot } from "@/lib/schedule/adapters";
 import { cn } from "@/lib/utils";
 
-const HOUR_WIDTH = 96;
-const LABEL_WIDTH = 192;
-const ROW_HEIGHT = 48;
+const HOUR_EM = 8;
+const LABEL_EM = 16;
+const ROW_EM = 4;
 /** Wide enough for "09:00 로그인 대기"; shrinks only when the next slot in the row is closer. */
-const LABEL_SLOT_WIDTH = 184;
-const TIME_SLOT_WIDTH = 56;
+const LABEL_SLOT_EM = 15.33;
+const TIME_SLOT_EM = 6;
 
 export type DayTimelineProps = {
   rows: TimelineRow[];
@@ -45,8 +45,8 @@ export function DayTimeline({
   const headingId = useId();
   const scroller = useRef<HTMLDivElement>(null);
   const hours = Array.from({ length: endHour - startHour }, (_, index) => startHour + index);
-  const gridWidth = hours.length * HOUR_WIDTH;
-  const toX = (minutes: number) => ((minutes - startHour * 60) / 60) * HOUR_WIDTH;
+  const gridWidth = hours.length * HOUR_EM;
+  const toX = (minutes: number) => ((minutes - startHour * 60) / 60) * HOUR_EM;
   const inRange = (minutes: number) => minutes >= startHour * 60 && minutes < endHour * 60;
   const showNow = nowMinutes !== undefined && inRange(nowMinutes);
   const firstSlot = Math.min(
@@ -56,40 +56,44 @@ export function DayTimeline({
 
   useEffect(() => {
     if (focusMinutes === undefined || !scroller.current) return;
-    scroller.current.scrollLeft = Math.max(0, toX(focusMinutes) - HOUR_WIDTH * 2);
+    const emPx = parseFloat(getComputedStyle(scroller.current).fontSize) || 12;
+    scroller.current.scrollLeft = Math.max(0, (toX(focusMinutes) - HOUR_EM * 2) * emPx);
     // toX depends only on startHour.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusMinutes, startHour]);
 
+  const unit = (value: number) => `calc(${value} * var(--text-body))`;
+
   return (
     <section
       aria-labelledby={headingId}
-      className={cn("bg-card min-w-0 rounded-lg border", className)}
+      className={cn("bg-card text-body min-w-0 rounded-lg border", className)}
     >
       <h3 id={headingId} className="sr-only">
         {label}
       </h3>
       <div ref={scroller} role="region" aria-label={label} className="overflow-x-auto">
-        <div className="relative" style={{ width: LABEL_WIDTH + gridWidth }}>
-          <div className="bg-muted/60 text-muted-foreground flex h-8 border-b text-xs leading-4">
+        <div className="relative" style={{ width: unit(LABEL_EM + gridWidth) }}>
+          <div className="bg-muted/60 text-muted-foreground flex min-h-8 border-b text-meta">
             <div
-              className="bg-muted sticky left-0 z-20 flex shrink-0 items-center border-r px-3"
-              style={{ width: LABEL_WIDTH }}
+              className="bg-muted sticky left-0 z-20 flex shrink-0 items-center border-r px-3 py-1"
+              style={{ width: unit(LABEL_EM) }}
             >{ui("예약")}
             </div>
             {hours.map((hour) => (
               <div
                 key={hour}
-                className="border-border/60 flex shrink-0 items-center border-l px-2 tabular-nums"
-                style={{ width: HOUR_WIDTH }}
+                className="border-border/60 flex shrink-0 items-center border-l px-2 py-1 whitespace-nowrap tabular-nums"
+                style={{ width: unit(HOUR_EM) }}
               >
                 {clock(hour * 60)}
               </div>
             ))}
           </div>
 
+          <div className="relative">
           {rows.length === 0 ? (
-            <p className="text-muted-foreground px-3 py-4 text-sm leading-5">{ui("이날 예정된 회차가 없습니다.")}
+            <p className="text-muted-foreground px-3 py-4 text-body">{ui("이날 예정된 회차가 없습니다.")}
             </p>
           ) : (
             <ul className="relative">
@@ -99,24 +103,24 @@ export function DayTimeline({
                   <li
                     key={row.ruleId}
                     className="flex border-b last:border-b-0"
-                    style={{ height: ROW_HEIGHT }}
+                    style={{ minHeight: unit(ROW_EM) }}
                   >
                     <div
-                      className="bg-card sticky left-0 z-20 flex shrink-0 flex-col justify-center border-r px-3"
-                      style={{ width: LABEL_WIDTH }}
+                      className="bg-card sticky left-0 z-20 flex shrink-0 flex-col justify-center border-r px-3 py-1.5"
+                      style={{ width: unit(LABEL_EM) }}
                     >
-                      <span className="truncate text-sm leading-5 font-medium">{row.label}</span>
-                      <span className="text-muted-foreground truncate text-xs leading-4">
+                      <span className="truncate text-body font-medium">{row.label}</span>
+                      <span className="text-muted-foreground truncate text-meta">
                         {row.roomTitle} · {row.timeZone}
                       </span>
                     </div>
-                    <div className="relative shrink-0" style={{ width: gridWidth }}>
+                    <div className="relative shrink-0" style={{ width: unit(gridWidth) }}>
                       {hours.map((hour) => (
                         <span
                           key={hour}
                           aria-hidden
                           className="border-border/60 absolute inset-y-0 border-l"
-                          style={{ left: toX(hour * 60) }}
+                          style={{ left: unit(toX(hour * 60)) }}
                         />
                       ))}
                       {slots.map((slot, index) => {
@@ -124,8 +128,8 @@ export function DayTimeline({
                         const room = next
                           ? toX(next.startMinutes) - toX(slot.startMinutes)
                           : Infinity;
-                        const run = (slot.durationMinutes / 60) * HOUR_WIDTH;
-                        const width = Math.min(Math.max(LABEL_SLOT_WIDTH, run), room) - 4;
+                        const run = (slot.durationMinutes / 60) * HOUR_EM;
+                        const width = Math.min(Math.max(LABEL_SLOT_EM, run), room) - 0.35;
                         const planned = slot.status.label === "예정";
                         return (
                           <button
@@ -135,22 +139,22 @@ export function DayTimeline({
                             aria-label={`${row.label}, ${clock(slot.startMinutes)}, ${slot.status.label}`}
                             onClick={() => onSelectSlot?.(slot, row)}
                             className={cn(
-                              "bg-card absolute top-2 z-10 flex h-8 items-center rounded-md px-0.5 text-left",
+                              "bg-card absolute top-1/2 z-10 flex min-h-8 -translate-y-1/2 items-center rounded-md px-0.5 py-0.5 text-left",
                               "hover:shadow-[inset_0_0_0_999px_rgb(11_11_11/0.04)]",
                               planned && "border-border bg-card border border-dashed",
                               selectedKey === slot.key &&
                                 "outline-foreground outline-2 outline-offset-1",
                             )}
                             style={{
-                              left: toX(slot.startMinutes) + 2,
-                              width: Math.max(TIME_SLOT_WIDTH, width),
+                              left: unit(toX(slot.startMinutes) + 0.15),
+                              width: unit(Math.max(TIME_SLOT_EM, width)),
                             }}
                           >
                             <Status tone={slot.status.tone} size="compact" className="w-full">
                               <StatusIndicator />
                               <StatusLabel className="tabular-nums">
                                 {clock(slot.startMinutes)}
-                                {width >= LABEL_SLOT_WIDTH - 4 ? ` ${slot.status.label}` : ""}
+                                {width >= LABEL_SLOT_EM - 0.35 ? ` ${slot.status.label}` : ""}
                               </StatusLabel>
                             </Status>
                           </button>
@@ -166,13 +170,14 @@ export function DayTimeline({
           {showNow ? (
             <div
               aria-hidden
-              className="bg-foreground pointer-events-none absolute top-8 bottom-0 z-[5] w-0.5"
-              style={{ left: LABEL_WIDTH + toX(nowMinutes) - 1 }}
+              className="bg-foreground pointer-events-none absolute top-0 bottom-0 z-[5] w-0.5"
+              style={{ left: `calc(${LABEL_EM + toX(nowMinutes)} * var(--text-body) - 1px)` }}
             >
-              <span className="bg-foreground text-background absolute -top-px left-1 rounded-r-[4px] px-1 text-xs leading-4 tabular-nums">{ui("지금")} {clock(nowMinutes)}
+              <span className="bg-foreground text-background absolute -top-px left-1 rounded-r-[4px] px-1 text-meta whitespace-nowrap tabular-nums">{ui("지금")} {clock(nowMinutes)}
               </span>
             </div>
           ) : null}
+          </div>
         </div>
       </div>
     </section>

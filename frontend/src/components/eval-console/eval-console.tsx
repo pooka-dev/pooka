@@ -243,7 +243,7 @@ export function EvalConsole() {
     <main lang="ko" className="mx-auto w-full max-w-screen-2xl space-y-4 p-4 sm:p-6">
       <header className="flex flex-wrap items-start justify-between gap-3 border-b pb-4">
         <div className="space-y-2">
-          <h1 className="text-xl font-semibold tracking-tight">평가 콘솔</h1>
+          <h1 className="text-title">평가 콘솔</h1>
           <p role="status" className="text-meta text-muted-foreground">
             {!data
               ? "연결 확인 중"

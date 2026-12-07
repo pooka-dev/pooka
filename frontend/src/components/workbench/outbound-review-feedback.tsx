@@ -77,7 +77,7 @@ export function OutboundReviewFeedback({
         "text-status-warning": warning,
       })}
     >
-      <h3 ref={heading} tabIndex={-1} className="text-heading font-semibold">
+      <h3 ref={heading} tabIndex={-1} className="text-body font-semibold">
         {text(headings[kind])}
       </h3>
       {detail && (

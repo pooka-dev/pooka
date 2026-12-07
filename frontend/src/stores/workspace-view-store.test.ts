@@ -123,11 +123,38 @@ it("keeps the 13px chat of a legacy web profile saved before text size settings"
   expect(useWorkspaceViewStore.getState()).toMatchObject({ density: 40, baseSize: 13 });
 });
 
-it("keeps a saved base size and clamps out-of-range legacy chat sizes", async () => {
+it("prefers a saved base size over legacy chatSize and clamps out-of-range legacy chat sizes with uiScale compensation", async () => {
   localStorage.setItem("pooka.workspace-view.v2", JSON.stringify({ baseSize: 14, chatSize: 28 }));
+  const first = await import("./workspace-view-store");
+  await first.initializeWorkspaceView();
+  expect(first.useWorkspaceViewStore.getState()).toMatchObject({ baseSize: 14, uiScale: 100 });
+
+  vi.resetModules();
+  localStorage.setItem("pooka.workspace-view.v2", JSON.stringify({ chatSize: 28, uiScale: 100 }));
+  const second = await import("./workspace-view-store");
+  await second.initializeWorkspaceView();
+  expect(second.useWorkspaceViewStore.getState()).toMatchObject({ baseSize: 20, uiScale: 140 });
+
+  vi.resetModules();
+  localStorage.setItem("pooka.workspace-view.v2", JSON.stringify({ chatSize: 10 }));
+  const third = await import("./workspace-view-store");
+  await third.initializeWorkspaceView();
+  expect(third.useWorkspaceViewStore.getState()).toMatchObject({ baseSize: 11, uiScale: 100 });
+});
+
+it("treats an empty native response as a new 12px profile and clamps out-of-range setView baseSize", async () => {
+  const write = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("agentKitDesktop", {
+    getWorkspaceView: async () => ({}),
+    setWorkspaceView: write,
+  });
   const { initializeWorkspaceView, useWorkspaceViewStore } = await import("./workspace-view-store");
   await initializeWorkspaceView();
-  expect(useWorkspaceViewStore.getState()).toMatchObject({ baseSize: 14 });
+  expect(useWorkspaceViewStore.getState()).toMatchObject({ ready: true, baseSize: 12 });
+  useWorkspaceViewStore.getState().setView({ baseSize: 25 });
+  expect(useWorkspaceViewStore.getState().baseSize).toBe(20);
+  useWorkspaceViewStore.getState().setView({ baseSize: Number.NaN });
+  expect(useWorkspaceViewStore.getState().baseSize).toBe(12);
 });
 
 it("does not write defaults when native JSON fails to load", async () => {

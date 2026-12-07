@@ -180,7 +180,7 @@ function SingleQuestion({
                 >
                   <span
                     className={cn(
-                      "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-mono text-meta tabular-nums",
+                      "inline-flex min-h-[2em] min-w-[2em] shrink-0 items-center justify-center rounded-lg px-1 font-mono text-meta tabular-nums",
                       focused
                         ? "bg-foreground/10 text-foreground"
                         : "bg-foreground/5 text-muted-foreground",
@@ -218,8 +218,7 @@ function SingleQuestion({
             />
             <Button
               type="button"
-              size="sm"
-              className="h-7 text-meta"
+              size="compact"
               disabled={disabled || !customText.trim()}
               onClick={submitCustom}
             >
@@ -244,8 +243,7 @@ function SingleQuestion({
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="h-7 text-meta"
+              size="compact"
               disabled={disabled}
               onClick={onSkip}
             >

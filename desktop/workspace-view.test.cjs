@@ -137,9 +137,18 @@ test("legacy per-area text sizes and separate fonts migrate onto the single base
   const profile = profileFor(t);
   const target = path.join(profile, "workspace-view.json");
   const app = workspace(profile);
-  fs.writeFileSync(target, JSON.stringify({ ...selected, baseSize: undefined, chatSize: 28 }));
-  assert.equal(app.read().baseSize, 20);
+  // A legacy chatSize above the 20px cap clamps baseSize to 20 and raises uiScale proportionally.
+  fs.writeFileSync(target, JSON.stringify({ ...selected, baseSize: undefined, uiScale: 100, chatSize: 28 }));
+  assert.deepEqual(
+    { baseSize: app.read().baseSize, uiScale: app.read().uiScale },
+    { baseSize: 20, uiScale: 140 },
+  );
   fs.writeFileSync(target, JSON.stringify({ ...selected, baseSize: undefined, chatSize: 10 }));
+  assert.equal(app.read().baseSize, 11);
+  // Out-of-range stored baseSize clamps to the nearest bound instead of falling back to chatSize or 13px.
+  fs.writeFileSync(target, JSON.stringify({ baseSize: 21 }));
+  assert.equal(app.read().baseSize, 20);
+  fs.writeFileSync(target, JSON.stringify({ baseSize: 10, chatSize: 18 }));
   assert.equal(app.read().baseSize, 11);
   fs.writeFileSync(target, JSON.stringify({ uiFont: "app", composerFont: "Courier New" }));
   assert.deepEqual(app.read(), { ...defaults, uiFont: "Courier New", baseSize: 13 });
@@ -148,6 +157,8 @@ test("legacy per-area text sizes and separate fonts migrate onto the single base
   assert.deepEqual(app.read(), { ...defaults, locale: "ko", baseSize: 13 });
   fs.writeFileSync(target, JSON.stringify({ ...selected, baseSize: undefined, chatSize: "  " }));
   assert.equal(app.read().baseSize, 13);
+  fs.writeFileSync(target, JSON.stringify({ ...selected, baseSize: "bad", chatSize: 16 }));
+  assert.equal(app.read().baseSize, 16);
 });
 
 test("an unwritable destination reports the failure and discards the temporary file", (t) => {

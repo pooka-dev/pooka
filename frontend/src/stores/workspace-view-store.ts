@@ -79,7 +79,7 @@ function readBrowserView(initialLocale?: Locale) {
     if (!stored || typeof stored !== "object" || Array.isArray(stored)) {
       throw new TypeError("Invalid workspace view settings");
     }
-    return parseView({ ...stored, locale: stored.locale ?? locale });
+    return parseView({ ...stored, locale: stored.locale ?? locale }, Object.keys(stored).length > 0);
   }
   const legacyFields = [...fields, "chatSize", "chatFont", "composerFont"];
   const values = Object.fromEntries(legacyFields.map((field) => [
@@ -108,7 +108,7 @@ export const useWorkspaceViewStore = create<WorkspaceViewState>((set, get) => ({
   setView(change) {
     const current = get();
     if (!current.ready) return;
-    const view = parseView({ ...current, ...change });
+    const view = parseView({ ...current, ...change }, false);
     const lastChange = ++revision;
     set({ ...view, error: false });
     const failed = () => {
@@ -120,7 +120,7 @@ export const useWorkspaceViewStore = create<WorkspaceViewState>((set, get) => ({
       void desktop.setWorkspaceView(view).catch(failed);
     } else {
       try {
-        const shared = parseView({ ...readBrowserView(), ...change });
+        const shared = parseView({ ...readBrowserView(), ...change }, false);
         localStorage.setItem(key, JSON.stringify(shared));
         set(shared);
       } catch {
@@ -151,7 +151,8 @@ export async function initializeWorkspaceView(initialLocale?: Locale): Promise<v
         // Legacy web storage is optional in a desktop profile.
       }
     }
-    const view = parseView({ ...stored, theme });
+    const existing = Object.keys(stored).length > 0 || theme !== undefined;
+    const view = parseView({ ...stored, theme }, existing);
     try {
       if (theme !== undefined && stored.theme === undefined) await desktop.setWorkspaceView(view);
       useWorkspaceViewStore.setState({ ...view, ready: true, error: false });

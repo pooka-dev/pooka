@@ -30,7 +30,7 @@ const copy = {
     batch: ["모두 순차 실행", "모두 동시 실행"],
     scheduleRule: "개별 조작은 28px, 목록 아래 일괄 실행은 36px입니다. UI 크기 100% 기준입니다.",
     appearance: "색, 글자와 AI 결과",
-    appearanceRule: "기본 다크는 중립 팔레트입니다. 채팅 본문은 12px, 작성란은 Pretendard 계열 11px로 시작하며 영역별 글자 크기를 따로 조절합니다. 일반 도구 호출은 접을 수 있는 한 줄에 묶습니다.",
+    appearanceRule: "기본 다크는 중립 팔레트입니다. 앱 전체가 단일 앱 글꼴(기본 Pretendard)과 단일 기준 글자 크기(기본 12px)에서 계산된 4단계 역할을 따릅니다. 일반 도구 호출은 접을 수 있는 한 줄에 묶습니다.",
     assistant: "AI가 만든 화면",
     assistantExample: "에이전트가 생성한 결과를 이 영역에 표시합니다.",
   },
@@ -61,7 +61,7 @@ const copy = {
     batch: ["Run all in order", "Run all concurrently"],
     scheduleRule: "Use 28px controls within a card and 36px controls for batch actions below the list, at 100% interface size.",
     appearance: "Color, type, and assistant output",
-    appearanceRule: "Use the neutral default dark palette. Chat text starts at 12px and the Pretendard composer at 11px; each area has its own text size. Group consecutive routine tool calls in a collapsible line.",
+    appearanceRule: "Use the neutral default dark palette. The entire app follows one app font (Pretendard by default) and a four-step type scale anchored on a single base size (12px default). Group consecutive routine tool calls in a collapsible line.",
     assistant: "Built by the assistant",
     assistantExample: "This area contains assistant-generated output.",
   },
@@ -85,7 +85,7 @@ export function WorkspaceStory({ locale }: { locale: keyof typeof copy }) {
           <p className="text-body flex items-center gap-2">
             <ListChecks className="size-4" aria-hidden="true" />
             {t.attention}
-            <span className="bg-status-warning/15 text-status-warning ml-auto rounded-full px-1.5 text-xs">2</span>
+            <span className="bg-status-warning/15 text-status-warning ml-auto rounded-full px-1.5 text-meta">2</span>
           </p>
           <div className="bg-accent grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 rounded px-2 py-1">
             <Code2 aria-label="Codex" role="img" className="text-muted-foreground row-span-2 mt-0.5 size-3.5" />

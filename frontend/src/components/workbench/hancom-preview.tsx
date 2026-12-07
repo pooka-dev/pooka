@@ -20,7 +20,7 @@ export function HancomPreview({ room, document, filename, onClose }: {
   return (
     <section className={sectionClass}>
       {onClose && <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-heading font-semibold">{filename}</h3>
+        <h3 className="text-body font-semibold">{filename}</h3>
         <Button type="button" variant="ghost" onClick={onClose}>{ui("닫기")}</Button>
       </div>}
       <div className="flex flex-wrap items-center gap-2">

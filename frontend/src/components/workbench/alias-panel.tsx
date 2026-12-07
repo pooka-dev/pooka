@@ -51,7 +51,7 @@ export function AliasPanel({
   });
   return (
     <section className={sectionClass}>
-      <h3 className="font-semibold">{ui("이 방의 별칭")}</h3>
+      <h3 className="text-body font-semibold">{ui("이 방의 별칭")}</h3>
       <p className={hintClass}>{ui("같은 거래처나 담당자를 가리키는 두 표기를 등록하면 이 방의 다음 문서 작업에도 적용됩니다.")}
       </p>
       <Notice error={action.error ?? query.error} />

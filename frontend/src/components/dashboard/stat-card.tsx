@@ -72,15 +72,15 @@ export function StatCard({
   return (
     <div className={cn("border-border bg-card flex flex-col rounded-xl border p-5", className)}>
       <div className="flex items-center justify-between">
-        <p className="text-muted-foreground text-xs font-medium">{label}</p>
+        <p className="text-muted-foreground text-meta font-medium">{label}</p>
         {Icon && <Icon className="text-muted-foreground/70 h-4 w-4" />}
       </div>
 
       <div className="mt-2.5 flex items-baseline gap-1.5">
-        <span className="text-foreground font-display text-2xl font-semibold tracking-tight tabular-nums">
+        <span className="text-foreground font-display text-title tabular-nums">
           {value}
         </span>
-        {unit && <span className="text-muted-foreground text-sm">{unit}</span>}
+        {unit && <span className="text-muted-foreground text-body">{unit}</span>}
       </div>
 
       {/* Footer row — always present so every card has the same vertical
@@ -91,7 +91,7 @@ export function StatCard({
           <>
             <span
               className={cn(
-                "inline-flex items-center gap-0.5 font-mono text-[11px] font-medium tabular-nums",
+                "inline-flex items-center gap-0.5 font-mono text-meta font-medium tabular-nums",
                 trend === "up" ? "text-foreground" : "text-muted-foreground",
               )}
             >
@@ -100,10 +100,10 @@ export function StatCard({
               {trend === "flat" && <Minus className="h-3 w-3" />}
               {Math.abs(delta!).toFixed(1)}%
             </span>
-            <span className="text-muted-foreground/70 text-[11px]">{deltaLabel}</span>
+            <span className="text-muted-foreground/70 text-meta">{deltaLabel}</span>
           </>
         ) : (
-          footer && <span className="text-muted-foreground/70 text-[11px]">{footer}</span>
+          footer && <span className="text-muted-foreground/70 text-meta">{footer}</span>
         )}
       </div>
 

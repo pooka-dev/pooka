@@ -273,10 +273,10 @@ function OutputRow({ row, clock }: { row: SessionRow; clock: Intl.DateTimeFormat
       : ui(text);
   }
   return (
-    <li data-source={row.source} className="grid grid-cols-[7ch_minmax(0,1fr)] gap-2.5 py-2.5">
+    <li data-source={row.source} className="grid grid-cols-[auto_minmax(0,1fr)] gap-2.5 py-2.5">
       <time
         dateTime={row.at}
-        className="text-meta text-muted-foreground font-mono leading-5 tabular-nums"
+        className="text-meta text-muted-foreground font-mono whitespace-nowrap tabular-nums"
       >
         {Number.isNaN(at.getTime()) ? "" : clock.format(at)}
       </time>

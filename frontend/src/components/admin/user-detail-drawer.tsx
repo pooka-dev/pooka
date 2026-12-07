@@ -107,27 +107,27 @@ export function UserDetailDrawer({
         <header className="border-foreground/10 flex items-center gap-4 border-b px-6 py-5">
           <Avatar className="h-12 w-12 shrink-0">
             <AvatarImage src={`/api/users/avatar/${user.id}`} alt={user.email} />
-            <AvatarFallback className="font-mono text-sm">{initials || "?"}</AvatarFallback>
+            <AvatarFallback className="font-mono text-body">{initials || "?"}</AvatarFallback>
           </Avatar>
           <div className="min-w-0 flex-1">
-            <p className="text-foreground truncate text-base font-semibold">
+            <p className="text-foreground truncate text-heading font-semibold">
               {user.full_name || user.email.split("@")[0]}
             </p>
-            <p className="text-foreground/55 truncate text-xs">{user.email}</p>
+            <p className="text-foreground/55 truncate text-meta">{user.email}</p>
           </div>
         </header>
 
         <div className="flex-1 scrollbar-thin overflow-y-auto px-6 py-5">
           <div className="flex flex-wrap gap-1.5">
-            <Badge variant={user.is_active ? "default" : "secondary"} className="text-[10px]">
+            <Badge variant={user.is_active ? "default" : "secondary"} className="text-meta">
               {user.is_active ? "Active" : "Suspended"}
             </Badge>
-            <Badge variant="outline" className="text-[10px]">
+            <Badge variant="outline" className="text-meta">
               <Shield className="mr-1 h-3 w-3" />
               {user.role}
             </Badge>
             {user.is_app_admin && (
-              <Badge className="bg-brand text-brand-foreground border-transparent text-[10px]">
+              <Badge className="bg-brand text-brand-foreground border-transparent text-meta">
                 App admin
               </Badge>
             )}
@@ -142,13 +142,13 @@ export function UserDetailDrawer({
           </dl>
 
           <section className="mt-7">
-            <h3 className="text-foreground/55 mb-3 font-mono text-[11px] tracking-wider uppercase">
+            <h3 className="text-foreground/55 mb-3 font-mono text-meta tracking-wider uppercase">
               Recent conversations
             </h3>
             {convsLoading ? (
               <LoadingState variant="skeleton-list" rows={3} />
             ) : !conversations || conversations.length === 0 ? (
-              <p className="text-foreground/55 text-xs">No conversations.</p>
+              <p className="text-foreground/55 text-meta">No conversations.</p>
             ) : (
               <ul className="space-y-1">
                 {conversations.map((c) => (
@@ -157,10 +157,10 @@ export function UserDetailDrawer({
                     className="border-foreground/10 bg-background flex items-center justify-between gap-2 rounded-lg border px-3 py-2"
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="text-foreground truncate text-xs font-medium">
+                      <p className="text-foreground truncate text-meta font-medium">
                         {c.title || "Untitled"}
                       </p>
-                      <p className="text-foreground/45 truncate font-mono text-[10px] tracking-wider uppercase">
+                      <p className="text-foreground/45 truncate font-mono text-meta tracking-wider uppercase">
                         {formatDateTime(c.created_at)}
                         {typeof c.message_count === "number" && ` · ${c.message_count} msg`}
                       </p>
@@ -273,9 +273,9 @@ function KV({
 }) {
   return (
     <div className="flex items-center justify-between gap-3 px-4 py-2.5">
-      <dt className="text-foreground/55 font-mono text-[10px] tracking-wider uppercase">{label}</dt>
+      <dt className="text-foreground/55 font-mono text-meta tracking-wider uppercase">{label}</dt>
       <dd className="flex items-center gap-2">
-        <span className={mono ? "text-foreground font-mono text-xs" : "text-foreground text-xs"}>
+        <span className={mono ? "text-foreground font-mono text-meta" : "text-foreground text-meta"}>
           {value}
         </span>
         {onCopy && (

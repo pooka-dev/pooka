@@ -25,7 +25,7 @@ export function DashboardFrame({ children, commands }: { children: ReactNode; co
   }, []);
   return (
     <div data-app-frame data-native-titlebar={nativeTitlebar || undefined}
-      className="flex h-dvh min-h-0 min-w-0 flex-col overflow-clip">
+      className="text-body flex h-dvh min-h-0 min-w-0 flex-col overflow-clip">
       <UsagePageViews />
       <WorkspaceGridHost.Provider value={host}>
         <WorkspaceLayoutProvider value={layout}>

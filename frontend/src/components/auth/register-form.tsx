@@ -73,7 +73,7 @@ export function RegisterForm() {
         <h1 className="text-display-md text-foreground [&_em]:font-accent [&_em]:font-normal [&_em]:italic">
           {ui("Create your")} <em>{ui("workspace.")}</em>
         </h1>
-        <p className="text-foreground/65 text-sm">
+        <p className="text-foreground/65 text-body">
           {t("hasAccount")}{" "}
           <Link
             href={ROUTES.LOGIN}
@@ -88,7 +88,7 @@ export function RegisterForm() {
         <div className="space-y-1.5">
           <Label
             htmlFor="name"
-            className="text-foreground/80 text-xs font-medium tracking-wider uppercase"
+            className="text-foreground/80 text-meta font-medium tracking-wider uppercase"
           >
             {t("nameOptional")}
           </Label>
@@ -107,7 +107,7 @@ export function RegisterForm() {
         <div className="space-y-1.5">
           <Label
             htmlFor="email"
-            className="text-foreground/80 text-xs font-medium tracking-wider uppercase"
+            className="text-foreground/80 text-meta font-medium tracking-wider uppercase"
           >
             {t("email")}
           </Label>
@@ -124,14 +124,14 @@ export function RegisterForm() {
             className={`h-12 rounded-xl ${emailTouched && email && !emailValid ? "border-destructive" : ""}`}
           />
           {emailTouched && email && !emailValid && (
-            <p className="text-destructive text-xs">{t("emailRequired")}</p>
+            <p className="text-destructive text-meta">{t("emailRequired")}</p>
           )}
         </div>
 
         <div className="space-y-1.5">
           <Label
             htmlFor="password"
-            className="text-foreground/80 text-xs font-medium tracking-wider uppercase"
+            className="text-foreground/80 text-meta font-medium tracking-wider uppercase"
           >
             {t("password")}
           </Label>
@@ -159,10 +159,10 @@ export function RegisterForm() {
                 ))}
               </div>
               <div className="flex items-center justify-between">
-                <p className="text-foreground/55 font-mono text-[11px] tracking-wider uppercase">
+                <p className="text-foreground/55 font-mono text-meta tracking-wider uppercase">
                   {strength.label}
                 </p>
-                <div className="flex items-center gap-1.5 text-xs">
+                <div className="flex items-center gap-1.5 text-meta">
                   {password.length >= 8 ? (
                     <span className="text-brand inline-flex items-center gap-1">
                       <Check className="h-3 w-3" />
@@ -183,7 +183,7 @@ export function RegisterForm() {
         <div className="space-y-1.5">
           <Label
             htmlFor="confirmPassword"
-            className="text-foreground/80 text-xs font-medium tracking-wider uppercase"
+            className="text-foreground/80 text-meta font-medium tracking-wider uppercase"
           >
             {t("confirmPassword")}
           </Label>
@@ -199,7 +199,7 @@ export function RegisterForm() {
             className={`h-12 rounded-xl ${confirmPassword && !passwordsMatch ? "border-destructive" : ""}`}
           />
           {confirmPassword && !passwordsMatch && (
-            <p className="text-destructive inline-flex items-center gap-1 text-xs">
+            <p className="text-destructive inline-flex items-center gap-1 text-meta">
               <X className="h-3 w-3" />
               {t("passwordMismatch")}
             </p>
@@ -207,7 +207,7 @@ export function RegisterForm() {
         </div>
 
         {error && (
-          <p className="border-destructive/30 bg-destructive/5 text-destructive rounded-lg border px-3 py-2 text-sm">
+          <p className="border-destructive/30 bg-destructive/5 text-destructive rounded-lg border px-3 py-2 text-body">
             {error}
           </p>
         )}
@@ -215,7 +215,7 @@ export function RegisterForm() {
         <Button
           type="submit"
           disabled={isLoading}
-          className="bg-foreground text-background hover:bg-foreground/90 h-12 w-full rounded-full text-base font-medium"
+          className="bg-foreground text-background hover:bg-foreground/90 min-h-12 w-full rounded-full py-2 text-body font-medium"
         >
           {isLoading ? (
             t("creatingAccount")
@@ -227,7 +227,7 @@ export function RegisterForm() {
           )}
         </Button>
 
-        <p className="text-foreground/50 text-center text-xs">
+        <p className="text-foreground/50 text-center text-meta">
           {ui("By creating an account, you agree to our")}{" "}
           <Link
             href={ROUTES.LEGAL_TERMS}

@@ -42,7 +42,7 @@ export default async function MagicLinkSentPage({ searchParams }: PageProps) {
         <h1 className="text-display-md text-foreground [&_em]:font-accent [&_em]:font-normal [&_em]:italic">
           Inbox, <em>incoming.</em>
         </h1>
-        <p className="text-foreground/70 text-sm">
+        <p className="text-foreground/70 text-body">
           We sent a sign-in link
           {email ? (
             <>
@@ -55,7 +55,7 @@ export default async function MagicLinkSentPage({ searchParams }: PageProps) {
       </div>
 
       <div className="border-foreground/10 bg-foreground/[0.03] rounded-2xl border px-5 py-4 text-left">
-        <p className="text-foreground/70 text-xs leading-relaxed">
+        <p className="text-foreground/70 text-meta leading-relaxed">
           Don&apos;t see it? Check your spam folder, or{" "}
           <Link
             href={ROUTES.LOGIN}
@@ -69,7 +69,7 @@ export default async function MagicLinkSentPage({ searchParams }: PageProps) {
 
       <Link
         href={ROUTES.LOGIN}
-        className="text-foreground/55 hover:text-foreground inline-flex items-center gap-2 text-sm font-medium"
+        className="text-foreground/55 hover:text-foreground inline-flex items-center gap-2 text-body font-medium"
       >
         <ArrowLeft className="h-4 w-4" />
         Back to sign in

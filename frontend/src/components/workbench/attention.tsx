@@ -62,7 +62,7 @@ export function Attention({
   return (
     <>
       <Button ref={trigger} type="button" variant={open ? "secondary" : "ghost"}
-        className="w-full justify-start gap-2.5 px-2 font-normal [&_svg]:size-[calc(4em/3)]" aria-label={ui("확인 필요")}
+        className="w-full justify-start gap-2.5 px-2 font-normal pointer-coarse:min-h-11 [&_svg]:size-[calc(4em/3)]" aria-label={ui("확인 필요")}
         aria-expanded={open} disabled={selecting}
         aria-describedby={count ? "workspace-attention-count" : undefined}
         onClick={() => { setSelectionError(""); setOpen(!open); }}>

@@ -34,7 +34,7 @@ export function PageTabs({ tabs, className }: { tabs: PageTab[]; className?: str
               href={tab.href}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-sm font-medium whitespace-nowrap transition-colors",
+                "inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-body font-medium whitespace-nowrap transition-colors",
                 active
                   ? "border-foreground text-foreground"
                   : "border-transparent text-muted-foreground hover:text-foreground",

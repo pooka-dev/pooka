@@ -143,7 +143,7 @@ function DocumentApprovalReview({
         onClick={() => changeOpen(!open)}>{ui("변경안 검토")}</Button>
       {open && <section aria-label={ui("변경 선택")} className="border-workspace-divider min-w-0 space-y-3 rounded-md border p-3">
         <header className="space-y-1">
-          <h3 ref={heading} tabIndex={-1} className="text-heading">{ui("변경 선택")}</h3>
+          <h3 ref={heading} tabIndex={-1} className="text-body font-semibold">{ui("변경 선택")}</h3>
           <p className={hintClass}>{ui("검토한 변경을 {0}의 현재 확정본으로 저장합니다.", [run.workbook_filename])}</p>
         </header>
         <div className="min-w-0 space-y-3">
@@ -254,7 +254,7 @@ function RunCard({
   return (
     <section className={sectionClass}>
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <h3 className="text-heading min-w-0 font-semibold wrap-anywhere">
+        <h3 className="text-body min-w-0 font-semibold wrap-anywhere">
           {run.workbook_filename}
         </h3>
         <WorkbenchStatus live tone={documentTones[run.status]}>
@@ -497,7 +497,7 @@ export function DocumentPanel({
       <h3 ref={stepHeading} tabIndex={-1} className="text-heading">{ui(documentSteps[step] ?? "기준 문서")}</h3>
       {current.length > 0 && (step === 0 || step === 4) && (
         <section className={sectionClass}>
-          <h3 className="text-heading font-semibold">{ui("현재 확정본")}</h3>
+          <h3 className="text-body font-semibold">{ui("현재 확정본")}</h3>
           {current.map((r) => (
             <div key={r.id} className="flex flex-wrap items-center gap-2">
               <FileSpreadsheet className="size-4" aria-hidden />
@@ -532,7 +532,7 @@ export function DocumentPanel({
       />
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-heading font-semibold">{ui("작업 · 버전 기록")}</h3>
+        <h3 className="text-body font-semibold">{ui("작업 · 버전 기록")}</h3>
         <Button variant="ghost" size="sm" disabled={query.isFetching} onClick={refresh}>{ui("새로고침")}
         </Button>
       </div>

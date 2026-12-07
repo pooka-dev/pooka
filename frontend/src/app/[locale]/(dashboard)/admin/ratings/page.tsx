@@ -96,7 +96,7 @@ export default function AdminRatingsPage() {
       header: "Date",
       className: "whitespace-nowrap",
       cell: (r) => (
-        <span className="text-muted-foreground font-mono text-xs tabular-nums">
+        <span className="text-muted-foreground font-mono text-meta tabular-nums">
           {formatDate(r.created_at)}
         </span>
       ),
@@ -106,12 +106,12 @@ export default function AdminRatingsPage() {
       header: "Rating",
       cell: (r) =>
         r.rating === 1 ? (
-          <span className="bg-muted text-foreground inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider uppercase">
+          <span className="bg-muted text-foreground inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-meta font-semibold tracking-wider uppercase">
             <ThumbsUp className="h-3 w-3" />
             {ui("Like")}
           </span>
         ) : (
-          <span className="bg-muted text-foreground inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider uppercase">
+          <span className="bg-muted text-foreground inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-meta font-semibold tracking-wider uppercase">
             <ThumbsDown className="h-3 w-3" />
             {ui("Dislike")}
           </span>
@@ -122,7 +122,7 @@ export default function AdminRatingsPage() {
       header: "Comment",
       className: "max-w-[180px]",
       cell: (r) => (
-        <span className="text-foreground block truncate text-xs">
+        <span className="text-foreground block truncate text-meta">
           {r.comment || <span className="text-muted-foreground">—</span>}
         </span>
       ),
@@ -132,7 +132,7 @@ export default function AdminRatingsPage() {
       header: "Message",
       className: "max-w-[260px]",
       cell: (r) => (
-        <span className="text-muted-foreground block truncate text-xs">
+        <span className="text-muted-foreground block truncate text-meta">
           {r.message_content || "—"}
         </span>
       ),
@@ -142,7 +142,7 @@ export default function AdminRatingsPage() {
       header: "User",
       className: "whitespace-nowrap",
       cell: (r) => (
-        <span className="text-foreground text-xs">{r.user_name || r.user_email || "—"}</span>
+        <span className="text-foreground text-meta">{r.user_name || r.user_email || "—"}</span>
       ),
     },
     {
@@ -153,7 +153,7 @@ export default function AdminRatingsPage() {
         r.conversation_id ? (
           <Link
             href={`${ROUTES.CHAT}?id=${r.conversation_id}`}
-            className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 font-mono text-[11px] tracking-wider uppercase transition-colors"
+            className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 font-mono text-meta tracking-wider uppercase transition-colors"
           >
             <ExternalLink className="h-3 w-3" />
             {ui("View")}
@@ -165,7 +165,7 @@ export default function AdminRatingsPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-muted-foreground text-sm">
+        <p className="text-muted-foreground text-body">
           {ui("User feedback on AI responses — last 30 days.")}
         </p>
         <div className="flex items-center gap-2">
@@ -213,21 +213,21 @@ export default function AdminRatingsPage() {
 
       {!loading && summary && summary.ratings_by_day.length > 0 && (
         <section className="border-border bg-card rounded-xl border p-6">
-          <h2 className="text-foreground text-sm font-semibold">{ui("Ratings per day")}</h2>
-          <p className="text-muted-foreground text-xs">{ui("Likes and dislikes over the last 30 days.")}</p>
+          <h2 className="text-foreground text-heading font-semibold">{ui("Ratings per day")}</h2>
+          <p className="text-muted-foreground text-meta">{ui("Likes and dislikes over the last 30 days.")}</p>
           <div className="mt-5 h-56">
             <RatingsChart data={summary.ratings_by_day} />
           </div>
           <div className="mt-3 flex items-center gap-5">
             <span className="flex items-center gap-1.5">
               <span className="bg-foreground/75 h-2.5 w-2.5 rounded-full" />
-              <span className="text-muted-foreground font-mono text-[10px] tracking-wider uppercase">
+              <span className="text-muted-foreground font-mono text-meta tracking-wider uppercase">
                 {ui("Likes")}
               </span>
             </span>
             <span className="flex items-center gap-1.5">
               <span className="bg-foreground/30 h-2.5 w-2.5 rounded-full" />
-              <span className="text-muted-foreground font-mono text-[10px] tracking-wider uppercase">
+              <span className="text-muted-foreground font-mono text-meta tracking-wider uppercase">
                 {ui("Dislikes")}
               </span>
             </span>
@@ -244,7 +244,7 @@ export default function AdminRatingsPage() {
               setPage(0);
             }}
           >
-            <SelectTrigger className="w-36 text-xs">
+            <SelectTrigger className="w-36 text-meta">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -253,7 +253,7 @@ export default function AdminRatingsPage() {
               <SelectItem value="negative">{ui("Dislikes only")}</SelectItem>
             </SelectContent>
           </Select>
-          <label className="flex cursor-pointer items-center gap-2 text-xs">
+          <label className="flex cursor-pointer items-center gap-2 text-meta">
             <Checkbox
               checked={commentsOnly}
               onCheckedChange={(v) => {
@@ -265,7 +265,7 @@ export default function AdminRatingsPage() {
           </label>
         </div>
         {ratings && !loading && (
-          <span className="text-muted-foreground font-mono text-[11px] tracking-wider uppercase">
+          <span className="text-muted-foreground font-mono text-meta tracking-wider uppercase">
             {ratings.total.toLocaleString()} {ui("result")}{ratings.total === 1 ? "" : "s"}
           </span>
         )}
@@ -280,15 +280,15 @@ export default function AdminRatingsPage() {
         empty={
           <div className="py-8">
             <MessageSquare className="text-muted-foreground mx-auto mb-3 h-8 w-8" />
-            <p className="text-foreground text-sm">{ui("No ratings found.")}</p>
-            <p className="text-muted-foreground mt-1 text-xs">{ui("Try adjusting the filters above.")}</p>
+            <p className="text-foreground text-body">{ui("No ratings found.")}</p>
+            <p className="text-muted-foreground mt-1 text-meta">{ui("Try adjusting the filters above.")}</p>
           </div>
         }
       />
 
       {totalPages > 1 && (
         <div className="flex items-center justify-between">
-          <span className="text-muted-foreground font-mono text-[11px] tracking-wider uppercase">
+          <span className="text-muted-foreground font-mono text-meta tracking-wider uppercase">
             {ui("Page")} {page + 1} {ui("of")} {totalPages} · {ratings?.total.toLocaleString()} {ui("total")}
           </span>
           <div className="flex gap-2">

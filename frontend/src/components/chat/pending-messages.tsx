@@ -37,7 +37,7 @@ export function PendingMessages({ messages, onCancel }: PendingMessagesProps) {
               "bg-foreground/[0.03] hover:bg-foreground/[0.06] transition-colors",
             )}
           >
-            <span className="text-foreground/45 mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center font-mono text-meta">
+            <span className="text-foreground/45 mt-0.5 inline-flex min-h-[1.6em] min-w-[1.6em] shrink-0 items-center justify-center px-1 font-mono text-meta">
               {i + 1}
             </span>
             <div className="min-w-0 flex-1">

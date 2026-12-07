@@ -98,10 +98,10 @@ export function RecentActivity({ limit = 6 }: { limit?: number }) {
   return (
     <div className="border-border bg-card flex h-full flex-col rounded-xl border p-5 lg:p-6">
       <div className="mb-4 flex items-center justify-between">
-        <h2 className="font-display text-foreground text-base font-semibold">{ui("Recent activity")}</h2>
+        <h2 className="font-display text-foreground text-heading font-semibold">{ui("Recent activity")}</h2>
         <Link
           href={ROUTES.CHAT}
-          className="text-foreground/55 hover:text-foreground font-mono text-[11px] tracking-wider uppercase"
+          className="text-foreground/55 hover:text-foreground font-mono text-meta tracking-wider uppercase"
         >
           {ui("View all →")}
         </Link>
@@ -157,8 +157,8 @@ function ActivityRow({ item }: { item: ActivityItem }) {
         <item.icon className="h-4 w-4" />
       </div>
       <div className="min-w-0 flex-1">
-        <p className="text-foreground truncate text-sm font-medium">{item.title}</p>
-        <p className="text-foreground/55 truncate text-xs">
+        <p className="text-foreground truncate text-body font-medium">{item.title}</p>
+        <p className="text-foreground/55 truncate text-meta">
           {item.description}
           {item.description && " · "}
           {timeAgo(item.timestamp)}

@@ -46,8 +46,8 @@ export function StepWelcome() {
               <perk.icon className="h-4 w-4" />
             </div>
             <div className="flex-1">
-              <p className="text-foreground text-base font-semibold">{perk.title}</p>
-              <p className="text-muted-foreground mt-0.5 text-sm">{perk.description}</p>
+              <p className="text-foreground text-heading font-semibold">{perk.title}</p>
+              <p className="text-muted-foreground mt-0.5 text-body">{perk.description}</p>
             </div>
           </li>
         ))}

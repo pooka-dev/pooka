@@ -100,7 +100,7 @@ export function CookieBanner() {
       aria-labelledby="cookie-banner-title"
       className="fixed inset-x-0 bottom-0 z-[55] p-4 md:right-4 md:bottom-4 md:left-auto md:max-w-md"
     >
-      <div className="border-foreground/15 bg-card text-foreground rounded-2xl border shadow-2xl">
+      <div className="border-foreground/15 bg-card text-foreground text-body rounded-2xl border shadow-2xl">
         <div className="flex items-start gap-3 p-5">
           <span className="bg-brand/15 text-foreground inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full">
             <Cookie className="h-4 w-4" />
@@ -108,11 +108,11 @@ export function CookieBanner() {
           <div className="min-w-0 flex-1">
             <p
               id="cookie-banner-title"
-              className="text-foreground font-display text-sm font-semibold tracking-tight"
+              className="text-foreground text-heading"
             >
               {ui("We use cookies")}
             </p>
-            <p className="text-foreground/65 mt-1 text-xs leading-relaxed">
+            <p className="text-foreground/65 mt-1 text-meta">
               {ui("Essential cookies keep you signed in. Optional ones help us understand how the product is used.")}{" "}
               <Link
                 href={ROUTES.LEGAL_COOKIES}
@@ -163,14 +163,14 @@ export function CookieBanner() {
               <button
                 type="button"
                 onClick={savePrefs}
-                className="bg-foreground text-background hover:bg-foreground/90 inline-flex items-center rounded-full px-4 py-1.5 text-xs font-medium transition-colors"
+                className="bg-foreground text-background hover:bg-foreground/90 inline-flex items-center rounded-full px-4 py-1.5 text-meta font-medium transition-colors"
               >
                 {ui("Save preferences")}
               </button>
               <button
                 type="button"
                 onClick={() => setShowPrefs(false)}
-                className="text-foreground/55 hover:text-foreground text-xs font-medium"
+                className="text-foreground/55 hover:text-foreground text-meta font-medium"
               >
                 {ui("Back")}
               </button>
@@ -180,21 +180,21 @@ export function CookieBanner() {
               <button
                 type="button"
                 onClick={acceptAll}
-                className="bg-foreground text-background hover:bg-foreground/90 inline-flex items-center rounded-full px-4 py-1.5 text-xs font-medium transition-colors"
+                className="bg-foreground text-background hover:bg-foreground/90 inline-flex items-center rounded-full px-4 py-1.5 text-meta font-medium transition-colors"
               >
                 {ui("Accept all")}
               </button>
               <button
                 type="button"
                 onClick={rejectAll}
-                className="border-foreground/15 hover:border-foreground/40 text-foreground inline-flex items-center rounded-full border px-4 py-1.5 text-xs font-medium transition-colors"
+                className="border-foreground/15 hover:border-foreground/40 text-foreground inline-flex items-center rounded-full border px-4 py-1.5 text-meta font-medium transition-colors"
               >
                 {ui("Reject optional")}
               </button>
               <button
                 type="button"
                 onClick={() => setShowPrefs(true)}
-                className="text-foreground/55 hover:text-foreground ml-auto text-xs font-medium"
+                className="text-foreground/55 hover:text-foreground ml-auto text-meta font-medium"
               >
                 {ui("Preferences")}
               </button>
@@ -226,8 +226,8 @@ function Toggle({
     // eslint-disable-next-line jsx-a11y/label-has-associated-control
     <label className="flex items-start justify-between gap-3">
       <span className="min-w-0 flex-1">
-        <span className="text-foreground block text-xs font-semibold">{label}</span>
-        <span className="text-foreground/55 mt-0.5 block text-[11px] leading-snug">
+        <span className="text-foreground block text-body font-semibold">{label}</span>
+        <span className="text-foreground/55 mt-0.5 block text-meta">
           {description}
         </span>
       </span>

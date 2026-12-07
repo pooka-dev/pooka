@@ -23,16 +23,16 @@ export default function Error({
   }, [error]);
 
   return (
-    <div className="flex min-h-[60vh] flex-col items-center justify-center px-4 text-center">
-      <p className="text-destructive text-sm font-semibold tracking-wider uppercase">{ui("Error")}</p>
-      <h1 className="text-foreground mt-2 text-2xl font-bold tracking-tight sm:text-3xl">
+    <div className="text-body flex min-h-[60vh] flex-col items-center justify-center px-4 text-center">
+      <p className="text-destructive text-meta font-semibold tracking-wider uppercase">{ui("Error")}</p>
+      <h1 className="text-foreground mt-2 text-title">
         {ui("Something went wrong")}
       </h1>
-      <p className="text-muted-foreground mt-3 max-w-md">
+      <p className="text-muted-foreground mt-3 max-w-md text-body">
         {ui("An error occurred while loading this page. Please try again.")}
       </p>
       {error.digest && (
-        <p className="text-muted-foreground/60 mt-1 text-xs">{ui("Error ID:")} {error.digest}</p>
+        <p className="text-muted-foreground/60 mt-1 text-meta">{ui("Error ID:")} {error.digest}</p>
       )}
       <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
         <Button onClick={reset}>{ui("Try again")}</Button>

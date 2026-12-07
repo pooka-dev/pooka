@@ -152,15 +152,15 @@ export default function AdminOverviewPage() {
 
       <section className="border-border bg-card rounded-xl border">
         <div className="border-border border-b px-5 py-4">
-          <h2 className="text-foreground text-sm font-semibold">{ui("Recent activity")}</h2>
-          <p className="text-muted-foreground text-xs">{ui("Workspace-wide events across all users.")}</p>
+          <h2 className="text-foreground text-heading font-semibold">{ui("Recent activity")}</h2>
+          <p className="text-muted-foreground text-meta">{ui("Workspace-wide events across all users.")}</p>
         </div>
         {events === undefined ? (
           <div className="p-5">
             <LoadingState variant="skeleton-list" rows={5} />
           </div>
         ) : events.length === 0 ? (
-          <div className="text-muted-foreground px-5 py-12 text-center text-sm">{ui("No recent events.")}</div>
+          <div className="text-muted-foreground px-5 py-12 text-center text-body">{ui("No recent events.")}</div>
         ) : (
           <ul className="divide-border divide-y">
             {events.map((e) => {
@@ -171,8 +171,8 @@ export default function AdminOverviewPage() {
                     <Icon className="h-4 w-4" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-foreground truncate text-sm font-medium">{e.title}</p>
-                    <p className="text-muted-foreground truncate text-xs">
+                    <p className="text-foreground truncate text-body font-medium">{e.title}</p>
+                    <p className="text-muted-foreground truncate text-meta">
                       {e.description}
                       {e.description && " · "}
                       {timeAgo(e.timestamp)}
@@ -208,8 +208,8 @@ function QuickLink({
         <Icon className="h-4 w-4" />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-foreground text-sm font-semibold">{title}</p>
-        <p className="text-muted-foreground truncate text-xs">{description}</p>
+        <p className="text-foreground text-body font-semibold">{title}</p>
+        <p className="text-muted-foreground truncate text-meta">{description}</p>
       </div>
       <ArrowUpRight className="text-muted-foreground h-4 w-4" />
     </Link>

@@ -78,8 +78,8 @@ function RatingsTooltip({
 }) {
   if (!active || !payload?.length) return null;
   return (
-    <div className="border-border bg-card rounded-xl border px-3 py-2.5 text-xs shadow-lg">
-      <p className="text-muted-foreground mb-2 font-mono text-[10px] tracking-wider uppercase">
+    <div className="border-border bg-card rounded-xl border px-3 py-2.5 text-meta shadow-lg">
+      <p className="text-muted-foreground mb-2 font-mono text-meta tracking-wider uppercase">
         {label}
       </p>
       {payload.map((p) => (

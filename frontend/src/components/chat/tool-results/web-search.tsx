@@ -65,7 +65,7 @@ export function WebSearchResults({
             className="hover:bg-foreground/[0.03] block px-3 py-2.5 transition-colors"
           >
             <div className="flex items-center gap-2">
-              <span className="bg-foreground/8 text-foreground/65 inline-flex h-5 min-w-[1.5rem] shrink-0 items-center justify-center rounded px-1 font-mono text-meta tabular-nums">
+              <span className="bg-foreground/8 text-foreground/65 inline-flex min-h-[1.6em] min-w-[1.6em] shrink-0 items-center justify-center rounded px-1 font-mono text-meta tabular-nums">
                 {i + 1}
               </span>
               <p className="text-foreground min-w-0 flex-1 truncate text-body font-medium">{hit.title}</p>

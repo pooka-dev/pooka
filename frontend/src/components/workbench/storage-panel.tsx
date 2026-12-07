@@ -54,7 +54,7 @@ export function StoragePanel() {
   return (
     <section className={sectionClass}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-heading font-semibold">{ui("로컬 저장 공간과 메모리")}</h3>
+        <h3 className="text-body font-semibold">{ui("로컬 저장 공간과 메모리")}</h3>
         <Button size="sm" variant="outline" disabled={storage.isFetching || save.isPending}
           onClick={() => storage.refetch()}>{ui("사용량 새로고침")}
         </Button>

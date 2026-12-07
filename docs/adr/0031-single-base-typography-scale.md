@@ -27,7 +27,7 @@
   - `text-heading`: `baseSize + 2px` (`600`, 방 제목, 패널 헤더, 섹션·대화상자 제목, 마크다운 `h2`)
   - `text-title`: `baseSize + 4px` (`600`, 전체 화면 `h1`, 마크다운 `h1`)
 - **단일 앱 글꼴(`uiFont`)**: `chatFont`와 `composerFont`를 제거하고 앱 전체(UI·채팅·작성란·포털)가 하나의 앱 글꼴을 사용한다.
-- **기존 프로필 마이그레이션**: `workspace-view.json`과 브라우저 저장소에 `baseSize`가 없고 기존 `chatSize`가 있으면 `11–20px` 범위로 보정해 승계한다. `uiFont`가 기본값이면서 기존 `chatFont` 또는 `composerFont`가 지정돼 있었으면 그 글꼴을 `uiFont`로 승계한다. `baseSize`와 `chatSize`가 모두 없는 기존 프로필(글자 크기 설정 이전 버전)은 당시 표시하던 `13px`를 유지한다. 빈 문자열인 `chatSize`는 값이 없는 것으로 본다. 인라인 코드는 `max(text-meta, 0.85em)`로 주변 글자 크기를 따르되 메타 크기 아래로 줄지 않는다.
+- **기존 프로필 마이그레이션**: `workspace-view.json`과 브라우저 저장소에 저장된 `baseSize`가 범위 밖이면 `11–20px` 끝값으로 보정한다. `baseSize`가 없고 기존 `chatSize`가 있으면 `11–20px` 범위로 보정해 승계하며, 기존 `chatSize`가 `20px`을 초과했던 저시력·고배율 프로필은 줄어든 비율(`chatSize / 20`)만큼 `uiScale`을 최대 `200%`까지 비례 상향해 실표시 크기를 유지한다. `uiFont`가 기본값이면서 기존 `chatFont` 또는 `composerFont`가 지정돼 있었으면 그 글꼴을 단일 `uiFont`로 승계한다(작성란에만 지정한 고정폭 글꼴도 앱 전체로 승계되며, 화면 표시 설정에서 기본 글꼴로 언제든 복원할 수 있다). `baseSize`와 `chatSize`가 모두 없는 기존 프로필(글자 크기 설정 이전 버전)은 당시 표시하던 `13px`를 유지한다. 빈 문자열인 `chatSize`는 값이 없는 것으로 본다. 인라인 코드는 `max(text-meta, 0.85em)`로 주변 글자 크기를 따르되 메타 크기 아래로 줄지 않는다.
 
 ## 영향
 

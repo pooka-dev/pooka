@@ -28,7 +28,7 @@ export function UsageStatisticsSettings() {
   if (!status?.available) return null;
   return (
     <section className={sectionClass} aria-labelledby={id}>
-      <h3 id={id} className="text-heading font-semibold">{ui("사용 통계")}</h3>
+      <h3 id={id} className="text-body font-semibold">{ui("사용 통계")}</h3>
       <label className="text-body flex items-start gap-2">
         <input type="checkbox" className="accent-primary mt-1 size-4 shrink-0"
           checked={status.consent === "granted"} disabled={consent.isPending}

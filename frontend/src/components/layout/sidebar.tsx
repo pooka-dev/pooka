@@ -35,7 +35,7 @@ export function Sidebar({ children }: { children: React.ReactNode }) {
         <DialogOverlay />
         <Dialog.Content
           aria-describedby={undefined}
-          className="bg-background fixed inset-y-0 left-0 z-50 flex w-56 max-w-full flex-col border-r"
+          className="bg-background text-body fixed inset-y-0 left-0 z-50 flex w-56 max-w-full flex-col border-r"
           onOpenAutoFocus={() => {
             const active = document.activeElement;
             opener.current = active instanceof HTMLElement ? active : null;

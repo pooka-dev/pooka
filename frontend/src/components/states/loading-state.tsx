@@ -21,7 +21,7 @@ export function LoadingState({
     return (
       <div className={cn("flex items-center justify-center gap-3 py-8", className)}>
         <DotPulse />
-        {label && <span className="text-foreground/55 text-sm">{label}</span>}
+        {label && <span className="text-foreground/55 text-body">{label}</span>}
       </div>
     );
   }

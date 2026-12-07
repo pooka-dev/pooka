@@ -183,6 +183,8 @@ test("appearance settings keep the chat open and restore each group independentl
   await expectNoHorizontalOverflow(page.locator("html"));
   await expectNoHorizontalOverflow(page.getByRole("main"));
   await page.getByRole("button", { name: "Restore text defaults" }).click();
+  await expect(slider("Base text size")).toHaveValue("12");
+  await expect(page.getByRole("combobox", { name: "App font" })).toHaveValue("app");
   await expect(extraLarge).toHaveValue("151");
   await expect(slider("Row spacing")).toHaveValue("40");
   await page.getByRole("button", { name: "Restore interface defaults" }).click();
