@@ -185,7 +185,7 @@ export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rul
   useEffect(() => {
     if (open || controls.pending || !restoreColumnFocus.current) return;
     restoreColumnFocus.current = false;
-    columnPicker.current?.focus();
+    columnPicker.current?.focus({ preventScroll: true });
   }, [controls.pending, open]);
   const inspection = useMutation({
     mutationFn: controls.inspectRemoval,
@@ -210,7 +210,7 @@ export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rul
     }
     setOpen(next);
     requestAnimationFrame(() => (next ? reviewHeading.current :
-      removalOpener.current?.isConnected ? removalOpener.current : columnPicker.current)?.focus());
+      removalOpener.current?.isConnected ? removalOpener.current : columnPicker.current)?.focus({ preventScroll: true }));
   };
   const confirm = async () => {
     if (!choice || !impact || !impactToken || stale) return;

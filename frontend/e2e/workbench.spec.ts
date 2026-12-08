@@ -180,6 +180,7 @@ test("a room records a cited HWPX change and downloads the approved Excel copy",
   await steps.getByRole("button", { name: "기준 문서", exact: true }).click();
   await steps.getByRole("button", { name: "변경안", exact: true }).click();
   await review.click();
+  await expect(changes.locator("dd").filter({ hasText: "17000" })).toBeVisible();
   await expect(verified).not.toBeChecked();
   await expect(approve).toBeDisabled();
   await verified.check();

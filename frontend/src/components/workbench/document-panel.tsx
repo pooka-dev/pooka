@@ -134,7 +134,9 @@ function DocumentApprovalReview({
     setConfirmUnverified(false);
     action.reset();
     onReviewChange(next);
-    requestAnimationFrame(() => (next ? heading.current : opener.current)?.focus());
+    requestAnimationFrame(() =>
+      (next ? heading.current : opener.current)?.focus({ preventScroll: true }),
+    );
   }
 
   return (
@@ -158,7 +160,7 @@ function DocumentApprovalReview({
                 type="checkbox"
                 className={checkboxClass}
                 checked={confirmUnverified}
-                disabled={action.isPending}
+                disabled={action.isPending || !ready}
                 onChange={(event) => setConfirmUnverified(event.target.checked)}
               />
               {ui("자동 검증되지 않은 변경 값을 원문에서 확인했습니다.")}
@@ -410,7 +412,7 @@ export function DocumentPanel({
     setStep(next);
     setFurthestStep((current) => Math.max(current, next));
     if (next < 4) setApprovalOpen(false);
-    requestAnimationFrame(() => stepHeading.current?.focus());
+    requestAnimationFrame(() => stepHeading.current?.focus({ preventScroll: true }));
   }
   const updateEditing = useCallback((dirty: boolean) => {
     setEditorDirty(dirty);

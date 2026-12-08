@@ -53,6 +53,7 @@ from pipeline.file_pseudonyms import (
 from pipeline.file_pseudonyms import (
     formats as file_formats,
 )
+from pipeline.file_pseudonyms import known_values as _known_values
 from pipeline.file_pseudonyms.editor_terms import EditorTerms
 from pipeline.file_pseudonyms.known_values import RESIDUE_ERROR, SCOPE_ERROR, matcher_factory
 from pipeline.privacy import detect
@@ -139,20 +140,24 @@ def _find(text: str) -> list[tuple[int, int]]:
     return [match.span() for match in re.finditer(r"010-0000-\d{4}", text)]
 
 
-_OFFICE_COPY_CHECKED = service._office_copy_checked
-
-
-@pytest.fixture(autouse=True)
-def matcher_free_office_issuance(monkeypatch):
-    """Most service cases exercise the pipeline's matcher-free Office policy behind the gate.
-
-    Tests of the ADR 0008 issuance gate restore ``_OFFICE_COPY_CHECKED``.
-    """
-    monkeypatch.setattr(service, "_office_copy_checked", lambda _suffix: True)
+_REAL_LOAD = _known_values._load
 
 
 @pytest.fixture
-def pinned_ner_manifest(monkeypatch):
+def office_copy_verifier(monkeypatch):
+    """Exercise ADR 0008 Office copy issuance through the installed pinned VeilKit matcher."""
+    from veilkit import KnownValueMatcher
+
+    def load_with_installed(manifest: str):
+        if manifest:
+            return _REAL_LOAD(manifest)
+        return KnownValueMatcher
+
+    monkeypatch.setattr(_known_values, "_load", load_with_installed)
+
+
+@pytest.fixture
+def pinned_ner_manifest(monkeypatch, office_copy_verifier):
     if manifest := os.environ.get("POOKA_PINNED_NER_TEST_MANIFEST"):
         monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST", Path(manifest))
         monkeypatch.setattr(settings, "DOCUMENT_NER_MANIFEST_SHA256", MANIFEST_SHA256)
@@ -4592,6 +4597,7 @@ async def test_editor_file_copy_leaves_stored_origin_and_approved_workbook_uncha
     sqlite_db_path,
     monkeypatch: pytest.MonkeyPatch,
     request: pytest.FixtureRequest,
+    office_copy_verifier,
 ) -> None:
     client, room, *_ = protected_room
     room_url = f"/api/v1/conversations/{room.id}"
@@ -4697,7 +4703,7 @@ async def test_editor_file_copy_leaves_stored_origin_and_approved_workbook_uncha
 
 @pytest.mark.parametrize("operation", ["mask", "verify"])
 def test_structure_only_office_still_requires_a_valid_ner_profile(
-    operation: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    operation: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, office_copy_verifier
 ) -> None:
     profile = tmp_path / "manifest.json"
     profile.write_bytes(b"damaged")
@@ -4791,7 +4797,7 @@ async def test_pseudonym_http_export_restore_is_encrypted_and_room_scoped(
 
 @pytest.mark.anyio
 async def test_standalone_xlsx_verify_loads_path_terms_from_the_room_keyset(
-    protected_room, sqlite_db_path, monkeypatch
+    protected_room, sqlite_db_path, monkeypatch, office_copy_verifier
 ) -> None:
     client, room, second, *_ = protected_room
     route = f"/api/v1/conversations/{room.id}/file-pseudonyms"
@@ -5019,10 +5025,10 @@ async def test_pseudonym_http_needs_pinned_detector_for_export(protected_room, m
 
 def test_office_copy_gate_requires_the_copy_only_matcher(monkeypatch) -> None:
     monkeypatch.setattr(service, "matcher_factory", lambda _suffix: None)
-    assert [_OFFICE_COPY_CHECKED(s) for s in (".docx", ".hwpx", ".xlsx")] == [False] * 3
-    assert all(_OFFICE_COPY_CHECKED(s) for s in (".txt", ".md", ".csv"))
+    assert [service._office_copy_checked(s) for s in (".docx", ".hwpx", ".xlsx")] == [False] * 3
+    assert all(service._office_copy_checked(s) for s in (".txt", ".md", ".csv"))
     monkeypatch.setattr(service, "matcher_factory", lambda _suffix: object())
-    assert all(_OFFICE_COPY_CHECKED(s) for s in (".docx", ".hwpx", ".xlsx"))
+    assert all(service._office_copy_checked(s) for s in (".docx", ".hwpx", ".xlsx"))
 
 
 @pytest.mark.anyio
@@ -5033,7 +5039,6 @@ async def test_office_copy_is_not_issued_without_copy_only_check(
     client, room, *_ = protected_room
     path = f"/api/v1/conversations/{room.id}/file-pseudonyms"
     monkeypatch.delenv("POOKA_FILE_PSEUDONYMS_VEILKIT_MANIFEST", raising=False)
-    monkeypatch.setattr(service, "_office_copy_checked", _OFFICE_COPY_CHECKED)
     monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
     monkeypatch.setattr(service, "ensure_ner_profile", lambda *_: None)
     monkeypatch.setattr(service, "ner_spans", lambda _: [])
@@ -5066,7 +5071,7 @@ async def test_office_copy_is_not_issued_without_copy_only_check(
     ],
 )
 async def test_failed_office_inspection_issues_no_copy_and_names_only_the_reason(
-    failure, code, message, protected_room, sqlite_db_path, monkeypatch, caplog
+    failure, code, message, protected_room, sqlite_db_path, monkeypatch, caplog, office_copy_verifier
 ) -> None:
     client, room, *_ = protected_room
     path = f"/api/v1/conversations/{room.id}/file-pseudonyms"
@@ -5089,7 +5094,7 @@ async def test_failed_office_inspection_issues_no_copy_and_names_only_the_reason
         assert connection.execute("SELECT count(*) FROM file_pseudonym_vaults").fetchone() == (0,)
 
 
-def test_detection_timeout_stops_office_copy(monkeypatch) -> None:
+def test_detection_timeout_stops_office_copy(monkeypatch, office_copy_verifier) -> None:
     monkeypatch.setattr(service, "active_profile", lambda: (Path("fixture"), "simulated"))
     monkeypatch.setattr(service, "ensure_ner_profile", lambda *_: None)
     clock = iter([0.0])
@@ -5104,7 +5109,7 @@ def test_detection_timeout_stops_office_copy(monkeypatch) -> None:
 
 @pytest.mark.anyio
 async def test_veilkit_word_hyphens_are_masked_verified_and_restored(
-    protected_room, monkeypatch
+    protected_room, monkeypatch, office_copy_verifier
 ) -> None:
     client, room, *_ = protected_room
     path = f"/api/v1/conversations/{room.id}/file-pseudonyms"
@@ -7353,7 +7358,7 @@ def test_package_consistently_masks_context_dependent_names(
 ):
     if policy == "matcher_free":
         monkeypatch.delenv("POOKA_FILE_PSEUDONYMS_VEILKIT_MANIFEST", raising=False)
-        monkeypatch.setattr(service, "_office_copy_checked", _OFFICE_COPY_CHECKED)
+        monkeypatch.setattr(_known_values, "_load", _REAL_LOAD)
     else:
         _require_office_qualification()
     name = "정하늘"

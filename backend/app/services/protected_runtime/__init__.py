@@ -11,6 +11,7 @@ from app.services.protected_runtime.doctor import DoctorReport, check_cli, disco
 from app.services.protected_runtime.engines import (
     DEFAULT_TARGET_TEXT,
     DOCUMENT_INSTRUCTION,
+    TargetField,
     preview_protected_document,
     run_protected_document,
 )
@@ -56,6 +57,7 @@ __all__ = [
     "ProtectionError",
     "ReviewConfirmation",
     "ReviewConfirmationError",
+    "TargetField",
     "alias_candidates",
     "check_cli",
     "cli_history",

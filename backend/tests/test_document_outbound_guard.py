@@ -969,3 +969,63 @@ async def test_product_route_requires_review_and_consent_for_residual_text(
     again = await client.post(run_url + "/execute", json=execution(shown, reviewed=True))
     assert again.status_code in {409, 422}
     assert receiver.dials == receiver.connections == len(receiver.requests) == 1
+
+
+@pytest.mark.anyio
+async def test_target_field_provenance_exempts_app_scaffolding_but_checks_user_values(
+    receiver, verified_ner
+):
+    from app.services.protected_runtime.engines import TargetField
+
+    # Allowlisted field_hint alone and numeric or fully masked edit-revision values stay single-consent.
+    clean = await engines.preview_protected_document(
+        **_args(
+            "managed",
+            terms={"Saffron Orchard": "ORG"},
+            targets={
+                "t1": TargetField(label="견적액"),
+                "t2": TargetField(label="단가", current_value="12000"),
+                "t3": TargetField(label="거래처", current_value="Saffron Orchard"),
+            },
+            evidence={"e": "25000"},
+        )
+    )
+    assert clean["confirmation"] == "consent"
+    assert clean["residual_text"] == []
+    assert "견적액" in clean["body"]
+    assert "단가 · 현재 값: 12000" in clean["body"]
+    assert "거래처 · 현재 값: [" in clean["body"]
+    assert "Saffron Orchard" not in clean["body"]
+
+    # Free text inside current_value still requires review-and-consent.
+    free_value = await engines.preview_protected_document(
+        **_args(
+            "managed",
+            targets={"t1": TargetField(label="견적액", current_value="긴급 수정 메모")},
+            evidence={"e": "25000"},
+        )
+    )
+    assert free_value["confirmation"] == "review-and-consent"
+    assert free_value["residual_text"] == [{"target_ref": "t1"}]
+
+    # Untrusted non-allowlisted label and raw string callers fail closed.
+    untrusted_label = await engines.preview_protected_document(
+        **_args(
+            "managed",
+            targets={"t1": TargetField(label="사용자 임의 헤더", current_value="12000")},
+            evidence={"e": "25000"},
+        )
+    )
+    assert untrusted_label["confirmation"] == "review-and-consent"
+    assert untrusted_label["residual_text"] == [{"target_ref": "t1"}]
+
+    raw_string = await engines.preview_protected_document(
+        **_args(
+            "managed",
+            targets={"t1": "단가 · 현재 값: 12000"},
+            evidence={"e": "25000"},
+        )
+    )
+    assert raw_string["confirmation"] == "review-and-consent"
+    assert raw_string["residual_text"] == [{"target_ref": "t1"}]
+

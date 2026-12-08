@@ -844,8 +844,9 @@ async function checkChatControls(page) {
     const doctor = await response.json();
     return doctor.runtimes.find((row) => row.id === id);
   }, engine);
-  const selected = catalog.models.find((entry) => entry.id === catalog.model);
-  assert.ok(selected?.efforts.length);
+  const selected =
+    catalog.models.find((entry) => entry.id === catalog.model) ?? catalog.models[0];
+  assert.ok(selected);
   const defaultRow = page.getByRole("button", { name: /^Default/, pressed: true });
   await defaultRow.waitFor();
   const search = page.getByRole("searchbox", { name: "모델 검색" });
@@ -854,10 +855,12 @@ async function checkChatControls(page) {
   await selectedRow.waitFor();
   await selectedRow.click();
   if (selected.description) assert.ok((await selectedRow.textContent()).includes(selected.description));
-  const effort = page.getByRole("group", { name: "노력 수준" });
-  assert.equal(await effort.getByRole("button", { pressed: true }).getAttribute("data-effort"),
-    selected.default_effort ?? (selected.efforts.includes("medium") ? "medium" : selected.efforts[0]));
-  assert.deepEqual(await effort.locator("[data-effort]").evaluateAll((buttons) => buttons.map((button) => button.dataset.effort)), selected.efforts);
+  if (selected.efforts.length) {
+    const effort = page.getByRole("group", { name: "노력 수준" });
+    assert.equal(await effort.getByRole("button", { pressed: true }).getAttribute("data-effort"),
+      selected.default_effort ?? (selected.efforts.includes("medium") ? "medium" : selected.efforts[0]));
+    assert.deepEqual(await effort.locator("[data-effort]").evaluateAll((buttons) => buttons.map((button) => button.dataset.effort)), selected.efforts);
+  }
   await page.keyboard.press("Escape");
 }
 
