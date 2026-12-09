@@ -84,6 +84,12 @@ _DAY_EXCEPTION = re.compile(
 _QUOTE = re.compile(r"\"[^\"]*\"|'[^']*'|`[^`]*`|\u201c[^\u201d]*\u201d|\u2018[^\u2019]*\u2019")
 _DESCRIBES_TASK_SUBJECT = re.compile(r"[가-힣]+(?:는|던|하는지|되는지)(?=\s|$)")
 _IMMEDIATE = re.compile(r"(?<!\w)(?:지금(?:만)?|당장|오늘만|이번\s*한\s*번(?:만)?|한\s*번만)(?!\w)")
+_REFERENTIAL_CORE = re.compile(
+    r"^(?:이걸|이것을|방금\s*(?:요청|한\s*거|작업|내용)(?:을|를)?|위\s*(?:작업|요청|내용)(?:을|를)?|직전\s*(?:요청|작업)(?:을|를)?)$"
+)
+_STRIP_RESERVATION_TAIL = re.compile(
+    r"\s*(?:예약(?:을)?\s*(?:(?:등록|설정)\s*)?(?:해\s*)?(?:줘|주세요|줄래요)?|(?:예약|스케줄)(?:을|로)?\s*(?:잡아|걸어)\s*(?:줘|주세요|줄래요))[.!?。]*$"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,9 +123,8 @@ def _direct_timing(request: str, start: int, end: int, explicit: bool) -> bool:
     return explicit or prefix.strip() in {"", "이걸", "이것을"}
 
 
-def recognize(text: str) -> ScheduleIntent | None:
-    """Return one unambiguous daily, weekly, or minute recurrence from a direct request."""
-    if len(text) > 2048 or len(text.splitlines()) != 1:
+def _recognize_single_line(text: str) -> ScheduleIntent | None:
+    if len(text) > 2048:
         return None
     request = normalize("NFKC", text).strip()
     if request.startswith(">") or _QUOTED_RECORD.match(request):
@@ -161,6 +166,75 @@ def recognize(text: str) -> ScheduleIntent | None:
         return None
     day = cadence["weekly"] or cadence["every"]
     return ScheduleIntent(at_time=at_time, weekday=_WEEKDAYS.index(day) if day else None)
+
+
+def _line_has_timing_conflict(line: str) -> bool:
+    return bool(
+        _CADENCE.search(line)
+        or _INTERVAL.search(line)
+        or _OTHER_CADENCE.search(line)
+        or _DAY_EXCEPTION.search(line)
+    )
+
+
+def recognize(text: str) -> ScheduleIntent | None:
+    """Return one unambiguous daily, weekly, or minute recurrence from a direct request.
+
+    Multi-line prompts are accepted only when the first or last active line carries the sole
+    scheduling directive and no other line introduces conflicting timing or negation.
+    """
+    if len(text) > 8000:
+        return None
+    raw_lines = text.splitlines()
+    if len(raw_lines) <= 1:
+        return _recognize_single_line(text)
+    normalized = _CODE_BLOCK.sub(" ", normalize("NFKC", text))
+    active = [line.strip() for line in normalized.splitlines() if line.strip()]
+    if not active or any(_NOT_REQUEST.search(line) for line in active):
+        return None
+    candidates: list[tuple[int, ScheduleIntent]] = []
+    for idx in (0, len(active) - 1):
+        intent = _recognize_single_line(active[idx])
+        if intent is not None:
+            candidates.append((idx, intent))
+    if len(candidates) != 1:
+        return None
+    matched_idx, intent = candidates[0]
+    for idx, line in enumerate(active):
+        if idx != matched_idx and _line_has_timing_conflict(line):
+            return None
+    return intent
+
+
+def extract_prompt_body(text: str) -> str:
+    """Strip the cadence/clock/reservation wrapper to isolate the actionable prompt text."""
+    lines = [line.strip() for line in normalize("NFKC", text).splitlines() if line.strip()]
+    if len(lines) > 1:
+        kept: list[str] = []
+        for idx, line in enumerate(lines):
+            if idx in (0, len(lines) - 1) and _recognize_single_line(line) is not None:
+                stripped = _strip_single_line_timing(line)
+                if stripped and not _REFERENTIAL_CORE.fullmatch(stripped):
+                    kept.append(stripped)
+            else:
+                kept.append(line)
+        return "\n".join(kept).strip()
+    return _strip_single_line_timing(lines[0]) if lines else ""
+
+
+def _strip_single_line_timing(line: str) -> str:
+    cleaned = _CADENCE.sub(" ", line)
+    cleaned = _INTERVAL.sub(" ", cleaned)
+    cleaned = _CLOCK.sub(" ", cleaned)
+    cleaned = _STRIP_RESERVATION_TAIL.sub("", cleaned)
+    cleaned = re.sub(r"^\s*,\s*|\s*,\s*$", "", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def is_referential_prompt(text: str) -> bool:
+    """True when the user refers back to the previous chat turn (e.g. '이걸 매주 월요일 9시에 예약해줘')."""
+    body = extract_prompt_body(text)
+    return not body or bool(_REFERENTIAL_CORE.fullmatch(body))
 
 
 def _active_lines(text: str) -> Iterator[str]:

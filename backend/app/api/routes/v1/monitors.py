@@ -27,6 +27,8 @@ from app.schemas.monitor import (
     NoticeRegistryEventRead,
     RunView,
     ScheduleDetection,
+    ScheduleDraftContextInput,
+    ScheduleDraftContextRead,
     ScheduleIntentInput,
     ScheduleIntentRead,
     SchedulePost,
@@ -36,7 +38,14 @@ from app.schemas.monitor import (
 from app.services.analytics import track
 from app.services.documents import DocumentService
 from app.services.file_storage import MAX_UPLOAD_SIZE
-from app.services.monitoring import consent, notice_registry, notice_review, proposals, service
+from app.services.monitoring import (
+    consent,
+    notice_registry,
+    notice_review,
+    prompt_draft,
+    proposals,
+    service,
+)
 from app.services.monitoring.attention import AttentionItem, pending_attention
 from app.services.monitoring.definition import YamlInput, detect_intent, preview, preview_intent
 from app.services.monitoring.search import PublicResult, SearchHandoff, SearchRequest, public_search
@@ -80,7 +89,9 @@ def _schedule_kind(view: Any) -> str:
     task = view.get("task") if isinstance(view, dict) else getattr(view, "task", None)
     kind = task.get("kind") if isinstance(task, dict) else getattr(task, "kind", None)
     return (
-        kind if kind in {"web", "reminder", "checklist", "review", "summary", "modify"} else "other"
+        kind
+        if kind in {"web", "reminder", "checklist", "review", "summary", "modify", "prompt"}
+        else "other"
     )
 
 
@@ -123,12 +134,20 @@ async def detect_schedule(
     return detect_intent(body)
 
 
+@room_router.post("/schedule-draft-context", response_model=ScheduleDraftContextRead)
+async def schedule_draft_context(
+    room: UUID, body: ScheduleDraftContextInput, db: DBSession, user: CurrentUser
+) -> Any:
+    await service.check_room(db, room, user.id)
+    return await prompt_draft.build_draft_context(db, room, user.id, body)
+
+
 @room_router.get("/external-destinations", response_model=dict[str, str])
 async def external_destinations(room: UUID, db: DBSession, user: CurrentUser) -> Any:
     await service.check_room(db, room, user.id)
     return {
         engine: target
-        for engine in ("managed", "claude-managed", "company")
+        for engine in ("managed", "claude-managed", "company", "claude", "codex", "agy")
         if (target := consent.destination(engine))
     }
 

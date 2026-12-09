@@ -1,5 +1,6 @@
 """Room-scoped runs and compare-and-swap updates for immutable workbook heads."""
 
+from contextlib import suppress
 from typing import Any
 from uuid import UUID
 
@@ -323,12 +324,35 @@ async def detach_room_files(db: AsyncSession, room: UUID) -> set[UUID]:
     )
     for row in monitor_files:
         attached.update(file_id for file_id in row if file_id is not None)
+    room_tasks = await db.scalars(
+        select(MonitorRule.task).where(
+            MonitorRule.conversation_id == room, MonitorRule.task.is_not(None)
+        )
+    )
+    for task in room_tasks:
+        if not isinstance(task, dict):
+            continue
+        for raw_id in task.get("source_file_ids") or ():
+            with suppress(ValueError):
+                attached.add(UUID(str(raw_id)))
     return attached
 
 
 async def remove_unused_files(db: AsyncSession, candidates: set[UUID]) -> list[str]:
     """Reclaim only files collected from the deleted room and unused by every surviving owner."""
-    files = list(candidates)
+    if not candidates:
+        return []
+    referenced_in_tasks: set[UUID] = set()
+    for task in await db.scalars(select(MonitorRule.task).where(MonitorRule.task.is_not(None))):
+        if not isinstance(task, dict):
+            continue
+        for raw_id in task.get("source_file_ids") or ():
+            with suppress(ValueError):
+                referenced_in_tasks.add(UUID(str(raw_id)))
+        if raw_source := task.get("source_id"):
+            with suppress(ValueError):
+                referenced_in_tasks.add(UUID(str(raw_source)))
+    files = list(candidates - referenced_in_tasks)
     unlinked: list[str] = []
     for offset in range(0, len(files), 500):
         surviving = (

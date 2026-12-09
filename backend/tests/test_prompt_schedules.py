@@ -1,0 +1,654 @@
+"""Tests for chat free-prompt scheduling (Phase 4 / Track 1B)."""
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import httpx
+import pytest
+from sqlalchemy import select
+from sqlalchemy.engine import URL
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from app.api.deps import get_current_user, get_db_session
+from app.core.config import settings
+from app.db.models import ChatFile, Conversation, Message, MonitorRule, MonitorRun, User
+from app.db.models.protected_runtime import CliTurn, RoomAlias, RoomCliPreferences
+from app.db.session import create_sqlite_engine
+from app.main import app
+from app.repositories.document import remove_unused_files
+from app.schemas.monitor import MonitorInput, ScheduledTask
+from app.services.file_upload import FileUploadService
+from app.services.monitoring import attention, consent, prompt_draft, prompt_runner, service
+from app.services.protected_runtime import doctor
+from pipeline.schedule_intent import (
+    ScheduleIntent,
+    extract_prompt_body,
+    is_referential_prompt,
+    recognize,
+)
+
+
+def _mock_runners(*, claude_available: bool = True, local_available: bool = True) -> list[doctor.RuntimeInfo]:
+    return [
+        doctor.RuntimeInfo(
+            id="claude",
+            label="Claude Code",
+            installed=claude_available,
+            auth="configured" if claude_available else "not_configured",
+            available=claude_available,
+            location="external",
+            detail="사용자 CLI 계정 · 일반 텍스트 채팅" if claude_available else "미설치",
+            model="claude-sonnet-4-5" if claude_available else None,
+            protocol="ready" if claude_available else "unknown",
+            models=[
+                doctor.RuntimeModel(
+                    id="claude-sonnet-4-5",
+                    label="Claude Sonnet 4.5",
+                    efforts=["low", "medium", "high"],
+                    default_effort="medium",
+                    default=True,
+                )
+            ]
+            if claude_available
+            else [],
+        ),
+        doctor.RuntimeInfo(
+            id="codex",
+            label="Codex CLI",
+            installed=False,
+            auth="not_configured",
+            available=False,
+            location="external",
+            detail="미설치",
+        ),
+        doctor.RuntimeInfo(
+            id="agy",
+            label="Antigravity CLI",
+            installed=False,
+            auth="not_configured",
+            available=False,
+            location="external",
+            detail="미설치",
+        ),
+        doctor.RuntimeInfo(
+            id="local",
+            label="로컬 모델",
+            installed=local_available,
+            auth="not_required",
+            protected=True,
+            available=local_available,
+            location="local",
+            model="llama3.2" if local_available else None,
+            protocol="ready" if local_available else "unknown",
+            detail="기기 내 모델 준비됨" if local_available else "미설정",
+        ),
+    ]
+
+
+@pytest.fixture
+async def prompt_env(
+    tmp_path: Path, sqlite_db_path: Path, run_alembic, monkeypatch: pytest.MonkeyPatch
+):
+    media = tmp_path / "media"
+    media.mkdir(exist_ok=True)
+    monkeypatch.setattr(settings, "MEDIA_DIR", media)
+    run_alembic("upgrade", "head")
+    engine = create_sqlite_engine(URL.create("sqlite+aiosqlite", database=str(sqlite_db_path)))
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async with factory.begin() as db:
+        owner = User(email="owner@example.test", full_name="Owner")
+        other = User(email="other@example.test", full_name="Other")
+        db.add_all([owner, other])
+        await db.flush()
+        room = Conversation(user_id=owner.id, title="주간 보고방")
+        db.add(room)
+        await db.flush()
+
+    async def override_db():
+        async with factory.begin() as session:
+            yield session
+
+    current = {"user": owner}
+    app.dependency_overrides[get_db_session] = override_db
+    app.dependency_overrides[get_current_user] = lambda: current["user"]
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            yield factory, client, room, owner, other, current
+    finally:
+        app.dependency_overrides.clear()
+        await engine.dispose()
+
+
+def test_multiline_and_referential_schedule_intent() -> None:
+    multiline = "지난주 매출 이슈를 표로 정리해줘\n거래처별 미수금도 포함해줘\n매주 월요일 오전 9시에 예약해줘"
+    assert recognize(multiline) == ScheduleIntent(at_time="09:00", weekday=0)
+    assert extract_prompt_body(multiline) == "지난주 매출 이슈를 표로 정리해줘\n거래처별 미수금도 포함해줘"
+    assert not is_referential_prompt(multiline)
+
+    # Leading directive also works when no other line introduces conflicting timing.
+    leading = "매일 오전 8시에 예약해줘\n오늘 일정과 우선순위를 3줄로 정리해줘"
+    assert recognize(leading) == ScheduleIntent(at_time="08:00")
+    assert extract_prompt_body(leading) == "오늘 일정과 우선순위를 3줄로 정리해줘"
+
+    # Conflicting timing on another line must remain rejected.
+    assert recognize("매일 오전 9시에 공지 확인해줘\n매일 오후 3시로 바꿔줘") is None
+    assert recognize("주말 제외하고 실행해줘\n매일 오전 9시에 예약해줘") is None
+
+    # Referential one-liner triggers previous-turn recovery.
+    referential = "이걸 매주 월요일 오전 9시에 예약해줘"
+    assert recognize(referential) == ScheduleIntent(at_time="09:00", weekday=0)
+    assert is_referential_prompt(referential)
+
+    concrete = "매주 월요일 오전 9시에 거래처 공지를 3줄로 요약해줘"
+    assert recognize(concrete) == ScheduleIntent(at_time="09:00", weekday=0)
+    assert not is_referential_prompt(concrete)
+    assert extract_prompt_body(concrete) == "거래처 공지를 3줄로 요약해줘"
+
+
+@pytest.mark.anyio
+async def test_draft_context_resolves_previous_turn_sources_and_api_runner_notice(
+    prompt_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory, client, room, owner, other, _ = prompt_env
+
+    async def fake_discover(local_model, default_models):
+        return _mock_runners(claude_available=True, local_available=True)
+
+    monkeypatch.setattr(prompt_draft, "discover_prompt_runners", fake_discover)
+
+    async with factory.begin() as db:
+        db.add(
+            CliTurn(
+                conversation_id=room.id,
+                engine="anthropic",
+                prompt='주간 리스크 요약해줘\n\n<첨부 이름="report.txt">\n원본 내용\n</첨부>',
+                answer="요약 완료",
+            )
+        )
+        db.add(
+            RoomCliPreferences(
+                conversation_id=room.id, engine="anthropic", effort="high", model="claude-sonnet-4-5"
+            )
+        )
+        uploader = FileUploadService(db)
+        composer_file = await uploader.upload(
+            user_id=owner.id,
+            filename="draft-notes.txt",
+            content_type="text/plain",
+            file_data="회의 메모 본문".encode(),
+        )
+        foreign_file = await uploader.upload(
+            user_id=other.id,
+            filename="secret.txt",
+            content_type="text/plain",
+            file_data="타인 파일".encode(),
+        )
+        room_file = await uploader.upload(
+            user_id=owner.id,
+            filename="room-brief.txt",
+            content_type="text/plain",
+            file_data="방 공지 문서".encode(),
+        )
+        msg = Message(conversation_id=room.id, role="user", content="자료 첨부")
+        db.add(msg)
+        await db.flush()
+        room_file.message_id = msg.id
+        web_rule = await service.create(
+            db, room.id, MonitorInput(name="공지 포털", url="https://portal.example/notice")
+        )
+
+    path = f"{settings.API_V1_STR}/conversations/{room.id}/monitors/schedule-draft-context"
+    resp = await client.post(
+        path,
+        json={
+            "text": "이걸 매주 월요일 오전 9시에 예약해줘",
+            "attachment_ids": [str(composer_file.id), str(foreign_file.id)],
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["suggested_prompt"] == "주간 리스크 요약해줘"
+    assert data["prompt_from_previous_turn"] is True
+    assert data["previous_turn_available"] is True
+    assert data["runner_notice"] == "API_RUNNER_SCHEDULE_UNSUPPORTED"
+    assert data["default_engine"] == "claude"
+    assert data["default_model"] == "claude-sonnet-4-5"
+    assert data["default_effort"] == "medium"
+
+    source_ids = [item["id"] for item in data["sources"]]
+    assert str(composer_file.id) in source_ids
+    assert str(room_file.id) in source_ids
+    assert str(web_rule.id) in source_ids
+    assert str(foreign_file.id) not in source_ids
+    composer_entry = next(item for item in data["sources"] if item["id"] == str(composer_file.id))
+    assert composer_entry["preselected"] is True
+
+
+@pytest.mark.anyio
+async def test_prompt_schema_rejects_api_runners_and_consent_mismatch(prompt_env) -> None:
+    _, client, room, _, _, _ = prompt_env
+    path = f"{settings.API_V1_STR}/conversations/{room.id}/monitors"
+
+    destinations = (await client.get(f"{path}/external-destinations")).json()
+    assert destinations["claude"] == "Claude Code (Anthropic)"
+    assert destinations["codex"] == "Codex (OpenAI)"
+    assert destinations["agy"] == "Antigravity CLI (Google)"
+
+    # ADR 0028 D5: API-key runners are rejected.
+    bad_api = await client.post(
+        f"{path}/proposals",
+        json={
+            "name": "API 예약 시도",
+            "url": "",
+            "prompt_engine": "anthropic",
+            "allow_external": True,
+            "task": {"kind": "prompt", "instruction": "요약해줘"},
+        },
+    )
+    assert bad_api.status_code == 422
+
+    # External CLI requires allow_external=True.
+    missing_consent = await client.post(
+        f"{path}/proposals",
+        json={
+            "name": "동의 누락",
+            "url": "",
+            "prompt_engine": "claude",
+            "allow_external": False,
+            "task": {"kind": "prompt", "instruction": "요약해줘"},
+        },
+    )
+    assert missing_consent.status_code == 422
+
+    # Local engine rejects allow_external=True.
+    bad_local = await client.post(
+        f"{path}/proposals",
+        json={
+            "name": "로컬 외부동의 오류",
+            "url": "",
+            "prompt_engine": "local",
+            "allow_external": True,
+            "task": {"kind": "prompt", "instruction": "요약해줘"},
+        },
+    )
+    assert bad_local.status_code == 422
+
+
+@pytest.mark.anyio
+async def test_prompt_run_blocks_expired_daily_consent_and_recovers_via_attention(
+    prompt_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory, client, room, owner, _, _ = prompt_env
+    called = {"cli": 0}
+
+    async def fail_if_called(*args, **kwargs):
+        called["cli"] += 1
+        yield "should not run"
+
+    monkeypatch.setattr(prompt_runner, "stream_local_cli", fail_if_called)
+
+    async with factory.begin() as db:
+        rule = await service.create(
+            db,
+            room.id,
+            MonitorInput(
+                name="주간 보고",
+                url="",
+                prompt_engine="claude",
+                allow_external=True,
+                external_consent_destination="Claude Code (Anthropic)",
+                timezone="UTC",
+                task=ScheduledTask(kind="prompt", instruction="이번 주 핵심 사항을 정리해줘"),
+            ),
+        )
+        # Backdate consent to yesterday so daily consent is expired.
+        rule.external_consent_at = datetime.now(UTC) - timedelta(days=1)
+        await service.act(db, rule, "run")
+        job = await service.claim_job(db, datetime.now(UTC))
+        assert job is not None
+        run_id = job[0]
+
+    await service.run_job(job, sessions=factory.begin)
+    assert called["cli"] == 0
+
+    async with factory.begin() as db:
+        run = await db.get(MonitorRun, run_id)
+        updated_rule = await db.get(MonitorRule, rule.id)
+        assert run is not None and run.status == "EXTERNAL_CONSENT_REQUIRED"
+        assert updated_rule is not None and updated_rule.last_status == "EXTERNAL_CONSENT_REQUIRED"
+        items = await attention.pending_attention(db, owner.id)
+        assert any(item.kind == "consent" and item.run_id == run_id for item in items)
+
+    # Grant today's consent via blocked-run consent route.
+    grant_resp = await client.post(
+        f"{settings.API_V1_STR}/conversations/{room.id}/monitors/{rule.id}/runs/{run_id}/consent",
+        json={
+            "destination": "Claude Code (Anthropic)",
+            "engine": "claude",
+            "timezone": "UTC",
+        },
+    )
+    assert grant_resp.status_code == 200
+    async with factory.begin() as db:
+        items_after = await attention.pending_attention(db, owner.id)
+        assert not any(item.run_id == run_id for item in items_after)
+
+
+@pytest.mark.anyio
+async def test_prompt_run_fails_closed_without_verified_ner_on_free_text(
+    prompt_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory, _, room, _, _, _ = prompt_env
+    called = {"cli": 0}
+
+    monkeypatch.setattr(prompt_runner, "active_profile", lambda: (None, "not installed"))
+
+    async def fail_if_called(*args, **kwargs):
+        called["cli"] += 1
+        yield "should not run"
+
+    monkeypatch.setattr(prompt_runner, "stream_local_cli", fail_if_called)
+
+    async with factory.begin() as db:
+        rule = await service.create(
+            db,
+            room.id,
+            MonitorInput(
+                name="NER 보호 테스트",
+                url="",
+                prompt_engine="claude",
+                allow_external=True,
+                external_consent_destination="Claude Code (Anthropic)",
+                task=ScheduledTask(kind="prompt", instruction="김철수 담당자 보고서를 요약해줘"),
+            ),
+        )
+        await service.act(db, rule, "run")
+        job = await service.claim_job(db, datetime.now(UTC))
+        assert job is not None
+        run_id = job[0]
+
+    await service.run_job(job, sessions=factory.begin)
+    assert called["cli"] == 0
+    async with factory.begin() as db:
+        run = await db.get(MonitorRun, run_id)
+        assert run is not None and run.status == "RULES_ONLY_FREE_TEXT"
+
+
+@pytest.mark.anyio
+async def test_prompt_run_masks_pii_includes_sources_and_posts_to_local_schedule(
+    prompt_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory, client, room, owner, _, _ = prompt_env
+    sent_prompts: list[str] = []
+
+    monkeypatch.setattr(prompt_runner, "active_profile", lambda: (object(), "verified"))
+
+    async def fake_check_cli(req):
+        assert req.engine == "claude"
+        return "/usr/local/bin/claude"
+
+    async def fake_stream_cli(engine, binary, cwd, *, approved_text, model, effort):
+        sent_prompts.append(approved_text)
+        # Extract the issued placeholder tokens and echo them back in the generated answer.
+        import re
+
+        tokens = list(dict.fromkeys(re.findall(r"\[[A-Z]+\d+#[0-9a-f]+\]", approved_text)))
+        assert len(tokens) >= 2
+        yield f"주간 요약: {tokens[0]} 담당자 연락처 {tokens[1]} 확인 완료."
+
+    monkeypatch.setattr(prompt_runner, "check_cli", fake_check_cli)
+    monkeypatch.setattr(prompt_runner, "stream_local_cli", fake_stream_cli)
+
+    async with factory.begin() as db:
+        db.add(
+            RoomAlias(
+                conversation_id=room.id,
+                alias="홍길동",
+                canonical="홍길동",
+                kind="PER",
+            )
+        )
+        uploader = FileUploadService(db)
+        src_file = await uploader.upload(
+            user_id=owner.id,
+            filename="홍길동_메모.txt",
+            content_type="text/plain",
+            file_data="담당자 홍길동 연락처 010-1234-5678 납기 12/20".encode(),
+        )
+        web_rule = await service.create(
+            db, room.id, MonitorInput(name="거래처 공지", url="https://vendor.example/notice")
+        )
+        baseline_file = await uploader.upload(
+            user_id=owner.id,
+            filename="baseline.txt",
+            content_type="text/plain",
+            file_data="공지 본문: 홍길동 담당 품목 출고 완료".encode(),
+        )
+        web_rule.baseline_id = baseline_file.id
+        await db.flush()
+
+        prompt_rule = await service.create(
+            db,
+            room.id,
+            MonitorInput(
+                name="주간 종합 리포트",
+                url="",
+                prompt_engine="claude",
+                prompt_model="claude-sonnet-4-5",
+                prompt_effort="medium",
+                allow_external=True,
+                external_consent_destination="Claude Code (Anthropic)",
+                task=ScheduledTask(
+                    kind="prompt",
+                    instruction="홍길동 담당 건과 공지 상태를 정리해줘",
+                    source_file_ids=[src_file.id],
+                    monitor_rule_ids=[web_rule.id],
+                ),
+            ),
+        )
+        await service.act(db, prompt_rule, "run")
+        job = await service.claim_job(db, datetime.now(UTC))
+        assert job is not None
+        run_id = job[0]
+
+    await service.run_job(job, sessions=factory.begin)
+
+    assert len(sent_prompts) == 1
+    assert "홍길동" not in sent_prompts[0]
+    assert "010-1234-5678" not in sent_prompts[0]
+    assert "납기 12/20" in sent_prompts[0]
+    assert "출고 완료" in sent_prompts[0]
+
+    async with factory.begin() as db:
+        run = await db.get(MonitorRun, run_id)
+        assert run is not None
+        assert run.status == "PROMPT_COMPLETED"
+        assert run.checkpoint == "published"
+        assert "홍길동" in run.summary
+        assert "010-1234-5678" in run.summary
+
+        # Saved as local-schedule assistant Message, NEVER as CliTurn.
+        messages = list(
+            await db.scalars(
+                select(Message).where(
+                    Message.conversation_id == room.id, Message.model_name == "local-schedule"
+                )
+            )
+        )
+        assert len(messages) == 1
+        assert "주간 종합 리포트" in messages[0].content
+        assert "홍길동" in messages[0].content
+        assert "010-1234-5678" in messages[0].content
+        turns = list(await db.scalars(select(CliTurn).where(CliTurn.conversation_id == room.id)))
+        assert turns == []
+
+        # Composer-uploaded file referenced by prompt rule is protected from unused-file cleanup.
+        unlinked = await remove_unused_files(db, {src_file.id})
+        assert unlinked == []
+        assert await db.get(ChatFile, src_file.id) is not None
+
+    posts = (
+        await client.get(f"{settings.API_V1_STR}/conversations/{room.id}/monitors/posts")
+    ).json()
+    assert len(posts) == 1
+    assert posts[0]["model_name"] == "local-schedule"
+
+    # Deleting the prompt rule reclaims the unattached composer source file.
+    del_resp = await client.delete(
+        f"{settings.API_V1_STR}/conversations/{room.id}/monitors/{prompt_rule.id}"
+    )
+    assert del_resp.status_code == 204
+    async with factory.begin() as db:
+        assert await db.get(ChatFile, src_file.id) is None
+
+
+@pytest.mark.anyio
+async def test_prompt_run_local_engine_tampered_token_revocation_and_lease_short(
+    prompt_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory, client, room, _, _, _ = prompt_env
+    monkeypatch.setattr(prompt_runner, "active_profile", lambda: (object(), "verified"))
+
+    # 1) Local engine succeeds without external consent or NER profile.
+    monkeypatch.setattr(
+        prompt_runner,
+        "engine_connection",
+        lambda engine, allow_external, local_model=None: ("http://127.0.0.1:11434/v1", "llama3.2", {}),
+    )
+
+    async def fake_complete(url, headers, body):
+        assert url == "http://127.0.0.1:11434/v1"
+        return "로컬 모델 주간 브리핑 완료"
+
+    monkeypatch.setattr(prompt_runner, "complete_request", fake_complete)
+
+    async with factory.begin() as db:
+        local_rule = await service.create(
+            db,
+            room.id,
+            MonitorInput(
+                name="로컬 브리핑",
+                url="",
+                prompt_engine="local",
+                allow_external=False,
+                task=ScheduledTask(kind="prompt", instruction="오늘 할 일을 정리해줘"),
+            ),
+        )
+        await service.act(db, local_rule, "run")
+        job = await service.claim_job(db, datetime.now(UTC))
+        assert job is not None
+        local_run_id = job[0]
+
+    await service.run_job(job, sessions=factory.begin)
+    async with factory.begin() as db:
+        local_run = await db.get(MonitorRun, local_run_id)
+        assert local_run is not None and local_run.status == "PROMPT_COMPLETED"
+        assert "로컬 모델 주간 브리핑 완료" in local_run.summary
+
+    # 2) Tampered placeholder token fails closed with PROTECTION_BLOCKED.
+    async def tampered_complete(url, headers, body):
+        return "조작된 토큰 [PER_99#deadbe] 반환"
+
+    monkeypatch.setattr(prompt_runner, "complete_request", tampered_complete)
+    async with factory.begin() as db:
+        r = await db.get(MonitorRule, local_rule.id)
+        assert r is not None
+        await service.act(db, r, "run")
+        job2 = await service.claim_job(db, datetime.now(UTC))
+        assert job2 is not None
+        tampered_run_id = job2[0]
+
+    await service.run_job(job2, sessions=factory.begin)
+    async with factory.begin() as db:
+        run2 = await db.get(MonitorRun, tampered_run_id)
+        assert run2 is not None and run2.status == "PROTECTION_BLOCKED"
+
+    # 3) Short lease refuses before sending.
+    called_short = {"count": 0}
+
+    async def count_complete(url, headers, body):
+        called_short["count"] += 1
+        return "never"
+
+    monkeypatch.setattr(prompt_runner, "complete_request", count_complete)
+    async with factory.begin() as db:
+        r = await db.get(MonitorRule, local_rule.id)
+        assert r is not None
+        await service.act(db, r, "run")
+        job3 = await service.claim_job(db, datetime.now(UTC))
+        assert job3 is not None
+        short_run_id = job3[0]
+        run3 = await db.get(MonitorRun, short_run_id)
+        assert run3 is not None
+        run3.lease_until = datetime.now(UTC) + timedelta(seconds=30)
+
+    await service.run_job(job3, sessions=factory.begin)
+    assert called_short["count"] == 0
+    async with factory.begin() as db:
+        run3 = await db.get(MonitorRun, short_run_id)
+        assert run3 is not None and run3.status == "PROMPT_LEASE_SHORT"
+
+    # 4) Mid-flight revocation via _still_current returning False yields PROMPT_REVOKED.
+    async def revoked(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(prompt_runner, "_still_current", revoked)
+    async with factory.begin() as db:
+        r = await db.get(MonitorRule, local_rule.id)
+        assert r is not None
+        await service.act(db, r, "run")
+        job4 = await service.claim_job(db, datetime.now(UTC))
+        assert job4 is not None
+        revoked_run_id = job4[0]
+
+    await service.run_job(job4, sessions=factory.begin)
+    assert called_short["count"] == 0
+    async with factory.begin() as db:
+        run4 = await db.get(MonitorRun, revoked_run_id)
+        assert run4 is not None and run4.status == "PROMPT_REVOKED"
+
+    # 5) Editing a prompt rule resets consent when task/engine changes, while reminder PATCH stays blocked.
+    async with factory.begin() as db:
+        ext_rule = await service.create(
+            db,
+            room.id,
+            MonitorInput(
+                name="외부 프롬프트",
+                url="",
+                prompt_engine="claude",
+                allow_external=True,
+                external_consent_destination="Claude Code (Anthropic)",
+                task=ScheduledTask(kind="prompt", instruction="초기 프롬프트"),
+            ),
+        )
+        assert consent.current(ext_rule, datetime.now(UTC)) is True
+        reminder_rule = await service.create(
+            db,
+            room.id,
+            MonitorInput(
+                name="리마인더",
+                url="",
+                task=ScheduledTask(kind="reminder", instruction="확인하세요"),
+            ),
+        )
+
+    patch_resp = await client.patch(
+        f"{settings.API_V1_STR}/conversations/{room.id}/monitors/{ext_rule.id}",
+        json={"task": {"kind": "prompt", "instruction": "수정된 프롬프트"}},
+    )
+    assert patch_resp.status_code == 200
+    async with factory.begin() as db:
+        reloaded = await db.get(MonitorRule, ext_rule.id)
+        assert reloaded is not None
+        assert reloaded.task["instruction"] == "수정된 프롬프트"
+        assert reloaded.external_consent_at is None
+
+    blocked_reminder_patch = await client.patch(
+        f"{settings.API_V1_STR}/conversations/{room.id}/monitors/{reminder_rule.id}",
+        json={"name": "바꾸기 시도"},
+    )
+    assert blocked_reminder_patch.status_code == 400
+    assert blocked_reminder_patch.json()["error"]["code"] == "SCHEDULE_PROPOSAL_REQUIRED"

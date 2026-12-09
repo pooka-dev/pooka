@@ -47,6 +47,7 @@ from app.services.file_storage import get_file_storage
 from app.services.monitoring import consent, notice_registry, scope
 from app.services.monitoring.browser import CAPTURE_TIMEOUT, Capture, capture_page
 from app.services.monitoring.power import read_power_state
+from app.services.monitoring.prompt_runner import run as run_prompt_job
 from app.services.monitoring.publication import publish as publish
 from app.services.monitoring.schedule import at_date, next_due, plan_occurrence
 from app.services.monitoring.screenshot import redact_visit_screenshot
@@ -236,6 +237,7 @@ async def grant_blocked_run_consent(
         .order_by(MonitorRun.created_at.desc(), MonitorRun.id.desc())
         .limit(1)
     )
+    is_prompt = bool(rule.task and rule.task.get("kind") == "prompt")
     if (
         not rule.enabled
         or rule.active_id is not None
@@ -243,9 +245,9 @@ async def grant_blocked_run_consent(
         or latest is None
         or latest.id != run_id
         or latest.status != "EXTERNAL_CONSENT_REQUIRED"
-        or rule.summary_engine != engine
+        or consent.rule_engine(rule) != engine
         or rule.timezone != timezone
-        or scope.of_run(rule, latest) != scope.of_rule(rule)
+        or (latest.task != rule.task if is_prompt else scope.of_run(rule, latest) != scope.of_rule(rule))
     ):
         raise AlreadyExistsError("확인할 회차나 읽기 범위가 바뀌었습니다.")
     consent.grant(rule, destination)
@@ -309,11 +311,19 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
     fields = patch.model_dump(exclude_unset=True)
     await _lock(db, rule)
     enabled = fields.pop("enabled", rule.enabled)
-    if fields and rule.task and rule.task["kind"] != "web":
+    existing_kind = rule.task["kind"] if rule.task else "web"
+    if fields and existing_kind not in {"web", "prompt"}:
         raise BadRequestError(
             "이 예약의 지시나 범위를 바꿀 때는 새 제안을 검토하세요.",
             code="SCHEDULE_PROPOSAL_REQUIRED",
         )
+    if "task" in fields:
+        incoming_task = fields["task"]
+        if existing_kind != "prompt" or not isinstance(incoming_task, dict) or incoming_task.get("kind") != "prompt":
+            raise BadRequestError(
+                "이 예약의 지시나 범위를 바꿀 때는 새 제안을 검토하세요.",
+                code="SCHEDULE_PROPOSAL_REQUIRED",
+            )
     try:
         checked = MonitorInput.model_validate(
             {name: fields.get(name, getattr(rule, name)) for name in MonitorInput.model_fields}
@@ -325,13 +335,20 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
     if enabled:
         await validate_task(db, rule.conversation_id, checked.task)
     await cancel(db, rule)
+    checked_dump = checked.model_dump(mode="json")
     changed_scope = (
         checked.browser,
         checked.url,
         checked.selector,
-        checked.model_dump()["response_scope"],
+        checked_dump["response_scope"],
         checked.account,
     ) != (rule.browser, rule.url, rule.selector, rule.response_scope, rule.account)
+    changed_prompt = (
+        rule.prompt_engine != checked.prompt_engine
+        or rule.prompt_model != checked.prompt_model
+        or rule.prompt_effort != checked.prompt_effort
+        or rule.task != checked_dump["task"]
+    )
     if changed_scope:
         if rule.last_status == "EXTERNAL_CONSENT_REQUIRED":
             rule.last_status = "READY"
@@ -342,6 +359,8 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
             .execution_options(synchronize_session=False)
         )
         await db.refresh(rule)
+    elif changed_prompt and rule.last_status == "EXTERNAL_CONSENT_REQUIRED":
+        rule.last_status = "READY"
     if (checked.interval_minutes, checked.timezone, checked.at_time, checked.weekday, enabled) != (
         rule.interval_minutes,
         rule.timezone,
@@ -361,6 +380,7 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
         rule.first_missed_due = None
     if (
         changed_scope
+        or changed_prompt
         or rule.summary_engine != checked.summary_engine
         or rule.timezone != checked.timezone
         or not checked.allow_external
@@ -375,6 +395,7 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
     if patch.allow_external is True and patch.external_consent_destination:
         consent.grant(rule, patch.external_consent_destination)
     await db.flush()
+    notify_schedule_changed()
     return rule
 
 
@@ -617,7 +638,14 @@ async def _claim_next_job(
             select(MonitorRun).where(
                 MonitorRun.lease_until <= now,
                 MonitorRun.status.in_(
-                    ("RUNNING", "WAITING_AUTH", "WAITING_CAPTCHA", "SUMMARIZING", "QUEUED")
+                    (
+                        "RUNNING",
+                        "WAITING_AUTH",
+                        "WAITING_CAPTCHA",
+                        "SUMMARIZING",
+                        "RUNNING_PROMPT",
+                        "QUEUED",
+                    )
                 ),
             )
         )
@@ -692,13 +720,18 @@ async def recover_interrupted(db: AsyncSession, started_at: datetime) -> None:
         .join(MonitorRule, MonitorRule.active_id == MonitorRun.id)
         .where(
             MonitorRun.created_at <= started_at,
-            MonitorRun.status.in_(("QUEUED", "RUNNING", "SUMMARIZING")),
+            MonitorRun.status.in_(("QUEUED", "RUNNING", "SUMMARIZING", "RUNNING_PROMPT")),
         )
     )
     for run, rule in pairs:
         await _lock(db, rule)
         await db.refresh(run)
-        if rule.active_id != run.id or run.status not in {"QUEUED", "RUNNING", "SUMMARIZING"}:
+        if rule.active_id != run.id or run.status not in {
+            "QUEUED",
+            "RUNNING",
+            "SUMMARIZING",
+            "RUNNING_PROMPT",
+        }:
             continue
         if rule.enabled and run.task and run.task.get("notice_scope") and run.business_date:
             # The local review, draft pointer and post commit together.
@@ -798,7 +831,12 @@ async def run_job(
     run_id = job[0]
     if not job[1]:
         async with sessions() as db:
-            await process_local_task(db, run_id)
+            run_task = await db.scalar(select(MonitorRun.task).where(MonitorRun.id == run_id))
+        if isinstance(run_task, dict) and run_task.get("kind") == "prompt":
+            await run_prompt_job(run_id, sessions=sessions)
+        else:
+            async with sessions() as db:
+                await process_local_task(db, run_id)
         return
     async with sessions() as db:
         options = (
@@ -944,6 +982,9 @@ def _definition_revision(rule: MonitorRule) -> str:
         rule.at_time,
         rule.weekday,
         rule.summary_engine,
+        rule.prompt_engine,
+        rule.prompt_model,
+        rule.prompt_effort,
         rule.allow_external,
         rule.skip_captcha,
         rule.browser,
@@ -1025,19 +1066,25 @@ async def queue_missed_batch(
 
 
 async def delete_rule(db: AsyncSession, rule: MonitorRule) -> None:
-    """Delete a monitor rule and reclaim its unreferenced visit screenshots after commit."""
-    file_ids = set(
-        await db.scalars(
+    """Delete a monitor rule and reclaim its unreferenced visit screenshots and attachments."""
+    file_ids: set[UUID] = {
+        fid
+        for fid in await db.scalars(
             select(MonitorRun.screenshot_file_id).where(
                 MonitorRun.rule_id == rule.id,
                 MonitorRun.screenshot_file_id.is_not(None),
             )
         )
-    )
+        if fid is not None
+    }
+    if isinstance(rule.task, dict):
+        for raw_id in rule.task.get("source_file_ids") or ():
+            with suppress(ValueError):
+                file_ids.add(UUID(str(raw_id)))
     await db.delete(rule)
     await db.flush()
     if file_ids:
-        paths = await remove_unused_files(db, {fid for fid in file_ids if fid is not None})
+        paths = await remove_unused_files(db, file_ids)
         after_files_deleted(db, paths)
     notify_schedule_changed()
 

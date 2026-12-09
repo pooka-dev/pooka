@@ -18,8 +18,11 @@ from pydantic import (
 )
 
 from app.schemas.documents import CellAddress, Scalar
+from app.schemas.runtime import CliEffort, CliModelId
 
 MonitorBrowser = Literal["ego-lite", "chrome"]
+PromptEngine = Literal["claude", "codex", "agy", "local"]
+TaskKind = Literal["web", "reminder", "checklist", "review", "summary", "modify", "prompt"]
 Name = Annotated[str, Field(min_length=1, max_length=120)]
 Selector = Annotated[str, Field(min_length=1, max_length=200)]
 # Opaque label for the signed-in account, chosen by the agent or user. The product only compares
@@ -79,7 +82,7 @@ Timezone = Annotated[str, Field(max_length=255), AfterValidator(_timezone_name)]
 
 class ScheduleIntentInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    text: Annotated[str, Field(min_length=1, max_length=2048)]
+    text: Annotated[str, Field(min_length=1, max_length=8000)]
     timezone: Timezone = "UTC"
 
 
@@ -156,17 +159,43 @@ class NoticeConversion(BaseModel):
 class ScheduledTask(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     notice_scope: NoticeScope | None = Field(default=None, exclude_if=lambda v: v is None)
-    kind: Literal["web", "reminder", "checklist", "review", "summary", "modify"]
-    instruction: Annotated[str, Field(min_length=1, max_length=2048)]
+    kind: TaskKind
+    instruction: Annotated[str, Field(min_length=1, max_length=8000)]
     source_id: UUID | None = None
     operation: Literal["leading_lines"] | None = None
     change: ScheduledCellChange | None = None
     items: list[Annotated[str, Field(min_length=1, max_length=160, pattern=r"^[^\r\n]+$")]] = Field(
         default_factory=list, max_length=20
     )
+    source_file_ids: list[UUID] = Field(
+        default_factory=list, max_length=5, exclude_if=lambda v: not v
+    )
+    monitor_rule_ids: list[UUID] = Field(
+        default_factory=list, max_length=3, exclude_if=lambda v: not v
+    )
 
     @model_validator(mode="after")
     def check_targets(self) -> Self:
+        if self.kind == "prompt":
+            if (
+                self.notice_scope
+                or self.source_id is not None
+                or self.operation is not None
+                or self.change is not None
+                or self.items
+            ):
+                raise ValueError(
+                    "Prompt schedules accept only the instruction and optional room sources"
+                )
+            if len(set(self.source_file_ids)) != len(self.source_file_ids):
+                raise ValueError("Select each source file once")
+            if len(set(self.monitor_rule_ids)) != len(self.monitor_rule_ids):
+                raise ValueError("Select each web monitor source once")
+            return self
+        if len(self.instruction) > 2048:
+            raise ValueError("Schedule instructions must be 2048 characters or fewer")
+        if self.source_file_ids or self.monitor_rule_ids:
+            raise ValueError("Attached room sources apply only to prompt schedules")
         if self.notice_scope:
             if (
                 self.kind != "modify"
@@ -195,6 +224,9 @@ class MonitorInput(BaseModel):
     name: Name
     url: Annotated[str, Field(max_length=2048)]
     summary_engine: SummaryEngine = "diff"
+    prompt_engine: PromptEngine | None = None
+    prompt_model: CliModelId | None = None
+    prompt_effort: CliEffort | None = None
     browser: MonitorBrowser = "ego-lite"
     skip_captcha: StrictBool = False
     keep_screenshots: StrictBool = True
@@ -206,6 +238,28 @@ class MonitorInput(BaseModel):
     def check_summary_consent(self) -> Self:
         if self.weekday is not None and self.at_time is None:
             raise ValueError("Select a local time for the weekly schedule")
+        if self.task is not None and self.task.kind == "prompt":
+            if (
+                self.browser != "ego-lite"
+                or self.skip_captcha
+                or self.url
+                or self.summary_engine != "diff"
+                or self.response_scope
+                or self.account
+            ):
+                raise ValueError("Prompt schedules do not use browser or web summary fields")
+            if self.prompt_engine is None:
+                raise ValueError("Select a runner for the prompt schedule")
+            external = self.prompt_engine in {"claude", "codex", "agy"}
+            if external != self.allow_external:
+                raise ValueError("Confirm external transmission for the selected prompt runner")
+            return self
+        if (
+            self.prompt_engine is not None
+            or self.prompt_model is not None
+            or self.prompt_effort is not None
+        ):
+            raise ValueError("Prompt runner settings apply only to prompt schedules")
         external = self.summary_engine in {"managed", "claude-managed", "company"}
         if external != self.allow_external:
             raise ValueError("Confirm the selected external summary engine separately")
@@ -266,6 +320,9 @@ class MonitorEdit(BaseModel):
     # Setting a different label is the confirmed account change: the next success is a new baseline.
     account: Account | None = None
     summary_engine: SummaryEngine | None = None
+    prompt_engine: PromptEngine | None = None
+    prompt_model: CliModelId | None = None
+    prompt_effort: CliEffort | None = None
     browser: MonitorBrowser | None = None
     skip_captcha: StrictBool | None = None
     keep_screenshots: StrictBool | None = None
@@ -277,6 +334,14 @@ class MonitorEdit(BaseModel):
     interval_minutes: Minutes | None = None
     timezone: str | None = None
     enabled: bool | None = None
+    task: ScheduledTask | None = None
+
+    @field_validator("task")
+    @classmethod
+    def check_prompt_task_only(cls, value: ScheduledTask | None) -> ScheduledTask | None:
+        if value is not None and value.kind != "prompt":
+            raise ValueError("Use a confirmed schedule proposal to edit non-prompt tasks")
+        return value
 
 
 class MonitorView(MonitorInput):
@@ -306,6 +371,51 @@ class ScheduleSource(BaseModel):
     id: UUID
     filename: str
     format: Literal["text", "workbook"]
+
+
+class ScheduleDraftContextInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    text: Annotated[str, Field(min_length=1, max_length=8000)]
+    attachment_ids: list[UUID] = Field(default_factory=list, max_length=5)
+
+
+class PromptSourceCandidate(BaseModel):
+    id: UUID
+    kind: Literal["file", "web_rule"]
+    label: str
+    detail: str | None = None
+    preselected: bool = False
+
+
+class PromptRunnerModel(BaseModel):
+    id: str
+    label: str
+    efforts: list[CliEffort] = Field(default_factory=list)
+    default_effort: CliEffort | None = None
+
+
+class PromptRunnerOption(BaseModel):
+    engine: PromptEngine
+    label: str
+    location: Literal["local", "external"]
+    available: bool
+    detail: str
+    destination: str | None = None
+    model: str | None = None
+    models: list[PromptRunnerModel] = Field(default_factory=list)
+    default_effort: CliEffort | None = None
+
+
+class ScheduleDraftContextRead(BaseModel):
+    suggested_prompt: str
+    prompt_from_previous_turn: bool = False
+    previous_turn_available: bool = False
+    sources: list[PromptSourceCandidate] = Field(default_factory=list)
+    runners: list[PromptRunnerOption] = Field(default_factory=list)
+    default_engine: PromptEngine | None = None
+    default_model: str | None = None
+    default_effort: CliEffort | None = None
+    runner_notice: Literal["API_RUNNER_SCHEDULE_UNSUPPORTED"] | None = None
 
 
 class MissedScheduleSelection(BaseModel):
