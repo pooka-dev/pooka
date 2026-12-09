@@ -15,6 +15,7 @@ const MAX_ATTACHMENT_CHARS = 32_000;
 
 type Attachment = {
   id: string;
+  fileId?: string;
   kind: "file" | "web";
   name: string;
   url?: string;
@@ -129,7 +130,7 @@ export function useComposerAttachments(readPage?: ReadPage) {
           update(row.id, !text ? { status: "error", error: "이 파일에서 보낼 수 있는 텍스트를 찾지 못했습니다." }
             : Array.from(text).length > MAX_ATTACHMENT_CHARS
               ? { status: "error", error: "본문이 32,000자를 넘어 보낼 수 없습니다." }
-              : { status: "ready", text });
+              : { status: "ready", text, fileId: result.id });
         })
         .catch((reason: unknown) => update(row.id, {
           status: "error",
@@ -190,7 +191,24 @@ export function useComposerAttachments(readPage?: ReadPage) {
     item.kind === "web" ? `웹 페이지 ${item.url}` : item.name, item.text ?? "",
   )).join("\n\n") : "";
   const ids = items.map((item) => item.id);
-  return { items, notice, add, addPage, retry, remove, removeMany, clear, ready, blocked, text, ids };
+  const fileIds = items
+    .filter((item) => item.kind === "file" && item.status === "ready" && item.fileId)
+    .map((item) => item.fileId!);
+  return {
+    items,
+    notice,
+    add,
+    addPage,
+    retry,
+    remove,
+    removeMany,
+    clear,
+    ready,
+    blocked,
+    text,
+    ids,
+    fileIds,
+  };
 }
 
 export type ComposerAttachments = ReturnType<typeof useComposerAttachments>;

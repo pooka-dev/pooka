@@ -14,6 +14,12 @@ const labels: Record<string, string> = {
   OCR_UNCERTAIN: "이미지 판독 결과 확인 필요",
   SUMMARY_FAILED: "변경분 요약 실패",
   SUMMARIZING: "변경분 요약 중",
+  RUNNING_PROMPT: "프롬프트 실행 중",
+  PROMPT_COMPLETED: "프롬프트 완료",
+  PROMPT_FAILED: "프롬프트 실행 실패",
+  RUNNER_UNAVAILABLE: "실행기 연결 필요",
+  PROMPT_REVOKED: "예약 설정 변경으로 중단",
+  PROMPT_LEASE_SHORT: "실행 시간 부족",
   BASELINE_SAVED: "기준 페이지 저장",
   CHANGED: "변경 감지",
   CHROME_MISSING: "Chrome 설치 필요",
@@ -59,6 +65,14 @@ const guidance: Record<string, string> = {
     "남은 실행 시간 안에 요약을 받을 수 없어 보내지 않았습니다. 지금 확인으로 다시 실행하세요.",
   SUMMARY_REVOKED:
     "요약을 보내기 전에 실행이 취소되었거나 예약 설정이 바뀌어 보내지 않았습니다. 필요하면 다시 실행하세요.",
+  RUNNER_UNAVAILABLE:
+    "선택한 실행기가 설치되지 않았거나 계정이 연결되어 있지 않습니다. 설정에서 실행기 연결을 확인한 뒤 다시 실행하세요.",
+  PROMPT_REVOKED:
+    "실행 직전에 예약이 취소되었거나 프롬프트·실행기 설정이 바뀌어 중단했습니다. 필요하면 다시 실행하세요.",
+  PROMPT_LEASE_SHORT:
+    "남은 실행 시간 안에 응답을 받을 수 없어 보내지 않았습니다. 지금 확인으로 다시 실행하세요.",
+  PROMPT_FAILED:
+    "예약 프롬프트 실행이 완료되지 않았습니다. 실행기 상태와 첨부 자료를 확인한 뒤 다시 실행하세요.",
 };
 
 export function monitorStatusLabel(code: string): string {

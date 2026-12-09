@@ -20,7 +20,9 @@ import { RunChecklist } from "./run-checklist";
 import { VisitScreenshot } from "./visit-screenshot";
 import type {
   MonitorResponseScope,
+  PromptEngine,
   RunChecklistItem,
+  ScheduleDraftContextRead,
   ScheduleTaskKind,
   FixedNoticeCell, NoticeScope, NoticeReview,
 } from "@/lib/schedule/contract";
@@ -51,8 +53,20 @@ interface RuleForm {
   keep_screenshots?: boolean;
   at_time?: string | null;
   weekday?: number | null;
-  task?: { kind: ScheduleTaskKind; instruction: string; items?: string[]; source_id?: string | null; change?:FixedNoticeCell|null; notice_scope?:NoticeScope } | null;
+  task?: {
+    kind: ScheduleTaskKind;
+    instruction: string;
+    items?: string[];
+    source_id?: string | null;
+    source_file_ids?: string[];
+    monitor_rule_ids?: string[];
+    change?: FixedNoticeCell | null;
+    notice_scope?: NoticeScope;
+  } | null;
   summary_engine?: string;
+  prompt_engine?: PromptEngine | null;
+  prompt_model?: string | null;
+  prompt_effort?: string | null;
   allow_external?: boolean;
   account?: string | null;
   response_scope?: MonitorResponseScope | null;
@@ -91,6 +105,7 @@ const checkpointLabels: Record<string, string> = {
   "browser-captcha": "CAPTCHA 확인",
   "browser-login": "브라우저 로그인",
   "room-task": "방 자료 처리",
+  "prompt-run": "프롬프트 실행",
   collected: "자료 읽기",
   published: "결과 저장",
 };
@@ -588,11 +603,316 @@ function RunHistory({
   );
 }
 
+const promptEngineLabels: Record<PromptEngine, { label: string; destination: string | null }> = {
+  claude: { label: "Claude Code", destination: "Claude Code (Anthropic)" },
+  codex: { label: "Codex CLI", destination: "Codex (OpenAI)" },
+  agy: { label: "Antigravity CLI", destination: "Antigravity CLI (Google)" },
+  local: { label: "로컬 모델", destination: null },
+};
+
+function PromptRuleEditForm({
+  roomId,
+  rule,
+  path,
+  saved,
+}: {
+  roomId: string;
+  rule: Rule;
+  path: string;
+  saved: () => Promise<unknown>;
+}) {
+  const ui = useWorkspaceText();
+  const formId = useId();
+  const [name, setName] = useState(rule.name);
+  const [instruction, setInstruction] = useState(rule.task?.instruction ?? "");
+  const [engine, setEngine] = useState<PromptEngine>(rule.prompt_engine ?? "claude");
+  const [model, setModel] = useState(rule.prompt_model ?? "");
+  const [effort, setEffort] = useState(rule.prompt_effort ?? "");
+  const [allowExternal, setAllowExternal] = useState(false);
+  const [fileIds, setFileIds] = useState<string[]>(rule.task?.source_file_ids ?? []);
+  const [webRuleIds, setWebRuleIds] = useState<string[]>(rule.task?.monitor_rule_ids ?? []);
+  const [atTime, setAtTime] = useState<string | null>(rule.at_time ?? null);
+  const [weekday, setWeekday] = useState<number | null>(rule.weekday ?? null);
+  const [intervalMinutes, setIntervalMinutes] = useState(rule.interval_minutes);
+  const [timezone, setTimezone] = useState(rule.timezone);
+  const [context, setContext] = useState<ScheduleDraftContextRead>();
+  const action = useWorkbenchAction(saved);
+
+  useEffect(() => {
+    let active = true;
+    void apiClient
+      .post<ScheduleDraftContextRead>(
+        "/workbench/" + roomPath(roomId) + "/monitors/schedule-draft-context",
+        { text: rule.task?.instruction || "예약", attachment_ids: [] },
+      )
+      .then((data) => {
+        if (active) setContext(data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [roomId, rule.task?.instruction]);
+
+  const runners = context?.runners ?? [];
+  const selectedRunner = runners.find((item) => item.engine === engine);
+  const external = engine !== "local";
+  const destination = selectedRunner?.destination ?? promptEngineLabels[engine].destination;
+  const models = selectedRunner?.models ?? [];
+  const selectedModel = models.find((item) => item.id === model) ?? models[0];
+  const efforts = engine === "local" ? [] : (selectedModel?.efforts ?? []);
+
+  return (
+    <form
+      className="mt-3 space-y-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        action.mutate(() =>
+          apiClient.patch(path, {
+            name: name.trim(),
+            prompt_engine: engine,
+            prompt_model: model || null,
+            prompt_effort: engine === "local" ? null : effort || null,
+            allow_external: external,
+            external_consent_destination: external && allowExternal ? destination : null,
+            interval_minutes: atTime ? 1440 : intervalMinutes,
+            timezone,
+            at_time: atTime,
+            weekday,
+            task: {
+              kind: "prompt",
+              instruction: instruction.trim(),
+              ...(fileIds.length ? { source_file_ids: fileIds } : {}),
+              ...(webRuleIds.length ? { monitor_rule_ids: webRuleIds } : {}),
+            },
+          }),
+        );
+      }}
+    >
+      <label htmlFor={formId + "-name"} className={fieldClass}>
+        {ui("예약 이름")}
+        <Input
+          id={formId + "-name"}
+          required
+          maxLength={120}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
+      <label htmlFor={formId + "-prompt"} className={fieldClass}>
+        {ui("실행할 프롬프트")}
+        <Textarea
+          id={formId + "-prompt"}
+          required
+          rows={4}
+          maxLength={8000}
+          value={instruction}
+          onChange={(e) => setInstruction(e.target.value)}
+        />
+      </label>
+      <label htmlFor={formId + "-engine"} className={fieldClass}>
+        {ui("프롬프트 실행기")}
+        <select
+          id={formId + "-engine"}
+          className={selectClass}
+          value={engine}
+          onChange={(e) => {
+            const next = e.target.value as PromptEngine;
+            setEngine(next);
+            setAllowExternal(false);
+            const runner = runners.find((item) => item.engine === next);
+            setModel(runner?.model ?? runner?.models[0]?.id ?? "");
+            setEffort(next === "local" ? "" : (runner?.default_effort ?? ""));
+          }}
+        >
+          {(["claude", "codex", "agy", "local"] as PromptEngine[]).map((id) => {
+            const found = runners.find((item) => item.engine === id);
+            return (
+              <option key={id} value={id}>
+                {found?.label ?? promptEngineLabels[id].label}
+                {id === "local" ? ` (${ui("기기 내")})` : ""}
+              </option>
+            );
+          })}
+        </select>
+      </label>
+      {models.length > 0 && (
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
+          <label htmlFor={formId + "-model"} className={fieldClass}>
+            {ui("모델")}
+            <select
+              id={formId + "-model"}
+              className={selectClass}
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+            >
+              {models.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {efforts.length > 0 && (
+            <label htmlFor={formId + "-effort"} className={fieldClass}>
+              {ui("노력 수준")}
+              <select
+                id={formId + "-effort"}
+                className={selectClass}
+                value={effort}
+                onChange={(e) => setEffort(e.target.value)}
+              >
+                {efforts.map((level) => (
+                  <option key={level} value={level}>
+                    {level}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
+      {context && context.sources.length > 0 && (
+        <details className="rounded-md border p-2">
+          <summary className={disclosureClass}>
+            {ui("함께 참고할 이 방의 자료")} ({fileIds.length + webRuleIds.length})
+          </summary>
+          <div className="mt-2 space-y-2">
+            {context.sources.map((item) => {
+              const checked =
+                item.kind === "file" ? fileIds.includes(item.id) : webRuleIds.includes(item.id);
+              const boxId = `${formId}-s-${item.id}`;
+              return (
+                <label key={item.id} htmlFor={boxId} className="text-body flex items-start gap-2">
+                  <input
+                    id={boxId}
+                    type="checkbox"
+                    className={checkboxClass}
+                    checked={checked}
+                    onChange={() =>
+                      item.kind === "file"
+                        ? setFileIds((prev) =>
+                            prev.includes(item.id)
+                              ? prev.filter((id) => id !== item.id)
+                              : prev.length < 5
+                                ? [...prev, item.id]
+                                : prev,
+                          )
+                        : setWebRuleIds((prev) =>
+                            prev.includes(item.id)
+                              ? prev.filter((id) => id !== item.id)
+                              : prev.length < 3
+                                ? [...prev, item.id]
+                                : prev,
+                          )
+                    }
+                  />
+                  <span className="min-w-0 wrap-anywhere">{item.label}</span>
+                </label>
+              );
+            })}
+          </div>
+        </details>
+      )}
+      {external && (
+        <label htmlFor={formId + "-consent"} className="text-body flex items-start gap-2">
+          <input
+            id={formId + "-consent"}
+            type="checkbox"
+            className={checkboxClass}
+            checked={allowExternal}
+            onChange={(e) => setAllowExternal(e.target.checked)}
+          />
+          {ui(
+            "규칙 시간대의 오늘, 가명처리한 프롬프트와 선택한 자료를 {0}으로 전송하는 데 동의합니다.",
+            [destination ?? ""],
+          )}
+        </label>
+      )}
+      <label className={fieldClass}>
+        {ui("실행 방식")}
+        <select
+          className={selectClass}
+          value={atTime ? (weekday != null ? "weekly" : "daily") : "interval"}
+          onChange={(e) => {
+            setAtTime(e.target.value === "interval" ? null : atTime || "09:00");
+            setWeekday(e.target.value === "weekly" ? 0 : null);
+          }}
+        >
+          <option value="interval">{ui("분 간격")}</option>
+          <option value="daily">{ui("매일")}</option>
+          <option value="weekly">{ui("매주")}</option>
+        </select>
+      </label>
+      {atTime && (
+        <label className={fieldClass} htmlFor={formId + "-time"}>
+          {ui("실행 시각")}
+          <Input
+            id={formId + "-time"}
+            type="time"
+            required
+            value={atTime}
+            onChange={(e) => setAtTime(e.target.value)}
+          />
+        </label>
+      )}
+      {weekday != null && (
+        <label className={fieldClass}>
+          {ui("요일")}
+          <select
+            className={selectClass}
+            value={weekday}
+            onChange={(e) => setWeekday(Number(e.target.value))}
+          >
+            {[ui("월"), ui("화"), ui("수"), ui("목"), ui("금"), ui("토"), ui("일")].map(
+              (day, index) => (
+                <option value={index} key={day}>
+                  {ui("{0}요일", [ui(day)])}
+                </option>
+              ),
+            )}
+          </select>
+        </label>
+      )}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
+        <label hidden={!!atTime} htmlFor={formId + "-interval"} className={fieldClass}>
+          {ui("주기 (분)")}
+          <Input
+            id={formId + "-interval"}
+            type="number"
+            required
+            min="1"
+            max="525600"
+            step="1"
+            value={intervalMinutes || ""}
+            onChange={(e) => setIntervalMinutes(Number(e.target.value))}
+          />
+        </label>
+        <label htmlFor={formId + "-tz"} className={fieldClass}>
+          {ui("시간대")}
+          <Input
+            id={formId + "-tz"}
+            required
+            placeholder="Asia/Seoul"
+            value={timezone}
+            onChange={(e) => setTimezone(e.target.value)}
+          />
+        </label>
+      </div>
+      <Button size="decision" disabled={action.isPending} type="submit">
+        {ui("변경 저장")}
+      </Button>
+      <Notice error={action.error} />
+    </form>
+  );
+}
+
 function BlockedConsent({
   rule, run, path, refresh,
 }: { rule: Rule; run: string; path: string; refresh: () => Promise<unknown> }) {
   const ui = useWorkspaceText();
-  const engine = rule.summary_engine;
+  const isPrompt = rule.task?.kind === "prompt";
+  const engine = isPrompt ? rule.prompt_engine : rule.summary_engine;
   const destinations = useWorkbenchData<Record<string, string>>(
     path.slice("/workbench/".length).replace(/\/[^/]+$/, "/external-destinations"),
   );
@@ -604,12 +924,30 @@ function BlockedConsent({
         <p role="status">{ui("오늘의 전송 동의를 저장했습니다. 새 실행은 예약 목록에서 시작할 수 있습니다.")}</p>
       ) : (
         <>
-          <p>{ui("규칙 시간대의 오늘, 검사한 변경분을 {0}로 보내도록 허용합니다.", [destination || ui("확인된 목적지")])}</p>
-          <p className={hintClass}>{ui("읽기 범위 ·")} {rule.selector}{rule.response_scope ? ` · ${rule.response_scope.path} · ${rule.response_scope.field}` : ""}</p>
+          <p>
+            {isPrompt
+              ? ui("규칙 시간대의 오늘, 가명처리한 프롬프트와 선택한 자료를 {0}로 보내도록 허용합니다.", [
+                  destination || ui("확인된 목적지"),
+                ])
+              : ui("규칙 시간대의 오늘, 검사한 변경분을 {0}로 보내도록 허용합니다.", [
+                  destination || ui("확인된 목적지"),
+                ])}
+          </p>
+          {isPrompt ? (
+            <p className={hintClass}>
+              {ui("프롬프트")} · {(rule.task?.instruction ?? "").slice(0, 120)}
+            </p>
+          ) : (
+            <p className={hintClass}>
+              {ui("읽기 범위 ·")} {rule.selector}
+              {rule.response_scope ? ` · ${rule.response_scope.path} · ${rule.response_scope.field}` : ""}
+            </p>
+          )}
           <Button type="button" size="decision" disabled={!destination || action.isPending}
             onClick={() => action.mutate(() => apiClient.post(path + "/runs/" + run + "/consent", {
               destination, engine, timezone: rule.timezone,
-            }))}>{ui("오늘 외부 요약 허용")}
+            }))}>
+            {isPrompt ? ui("오늘 외부 전송 허용") : ui("오늘 외부 요약 허용")}
           </Button>
         </>
       )}
@@ -691,6 +1029,15 @@ function RuleCard({
           {r.url}
         </a>
       )}
+      {r.task?.kind === "prompt" && r.prompt_engine && (
+        <p className={hintClass}>
+          {ui("AI 프롬프트 실행")} · {promptEngineLabels[r.prompt_engine].label}
+          {r.prompt_model ? ` · ${r.prompt_model}` : ""}
+          {(r.task.source_file_ids?.length ?? 0) + (r.task.monitor_rule_ids?.length ?? 0) > 0
+            ? ` · ${ui("첨부 자료")} ${(r.task.source_file_ids?.length ?? 0) + (r.task.monitor_rule_ids?.length ?? 0)}`
+            : ""}
+        </p>
+      )}
       {r.last_status && (
         <div className="text-body flex flex-wrap items-center gap-2">
           <span className="font-medium">{ui("최근 회차")}</span>
@@ -727,7 +1074,11 @@ function RuleCard({
       )}
       <div className="flex flex-wrap gap-2">
         {(selectedLogin && !stale) || (!target && (
-          waiting || r.last_status === "SUMMARIZING" || r.last_status === "RUNNING" || r.last_status === "QUEUED"
+          waiting ||
+          r.last_status === "SUMMARIZING" ||
+          r.last_status === "RUNNING_PROMPT" ||
+          r.last_status === "RUNNING" ||
+          r.last_status === "QUEUED"
         )) ? (
           <Button
             variant="outline"
@@ -759,7 +1110,7 @@ function RuleCard({
           aria-expanded={editing}
           onClick={() => setEditing(!editing)}
         >
-          {r.task && r.task.kind !== "web" ? ui("관리") : ui("수정")}
+          {r.task && !["web", "prompt"].includes(r.task.kind) ? ui("관리") : ui("수정")}
         </Button>}
         <Button
           variant="ghost"
@@ -781,12 +1132,23 @@ function RuleCard({
               }}
             />
           )}
+          {r.task?.kind === "prompt" && (
+            <PromptRuleEditForm
+              roomId={roomId}
+              rule={r}
+              path={path}
+              saved={async () => {
+                await refresh();
+                setEditing(false);
+              }}
+            />
+          )}
           {r.task?.kind === "checklist" ? (
             <ul aria-label={ui("게시할 체크리스트")} className="text-body list-disc space-y-1 pl-5">
               {r.task.items?.map((item, index) => <li key={index} className="wrap-anywhere">{item}</li>)}
             </ul>
           ) : (
-            r.task && r.task.kind !== "web" && <p className={hintClass}>{r.task.instruction}</p>
+            r.task && !["web", "prompt"].includes(r.task.kind) && <p className={hintClass}>{r.task.instruction}</p>
           )}
           <Button size="sm" variant="ghost" onClick={() => { action.reset(); setDeleting(true); }}>{ui("예약 삭제")}
           </Button>

@@ -623,12 +623,16 @@ function InteractiveThread({
   }
 
   async function prepareInput(
-    onOrdinary: () => void, explicitMessage?: string, attachments = "",
+    onOrdinary: () => void,
+    explicitMessage?: string,
+    attachments = "",
+    attachmentFileIds: string[] = [],
+    clearAttachments?: () => void,
   ): Promise<"sent" | "plan" | void> {
     const composer = runtime.thread.composer;
     const typed = composer.getState().text;
     const source = withAttachments(typed, attachments);
-    const scheduleCandidate = !attachments && explicitMessage === undefined && isScheduleComposerCandidate(source);
+    const scheduleCandidate = explicitMessage === undefined && isScheduleComposerCandidate(typed);
     const running = busy || submitted.current || runtime.thread.getState().isRunning;
     if (!source.trim() || preparingNow.current || (running && !scheduleCandidate)) return;
     if (explicitMessage !== undefined && explicitMessage !== typed) return;
@@ -639,11 +643,23 @@ function InteractiveThread({
       const length = Array.from(source).length;
       if (length > FULL_DRAFT_LIMIT)
         throw new Error("초안은 최대 32,000자까지 검사할 수 있습니다.");
-      const roomForInput = () => ensureRoom(source.slice(0, 80));
+      const roomForInput = () => ensureRoom((typed || source).slice(0, 80));
       if (scheduleCandidate) {
-        const intercepted = await schedule.intercept(source, roomForInput, () => {
-          if (composer.getState().text === source) composer.setText("");
-        });
+        const intercepted = await schedule.intercept(
+          typed,
+          roomForInput,
+          () => {
+            if (composer.getState().text === typed) composer.setText("");
+            clearAttachments?.();
+          },
+          {
+            attachmentIds: attachmentFileIds,
+            onSendAsOrdinary: () => {
+              onOrdinary();
+              document.getElementById("cli-message-input")?.focus({ preventScroll: true });
+            },
+          },
+        );
         if (!intercepted) onOrdinary();
         return;
       }
@@ -1069,7 +1085,13 @@ function Composer({
   plan: InitialInputPlan | null;
   onClosePlan: () => void;
   onConfirmFragment: (index: number) => void;
-  onSubmit: (onOrdinary: () => void, explicitMessage?: string, attachments?: string) => Promise<"sent" | "plan" | void>;
+  onSubmit: (
+    onOrdinary: () => void,
+    explicitMessage?: string,
+    attachments?: string,
+    attachmentFileIds?: string[],
+    clearAttachments?: () => void,
+  ) => Promise<"sent" | "plan" | void>;
   onQueued: (run: string, comparison: CliInputComparison) => void;
   runStatus: ReactNode;
 }) {
@@ -1173,15 +1195,22 @@ function Composer({
       return;
     }
     const sending = attachments.ids;
+    const sendingFileIds = attachments.fileIds;
     const extra = attachments.text;
     // A long draft is reviewed by range, so its attachments move into the visible draft first.
-    if (extra && Array.from(withAttachments(text, extra)).length > CLI_TEXT_LIMIT) {
+    if (!localSchedule && extra && Array.from(withAttachments(text, extra)).length > CLI_TEXT_LIMIT) {
       aui.composer.setText(withAttachments(text, extra));
       attachments.removeMany(sending);
       void onSubmit(fallback.onOrdinary());
       return;
     }
-    void onSubmit(fallback.onOrdinary(), explicitMessage, extra).then((outcome) => {
+    void onSubmit(
+      fallback.onOrdinary(),
+      explicitMessage,
+      extra,
+      sendingFileIds,
+      () => attachments.removeMany(sending),
+    ).then((outcome) => {
       if (outcome) attachments.removeMany(sending);
     });
   }

@@ -293,3 +293,125 @@ it("keeps the original input and obtains a fresh preview when the first occurren
     ),
   );
 });
+
+it("loads previous-turn prompt, preselected sources, and runner choices for free-prompt schedules", async () => {
+  const post = vi.spyOn(apiClient, "post").mockImplementation(async (path: string) => {
+    if (path.endsWith("/schedule-draft-context")) {
+      return {
+        suggested_prompt: "이번 주 프로젝트 리스크를 3줄로 정리해줘",
+        prompt_from_previous_turn: true,
+        previous_turn_available: true,
+        runner_notice: "API_RUNNER_SCHEDULE_UNSUPPORTED",
+        default_engine: "claude",
+        default_model: "claude-sonnet-4-5",
+        default_effort: "medium",
+        sources: [
+          { id: "file-1", kind: "file", label: "notes.txt", detail: "현재 입력창 첨부", preselected: true },
+          { id: "rule-1", kind: "web_rule", label: "거래처 공지", detail: "https://vendor.example", preselected: false },
+        ],
+        runners: [
+          {
+            engine: "claude",
+            label: "Claude Code",
+            location: "external",
+            available: true,
+            detail: "사용자 CLI 계정",
+            destination: "Claude Code (Anthropic)",
+            model: "claude-sonnet-4-5",
+            default_effort: "medium",
+            models: [
+              { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5", efforts: ["low", "medium", "high"], default_effort: "medium" },
+            ],
+          },
+          {
+            engine: "local",
+            label: "로컬 모델",
+            location: "local",
+            available: true,
+            detail: "기기 내 모델 준비됨",
+            destination: null,
+            model: "llama3.2",
+            default_effort: null,
+            models: [{ id: "llama3.2", label: "llama3.2", efforts: [] }],
+          },
+        ],
+      };
+    }
+    if (path.endsWith("/proposals")) return { id: "prompt-prop", next_due: "2027-01-04T09:00:00Z" };
+    return null;
+  });
+
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScheduleDraft
+        room="room"
+        text="이걸 매주 월요일 오전 9시에 예약해줘"
+        recurrence={{ interval_minutes: 1440, timezone: "Asia/Seoul", at_time: "09:00", weekday: 0 }}
+        attachmentIds={["file-1"]}
+        onDone={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+
+  expect(screen.getByLabelText(/^업무/u)).toHaveValue("prompt");
+  expect(await screen.findByText("직전 채팅 요청에서 가져왔습니다.")).toBeVisible();
+  expect(screen.getByLabelText("실행할 프롬프트")).toHaveValue("이번 주 프로젝트 리스크를 3줄로 정리해줘");
+  expect(screen.getByText(/API 키 실행기는 예약 실행을 지원하지 않아/)).toBeVisible();
+  expect(screen.getByRole("checkbox", { name: /notes\.txt/ })).toBeChecked();
+
+  fireEvent.change(screen.getByLabelText("예약 이름"), { target: { value: "주간 리스크 요약" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: /Claude Code \(Anthropic\)으로 전송하는 데 동의/ }));
+  fireEvent.click(screen.getByRole("button", { name: "예약 미리보기" }));
+
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      "/workbench/conversations/room/monitors/proposals",
+      expect.objectContaining({
+        name: "주간 리스크 요약",
+        url: "",
+        prompt_engine: "claude",
+        prompt_model: "claude-sonnet-4-5",
+        prompt_effort: "medium",
+        allow_external: true,
+        external_consent_destination: "Claude Code (Anthropic)",
+        task: expect.objectContaining({
+          kind: "prompt",
+          instruction: "이번 주 프로젝트 리스크를 3줄로 정리해줘",
+          source_file_ids: ["file-1"],
+        }),
+      }),
+    ),
+  );
+});
+
+it("offers an immediate ordinary-send fallback and dismisses cleanly on Escape", () => {
+  vi.spyOn(apiClient, "post").mockResolvedValue({
+    suggested_prompt: "주간 리포트 작성",
+    prompt_from_previous_turn: false,
+    previous_turn_available: false,
+    sources: [],
+    runners: [],
+  });
+  const onCancel = vi.fn();
+  const onSendAsOrdinary = vi.fn();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScheduleDraft
+        room="room"
+        text="매주 월요일 오전 9시에 주간 리포트 작성해줘"
+        recurrence={{ interval_minutes: 1440, timezone: "Asia/Seoul", at_time: "09:00", weekday: 0 }}
+        onSendAsOrdinary={onSendAsOrdinary}
+        onDone={vi.fn()}
+        onCancel={onCancel}
+      />
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "예약이 아니라 지금 바로 질문 보내기" }));
+  expect(onCancel).toHaveBeenCalledTimes(1);
+  expect(onSendAsOrdinary).toHaveBeenCalledTimes(1);
+
+  fireEvent.keyDown(screen.getByRole("region", { name: "예약 제안" }), { key: "Escape" });
+  expect(onCancel).toHaveBeenCalledTimes(2);
+});

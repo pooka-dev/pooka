@@ -68,7 +68,7 @@ const allowed = {
     `${room}/documents/workbooks/${uuid}/edits`,
     `${runs}/${uuid}/(?:preview|propose|correct|approve|reject|execute|restore)`,
     monitors,
-    `${monitors}/(?:preview|search|schedule-detection|proposals)`,
+    `${monitors}/(?:preview|search|schedule-detection|schedule-draft-context|proposals)`,
     `${monitors}/proposals/${uuid}/confirm`,
     `${monitors}/${uuid}/(?:run|resume|confirm|skip|cancel)`,
     `${monitors}/${uuid}/runs/${uuid}/(?:consent|notice-review)`,

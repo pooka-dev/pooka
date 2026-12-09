@@ -12,9 +12,15 @@ import { Textarea } from "@/components/ui/textarea";
 import { apiClient } from "@/lib/api-client";
 import { emptyNoticeScope, NoticeUpload, NoticeScopeFields, NoticeScopeSummary } from "./notice-scope";
 import { formatRunTime } from "./monitor-status";
-import type { ScheduleTaskKind } from "@/lib/schedule/contract";
+import type {
+  PromptEngine,
+  ScheduleDraftContextRead,
+  ScheduleTaskKind,
+} from "@/lib/schedule/contract";
 import {
   Notice,
+  checkboxClass,
+  disclosureClass,
   fieldClass,
   hintClass,
   roomPath,
@@ -37,6 +43,7 @@ type Intent = {
 };
 
 const labels: Record<ScheduleTaskKind, string> = {
+  prompt: "AI 프롬프트 실행",
   web: "웹 페이지 확인",
   reminder: "고정 알림",
   checklist: "체크리스트",
@@ -44,6 +51,14 @@ const labels: Record<ScheduleTaskKind, string> = {
   summary: "방 자료 요약",
   modify: "XLSX 변경 초안",
 };
+const promptEngineFallbacks: Record<PromptEngine, { label: string; destination: string | null }> = {
+  claude: { label: "Claude Code", destination: "Claude Code (Anthropic)" },
+  codex: { label: "Codex CLI", destination: "Codex (OpenAI)" },
+  agy: { label: "Antigravity CLI", destination: "Antigravity CLI (Google)" },
+  local: { label: "로컬 모델", destination: null },
+};
+const webCue = /페이지|사이트|포털|거래처\s*(?:공지|알림)/u;
+const roomMaterialCue = /첨부|자료|체크리스트|문서/u;
 const days = ["월", "화", "수", "목", "금", "토", "일"];
 const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 const reservation =
@@ -116,7 +131,10 @@ function isRecurringRequest(row: string): boolean {
   );
 }
 
+const referentialPrefix = /^(?:이걸|이것을|방금\s*(?:요청|한\s*거|작업|내용)|위\s*(?:작업|요청|내용)|직전\s*(?:요청|작업))(?:\s|$)/u;
+
 function isRecurringReminder(row: string): boolean {
+  if (referentialPrefix.test(row) && !/알림|알람/u.test(row)) return false;
   const cadence = recurringPrefix.exec(row);
   if (!cadence) return false;
   const task = row.slice(cadence[0].length).replace(clockPrefix, "").trim();
@@ -124,6 +142,7 @@ function isRecurringReminder(row: string): boolean {
     /(?:이\s*방|여기)(?:에|로)/u.test(task) &&
     /공지|안내|메시지|메모|알림/u.test(task) &&
     /(?:올려|게시해|남겨)\s*(?:줘|주세요|줄래요)[.!?。]*$/u.test(task);
+  if (/^예약해\s*(?:줘|주세요|줄래요)[.!?。]*$/u.test(task)) return false;
   return (
     roomPost || reminderCommand.test(task) || alarmDelivery.test(task) || eventReminder.test(task)
   );
@@ -154,21 +173,32 @@ function taskKind(text: string): ScheduleTaskKind {
   const request = text.normalize("NFKC").trim();
   if (alarmReservation.test(request) || isRecurringReminder(request)) return "reminder";
   if (/수정|고쳐|셀 .+바꿔/u.test(text)) return "modify";
-  if (/요약/u.test(text)) return "summary";
-  if (/검토/u.test(text)) return "review";
+  if (roomMaterialCue.test(text) && /요약/u.test(text)) return "summary";
+  if (roomMaterialCue.test(text) && /검토/u.test(text)) return "review";
   if (/체크리스트(?:를)?\s*예약/u.test(text)) return "checklist";
-  return "web";
+  if (webCue.test(text)) return "web";
+  return "prompt";
 }
 
 interface DraftProps {
   room: string;
   text?: string;
   recurrence?: Recurrence;
+  attachmentIds?: string[];
+  onSendAsOrdinary?: () => void;
   onDone: () => void;
   onCancel: () => void;
 }
 
-export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }: DraftProps) {
+export function ScheduleDraft({
+  room,
+  text = "",
+  recurrence,
+  attachmentIds,
+  onSendAsOrdinary,
+  onDone,
+  onCancel,
+}: DraftProps) {
   const ui = useWorkspaceText();
   const path = "/workbench/" + roomPath(room) + "/monitors";
   const formId = useId();
@@ -176,6 +206,17 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
   const [kind, setKind] = useState<ScheduleTaskKind>(() => taskKind(text));
   const [name, setName] = useState("");
   const [instruction, setInstruction] = useState(text);
+  const instructionEdited = useRef(false);
+  const [draftContext, setDraftContext] = useState<ScheduleDraftContextRead>();
+  const [contextLoading, setContextLoading] = useState(false);
+  const [contextError, setContextError] = useState<unknown>();
+  const contextLoaded = useRef(false);
+  const [promptEngine, setPromptEngine] = useState<PromptEngine>("claude");
+  const [promptModel, setPromptModel] = useState("");
+  const [promptEffort, setPromptEffort] = useState("");
+  const [allowExternalPrompt, setAllowExternalPrompt] = useState(false);
+  const [selectedFileIds, setSelectedFileIds] = useState<string[]>([]);
+  const [selectedWebRuleIds, setSelectedWebRuleIds] = useState<string[]>([]);
   const [itemText, setItemText] = useState("");
   const items = itemText
     .split(/\r?\n/u)
@@ -202,10 +243,61 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
   const [valueType, setValueType] = useState("text");
   const [value, setValue] = useState("");
   const [proposal, setProposal] = useState<Proposal>();
+  const sectionRef = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const dismissRef = useRef<() => void>(() => {});
   useEffect(() => {
     heading.current?.focus();
   }, [proposal?.id]);
+  useEffect(() => {
+    const node = sectionRef.current;
+    if (!node) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        dismissRef.current();
+      }
+    };
+    node.addEventListener("keydown", onKeyDown);
+    return () => node.removeEventListener("keydown", onKeyDown);
+  }, []);
+  useEffect(() => {
+    if (kind !== "prompt" || contextLoaded.current) return;
+    contextLoaded.current = true;
+    let active = true;
+    setContextLoading(true);
+    setContextError(undefined);
+    void apiClient
+      .post<ScheduleDraftContextRead>(path + "/schedule-draft-context", {
+        text: text.trim() || "예약",
+        attachment_ids: attachmentIds ?? [],
+      })
+      .then((ctx) => {
+        if (!active || !ctx) return;
+        setDraftContext(ctx);
+        if (!instructionEdited.current && ctx.suggested_prompt) {
+          setInstruction(ctx.suggested_prompt);
+        }
+        const preselected = (ctx.sources ?? [])
+          .filter((item) => item.kind === "file" && item.preselected)
+          .slice(0, 5)
+          .map((item) => item.id);
+        if (preselected.length) setSelectedFileIds(preselected);
+        if (ctx.default_engine) setPromptEngine(ctx.default_engine);
+        setPromptModel(ctx.default_model ?? "");
+        setPromptEffort(ctx.default_effort ?? "");
+        setAllowExternalPrompt(false);
+      })
+      .catch((reason) => {
+        if (active) setContextError(reason);
+      })
+      .finally(() => {
+        if (active) setContextLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [kind, path, text, attachmentIds]);
   const [error, setError] = useState<unknown>();
   const requiresFreshPreview = error instanceof Error && "status" in error && error.status === 409;
   const lock = useRef(false);
@@ -222,6 +314,59 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
     needsSource,
   );
   const timezone = recurrence?.timezone ?? zone();
+  const promptRunners = draftContext?.runners ?? [];
+  const selectedRunner = promptRunners.find((item) => item.engine === promptEngine);
+  const promptExternal = promptEngine !== "local";
+  const promptDestination =
+    selectedRunner?.destination ?? promptEngineFallbacks[promptEngine].destination;
+  const promptModels = selectedRunner?.models ?? [];
+  const selectedPromptModel =
+    promptModels.find((item) => item.id === promptModel) ?? promptModels[0];
+  const promptEfforts = promptEngine === "local" ? [] : (selectedPromptModel?.efforts ?? []);
+
+  function handlePromptEngineChange(next: PromptEngine) {
+    setPromptEngine(next);
+    setAllowExternalPrompt(false);
+    const runner = promptRunners.find((item) => item.engine === next);
+    const nextModel = runner?.model ?? runner?.models[0]?.id ?? "";
+    const modelObj = runner?.models.find((item) => item.id === nextModel) ?? runner?.models[0];
+    setPromptModel(nextModel);
+    setPromptEffort(
+      next === "local"
+        ? ""
+        : (runner?.default_effort ?? modelObj?.default_effort ?? modelObj?.efforts[0] ?? ""),
+    );
+  }
+
+  function handlePromptModelChange(nextModel: string) {
+    setPromptModel(nextModel);
+    const modelObj = promptModels.find((item) => item.id === nextModel);
+    if (modelObj && promptEffort && !modelObj.efforts.includes(promptEffort)) {
+      setPromptEffort(modelObj.default_effort ?? modelObj.efforts[0] ?? "");
+    } else if (modelObj && !promptEffort) {
+      setPromptEffort(modelObj.default_effort ?? modelObj.efforts[0] ?? "");
+    }
+  }
+
+  function toggleSourceFile(id: string) {
+    setSelectedFileIds((prev) =>
+      prev.includes(id)
+        ? prev.filter((item) => item !== id)
+        : prev.length < 5
+          ? [...prev, id]
+          : prev,
+    );
+  }
+
+  function toggleWebRule(id: string) {
+    setSelectedWebRuleIds((prev) =>
+      prev.includes(id)
+        ? prev.filter((item) => item !== id)
+        : prev.length < 3
+          ? [...prev, id]
+          : prev,
+    );
+  }
 
   async function act(operation: () => Promise<void>) {
     if (lock.current) return;
@@ -255,6 +400,34 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
         parsed = value === "true";
       } else if (valueType === "empty") {
         parsed = null;
+      }
+      if (kind === "prompt" && promptExternal && !allowExternalPrompt) {
+        throw new Error("외부 실행기 전송 동의를 확인하세요.");
+      }
+      if (kind === "prompt") {
+        setProposal(
+          await apiClient.post<Proposal>(path + "/proposals", {
+            name: name.trim(),
+            url: "",
+            prompt_engine: promptEngine,
+            prompt_model: promptModel || null,
+            prompt_effort: promptEngine === "local" ? null : promptEffort || null,
+            allow_external: promptExternal && allowExternalPrompt,
+            external_consent_destination:
+              promptExternal && allowExternalPrompt ? promptDestination : null,
+            interval_minutes: period === "interval" ? minutes : 1440,
+            timezone,
+            at_time: period === "clock" ? time : null,
+            weekday: period === "clock" && day ? Number(day) : null,
+            task: {
+              kind: "prompt",
+              instruction: instruction.trim(),
+              ...(selectedFileIds.length ? { source_file_ids: selectedFileIds } : {}),
+              ...(selectedWebRuleIds.length ? { monitor_rule_ids: selectedWebRuleIds } : {}),
+            },
+          }),
+        );
+        return;
       }
       setProposal(
         await apiClient.post<Proposal>(path + "/proposals", {
@@ -293,9 +466,16 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
       else onCancel();
     });
   }
+  dismissRef.current = () => {
+    if (!busy) void dismissDraft(false);
+  };
 
   return (
-    <section className={sectionClass} aria-label={ui("예약 제안")}>
+    <section
+      ref={sectionRef}
+      className={sectionClass}
+      aria-label={ui("예약 제안")}
+    >
       <h3 ref={heading} tabIndex={-1} className="text-body font-semibold">
         {proposal ? ui("예약 내용 확인") : ui("새 예약 제안")}
       </h3>
@@ -329,6 +509,37 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
             <p className="text-body break-words whitespace-pre-wrap">{instruction}</p>
           )}
           {extractive && <p className="text-body">{extraction} {ui("결과는 이 방에 남습니다.")}</p>}
+          {kind === "prompt" && (
+            <>
+              <p className={hintClass}>
+                {selectedRunner?.label ?? promptEngineFallbacks[promptEngine].label}
+                {promptModel ? ` · ${promptModel}` : ""}
+                {promptEngine !== "local" && promptEffort ? ` · ${promptEffort}` : ""}
+                {" · "}
+                {promptExternal
+                  ? ui("규칙 시간대의 오늘, 가명처리한 프롬프트를 {0}으로 전송합니다.", [
+                      promptDestination ?? "",
+                    ])
+                  : ui("로컬 모델 · 기기 내 처리")}
+              </p>
+              {(selectedFileIds.length > 0 || selectedWebRuleIds.length > 0) && (
+                <p className={hintClass}>
+                  {ui("첨부 자료")}{" "}
+                  {[
+                    ...selectedFileIds.map(
+                      (id) => draftContext?.sources.find((s) => s.id === id)?.label ?? id,
+                    ),
+                    ...selectedWebRuleIds.map(
+                      (id) => draftContext?.sources.find((s) => s.id === id)?.label ?? id,
+                    ),
+                  ].join(", ")}
+                </p>
+              )}
+              <p className={hintClass}>
+                {ui("결과는 이 방의 예약 결과로만 남으며 CLI 대화 이력에 섞이지 않습니다.")}
+              </p>
+            </>
+          )}
           {kind === "web" && <p className={hintClass}>{browser === "chrome" ? "Chrome" : "ego lite"} · {url} · {ui(skipCaptcha ? "CAPTCHA가 나타나면 이번 회차를 건너뜁니다." : "CAPTCHA가 나타나면 직접 풀 때까지 기다립니다.")}</p>}
           {kind === "web" && <p className={hintClass}>{ui("포털 접근과 로그인은 실행 시 확인합니다. 기본 비교는 기기에서 처리합니다.")}</p>}
           {needsSource && !effective && (
@@ -412,15 +623,197 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
               </p>
             </div>
           ) : (
-            <label className={fieldClass}>
-              {kind === "reminder" ? ui("알림 내용") : ui("예약 메모")}
-              <Textarea
-                value={instruction}
-                required
-                maxLength={2048}
-                onChange={(event) => setInstruction(event.target.value)}
-              />
-            </label>
+            <div className="space-y-1">
+              <label className={fieldClass} htmlFor={formId + "-instruction"}>
+                {kind === "prompt"
+                  ? ui("실행할 프롬프트")
+                  : kind === "reminder"
+                    ? ui("알림 내용")
+                    : ui("예약 메모")}
+                <Textarea
+                  id={formId + "-instruction"}
+                  value={instruction}
+                  rows={kind === "prompt" ? 4 : 3}
+                  required
+                  maxLength={kind === "prompt" ? 8000 : 2048}
+                  onChange={(event) => {
+                    instructionEdited.current = true;
+                    setInstruction(event.target.value);
+                  }}
+                />
+              </label>
+              {kind === "prompt" && draftContext?.prompt_from_previous_turn && (
+                <p role="status" className={hintClass}>
+                  {ui("직전 채팅 요청에서 가져왔습니다.")}
+                </p>
+              )}
+            </div>
+          )}
+          {kind === "prompt" && (
+            <div className="space-y-3">
+              {contextLoading && (
+                <p className={hintClass}>{ui("실행기와 방 자료를 확인하는 중…")}</p>
+              )}
+              <Notice error={contextError} />
+              {draftContext?.runner_notice === "API_RUNNER_SCHEDULE_UNSUPPORTED" && (
+                <p role="status" className="text-meta text-status-warning">
+                  {ui("API 키 실행기는 예약 실행을 지원하지 않아 CLI 또는 로컬 모델로 실행합니다.")}
+                </p>
+              )}
+              <label className={fieldClass} htmlFor={formId + "-prompt-engine"}>
+                {ui("프롬프트 실행기")}
+                <select
+                  id={formId + "-prompt-engine"}
+                  className={selectClass}
+                  value={promptEngine}
+                  onChange={(event) => handlePromptEngineChange(event.target.value as PromptEngine)}
+                >
+                  {(promptRunners.length
+                    ? promptRunners
+                    : (["claude", "codex", "agy", "local"] as PromptEngine[]).map((engine) => ({
+                        engine,
+                        label: promptEngineFallbacks[engine].label,
+                        location: engine === "local" ? ("local" as const) : ("external" as const),
+                        available: true,
+                        detail: "",
+                        destination: promptEngineFallbacks[engine].destination,
+                        model: null,
+                        models: [],
+                        default_effort: null,
+                      }))
+                  ).map((runner) => (
+                    <option key={runner.engine} value={runner.engine}>
+                      {runner.label}
+                      {runner.location === "local" ? ` (${ui("기기 내")})` : ""}
+                      {!runner.available ? ` · ${ui("연결 필요")}` : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {selectedRunner && !selectedRunner.available && (
+                <p className="text-meta text-status-warning">{selectedRunner.detail}</p>
+              )}
+              {promptModels.length > 0 && (
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
+                  <label className={fieldClass} htmlFor={formId + "-prompt-model"}>
+                    {ui("모델")}
+                    <select
+                      id={formId + "-prompt-model"}
+                      className={selectClass}
+                      value={promptModel}
+                      onChange={(event) => handlePromptModelChange(event.target.value)}
+                    >
+                      {promptModels.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {promptEfforts.length > 0 && (
+                    <label className={fieldClass} htmlFor={formId + "-prompt-effort"}>
+                      {ui("노력 수준")}
+                      <select
+                        id={formId + "-prompt-effort"}
+                        className={selectClass}
+                        value={promptEffort}
+                        onChange={(event) => setPromptEffort(event.target.value)}
+                      >
+                        {promptEfforts.map((level) => (
+                          <option key={level} value={level}>
+                            {level}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
+              )}
+              {draftContext && draftContext.sources.length > 0 && (
+                <details
+                  open={selectedFileIds.length > 0 || selectedWebRuleIds.length > 0}
+                  className="rounded-md border p-2"
+                >
+                  <summary className={disclosureClass}>
+                    {ui("함께 참고할 이 방의 자료")} ({selectedFileIds.length + selectedWebRuleIds.length})
+                  </summary>
+                  <div className="mt-2 space-y-2">
+                    {draftContext.sources.map((item) => {
+                      const checked =
+                        item.kind === "file"
+                          ? selectedFileIds.includes(item.id)
+                          : selectedWebRuleIds.includes(item.id);
+                      const disabled =
+                        !checked &&
+                        (item.kind === "file"
+                          ? selectedFileIds.length >= 5
+                          : selectedWebRuleIds.length >= 3);
+                      const checkboxId = `${formId}-src-${item.id}`;
+                      return (
+                        <label
+                          key={item.id}
+                          htmlFor={checkboxId}
+                          className="text-body flex items-start gap-2"
+                        >
+                          <input
+                            id={checkboxId}
+                            type="checkbox"
+                            className={checkboxClass}
+                            checked={checked}
+                            disabled={disabled}
+                            onChange={() =>
+                              item.kind === "file"
+                                ? toggleSourceFile(item.id)
+                                : toggleWebRule(item.id)
+                            }
+                          />
+                          <span className="min-w-0 wrap-anywhere">
+                            {item.label}
+                            {item.detail && (
+                              <span className="text-meta text-muted-foreground block">
+                                {item.kind === "web_rule"
+                                  ? `${ui("최신 저장 스냅샷 재사용")} · ${item.detail}`
+                                  : ui(item.detail)}
+                              </span>
+                            )}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </details>
+              )}
+              {promptExternal ? (
+                <div className="space-y-1">
+                  <label
+                    htmlFor={formId + "-prompt-consent"}
+                    className="text-body flex items-start gap-2"
+                  >
+                    <input
+                      id={formId + "-prompt-consent"}
+                      type="checkbox"
+                      required
+                      className={checkboxClass}
+                      checked={allowExternalPrompt}
+                      onChange={(event) => setAllowExternalPrompt(event.target.checked)}
+                    />
+                    {ui(
+                      "규칙 시간대의 오늘, 가명처리한 프롬프트와 선택한 자료를 {0}으로 전송하는 데 동의합니다.",
+                      [promptDestination ?? ""],
+                    )}
+                  </label>
+                  <p className={hintClass}>
+                    {ui(
+                      "개인정보는 기기에서 가명처리되며, 검증된 NER 프로필이 없으면 문장형 프롬프트는 외부 전송을 중단합니다. 결과는 이 방의 예약 결과로만 남습니다.",
+                    )}
+                  </p>
+                </div>
+              ) : (
+                <p className={hintClass}>
+                  {ui("로컬 모델은 기기 내에서만 실행되며 외부로 전송되지 않습니다.")}
+                </p>
+              )}
+            </div>
           )}
           {kind === "web" && (
             <label className={fieldClass} htmlFor={formId + "-url"}>{ui("페이지 URL")}
@@ -612,9 +1005,22 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
             </div>
           )}
           <p className={hintClass}>{timezone}</p>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button type="submit" size="decision" disabled={busy}>{ui("예약 미리보기")}
             </Button>
+            {onSendAsOrdinary && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  onCancel();
+                  onSendAsOrdinary();
+                }}
+              >
+                {ui("예약이 아니라 지금 바로 질문 보내기")}
+              </Button>
+            )}
             <Button
               type="button"
               variant="ghost"
@@ -660,6 +1066,8 @@ export function useScheduleComposer() {
     room: string;
     text: string;
     recurrence?: Recurrence;
+    attachmentIds?: string[];
+    onSendAsOrdinary?: () => void;
     version: number;
     clearConfirmedInput: () => void;
   }>();
@@ -677,6 +1085,10 @@ export function useScheduleComposer() {
       text: string,
       ensureRoom: () => Promise<string>,
       clearConfirmedInput: () => void,
+      options?: {
+        attachmentIds?: string[];
+        onSendAsOrdinary?: () => void;
+      },
     ): Promise<boolean> {
       if (!isScheduleComposerCandidate(text)) return false;
       if (draft) {
@@ -703,6 +1115,8 @@ export function useScheduleComposer() {
             room,
             text,
             recurrence: reply.recurrence ?? undefined,
+            attachmentIds: options?.attachmentIds,
+            onSendAsOrdinary: options?.onSendAsOrdinary,
             version,
             clearConfirmedInput,
           });
@@ -720,7 +1134,12 @@ export function useScheduleComposer() {
               room={draft.room}
               text={draft.text}
               recurrence={draft.recurrence}
-              onCancel={() => setDraft(undefined)}
+              attachmentIds={draft.attachmentIds}
+              onSendAsOrdinary={draft.onSendAsOrdinary}
+              onCancel={() => {
+                setDraft(undefined);
+                document.getElementById("cli-message-input")?.focus({ preventScroll: true });
+              }}
               onDone={() => {
                 if (draft.version !== draftVersion.current) return;
                 draft.clearConfirmedInput();

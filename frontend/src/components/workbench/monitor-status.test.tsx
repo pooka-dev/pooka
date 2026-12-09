@@ -15,6 +15,10 @@ const blocked = [
   "RULES_ONLY_FREE_TEXT",
   "SUMMARY_LEASE_SHORT",
   "SUMMARY_REVOKED",
+  "RUNNER_UNAVAILABLE",
+  "PROMPT_REVOKED",
+  "PROMPT_LEASE_SHORT",
+  "PROMPT_FAILED",
 ];
 
 it.each(blocked)("labels %s and says what to do next", (code) => {
@@ -168,4 +172,62 @@ it("reopens the requested notice occurrence, registers its cited file and rechec
   fireEvent.click(screen.getByRole("button",{name:"이 회차 다시 준비"}));
   await waitFor(()=>expect(post).toHaveBeenCalledWith(root+"/rule/runs/held/notice-review",{version:"original-version",choices:{}}));
   expect(get.mock.calls.map(([path])=>path)).not.toContain(root+"/rule/history");
+});
+
+it("grants daily external consent for a blocked prompt schedule using prompt_engine", async () => {
+  const root = "/workbench/conversations/room/monitors";
+  const rule = {
+    id: "prompt-rule",
+    name: "주간 AI 보고",
+    url: "",
+    selector: "main",
+    interval_minutes: 1440,
+    timezone: "Asia/Seoul",
+    enabled: true,
+    next_due: null,
+    missed_count: 0,
+    last_status: "EXTERNAL_CONSENT_REQUIRED",
+    active_id: null,
+    summary_engine: "diff",
+    prompt_engine: "claude",
+    prompt_model: "claude-sonnet-4-5",
+    allow_external: true,
+    task: { kind: "prompt", instruction: "이번 주 핵심 이슈를 요약해줘" },
+  };
+  vi.spyOn(apiClient, "get").mockImplementation(async (path: string) => {
+    if (path === root) return [rule];
+    if (path === root + "/external-destinations") {
+      return { claude: "Claude Code (Anthropic)", codex: "Codex (OpenAI)" };
+    }
+    return [];
+  });
+  const post = vi.spyOn(apiClient, "post").mockResolvedValue({});
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MonitorPanel
+        roomId="room"
+        target={{
+          kind: "consent",
+          room_id: "room",
+          room_title: null,
+          run_id: "blocked-run",
+          rule_id: "prompt-rule",
+          title: "주간 AI 보고",
+          occurred_at: "2026-12-09T00:00:00Z",
+        }}
+        onOpenDocument={vi.fn()}
+        onUseSource={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  const allowButton = await screen.findByRole("button", { name: "오늘 외부 전송 허용" });
+  await waitFor(() => expect(allowButton).toBeEnabled());
+  fireEvent.click(allowButton);
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(root + "/prompt-rule/runs/blocked-run/consent", {
+      destination: "Claude Code (Anthropic)",
+      engine: "claude",
+      timezone: "Asia/Seoul",
+    }),
+  );
 });

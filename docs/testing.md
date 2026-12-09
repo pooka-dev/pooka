@@ -259,6 +259,8 @@ A second launch used the same hardware, another empty profile and the same authe
 
 With the new **화면 메모리 해제** tray action, the packaged chat and account were first verified in another empty temporary profile. The native menu confirmation released the renderer and Node service. The sampler confirmed that Python stayed alive, then took 16 observations at one-second intervals across 15.05 seconds. Median RSS was **561.4 MiB**, peak **577.3 MiB**, and the last sample was 476.0 MiB. At the peak, Python used 261.6 MiB, Electron main used 165.4 MiB and two helpers used 93.9 and 56.4 MiB. Both this reduced mode and the normal hidden-window measurements exceeded the 300 MB target on this Mac.
 
+Subsequent memory-hardening changes (lazy imports verified by `backend/tests/test_startup_imports.py`, one-shot out-of-process Alembic migrations, isolated idle-exiting CPU NER worker `ner_worker.py`, `NODE_OPTIONS=--max-old-space-size=192` for Next.js, session cache clearing on hide/unload, and an opt-in 15-minute auto-unload tray toggle) reduced backend `import app.main` RSS from **258.52 MiB (5,944 modules)** to **122.94 MiB (1,048 modules)** (-52.4%). Re-measuring the full packaged Electron process tree on macOS and Windows 8 GB remains part of the next release-candidate sign-off.
+
 ## 에이전트 파이프라인 검증
 
 [파이프라인 사양](specs/agent-pipeline.md)의 경계는 합성 입력, 권한이 분리된 평가 앱과 제품 경로에서 확인한다. `[RED]`는 코퍼스 또는 pytest·담당 작업에 연결하는 우선 검증 항목이고, `[회귀]`는 기존 동작을 보호하는 사례다. 표의 ID는 테스트에서 직접 읽는다. 실제 입력 파일과 명령은 [v1 코퍼스](../backend/evals/corpus/README.md)에 있다.
