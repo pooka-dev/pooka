@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError
@@ -11,11 +11,14 @@ from app.db.models.chat_file import ChatFile
 from app.db.models.conversation import Conversation, Message
 from app.db.models.monitor import MonitorRule, MonitorRun
 from app.repositories.monitor import lock_rule_for_run
+from app.services import storage_budget
 from app.services.file_upload import FileUploadService
 from app.services.monitoring import scope
 from app.services.monitoring.browser import Capture
 from app.services.monitoring.screenshot import SCREENSHOT_TTL
 from app.services.storage_budget import StorageFull
+
+_MAX_SCREENSHOT_TOTAL_BYTES = 100 * 1024 * 1024
 
 
 async def _store_visit_screenshot(
@@ -33,6 +36,21 @@ async def _store_visit_screenshot(
         run.screenshot_status = "REDACTION_FAILED"
         return
     if not screenshot_png:
+        return
+    # Dedicated screenshot ceiling (max 25% of storage limit, capped at 100 MiB) prevents visit
+    # images from consuming the quota reserved for text snapshots and documents (ADR 0006 D3).
+    budget = storage_budget.usage()
+    screenshot_cap = min(_MAX_SCREENSHOT_TOTAL_BYTES, budget["limit_bytes"] // 4)
+    used_screenshots = int(
+        await db.scalar(
+            select(func.coalesce(func.sum(ChatFile.size), 0)).where(
+                ChatFile.file_type == "monitor_screenshot"
+            )
+        )
+        or 0
+    )
+    if used_screenshots + len(screenshot_png) > screenshot_cap:
+        run.screenshot_status = "STORAGE_FULL"
         return
     try:
         saved = await FileUploadService(db).save_file(
@@ -105,9 +123,8 @@ async def publish(
     if not owner:
         raise NotFoundError()
     if comparison.kind == "unchanged":
-        await _store_visit_screenshot(
-            db, owner, rule, run, screenshot_png, screenshot_status, now
-        )
+        # Skip screenshot persistence on unchanged runs so high-frequency monitors cannot exhaust
+        # local storage with identical frames (ADR 0006 Decision 3).
         rule.last_status = run.status = "SKIPPED_NO_CHANGE"
         return
     label = "기준 페이지 저장" if previous is None else "페이지 변경 감지"

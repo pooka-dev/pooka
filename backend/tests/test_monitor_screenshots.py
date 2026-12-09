@@ -19,14 +19,17 @@ from app.main import app
 from app.schemas.monitor import MonitorInput
 from app.services.conversation import ConversationService
 from app.services.file_storage import get_file_storage
+from app.services.monitoring import screenshot as screenshot_mod
 from app.services.monitoring import service
 from app.services.monitoring.browser import Capture
 from app.services.monitoring.screenshot import SCREENSHOT_TTL, redact_visit_screenshot
 from app.services.protected_runtime.privacy import ProtectionError
-from app.services.storage_budget import set_limit
+from app.services.storage_budget import set_limit, usage
 
 
-def _sample_png(width: int = 200, height: int = 100, color: tuple[int, int, int] = (240, 240, 240)) -> bytes:
+def _sample_png(
+    width: int = 200, height: int = 100, color: tuple[int, int, int] = (240, 240, 240)
+) -> bytes:
     buf = io.BytesIO()
     img = Image.new("RGB", (width, height), color)
     img.save(buf, format="PNG")
@@ -74,7 +77,10 @@ async def screenshot_env(
         await engine.dispose()
 
 
-def test_redact_visit_screenshot_masks_cross_node_pii_and_opaque_media() -> None:
+def test_redact_visit_screenshot_masks_cross_node_pii_and_opaque_media(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(screenshot_mod, "active_profile", lambda: (object(), "verified"))
     raw = _sample_png(200, 100)
     # Cross-node phone number split across adjacent inline spans with gap="" + an embedded image.
     meta = {
@@ -90,9 +96,7 @@ def test_redact_visit_screenshot_masks_cross_node_pii_and_opaque_media() -> None
         ],
         "opaqueRects": [[10, 50, 80, 40]],
     }
-    redacted = redact_visit_screenshot(
-        raw, "납품일 010-1234-5678 확인", meta, terms={}, aliases={}
-    )
+    redacted = redact_visit_screenshot(raw, "납품일 010-1234-5678 확인", meta, terms={}, aliases={})
     with Image.open(io.BytesIO(redacted)) as out:
         assert out.format == "PNG"
         # Public text region stays light gray.
@@ -103,6 +107,56 @@ def test_redact_visit_screenshot_masks_cross_node_pii_and_opaque_media() -> None
         assert out.getpixel((110, 18)) == (17, 17, 17)
         # Opaque embedded media box is masked dark.
         assert out.getpixel((40, 70)) == (17, 17, 17)
+
+
+def test_redact_visit_screenshot_fails_closed_on_missing_ner_scale_mismatch_and_bad_rects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = _sample_png(200, 100)
+    valid_meta = {
+        "width": 200,
+        "height": 100,
+        "visibleText": "담당자 김철수 공지",
+        "segments": [
+            {"text": "담당자", "gap": "", "rects": [[10, 10, 40, 16]]},
+            {"text": "김철수", "gap": " ", "rects": [[55, 10, 40, 16]]},
+            {"text": "공지", "gap": " ", "rects": [[100, 10, 40, 16]]},
+        ],
+        "opaqueRects": [],
+    }
+    # H12: Free text without a verified NER profile fails closed instead of claiming redaction.
+    monkeypatch.setattr(screenshot_mod, "active_profile", lambda: (None, ""))
+    with pytest.raises(ProtectionError):
+        redact_visit_screenshot(raw, "담당자 김철수 공지", valid_meta, terms={}, aliases={})
+
+    monkeypatch.setattr(screenshot_mod, "active_profile", lambda: (object(), "verified"))
+    # C4: Non-uniform / viewport-clamped scaling fails closed instead of shifting redaction boxes.
+    skewed_meta = {**valid_meta, "height": 300}
+    with pytest.raises(ProtectionError):
+        redact_visit_screenshot(raw, "담당자 김철수 공지", skewed_meta, terms={}, aliases={})
+
+    # M3: Empty rects or non-finite coordinates fail closed.
+    empty_rects_meta = {
+        **valid_meta,
+        "segments": [
+            {"text": "담당자", "gap": "", "rects": []},
+            {"text": "김철수", "gap": " ", "rects": [[55, 10, 40, 16]]},
+            {"text": "공지", "gap": " ", "rects": [[100, 10, 40, 16]]},
+        ],
+    }
+    with pytest.raises(ProtectionError):
+        redact_visit_screenshot(raw, "담당자 김철수 공지", empty_rects_meta, terms={}, aliases={})
+
+    nan_rects_meta = {
+        **valid_meta,
+        "segments": [
+            {"text": "담당자", "gap": "", "rects": [[float("nan"), 10, 40, 16]]},
+            {"text": "김철수", "gap": " ", "rects": [[55, 10, 40, 16]]},
+            {"text": "공지", "gap": " ", "rects": [[100, 10, 40, 16]]},
+        ],
+    }
+    with pytest.raises(ProtectionError):
+        redact_visit_screenshot(raw, "담당자 김철수 공지", nan_rects_meta, terms={}, aliases={})
 
 
 def test_redact_visit_screenshot_fails_closed_on_missing_visible_text() -> None:
@@ -159,19 +213,23 @@ async def test_visit_screenshot_lifecycle_quota_expiry_and_deletion(screenshot_e
         path1 = get_file_storage().get_full_path(file1.storage_path)
         assert path1 and path1.is_file()
 
-    # Owner can fetch PNG with no-store; other user gets 404.
+    # Owner can fetch PNG via monitor route with no-store; /files/{id} blocks monitor_screenshot (M1).
     resp = await client.get(f"/api/v1/conversations/{room.id}/monitors/runs/{run_auth}/screenshot")
     assert resp.status_code == 200
     assert resp.headers["content-type"] == "image/png"
     assert "no-store" in resp.headers["cache-control"]
     assert resp.content == redacted_png
+    assert (await client.get(f"/api/v1/files/{file1.id}")).status_code == 404
+    assert (await client.get(f"/api/v1/files/{file1.id}/info")).status_code == 404
 
     current["user"] = other
-    denied = await client.get(f"/api/v1/conversations/{room.id}/monitors/runs/{run_auth}/screenshot")
+    denied = await client.get(
+        f"/api/v1/conversations/{room.id}/monitors/runs/{run_auth}/screenshot"
+    )
     assert denied.status_code == 404
     current["user"] = owner
 
-    # 3. SKIPPED_NO_CHANGE also retains visit screenshot and REDACTION_FAILED writes 0 bytes.
+    # 3. SKIPPED_NO_CHANGE does NOT store duplicate screenshots (H11 quota protection).
     async with factory.begin() as db:
         cur = await service.get_rule(db, room.id, rule.id)
         await service.act(db, cur, "run")
@@ -188,43 +246,74 @@ async def test_visit_screenshot_lifecycle_quota_expiry_and_deletion(screenshot_e
         )
         same_row = await db.get(MonitorRun, run_same)
         assert same_row.status == "SKIPPED_NO_CHANGE"
-        assert same_row.screenshot_status == "SAVED"
-        same_file = await db.get(ChatFile, same_row.screenshot_file_id)
-        same_path = get_file_storage().get_full_path(same_file.storage_path)
-        assert same_path and same_path.is_file()
-
-    # 4. Manual DELETE removes screenshot file on disk and marks DELETED.
-    deleted = await client.delete(
-        f"/api/v1/conversations/{room.id}/monitors/runs/{run_same}/screenshot"
-    )
-    assert deleted.status_code == 204
-    assert not same_path.exists()
-    async with factory.begin() as db:
-        same_row = await db.get(MonitorRun, run_same)
         assert same_row.screenshot_file_id is None
-        assert same_row.screenshot_status == "DELETED"
+        assert same_row.screenshot_status is None
 
-    # 5. StorageFull during screenshot save preserves text snapshot (SKIPPED_NO_CHANGE) & sets STORAGE_FULL.
-    set_limit(1)
+    # 4. CHANGED saves a new visit screenshot, and manual DELETE removes it and marks DELETED.
     async with factory.begin() as db:
         cur = await service.get_rule(db, room.id, rule.id)
         await service.act(db, cur, "run")
-        run_full = cur.active_id
+        run_changed = cur.active_id
     async with factory.begin() as db:
         await service.claim_job(db, now)
     async with factory.begin() as db:
         await service.publish(
             db,
-            run_full,
-            Capture("COLLECTED", "납품 공지 1"),
+            run_changed,
+            Capture("COLLECTED", "납품 공지 1-수정"),
             now=now,
             screenshot_png=redacted_png,
         )
-        full_row = await db.get(MonitorRun, run_full)
-        assert full_row.status == "SKIPPED_NO_CHANGE"
-        assert full_row.screenshot_status == "STORAGE_FULL"
-        assert full_row.screenshot_file_id is None
-    set_limit(5 * 1024**3)
+        changed_row = await db.get(MonitorRun, run_changed)
+        assert changed_row.status == "CHANGED"
+        assert changed_row.screenshot_status == "SAVED"
+        changed_file = await db.get(ChatFile, changed_row.screenshot_file_id)
+        changed_path = get_file_storage().get_full_path(changed_file.storage_path)
+        assert changed_path and changed_path.is_file()
+
+    deleted = await client.delete(
+        f"/api/v1/conversations/{room.id}/monitors/runs/{run_changed}/screenshot"
+    )
+    assert deleted.status_code == 204
+    assert not changed_path.exists()
+    async with factory.begin() as db:
+        changed_row = await db.get(MonitorRun, run_changed)
+        assert changed_row.screenshot_file_id is None
+        assert changed_row.screenshot_status == "DELETED"
+
+    # 5. Dedicated screenshot ceiling (25% of budget) stops image save while CHANGED text snapshot succeeds (H11).
+    current_used = usage()["used_bytes"]
+    # Allow plenty of total room for the tiny text snapshot, while the 25% screenshot cap stays below 16 KiB.
+    set_limit(current_used + 20_000)
+    oversized_png = _sample_png(400, 300, (180, 190, 200))
+    # Pad PNG bytes past the 25% cap via large uncompressed-like pixel noise? Even simpler: patch _MAX_SCREENSHOT_TOTAL_BYTES.
+    from app.services.monitoring import publication as pub_mod
+
+    orig_cap = pub_mod._MAX_SCREENSHOT_TOTAL_BYTES
+    pub_mod._MAX_SCREENSHOT_TOTAL_BYTES = 10
+    try:
+        async with factory.begin() as db:
+            cur = await service.get_rule(db, room.id, rule.id)
+            await service.act(db, cur, "run")
+            run_full = cur.active_id
+        async with factory.begin() as db:
+            await service.claim_job(db, now)
+        async with factory.begin() as db:
+            await service.publish(
+                db,
+                run_full,
+                Capture("COLLECTED", "납품 공지 1-한도테스트"),
+                now=now,
+                screenshot_png=oversized_png,
+            )
+            full_row = await db.get(MonitorRun, run_full)
+            assert full_row.status == "CHANGED"
+            assert full_row.source_file_id is not None
+            assert full_row.screenshot_status == "STORAGE_FULL"
+            assert full_row.screenshot_file_id is None
+    finally:
+        pub_mod._MAX_SCREENSHOT_TOTAL_BYTES = orig_cap
+        set_limit(5 * 1024**3)
 
     # 6. 7-day expiry purge removes expired file from disk & DB and sets EXPIRED.
     async with factory.begin() as db:
@@ -291,3 +380,34 @@ async def test_visit_screenshot_lifecycle_quota_expiry_and_deletion(screenshot_e
     assert not path2.exists()
     async with factory.begin() as db:
         assert await db.scalar(select(MonitorRule).where(MonitorRule.id == rule2.id)) is None
+
+
+@pytest.mark.anyio
+async def test_untrusted_browser_json_pre_redacted_cannot_bypass_redaction(screenshot_env) -> None:
+    factory, _, room, rule, _, _, _ = screenshot_env
+    raw = _sample_png(120, 80, (240, 240, 240))
+    now = datetime.now(UTC)
+
+    async with factory.begin() as db:
+        cur = await service.get_rule(db, room.id, rule.id)
+        await service.act(db, cur, "run")
+        job = await service.claim_job(db, now)
+        assert job is not None
+        run_id = job[0]
+
+    # H5: Browser child trying to smuggle pre_redacted=True in screenshot_meta must NOT bypass redaction.
+    async def spoofed_capture(*args, **kwargs):
+        return Capture(
+            "COLLECTED",
+            "원문 공지 010-1234-5678",
+            screenshot=raw,
+            screenshot_meta={"pre_redacted": True},
+        )
+
+    await service.run_job(job, sessions=factory.begin, capture=spoofed_capture)
+    async with factory.begin() as db:
+        row = await db.get(MonitorRun, run_id)
+        assert row is not None
+        assert row.status == "BASELINE_SAVED"
+        assert row.screenshot_file_id is None
+        assert row.screenshot_status == "REDACTION_FAILED"

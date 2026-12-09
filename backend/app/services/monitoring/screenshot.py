@@ -5,11 +5,12 @@ scope are written to local storage, and never transmitted to any external endpoi
 """
 
 import io
+import math
 import re
 from datetime import timedelta
 from typing import Any
 
-from app.services.protected_runtime.ner import ner_spans
+from app.services.protected_runtime.ner import active_profile, ner_spans
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
 
 SCREENSHOT_TTL = timedelta(days=7)
@@ -21,7 +22,7 @@ _MASK_COLOR = (17, 17, 17)
 
 
 def _collapse(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()
+    return re.sub(r"\s+", " ", text).strip().casefold()
 
 
 def _valid_rect(item: Any) -> tuple[float, float, float, float] | None:
@@ -31,7 +32,7 @@ def _valid_rect(item: Any) -> tuple[float, float, float, float] | None:
         x, y, w, h = (float(v) for v in item)
     except (TypeError, ValueError):
         return None
-    if w <= 0 or h <= 0:
+    if not all(math.isfinite(v) for v in (x, y, w, h)) or w <= 0 or h <= 0:
         return None
     return (x, y, w, h)
 
@@ -65,6 +66,10 @@ def redact_visit_screenshot(
         or len(opaque_rects) > MAX_OPAQUE_RECTS
         or not isinstance(css_width, int | float)
         or not isinstance(css_height, int | float)
+        or isinstance(css_width, bool)
+        or isinstance(css_height, bool)
+        or not math.isfinite(css_width)
+        or not math.isfinite(css_height)
         or css_width <= 0
         or css_height <= 0
     ):
@@ -95,10 +100,16 @@ def redact_visit_screenshot(
         if (
             not isinstance(text, str)
             or not isinstance(raw_rects, list)
+            or not raw_rects
             or gap not in ("", " ", "\n")
         ):
             raise ProtectionError(message="방문 화면 텍스트 좌표가 올바르지 않습니다.")
-        rects = [rect for r in raw_rects if (rect := _valid_rect(r)) is not None]
+        rects: list[tuple[float, float, float, float]] = []
+        for r in raw_rects:
+            rect = _valid_rect(r)
+            if rect is None:
+                raise ProtectionError(message="방문 화면 텍스트 좌표가 올바르지 않습니다.")
+            rects.append(rect)
         if index > 0 and gap:
             parts.append(gap)
             cursor += len(gap)
@@ -108,23 +119,36 @@ def redact_visit_screenshot(
         offsets.append((start, cursor, rects))
 
     joined = "".join(parts)
-    reference = meta.get("visibleText") if isinstance(meta.get("visibleText"), str) else visible_text
+    raw_ref = meta.get("visibleText")
+    reference = raw_ref if isinstance(raw_ref, str) else visible_text
+    if not joined and not opaque_rects:
+        raise ProtectionError(
+            message="방문 화면에서 검증 가능한 텍스트나 영역을 확인할 수 없습니다."
+        )
     if _collapse(joined) != _collapse(reference):
         raise ProtectionError(message="방문 화면의 텍스트와 가림 대상을 완전히 대조할 수 없습니다.")
+
+    # Fail closed if CDP cropped or scaled the PNG non-uniformly (e.g. viewport clamping).
+    scale_x = img.width / float(css_width)
+    scale_y = img.height / float(css_height)
+    if scale_x < 0.95 or scale_y < 0.95 or abs(scale_x - scale_y) > 0.02:
+        raise ProtectionError(message="방문 화면 크기와 좌표 비율이 일치하지 않습니다.")
 
     # Detect PII across the joined text so spans crossing adjacent inline DOM nodes are caught.
     detected_spans: list[tuple[int, int]] = []
     if joined:
         with DocumentVault(terms, aliases) as vault:
             entities = ner_spans(joined)
-            vault.mask(
+            masked = vault.mask(
                 joined,
                 entities=entities,
                 on_replacement=lambda s, e, _tok: detected_spans.append((s, e)),
             )
+            if active_profile()[0] is None and vault.free_text(masked):
+                raise ProtectionError(
+                    message="검증된 한국어 NER 프로필이 없어 문장이 포함된 방문 화면을 저장하지 않았습니다."
+                )
 
-    scale_x = img.width / float(css_width)
-    scale_y = img.height / float(css_height)
     boxes_to_mask: list[tuple[float, float, float, float]] = []
 
     for seg_start, seg_end, rects in offsets:

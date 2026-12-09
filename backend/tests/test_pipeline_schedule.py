@@ -86,8 +86,27 @@ def test_plan_occurrence_preserves_missed_runs_after_recovery():
 
 
 def test_preflight_keeps_incomplete_recurring_request_local_and_keeps_topic_questions():
-    from pipeline.schedule_intent import looks_like_schedule, recognize
+    from pipeline.schedule_intent import extract_prompt_body, looks_like_schedule, recognize
 
     incomplete = "이걸 월요일마다 확인해줘"
     assert recognize(incomplete) is None and looks_like_schedule(incomplete)
     assert not looks_like_schedule("매일 결재하는지 알려줘")
+
+    # Trailing blank lines still recognize the single schedule directive.
+    assert recognize("매일 오전 9시에 요약해줘\n\n") == ScheduleIntent(at_time="09:00")
+
+    # Multiline conflicting cadences, clocks, immediate requests, quotes, and negations fail closed.
+    assert recognize("매월 1일에 실행해줘\n매일 오전 9시에 예약해줘") is None
+    assert recognize("오후 3시에도 확인해줘\n매일 오전 9시에 예약해줘") is None
+    assert recognize("지금 바로 확인해줘\n매일 오전 9시에 예약해줘") is None
+    assert recognize("예시:\n매일 오전 9시에 보고해줘") is None
+    assert recognize("> 매일 오전 9시에 예약해줘\n설명해줘") is None
+    assert not looks_like_schedule("오늘 할 일\n매일 9시에 보고서 정리해줘\n예약하지 마")
+
+    # Single-line prompt extraction keeps quoted time phrases intact, and multiline keeps indentation.
+    assert (
+        extract_prompt_body('매일 오전 9시에 "오후 6시 마감" 공지 요약해줘')
+        == '"오후 6시 마감" 공지 요약해줘'
+    )
+    code_prompt = "매일 오전 9시에 예약해줘\n```python\n    print('ok')\n```"
+    assert extract_prompt_body(code_prompt) == "```python\n    print('ok')\n```"

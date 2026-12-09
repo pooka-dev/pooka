@@ -39,6 +39,8 @@ class Capture:
     screenshot: bytes | None = field(default=None, compare=False)
     screenshot_meta: dict | None = field(default=None, compare=False)
     screenshot_error: bool = field(default=False, compare=False)
+    # Set only by trusted in-process redaction (read_canvas), never from browser child JSON.
+    pre_redacted: bool = field(default=False, compare=False)
 
 
 # Seconds the adapter waits for the browser child before killing it. Part of the run lease.

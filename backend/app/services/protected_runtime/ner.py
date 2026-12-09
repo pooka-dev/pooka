@@ -24,7 +24,8 @@ _STATE: tuple[tuple[Path, str], Any] | None = None
 _TIMER: threading.Timer | None = None
 _GENERATION = 0
 _MAX_REUSED_WINDOWS = 64
-_WORKER_TIMEOUT_SECONDS = 30.0
+_INIT_TIMEOUT_SECONDS = 60.0
+_INFER_TIMEOUT_SECONDS = 30.0
 _WindowInputs = tuple[tuple[int, ...], ...]
 
 
@@ -123,18 +124,26 @@ class _NerWorker:
             OPENBLAS_NUM_THREADS="1",
             ORT_DISABLE_TELEMETRY="1",
         )
+        popen_kwargs: dict[str, Any] = {}
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self._proc = subprocess.Popen(
-            [sys.executable, "-I", "-B", str(worker)],
+            [sys.executable, "-I", "-B", "-X", "utf8", str(worker)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
             encoding="utf-8",
+            errors="strict",
             cwd=self._tmp.name,
             env=env,
+            **popen_kwargs,
         )
         try:
-            reply = self._request({"op": "init", "path": str(path), "digest": digest})
+            reply = self._request(
+                {"op": "init", "path": str(path), "digest": digest},
+                timeout=_INIT_TIMEOUT_SECONDS,
+            )
             if not reply.get("ok"):
                 raise ProtectionError(message="필수 NER 검사를 완료하지 못했습니다.")
         except Exception:
@@ -145,7 +154,9 @@ class _NerWorker:
     def alive(self) -> bool:
         return self._proc.poll() is None
 
-    def _request(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def _request(
+        self, payload: dict[str, Any], *, timeout: float = _INFER_TIMEOUT_SECONDS
+    ) -> dict[str, Any]:
         assert self._proc.stdin is not None and self._proc.stdout is not None
         timed_out = False
 
@@ -155,11 +166,12 @@ class _NerWorker:
             with suppress(OSError):
                 self._proc.kill()
 
-        watchdog = threading.Timer(_WORKER_TIMEOUT_SECONDS, _kill_on_timeout)
+        watchdog = threading.Timer(timeout, _kill_on_timeout)
         watchdog.daemon = True
         watchdog.start()
         try:
-            self._proc.stdin.write(json.dumps(payload, ensure_ascii=False, allow_nan=False) + "\n")
+            # ASCII-escaped JSON prevents locale/surrogate encoding failures across pipes.
+            self._proc.stdin.write(json.dumps(payload, ensure_ascii=True, allow_nan=False) + "\n")
             self._proc.stdin.flush()
             line = self._proc.stdout.readline()
         finally:
@@ -205,6 +217,12 @@ class _NerWorker:
                 self._proc.stdout.close()
         with suppress(OSError):
             self._tmp.cleanup()
+
+
+def worker_cold() -> bool:
+    """True when an active NER profile would need to spawn a cold child worker."""
+    path, _ = active_profile()
+    return path is not None and _load is _DEFAULT_LOAD and _STATE is None
 
 
 def active_profile() -> tuple[Path | None, str]:

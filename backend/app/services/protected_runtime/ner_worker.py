@@ -5,6 +5,7 @@ worker-thread loader-lock deadlock) and exits on idle EOF so the OS reclaims 100
 """
 
 import hashlib
+import io
 import json
 import os
 import re
@@ -133,13 +134,17 @@ def _infer_spans(
 
 
 def _reply(payload: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(payload, ensure_ascii=False, allow_nan=False) + "\n")
+    sys.stdout.write(json.dumps(payload, ensure_ascii=True, allow_nan=False) + "\n")
     sys.stdout.flush()
 
 
 def main() -> None:
     os.environ["ORT_DISABLE_TELEMETRY"] = "1"
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+    if isinstance(sys.stdin, io.TextIOWrapper):
+        sys.stdin.reconfigure(encoding="utf-8", errors="strict")
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8", errors="strict")
     sys.addaudithook(_offline)
 
     init_line = sys.stdin.readline()

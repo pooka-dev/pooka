@@ -18,11 +18,24 @@ from pydantic import (
 )
 
 from app.schemas.documents import CellAddress, Scalar
-from app.schemas.runtime import CliEffort, CliModelId
+from app.schemas.runtime import CliEffort
 
 MonitorBrowser = Literal["ego-lite", "chrome"]
 PromptEngine = Literal["claude", "codex", "agy", "local"]
+PromptModelId = Annotated[str, Field(min_length=1, max_length=256)]
+_CLI_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 TaskKind = Literal["web", "reminder", "checklist", "review", "summary", "modify", "prompt"]
+
+
+def _check_prompt_model(engine: PromptEngine | None, model: str | None) -> None:
+    if model is None:
+        return
+    if any(ord(ch) < 32 for ch in model):
+        raise ValueError("Invalid control character in model identifier")
+    if engine in {"claude", "codex", "agy"} and not _CLI_MODEL_RE.fullmatch(model):
+        raise ValueError("Invalid CLI model identifier")
+
+
 Name = Annotated[str, Field(min_length=1, max_length=120)]
 Selector = Annotated[str, Field(min_length=1, max_length=200)]
 # Opaque label for the signed-in account, chosen by the agent or user. The product only compares
@@ -225,7 +238,7 @@ class MonitorInput(BaseModel):
     url: Annotated[str, Field(max_length=2048)]
     summary_engine: SummaryEngine = "diff"
     prompt_engine: PromptEngine | None = None
-    prompt_model: CliModelId | None = None
+    prompt_model: PromptModelId | None = None
     prompt_effort: CliEffort | None = None
     browser: MonitorBrowser = "ego-lite"
     skip_captcha: StrictBool = False
@@ -250,6 +263,7 @@ class MonitorInput(BaseModel):
                 raise ValueError("Prompt schedules do not use browser or web summary fields")
             if self.prompt_engine is None:
                 raise ValueError("Select a runner for the prompt schedule")
+            _check_prompt_model(self.prompt_engine, self.prompt_model)
             external = self.prompt_engine in {"claude", "codex", "agy"}
             if external != self.allow_external:
                 raise ValueError("Confirm external transmission for the selected prompt runner")
@@ -321,7 +335,7 @@ class MonitorEdit(BaseModel):
     account: Account | None = None
     summary_engine: SummaryEngine | None = None
     prompt_engine: PromptEngine | None = None
-    prompt_model: CliModelId | None = None
+    prompt_model: PromptModelId | None = None
     prompt_effort: CliEffort | None = None
     browser: MonitorBrowser | None = None
     skip_captcha: StrictBool | None = None
@@ -375,7 +389,7 @@ class ScheduleSource(BaseModel):
 
 class ScheduleDraftContextInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    text: Annotated[str, Field(min_length=1, max_length=8000)]
+    text: Annotated[str, Field(max_length=8000)] = ""
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=5)
 
 
@@ -385,6 +399,7 @@ class PromptSourceCandidate(BaseModel):
     label: str
     detail: str | None = None
     preselected: bool = False
+    has_baseline: bool | None = None
 
 
 class PromptRunnerModel(BaseModel):

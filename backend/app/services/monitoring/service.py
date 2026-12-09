@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import psutil
 from pydantic import ValidationError as SchemaError
-from sqlalchemy import func, select, update
+from sqlalchemy import event, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import (
@@ -43,6 +43,8 @@ from app.schemas.monitor import (
 )
 from app.services.documents.cleanup import after_files_deleted
 from app.services.documents.images import Redaction, process_image
+
+_DEFAULT_PROCESS_IMAGE = process_image
 from app.services.file_storage import get_file_storage
 from app.services.monitoring import consent, notice_registry, scope
 from app.services.monitoring.browser import CAPTURE_TIMEOUT, Capture, capture_page
@@ -81,22 +83,54 @@ def _loop_event(
     return event
 
 
-def notify_schedule_changed() -> None:
+def _fire_event(table: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Event]) -> None:
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
-    if event := _SCHEDULE_EVENTS.get(loop):
-        event.set()
+    if ev := table.get(loop):
+        ev.set()
 
 
-def notify_queue_changed() -> None:
+def _notify_after_commit(
+    db: AsyncSession | None,
+    key: str,
+    table: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Event],
+) -> None:
+    if db is None:
+        _fire_event(table)
+        return
+    sync_session = db.sync_session
+    pending: set[str] = sync_session.info.setdefault("_monitor_notify_pending", set())
+    if key in pending:
+        return
+    pending.add(key)
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
-        return
-    if event := _CAPTURE_EVENTS.get(loop):
-        event.set()
+        loop = None
+
+    def _on_commit(_session: object) -> None:
+        pending.discard(key)
+        if loop is not None:
+            if ev := table.get(loop):
+                loop.call_soon_threadsafe(ev.set)
+        else:
+            _fire_event(table)
+
+    def _on_rollback(_session: object) -> None:
+        pending.discard(key)
+
+    event.listen(sync_session, "after_commit", _on_commit, once=True)
+    event.listen(sync_session, "after_rollback", _on_rollback, once=True)
+
+
+def notify_schedule_changed(db: AsyncSession | None = None) -> None:
+    _notify_after_commit(db, "schedule", _SCHEDULE_EVENTS)
+
+
+def notify_queue_changed(db: AsyncSession | None = None) -> None:
+    _notify_after_commit(db, "queue", _CAPTURE_EVENTS)
 
 
 async def _wait_or_wake(
@@ -109,6 +143,8 @@ async def _wait_or_wake(
     with suppress(TimeoutError):
         await asyncio.wait_for(event.wait(), timeout=timeout)
     event.clear()
+
+
 Action = Literal["run", "resume", "confirm", "skip", "cancel"]
 Sessions = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 Job = tuple[UUID, str, str, int | None, dict | None]
@@ -182,7 +218,7 @@ async def create(
     await db.flush()
     if body.task and body.task.notice_scope:
         await notice_registry.apply(db, rule, body.task.notice_scope.source_ids, [], replace=False)
-    notify_schedule_changed()
+    notify_schedule_changed(db)
     return rule
 
 
@@ -247,7 +283,11 @@ async def grant_blocked_run_consent(
         or latest.status != "EXTERNAL_CONSENT_REQUIRED"
         or consent.rule_engine(rule) != engine
         or rule.timezone != timezone
-        or (latest.task != rule.task if is_prompt else scope.of_run(rule, latest) != scope.of_rule(rule))
+        or (
+            latest.task != rule.task
+            if is_prompt
+            else scope.of_run(rule, latest) != scope.of_rule(rule)
+        )
     ):
         raise AlreadyExistsError("확인할 회차나 읽기 범위가 바뀌었습니다.")
     consent.grant(rule, destination)
@@ -319,7 +359,11 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
         )
     if "task" in fields:
         incoming_task = fields["task"]
-        if existing_kind != "prompt" or not isinstance(incoming_task, dict) or incoming_task.get("kind") != "prompt":
+        if (
+            existing_kind != "prompt"
+            or not isinstance(incoming_task, dict)
+            or incoming_task.get("kind") != "prompt"
+        ):
             raise BadRequestError(
                 "이 예약의 지시나 범위를 바꿀 때는 새 제안을 검토하세요.",
                 code="SCHEDULE_PROPOSAL_REQUIRED",
@@ -332,9 +376,14 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
         raise BadRequestError("페이지 주소, 읽기 범위와 주기를 확인하세요.") from exc
     if enabled is None:
         raise BadRequestError("enabled must be a boolean")
-    if enabled:
+    if enabled or "task" in fields:
         await validate_task(db, rule.conversation_id, checked.task)
     await cancel(db, rule)
+    old_prompt_file_ids: set[UUID] = set()
+    if isinstance(rule.task, dict):
+        for raw_id in rule.task.get("source_file_ids") or ():
+            with suppress(ValueError):
+                old_prompt_file_ids.add(UUID(str(raw_id)))
     checked_dump = checked.model_dump(mode="json")
     changed_scope = (
         checked.browser,
@@ -395,7 +444,16 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
     if patch.allow_external is True and patch.external_consent_destination:
         consent.grant(rule, patch.external_consent_destination)
     await db.flush()
-    notify_schedule_changed()
+    new_prompt_file_ids: set[UUID] = set()
+    if isinstance(rule.task, dict):
+        for raw_id in rule.task.get("source_file_ids") or ():
+            with suppress(ValueError):
+                new_prompt_file_ids.add(UUID(str(raw_id)))
+    dropped_file_ids = old_prompt_file_ids - new_prompt_file_ids
+    if dropped_file_ids:
+        paths = await remove_unused_files(db, dropped_file_ids)
+        after_files_deleted(db, paths)
+    notify_schedule_changed(db)
     return rule
 
 
@@ -451,7 +509,7 @@ async def enqueue(
     await db.flush()
     await db.refresh(rule)
     if claim:
-        notify_queue_changed()
+        notify_queue_changed(db)
 
 
 async def act(
@@ -567,7 +625,7 @@ async def act(
     await db.flush()
     await db.refresh(rule)
     if action in {"run", "resume", "confirm"}:
-        notify_queue_changed()
+        notify_queue_changed(db)
     return rule
 
 
@@ -802,9 +860,14 @@ async def read_canvas(
     aliases: dict[str, str],
     redactor: Redactor | None = None,
 ) -> Capture:
-    """Local OCR and redaction of a Canvas. Only redacted text and PNG are ever retained."""
+    """Local OCR and redaction of a Canvas. Only verified redacted text and PNG are retained."""
+    fn = redactor or process_image
     try:
-        redacted = await (redactor or process_image)(image, terms, aliases)
+        redacted = (
+            await fn(image, terms, aliases, verify_output=True)
+            if fn is _DEFAULT_PROCESS_IMAGE
+            else await fn(image, terms, aliases)
+        )
     except AppException as exc:
         return Capture(exc.code)
     png = getattr(redacted, "png", None)
@@ -812,7 +875,7 @@ async def read_canvas(
         "COLLECTED",
         redacted.text,
         screenshot=png,
-        screenshot_meta={"pre_redacted": True} if png is not None else None,
+        pre_redacted=png is not None,
     )
 
 
@@ -886,24 +949,23 @@ async def run_job(
     screenshot_png: bytes | None = None
     screenshot_status: str | None = None
     if result.status == "COLLECTED" and options.keep_screenshots:
-        if result.screenshot is not None and result.screenshot_meta is not None:
-            if result.screenshot_meta.get("pre_redacted") is True:
-                screenshot_png = result.screenshot
-            else:
-                try:
-                    async with sessions() as db:
-                        terms, aliases = await room_dictionary(db, options.conversation_id)
-                    screenshot_png = await asyncio.to_thread(
-                        redact_visit_screenshot,
-                        result.screenshot,
-                        result.text,
-                        result.screenshot_meta,
-                        terms=terms,
-                        aliases=aliases,
-                    )
-                except Exception:
-                    screenshot_png = None
-                    screenshot_status = "REDACTION_FAILED"
+        if result.pre_redacted and result.screenshot is not None:
+            screenshot_png = result.screenshot
+        elif result.screenshot is not None and result.screenshot_meta is not None:
+            try:
+                async with sessions() as db:
+                    terms, aliases = await room_dictionary(db, options.conversation_id)
+                screenshot_png = await asyncio.to_thread(
+                    redact_visit_screenshot,
+                    result.screenshot,
+                    result.text,
+                    result.screenshot_meta,
+                    terms=terms,
+                    aliases=aliases,
+                )
+            except Exception:
+                screenshot_png = None
+                screenshot_status = "REDACTION_FAILED"
         elif result.screenshot_error:
             screenshot_status = "REDACTION_FAILED"
     summary = None
@@ -1068,6 +1130,7 @@ async def queue_missed_batch(
 
 async def delete_rule(db: AsyncSession, rule: MonitorRule) -> None:
     """Delete a monitor rule and reclaim its unreferenced visit screenshots and attachments."""
+    await _lock(db, rule)
     file_ids: set[UUID] = {
         fid
         for fid in await db.scalars(
@@ -1087,7 +1150,7 @@ async def delete_rule(db: AsyncSession, rule: MonitorRule) -> None:
     if file_ids:
         paths = await remove_unused_files(db, file_ids)
         after_files_deleted(db, paths)
-    notify_schedule_changed()
+    notify_schedule_changed(db)
 
 
 async def get_run_screenshot_path(db: AsyncSession, room: UUID, run_id: UUID) -> str:

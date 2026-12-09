@@ -18,7 +18,7 @@ from app.core.exceptions import AppException, ExternalServiceError
 from app.services.protected_runtime.chat_models import CLI_MODELS
 from app.services.protected_runtime.connection import LocalModelConfig, loopback
 from app.services.protected_runtime.isolated_claude import NotSent, run_isolated
-from app.services.protected_runtime.ner import active_profile, ner_spans
+from app.services.protected_runtime.ner import active_profile, ner_spans, worker_cold
 from app.services.protected_runtime.outbound_guard import (
     MaskedField,
     checked_body_digest,
@@ -185,10 +185,9 @@ def _mask_fields(
         return projected
 
     def mask_target(key: str, target: TargetInput) -> str:
+        # Always mask and verify the complete wire text so a protected term matching a trusted
+        # column label (FIELD_LABELS) is still masked and checked by verify_masked_fields.
         if isinstance(target, TargetField):
-            if review_fields is None and target.trusted_label() and target.current_value is not None:
-                masked_value = mask(target.current_value, target_ref=key)
-                return f"{target.label}{_CURRENT_VALUE_SEPARATOR}{masked_value}"
             return mask(target.wire_text(), target_ref=key)
         return mask(target, target_ref=key)
 
@@ -208,15 +207,13 @@ def _mask_fields(
     return projection, residual
 
 
-def _has_residual_free_text(
-    vault: DocumentVault, original: TargetInput, projected: str
-) -> bool:
+def _has_residual_free_text(vault: DocumentVault, original: TargetInput, projected: str) -> bool:
     if isinstance(original, TargetField) and original.trusted_label():
         if original.current_value is None:
-            return False
-        prefix = f"{original.label}{_CURRENT_VALUE_SEPARATOR}"
-        if projected.startswith(prefix):
-            return vault.free_text(projected[len(prefix) :])
+            return False if projected == original.label else vault.free_text(projected)
+        head, sep, tail = projected.partition(_CURRENT_VALUE_SEPARATOR)
+        if sep and (head == original.label or not vault.free_text(head)):
+            return vault.free_text(tail)
         return vault.free_text(projected)
     if isinstance(original, str) and original in _APP_AUTHORED:
         return False
@@ -294,16 +291,28 @@ async def send_approved(url: str, headers: dict[str, str], body: bytes, consent:
     return content
 
 
+_COLD_NER_TIMEOUT = 20.0
+
+
 async def _prepare_projection(
     project: Callable[[DocumentVault], Any],
     terms: dict[str, str] | None = None,
     aliases: dict[str, str] | None = None,
     *,
     resuming: DocumentVault | None = None,
+    timeout: float = 1.5,
+    wait_for_slot: bool = False,
 ) -> tuple[DocumentVault, Any]:
+    effective_timeout = max(timeout, _COLD_NER_TIMEOUT) if worker_cold() else timeout
+
     # The worker owns its vault: timeout/cancellation cannot race cleanup with a live model.
     def make_projection() -> tuple[DocumentVault, Any]:
-        if not _WORKERS.acquire(blocking=False):
+        acquired = (
+            _WORKERS.acquire(timeout=min(5.0, effective_timeout))
+            if wait_for_slot
+            else _WORKERS.acquire(blocking=False)
+        )
+        if not acquired:
             if resuming is not None:
                 resuming.close()
             raise ProtectionError(message="다른 개인정보 검사가 진행 중입니다.")
@@ -319,7 +328,9 @@ async def _prepare_projection(
 
     worker = asyncio.create_task(asyncio.to_thread(make_projection))
     try:
-        vault, projection = await asyncio.wait_for(asyncio.shield(worker), timeout=1.5)
+        vault, projection = await asyncio.wait_for(
+            asyncio.shield(worker), timeout=effective_timeout
+        )
     except (TimeoutError, asyncio.CancelledError) as exc:
 
         def discard(task: asyncio.Task) -> None:
@@ -338,8 +349,13 @@ async def protected_projection(
     project: Callable[[DocumentVault], Any],
     terms: dict[str, str] | None = None,
     aliases: dict[str, str] | None = None,
+    *,
+    timeout: float = 1.5,
+    wait_for_slot: bool = False,
 ) -> AsyncGenerator[tuple[DocumentVault, Any]]:
-    vault, projection = await _prepare_projection(project, terms, aliases)
+    vault, projection = await _prepare_projection(
+        project, terms, aliases, timeout=timeout, wait_for_slot=wait_for_slot
+    )
     with vault:
         yield vault, projection
 

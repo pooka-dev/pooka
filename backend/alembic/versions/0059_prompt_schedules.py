@@ -19,7 +19,7 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     op.add_column("monitor_rules", sa.Column("prompt_engine", sa.String(length=32), nullable=True))
-    op.add_column("monitor_rules", sa.Column("prompt_model", sa.String(length=128), nullable=True))
+    op.add_column("monitor_rules", sa.Column("prompt_model", sa.String(length=256), nullable=True))
     op.add_column("monitor_rules", sa.Column("prompt_effort", sa.String(length=32), nullable=True))
 
 

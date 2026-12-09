@@ -12,6 +12,7 @@ from app.db.models.chat_file import ChatFile
 from app.db.models.conversation import Conversation, Message
 from app.db.models.monitor import MonitorRule
 from app.db.models.protected_runtime import CliTurn
+from app.repositories.document import file_owned_by_other_room
 from app.schemas.monitor import (
     PromptEngine,
     PromptRunnerModel,
@@ -59,11 +60,7 @@ async def discover_prompt_runners(
 def _runner_option(info: doctor.RuntimeInfo) -> PromptRunnerOption:
     engine = cast(PromptEngine, info.id)
     if engine == "local":
-        models = (
-            [PromptRunnerModel(id=info.model, label=info.model)]
-            if info.model
-            else []
-        )
+        models = [PromptRunnerModel(id=info.model, label=info.model)] if info.model else []
         default_effort: CliEffort | None = None
     else:
         models = [
@@ -75,9 +72,12 @@ def _runner_option(info: doctor.RuntimeInfo) -> PromptRunnerOption:
             )
             for item in info.models
         ]
-        chosen_model = next((m for m in models if m.id == info.model), models[0] if models else None)
+        chosen_model = next(
+            (m for m in models if m.id == info.model), models[0] if models else None
+        )
         default_effort = (
-            chosen_model.default_effort or (chosen_model.efforts[0] if chosen_model.efforts else None)
+            chosen_model.default_effort
+            or (chosen_model.efforts[0] if chosen_model.efforts else None)
             if chosen_model
             else None
         )
@@ -118,6 +118,8 @@ async def _room_candidates(
         for file_id in attachment_ids:
             file = by_id.get(file_id)
             if file is None or file.id in seen_files:
+                continue
+            if file.message_id is None and await file_owned_by_other_room(db, room, file.id):
                 continue
             seen_files.add(file.id)
             candidates.append(
@@ -170,8 +172,9 @@ async def _room_candidates(
                 id=rule.id,
                 kind="web_rule",
                 label=rule.name,
-                detail=rule.url if rule.baseline_id else f"{rule.url} · 첫 수집 전",
+                detail=rule.url,
                 preselected=False,
+                has_baseline=rule.baseline_id is not None,
             )
         )
     return candidates
@@ -190,13 +193,16 @@ async def build_draft_context(
     previous_prompt = strip_attachment_blocks(last_turn) if last_turn else ""
     previous_available = bool(previous_prompt)
 
-    referential = is_referential_prompt(body.text)
-    if referential and previous_available:
+    raw_text = body.text.strip()
+    if not raw_text:
+        suggested_prompt = ""
+        from_previous = False
+    elif is_referential_prompt(raw_text) and previous_available:
         suggested_prompt = previous_prompt[:8000]
         from_previous = True
     else:
-        extracted = extract_prompt_body(body.text)
-        suggested_prompt = (extracted or body.text).strip()[:8000]
+        extracted = extract_prompt_body(raw_text)
+        suggested_prompt = (extracted or raw_text).strip()[:8000]
         from_previous = False
 
     sources = await _room_candidates(db, room, owner, body.attachment_ids)
@@ -220,13 +226,17 @@ async def build_draft_context(
         preferred_order.append(cast(PromptEngine, prefs.engine))
     for item in priorities.get("chat", list(_PROMPT_CLI_ENGINES)):
         if item in _PROMPT_CLI_ENGINES and item not in preferred_order:
-            preferred_order.append(cast(PromptEngine, item))
+            preferred_order.append(item)
     for fallback in (*_PROMPT_CLI_ENGINES, "local"):
         if fallback not in preferred_order:
             preferred_order.append(fallback)
 
     chosen = next(
-        (by_engine[eng] for eng in preferred_order if eng in by_engine and by_engine[eng].available),
+        (
+            by_engine[eng]
+            for eng in preferred_order
+            if eng in by_engine and by_engine[eng].available
+        ),
         None,
     )
     if chosen is None:

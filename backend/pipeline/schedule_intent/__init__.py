@@ -34,6 +34,12 @@ _CLOCK = re.compile(
     r"(?::\s*(?P<colon>[0-9]{2})|시(?:\s*(?:(?P<minutes>[0-9]{1,2})\s*분|(?P<half>반)))?)"
     r"(?:에)?(?=$|\s|[,.;!?])"
 )
+_CLOCK_ANY = re.compile(
+    r"(?<!\w)(?:(?:오전|오후|아침|저녁)\s*)?"
+    r"(?:[0-9]{1,2}|열한|열두|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*"
+    r"(?::\s*[0-9]{2}|시(?:\s*(?:[0-9]{1,2}\s*분|반))?)"
+    r"(?:에도|에만|에서|에|로|부터|까지|쯤|전|후)?(?=$|\s|[,.;!?])"
+)
 _QUOTED_RECORD = re.compile(r"^(?:예시|예문|기록|이전 요청|과거 요청|대화 기록)\s*:")
 _RELATIVE_DAY = re.compile(r"^(?:오늘|내일|모레)\s+")
 # Korean allows the once-only modifier before or after the object.
@@ -67,6 +73,9 @@ _NOT_REQUEST = re.compile(
 _OTHER_CADENCE = re.compile(
     r"(?:격주|평일(?:마다)?|주말(?:마다)?|매월|매달|매년|하루\s*걸러|한\s*번만|"
     r"(?:이번|다음)\s*주|(?<!\w)[월화수목금토일](?:요일)?\s*(?:[,·/&+~\u2013-]|와|과|및|또는|혹은|그리고)?)\s*$"
+)
+_OTHER_CADENCE_ANY = re.compile(
+    r"(?<!\w)(?:격주(?:로|마다)?|평일(?:마다)?|주말(?:마다)?|매월|매달|매년|하루\s*걸러|한\s*번만)(?!\w)"
 )
 _AFTER_TIMING = re.compile(
     r"(?:또는|혹은|아니면|이후|이전|부터|까지|사이|이내|쯤|무렵|전후)(?:에|로|는)?(?=\s|$)"
@@ -169,11 +178,15 @@ def _recognize_single_line(text: str) -> ScheduleIntent | None:
 
 
 def _line_has_timing_conflict(line: str) -> bool:
+    unquoted = _QUOTE.sub(" ", line)
     return bool(
-        _CADENCE.search(line)
-        or _INTERVAL.search(line)
-        or _OTHER_CADENCE.search(line)
-        or _DAY_EXCEPTION.search(line)
+        _CADENCE.search(unquoted)
+        or _INTERVAL.search(unquoted)
+        or _CLOCK_ANY.search(unquoted)
+        or _OTHER_CADENCE.search(unquoted)
+        or _OTHER_CADENCE_ANY.search(unquoted)
+        or _DAY_EXCEPTION.search(unquoted)
+        or _IMMEDIATE.search(unquoted)
     )
 
 
@@ -190,10 +203,15 @@ def recognize(text: str) -> ScheduleIntent | None:
         return _recognize_single_line(text)
     normalized = _CODE_BLOCK.sub(" ", normalize("NFKC", text))
     active = [line.strip() for line in normalized.splitlines() if line.strip()]
-    if not active or any(_NOT_REQUEST.search(line) for line in active):
+    if (
+        not active
+        or active[0].startswith(">")
+        or _QUOTED_RECORD.match(active[0])
+        or any(_NOT_REQUEST.search(_QUOTE.sub(" ", line)) for line in active)
+    ):
         return None
     candidates: list[tuple[int, ScheduleIntent]] = []
-    for idx in (0, len(active) - 1):
+    for idx in dict.fromkeys((0, len(active) - 1)):
         intent = _recognize_single_line(active[idx])
         if intent is not None:
             candidates.append((idx, intent))
@@ -208,27 +226,45 @@ def recognize(text: str) -> ScheduleIntent | None:
 
 def extract_prompt_body(text: str) -> str:
     """Strip the cadence/clock/reservation wrapper to isolate the actionable prompt text."""
-    lines = [line.strip() for line in normalize("NFKC", text).splitlines() if line.strip()]
-    if len(lines) > 1:
-        kept: list[str] = []
-        for idx, line in enumerate(lines):
-            if idx in (0, len(lines) - 1) and _recognize_single_line(line) is not None:
-                stripped = _strip_single_line_timing(line)
-                if stripped and not _REFERENTIAL_CORE.fullmatch(stripped):
-                    kept.append(stripped)
-            else:
-                kept.append(line)
-        return "\n".join(kept).strip()
-    return _strip_single_line_timing(lines[0]) if lines else ""
+    raw_lines = normalize("NFKC", text).splitlines()
+    non_empty = [idx for idx, line in enumerate(raw_lines) if line.strip()]
+    if not non_empty:
+        return ""
+    if len(non_empty) == 1:
+        return _strip_single_line_timing(raw_lines[non_empty[0]].strip())
+    first_idx, last_idx = non_empty[0], non_empty[-1]
+    kept: list[str] = []
+    for idx in range(first_idx, last_idx + 1):
+        line = raw_lines[idx]
+        trimmed = line.strip()
+        if idx in (first_idx, last_idx) and _recognize_single_line(trimmed) is not None:
+            stripped = _strip_single_line_timing(trimmed)
+            if stripped and not _REFERENTIAL_CORE.fullmatch(stripped):
+                kept.append(stripped)
+        else:
+            kept.append(line.rstrip())
+    return "\n".join(kept).strip()
 
 
 def _strip_single_line_timing(line: str) -> str:
-    cleaned = _CADENCE.sub(" ", line)
+    # Protect quoted text so phrases like '"오후 6시 마감" 공지 요약해줘' stay intact.
+    saved: list[str] = []
+
+    def _stash(match: re.Match[str]) -> str:
+        token = f"\x00Q{len(saved)}\x00"
+        saved.append(match.group(0))
+        return token
+
+    cleaned = _QUOTE.sub(_stash, line)
+    cleaned = _CADENCE.sub(" ", cleaned)
     cleaned = _INTERVAL.sub(" ", cleaned)
     cleaned = _CLOCK.sub(" ", cleaned)
     cleaned = _STRIP_RESERVATION_TAIL.sub("", cleaned)
     cleaned = re.sub(r"^\s*,\s*|\s*,\s*$", "", cleaned)
-    return re.sub(r"\s+", " ", cleaned).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    for idx, original in enumerate(saved):
+        cleaned = cleaned.replace(f"\x00Q{idx}\x00", original)
+    return cleaned
 
 
 def is_referential_prompt(text: str) -> bool:
@@ -275,6 +311,16 @@ def is_one_time_reminder(text: str) -> bool:
 
 def looks_like_schedule(text: str) -> bool:
     """Separate active scheduling requests from ordinary chat and quoted content."""
+    request = _QUOTE.sub(" ", _CODE_BLOCK.sub(" ", normalize("NFKC", text)))
+    raw_active = [
+        line.strip()
+        for line in request.splitlines()
+        if line.strip()
+        and not line.strip().startswith(">")
+        and not _QUOTED_RECORD.match(line.strip())
+    ]
+    if not raw_active or any(_NOT_REQUEST.search(row) for row in raw_active):
+        return False
     if recognize(text) is not None:
         return True
     for row in _active_lines(text):

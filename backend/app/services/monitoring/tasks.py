@@ -12,6 +12,7 @@ from app.db.models.chat_file import ChatFile
 from app.db.models.conversation import Conversation, Message
 from app.db.models.monitor import MonitorRule, MonitorRun
 from app.repositories.conversation import create_message
+from app.repositories.document import file_owned_by_other_room
 from app.repositories.monitor import lock_rule_for_run, room_file
 from app.schemas.documents import CellChange, Evidence, Proposal, RunCreate, Target
 from app.schemas.monitor import ScheduledTask, ScheduleSource
@@ -113,9 +114,9 @@ async def validate_task(db: AsyncSession, room: UUID, task: ScheduledTask | None
             raise BadRequestError("채팅방을 찾을 수 없습니다.", code="TASK_SOURCE_UNAVAILABLE")
         if task.source_file_ids:
             room_messages = select(Message.id).where(Message.conversation_id == room)
-            found = set(
+            rows = list(
                 await db.scalars(
-                    select(ChatFile.id).where(
+                    select(ChatFile).where(
                         ChatFile.id.in_(task.source_file_ids),
                         ChatFile.user_id == owner,
                         ChatFile.file_type.in_(PROMPT_FILE_TYPES),
@@ -125,6 +126,12 @@ async def validate_task(db: AsyncSession, room: UUID, task: ScheduledTask | None
                     )
                 )
             )
+            found = {
+                file.id
+                for file in rows
+                if file.message_id is not None
+                or not await file_owned_by_other_room(db, room, file.id)
+            }
             if len(found) != len(task.source_file_ids):
                 raise BadRequestError(
                     "텍스트를 읽을 수 있는 이 방의 첨부 자료를 선택하세요.",

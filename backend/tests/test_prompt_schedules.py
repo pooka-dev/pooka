@@ -12,7 +12,14 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.api.deps import get_current_user, get_db_session
 from app.core.config import settings
 from app.db.models import ChatFile, Conversation, Message, MonitorRule, MonitorRun, User
-from app.db.models.protected_runtime import CliTurn, RoomAlias, RoomCliPreferences
+from app.db.models.document import DocumentRun
+from app.db.models.protected_runtime import (
+    CliTurn,
+    RoomAlias,
+    RoomCliPreferences,
+    RuntimeDefaultModel,
+    RuntimeLocalModel,
+)
 from app.db.session import create_sqlite_engine
 from app.main import app
 from app.repositories.document import remove_unused_files
@@ -28,7 +35,9 @@ from pipeline.schedule_intent import (
 )
 
 
-def _mock_runners(*, claude_available: bool = True, local_available: bool = True) -> list[doctor.RuntimeInfo]:
+def _mock_runners(
+    *, claude_available: bool = True, local_available: bool = True
+) -> list[doctor.RuntimeInfo]:
     return [
         doctor.RuntimeInfo(
             id="claude",
@@ -125,7 +134,10 @@ async def prompt_env(
 def test_multiline_and_referential_schedule_intent() -> None:
     multiline = "지난주 매출 이슈를 표로 정리해줘\n거래처별 미수금도 포함해줘\n매주 월요일 오전 9시에 예약해줘"
     assert recognize(multiline) == ScheduleIntent(at_time="09:00", weekday=0)
-    assert extract_prompt_body(multiline) == "지난주 매출 이슈를 표로 정리해줘\n거래처별 미수금도 포함해줘"
+    assert (
+        extract_prompt_body(multiline)
+        == "지난주 매출 이슈를 표로 정리해줘\n거래처별 미수금도 포함해줘"
+    )
     assert not is_referential_prompt(multiline)
 
     # Leading directive also works when no other line introduces conflicting timing.
@@ -170,7 +182,10 @@ async def test_draft_context_resolves_previous_turn_sources_and_api_runner_notic
         )
         db.add(
             RoomCliPreferences(
-                conversation_id=room.id, engine="anthropic", effort="high", model="claude-sonnet-4-5"
+                conversation_id=room.id,
+                engine="anthropic",
+                effort="high",
+                model="claude-sonnet-4-5",
             )
         )
         uploader = FileUploadService(db)
@@ -516,7 +531,11 @@ async def test_prompt_run_local_engine_tampered_token_revocation_and_lease_short
     monkeypatch.setattr(
         prompt_runner,
         "engine_connection",
-        lambda engine, allow_external, local_model=None: ("http://127.0.0.1:11434/v1", "llama3.2", {}),
+        lambda engine, allow_external, local_model=None: (
+            "http://127.0.0.1:11434/v1",
+            "llama3.2",
+            {},
+        ),
     )
 
     async def fake_complete(url, headers, body):
@@ -652,3 +671,369 @@ async def test_prompt_run_local_engine_tampered_token_revocation_and_lease_short
     )
     assert blocked_reminder_patch.status_code == 400
     assert blocked_reminder_patch.json()["error"]["code"] == "SCHEDULE_PROPOSAL_REQUIRED"
+
+
+@pytest.mark.anyio
+async def test_local_prompt_accepts_and_uses_ollama_tagged_model(
+    prompt_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory, client, room, owner, _, _ = prompt_env
+    seen_models: list[str] = []
+
+    async def fake_complete(url, headers, body):
+        seen_models.append(body["model"])
+        return "로컬 태그 모델 응답"
+
+    monkeypatch.setattr(prompt_runner, "complete_request", fake_complete)
+
+    async with factory.begin() as db:
+        db.add(
+            RuntimeLocalModel(
+                user_id=owner.id,
+                base_url="http://127.0.0.1:11434/v1",
+                model="default-local-model",
+            )
+        )
+
+    path = f"{settings.API_V1_STR}/conversations/{room.id}/monitors"
+    proposal = await client.post(
+        f"{path}/proposals",
+        json={
+            "name": "Ollama 태그 예약",
+            "url": "",
+            "prompt_engine": "local",
+            "prompt_model": "llama3.2:latest",
+            "allow_external": False,
+            "task": {"kind": "prompt", "instruction": "오늘 할 일을 정리해줘"},
+        },
+    )
+    assert proposal.status_code == 201
+    confirm = await client.post(f"{path}/proposals/{proposal.json()['id']}/confirm")
+    assert confirm.status_code == 200
+    rule_id = confirm.json()["id"]
+
+    async with factory.begin() as db:
+        from uuid import UUID
+
+        rule = await db.get(MonitorRule, UUID(rule_id))
+        assert rule is not None
+        assert rule.prompt_model == "llama3.2:latest"
+        await service.act(db, rule, "run")
+        job = await service.claim_job(db, datetime.now(UTC))
+        assert job is not None
+        run_id = job[0]
+
+    await service.run_job(job, sessions=factory.begin)
+    assert seen_models == ["llama3.2:latest"]
+    async with factory.begin() as db:
+        run = await db.get(MonitorRun, run_id)
+        assert run is not None and run.status == "PROMPT_COMPLETED"
+
+
+@pytest.mark.anyio
+async def test_prompt_schedule_blocks_cross_room_unattached_files(
+    prompt_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory, client, room_a, owner, _, _ = prompt_env
+
+    async def fake_discover(local_model, default_models):
+        return _mock_runners(claude_available=True, local_available=True)
+
+    monkeypatch.setattr(prompt_draft, "discover_prompt_runners", fake_discover)
+
+    async with factory.begin() as db:
+        room_b = Conversation(user_id=owner.id, title="다른 방")
+        db.add(room_b)
+        await db.flush()
+        uploader = FileUploadService(db)
+        doc_file = await uploader.upload(
+            user_id=owner.id,
+            filename="room_b_doc.txt",
+            content_type="text/plain",
+            file_data="다른 방 문서 실행 파일".encode(),
+        )
+        prompt_file = await uploader.upload(
+            user_id=owner.id,
+            filename="room_b_prompt.txt",
+            content_type="text/plain",
+            file_data="다른 방 프롬프트 첨부 파일".encode(),
+        )
+        db.add(
+            DocumentRun(
+                conversation_id=room_b.id,
+                workbook_id=doc_file.id,
+                source_id=doc_file.id,
+                base_version_id=doc_file.id,
+                base_sha256="0" * 64,
+                status="COMPLETED",
+                evidence_ir={},
+                workbook_ir={},
+                workbook_filename="room_b_doc.txt",
+                source_filename="room_b_doc.txt",
+            )
+        )
+        await service.create(
+            db,
+            room_b.id,
+            MonitorInput(
+                name="B방 예약",
+                url="",
+                prompt_engine="local",
+                allow_external=False,
+                task=ScheduledTask(
+                    kind="prompt",
+                    instruction="B방 요약",
+                    source_file_ids=[prompt_file.id],
+                ),
+            ),
+        )
+
+    base_a = f"{settings.API_V1_STR}/conversations/{room_a.id}/monitors"
+    # Draft context must not expose either room_b unattached file.
+    draft = await client.post(
+        f"{base_a}/schedule-draft-context",
+        json={
+            "text": "",
+            "attachment_ids": [str(doc_file.id), str(prompt_file.id)],
+        },
+    )
+    assert draft.status_code == 200
+    draft_data = draft.json()
+    assert draft_data["suggested_prompt"] == ""
+    assert draft_data["prompt_from_previous_turn"] is False
+    assert [item["id"] for item in draft_data["sources"]] == []
+
+    # Proposal creation must reject attaching another room's unattached file.
+    for stolen_id in (doc_file.id, prompt_file.id):
+        rejected = await client.post(
+            f"{base_a}/proposals",
+            json={
+                "name": "교차 방 접근",
+                "url": "",
+                "prompt_engine": "local",
+                "allow_external": False,
+                "task": {
+                    "kind": "prompt",
+                    "instruction": "요약해줘",
+                    "source_file_ids": [str(stolen_id)],
+                },
+            },
+        )
+        assert rejected.status_code == 400
+        assert rejected.json()["error"]["code"] == "TASK_SOURCE_UNAVAILABLE"
+
+    # Even if a rule already held a file ID before another room claimed it, _prepare fails closed.
+    async with factory.begin() as db:
+        stale_rule = await service.create(
+            db,
+            room_a.id,
+            MonitorInput(
+                name="방 A 예약",
+                url="",
+                prompt_engine="local",
+                allow_external=False,
+                task=ScheduledTask(kind="prompt", instruction="요약"),
+            ),
+        )
+        stale_rule.task = {
+            "kind": "prompt",
+            "instruction": "요약",
+            "source_file_ids": [str(prompt_file.id)],
+            "monitor_rule_ids": [],
+        }
+        await db.flush()
+        await service.act(db, stale_rule, "run")
+        job = await service.claim_job(db, datetime.now(UTC))
+        assert job is not None
+        run_id = job[0]
+
+    await service.run_job(job, sessions=factory.begin)
+    async with factory.begin() as db:
+        run = await db.get(MonitorRun, run_id)
+        assert run is not None and run.status == "TASK_SOURCE_UNAVAILABLE"
+
+
+@pytest.mark.anyio
+async def test_prompt_runner_hardening_transport_error_url_strip_2pass_mask_and_model_check(
+    prompt_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory, client, room, owner, _, _ = prompt_env
+
+    # 1) Transport error during local inference finishes cleanly as PROMPT_FAILED with active_id cleared.
+    monkeypatch.setattr(
+        prompt_runner,
+        "engine_connection",
+        lambda engine, allow_external, local_model=None: (
+            "http://127.0.0.1:11434/v1",
+            "llama3.2",
+            {},
+        ),
+    )
+
+    async def failing_connect(url, headers, body):
+        raise httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr(prompt_runner, "complete_request", failing_connect)
+    async with factory.begin() as db:
+        local_rule = await service.create(
+            db,
+            room.id,
+            MonitorInput(
+                name="연결 오류 테스트",
+                url="",
+                prompt_engine="local",
+                allow_external=False,
+                task=ScheduledTask(kind="prompt", instruction="요약해줘"),
+            ),
+        )
+        await service.act(db, local_rule, "run")
+        job = await service.claim_job(db, datetime.now(UTC))
+        assert job is not None
+        err_run_id = job[0]
+
+    await service.run_job(job, sessions=factory.begin)
+    async with factory.begin() as db:
+        run = await db.get(MonitorRun, err_run_id)
+        rule = await db.get(MonitorRule, local_rule.id)
+        assert run is not None and run.status == "PROMPT_FAILED"
+        assert rule is not None and rule.active_id is None and rule.last_status == "PROMPT_FAILED"
+
+    # 2) External CLI strips URL query/fragment, masks NER entity discovered in prose inside filename too,
+    #    sanitizes label delimiter chars, and always passes a concrete model (never None) to check_cli.
+    monkeypatch.setattr(prompt_runner, "active_profile", lambda: (object(), "verified"))
+
+    def fake_ner_spans(text: str) -> list[tuple[int, int, str]]:
+        # Simulate NER detecting "강감찬" only in a full sentence, not inside a short filename.
+        marker = "담당자 강감찬"
+        idx = text.find(marker)
+        if idx == -1:
+            return []
+        start = idx + len("담당자 ")
+        return [(start, start + len("강감찬"), "PER")]
+
+    monkeypatch.setattr(prompt_runner, "ner_spans", fake_ner_spans)
+
+    checked_requests: list[tuple[str | None, str | None]] = []
+    sent_prompts: list[str] = []
+
+    async def fake_check_cli(req):
+        checked_requests.append((req.model, req.effort))
+        return "/usr/local/bin/claude"
+
+    async def fake_stream_cli(engine, binary, cwd, *, approved_text, model, effort):
+        sent_prompts.append(approved_text)
+        yield f"확인 완료 ({model}/{effort})"
+
+    monkeypatch.setattr(prompt_runner, "check_cli", fake_check_cli)
+    monkeypatch.setattr(prompt_runner, "stream_local_cli", fake_stream_cli)
+
+    async with factory.begin() as db:
+        db.add(RuntimeDefaultModel(user_id=owner.id, engine="claude", model="claude-opus-4-6"))
+        uploader = FileUploadService(db)
+        ner_file = await uploader.upload(
+            user_id=owner.id,
+            filename='강감찬_">주간보고.txt',
+            content_type="text/plain",
+            file_data="담당자 강감찬 출하 일정 확정".encode(),
+        )
+        web_rule = await service.create(
+            db,
+            room.id,
+            MonitorInput(
+                name="포털 공지",
+                url="https://portal.example/notice?token=secret123&user=kim",
+            ),
+        )
+        baseline = await uploader.upload(
+            user_id=owner.id,
+            filename="baseline.txt",
+            content_type="text/plain",
+            file_data="공지 정상 게시".encode(),
+        )
+        web_rule.baseline_id = baseline.id
+        await db.flush()
+
+        # prompt_model=None and prompt_effort=None must still resolve concrete values for check_cli.
+        ext_rule = await service.create(
+            db,
+            room.id,
+            MonitorInput(
+                name="외부 보안 검증",
+                url="",
+                prompt_engine="claude",
+                prompt_model=None,
+                prompt_effort=None,
+                allow_external=True,
+                external_consent_destination="Claude Code (Anthropic)",
+                task=ScheduledTask(
+                    kind="prompt",
+                    instruction="출하 일정과 공지를 정리해줘",
+                    source_file_ids=[ner_file.id],
+                    monitor_rule_ids=[web_rule.id],
+                ),
+            ),
+        )
+        await service.act(db, ext_rule, "run")
+        job2 = await service.claim_job(db, datetime.now(UTC))
+        assert job2 is not None
+        ext_run_id = job2[0]
+
+    await service.run_job(job2, sessions=factory.begin)
+    assert checked_requests == [("claude-opus-4-6", "medium")]
+    assert len(sent_prompts) == 1
+    assert "강감찬" not in sent_prompts[0]
+    assert "secret123" not in sent_prompts[0]
+    assert "user=kim" not in sent_prompts[0]
+    assert "https://portal.example/notice)" in sent_prompts[0]
+    assert '">주간보고' not in sent_prompts[0]
+
+    async with factory.begin() as db:
+        run2 = await db.get(MonitorRun, ext_run_id)
+        assert run2 is not None and run2.status == "PROMPT_COMPLETED"
+
+    # 3) M5: PATCH on disabled rule still validates task sources, and removing a file reclaims it.
+    base = f"{settings.API_V1_STR}/conversations/{room.id}/monitors"
+    bad_patch = await client.patch(
+        f"{base}/{ext_rule.id}",
+        json={
+            "enabled": False,
+            "task": {
+                "kind": "prompt",
+                "instruction": "수정",
+                "source_file_ids": ["00000000-0000-0000-0000-000000000099"],
+            },
+        },
+    )
+    assert bad_patch.status_code == 400
+    assert bad_patch.json()["error"]["code"] == "TASK_SOURCE_UNAVAILABLE"
+
+    drop_file_patch = await client.patch(
+        f"{base}/{ext_rule.id}",
+        json={
+            "task": {
+                "kind": "prompt",
+                "instruction": "파일 없이 정리",
+                "source_file_ids": [],
+                "monitor_rule_ids": [str(web_rule.id)],
+            },
+        },
+    )
+    assert drop_file_patch.status_code == 200
+    async with factory.begin() as db:
+        assert await db.get(ChatFile, ner_file.id) is None
+
+    # 4) Draft context marks un-baselined web rules with has_baseline=False.
+    async with factory.begin() as db:
+        fresh_web = await service.create(
+            db, room.id, MonitorInput(name="미수집 공지", url="https://fresh.example/notice")
+        )
+
+    async def fake_discover(local_model, default_models):
+        return _mock_runners(claude_available=True, local_available=True)
+
+    monkeypatch.setattr(prompt_draft, "discover_prompt_runners", fake_discover)
+    ctx_resp = await client.post(f"{base}/schedule-draft-context", json={"text": ""})
+    assert ctx_resp.status_code == 200
+    by_id = {item["id"]: item for item in ctx_resp.json()["sources"]}
+    assert by_id[str(web_rule.id)]["has_baseline"] is True
+    assert by_id[str(fresh_web.id)]["has_baseline"] is False

@@ -2,13 +2,16 @@
 
 import asyncio
 import logging
+import re
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager, aclosing
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
+from urllib.parse import urlsplit
 from uuid import UUID
 
+import httpx
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +20,7 @@ from app.db.models.chat_file import ChatFile
 from app.db.models.conversation import Conversation, Message
 from app.db.models.monitor import MonitorRule, MonitorRun
 from app.db.session import get_worker_db_context
+from app.repositories.document import file_owned_by_other_room
 from app.repositories.monitor import lock_rule_for_run
 from app.schemas.monitor import PromptEngine, ScheduledTask
 from app.schemas.runtime import CliEffort, CliEngine
@@ -37,7 +41,12 @@ from app.services.protected_runtime.engines import (
 )
 from app.services.protected_runtime.ner import active_profile as active_profile
 from app.services.protected_runtime.ner import ner_spans
-from app.services.protected_runtime.preferences import read_local_model, room_dictionary
+from app.services.protected_runtime.outbound_guard import MaskedField, verify_masked_fields
+from app.services.protected_runtime.preferences import (
+    read_default_models,
+    read_local_model,
+    room_dictionary,
+)
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
 from pipeline.runtime import MAX_OUTPUT, LocalCliError
 from pipeline.runtime import stream_local_cli as stream_local_cli
@@ -49,7 +58,9 @@ PROMPT_TIMEOUT_SECONDS = 120
 PUBLISH_MARGIN = timedelta(seconds=15)
 PROMPT_BOUND = timedelta(seconds=PROMPT_TIMEOUT_SECONDS) + PUBLISH_MARGIN
 MAX_CONTEXT_CHARS = 24_000
+AGY_MAX_PROMPT_CHARS = 24_000
 MAX_OUTPUT_CHARS = 12_000
+_LABEL_UNSAFE = re.compile(r'["<>\r\n]+')
 _RULES_ONLY = (
     "검증된 NER 프로필이 없어 문장이 포함된 예약 프롬프트를 외부 실행기로 보낼 수 없습니다. "
     "로컬 모델을 사용하거나 검증된 한국어 NER 프로필을 설치하세요."
@@ -74,6 +85,7 @@ class _PreparedJob:
     rule_name: str
     engine: PromptEngine
     model: str | None
+    default_model: str | None
     effort: CliEffort | None
     allow_external: bool
     task_snapshot: dict[str, Any]
@@ -85,18 +97,59 @@ class _PreparedJob:
     lease_until: datetime
 
 
+def _safe_web_url(url: str) -> str:
+    """Strip query strings and fragments before sending a web rule's URL externally."""
+    parts = urlsplit(url)
+    if parts.scheme and parts.netloc:
+        return f"{parts.scheme}://{parts.netloc}{parts.path}"
+    return url.split("?", 1)[0].split("#", 1)[0]
+
+
 def _mask_payload(
-    vault: DocumentVault, instruction: str, sources: list[tuple[str, str]]
+    vault: DocumentVault, instruction: str, sources: list[tuple[str, str]], *, external: bool
 ) -> tuple[str, list[str]]:
-    masked_instruction = vault.mask(instruction, entities=ner_spans(instruction))
+    # Pass 1: seed the vault with entities discovered across full-sentence bodies and instruction
+    # so names detected in prose are consistently masked inside short filenames/labels too.
+    inst_entities = ner_spans(instruction)
+    vault.mask(instruction, entities=inst_entities)
+    source_entities: list[tuple[list[tuple[int, int, str]], list[tuple[int, int, str]]]] = []
+    for label, content in sources:
+        content_entities = ner_spans(content)
+        vault.mask(content, entities=content_entities)
+        label_entities = ner_spans(label)
+        vault.mask(label, entities=label_entities)
+        source_entities.append((label_entities, content_entities))
+
+    # Pass 2: mask every field with include_known=True and run verify_masked_fields for external runs.
+    guarded_fields: list[tuple[MaskedField, str]] = []
+
+    def _mask_checked(
+        raw: str, entities: list[tuple[int, int, str]], location: dict[str, str]
+    ) -> str:
+        if not external:
+            return vault.mask(raw, entities=entities, include_known=True)
+        record = MaskedField(raw, entities, location)
+        projected = vault.mask(
+            raw, entities=entities, include_known=True, on_replacement=record.record_replacement
+        )
+        guarded_fields.append((record, projected))
+        return projected
+
+    masked_instruction = _mask_checked(instruction, inst_entities, {"field": "instruction"})
     user_parts = [masked_instruction]
     blocks = [masked_instruction]
-    for label, content in sources:
-        masked_label = vault.mask(label, entities=ner_spans(label)).replace('"', " ")
-        masked_content = vault.mask(content, entities=ner_spans(content))
+    for index, ((label, content), (label_entities, content_entities)) in enumerate(
+        zip(sources, source_entities, strict=True)
+    ):
+        masked_label = _mask_checked(label, label_entities, {"source_label": str(index)})
+        safe_label = _LABEL_UNSAFE.sub(" ", masked_label).strip()
+        masked_content = _mask_checked(content, content_entities, {"source_content": str(index)})
         user_parts.append(masked_label)
         user_parts.append(masked_content)
-        blocks.append(f'<첨부 이름="{masked_label}">\n{masked_content}\n</첨부>')
+        blocks.append(f'<첨부 이름="{safe_label}">\n{masked_content}\n</첨부>')
+
+    if external:
+        verify_masked_fields(vault, guarded_fields)
     return "\n\n".join(blocks), user_parts
 
 
@@ -149,7 +202,7 @@ async def _prepare(db: AsyncSession, run_id: UUID) -> _PreparedJob | None:
         await _fail_immediately(rule, run, "TASK_SOURCE_UNAVAILABLE")
         return None
 
-    engine = cast(PromptEngine, rule.prompt_engine)
+    engine = rule.prompt_engine
     if consent.is_external_engine(engine) and not consent.current(rule, now):
         await _fail_immediately(rule, run, "EXTERNAL_CONSENT_REQUIRED")
         return None
@@ -181,6 +234,11 @@ async def _prepare(db: AsyncSession, run_id: UUID) -> _PreparedJob | None:
             if file is None or not file.parsed_content:
                 await _fail_immediately(rule, run, "TASK_SOURCE_UNAVAILABLE")
                 return None
+            if file.message_id is None and await file_owned_by_other_room(
+                db, rule.conversation_id, file.id
+            ):
+                await _fail_immediately(rule, run, "TASK_SOURCE_UNAVAILABLE")
+                return None
             raw_sources.append((file.filename, file.parsed_content))
 
     if task.monitor_rule_ids:
@@ -203,10 +261,13 @@ async def _prepare(db: AsyncSession, run_id: UUID) -> _PreparedJob | None:
             if baseline is None or not baseline.parsed_content:
                 await _fail_immediately(rule, run, "TASK_SOURCE_UNAVAILABLE")
                 return None
-            raw_sources.append((f"{web_rule.name} ({web_rule.url})", baseline.parsed_content))
+            raw_sources.append(
+                (f"{web_rule.name} ({_safe_web_url(web_rule.url)})", baseline.parsed_content)
+            )
 
     terms, aliases = await room_dictionary(db, rule.conversation_id)
     local_model = await read_local_model(db, owner) if engine == "local" else None
+    default_models = await read_default_models(db, owner) if engine != "local" else {}
 
     run.checkpoint = "prompt-run"
     run.status = rule.last_status = "RUNNING_PROMPT"
@@ -218,6 +279,7 @@ async def _prepare(db: AsyncSession, run_id: UUID) -> _PreparedJob | None:
         rule_name=rule.name,
         engine=engine,
         model=rule.prompt_model,
+        default_model=default_models.get(engine),
         effort=cast(CliEffort | None, rule.prompt_effort),
         allow_external=consent.current(rule, now) if consent.is_external_engine(engine) else False,
         task_snapshot=dict(run.task),
@@ -258,11 +320,14 @@ async def _still_current(sessions: Sessions, job: _PreparedJob, now: datetime) -
         return True
 
 
-async def _execute_cli(job: _PreparedJob, binary: str, masked_prompt: str) -> str:
+async def _execute_cli(
+    job: _PreparedJob, binary: str, masked_prompt: str, *, model: str, effort: CliEffort
+) -> str:
     engine = cast(CliEngine, job.engine)
-    model = job.model or CLI_MODELS[engine]
-    effort: CliEffort = job.effort or "medium"
     cli_input = f"{_CLI_PREAMBLE}\n\n{masked_prompt}"
+    if engine == "agy" and len(cli_input) > AGY_MAX_PROMPT_CHARS:
+        # Windows CreateProcessW caps argv at 32,767 chars; agy passes prompts via --print=...
+        cli_input = cli_input[:AGY_MAX_PROMPT_CHARS]
     chunks: list[str] = []
     total = 0
     with room_workdir(job.room_id) as cwd:
@@ -285,9 +350,7 @@ async def _execute_cli(job: _PreparedJob, binary: str, masked_prompt: str) -> st
     return "".join(chunks)
 
 
-async def _execute_local(
-    url: str, headers: dict[str, str], model: str, masked_prompt: str
-) -> str:
+async def _execute_local(url: str, headers: dict[str, str], model: str, masked_prompt: str) -> str:
     body = {
         "model": model,
         "stream": False,
@@ -296,7 +359,8 @@ async def _execute_local(
             {"role": "user", "content": masked_prompt},
         ],
     }
-    return await complete_request(url, headers, body)
+    async with asyncio.timeout(PROMPT_TIMEOUT_SECONDS):
+        return await complete_request(url, headers, body)
 
 
 async def _execute(job: _PreparedJob, sessions: Sessions) -> tuple[str | None, str | None]:
@@ -307,18 +371,23 @@ async def _execute(job: _PreparedJob, sessions: Sessions) -> tuple[str | None, s
     if job.lease_until - now < PROMPT_BOUND:
         return None, "PROMPT_LEASE_SHORT"
 
+    external = consent.is_external_engine(job.engine)
     masked_holder: dict[str, list[str]] = {}
 
     def _project(vault: DocumentVault) -> str:
-        assembled, user_parts = _mask_payload(vault, job.instruction, job.sources)
+        assembled, user_parts = _mask_payload(
+            vault, job.instruction, job.sources, external=external
+        )
         masked_holder["parts"] = user_parts
         return assembled
 
     try:
-        async with protected_projection(_project, job.terms, job.aliases) as (vault, masked_prompt):
+        async with protected_projection(
+            _project, job.terms, job.aliases, timeout=30.0, wait_for_slot=True
+        ) as (vault, masked_prompt):
             user_parts = masked_holder.get("parts", [masked_prompt])
             if (
-                consent.is_external_engine(job.engine)
+                external
                 and active_profile()[0] is None
                 and any(vault.free_text(part) for part in user_parts)
             ):
@@ -326,17 +395,27 @@ async def _execute(job: _PreparedJob, sessions: Sessions) -> tuple[str | None, s
 
             binary: str | None = None
             local_conn: tuple[str, str, dict[str, str]] | None = None
+            cli_model = ""
+            cli_effort: CliEffort = job.effort or "medium"
             if job.engine == "local":
+                effective_local = job.local_model
+                if job.model and effective_local is not None:
+                    effective_local = LocalModelConfig(
+                        base_url=effective_local.base_url, model=job.model
+                    )
                 try:
-                    local_conn = engine_connection("local", False, job.local_model)
+                    local_conn = engine_connection("local", False, effective_local)
                 except AppException:
                     return None, "RUNNER_UNAVAILABLE"
             else:
+                cli_engine = job.engine
+                # Always pass the concrete model and effort to check_cli so no unverified fallback runs.
+                cli_model = job.model or job.default_model or CLI_MODELS[cli_engine]
                 try:
                     cli_req = CliRequest(
-                        engine=cast(CliEngine, job.engine),
-                        model=job.model,
-                        effort=job.effort or "medium",
+                        engine=cli_engine,
+                        model=cli_model,
+                        effort=cli_effort,
                         text="scheduled",
                         allow_external=True,
                         protected=False,
@@ -360,8 +439,20 @@ async def _execute(job: _PreparedJob, sessions: Sessions) -> tuple[str | None, s
                     raw_output = await _execute_local(url, headers, model_name, masked_prompt)
                 else:
                     assert binary is not None
-                    raw_output = await _execute_cli(job, binary, masked_prompt)
-            except (LocalCliError, AppException, TimeoutError, OSError):
+                    raw_output = await _execute_cli(
+                        job, binary, masked_prompt, model=cli_model, effort=cli_effort
+                    )
+            except (
+                LocalCliError,
+                AppException,
+                httpx.HTTPError,
+                TimeoutError,
+                OSError,
+                ValueError,
+                KeyError,
+                IndexError,
+                TypeError,
+            ):
                 return None, "PROMPT_FAILED"
 
             if not raw_output or not raw_output.strip():
@@ -421,6 +512,10 @@ async def run(run_id: UUID, sessions: Sessions = get_worker_db_context) -> None:
         job = await _prepare(db, run_id)
     if job is None:
         return
-    answer, error_code = await _execute(job, sessions)
+    try:
+        answer, error_code = await _execute(job, sessions)
+    except Exception:
+        logger.warning("Prompt schedule execution raised an unexpected error")
+        answer, error_code = None, "PROMPT_FAILED"
     async with sessions() as db:
         await _publish(db, run_id, answer, error_code)

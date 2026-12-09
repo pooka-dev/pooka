@@ -144,6 +144,30 @@ async def has_other_room_file(db: AsyncSession, room: UUID, file: UUID) -> bool:
     return bool(rooms) and room not in rooms
 
 
+async def file_owned_by_other_room(db: AsyncSession, room: UUID, file: UUID) -> bool:
+    """True if an unattached ChatFile is already referenced by another room's work or schedules."""
+    if await has_other_room_file(db, room, file):
+        return True
+    target = str(file)
+    other_tasks = await db.scalars(
+        select(MonitorRule.task).where(
+            MonitorRule.conversation_id != room,
+            MonitorRule.task.is_not(None),
+        )
+    )
+    for task in other_tasks:
+        if not isinstance(task, dict):
+            continue
+        raw_ids = list(task.get("source_file_ids") or ())
+        if raw_source := task.get("source_id"):
+            raw_ids.append(raw_source)
+        for raw_id in raw_ids:
+            with suppress(ValueError):
+                if str(UUID(str(raw_id))) == target:
+                    return True
+    return False
+
+
 async def create(db: AsyncSession, **fields: Any) -> DocumentRun:
     run = DocumentRun(**fields)
     db.add(run)

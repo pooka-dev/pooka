@@ -106,10 +106,16 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "run_feed": ("session_view", "run_feed"),
 }
 
-__all__ = sorted(_EXPORTS)
+_SUBMODULES = frozenset({"runner_accounts"})
+
+__all__ = sorted([*_EXPORTS, *_SUBMODULES])
 
 
 def __getattr__(name: str) -> Any:
+    if name in _SUBMODULES:
+        module = import_module(f"{__name__}.{name}")
+        globals()[name] = module
+        return module
     target = _EXPORTS.get(name)
     if target is not None:
         module_name, attr_name = target

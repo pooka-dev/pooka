@@ -9,6 +9,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 from threading import Thread
 
@@ -54,8 +55,9 @@ def _head_migration_revision(versions_dir: Path) -> str | None:
     parents: set[str] = set()
     rev_re = re.compile(r'^revision(?:\s*:\s*[^=]+)?\s*=\s*["\']([^"\']+)["\']', re.MULTILINE)
     down_re = re.compile(
-        r'^down_revision(?:\s*:\s*[^=]+)?\s*=\s*["\']([^"\']+)["\']', re.MULTILINE
+        r'^down_revision(?:\s*:\s*[^=]+)?\s*=\s*(.+)$', re.MULTILINE
     )
+    quoted_re = re.compile(r'["\']([^"\']+)["\']')
     for path in versions_dir.glob("*.py"):
         if path.name.startswith("_"):
             continue
@@ -66,7 +68,8 @@ def _head_migration_revision(versions_dir: Path) -> str | None:
         revs.add(rev_match.group(1))
         down_match = down_re.search(text)
         if down_match:
-            parents.add(down_match.group(1))
+            for parent in quoted_re.findall(down_match.group(1)):
+                parents.add(parent)
     heads = revs - parents
     return next(iter(heads)) if len(heads) == 1 else None
 
@@ -77,13 +80,16 @@ def _ensure_migrated() -> None:
     head = _head_migration_revision(Path.cwd() / "alembic" / "versions")
     if head and db_path.is_file():
         try:
-            with sqlite3.connect(db_path) as conn:
+            with closing(sqlite3.connect(db_path)) as conn:
                 rows = conn.execute("SELECT version_num FROM alembic_version").fetchall()
             if rows == [(head,)]:
                 return
         except sqlite3.Error:
             pass
-    subprocess.run([sys.executable, "-B", "-m", "alembic", "upgrade", "head"], check=True)
+    kwargs = {"stdin": subprocess.DEVNULL, "check": True}
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    subprocess.run([sys.executable, "-B", "-m", "alembic", "upgrade", "head"], **kwargs)
 
 
 import uvicorn

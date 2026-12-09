@@ -5071,7 +5071,14 @@ async def test_office_copy_is_not_issued_without_copy_only_check(
     ],
 )
 async def test_failed_office_inspection_issues_no_copy_and_names_only_the_reason(
-    failure, code, message, protected_room, sqlite_db_path, monkeypatch, caplog, office_copy_verifier
+    failure,
+    code,
+    message,
+    protected_room,
+    sqlite_db_path,
+    monkeypatch,
+    caplog,
+    office_copy_verifier,
 ) -> None:
     client, room, *_ = protected_room
     path = f"/api/v1/conversations/{room.id}/file-pseudonyms"

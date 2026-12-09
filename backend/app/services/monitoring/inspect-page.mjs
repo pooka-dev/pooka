@@ -273,25 +273,133 @@ async function captureScopedScreenshot(page, input) {
         if (nodes.length !== 1 || !(nodes[0] instanceof HTMLElement) || !isVisible(nodes[0]))
           return { error: true };
         const region = nodes[0];
-        region.scrollIntoView({ block: "nearest", inline: "nearest" });
+        region.scrollIntoView({ behavior: "instant", block: "nearest", inline: "nearest" });
         const box = region.getBoundingClientRect();
-        const width = Math.min(1280, Math.ceil(box.width));
-        const height = Math.min(2400, Math.ceil(box.height));
+        const docWidth = Math.max(
+          document.documentElement.scrollWidth,
+          document.documentElement.clientWidth,
+        );
+        const docHeight = Math.max(
+          document.documentElement.scrollHeight,
+          document.documentElement.clientHeight,
+        );
+        const rawX = box.left + window.scrollX;
+        const rawY = box.top + window.scrollY;
+        const clipX = Math.max(0, Math.floor(rawX));
+        const clipY = Math.max(0, Math.floor(rawY));
+        const clipRight = Math.min(docWidth, Math.ceil(rawX + box.width), clipX + 1280);
+        const clipBottom = Math.min(docHeight, Math.ceil(rawY + box.height), clipY + 2400);
+        const width = clipRight - clipX;
+        const height = clipBottom - clipY;
         if (width < 2 || height < 2 || width * height > 4000000) return { error: true };
+        const originLeft = clipX - window.scrollX;
+        const originTop = clipY - window.scrollY;
         const clip = {
-          x: Math.max(0, Math.floor(box.left + window.scrollX)),
-          y: Math.max(0, Math.floor(box.top + window.scrollY)),
+          x: clipX,
+          y: clipY,
           width,
           height,
           scale: 1,
         };
+        const toClipRect = (r) => {
+          const x0 = Math.max(0, r.left - originLeft);
+          const y0 = Math.max(0, r.top - originTop);
+          const x1 = Math.min(width, r.right - originLeft);
+          const y1 = Math.min(height, r.bottom - originTop);
+          if (x1 <= x0 || y1 <= y0) return null;
+          return [
+            Math.round(x0 * 10) / 10,
+            Math.round(y0 * 10) / 10,
+            Math.round((x1 - x0) * 10) / 10,
+            Math.round((y1 - y0) * 10) / 10,
+          ];
+        };
+
+        // Fail closed when Shadow DOM or CSS generated text could render unwalkable PII.
+        const ignoredPseudo = new Set([
+          "",
+          "none",
+          "normal",
+          '""',
+          "''",
+          "open-quote",
+          "close-quote",
+          "no-open-quote",
+          "no-close-quote",
+        ]);
+        const opaqueRects = [];
+        const opaqueTags = new Set([
+          "IMG",
+          "SVG",
+          "CANVAS",
+          "IFRAME",
+          "VIDEO",
+          "INPUT",
+          "TEXTAREA",
+          "SELECT",
+          "OBJECT",
+          "EMBED",
+        ]);
+        const regionElements = [region, ...region.querySelectorAll("*")];
+        for (const el of regionElements) {
+          if (!isVisible(el)) continue;
+          if (el.shadowRoot || (el.tagName.includes("-") && el.childNodes.length === 0)) {
+            return { error: true };
+          }
+          for (const pseudo of ["::before", "::after"]) {
+            const content = getComputedStyle(el, pseudo).content;
+            if (content && !ignoredPseudo.has(content.trim())) {
+              return { error: true };
+            }
+          }
+          const style = getComputedStyle(el);
+          const hasBgMedia =
+            (style.backgroundImage && style.backgroundImage !== "none" && style.backgroundImage.includes("url(")) ||
+            (style.borderImageSource && style.borderImageSource !== "none") ||
+            (style.listStyleImage && style.listStyleImage !== "none");
+          const tag = el.tagName.toUpperCase();
+          if (opaqueTags.has(tag) || hasBgMedia) {
+            const r = el.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0) continue;
+            if ((tag === "IMG" || tag === "SVG") && !hasBgMedia && r.width <= 32 && r.height <= 32)
+              continue;
+            const clipped = toClipRect(r);
+            if (!clipped) continue;
+            if (opaqueRects.length >= 512) return { error: true };
+            opaqueRects.push(clipped);
+          }
+        }
+
+        // Mask visible overlays outside region (fixed headers, sticky navs, toasts, modals) that
+        // paint over the captured clip area.
+        const skipOverlayTags = new Set(["HTML", "BODY", "HEAD", "SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
+        for (const el of document.querySelectorAll("*")) {
+          if (el === region || region.contains(el) || el.contains(region)) continue;
+          if (skipOverlayTags.has(el.tagName.toUpperCase()) || !isVisible(el)) continue;
+          const pos = getComputedStyle(el).position;
+          if (pos !== "fixed" && pos !== "sticky" && pos !== "absolute") continue;
+          const clipped = toClipRect(el.getBoundingClientRect());
+          if (!clipped) continue;
+          if (opaqueRects.length >= 512) return { error: true };
+          opaqueRects.push(clipped);
+        }
+
         const blockTags = new Set([
           "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT",
           "FIELDSET", "FIGCAPTION", "FIGURE", "FOOTER", "FORM", "H1", "H2", "H3",
           "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "PRE",
           "SECTION", "TABLE", "TBODY", "TD", "TFOOT", "TH", "THEAD", "TR", "UL",
         ]);
-        const skipTags = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
+        const skipTextParents = new Set([
+          "SCRIPT",
+          "STYLE",
+          "NOSCRIPT",
+          "TEMPLATE",
+          "OPTION",
+          "SELECT",
+          "SVG",
+          "TEXTAREA",
+        ]);
         const blockIds = new WeakMap();
         let nextBlockId = 1;
         const blockOf = (el) => {
@@ -306,14 +414,27 @@ async function captureScopedScreenshot(page, input) {
           return id;
         };
         const segments = [];
-        const walker = document.createTreeWalker(region, NodeFilter.SHOW_TEXT);
-        let textNode;
+        const walker = document.createTreeWalker(
+          region,
+          NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+        );
+        let node;
         let prevBlock = null;
         let pendingSpace = false;
-        while ((textNode = walker.nextNode())) {
-          const parent = textNode.parentElement;
-          if (!parent || skipTags.has(parent.tagName) || !isVisible(parent)) continue;
-          const raw = textNode.nodeValue || "";
+        let forceBreak = false;
+        while ((node = walker.nextNode())) {
+          if (node.nodeType === Node.ELEMENT_NODE) {
+            if (node.tagName === "BR") {
+              forceBreak = true;
+              pendingSpace = false;
+            }
+            continue;
+          }
+          const parent = node.parentElement;
+          if (!parent || skipTextParents.has(parent.tagName.toUpperCase()) || !isVisible(parent))
+            continue;
+          if (parent.closest("svg,select,textarea,noscript,template")) continue;
+          const raw = node.nodeValue || "";
           if (!raw) continue;
           const block = blockOf(parent);
           if (prevBlock !== null && block !== prevBlock) pendingSpace = false;
@@ -326,42 +447,29 @@ async function captureScopedScreenshot(page, input) {
           while ((match = tokenRe.exec(raw))) {
             if (segments.length >= 4000) return { error: true };
             const range = document.createRange();
-            range.setStart(textNode, match.index);
-            range.setEnd(textNode, match.index + match[0].length);
+            range.setStart(node, match.index);
+            range.setEnd(node, match.index + match[0].length);
             const rects = [...range.getClientRects()]
               .filter((r) => r.width > 0 && r.height > 0)
-              .map((r) => [
-                Math.round((r.left - box.left) * 10) / 10,
-                Math.round((r.top - box.top) * 10) / 10,
-                Math.round(r.width * 10) / 10,
-                Math.round(r.height * 10) / 10,
-              ]);
+              .map(toClipRect)
+              .filter((r) => r !== null);
             if (rects.length) {
               const hasLeadingWs = match.index > 0 || pendingSpace;
               const gap =
-                prevBlock === null ? "" : block !== prevBlock ? "\n" : hasLeadingWs ? " " : "";
+                prevBlock === null
+                  ? ""
+                  : forceBreak || block !== prevBlock
+                    ? "\n"
+                    : hasLeadingWs
+                      ? " "
+                      : "";
               segments.push({ text: match[0], gap, rects });
               prevBlock = block;
               pendingSpace = false;
+              forceBreak = false;
             }
           }
           if (/\s$/.test(raw)) pendingSpace = true;
-        }
-        const opaqueRects = [];
-        const media = region.querySelectorAll("img,svg,canvas,iframe,video,input,textarea");
-        for (const el of media) {
-          if (!isVisible(el)) continue;
-          const r = el.getBoundingClientRect();
-          if (r.width <= 0 || r.height <= 0) continue;
-          if ((el.tagName === "IMG" || el.tagName === "svg" || el.tagName === "SVG") && r.width <= 32 && r.height <= 32)
-            continue;
-          if (opaqueRects.length >= 512) return { error: true };
-          opaqueRects.push([
-            Math.round((r.left - box.left) * 10) / 10,
-            Math.round((r.top - box.top) * 10) / 10,
-            Math.round(r.width * 10) / 10,
-            Math.round(r.height * 10) / 10,
-          ]);
         }
         return {
           clip,
@@ -377,11 +485,12 @@ async function captureScopedScreenshot(page, input) {
     const shot = await page.cdp("Page.captureScreenshot", {
       format: "png",
       fromSurface: true,
+      captureBeyondViewport: true,
       clip: meta.clip,
     });
     if (!shot || typeof shot.data !== "string" || shot.data.length > 2800000)
       return { screenshotError: true };
-    return {
+    const payload = {
       screenshot: shot.data,
       screenshotMeta: {
         width: meta.clip.width,
@@ -392,6 +501,12 @@ async function captureScopedScreenshot(page, input) {
         opaqueRects: meta.opaqueRects,
       },
     };
+    // Keep the combined JSON well below the 3.5 MB browser-adapter IPC cap so screenshots never
+    // abort the text capture itself.
+    if (Buffer.byteLength(JSON.stringify(payload), "utf8") > 2900000) {
+      return { screenshotError: true };
+    }
+    return payload;
   } catch {
     return { screenshotError: true };
   }

@@ -1029,3 +1029,27 @@ async def test_target_field_provenance_exempts_app_scaffolding_but_checks_user_v
     assert raw_string["confirmation"] == "review-and-consent"
     assert raw_string["residual_text"] == [{"target_ref": "t1"}]
 
+
+@pytest.mark.anyio
+async def test_target_field_masks_trusted_label_when_label_is_a_protected_term(
+    receiver, verified_ner
+):
+    from app.services.protected_runtime.engines import TargetField
+
+    # C0 regression: if a room term matches a FIELD_LABELS entry ("거래처" / "단가"),
+    # TargetField must STILL mask and verify the label instead of leaking it raw.
+    preview = await engines.preview_protected_document(
+        **_args(
+            "managed",
+            terms={"거래처": "ORG", "단가": "TERM"},
+            targets={
+                "t1": TargetField(label="거래처", current_value="12000"),
+                "t2": TargetField(label="단가"),
+            },
+            evidence={"e": "25000"},
+        )
+    )
+    assert "거래처" not in preview["body"]
+    assert "단가" not in preview["body"]
+    assert preview["confirmation"] == "consent"
+    assert preview["residual_text"] == []
