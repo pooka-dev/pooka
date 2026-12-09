@@ -807,11 +807,12 @@ async def read_canvas(
         redacted = await (redactor or process_image)(image, terms, aliases)
     except AppException as exc:
         return Capture(exc.code)
+    png = getattr(redacted, "png", None)
     return Capture(
         "COLLECTED",
         redacted.text,
-        screenshot=redacted.png,
-        screenshot_meta={"pre_redacted": True},
+        screenshot=png,
+        screenshot_meta={"pre_redacted": True} if png is not None else None,
     )
 
 

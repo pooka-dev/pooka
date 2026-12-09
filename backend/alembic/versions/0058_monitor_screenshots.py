@@ -41,14 +41,14 @@ def upgrade() -> None:
             ondelete="SET NULL",
         )
         batch_op.create_index(
-            "ix_monitor_runs_screenshot_expires_at",
+            "monitor_runs_screenshot_expires_at_idx",
             ["screenshot_expires_at"],
         )
 
 
 def downgrade() -> None:
     with op.batch_alter_table("monitor_runs") as batch_op:
-        batch_op.drop_index("ix_monitor_runs_screenshot_expires_at")
+        batch_op.drop_index("monitor_runs_screenshot_expires_at_idx")
         batch_op.drop_constraint("monitor_runs_screenshot_file_id_fkey", type_="foreignkey")
         batch_op.drop_column("screenshot_status")
         batch_op.drop_column("screenshot_expires_at")
