@@ -3,13 +3,17 @@
 import asyncio
 import json
 import os
+import re
 import secrets
 import socket
+import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 from threading import Thread
 
 os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path.cwd()))
 
@@ -22,8 +26,9 @@ if release_manifest.is_file():
 veilkit_manifest = runtime_dir / "veilkit-bundle.json"
 os.environ.pop("POOKA_FILE_PSEUDONYMS_VEILKIT_MANIFEST", None)
 if veilkit_manifest.is_file():
-    from pipeline.privacy import rules
     from veilkit import detect_pii
+
+    from pipeline.privacy import rules
 
     os.environ["POOKA_BUNDLED_VEILKIT"] = "1"
     rules.detect_pii = detect_pii
@@ -37,38 +42,63 @@ if bundled_ner.is_file() and not (
 ):
     os.environ["POOKA_BUNDLED_NER_MANIFEST"] = str(bundled_ner)
 
-if sys.platform == "win32":
-    # Importing these native libraries on a worker thread for the first NER request can deadlock
-    # on the Windows loader lock against a thread start, so load them before any worker exists.
-    # NER uses numpy only for small arrays; one OpenBLAS thread avoids ~0.5 GB of committed buffers.
-    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-    from importlib import import_module
-    from importlib.util import find_spec
+# NER inference runs in an isolated worker subprocess (ner_worker.py) that loads ONNX Runtime
+# on its own main thread and exits on idle, so the sidecar keeps zero ML libraries resident.
 
-    preload = ("numpy", "onnxruntime", "tokenizers")
-    if all(find_spec(name) for name in preload):
+
+def _head_migration_revision(versions_dir: Path) -> str | None:
+    """Resolve the single Alembic head revision without importing Alembic into this process."""
+    if not versions_dir.is_dir():
+        return None
+    revs: set[str] = set()
+    parents: set[str] = set()
+    rev_re = re.compile(r'^revision(?:\s*:\s*[^=]+)?\s*=\s*["\']([^"\']+)["\']', re.MULTILINE)
+    down_re = re.compile(
+        r'^down_revision(?:\s*:\s*[^=]+)?\s*=\s*["\']([^"\']+)["\']', re.MULTILINE
+    )
+    for path in versions_dir.glob("*.py"):
+        if path.name.startswith("_"):
+            continue
+        text = path.read_text(encoding="utf-8")
+        rev_match = rev_re.search(text)
+        if not rev_match:
+            continue
+        revs.add(rev_match.group(1))
+        down_match = down_re.search(text)
+        if down_match:
+            parents.add(down_match.group(1))
+    heads = revs - parents
+    return next(iter(heads)) if len(heads) == 1 else None
+
+
+def _ensure_migrated() -> None:
+    """Run Alembic in a short-lived subprocess only when the database is behind head."""
+    db_path = Path(os.environ["SQLITE_DB_PATH"])
+    head = _head_migration_revision(Path.cwd() / "alembic" / "versions")
+    if head and db_path.is_file():
         try:
-            for name in preload:
-                import_module(name)
-        except (ImportError, OSError):
-            # A missing runtime DLL fails only NER, which reports it on first use, not the app start.
+            with sqlite3.connect(db_path) as conn:
+                rows = conn.execute("SELECT version_num FROM alembic_version").fetchall()
+            if rows == [(head,)]:
+                return
+        except sqlite3.Error:
             pass
+    subprocess.run([sys.executable, "-B", "-m", "alembic", "upgrade", "head"], check=True)
 
 
 import uvicorn
-from alembic import command
-from alembic.config import Config
+from sqlalchemy import select
+from starlette.responses import PlainTextResponse
+
 from app.core.security import create_access_token, create_refresh_token
 from app.db.models.user import User
 from app.db.session import get_db_context
 from app.main import app
-from sqlalchemy import select
-from starlette.responses import PlainTextResponse
 
 
 async def main():
     token = os.environ.pop("AGENT_KIT_SESSION").encode()
-    command.upgrade(Config("alembic.ini"), "head")
+    _ensure_migrated()
     async with get_db_context() as db:
         email = "desktop@pooka.example"
         legacy_email = "desktop@agentkit.example"

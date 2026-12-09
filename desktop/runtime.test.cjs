@@ -213,6 +213,11 @@ test("native activations share one UI, cancellation preserves it, and an intenti
   controller.exited(controller.active.child);
   assert.equal(controller.active, null);
   assert.equal(state.faults, 1);
+  await controller.show();
+  state.accept = false;
+  await controller.unload({ silent: true });
+  assert.equal(controller.active, null);
+  assert.equal(state.destroys, 3);
 });
 
 test("quit while a child is preparing prevents opening a renderer or launching another child", async () => {

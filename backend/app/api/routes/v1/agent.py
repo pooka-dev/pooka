@@ -9,7 +9,6 @@ from app.api.deps import CurrentUserWS
 from app.core.config import settings
 from app.schemas.base import AgentModelsResponse
 from app.services.agent import AgentConnectionManager
-from app.services.agent_session import AgentSession
 from app.services.protected_runtime.chat_models import CLI_MODELS
 
 logger = logging.getLogger(__name__)
@@ -37,6 +36,8 @@ async def agent_websocket(
     if not settings.scripted_demo_enabled:
         await websocket.close(code=1008, reason="Choose Claude Code or Codex in the chat.")
         return
+
+    from app.services.agent_session import AgentSession
 
     await manager.connect(websocket)
     session = AgentSession(

@@ -13,17 +13,10 @@ Framework-specific concerns (multimodal input, streaming events) stay in the rou
 import json
 import logging
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from fastapi import WebSocket, WebSocketDisconnect
-from pydantic_ai.messages import (
-    ModelRequest,
-    ModelResponse,
-    SystemPromptPart,
-    TextPart,
-    UserPromptPart,
-)
 
 from app.api.deps import get_conversation_service
 from app.core.exceptions import AuthorizationError, NotFoundError
@@ -35,6 +28,9 @@ from app.schemas.conversation import (
     ToolCallComplete,
     ToolCallCreate,
 )
+
+if TYPE_CHECKING:
+    from pydantic_ai.messages import ModelRequest, ModelResponse
 
 logger = logging.getLogger(__name__)
 
@@ -80,8 +76,16 @@ class AgentConnectionManager:
         return await send_event(websocket, event_type, data)
 
 
-def build_message_history(history: list[dict[str, str]]) -> list[ModelRequest | ModelResponse]:
+def build_message_history(history: list[dict[str, str]]) -> "list[ModelRequest | ModelResponse]":
     """Convert conversation history to PydanticAI message format."""
+    from pydantic_ai.messages import (
+        ModelRequest,
+        ModelResponse,
+        SystemPromptPart,
+        TextPart,
+        UserPromptPart,
+    )
+
     model_history: list[ModelRequest | ModelResponse] = []
 
     for msg in history:

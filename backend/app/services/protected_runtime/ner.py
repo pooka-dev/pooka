@@ -1,12 +1,17 @@
-"""CPU token classifier with pinned, local artifacts and idle unloading."""
+"""CPU token classifier with pinned, local artifacts and isolated idle-unloading worker."""
 
+import atexit
 import hashlib
 import json
 import os
 import re
+import subprocess
+import sys
 import threading
 from bisect import bisect_left
+from contextlib import suppress
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from app.core.config import settings
@@ -15,18 +20,45 @@ from app.services.protected_runtime.privacy import ProtectionError
 from pipeline.privacy.normalization import strip_ignorable_with_offsets
 
 _LOCK = threading.Lock()
-_STATE: tuple[tuple[Path, str], Any, Any, list[str]] | None = None
+_STATE: tuple[tuple[Path, str], Any] | None = None
 _TIMER: threading.Timer | None = None
 _GENERATION = 0
 _MAX_REUSED_WINDOWS = 64
+_WORKER_TIMEOUT_SECONDS = 30.0
 _WindowInputs = tuple[tuple[int, ...], ...]
+
+
+def _close_state(state: tuple[tuple[Path, str], Any] | None) -> None:
+    if state is None:
+        return
+    handle = state[1]
+    if isinstance(handle, _NerWorker):
+        handle.close()
 
 
 def _expire(generation: int) -> None:
     global _STATE
+    stale = None
     with _LOCK:
         if generation == _GENERATION:
+            stale = _STATE
             _STATE = None
+    _close_state(stale)
+
+
+def _shutdown_all() -> None:
+    global _STATE, _TIMER
+    stale = None
+    with _LOCK:
+        if _TIMER:
+            _TIMER.cancel()
+            _TIMER = None
+        stale = _STATE
+        _STATE = None
+    _close_state(stale)
+
+
+atexit.register(_shutdown_all)
 
 
 def _bytes(path: Path, digest: str, limit: int) -> bytes:
@@ -39,7 +71,7 @@ def _bytes(path: Path, digest: str, limit: int) -> bytes:
 
 
 def _load(path: Path, digest: str) -> tuple[Any, Any, list[str]]:
-    # ONNX Runtime can write telemetry when the native library loads.
+    # Kept for direct telemetry/integrity unit tests; runtime inference uses _NerWorker.
     os.environ["ORT_DISABLE_TELEMETRY"] = "1"
     from onnxruntime import InferenceSession, SessionOptions, disable_telemetry_events
     from tokenizers import Tokenizer
@@ -68,6 +100,113 @@ def _load(path: Path, digest: str) -> tuple[Any, Any, list[str]]:
     return session, tokenizer, labels
 
 
+_DEFAULT_LOAD = _load
+
+
+class _NerWorker:
+    """Long-lived isolated NER child that exits on idle so the OS reclaims ML pages."""
+
+    def __init__(self, path: Path, digest: str) -> None:
+        worker = Path(__file__).with_name("ner_worker.py").resolve()
+        self._tmp = TemporaryDirectory(prefix="pooka-ner-")
+        env = {
+            k: os.environ[k]
+            for k in ("SYSTEMROOT", "WINDIR", "PATH", "LANG", "VIRTUAL_ENV")
+            if k in os.environ
+        }
+        env.update(
+            HOME=self._tmp.name,
+            TMPDIR=self._tmp.name,
+            TEMP=self._tmp.name,
+            TMP=self._tmp.name,
+            OMP_NUM_THREADS="1",
+            OPENBLAS_NUM_THREADS="1",
+            ORT_DISABLE_TELEMETRY="1",
+        )
+        self._proc = subprocess.Popen(
+            [sys.executable, "-I", "-B", str(worker)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            cwd=self._tmp.name,
+            env=env,
+        )
+        try:
+            reply = self._request({"op": "init", "path": str(path), "digest": digest})
+            if not reply.get("ok"):
+                raise ProtectionError(message="필수 NER 검사를 완료하지 못했습니다.")
+        except Exception:
+            self.close()
+            raise
+
+    @property
+    def alive(self) -> bool:
+        return self._proc.poll() is None
+
+    def _request(self, payload: dict[str, Any]) -> dict[str, Any]:
+        assert self._proc.stdin is not None and self._proc.stdout is not None
+        timed_out = False
+
+        def _kill_on_timeout() -> None:
+            nonlocal timed_out
+            timed_out = True
+            with suppress(OSError):
+                self._proc.kill()
+
+        watchdog = threading.Timer(_WORKER_TIMEOUT_SECONDS, _kill_on_timeout)
+        watchdog.daemon = True
+        watchdog.start()
+        try:
+            self._proc.stdin.write(json.dumps(payload, ensure_ascii=False, allow_nan=False) + "\n")
+            self._proc.stdin.flush()
+            line = self._proc.stdout.readline()
+        finally:
+            watchdog.cancel()
+        if timed_out or not line:
+            raise ProtectionError(message="필수 NER 검사를 완료하지 못했습니다.")
+        return json.loads(line)
+
+    def infer(
+        self, text: str, comparable: str, source_edges: list[int] | None
+    ) -> tuple[list[tuple[int, int, str]], list[tuple[int, int, str]] | None]:
+        reply = self._request(
+            {
+                "op": "infer",
+                "text": text,
+                "comparable": comparable,
+                "source_edges": source_edges,
+            }
+        )
+        if not reply.get("ok"):
+            raise ProtectionError(message="필수 NER 검사를 완료하지 못했습니다.")
+        original = [(int(s), int(e), str(k)) for s, e, k in reply["original"]]
+        normalized = (
+            [(int(s), int(e), str(k)) for s, e, k in reply["normalized"]]
+            if reply["normalized"] is not None
+            else None
+        )
+        return original, normalized
+
+    def close(self) -> None:
+        with suppress(OSError):
+            if self._proc.stdin:
+                self._proc.stdin.close()
+        with suppress(OSError, subprocess.TimeoutExpired):
+            self._proc.wait(timeout=2.0)
+        if self._proc.poll() is None:
+            with suppress(OSError):
+                self._proc.kill()
+            with suppress(OSError, subprocess.TimeoutExpired):
+                self._proc.wait(timeout=2.0)
+        with suppress(OSError):
+            if self._proc.stdout:
+                self._proc.stdout.close()
+        with suppress(OSError):
+            self._tmp.cleanup()
+
+
 def active_profile() -> tuple[Path | None, str]:
     path = settings.DOCUMENT_NER_MANIFEST
     digest = settings.DOCUMENT_NER_MANIFEST_SHA256
@@ -80,19 +219,34 @@ def active_profile() -> tuple[Path | None, str]:
     return path, digest
 
 
-def _session(path: Path, digest: str) -> tuple[Any, Any, list[str]]:
-    global _STATE, _TIMER, _GENERATION
-    profile = (path, digest)
-    if _STATE is None or _STATE[0] != profile:
-        _STATE = (profile, *_load(path, digest))
-    _, session, tokenizer, labels = _STATE
+def _touch_timer() -> None:
+    global _TIMER, _GENERATION
     _GENERATION += 1
     if _TIMER:
         _TIMER.cancel()
     _TIMER = threading.Timer(300.0, _expire, args=(_GENERATION,))
     _TIMER.daemon = True
     _TIMER.start()
-    return session, tokenizer, labels
+
+
+def _session(path: Path, digest: str) -> Any:
+    global _STATE
+    profile = (path, digest)
+    # Honor tests that explicitly monkeypatch _load with an in-process stub.
+    use_in_process = _load is not _DEFAULT_LOAD
+    if _STATE is not None:
+        same_profile = _STATE[0] == profile
+        handle = _STATE[1]
+        is_worker = isinstance(handle, _NerWorker)
+        valid = same_profile and (not is_worker or (not use_in_process and handle.alive))
+        if not valid:
+            _close_state(_STATE)
+            _STATE = None
+    if _STATE is None:
+        handle = _load(path, digest) if use_in_process else _NerWorker(path, digest)
+        _STATE = (profile, handle)
+    _touch_timer()
+    return _STATE[1]
 
 
 def ensure_ner_profile(path: Path, digest: str) -> None:
@@ -130,7 +284,6 @@ def _infer_spans(
             )
             if not 0 <= start <= end <= len(text):
                 raise ProtectionError()
-            # The original character immediately before and after the window include edge gaps.
             if source_edges[end + 1] - source_edges[start] == end - start + 1:
                 continue
         inputs = {
@@ -177,6 +330,7 @@ def _infer_spans(
 
 
 def ner_spans(text: str) -> list[tuple[int, int, str]]:
+    global _STATE
     path, digest = active_profile()
     if path is None:
         if digest:
@@ -184,21 +338,32 @@ def ner_spans(text: str) -> list[tuple[int, int, str]]:
         return []
     try:
         comparable, offsets = strip_ignorable_with_offsets(text)
+        source_edges = None if comparable == text else [-1, *offsets, len(text)]
         with _LOCK:
-            session, tokenizer, labels = _session(path, digest)
-            if comparable == text:
-                return _infer_spans(text, session, tokenizer, labels, None)
-            predictions: dict[_WindowInputs, list[int]] = {}
-            # Removing a gap can change token boundaries and shorten a previously detected entity.
-            original = _infer_spans(text, session, tokenizer, labels, predictions)
-            normalized = _infer_spans(
-                comparable,
-                session,
-                tokenizer,
-                labels,
-                predictions,
-                source_edges=[-1, *offsets, len(text)],
-            )
+            handle = _session(path, digest)
+            if isinstance(handle, _NerWorker):
+                try:
+                    original, normalized = handle.infer(text, comparable, source_edges)
+                except Exception:
+                    _close_state(_STATE)
+                    _STATE = None
+                    raise
+                if normalized is None:
+                    return original
+            else:
+                session, tokenizer, labels = handle
+                if comparable == text:
+                    return _infer_spans(text, session, tokenizer, labels, None)
+                predictions: dict[_WindowInputs, list[int]] = {}
+                original = _infer_spans(text, session, tokenizer, labels, predictions)
+                normalized = _infer_spans(
+                    comparable,
+                    session,
+                    tokenizer,
+                    labels,
+                    predictions,
+                    source_edges=source_edges,
+                )
 
         spans = {(offsets[start], offsets[end - 1] + 1, kind) for start, end, kind in normalized}
         for start, end, kind in original:

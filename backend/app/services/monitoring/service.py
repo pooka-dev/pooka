@@ -9,6 +9,7 @@ from contextlib import AbstractAsyncContextManager, suppress
 from datetime import UTC, datetime, timedelta
 from typing import Literal, TypedDict
 from uuid import UUID, uuid4
+from weakref import WeakKeyDictionary
 from zoneinfo import ZoneInfo
 
 import psutil
@@ -58,6 +59,51 @@ from app.services.protected_runtime.preferences import room_dictionary
 logger = logging.getLogger(__name__)
 _started_at: datetime | None = None
 _recovery_ready: asyncio.Event | None = None
+_SCHEDULE_EVENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Event] = WeakKeyDictionary()
+_CAPTURE_EVENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Event] = WeakKeyDictionary()
+_IDLE_POLL_SECONDS = 60.0
+_ACTIVE_POLL_SECONDS = 3.0
+
+
+def _loop_event(
+    table: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Event],
+) -> asyncio.Event:
+    loop = asyncio.get_running_loop()
+    event = table.get(loop)
+    if event is None:
+        event = asyncio.Event()
+        table[loop] = event
+    return event
+
+
+def notify_schedule_changed() -> None:
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    if event := _SCHEDULE_EVENTS.get(loop):
+        event.set()
+
+
+def notify_queue_changed() -> None:
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    if event := _CAPTURE_EVENTS.get(loop):
+        event.set()
+
+
+async def _wait_or_wake(
+    table: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Event], timeout: float
+) -> None:
+    event = _loop_event(table)
+    if event.is_set():
+        event.clear()
+        return
+    with suppress(TimeoutError):
+        await asyncio.wait_for(event.wait(), timeout=timeout)
+    event.clear()
 Action = Literal["run", "resume", "confirm", "skip", "cancel"]
 Sessions = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 Job = tuple[UUID, str, str, int | None, dict | None]
@@ -131,6 +177,7 @@ async def create(
     await db.flush()
     if body.task and body.task.notice_scope:
         await notice_registry.apply(db, rule, body.task.notice_scope.source_ids, [], replace=False)
+    notify_schedule_changed()
     return rule
 
 
@@ -378,6 +425,8 @@ async def enqueue(
         )
     await db.flush()
     await db.refresh(rule)
+    if claim:
+        notify_queue_changed()
 
 
 async def act(
@@ -492,6 +541,8 @@ async def act(
         await enqueue(db, rule, f"manual:{uuid4()}", scheduled_for=clock() if clock else None)
     await db.flush()
     await db.refresh(rule)
+    if action in {"run", "resume", "confirm"}:
+        notify_queue_changed()
     return rule
 
 
@@ -678,18 +729,34 @@ async def recover_interrupted(db: AsyncSession, started_at: datetime) -> None:
         pass
 
 
+async def _next_schedule_delay(db: AsyncSession, now: datetime) -> float:
+    earliest = await db.scalar(
+        select(func.min(MonitorRule.next_due)).where(MonitorRule.enabled.is_(True))
+    )
+    if earliest is None:
+        return _IDLE_POLL_SECONDS
+    remaining = (earliest - now).total_seconds()
+    return max(1.0, min(_IDLE_POLL_SECONDS, remaining))
+
+
 async def schedule_loop(recovered_at: datetime) -> None:
     while True:
+        delay = _ACTIVE_POLL_SECONDS
         try:
             paused, woke_at = read_power_state()
             if not paused:
                 async with get_worker_db_context() as db:
                     now = datetime.now(UTC)
                     cutoff = min(now, max(recovered_at, woke_at)) if woke_at else recovered_at
-                    await advance_due(db, now, recovered_at=cutoff)
+                    advanced = await advance_due(db, now, recovered_at=cutoff)
+                    delay = (
+                        _ACTIVE_POLL_SECONDS
+                        if advanced
+                        else await _next_schedule_delay(db, datetime.now(UTC))
+                    )
         except Exception as exc:
             logger.warning("Monitor schedule unavailable (%s)", type(exc).__name__)
-        await asyncio.sleep(3)
+        await _wait_or_wake(_SCHEDULE_EVENTS, delay)
 
 
 async def read_canvas(
@@ -794,6 +861,7 @@ async def capture_loop() -> None:
     async with asyncio.TaskGroup() as workers:
         while True:
             running = {task: parallel for task, parallel in running.items() if not task.done()}
+            can_start = True
             try:
                 paused, _ = read_power_state()
                 if not paused:
@@ -813,9 +881,12 @@ async def capture_loop() -> None:
             except Exception as exc:
                 logger.warning("Monitor worker could not finish cycle (%s)", type(exc).__name__)
             if running:
-                await asyncio.wait(running, timeout=3, return_when=asyncio.FIRST_COMPLETED)
+                await asyncio.wait(
+                    running, timeout=_ACTIVE_POLL_SECONDS, return_when=asyncio.FIRST_COMPLETED
+                )
             else:
-                await asyncio.sleep(3)
+                delay = _ACTIVE_POLL_SECONDS if not can_start else _IDLE_POLL_SECONDS
+                await _wait_or_wake(_CAPTURE_EVENTS, delay)
 
 
 def _definition_revision(rule: MonitorRule) -> str:

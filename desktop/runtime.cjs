@@ -170,12 +170,13 @@ function workspaceController({
         }
       });
     },
-    unload() {
+    unload(options = {}) {
+      const { silent = false } = options;
       return perform(async () => {
         const expected = current;
         if (
           expected &&
-          (await confirm()) &&
+          (silent || (await confirm())) &&
           current === expected &&
           !isQuitting()
         )
