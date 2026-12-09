@@ -22,6 +22,7 @@ class MonitorRule(Base):
     summary_engine: Mapped[str] = mapped_column(default="diff", server_default="diff")
     browser: Mapped[str] = mapped_column(default="ego-lite", server_default="ego-lite")
     skip_captcha: Mapped[bool] = mapped_column(default=False, server_default="0")
+    keep_screenshots: Mapped[bool] = mapped_column(default=True, server_default="1")
     allow_external: Mapped[bool] = mapped_column(default=False, server_default="0")
     external_consent_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     external_consent_destination: Mapped[str | None]
@@ -81,6 +82,11 @@ class MonitorRun(Base):
     source_file_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("chat_files.id", ondelete="SET NULL")
     )
+    screenshot_file_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("chat_files.id", ondelete="SET NULL")
+    )
+    screenshot_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), index=True)
+    screenshot_status: Mapped[str | None]
 
 
 class ScheduleProposal(Base):

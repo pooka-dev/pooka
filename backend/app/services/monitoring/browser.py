@@ -35,6 +35,10 @@ class Capture:
     # Why a capture failed, as a short code for logs and messages. Never page content.
     # Diagnostic only, so two captures with the same outcome still compare equal.
     reason: str | None = field(default=None, compare=False)
+    # Ephemeral scoped screenshot + DOM coordinates kept in RAM only until locally redacted.
+    screenshot: bytes | None = field(default=None, compare=False)
+    screenshot_meta: dict | None = field(default=None, compare=False)
+    screenshot_error: bool = field(default=False, compare=False)
 
 
 # Seconds the adapter waits for the browser child before killing it. Part of the run lease.
@@ -85,6 +89,7 @@ async def capture_page(
     chrome_owner: UUID | None = None,
     chat: bool = False,
     ego_profile: str | None = None,
+    capture_screenshot: bool = False,
 ) -> Capture:
     request = {
         "run": str(run_id),
@@ -96,6 +101,7 @@ async def capture_page(
         "deadline": int((time.time() + CAPTURE_TIMEOUT - _CHILD_MARGIN) * 1000),
         **({"mode": "chat"} if chat else {}),
         **({"profile": ego_profile} if ego_profile else {}),
+        **({"captureScreenshot": True} if capture_screenshot and not chat else {}),
     }
     if chrome_owner is not None:
         return await _chrome_request(chrome_owner, request, response_scope, skip_captcha)
@@ -194,7 +200,7 @@ async def _child(
             proc.stdin.close()
             while chunk := await proc.stdout.read(16_384):
                 output.extend(chunk)
-                if len(output) > 1_500_000:
+                if len(output) > 3_500_000:
                     return _failed("output_limit")
             await proc.wait()
         if proc.returncode != 0:
@@ -227,11 +233,29 @@ async def _child(
             and 0 < len(result["text"]) <= 32000
         ):
             final_url = result.get("finalUrl")
+            screenshot_bytes: bytes | None = None
+            screenshot_meta: dict | None = None
+            screenshot_error = result.get("screenshotError") is True
+            raw_shot = result.get("screenshot")
+            raw_meta = result.get("screenshotMeta")
+            if isinstance(raw_shot, str) and isinstance(raw_meta, dict):
+                try:
+                    decoded = base64.b64decode(raw_shot, validate=True)
+                    if len(decoded) <= 2_100_000 and decoded.startswith(b"\x89PNG\r\n\x1a\n"):
+                        screenshot_bytes = decoded
+                        screenshot_meta = raw_meta
+                    else:
+                        screenshot_error = True
+                except (ValueError, binascii.Error):
+                    screenshot_error = True
             return Capture(
                 "COLLECTED",
                 result["text"],
                 truncated=result.get("truncated") is True,
                 final_url=final_url if isinstance(final_url, str) else None,
+                screenshot=screenshot_bytes,
+                screenshot_meta=screenshot_meta,
+                screenshot_error=screenshot_error,
             )
         if status == "SKIPPED_CAPTCHA" and skip_captcha:
             return Capture(status)

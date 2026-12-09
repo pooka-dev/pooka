@@ -197,6 +197,7 @@ class MonitorInput(BaseModel):
     summary_engine: SummaryEngine = "diff"
     browser: MonitorBrowser = "ego-lite"
     skip_captcha: StrictBool = False
+    keep_screenshots: StrictBool = True
     allow_external: StrictBool = False
     external_consent_destination: str | None = Field(default=None, max_length=2048)
     task: ScheduledTask | None = None
@@ -267,6 +268,7 @@ class MonitorEdit(BaseModel):
     summary_engine: SummaryEngine | None = None
     browser: MonitorBrowser | None = None
     skip_captcha: StrictBool | None = None
+    keep_screenshots: StrictBool | None = None
     allow_external: StrictBool | None = None
     external_consent_destination: str | None = Field(default=None, max_length=2048)
     at_time: Clock | None = None
@@ -338,7 +340,7 @@ class SchedulePost(BaseModel):
     role: Literal["assistant"]
     content: str
     created_at: datetime
-    model_name: Literal["local-schedule"]
+    model_name: Literal["local-schedule", "local-monitor"]
 
 
 class ChecklistItem(BaseModel):
@@ -360,6 +362,9 @@ class RunView(BaseModel):
     summary: str
     source_url: str
     source_file_id: UUID | None
+    screenshot_file_id: UUID | None = None
+    screenshot_expires_at: datetime | None = None
+    screenshot_status: str | None = None
     checkpoint: str | None
     document_run_id: UUID | None
     business_date: date | None = None

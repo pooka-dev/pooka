@@ -316,6 +316,13 @@ async def detach_room_files(db: AsyncSession, room: UUID) -> set[UUID]:
     )
     for image in images:
         attached.update(image)
+    monitor_files = await db.execute(
+        select(MonitorRun.source_file_id, MonitorRun.screenshot_file_id)
+        .join(MonitorRule, MonitorRule.id == MonitorRun.rule_id)
+        .where(MonitorRule.conversation_id == room)
+    )
+    for row in monitor_files:
+        attached.update(file_id for file_id in row if file_id is not None)
     return attached
 
 
@@ -354,6 +361,7 @@ async def remove_unused_files(db: AsyncSession, candidates: set[UUID]) -> list[s
             )
             .exists(),
             select(1).where(MonitorRun.source_file_id == ChatFile.id).exists(),
+            select(1).where(MonitorRun.screenshot_file_id == ChatFile.id).exists(),
             select(1).where(MonitorRule.baseline_id == ChatFile.id).exists(),
         )
         removed = await db.scalars(

@@ -1798,5 +1798,21 @@
   "합계 {0} 토큰": "{0} tokens total",
   "이 방의 토큰 사용량": "Token usage in this room",
   "저장된 대화의 토큰 사용량": "Token usage in saved chats",
-  "공급자가 보고한 토큰 수입니다. 요금은 공급자 콘솔에서 확인하세요.": "Token counts reported by the provider. Check charges in the provider console."
+  "공급자가 보고한 토큰 수입니다. 요금은 공급자 콘솔에서 확인하세요.": "Token counts reported by the provider. Check charges in the provider console.",
+  "방문 화면 7일 로컬 보관": "Keep visited page screenshot locally (7 days)",
+  "허용한 영역만 개인정보를 가려 기기에 7일 보관하며 외부로 보내지 않습니다.": "Stores a locally redacted screenshot of the allowed region on this device for 7 days and never sends it externally.",
+  "방문 화면을 가림 처리해 기기에 7일 보관합니다(외부 미전송).": "Redacted visit screenshots are kept on this device for 7 days (never sent externally).",
+  "이 예약에서는 방문 화면을 저장하지 않습니다.": "Visit screenshots are disabled for this schedule.",
+  "방문 화면 보기": "View visited page",
+  "방문 화면 보기 ({0}일 남음)": "View visited page ({0}d left)",
+  "방문 화면 접기": "Hide visited page",
+  "가림 처리된 방문 화면": "Redacted visited page screenshot",
+  "가림 처리됨 · 외부 미전송 · 7일 로컬 보관": "Redacted · Never sent externally · 7-day local retention",
+  "지금 삭제": "Delete now",
+  "이 회차의 방문 화면을 삭제할까요?": "Delete this run's visited page screenshot?",
+  "기기에서 가림 처리된 스크린샷만 삭제합니다. 저장된 텍스트 기록과 확정본은 유지됩니다.": "Deletes only the redacted screenshot on this device. Saved text records and approved files are kept.",
+  "방문 화면을 삭제했습니다.": "Visited page screenshot deleted.",
+  "방문 화면 보관 기한(7일)이 만료되었습니다.": "Visited page screenshot expired after 7 days.",
+  "저장 한도에 도달해 이 회차의 방문 화면을 저장하지 않았습니다.": "Storage limit reached; the visited page screenshot was not saved for this run.",
+  "개인정보 가림을 확인할 수 없어 이 회차의 방문 화면을 저장하지 않았습니다.": "Redaction could not be verified; the visited page screenshot was not saved for this run."
 }

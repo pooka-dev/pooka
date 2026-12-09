@@ -2,6 +2,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Path, Response, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -140,7 +141,7 @@ async def schedule_posts(room: UUID, db: DBSession, user: CurrentUser) -> Any:
         .where(
             Message.conversation_id == room,
             Message.role == "assistant",
-            Message.model_name == "local-schedule",
+            Message.model_name.in_(("local-schedule", "local-monitor")),
         )
         .order_by(Message.created_at.desc(), Message.id.desc())
         .limit(30)
@@ -263,7 +264,7 @@ async def edit_rule(
 @room_router.delete("/{rule_id}", status_code=204)
 async def delete_rule(room: UUID, rule_id: UUID, db: DBWriteSession, user: CurrentUser) -> Response:
     await service.check_room(db, room, user.id)
-    await db.delete(await service.get_rule(db, room, rule_id))
+    await service.delete_rule(db, await service.get_rule(db, room, rule_id))
     return Response(status_code=204)
 
 
@@ -278,6 +279,29 @@ async def update_checklist_item(
     user: CurrentUser,
 ) -> Response:
     await set_checklist_item(db, room, user.id, rule_id, run_id, index, body.checked)
+    return Response(status_code=204)
+
+
+@room_router.get("/runs/{run_id}/screenshot")
+async def get_run_screenshot(room: UUID, run_id: UUID, db: DBSession, user: CurrentUser) -> Any:
+    await service.check_room(db, room, user.id)
+    full_path = await service.get_run_screenshot_path(db, room, run_id)
+    return FileResponse(
+        full_path,
+        media_type="image/png",
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@room_router.delete("/runs/{run_id}/screenshot", status_code=204, response_model=None)
+async def delete_run_screenshot(
+    room: UUID, run_id: UUID, db: DBWriteSession, user: CurrentUser
+) -> Response:
+    await service.check_room(db, room, user.id)
+    await service.delete_run_screenshot(db, room, run_id)
     return Response(status_code=204)
 
 

@@ -24,11 +24,12 @@ from app.core.exceptions import (
     ExternalServiceError,
     NotFoundError,
 )
+from app.db.models.chat_file import ChatFile
 from app.db.models.conversation import Conversation
 from app.db.models.monitor import MonitorRule, MonitorRun
 from app.db.models.user import User
 from app.db.session import get_worker_db_context
-from app.repositories.document import open_head
+from app.repositories.document import open_head, remove_unused_files
 from app.schemas.monitor import (
     MissedSchedule,
     MissedScheduleBatch,
@@ -40,12 +41,15 @@ from app.schemas.monitor import (
     NoticeScope,
     ScheduledTask,
 )
+from app.services.documents.cleanup import after_files_deleted
 from app.services.documents.images import Redaction, process_image
+from app.services.file_storage import get_file_storage
 from app.services.monitoring import consent, notice_registry, scope
 from app.services.monitoring.browser import CAPTURE_TIMEOUT, Capture, capture_page
 from app.services.monitoring.power import read_power_state
 from app.services.monitoring.publication import publish as publish
 from app.services.monitoring.schedule import at_date, next_due, plan_occurrence
+from app.services.monitoring.screenshot import redact_visit_screenshot
 from app.services.monitoring.summary import (
     PUBLISH_MARGIN,
     SUMMARY_BOUND,
@@ -765,18 +769,24 @@ async def read_canvas(
     aliases: dict[str, str],
     redactor: Redactor | None = None,
 ) -> Capture:
-    """Local OCR and redaction of a Canvas. Only the redacted text is ever published."""
+    """Local OCR and redaction of a Canvas. Only redacted text and PNG are ever retained."""
     try:
         redacted = await (redactor or process_image)(image, terms, aliases)
     except AppException as exc:
         return Capture(exc.code)
-    return Capture("COLLECTED", redacted.text)
+    return Capture(
+        "COLLECTED",
+        redacted.text,
+        screenshot=redacted.png,
+        screenshot_meta={"pre_redacted": True},
+    )
 
 
 class CaptureOptions(TypedDict, total=False):
     skip_captcha: bool
     chrome_owner: UUID
     ego_profile: str
+    capture_screenshot: bool
 
 
 async def run_job(
@@ -795,6 +805,8 @@ async def run_job(
             await db.execute(
                 select(
                     MonitorRule.skip_captcha,
+                    MonitorRule.keep_screenshots,
+                    MonitorRule.conversation_id,
                     MonitorRun.browser,
                     Conversation.user_id,
                     User.browser_profile,
@@ -819,6 +831,8 @@ async def run_job(
         capture_options["chrome_owner"] = options.user_id
     elif options.browser_profile:
         capture_options["ego_profile"] = options.browser_profile
+    if options.keep_screenshots and capture is None:
+        capture_options["capture_screenshot"] = True
     capture_page_fn = capture or capture_page
     result = await capture_page_fn(*job, **capture_options)
     if result.status == "CANVAS_READY" and result.image is not None:
@@ -830,6 +844,29 @@ async def run_job(
                 return
             terms, aliases = await room_dictionary(db, room)
         result = await read_canvas(result.image, terms, aliases)
+    screenshot_png: bytes | None = None
+    screenshot_status: str | None = None
+    if result.status == "COLLECTED" and options.keep_screenshots:
+        if result.screenshot is not None and result.screenshot_meta is not None:
+            if result.screenshot_meta.get("pre_redacted") is True:
+                screenshot_png = result.screenshot
+            else:
+                try:
+                    async with sessions() as db:
+                        terms, aliases = await room_dictionary(db, options.conversation_id)
+                    screenshot_png = await asyncio.to_thread(
+                        redact_visit_screenshot,
+                        result.screenshot,
+                        result.text,
+                        result.screenshot_meta,
+                        terms=terms,
+                        aliases=aliases,
+                    )
+                except Exception:
+                    screenshot_png = None
+                    screenshot_status = "REDACTION_FAILED"
+        elif result.screenshot_error:
+            screenshot_status = "REDACTION_FAILED"
     summary = None
     if result.status == "COLLECTED":
         async with sessions() as db:
@@ -842,7 +879,14 @@ async def run_job(
             except Exception:
                 result = Capture("SUMMARY_FAILED")
     async with sessions() as db:
-        await publish(db, run_id, result, summary)
+        await publish(
+            db,
+            run_id,
+            result,
+            summary,
+            screenshot_png=screenshot_png,
+            screenshot_status=screenshot_status,
+        )
 
 
 def _capture_capacity() -> int:
@@ -894,6 +938,7 @@ def _definition_revision(rule: MonitorRule) -> str:
         scope.of_rule(rule),
         rule.name,
         rule.task,
+        rule.keep_screenshots,
         rule.interval_minutes,
         rule.timezone,
         rule.at_time,
@@ -979,6 +1024,112 @@ async def queue_missed_batch(
     return MissedScheduleBatchResult(queued=queued, skipped=len(selected) - queued)
 
 
+async def delete_rule(db: AsyncSession, rule: MonitorRule) -> None:
+    """Delete a monitor rule and reclaim its unreferenced visit screenshots after commit."""
+    file_ids = set(
+        await db.scalars(
+            select(MonitorRun.screenshot_file_id).where(
+                MonitorRun.rule_id == rule.id,
+                MonitorRun.screenshot_file_id.is_not(None),
+            )
+        )
+    )
+    await db.delete(rule)
+    await db.flush()
+    if file_ids:
+        paths = await remove_unused_files(db, {fid for fid in file_ids if fid is not None})
+        after_files_deleted(db, paths)
+    notify_schedule_changed()
+
+
+async def get_run_screenshot_path(db: AsyncSession, room: UUID, run_id: UUID) -> str:
+    """Return the local storage path of a non-expired visit screenshot in ``room``."""
+    row = (
+        await db.execute(
+            select(
+                MonitorRun.screenshot_file_id,
+                MonitorRun.screenshot_expires_at,
+                ChatFile.storage_path,
+            )
+            .join(MonitorRule, MonitorRule.id == MonitorRun.rule_id)
+            .join(ChatFile, ChatFile.id == MonitorRun.screenshot_file_id)
+            .where(
+                MonitorRun.id == run_id,
+                MonitorRule.conversation_id == room,
+                MonitorRun.screenshot_file_id.is_not(None),
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        raise NotFoundError("저장된 방문 화면이 없습니다.")
+    _, expires_at, storage_path = row
+    if expires_at is not None and expires_at <= datetime.now(UTC):
+        raise NotFoundError("방문 화면 보관 기한이 만료되었습니다.")
+    full = get_file_storage().get_full_path(storage_path)
+    if full is None or not full.is_file():
+        raise NotFoundError("방문 화면 파일을 찾을 수 없습니다.")
+    return str(full)
+
+
+async def delete_run_screenshot(db: AsyncSession, room: UUID, run_id: UUID) -> None:
+    """Manually delete one visit screenshot before its 7-day retention expires."""
+    run = await db.scalar(
+        select(MonitorRun)
+        .join(MonitorRule, MonitorRule.id == MonitorRun.rule_id)
+        .where(MonitorRun.id == run_id, MonitorRule.conversation_id == room)
+    )
+    if run is None:
+        raise NotFoundError("이 방의 예약 회차를 찾을 수 없습니다.")
+    file_id = run.screenshot_file_id
+    if file_id is None:
+        return
+    run.screenshot_file_id = None
+    run.screenshot_expires_at = None
+    run.screenshot_status = "DELETED"
+    await db.flush()
+    paths = await remove_unused_files(db, {file_id})
+    after_files_deleted(db, paths)
+
+
+async def purge_expired_screenshots(db: AsyncSession, now: datetime | None = None) -> int:
+    """Expire visit screenshots past their 7-day retention window and delete local files."""
+    cutoff = now or datetime.now(UTC)
+    expired = list(
+        await db.scalars(
+            select(MonitorRun)
+            .where(
+                MonitorRun.screenshot_file_id.is_not(None),
+                MonitorRun.screenshot_expires_at.is_not(None),
+                MonitorRun.screenshot_expires_at <= cutoff,
+            )
+            .limit(200)
+        )
+    )
+    if not expired:
+        return 0
+    file_ids: set[UUID] = set()
+    for run in expired:
+        if run.screenshot_file_id is not None:
+            file_ids.add(run.screenshot_file_id)
+        run.screenshot_file_id = None
+        run.screenshot_status = "EXPIRED"
+    await db.flush()
+    paths = await remove_unused_files(db, file_ids)
+    after_files_deleted(db, paths)
+    return len(expired)
+
+
+async def screenshot_cleanup_loop() -> None:
+    while True:
+        try:
+            async with get_worker_db_context() as db:
+                while await purge_expired_screenshots(db):
+                    pass
+        except Exception as exc:
+            logger.warning("Screenshot cleanup unavailable (%s)", type(exc).__name__)
+        await asyncio.sleep(3600)
+
+
 async def monitor_loop() -> None:
     global _recovery_ready, _started_at
     _started_at = datetime.now(UTC)
@@ -995,6 +1146,7 @@ async def monitor_loop() -> None:
         async with asyncio.TaskGroup() as group:
             group.create_task(schedule_loop(_started_at))
             group.create_task(capture_loop())
+            group.create_task(screenshot_cleanup_loop())
     finally:
         _recovery_ready = None
         _started_at = None

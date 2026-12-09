@@ -17,6 +17,7 @@ import { apiClient } from "@/lib/api-client";
 import { NoticeManagement } from "./notice-management";
 import { NoticeRun } from "./notice-run";
 import { RunChecklist } from "./run-checklist";
+import { VisitScreenshot } from "./visit-screenshot";
 import type {
   MonitorResponseScope,
   RunChecklistItem,
@@ -47,6 +48,7 @@ interface RuleForm {
   selector: string;
   browser?: MonitorBrowser;
   skip_captcha?: boolean;
+  keep_screenshots?: boolean;
   at_time?: string | null;
   weekday?: number | null;
   task?: { kind: ScheduleTaskKind; instruction: string; items?: string[]; source_id?: string | null; change?:FixedNoticeCell|null; notice_scope?:NoticeScope } | null;
@@ -73,6 +75,9 @@ interface History {
   summary: string;
   source_url: string;
   source_file_id?: string | null;
+  screenshot_file_id?: string | null;
+  screenshot_expires_at?: string | null;
+  screenshot_status?: string | null;
   checkpoint?: string | null;
   document_run_id?: string | null;
   checklist?: RunChecklistItem[];
@@ -119,6 +124,7 @@ function MonitorForm({
     url: rule?.url ?? "",
     browser: rule?.browser ?? preferred,
     skip_captcha: rule?.skip_captcha ?? false,
+    keep_screenshots: rule?.keep_screenshots ?? true,
     selector: rule?.selector ?? "main",
     at_time: rule?.at_time ?? null,
     weekday: rule?.weekday ?? null,
@@ -156,6 +162,9 @@ function MonitorForm({
         </p>
         <p className={hintClass}>
           {ui(form.skip_captcha ? "CAPTCHA가 나타나면 이번 회차를 건너뜁니다." : "CAPTCHA가 나타나면 직접 풀 때까지 기다립니다.")}
+        </p>
+        <p className={hintClass}>
+          {ui(form.keep_screenshots !== false ? "방문 화면을 가림 처리해 기기에 7일 보관합니다(외부 미전송)." : "이 예약에서는 방문 화면을 저장하지 않습니다.")}
         </p>
         <p className={hintClass}>
           {form.at_time
@@ -277,6 +286,21 @@ function MonitorForm({
           <Notice error={preview.error} />
         </details>
       )}
+      <div className="space-y-1">
+        <label htmlFor={formId + "-keep-screenshots"} className="text-body flex items-start gap-2">
+          <input
+            id={formId + "-keep-screenshots"}
+            type="checkbox"
+            className={checkboxClass}
+            checked={form.keep_screenshots ?? true}
+            onChange={(e) => setForm({ ...form, keep_screenshots: e.target.checked })}
+          />
+          {ui("방문 화면 7일 로컬 보관")}
+        </label>
+        <p className={hintClass}>
+          {ui("허용한 영역만 개인정보를 가려 기기에 7일 보관하며 외부로 보내지 않습니다.")}
+        </p>
+      </div>
       <label className={fieldClass}>{ui("변경 요약 실행기")}
         <select
           className={selectClass}
@@ -549,6 +573,14 @@ function RunHistory({
               >{ui("문서 근거로 사용")}
               </Button>
             )}
+            <VisitScreenshot
+              monitorsPath={path.slice(0, path.lastIndexOf("/"))}
+              runId={h.id}
+              screenshotFileId={h.screenshot_file_id}
+              expiresAt={h.screenshot_expires_at}
+              status={h.screenshot_status}
+              refresh={query.refetch}
+            />
           </li>
         ))}
       </ol>

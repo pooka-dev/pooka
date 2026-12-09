@@ -233,14 +233,168 @@ async function inspectPage(page, input) {
   if (result.auth) return { status: "WAITING_AUTH" };
   if (result.captcha) return { status: input.skipCaptcha ? "SKIPPED_CAPTCHA" : "WAITING_CAPTCHA" };
   if (result.scopeMismatch) return { status: "SCOPE_MISMATCH" };
-  if (result.text) return {
-    status: "COLLECTED",
-    text: result.text,
-    ...(result.truncated ? { truncated: true } : {}),
-    ...(result.finalUrl ? { finalUrl: result.finalUrl } : {}),
-  };
+  if (result.text) {
+    const out = {
+      status: "COLLECTED",
+      text: result.text,
+      ...(result.truncated ? { truncated: true } : {}),
+      ...(result.finalUrl ? { finalUrl: result.finalUrl } : {}),
+    };
+    if (input.captureScreenshot && input.mode !== "chat") {
+      Object.assign(out, await captureScopedScreenshot(page, input));
+    }
+    return out;
+  }
   if (result.png) return { status: "CANVAS_READY", png: result.png };
   return { status: "INCOMPLETE" };
+}
+
+async function captureScopedScreenshot(page, input) {
+  // Capture only the authorized selector bounds + visible text/media coordinates for local redaction.
+  try {
+    const meta = await page.evaluate(
+      ({ selector, expectedUrl }) => {
+        const here = new URL(location.href);
+        const expected = new URL(expectedUrl);
+        if (
+          here.origin !== expected.origin ||
+          here.pathname !== expected.pathname ||
+          here.search !== expected.search
+        )
+          return { error: true };
+        const isVisible = (element) =>
+          element.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
+          element.getClientRects().length > 0;
+        const credentials = document.querySelectorAll(
+          "input[type=password],input[autocomplete=one-time-code],input[autocomplete=username]",
+        );
+        if ([...credentials].some(isVisible)) return { error: true };
+        const nodes = document.querySelectorAll(selector);
+        if (nodes.length !== 1 || !(nodes[0] instanceof HTMLElement) || !isVisible(nodes[0]))
+          return { error: true };
+        const region = nodes[0];
+        region.scrollIntoView({ block: "nearest", inline: "nearest" });
+        const box = region.getBoundingClientRect();
+        const width = Math.min(1280, Math.ceil(box.width));
+        const height = Math.min(2400, Math.ceil(box.height));
+        if (width < 2 || height < 2 || width * height > 4000000) return { error: true };
+        const clip = {
+          x: Math.max(0, Math.floor(box.left + window.scrollX)),
+          y: Math.max(0, Math.floor(box.top + window.scrollY)),
+          width,
+          height,
+          scale: 1,
+        };
+        const blockTags = new Set([
+          "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT",
+          "FIELDSET", "FIGCAPTION", "FIGURE", "FOOTER", "FORM", "H1", "H2", "H3",
+          "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "PRE",
+          "SECTION", "TABLE", "TBODY", "TD", "TFOOT", "TH", "THEAD", "TR", "UL",
+        ]);
+        const skipTags = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
+        const blockIds = new WeakMap();
+        let nextBlockId = 1;
+        const blockOf = (el) => {
+          let cur = el;
+          while (cur && cur !== region && !blockTags.has(cur.tagName)) cur = cur.parentElement;
+          const anchor = cur || region;
+          let id = blockIds.get(anchor);
+          if (!id) {
+            id = nextBlockId++;
+            blockIds.set(anchor, id);
+          }
+          return id;
+        };
+        const segments = [];
+        const walker = document.createTreeWalker(region, NodeFilter.SHOW_TEXT);
+        let textNode;
+        let prevBlock = null;
+        let pendingSpace = false;
+        while ((textNode = walker.nextNode())) {
+          const parent = textNode.parentElement;
+          if (!parent || skipTags.has(parent.tagName) || !isVisible(parent)) continue;
+          const raw = textNode.nodeValue || "";
+          if (!raw) continue;
+          const block = blockOf(parent);
+          if (prevBlock !== null && block !== prevBlock) pendingSpace = false;
+          if (!/\S/.test(raw)) {
+            if (prevBlock === block) pendingSpace = true;
+            continue;
+          }
+          const tokenRe = /\S+/g;
+          let match;
+          while ((match = tokenRe.exec(raw))) {
+            if (segments.length >= 4000) return { error: true };
+            const range = document.createRange();
+            range.setStart(textNode, match.index);
+            range.setEnd(textNode, match.index + match[0].length);
+            const rects = [...range.getClientRects()]
+              .filter((r) => r.width > 0 && r.height > 0)
+              .map((r) => [
+                Math.round((r.left - box.left) * 10) / 10,
+                Math.round((r.top - box.top) * 10) / 10,
+                Math.round(r.width * 10) / 10,
+                Math.round(r.height * 10) / 10,
+              ]);
+            if (rects.length) {
+              const hasLeadingWs = match.index > 0 || pendingSpace;
+              const gap =
+                prevBlock === null ? "" : block !== prevBlock ? "\n" : hasLeadingWs ? " " : "";
+              segments.push({ text: match[0], gap, rects });
+              prevBlock = block;
+              pendingSpace = false;
+            }
+          }
+          if (/\s$/.test(raw)) pendingSpace = true;
+        }
+        const opaqueRects = [];
+        const media = region.querySelectorAll("img,svg,canvas,iframe,video,input,textarea");
+        for (const el of media) {
+          if (!isVisible(el)) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) continue;
+          if ((el.tagName === "IMG" || el.tagName === "svg" || el.tagName === "SVG") && r.width <= 32 && r.height <= 32)
+            continue;
+          if (opaqueRects.length >= 512) return { error: true };
+          opaqueRects.push([
+            Math.round((r.left - box.left) * 10) / 10,
+            Math.round((r.top - box.top) * 10) / 10,
+            Math.round(r.width * 10) / 10,
+            Math.round(r.height * 10) / 10,
+          ]);
+        }
+        return {
+          clip,
+          clipped: box.width > 1280 || box.height > 2400,
+          visibleText: region.innerText.trim(),
+          segments,
+          opaqueRects,
+        };
+      },
+      { selector: input.selector, expectedUrl: input.url },
+    );
+    if (!meta || meta.error) return { screenshotError: true };
+    const shot = await page.cdp("Page.captureScreenshot", {
+      format: "png",
+      fromSurface: true,
+      clip: meta.clip,
+    });
+    if (!shot || typeof shot.data !== "string" || shot.data.length > 2800000)
+      return { screenshotError: true };
+    return {
+      screenshot: shot.data,
+      screenshotMeta: {
+        width: meta.clip.width,
+        height: meta.clip.height,
+        clipped: meta.clipped,
+        visibleText: meta.visibleText,
+        segments: meta.segments,
+        opaqueRects: meta.opaqueRects,
+      },
+    };
+  } catch {
+    return { screenshotError: true };
+  }
 }
 
 export { inspectPage, QUIET_PERMISSIONS };

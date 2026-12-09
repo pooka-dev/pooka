@@ -14,7 +14,42 @@ from app.repositories.monitor import lock_rule_for_run
 from app.services.file_upload import FileUploadService
 from app.services.monitoring import scope
 from app.services.monitoring.browser import Capture
+from app.services.monitoring.screenshot import SCREENSHOT_TTL
 from app.services.storage_budget import StorageFull
+
+
+async def _store_visit_screenshot(
+    db: AsyncSession,
+    owner: UUID,
+    rule: MonitorRule,
+    run: MonitorRun,
+    screenshot_png: bytes | None,
+    screenshot_status: str | None,
+    now: datetime,
+) -> None:
+    if not rule.keep_screenshots:
+        return
+    if screenshot_status == "REDACTION_FAILED":
+        run.screenshot_status = "REDACTION_FAILED"
+        return
+    if not screenshot_png:
+        return
+    try:
+        saved = await FileUploadService(db).save_file(
+            user_id=owner,
+            filename=f"monitor-visit-{run.id}.png",
+            data=screenshot_png,
+            mime_type="image/png",
+            file_type="monitor_screenshot",
+        )
+    except StorageFull:
+        # ADR 0006 Decision 3: stop storing new visit images when quota is reached without
+        # discarding the text snapshot or failing the run itself.
+        run.screenshot_status = "STORAGE_FULL"
+        return
+    run.screenshot_file_id = saved.id
+    run.screenshot_expires_at = now + SCREENSHOT_TTL
+    run.screenshot_status = "SAVED"
 
 
 async def publish(
@@ -24,6 +59,8 @@ async def publish(
     summary: str | None = None,
     *,
     now: datetime | None = None,
+    screenshot_png: bytes | None = None,
+    screenshot_status: str | None = None,
 ) -> None:
     # Obtain SQLite's writer lock and verify ownership of the execution before saving files.
     valid = await lock_rule_for_run(db, run_id=run_id)
@@ -62,14 +99,17 @@ async def publish(
     if comparison.kind == "scope_mismatch":
         rule.last_status = run.status = "SCOPE_MISMATCH"
         return
-    if comparison.kind == "unchanged":
-        rule.last_status = run.status = "SKIPPED_NO_CHANGE"
-        return
     owner = await db.scalar(
         select(Conversation.user_id).where(Conversation.id == rule.conversation_id)
     )
     if not owner:
         raise NotFoundError()
+    if comparison.kind == "unchanged":
+        await _store_visit_screenshot(
+            db, owner, rule, run, screenshot_png, screenshot_status, now
+        )
+        rule.last_status = run.status = "SKIPPED_NO_CHANGE"
+        return
     label = "기준 페이지 저장" if previous is None else "페이지 변경 감지"
     try:
         source = await FileUploadService(db).upload(
@@ -81,6 +121,7 @@ async def publish(
     except StorageFull:
         rule.last_status = run.status = "STORAGE_FULL"
         return
+    await _store_visit_screenshot(db, owner, rule, run, screenshot_png, screenshot_status, now)
     message = Message(
         conversation_id=rule.conversation_id,
         role="assistant",

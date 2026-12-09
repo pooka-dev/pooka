@@ -17,7 +17,7 @@ async function call(channel, operation, payload) {
       response.setEncoding("utf8");
       response.on("data", chunk => {
         body += chunk;
-        if (body.length > 1500000) response.destroy(new Error("Oversized browser response"));
+        if (body.length > 3500000) response.destroy(new Error("Oversized browser response"));
       });
       response.on("error", reject);
       response.on("end", () => {

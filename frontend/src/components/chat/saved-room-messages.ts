@@ -25,7 +25,7 @@ export function useSavedRoomMessages(room: string | null, history: ConversationM
       const added = (posts.data ?? []).filter(
         (post) =>
           post.conversation_id === room &&
-          post.model_name === "local-schedule" &&
+          (post.model_name === "local-schedule" || post.model_name === "local-monitor") &&
           post.role === "assistant" &&
           !seen.has(post.id),
       );

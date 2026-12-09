@@ -65,6 +65,7 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
     if (body === null)
       return NextResponse.json({ detail: "요청 크기가 5 MiB를 초과했습니다.", code: "WORKBENCH_REQUEST_TOO_LARGE" }, { status: 413 });
     const hancomPage = request.method === "GET" && /\/hancom\/[^/]+\/page\/[0-9]+$/.test(path);
+    const monitorScreenshot = request.method === "GET" && /\/monitors\/runs\/[^/]+\/screenshot$/.test(path);
     const response = await desktopBackendFetch(target, {
       method: request.method,
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -90,11 +91,16 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
         "Cache-Control": "private, no-store",
         "Content-Type": workbookFile
           ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          : monitorScreenshot
+            ? "image/png"
           : hancomPage
             ? "image/svg+xml"
             : (path.endsWith("/cli-chat") && request.method === "POST") || sessionEvents
             ? "application/x-ndjson"
             : "application/json",
+        ...(monitorScreenshot && {
+          "X-Content-Type-Options": "nosniff",
+        }),
         ...(hancomPage && {
           "Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'none'",
           "X-Content-Type-Options": "nosniff",

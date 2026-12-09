@@ -57,13 +57,14 @@ dependencies = [
     "cryptography>=50.0",
     "veilkit==0.1.1",
     "psutil>=6",
+    "pillow>=11,<14",
 ]
 
 [tool.uv.sources]
 veilkit = { git = "https://github.com/pooka-dev/veilkit-oss.git", rev = "806320c66a3bb8ad29d1ec5d0e52d99fc180e1fe", subdirectory = "packages/veilkit" }
 
 [project.optional-dependencies]
-image-ocr = ["rapidocr>=3.8,<4", "onnxruntime>=1.19,<2", "pillow>=11,<14"]
+image-ocr = ["rapidocr>=3.8,<4", "onnxruntime>=1.19,<2"]
 archify-mcp = ["mcp>=2.3,<3"]
 korean-ner = ["onnxruntime>=1.19,<2", "tokenizers>=0.20,<1", "numpy>=1.26"]
 

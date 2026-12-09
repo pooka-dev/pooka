@@ -184,6 +184,7 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
   const preferred = useAuthStore(state => state.user?.monitor_browser ?? "ego-lite");
   const [browser, setBrowser] = useState<MonitorBrowser>(preferred);
   const [skipCaptcha, setSkipCaptcha] = useState(false);
+  const [keepScreenshots, setKeepScreenshots] = useState(true);
   const [url, setUrl] = useState(() => text.match(/https?:\/\/[^\s]+/u)?.[0] ?? "");
   const [period, setPeriod] = useState(
     recurrence ? (recurrence.at_time ? "clock" : "interval") : "",
@@ -258,7 +259,11 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
       setProposal(
         await apiClient.post<Proposal>(path + "/proposals", {
           name: name.trim(),
-          ...(kind === "web" && { browser, skip_captcha: skipCaptcha }),
+          ...(kind === "web" && {
+            browser,
+            skip_captcha: skipCaptcha,
+            keep_screenshots: keepScreenshots,
+          }),
           url: kind === "web" ? url.trim() : "",
           interval_minutes: period === "interval" ? minutes : 1440,
           timezone,
@@ -430,6 +435,23 @@ export function ScheduleDraft({ room, text = "", recurrence, onDone, onCancel }:
           )}
           {kind === "web" && <MonitorBrowserSelect value={browser} onChange={setBrowser} />}
           {kind === "web" && <CaptchaPolicy skip={skipCaptcha} onChange={setSkipCaptcha} />}
+          {kind === "web" && (
+            <div className="space-y-1">
+              <label htmlFor={formId + "-keep-screenshots"} className="text-body flex items-start gap-2">
+                <input
+                  id={formId + "-keep-screenshots"}
+                  type="checkbox"
+                  className="size-6 shrink-0 accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+                  checked={keepScreenshots}
+                  onChange={(event) => setKeepScreenshots(event.target.checked)}
+                />
+                {ui("방문 화면 7일 로컬 보관")}
+              </label>
+              <p className={hintClass}>
+                {ui("허용한 영역만 개인정보를 가려 기기에 7일 보관하며 외부로 보내지 않습니다.")}
+              </p>
+            </div>
+          )}
           {kind === "modify" && <label className={fieldClass}>{ui("값 선택 방식")}
             <select className={selectClass} value={selection} onChange={e=>setSelection(e.target.value)}>
               <option value="fixed">{ui("고정값")}</option><option value="notice">{ui("유효 공지 자동 선택")}</option>
