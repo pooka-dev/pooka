@@ -7,8 +7,8 @@ async function smallBody(request: NextRequest) {
   const reader = request.body?.getReader();
   if (!reader) return "";
   const decoder = new TextDecoder();
-  let text = "",
-    size = 0;
+  const chunks: string[] = [];
+  let size = 0;
   try {
     while (true) {
       const { value, done } = await reader.read();
@@ -18,9 +18,10 @@ async function smallBody(request: NextRequest) {
         await reader.cancel();
         return null;
       }
-      text += decoder.decode(value, { stream: true });
+      chunks.push(decoder.decode(value, { stream: true }));
     }
-    return text + decoder.decode();
+    chunks.push(decoder.decode());
+    return chunks.join("");
   } finally {
     reader.releaseLock();
   }
@@ -99,6 +100,8 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
             ? "application/x-ndjson"
             : "application/json",
         ...(monitorScreenshot && {
+          "Content-Disposition": "inline",
+          "Content-Security-Policy": "sandbox; default-src 'none'",
           "X-Content-Type-Options": "nosniff",
         }),
         ...(hancomPage && {

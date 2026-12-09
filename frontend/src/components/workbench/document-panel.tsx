@@ -483,7 +483,10 @@ export function DocumentPanel({
   }
   const showingRun = run && (step === 3 && !preparing || step === 4 && (run.status === "APPROVED" || approvalOpen));
   return (
-    <div className="space-y-4">
+    <div
+      className="space-y-4"
+      data-unsaved-draft={editorDirty || approvalOpen || Boolean(editorRequest) || undefined}
+    >
       <nav aria-label={ui("문서 작업 단계")} className="bg-background sticky top-0 z-10 pt-1">
         <ol className="border-workspace-divider flex flex-wrap items-center gap-1 border-b pb-2">
           {documentSteps.map((label, index) => (

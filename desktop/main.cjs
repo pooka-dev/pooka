@@ -142,7 +142,7 @@ async function start() {
     AGENT_KIT_SESSION: secret,
     BACKEND_URL: apiURL,
     NODE_ENV: "production",
-    NODE_OPTIONS: "--max-old-space-size=192",
+    NODE_OPTIONS: "--max-old-space-size=384",
     POOKA_SMOKE_DEMO: scriptedDemo ? "1" : "0",
     NEXT_TELEMETRY_DISABLED: "1",
     COOKIE_SECURE: "false",
@@ -220,29 +220,55 @@ async function start() {
     void work.clearCache().catch(() => {});
     void work.clearCodeCaches({}).catch(() => {});
   }
+  function hasVisibleChildWindow() {
+    return (
+      !!window &&
+      !window.isDestroyed() &&
+      window.getChildWindows().some((child) => !child.isDestroyed() && child.isVisible())
+    );
+  }
+  function canAutoUnloadNow() {
+    return (
+      autoUnloadHidden &&
+      !quitting &&
+      !!window &&
+      !window.isDestroyed() &&
+      !window.isVisible() &&
+      !hasVisibleChildWindow()
+    );
+  }
   function scheduleAutoUnload() {
     clearAutoUnloadTimer();
     if (!autoUnloadHidden || quitting) return;
     autoUnloadTimer = setTimeout(async () => {
       autoUnloadTimer = null;
-      if (!autoUnloadHidden || quitting || !window || window.isDestroyed() || window.isVisible())
-        return;
+      if (!canAutoUnloadNow()) return;
       try {
-        const hasDraft = await window.webContents.executeJavaScript(
-          `(() => {
-            const composer = document.querySelector("#cli-message-input");
-            if (composer && "value" in composer && String(composer.value || "").trim().length > 0) return true;
-            return !!document.querySelector('[data-unsaved-draft="true"]');
-          })()`,
-          true,
-        );
+        let probeTimeout;
+        const hasDraft = await Promise.race([
+          window.webContents.executeJavaScript(
+            `(() => {
+              const composer = document.querySelector("#cli-message-input");
+              if (composer && "value" in composer && String(composer.value || "").trim().length > 0) return true;
+              return !!document.querySelector('[data-unsaved-draft="true"]');
+            })()`,
+            true,
+          ),
+          new Promise((_, reject) => {
+            probeTimeout = setTimeout(() => reject(new Error("draft probe timed out")), 2000);
+          }),
+        ]).finally(() => clearTimeout(probeTimeout));
         if (hasDraft) return;
       } catch {
         // Fail safe: keep the workspace alive if draft state cannot be checked.
         return;
       }
-      if (!quitting && window && !window.isDestroyed() && !window.isVisible()) {
-        await foreground?.unload({ silent: true });
+      if (canAutoUnloadNow()) {
+        try {
+          await foreground?.unload({ silent: true, guard: canAutoUnloadNow });
+        } catch {
+          // Non-fatal; workspace lifecycle handles unexpected exits separately.
+        }
       }
     }, AUTO_UNLOAD_IDLE_MS);
     autoUnloadTimer.unref();
@@ -337,6 +363,7 @@ async function start() {
         }
         return { action: "deny" };
       });
+      view.on("show", clearAutoUnloadTimer);
       view.on("close", (e) => {
         if (!quitting) {
           e.preventDefault();
@@ -395,7 +422,10 @@ async function start() {
         {
           id: "unload-workspace",
           label: copy().trayUnload,
-          click: () => foreground.unload().catch(showError),
+          click: () => {
+            clearAutoUnloadTimer();
+            foreground.unload().catch(showError);
+          },
         },
         {
           id: "auto-unload-workspace",

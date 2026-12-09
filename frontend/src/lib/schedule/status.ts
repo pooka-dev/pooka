@@ -35,6 +35,8 @@ const STATUS: Record<OccurrenceStatus, Omit<ScheduleStatusInfo, "unknown">> = {
   RUNNER_UNAVAILABLE: { group: "attention", tone: "danger", label: "실행기 연결 필요" },
   PROMPT_REVOKED: { group: "attention", tone: "warning", label: "예약 설정 변경으로 중단" },
   PROMPT_LEASE_SHORT: { group: "attention", tone: "warning", label: "실행 시간 부족" },
+  TASK_SOURCE_UNAVAILABLE: { group: "attention", tone: "warning", label: "방 자료 다시 선택" },
+  INTERRUPTED: { group: "attention", tone: "warning", label: "앱 종료로 중단" },
   EXTERNAL_CONSENT_REQUIRED: { group: "attention", tone: "warning", label: "전송 확인 필요" },
   RULES_ONLY_FREE_TEXT: { group: "attention", tone: "warning", label: "기기 내 요약 필요" },
   SUMMARY_LEASE_SHORT: { group: "attention", tone: "warning", label: "요약 시간 부족" },

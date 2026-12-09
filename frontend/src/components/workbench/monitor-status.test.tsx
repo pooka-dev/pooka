@@ -231,3 +231,111 @@ it("grants daily external consent for a blocked prompt schedule using prompt_eng
     }),
   );
 });
+
+it("requires consent, syncs effort on model change, and lets users remove deleted sources when editing a prompt rule", async () => {
+  const root = "/workbench/conversations/room/monitors";
+  const rule = {
+    id: "prompt-edit",
+    name: "주간 분석",
+    url: "",
+    selector: "main",
+    interval_minutes: 1440,
+    at_time: "09:00",
+    weekday: 0,
+    timezone: "Asia/Seoul",
+    enabled: true,
+    next_due: "2027-01-04T00:00:00Z",
+    missed_count: 0,
+    last_status: "TASK_SOURCE_UNAVAILABLE",
+    active_id: null,
+    summary_engine: "diff",
+    prompt_engine: "claude",
+    prompt_model: "claude-opus-4-6",
+    prompt_effort: "max",
+    allow_external: true,
+    task: {
+      kind: "prompt",
+      instruction: "주간 분석을 작성해줘",
+      source_file_ids: ["deadbeef-1111-2222-3333-444444444444"],
+      monitor_rule_ids: [],
+    },
+  };
+  vi.spyOn(apiClient, "get").mockImplementation(async (path: string) =>
+    path === root ? [rule] : [],
+  );
+  vi.spyOn(apiClient, "post").mockResolvedValue({
+    suggested_prompt: "",
+    prompt_from_previous_turn: false,
+    previous_turn_available: false,
+    sources: [],
+    runners: [
+      {
+        engine: "claude",
+        label: "Claude Code",
+        location: "external",
+        available: true,
+        detail: "사용자 CLI 계정",
+        destination: "Claude Code (Anthropic)",
+        model: "claude-opus-4-6",
+        default_effort: "high",
+        models: [
+          {
+            id: "claude-opus-4-6",
+            label: "Claude Opus 4.6",
+            efforts: ["low", "medium", "high", "max"],
+            default_effort: "high",
+          },
+          {
+            id: "claude-haiku-4-5",
+            label: "Claude Haiku 4.5",
+            efforts: ["low", "medium"],
+            default_effort: "low",
+          },
+        ],
+      },
+    ],
+  });
+  const patch = vi.spyOn(apiClient, "patch").mockResolvedValue({});
+
+  expect(monitorStatusGuidance("RULES_ONLY_FREE_TEXT", "prompt")).toContain("로컬 모델");
+
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MonitorPanel roomId="room" onOpenDocument={vi.fn()} onUseSource={vi.fn()} />
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "수정" }));
+  const deletedBox = await screen.findByRole("checkbox", { name: /삭제된 자료 \(deadbeef\)/ });
+  expect(deletedBox).toBeChecked();
+  fireEvent.click(deletedBox);
+  expect(deletedBox).not.toBeChecked();
+
+  // Switching to Haiku must reconcile incompatible effort ("max") to Haiku's default ("low").
+  fireEvent.change(screen.getByLabelText("모델"), { target: { value: "claude-haiku-4-5" } });
+  expect(screen.getByLabelText("노력 수준")).toHaveValue("low");
+
+  // Submitting without ticking external consent must not call PATCH.
+  fireEvent.submit(screen.getByRole("button", { name: "변경 저장" }).closest("form")!);
+  expect(patch).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("checkbox", { name: /Claude Code \(Anthropic\)으로 전송하는 데 동의/ }));
+  fireEvent.click(screen.getByRole("button", { name: "변경 저장" }));
+
+  await waitFor(() =>
+    expect(patch).toHaveBeenCalledWith(
+      root + "/prompt-edit",
+      expect.objectContaining({
+        prompt_engine: "claude",
+        prompt_model: "claude-haiku-4-5",
+        prompt_effort: "low",
+        allow_external: true,
+        external_consent_destination: "Claude Code (Anthropic)",
+        task: expect.objectContaining({
+          kind: "prompt",
+          source_file_ids: [],
+        }),
+      }),
+    ),
+  );
+});

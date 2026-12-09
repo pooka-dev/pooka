@@ -229,6 +229,7 @@ function MonitorForm({
 
   return (
     <form
+      data-unsaved-draft="true"
       className="mt-3 space-y-3"
       onSubmit={(e) => {
         e.preventDefault();
@@ -468,18 +469,20 @@ function MonitorForm({
         </label>
       )}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
-        <label hidden={!!form.at_time} htmlFor={formId + "-3"} className={fieldClass}>{ui("주기 (분)")}
-          <Input
-            id={formId + "-3"}
-            type="number"
-            required
-            min="1"
-            max="525600"
-            step="1"
-            value={form.interval_minutes || ""}
-            onChange={(e) => setForm({ ...form, interval_minutes: Number(e.target.value) })}
-          />
-        </label>
+        {!form.at_time && (
+          <label htmlFor={formId + "-3"} className={fieldClass}>{ui("주기 (분)")}
+            <Input
+              id={formId + "-3"}
+              type="number"
+              required
+              min="1"
+              max="525600"
+              step="1"
+              value={form.interval_minutes || ""}
+              onChange={(e) => setForm({ ...form, interval_minutes: Number(e.target.value) })}
+            />
+          </label>
+        )}
         <label htmlFor={formId + "-4"} className={fieldClass}>{ui("시간대")}
           <Input
             id={formId + "-4"}
@@ -546,8 +549,8 @@ function RunHistory({
             ) : h.summary && !h.notice_review?.reason ? (
               <p className="wrap-anywhere whitespace-pre-wrap">{h.summary}</p>
             ) : (
-              monitorStatusGuidance(h.status) && (
-                <p className={hintClass}>{ui(monitorStatusGuidance(h.status) ?? "")}</p>
+              monitorStatusGuidance(h.status, rule.task?.kind) && (
+                <p className={hintClass}>{ui(monitorStatusGuidance(h.status, rule.task?.kind) ?? "")}</p>
               )
             )}
             {h.notice_review && rule.task?.notice_scope && <NoticeRun key={h.id+h.notice_review.version} review={h.notice_review} scope={rule.task.notice_scope} rulePath={"/workbench/"+path} status={h.status} path={"/workbench/"+path+"/runs/"+h.id} refresh={()=>Promise.all([query.refetch(),refreshRule()])} enabled={rule.enabled}/>}
@@ -636,23 +639,31 @@ function PromptRuleEditForm({
   const [intervalMinutes, setIntervalMinutes] = useState(rule.interval_minutes);
   const [timezone, setTimezone] = useState(rule.timezone);
   const [context, setContext] = useState<ScheduleDraftContextRead>();
+  const [contextError, setContextError] = useState<unknown>();
+  const [contextAttempt, setContextAttempt] = useState(0);
   const action = useWorkbenchAction(saved);
 
   useEffect(() => {
+    const controller = new AbortController();
     let active = true;
+    setContextError(undefined);
     void apiClient
       .post<ScheduleDraftContextRead>(
         "/workbench/" + roomPath(roomId) + "/monitors/schedule-draft-context",
-        { text: rule.task?.instruction || "예약", attachment_ids: [] },
+        { text: "", attachment_ids: [] },
+        { signal: controller.signal },
       )
       .then((data) => {
         if (active) setContext(data);
       })
-      .catch(() => {});
+      .catch((reason) => {
+        if (active && !controller.signal.aborted) setContextError(reason);
+      });
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [roomId, rule.task?.instruction]);
+  }, [roomId, contextAttempt]);
 
   const runners = context?.runners ?? [];
   const selectedRunner = runners.find((item) => item.engine === engine);
@@ -661,19 +672,35 @@ function PromptRuleEditForm({
   const models = selectedRunner?.models ?? [];
   const selectedModel = models.find((item) => item.id === model) ?? models[0];
   const efforts = engine === "local" ? [] : (selectedModel?.efforts ?? []);
+  const effectiveModel = models.length ? (selectedModel?.id ?? "") : model;
+  const effectiveEffort =
+    engine === "local"
+      ? ""
+      : efforts.length
+        ? (efforts.includes(effort)
+            ? effort
+            : (selectedModel?.default_effort ?? efforts[0] ?? ""))
+        : effort;
+  const knownSourceIds = new Set((context?.sources ?? []).map((item) => item.id));
+  const missingFileIds = fileIds.filter((id) => !knownSourceIds.has(id));
+  const missingWebRuleIds = webRuleIds.filter((id) => !knownSourceIds.has(id));
+  const hasSourcesSection =
+    (context?.sources.length ?? 0) > 0 || missingFileIds.length > 0 || missingWebRuleIds.length > 0;
 
   return (
     <form
+      data-unsaved-draft="true"
       className="mt-3 space-y-3"
       onSubmit={(event) => {
         event.preventDefault();
+        if (external && !allowExternal) return;
         action.mutate(() =>
           apiClient.patch(path, {
             name: name.trim(),
             prompt_engine: engine,
-            prompt_model: model || null,
-            prompt_effort: engine === "local" ? null : effort || null,
-            allow_external: external,
+            prompt_model: effectiveModel || null,
+            prompt_effort: engine === "local" ? null : effectiveEffort || null,
+            allow_external: external && allowExternal,
             external_consent_destination: external && allowExternal ? destination : null,
             interval_minutes: atTime ? 1440 : intervalMinutes,
             timezone,
@@ -682,13 +709,24 @@ function PromptRuleEditForm({
             task: {
               kind: "prompt",
               instruction: instruction.trim(),
-              ...(fileIds.length ? { source_file_ids: fileIds } : {}),
-              ...(webRuleIds.length ? { monitor_rule_ids: webRuleIds } : {}),
+              source_file_ids: fileIds,
+              monitor_rule_ids: webRuleIds,
             },
           }),
         );
       }}
     >
+      <Notice error={contextError} />
+      {Boolean(contextError) && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => setContextAttempt((n) => n + 1)}
+        >
+          {ui("다시 시도")}
+        </Button>
+      )}
       <label htmlFor={formId + "-name"} className={fieldClass}>
         {ui("예약 이름")}
         <Input
@@ -721,21 +759,32 @@ function PromptRuleEditForm({
             setEngine(next);
             setAllowExternal(false);
             const runner = runners.find((item) => item.engine === next);
-            setModel(runner?.model ?? runner?.models[0]?.id ?? "");
-            setEffort(next === "local" ? "" : (runner?.default_effort ?? ""));
+            const nextModel = runner?.model ?? runner?.models[0]?.id ?? "";
+            const modelObj =
+              runner?.models.find((item) => item.id === nextModel) ?? runner?.models[0];
+            setModel(nextModel);
+            setEffort(
+              next === "local"
+                ? ""
+                : (runner?.default_effort ?? modelObj?.default_effort ?? modelObj?.efforts[0] ?? ""),
+            );
           }}
         >
           {(["claude", "codex", "agy", "local"] as PromptEngine[]).map((id) => {
             const found = runners.find((item) => item.engine === id);
             return (
               <option key={id} value={id}>
-                {found?.label ?? promptEngineLabels[id].label}
+                {ui(found?.label ?? promptEngineLabels[id].label)}
                 {id === "local" ? ` (${ui("기기 내")})` : ""}
+                {found && !found.available ? ` · ${ui("연결 필요")}` : ""}
               </option>
             );
           })}
         </select>
       </label>
+      {selectedRunner && !selectedRunner.available && (
+        <p className="text-meta text-status-warning">{ui(selectedRunner.detail)}</p>
+      )}
       {models.length > 0 && (
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
           <label htmlFor={formId + "-model"} className={fieldClass}>
@@ -743,8 +792,15 @@ function PromptRuleEditForm({
             <select
               id={formId + "-model"}
               className={selectClass}
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
+              value={effectiveModel}
+              onChange={(e) => {
+                const nextModel = e.target.value;
+                setModel(nextModel);
+                const modelObj = models.find((item) => item.id === nextModel);
+                if (modelObj && (!effort || !modelObj.efforts.includes(effort))) {
+                  setEffort(modelObj.default_effort ?? modelObj.efforts[0] ?? "");
+                }
+              }}
             >
               {models.map((item) => (
                 <option key={item.id} value={item.id}>
@@ -759,7 +815,7 @@ function PromptRuleEditForm({
               <select
                 id={formId + "-effort"}
                 className={selectClass}
-                value={effort}
+                value={effectiveEffort}
                 onChange={(e) => setEffort(e.target.value)}
               >
                 {efforts.map((level) => (
@@ -772,15 +828,57 @@ function PromptRuleEditForm({
           )}
         </div>
       )}
-      {context && context.sources.length > 0 && (
-        <details className="rounded-md border p-2">
+      {hasSourcesSection && (
+        <details
+          open={missingFileIds.length > 0 || missingWebRuleIds.length > 0}
+          className="rounded-md border p-2"
+        >
           <summary className={disclosureClass}>
             {ui("함께 참고할 이 방의 자료")} ({fileIds.length + webRuleIds.length})
           </summary>
           <div className="mt-2 space-y-2">
-            {context.sources.map((item) => {
+            {missingFileIds.map((id) => {
+              const boxId = `${formId}-missing-f-${id}`;
+              return (
+                <label key={id} htmlFor={boxId} className="text-body text-status-warning flex items-start gap-2">
+                  <input
+                    id={boxId}
+                    type="checkbox"
+                    className={checkboxClass}
+                    checked
+                    onChange={() => setFileIds((prev) => prev.filter((entry) => entry !== id))}
+                  />
+                  <span className="min-w-0 wrap-anywhere">
+                    {ui("삭제된 자료 ({0})", [id.slice(0, 8)])}
+                  </span>
+                </label>
+              );
+            })}
+            {missingWebRuleIds.map((id) => {
+              const boxId = `${formId}-missing-w-${id}`;
+              return (
+                <label key={id} htmlFor={boxId} className="text-body text-status-warning flex items-start gap-2">
+                  <input
+                    id={boxId}
+                    type="checkbox"
+                    className={checkboxClass}
+                    checked
+                    onChange={() => setWebRuleIds((prev) => prev.filter((entry) => entry !== id))}
+                  />
+                  <span className="min-w-0 wrap-anywhere">
+                    {ui("삭제된 자료 ({0})", [id.slice(0, 8)])}
+                  </span>
+                </label>
+              );
+            })}
+            {(context?.sources ?? []).map((item) => {
               const checked =
                 item.kind === "file" ? fileIds.includes(item.id) : webRuleIds.includes(item.id);
+              const unbaselined = item.kind === "web_rule" && item.has_baseline === false;
+              const disabled =
+                (!checked &&
+                  (item.kind === "file" ? fileIds.length >= 5 : webRuleIds.length >= 3)) ||
+                (!checked && unbaselined);
               const boxId = `${formId}-s-${item.id}`;
               return (
                 <label key={item.id} htmlFor={boxId} className="text-body flex items-start gap-2">
@@ -789,6 +887,7 @@ function PromptRuleEditForm({
                     type="checkbox"
                     className={checkboxClass}
                     checked={checked}
+                    disabled={disabled}
                     onChange={() =>
                       item.kind === "file"
                         ? setFileIds((prev) =>
@@ -807,7 +906,14 @@ function PromptRuleEditForm({
                           )
                     }
                   />
-                  <span className="min-w-0 wrap-anywhere">{item.label}</span>
+                  <span className="min-w-0 wrap-anywhere">
+                    {item.label}
+                    {unbaselined && (
+                      <span className="text-meta text-muted-foreground block">
+                        {ui("첫 수집 전")}
+                      </span>
+                    )}
+                  </span>
                 </label>
               );
             })}
@@ -819,6 +925,8 @@ function PromptRuleEditForm({
           <input
             id={formId + "-consent"}
             type="checkbox"
+            required
+            disabled={!destination}
             className={checkboxClass}
             checked={allowExternal}
             onChange={(e) => setAllowExternal(e.target.checked)}
@@ -875,19 +983,21 @@ function PromptRuleEditForm({
         </label>
       )}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
-        <label hidden={!!atTime} htmlFor={formId + "-interval"} className={fieldClass}>
-          {ui("주기 (분)")}
-          <Input
-            id={formId + "-interval"}
-            type="number"
-            required
-            min="1"
-            max="525600"
-            step="1"
-            value={intervalMinutes || ""}
-            onChange={(e) => setIntervalMinutes(Number(e.target.value))}
-          />
-        </label>
+        {!atTime && (
+          <label htmlFor={formId + "-interval"} className={fieldClass}>
+            {ui("주기 (분)")}
+            <Input
+              id={formId + "-interval"}
+              type="number"
+              required
+              min="1"
+              max="525600"
+              step="1"
+              value={intervalMinutes || ""}
+              onChange={(e) => setIntervalMinutes(Number(e.target.value))}
+            />
+          </label>
+        )}
         <label htmlFor={formId + "-tz"} className={fieldClass}>
           {ui("시간대")}
           <Input
@@ -899,7 +1009,11 @@ function PromptRuleEditForm({
           />
         </label>
       </div>
-      <Button size="decision" disabled={action.isPending} type="submit">
+      <Button
+        size="decision"
+        disabled={action.isPending || (external && !destination)}
+        type="submit"
+      >
         {ui("변경 저장")}
       </Button>
       <Notice error={action.error} />
@@ -1031,7 +1145,7 @@ function RuleCard({
       )}
       {r.task?.kind === "prompt" && r.prompt_engine && (
         <p className={hintClass}>
-          {ui("AI 프롬프트 실행")} · {promptEngineLabels[r.prompt_engine].label}
+          {ui("AI 프롬프트 실행")} · {ui(promptEngineLabels[r.prompt_engine].label)}
           {r.prompt_model ? ` · ${r.prompt_model}` : ""}
           {(r.task.source_file_ids?.length ?? 0) + (r.task.monitor_rule_ids?.length ?? 0) > 0
             ? ` · ${ui("첨부 자료")} ${(r.task.source_file_ids?.length ?? 0) + (r.task.monitor_rule_ids?.length ?? 0)}`
@@ -1044,8 +1158,8 @@ function RuleCard({
           <MonitorRunStatus code={r.last_status} live />
         </div>
       )}
-      {r.last_status && monitorStatusGuidance(r.last_status) && (
-        <p className={hintClass}>{ui(monitorStatusGuidance(r.last_status) ?? "")}</p>
+      {r.last_status && monitorStatusGuidance(r.last_status, r.task?.kind) && (
+        <p className={hintClass}>{ui(monitorStatusGuidance(r.last_status, r.task?.kind) ?? "")}</p>
       )}
       {target?.kind === "consent" && r.last_status === "EXTERNAL_CONSENT_REQUIRED" && !r.active_id && (
         <BlockedConsent rule={r} run={target.run_id} path={path} refresh={refresh} />

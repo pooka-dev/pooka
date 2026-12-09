@@ -215,7 +215,10 @@ test("native activations share one UI, cancellation preserves it, and an intenti
   assert.equal(state.faults, 1);
   await controller.show();
   state.accept = false;
-  await controller.unload({ silent: true });
+  await controller.unload({ silent: true, guard: () => false });
+  assert.ok(controller.active);
+  assert.equal(state.destroys, 2);
+  await controller.unload({ silent: true, guard: () => true });
   assert.equal(controller.active, null);
   assert.equal(state.destroys, 3);
 });

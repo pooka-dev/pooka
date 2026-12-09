@@ -628,11 +628,16 @@ function InteractiveThread({
     attachments = "",
     attachmentFileIds: string[] = [],
     clearAttachments?: () => void,
+    sendAsOrdinary?: () => void,
   ): Promise<"sent" | "plan" | void> {
     const composer = runtime.thread.composer;
     const typed = composer.getState().text;
     const source = withAttachments(typed, attachments);
-    const scheduleCandidate = explicitMessage === undefined && isScheduleComposerCandidate(typed);
+    const typedLength = Array.from(typed).length;
+    const scheduleCandidate =
+      explicitMessage === undefined &&
+      typedLength <= 8000 &&
+      isScheduleComposerCandidate(typed);
     const running = busy || submitted.current || runtime.thread.getState().isRunning;
     if (!source.trim() || preparingNow.current || (running && !scheduleCandidate)) return;
     if (explicitMessage !== undefined && explicitMessage !== typed) return;
@@ -640,9 +645,6 @@ function InteractiveThread({
     setPreparing(true);
     setInputError(null);
     try {
-      const length = Array.from(source).length;
-      if (length > FULL_DRAFT_LIMIT)
-        throw new Error("초안은 최대 32,000자까지 검사할 수 있습니다.");
       const roomForInput = () => ensureRoom((typed || source).slice(0, 80));
       if (scheduleCandidate) {
         const intercepted = await schedule.intercept(
@@ -653,16 +655,21 @@ function InteractiveThread({
             clearAttachments?.();
           },
           {
-            attachmentIds: attachmentFileIds,
-            onSendAsOrdinary: () => {
-              onOrdinary();
-              document.getElementById("cli-message-input")?.focus({ preventScroll: true });
-            },
+            attachmentIds: attachmentFileIds.slice(0, 5),
+            onSendAsOrdinary:
+              sendAsOrdinary ??
+              (() => {
+                onOrdinary();
+                document.getElementById("cli-message-input")?.focus({ preventScroll: true });
+              }),
           },
         );
         if (!intercepted) onOrdinary();
         return;
       }
+      const length = Array.from(source).length;
+      if (length > FULL_DRAFT_LIMIT)
+        throw new Error("초안은 최대 32,000자까지 검사할 수 있습니다.");
       if (composer.getState().text !== typed || !ready) return;
       const destination = { engine, effort, model, fast, recentLimit: includeRecent ? recentTurns : 0 };
       if (length <= CLI_TEXT_LIMIT) {
@@ -784,7 +791,10 @@ function InteractiveThread({
         />,
         toolbar,
       )}
-      <ThreadPrimitive.Root className={`flex min-h-0 min-w-0 flex-1 flex-col ${empty ? "justify-center overflow-y-auto" : ""}`}>
+      <ThreadPrimitive.Root
+        data-unsaved-draft={busy || undefined}
+        className={`flex min-h-0 min-w-0 flex-1 flex-col ${empty ? "justify-center overflow-y-auto" : ""}`}
+      >
         <ThreadPrimitive.Viewport
           ref={viewport}
           role="region"
@@ -1091,6 +1101,7 @@ function Composer({
     attachments?: string,
     attachmentFileIds?: string[],
     clearAttachments?: () => void,
+    sendAsOrdinary?: () => void,
   ) => Promise<"sent" | "plan" | void>;
   onQueued: (run: string, comparison: CliInputComparison) => void;
   runStatus: ReactNode;
@@ -1176,12 +1187,13 @@ function Composer({
 
   function submit(explicitMessage?: string, withoutPages = false) {
     if (!canSubmit) return;
+    const isScheduleFlow = localSchedule && explicitMessage === undefined;
     // A message that only names a page would reach the runner without it, so offer to read it first.
-    if (!canEnqueue && !localSchedule && !withoutPages && plainUrls !== text && unreadUrls.length > 0) {
+    if (!canEnqueue && !isScheduleFlow && !withoutPages && plainUrls !== text && unreadUrls.length > 0) {
       setAskPages(true);
       return;
     }
-    if (canEnqueue && !localSchedule) {
+    if (canEnqueue && !isScheduleFlow) {
       const source = aui.composer.getState().text;
       if (source !== text || (explicitMessage !== undefined && explicitMessage !== source)) return;
       const added = queue.add(withAttachments(source, attachments.text), {
@@ -1195,27 +1207,45 @@ function Composer({
       return;
     }
     const sending = attachments.ids;
-    const sendingFileIds = attachments.fileIds;
+    const sendingFileChips = attachments.items
+      .filter((item) => item.kind === "file" && item.status === "ready" && item.fileId)
+      .slice(0, 5);
+    const sendingFileChipIds = sendingFileChips.map((item) => item.id);
+    const sendingFileIds = sendingFileChips.map((item) => item.fileId!);
     const extra = attachments.text;
     // A long draft is reviewed by range, so its attachments move into the visible draft first.
-    if (!localSchedule && extra && Array.from(withAttachments(text, extra)).length > CLI_TEXT_LIMIT) {
+    if (!isScheduleFlow && extra && Array.from(withAttachments(text, extra)).length > CLI_TEXT_LIMIT) {
       aui.composer.setText(withAttachments(text, extra));
       attachments.removeMany(sending);
       void onSubmit(fallback.onOrdinary());
       return;
     }
+    const markOrdinary = fallback.onOrdinary();
     void onSubmit(
-      fallback.onOrdinary(),
+      markOrdinary,
       explicitMessage,
       extra,
       sendingFileIds,
-      () => attachments.removeMany(sending),
+      () => attachments.removeMany(sendingFileChipIds),
+      () => {
+        markOrdinary();
+        if (!active && ready) {
+          queueMicrotask(() => submitLatest.current(aui.composer.getState().text));
+        } else {
+          document.getElementById("cli-message-input")?.focus({ preventScroll: true });
+        }
+      },
     ).then((outcome) => {
       if (outcome) attachments.removeMany(sending);
     });
   }
   return (
-    <div className="grid gap-1">
+    <div
+      className="grid gap-1"
+      data-unsaved-draft={
+        queue.items.length > 0 || attachments.items.length > 0 || Boolean(inputReview) || undefined
+      }
+    >
       <CliQueuePanel items={queue.items} sendingId={queue.sendingId} canSend={queue.canSend}
         onSend={queue.sendNow} onDrop={queue.drop} />
       <ConfirmDialog
@@ -1348,7 +1378,7 @@ function Composer({
       </ComposerPrimitive.Root>
       {fallback.ordinary && (
         <p role="status" className="text-meta px-2">
-          {ordinaryScheduleNotice}
+          {ui(ordinaryScheduleNotice)}
         </p>
       )}
       {queue.error && <p role="alert" className="text-meta text-status-danger px-2">{ui(queue.error)}</p>}

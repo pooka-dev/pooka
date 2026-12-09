@@ -70,7 +70,8 @@ export function conversationMessageToChatMessage(msg: RawMessage): ChatMessage {
   return {
     id: msg.id,
     role: msg.role,
-    ...(msg.role === "assistant" && msg.model_name === "local-schedule"
+    ...(msg.role === "assistant" &&
+    (msg.model_name === "local-schedule" || msg.model_name === "local-monitor")
       ? { origin: "local-schedule" as const }
       : {}),
     content: msg.content,

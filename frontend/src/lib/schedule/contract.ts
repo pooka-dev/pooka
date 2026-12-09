@@ -38,6 +38,8 @@ export const SCHEDULE_STATUS_CODES = [
   "RUNNER_UNAVAILABLE",
   "PROMPT_REVOKED",
   "PROMPT_LEASE_SHORT",
+  "TASK_SOURCE_UNAVAILABLE",
+  "INTERRUPTED",
   "CANCELLED",
   "EXTERNAL_CONSENT_REQUIRED",
   "RULES_ONLY_FREE_TEXT",
@@ -91,6 +93,7 @@ export interface MonitorView {
   prompt_effort?: string | null;
   browser?: "ego-lite" | "chrome";
   skip_captcha?: boolean;
+  keep_screenshots?: boolean;
   allow_external: boolean;
   account: string | null;
   /** "HH:MM" in `timezone`; null for minute intervals. */
@@ -103,6 +106,17 @@ export interface MonitorView {
   enabled: boolean;
   next_due: IsoDateTime;
   missed_count: number;
+  active_id?: string | null;
+  task?: {
+    kind: ScheduleTaskKind;
+    instruction: string;
+    items?: string[] | null;
+    source_id?: string | null;
+    source_file_ids?: string[];
+    monitor_rule_ids?: string[];
+    notice_scope?: NoticeScope | null;
+    change?: FixedNoticeCell | null;
+  } | null;
   /** Typed as string by the backend today (G6). */
   last_status: ScheduleStatusCode | (string & {});
   /** @proposed G1 – present on the cross-room list only. */
@@ -121,6 +135,10 @@ export interface RunView {
   summary: string;
   source_url: string;
   source_file_id: string | null;
+  screenshot_file_id?: string | null;
+  screenshot_expires_at?: IsoDateTime | null;
+  screenshot_status?: string | null;
+  checkpoint?: string | null;
   checklist?: RunChecklistItem[];
   /** @proposed G3 – "<ISO>", "missed:<ISO>" or "manual:<uuid>"; stored on the model already. */
   occurrence?: string;
@@ -225,6 +243,7 @@ export interface PromptSourceCandidate {
   label: string;
   detail?: string | null;
   preselected: boolean;
+  has_baseline?: boolean | null;
 }
 
 export interface PromptRunnerModel {

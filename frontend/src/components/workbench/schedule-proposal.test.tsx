@@ -1,6 +1,6 @@
 import inputContract from "../../../../backend/tests/fixtures/schedule/desktop-inputs.json";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { StrictMode, useRef, useState } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { apiClient, ApiError } from "@/lib/api-client";
@@ -414,4 +414,94 @@ it("offers an immediate ordinary-send fallback and dismisses cleanly on Escape",
 
   fireEvent.keyDown(screen.getByRole("region", { name: "예약 제안" }), { key: "Escape" });
   expect(onCancel).toHaveBeenCalledTimes(2);
+});
+
+it("loads draft context cleanly under React StrictMode, ignores IME Escape, and handles empty text", async () => {
+  const post = vi
+    .spyOn(apiClient, "post")
+    .mockRejectedValueOnce(new Error("일시적 오류"))
+    .mockResolvedValue({
+      suggested_prompt: "",
+      prompt_from_previous_turn: false,
+      previous_turn_available: false,
+      default_engine: "claude",
+      default_model: "claude-sonnet-4-5",
+      default_effort: "medium",
+      sources: [
+        {
+          id: "web-unbaselined",
+          kind: "web_rule",
+          label: "미수집 포털",
+          detail: "https://portal.example",
+          preselected: false,
+          has_baseline: false,
+        },
+      ],
+      runners: [
+        {
+          engine: "claude",
+          label: "Claude Code",
+          location: "external",
+          available: true,
+          detail: "사용자 CLI 계정",
+          destination: "Claude Code (Anthropic)",
+          model: "claude-sonnet-4-5",
+          default_effort: "medium",
+          models: [
+            {
+              id: "claude-sonnet-4-5",
+              label: "Claude Sonnet 4.5",
+              efforts: ["low", "medium", "high"],
+              default_effort: "medium",
+            },
+          ],
+        },
+      ],
+    });
+  const onCancel = vi.fn();
+  render(
+    <StrictMode>
+      <QueryClientProvider client={new QueryClient()}>
+        <ScheduleDraft room="room" onDone={vi.fn()} onCancel={onCancel} />
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+
+  // StrictMode aborts the first mount's call and succeeds on the second mount with empty text (not "예약").
+  await waitFor(() =>
+    expect(screen.getByRole("checkbox", { name: /미수집 포털/ })).toBeDisabled(),
+  );
+  expect(screen.getByLabelText("실행할 프롬프트")).toHaveValue("");
+  expect(post).toHaveBeenCalledWith(
+    "/workbench/conversations/room/monitors/schedule-draft-context",
+    { text: "", attachment_ids: [] },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  );
+
+  // IME composing Escape and Escape on a select element must not dismiss the draft.
+  const region = screen.getByRole("region", { name: "예약 제안" });
+  expect(region).toHaveAttribute("data-unsaved-draft", "true");
+  fireEvent.keyDown(region, { key: "Escape", isComposing: true });
+  fireEvent.keyDown(region, { key: "Escape", keyCode: 229 });
+  fireEvent.keyDown(screen.getByLabelText(/^업무/u), { key: "Escape" });
+  expect(onCancel).not.toHaveBeenCalled();
+
+  // Plain prose mentioning "수정" routes to prompt, while workbook cell edits route to modify.
+  expect(screen.getByLabelText(/^업무/u)).toHaveValue("prompt");
+});
+
+it.each([
+  ["매주 월요일 오전 9시에 코드 수정 방향을 정리해줘", "prompt"],
+  ["매일 오전 9시에 엑셀 장부 B4 셀을 수정해줘", "modify"],
+])("distinguishes prose modification from workbook modification for %s", (text, expected) => {
+  vi.spyOn(apiClient, "get").mockResolvedValue([]);
+  vi.spyOn(apiClient, "post").mockResolvedValue({
+    suggested_prompt: text,
+    prompt_from_previous_turn: false,
+    previous_turn_available: false,
+    sources: [],
+    runners: [],
+  });
+  draft(text);
+  expect(screen.getByLabelText(/^업무/u)).toHaveValue(expected);
 });

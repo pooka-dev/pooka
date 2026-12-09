@@ -73,13 +73,25 @@ const guidance: Record<string, string> = {
     "남은 실행 시간 안에 응답을 받을 수 없어 보내지 않았습니다. 지금 확인으로 다시 실행하세요.",
   PROMPT_FAILED:
     "예약 프롬프트 실행이 완료되지 않았습니다. 실행기 상태와 첨부 자료를 확인한 뒤 다시 실행하세요.",
+  TASK_SOURCE_UNAVAILABLE:
+    "선택한 방 자료나 수집 기준을 찾을 수 없어 실행을 중단했습니다. 예약을 수정해 자료를 다시 선택하세요.",
+};
+
+const promptGuidance: Partial<Record<string, string>> = {
+  EXTERNAL_CONSENT_REQUIRED:
+    "오늘 외부 프롬프트 전송 허용이 없어 실행하지 않았습니다. 선택한 회차에서 외부 전송을 확인하세요.",
+  RULES_ONLY_FREE_TEXT:
+    "검증된 NER 프로필이 없어 문장이 포함된 예약 프롬프트는 외부로 보내지 않았습니다. 로컬 모델을 사용하거나 검증된 한국어 NER 프로필을 설치하세요.",
 };
 
 export function monitorStatusLabel(code: string): string {
   return labels[code] ?? code;
 }
 
-export function monitorStatusGuidance(code: string): string | undefined {
+export function monitorStatusGuidance(code: string, kind?: string | null): string | undefined {
+  if (kind === "prompt" && code in promptGuidance) {
+    return promptGuidance[code];
+  }
   return guidance[code];
 }
 
