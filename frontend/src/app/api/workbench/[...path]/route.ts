@@ -83,7 +83,7 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
       const code = [error?.error?.code, error?.code].find((value) => typeof value === "string");
       return NextResponse.json(
         { detail: detail ?? `요청을 완료하지 못했습니다 (${response.status}).`, code },
-        { status: response.status },
+        { status: response.status, headers: { "Cache-Control": "private, no-store" } },
       );
     }
     return new NextResponse(response.body, {
@@ -115,7 +115,10 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
       },
     });
   } catch {
-    return NextResponse.json({ detail: "로컬 서버에 연결할 수 없습니다.", code: "WORKBENCH_UNAVAILABLE" }, { status: 502 });
+    return NextResponse.json(
+      { detail: "로컬 서버에 연결할 수 없습니다.", code: "WORKBENCH_UNAVAILABLE" },
+      { status: 502, headers: { "Cache-Control": "private, no-store" } },
+    );
   }
 }
 

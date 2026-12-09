@@ -37,6 +37,7 @@ export function VisitScreenshot({
   const ui = useWorkspaceText();
   const [open, setOpen] = useState(false);
   const [imgError, setImgError] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const remove = useWorkbenchAction(async () => {
     setOpen(false);
@@ -68,7 +69,9 @@ export function VisitScreenshot({
   }
   if (!screenshotFileId || status !== "SAVED") return null;
 
-  const src = `/api/workbench/${monitorsPath}/runs/${runId}/screenshot`;
+  const src =
+    `/api/workbench/${monitorsPath}/runs/${runId}/screenshot` +
+    (retryCount > 0 ? `?r=${retryCount}` : "");
   const deletePath = `/workbench/${monitorsPath}/runs/${runId}/screenshot`;
 
   return (
@@ -82,7 +85,10 @@ export function VisitScreenshot({
           onClick={() => {
             setOpen((prev) => {
               const next = !prev;
-              if (next) setImgError(false);
+              if (next && imgError) {
+                setImgError(false);
+                setRetryCount((n) => n + 1);
+              }
               return next;
             });
           }}
@@ -108,6 +114,7 @@ export function VisitScreenshot({
                 variant="outline"
                 onClick={() => {
                   setImgError(false);
+                  setRetryCount((n) => n + 1);
                   void refresh();
                 }}
               >

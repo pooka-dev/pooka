@@ -49,8 +49,16 @@ function CellForm({
   const [sources, setSources] = useState(prior?.evidence_refs ?? []);
   const selected = refs ?? sources;
   const action = useWorkbenchAction(() => {});
+  const initialRaw = prior ? String(prior.value ?? "") : "";
+  const initialKind: Kind = prior
+    ? prior.value === null
+      ? "null"
+      : (typeof prior.value as Kind)
+    : "string";
+  const dirty = raw !== initialRaw || kind !== initialKind || action.isPending;
   return (
     <form
+      data-unsaved-draft={dirty || undefined}
       className="space-y-3"
       onSubmit={(e) => {
         e.preventDefault();

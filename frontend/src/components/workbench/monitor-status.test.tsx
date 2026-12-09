@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { apiClient } from "@/lib/api-client";
 import { MonitorPanel } from "./monitor-panel";
 import { monitorStatusGuidance, monitorStatusLabel } from "./monitor-status";
+import { VisitScreenshot } from "./visit-screenshot";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -338,4 +339,132 @@ it("requires consent, syncs effort on model change, and lets users remove delete
       }),
     ),
   );
+});
+
+it("does not flash deleted sources while context loads, preserves unlisted models, and keeps time input mounted when cleared", async () => {
+  const root = "/workbench/conversations/room/monitors";
+  const rule = {
+    id: "prompt-preserve",
+    name: "보존 검증",
+    url: "",
+    selector: "main",
+    interval_minutes: 1440,
+    at_time: "09:00",
+    weekday: 0,
+    timezone: "Asia/Seoul",
+    enabled: true,
+    next_due: "2027-01-04T00:00:00Z",
+    missed_count: 0,
+    last_status: "READY",
+    active_id: null,
+    summary_engine: "diff",
+    prompt_engine: "claude",
+    prompt_model: "claude-legacy-custom",
+    prompt_effort: "high",
+    allow_external: true,
+    task: {
+      kind: "prompt",
+      instruction: "주간 점검",
+      source_file_ids: ["file-valid-1111"],
+      monitor_rule_ids: [],
+    },
+  };
+  let resolveContext!: (value: unknown) => void;
+  const pendingContext = new Promise((resolve) => {
+    resolveContext = resolve;
+  });
+  vi.spyOn(apiClient, "get").mockImplementation(async (path: string) =>
+    path === root ? [rule] : [],
+  );
+  vi.spyOn(apiClient, "post").mockReturnValue(pendingContext as Promise<never>);
+
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MonitorPanel roomId="room" onOpenDocument={vi.fn()} onUseSource={vi.fn()} />
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "수정" }));
+  expect(await screen.findByText("실행기와 방 자료를 확인하는 중…")).toBeVisible();
+  expect(screen.queryByText(/삭제된 자료/)).toBeNull();
+
+  resolveContext({
+    suggested_prompt: "",
+    prompt_from_previous_turn: false,
+    previous_turn_available: false,
+    sources: [
+      { id: "file-valid-1111", kind: "file", label: "notes.txt", detail: "이 방의 파일", preselected: false },
+    ],
+    runners: [
+      {
+        engine: "claude",
+        label: "Claude Code",
+        location: "external",
+        available: true,
+        detail: "사용자 CLI 계정",
+        destination: "Claude Code (Anthropic)",
+        model: "claude-sonnet-4-5",
+        default_effort: "medium",
+        models: [
+          {
+            id: "claude-sonnet-4-5",
+            label: "Claude Sonnet 4.5",
+            efforts: ["low", "medium", "high"],
+            default_effort: "medium",
+          },
+        ],
+      },
+    ],
+  });
+
+  await waitFor(() => expect(screen.queryByText("실행기와 방 자료를 확인하는 중…")).toBeNull());
+  expect(screen.queryByText(/삭제된 자료/)).toBeNull();
+  expect(screen.getByLabelText("모델")).toHaveValue("claude-legacy-custom");
+
+  // Clearing the time input must keep it mounted and keep schedule mode on weekly (R2-M12).
+  const timeInput = screen.getByLabelText("실행 시각");
+  fireEvent.change(timeInput, { target: { value: "" } });
+  expect(screen.getByLabelText("실행 시각")).toBeVisible();
+  expect(screen.getByLabelText("실행 방식")).toHaveValue("weekly");
+});
+
+it("busts image cache on screenshot retry and renders zoom controls cleanly", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  try {
+    const refresh = vi.fn().mockResolvedValue(undefined);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <VisitScreenshot
+          monitorsPath="conversations/room/monitors"
+          runId="run-1"
+          screenshotFileId="file-1"
+          expiresAt="2099-01-01T00:00:00Z"
+          status="SAVED"
+          refresh={refresh}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /방문 화면 보기/ }));
+    const img = screen.getByAltText("가림 처리된 방문 화면");
+    expect(img).toHaveAttribute(
+      "src",
+      "/api/workbench/conversations/room/monitors/runs/run-1/screenshot",
+    );
+    fireEvent.error(img);
+    fireEvent.click(screen.getByRole("button", { name: "새로고침" }));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(screen.getByAltText("가림 처리된 방문 화면")).toHaveAttribute(
+      "src",
+      "/api/workbench/conversations/room/monitors/runs/run-1/screenshot?r=1",
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

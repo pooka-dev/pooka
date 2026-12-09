@@ -493,6 +493,7 @@ it("loads draft context cleanly under React StrictMode, ignores IME Escape, and 
 it.each([
   ["매주 월요일 오전 9시에 코드 수정 방향을 정리해줘", "prompt"],
   ["매일 오전 9시에 엑셀 장부 B4 셀을 수정해줘", "modify"],
+  ["매일 오전 9시에 등록해줘", "prompt"],
 ])("distinguishes prose modification from workbook modification for %s", (text, expected) => {
   vi.spyOn(apiClient, "get").mockResolvedValue([]);
   vi.spyOn(apiClient, "post").mockResolvedValue({
@@ -504,4 +505,26 @@ it.each([
   });
   draft(text);
   expect(screen.getByLabelText(/^업무/u)).toHaveValue(expected);
+});
+
+it("enforces the 8,000-char limit and FE/BE parity on schedule candidates", () => {
+  expect(isScheduleComposerCandidate("매일 오전 9시에 " + "가".repeat(8000) + " 정리해줘")).toBe(false);
+  expect(isScheduleComposerCandidate("매일 오전 9시에 출근하는 직원 명단 알려줘")).toBe(false);
+  expect(isScheduleComposerCandidate("매주 월요일 9시에 주간 보고 써줘")).toBe(true);
+  expect(isScheduleComposerCandidate("매일 오전 9시에 추측하지 말고 정리해줘")).toBe(true);
+  expect(isScheduleComposerCandidate("매일 9시 알람 꺼줘")).toBe(false);
+});
+
+it("hides the previous-turn hint once the user edits the prompt instruction", async () => {
+  vi.spyOn(apiClient, "post").mockResolvedValue({
+    suggested_prompt: "이전 질문 본문",
+    prompt_from_previous_turn: true,
+    previous_turn_available: true,
+    sources: [],
+    runners: [],
+  });
+  draft("이걸 매주 월요일 오전 9시에 예약해줘");
+  expect(await screen.findByText("직전 채팅 요청에서 가져왔습니다.")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("실행할 프롬프트"), { target: { value: "직접 수정한 지시" } });
+  expect(screen.queryByText("직전 채팅 요청에서 가져왔습니다.")).toBeNull();
 });

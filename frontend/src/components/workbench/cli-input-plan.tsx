@@ -10,7 +10,11 @@ export const CLI_TEXT_LIMIT = 12_000;
 export const FULL_DRAFT_LIMIT = 32_000;
 
 type Fragment = { start: number; end: number; preview: string };
-export type InputDestination = CliChatPreference & { recentLimit: number; fast?: boolean };
+export type InputDestination = CliChatPreference & {
+  recentLimit: number;
+  fast?: boolean;
+  allowScheduleText?: boolean;
+};
 export type InputPlan = {
   source: string;
   id: string;
@@ -28,6 +32,7 @@ export function cliDestination(pick: InputDestination) {
     ...(pick.fast ? { fast: true } : {}),
     include_recent: pick.recentLimit > 0,
     ...(pick.recentLimit ? { recent_limit: pick.recentLimit } : {}),
+    ...(pick.allowScheduleText ? { allow_schedule_text: true } : {}),
   };
 }
 

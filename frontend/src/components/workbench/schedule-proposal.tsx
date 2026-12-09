@@ -69,7 +69,7 @@ const abbreviatedReservation =
 const recurrencePhrase =
   /매일|날마다|매주|요일마다|분마다|분\s*간격으로|격주|평일|주말|매월|매달|매년/u;
 const knownCommand =
-  /(?:알려|확인해|실행해|점검해|보내|정리해|찾아|걸어|요약해|검토해|수정해|고쳐|바꿔|업데이트해)\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
+  /(?:알려|올려|확인해|실행해|점검해|보내|정리해|찾아|걸어|요약해|검토해|수정해|고쳐|바꿔|업데이트해|써|작성해|분석해|번역해|만들어|추천해)\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
 
 const directEnding = /[가-힣]\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
 const scheduleQuestion =
@@ -78,11 +78,11 @@ const taskDescription = /^[가-힣]+(?:는|던|하는지|되는지)(?=\s|$)/u;
 const onceModifier = /(?:^|\s)(?:딱\s*)?한\s*번(?:만)?(?=\s|$)/u;
 const alarmObject = /(?:^|\s)(?:알림|알람)(?:을)?\s*[가-힣]+\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
 const notRequest =
-  /(?:하지\s*(?:마|말|않)|안\s*해|예약(?:을|은)?\s*(?:취소|해제|삭제|조회|중지)|예약(?:된|\s*(?:방법|가능)|할\s*수|하는\s*(?:법|방법)))/u;
+  /(?:(?:예약|스케줄|알림|알람|등록|설정|반복|자동|실행)(?:을|를|은|는|으로)?\s*(?:하지\s*(?:마|말|않)|안\s*해|취소|해제|삭제|조회|중지|꺼|끄)|예약(?:된|\s*(?:방법|가능)|할\s*수|하는\s*(?:법|방법)))/u;
 const checklistPost =
   /체크리스트(?:를)?\s*(?:(?:이\s*방|여기)(?:에|로)\s*)?올려\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
 const clockPrefix =
-  /^(?:(?:아침|저녁|오전|오후)\s*)?(?:\d{1,2}|열한|열두|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(?:시(?:\s*(?:반|\d{1,2}\s*분))?|:\s*\d{2})(?:에)?(?=\s|$)/u;
+  /^(?:(?:아침|저녁|오전|오후)\s*)?(?:\d{1,2}|열한|열두|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(?:시(?:\s*(?:반|\d{1,2}\s*분))?|:\s*\d{2})(?:에|,)?(?=\s|$)/u;
 const reminderCommand =
   /^(?:(?:알림|알람)(?:을)?\s*)?(?:알려|보내|예약해|등록해|설정해|걸어)\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
 const alarmDelivery =
@@ -93,7 +93,7 @@ const alarmReservation =
   /(?:알림|알람)(?:을)?\s*(?:예약(?:을)?\s*(?:등록|설정)?|등록|설정)(?:해\s*)?(?:줘|주세요|줄래요)?[.!?。]*$/u;
 const quotedRecord = /^(?:예시|예문|기록|이전 요청|과거 요청|대화 기록)\s*:/u;
 const recurringPrefix =
-  /^(?:(?:이걸|이것을)\s+)?(?:매일|날마다|매주\s*[월화수목금토일]요일(?:마다)?|[월화수목금토일]요일마다|(?:매\s*)?\d+\s*분(?:마다|\s*간격으로))(?:에)?\s+/u;
+  /^(?:(?:이걸|이것을)\s+)?(?:매일|날마다|매주\s*[월화수목금토일]요일(?:마다)?|[월화수목금토일]요일마다|(?:매\s*)?\d+\s*분(?:마다|\s*간격으로))(?:에|,)?\s+/u;
 
 function isDatedReminder(row: string): boolean {
   const day = /^(?:오늘|내일|모레)\s+/u.exec(row);
@@ -116,7 +116,8 @@ function isDatedReminder(row: string): boolean {
 function isRecurringRequest(row: string): boolean {
   const cadence = recurringPrefix.exec(row);
   if (cadence) {
-    const task = row.slice(cadence[0].length);
+    const task = row.slice(cadence[0].length).replace(clockPrefix, "").trim();
+    if (!task) return false;
     return (
       !taskDescription.test(task) &&
       (directEnding.test(task) || abbreviatedReservation.test(task) || alarmReservation.test(task))
@@ -143,13 +144,14 @@ function isRecurringReminder(row: string): boolean {
     /(?:이\s*방|여기)(?:에|로)/u.test(task) &&
     /공지|안내|메시지|메모|알림/u.test(task) &&
     /(?:올려|게시해|남겨)\s*(?:줘|주세요|줄래요)[.!?。]*$/u.test(task);
-  if (/^예약해\s*(?:줘|주세요|줄래요)[.!?。]*$/u.test(task)) return false;
+  if (/^(?:예약|등록|설정)해\s*(?:줘|주세요|줄래요)[.!?。]*$/u.test(task)) return false;
   return (
     roomPost || reminderCommand.test(task) || alarmDelivery.test(task) || eventReminder.test(task)
   );
 }
 
 export function isScheduleComposerCandidate(text: string): boolean {
+  if (Array.from(text).length > 8000) return false;
   const plain = text
     .normalize("NFKC")
     .replace(/`{3}[^\n]*\n[\s\S]*?(?:`{3}|$)/gu, " ")
@@ -207,6 +209,7 @@ export function ScheduleDraft({
   const [kind, setKind] = useState<ScheduleTaskKind>(() => taskKind(text));
   const [name, setName] = useState("");
   const [instruction, setInstruction] = useState(text);
+  const [promptEdited, setPromptEdited] = useState(false);
   const instructionEdited = useRef(false);
   const runnerTouched = useRef(false);
   const sourcesTouched = useRef(false);
@@ -686,11 +689,12 @@ export function ScheduleDraft({
                   maxLength={kind === "prompt" ? 8000 : 2048}
                   onChange={(event) => {
                     instructionEdited.current = true;
+                    setPromptEdited(true);
                     setInstruction(event.target.value);
                   }}
                 />
               </label>
-              {kind === "prompt" && draftContext?.prompt_from_previous_turn && (
+              {kind === "prompt" && draftContext?.prompt_from_previous_turn && !promptEdited && (
                 <p role="status" className={hintClass}>
                   {ui("직전 채팅 요청에서 가져왔습니다.")}
                 </p>
@@ -1115,19 +1119,28 @@ export const ordinaryScheduleNotice = "예약 요청으로 해석하지 못했�
 // Bind a local detection result to this input revision, even when the user edits away and back.
 export function useScheduleFallback(text: string) {
   const revision = useRef(0);
-  const [declined, setDeclined] = useState<string>();
+  const [fallback, setFallback] = useState<{ text: string; reason: "detected" | "bypass" }>();
   useEffect(() => {
-    setDeclined(undefined);
+    setFallback(undefined);
     return () => {
       revision.current += 1;
     };
   }, [text]);
+  const active = fallback?.text === text ? fallback : undefined;
   return {
-    ordinary: declined === text,
+    ordinary: Boolean(active),
+    detectedOrdinary: active?.reason === "detected",
+    userBypass: active?.reason === "bypass",
     onOrdinary() {
       const submitted = revision.current;
       return () => {
-        if (revision.current === submitted) setDeclined(text);
+        if (revision.current === submitted) setFallback({ text, reason: "detected" });
+      };
+    },
+    onBypass() {
+      const submitted = revision.current;
+      return () => {
+        if (revision.current === submitted) setFallback({ text, reason: "bypass" });
       };
     },
   };

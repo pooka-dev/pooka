@@ -71,7 +71,13 @@ export function NoticeRun({
   });
   const held = status === "NOTICE_CONFIRMATION_REQUIRED";
   return (
-    <section className="space-y-2" aria-label={ui("회차 공지 근거")}>
+    <section
+      data-unsaved-draft={
+        action.isPending || register.isPending || Boolean(confirmation) || undefined
+      }
+      className="space-y-2"
+      aria-label={ui("회차 공지 근거")}
+    >
       <p className="font-medium">{ui("업무 기준일 · {0}", [review.business_date])}</p>
       {review.reason && <p role="status">{ui(reasons[review.reason] ?? review.reason)}</p>}
       {review.candidates.length > 0 && (

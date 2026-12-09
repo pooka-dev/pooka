@@ -1166,3 +1166,44 @@ it("shows a new reply's token usage once the server saved it", async () => {
   expect(usage).not.toHaveTextContent("캐시");
   expect(usage.parentElement).toHaveTextContent("납품 예정일은");
 });
+
+it("sends allow_schedule_text=true and breaks URL confirmation loops on user ordinary-send bypass", async () => {
+  const message = "매일 오전 9시에 https://example.com 요약해줘";
+  const post = vi.mocked(apiClient.post).mockImplementation(async (path: string) => {
+    if (path.endsWith("/schedule-detection")) {
+      return {
+        status: "proposal",
+        recurrence: { interval_minutes: 1440, timezone: "Asia/Seoul", at_time: "09:00", weekday: null },
+      };
+    }
+    return {};
+  });
+  renderThread();
+  const input = await screen.findByLabelText("CLI 입력");
+  fireEvent.change(input, { target: { value: message } });
+  fireEvent.click(await screen.findByRole("button", { name: "예약 제안 보기" }));
+  const bypass = await screen.findByRole("button", { name: "예약이 아니라 지금 바로 질문 보내기" });
+  fireEvent.click(bypass);
+
+  // User bypass must not show the misleading "could not interpret as schedule" notice.
+  expect(screen.queryByText("예약 요청으로 해석하지 못했습니다.")).toBeNull();
+  const sendAddressOnly = await screen.findByRole("button", { name: "주소만 보내기" });
+  fireEvent.click(sendAddressOnly);
+
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toMatchObject({
+    text: message,
+    allow_schedule_text: true,
+  });
+  // Must NOT re-trigger schedule-detection a second time.
+  const detectionCalls = post.mock.calls.filter(([p]) => p.endsWith("/schedule-detection"));
+  expect(detectionCalls).toHaveLength(1);
+});
+
+it("keeps schedule composer parity for drafts longer than 8,000 characters", async () => {
+  renderThread();
+  const input = await screen.findByLabelText("CLI 입력");
+  fireEvent.change(input, { target: { value: "매일 오전 9시에 " + "가".repeat(8001) + " 정리해줘" } });
+  expect(screen.queryByRole("button", { name: "예약 제안 보기" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Claude Code로 보내기" })).toBeEnabled();
+});

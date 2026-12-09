@@ -170,7 +170,7 @@ function MonitorForm({
   if (accepted) {
     const proposalPath = path + "/proposals/" + accepted.id;
     return (
-      <section className={sectionClass} aria-label={ui("예약 내용 확인")}>
+      <section data-unsaved-draft="true" className={sectionClass} aria-label={ui("예약 내용 확인")}>
         <h4 className="text-body font-semibold">{form.name}</h4>
         <p className={hintClass}>
           {form.browser === "chrome" ? "Chrome" : "ego lite"} · {form.url} · {form.selector}
@@ -235,6 +235,7 @@ function MonitorForm({
         e.preventDefault();
         const body = {
           ...form,
+          interval_minutes: form.at_time != null ? 1440 : form.interval_minutes,
           external_consent_destination: form.allow_external ? destination : null,
         };
         if (rule) action.mutate(() => apiClient.patch(path, body));
@@ -428,7 +429,7 @@ function MonitorForm({
       <label className={fieldClass}>{ui("실행 방식")}
         <select
           className={selectClass}
-          value={form.at_time ? (form.weekday != null ? "weekly" : "daily") : "interval"}
+          value={form.at_time != null ? (form.weekday != null ? "weekly" : "daily") : "interval"}
           onChange={(e) =>
             setForm({
               ...form,
@@ -442,7 +443,7 @@ function MonitorForm({
           <option value="weekly">{ui("매주")}</option>
         </select>
       </label>
-      {form.at_time && (
+      {form.at_time != null && (
         <label className={fieldClass} htmlFor={formId + "-time"}>{ui("실행 시각")}
           <Input
             id={formId + "-time"}
@@ -469,7 +470,7 @@ function MonitorForm({
         </label>
       )}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
-        {!form.at_time && (
+        {form.at_time == null && (
           <label htmlFor={formId + "-3"} className={fieldClass}>{ui("주기 (분)")}
             <Input
               id={formId + "-3"}
@@ -639,6 +640,7 @@ function PromptRuleEditForm({
   const [intervalMinutes, setIntervalMinutes] = useState(rule.interval_minutes);
   const [timezone, setTimezone] = useState(rule.timezone);
   const [context, setContext] = useState<ScheduleDraftContextRead>();
+  const [contextLoading, setContextLoading] = useState(true);
   const [contextError, setContextError] = useState<unknown>();
   const [contextAttempt, setContextAttempt] = useState(0);
   const action = useWorkbenchAction(saved);
@@ -646,6 +648,7 @@ function PromptRuleEditForm({
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
+    setContextLoading(true);
     setContextError(undefined);
     void apiClient
       .post<ScheduleDraftContextRead>(
@@ -658,6 +661,9 @@ function PromptRuleEditForm({
       })
       .catch((reason) => {
         if (active && !controller.signal.aborted) setContextError(reason);
+      })
+      .finally(() => {
+        if (active) setContextLoading(false);
       });
     return () => {
       active = false;
@@ -670,9 +676,14 @@ function PromptRuleEditForm({
   const external = engine !== "local";
   const destination = selectedRunner?.destination ?? promptEngineLabels[engine].destination;
   const models = selectedRunner?.models ?? [];
-  const selectedModel = models.find((item) => item.id === model) ?? models[0];
+  const matchedModel = model ? models.find((item) => item.id === model) : undefined;
+  const unlistedModel = Boolean(model && models.length > 0 && !matchedModel);
+  const defaultModel =
+    (selectedRunner?.model ? models.find((item) => item.id === selectedRunner.model) : undefined) ??
+    models[0];
+  const selectedModel = matchedModel ?? (model ? undefined : defaultModel);
   const efforts = engine === "local" ? [] : (selectedModel?.efforts ?? []);
-  const effectiveModel = models.length ? (selectedModel?.id ?? "") : model;
+  const effectiveModel = model || (defaultModel?.id ?? "");
   const effectiveEffort =
     engine === "local"
       ? ""
@@ -682,8 +693,8 @@ function PromptRuleEditForm({
             : (selectedModel?.default_effort ?? efforts[0] ?? ""))
         : effort;
   const knownSourceIds = new Set((context?.sources ?? []).map((item) => item.id));
-  const missingFileIds = fileIds.filter((id) => !knownSourceIds.has(id));
-  const missingWebRuleIds = webRuleIds.filter((id) => !knownSourceIds.has(id));
+  const missingFileIds = context ? fileIds.filter((id) => !knownSourceIds.has(id)) : [];
+  const missingWebRuleIds = context ? webRuleIds.filter((id) => !knownSourceIds.has(id)) : [];
   const hasSourcesSection =
     (context?.sources.length ?? 0) > 0 || missingFileIds.length > 0 || missingWebRuleIds.length > 0;
 
@@ -702,7 +713,7 @@ function PromptRuleEditForm({
             prompt_effort: engine === "local" ? null : effectiveEffort || null,
             allow_external: external && allowExternal,
             external_consent_destination: external && allowExternal ? destination : null,
-            interval_minutes: atTime ? 1440 : intervalMinutes,
+            interval_minutes: atTime !== null ? 1440 : intervalMinutes,
             timezone,
             at_time: atTime,
             weekday,
@@ -716,6 +727,7 @@ function PromptRuleEditForm({
         );
       }}
     >
+      {contextLoading && <p className={hintClass}>{ui("실행기와 방 자료를 확인하는 중…")}</p>}
       <Notice error={contextError} />
       {Boolean(contextError) && (
         <Button
@@ -802,6 +814,7 @@ function PromptRuleEditForm({
                 }
               }}
             >
+              {unlistedModel && <option value={model}>{model}</option>}
               {models.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.label}
@@ -941,7 +954,7 @@ function PromptRuleEditForm({
         {ui("실행 방식")}
         <select
           className={selectClass}
-          value={atTime ? (weekday != null ? "weekly" : "daily") : "interval"}
+          value={atTime !== null ? (weekday != null ? "weekly" : "daily") : "interval"}
           onChange={(e) => {
             setAtTime(e.target.value === "interval" ? null : atTime || "09:00");
             setWeekday(e.target.value === "weekly" ? 0 : null);
@@ -952,7 +965,7 @@ function PromptRuleEditForm({
           <option value="weekly">{ui("매주")}</option>
         </select>
       </label>
-      {atTime && (
+      {atTime !== null && (
         <label className={fieldClass} htmlFor={formId + "-time"}>
           {ui("실행 시각")}
           <Input
@@ -983,7 +996,7 @@ function PromptRuleEditForm({
         </label>
       )}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
-        {!atTime && (
+        {atTime === null && (
           <label htmlFor={formId + "-interval"} className={fieldClass}>
             {ui("주기 (분)")}
             <Input

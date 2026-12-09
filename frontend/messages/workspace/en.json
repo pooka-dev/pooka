@@ -1857,5 +1857,14 @@
   "방문 화면을 불러오지 못했습니다. 만료되었거나 삭제되었을 수 있습니다.": "Could not load the visited page screenshot. It may have expired or been deleted.",
   "오늘 외부 프롬프트 전송 허용이 없어 실행하지 않았습니다. 선택한 회차에서 외부 전송을 확인하세요.": "The prompt was not sent because external transmission has not been approved today. Confirm external send on the selected run.",
   "검증된 NER 프로필이 없어 문장이 포함된 예약 프롬프트는 외부로 보내지 않았습니다. 로컬 모델을 사용하거나 검증된 한국어 NER 프로필을 설치하세요.": "Without a verified NER profile, free-text scheduled prompts are not sent externally. Use a local model or install a verified Korean NER profile.",
-  "선택한 방 자료나 수집 기준을 찾을 수 없어 실행을 중단했습니다. 예약을 수정해 자료를 다시 선택하세요.": "The run stopped because a selected room source or baseline could not be found. Edit the schedule to choose sources again."
+  "선택한 방 자료나 수집 기준을 찾을 수 없어 실행을 중단했습니다. 예약을 수정해 자료를 다시 선택하세요.": "The run stopped because a selected room source or baseline could not be found. Edit the schedule to choose sources again.",
+  "다시 시도": "Retry",
+  "DOCUMENT_LOCAL_MODEL 설정이 필요합니다.": "DOCUMENT_LOCAL_MODEL must be configured.",
+  "설정한 모델이 서버 목록에 없습니다.": "The configured model is not available on the server.",
+  "루프백 모델 목록에 연결할 수 없습니다.": "Could not reach the loopback model list.",
+  "CLI 프로토콜이 호환되지 않습니다. 공식 CLI를 최신 버전으로 업데이트하세요.": "The CLI protocol is incompatible. Update the official CLI to the latest version.",
+  "Claude Opus 5.5를 사용하려면 Claude Code 2.1.280 이상으로 업데이트하세요.": "Update Claude Code to 2.1.280 or later to use Claude Opus 5.5.",
+  "CLI 계정과 모델 목록을 읽을 수 없습니다. 실행기를 업데이트하고 다시 확인하세요.": "Could not read the CLI account and model list. Update the runner and check again.",
+  "CLI 상태를 확인할 수 없습니다. 설치 버전과 계정 연결을 점검하세요.": "Could not verify the CLI status. Check the installed version and account connection.",
+  "설치된 실행기에서 사용할 수 있는 모델을 확인하지 못했습니다.": "Could not confirm available models on the installed runner."
 }

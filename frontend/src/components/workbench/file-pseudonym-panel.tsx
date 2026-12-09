@@ -64,7 +64,11 @@ export function FilePseudonymPanel({ resolveRoom }: { resolveRoom: () => Promise
   });
   const result = action.data;
   return (
-    <section aria-label={ui("파일 가명 사본과 복원")} className="min-w-0 space-y-2">
+    <section
+      data-unsaved-draft={Boolean(file) || action.isPending || Boolean(result?.data) || undefined}
+      aria-label={ui("파일 가명 사본과 복원")}
+      className="min-w-0 space-y-2"
+    >
       <label className={fieldClass} htmlFor={inputId}>{ui("원본 또는 돌아온 사본")}
         <Input
           id={inputId}

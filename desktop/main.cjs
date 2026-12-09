@@ -201,8 +201,10 @@ async function start() {
     if (typeof raw?.autoUnloadHidden === "boolean") autoUnloadHidden = raw.autoUnloadHidden;
   } catch { /* Default stays false when no preference file exists yet. */ }
   let autoUnloadTimer = null;
+  let autoUnloadEpoch = 0;
   const AUTO_UNLOAD_IDLE_MS = 15 * 60 * 1000;
   function clearAutoUnloadTimer() {
+    autoUnloadEpoch += 1;
     if (autoUnloadTimer) {
       clearTimeout(autoUnloadTimer);
       autoUnloadTimer = null;
@@ -239,10 +241,12 @@ async function start() {
   }
   function scheduleAutoUnload() {
     clearAutoUnloadTimer();
-    if (!autoUnloadHidden || quitting) return;
+    if (!canAutoUnloadNow()) return;
+    const epoch = autoUnloadEpoch;
+    const isCurrent = () => epoch === autoUnloadEpoch && canAutoUnloadNow();
     autoUnloadTimer = setTimeout(async () => {
       autoUnloadTimer = null;
-      if (!canAutoUnloadNow()) return;
+      if (!isCurrent()) return;
       try {
         let probeTimeout;
         const hasDraft = await Promise.race([
@@ -258,14 +262,14 @@ async function start() {
             probeTimeout = setTimeout(() => reject(new Error("draft probe timed out")), 2000);
           }),
         ]).finally(() => clearTimeout(probeTimeout));
-        if (hasDraft) return;
+        if (hasDraft || !isCurrent()) return;
       } catch {
         // Fail safe: keep the workspace alive if draft state cannot be checked.
         return;
       }
-      if (canAutoUnloadNow()) {
+      if (isCurrent()) {
         try {
-          await foreground?.unload({ silent: true, guard: canAutoUnloadNow });
+          await foreground?.unload({ silent: true, guard: isCurrent });
         } catch {
           // Non-fatal; workspace lifecycle handles unexpected exits separately.
         }
@@ -347,7 +351,9 @@ async function start() {
       });
       view.webContents.setWindowOpenHandler(({ url }) => {
         if (isLocalDocument(url, ui)) {
-          void openDocument(require("electron"), view, work, token, url, copy().preview);
+          void openDocument(require("electron"), view, work, token, url, copy().preview, () => {
+            if (canAutoUnloadNow()) scheduleAutoUnload();
+          });
         } else if (/^https?:\/\//i.test(url) && new URL(url).origin !== ui) {
           dialog
             .showMessageBox(view, {
@@ -424,7 +430,12 @@ async function start() {
           label: copy().trayUnload,
           click: () => {
             clearAutoUnloadTimer();
-            foreground.unload().catch(showError);
+            foreground
+              .unload()
+              .then(() => {
+                if (canAutoUnloadNow()) scheduleAutoUnload();
+              })
+              .catch(showError);
           },
         },
         {
@@ -435,7 +446,7 @@ async function start() {
           click: (item) => {
             saveAutoUnloadPref(item.checked);
             if (!item.checked) clearAutoUnloadTimer();
-            else if (window && !window.isDestroyed() && !window.isVisible()) scheduleAutoUnload();
+            else if (canAutoUnloadNow()) scheduleAutoUnload();
           },
         },
         {

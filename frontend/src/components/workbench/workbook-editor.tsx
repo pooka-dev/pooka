@@ -94,7 +94,10 @@ export function WorkbookEditor({ room, workbook, reload, headChanging, onSaved, 
     return () => clearTimeout(timer.current);
   }, [changeNumber, dirty, editing, unapplied]);
   return (
-    <section className={sectionClass}>
+    <section
+      data-unsaved-draft={dirty || editing || unapplied || undefined}
+      className={sectionClass}
+    >
       {onAsk && <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-body font-semibold">{data?.filename ?? ui("장부 편집")}</h3>
         <Button type="button" variant="ghost" disabled={busy} onClick={() => {
