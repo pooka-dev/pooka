@@ -7,7 +7,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, suppress
 from datetime import UTC, datetime, timedelta
-from typing import Literal, TypedDict
+from typing import Any, Literal, TypedDict
 from uuid import UUID, uuid4
 from weakref import WeakKeyDictionary
 from zoneinfo import ZoneInfo
@@ -16,6 +16,7 @@ import psutil
 from pydantic import ValidationError as SchemaError
 from sqlalchemy import event, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session, SessionTransaction
 
 from app.core.exceptions import (
     AlreadyExistsError,
@@ -61,7 +62,10 @@ from app.services.monitoring.summary import (
 )
 from app.services.monitoring.tasks import process as process_local_task
 from app.services.monitoring.tasks import validate_task
+from app.services.protected_runtime.ner import active_profile
+from app.services.protected_runtime.outbound_guard import MaskedField, verify_masked_fields
 from app.services.protected_runtime.preferences import room_dictionary
+from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
 
 logger = logging.getLogger(__name__)
 _started_at: datetime | None = None
@@ -92,6 +96,48 @@ def _fire_event(table: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Even
         ev.set()
 
 
+_NOTIFY_KEY = "_monitor_notify_pending"
+
+
+def _fire_table_on_loop(
+    table: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Event],
+    loop: asyncio.AbstractEventLoop | None,
+) -> None:
+    if loop is not None:
+        if not loop.is_closed() and (ev := table.get(loop)):
+            loop.call_soon_threadsafe(ev.set)
+    else:
+        _fire_event(table)
+
+
+@event.listens_for(Session, "after_commit")
+def _dispatch_monitor_notifications(session: Session) -> None:
+    pending: (
+        dict[Any, dict[str, tuple[WeakKeyDictionary, asyncio.AbstractEventLoop | None]]] | None
+    ) = session.info.get(_NOTIFY_KEY)
+    if not pending:
+        return
+    tx = session.get_nested_transaction() or session.get_transaction()
+    entries = pending.pop(tx, None)
+    if not entries:
+        return
+    if tx and tx.parent:
+        pending.setdefault(tx.parent, {}).update(entries)
+        return
+    for table, loop in entries.values():
+        _fire_table_on_loop(table, loop)
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _discard_monitor_notifications(session: Session, tx: SessionTransaction) -> None:
+    pending = session.info.get(_NOTIFY_KEY)
+    if not pending:
+        return
+    pending.pop(tx, None)
+    if not pending:
+        session.info.pop(_NOTIFY_KEY, None)
+
+
 def _notify_after_commit(
     db: AsyncSession | None,
     key: str,
@@ -101,28 +147,15 @@ def _notify_after_commit(
         _fire_event(table)
         return
     sync_session = db.sync_session
-    pending: set[str] = sync_session.info.setdefault("_monitor_notify_pending", set())
-    if key in pending:
-        return
-    pending.add(key)
+    tx = sync_session.get_nested_transaction() or sync_session.get_transaction()
     try:
-        loop = asyncio.get_running_loop()
+        loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
     except RuntimeError:
         loop = None
-
-    def _on_commit(_session: object) -> None:
-        pending.discard(key)
-        if loop is not None:
-            if ev := table.get(loop):
-                loop.call_soon_threadsafe(ev.set)
-        else:
-            _fire_event(table)
-
-    def _on_rollback(_session: object) -> None:
-        pending.discard(key)
-
-    event.listen(sync_session, "after_commit", _on_commit, once=True)
-    event.listen(sync_session, "after_rollback", _on_rollback, once=True)
+    if tx is None:
+        _fire_table_on_loop(table, loop)
+        return
+    sync_session.info.setdefault(_NOTIFY_KEY, {}).setdefault(tx, {})[key] = (table, loop)
 
 
 def notify_schedule_changed(db: AsyncSession | None = None) -> None:
@@ -368,10 +401,16 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
                 "이 예약의 지시나 범위를 바꿀 때는 새 제안을 검토하세요.",
                 code="SCHEDULE_PROPOSAL_REQUIRED",
             )
+    merged = {name: fields.get(name, getattr(rule, name)) for name in MonitorInput.model_fields}
+    if "prompt_engine" in fields and fields["prompt_engine"] != rule.prompt_engine:
+        if "prompt_model" not in fields:
+            merged["prompt_model"] = None
+        if "prompt_effort" not in fields:
+            merged["prompt_effort"] = None
+    if merged.get("prompt_engine") == "local" and "prompt_effort" not in fields:
+        merged["prompt_effort"] = None
     try:
-        checked = MonitorInput.model_validate(
-            {name: fields.get(name, getattr(rule, name)) for name in MonitorInput.model_fields}
-        )
+        checked = MonitorInput.model_validate(merged)
     except SchemaError as exc:
         raise BadRequestError("페이지 주소, 읽기 범위와 주기를 확인하세요.") from exc
     if enabled is None:
@@ -408,7 +447,30 @@ async def edit(db: AsyncSession, rule: MonitorRule, patch: MonitorEdit) -> Monit
             .execution_options(synchronize_session=False)
         )
         await db.refresh(rule)
-    elif changed_prompt and rule.last_status == "EXTERNAL_CONSENT_REQUIRED":
+        # Invalidate today's external consent on same-room prompt rules referencing this web rule,
+        # so the new URL/selector's content requires fresh consent before external CLI transmission.
+        ref_id = str(rule.id)
+        dependent_rules = list(
+            await db.scalars(
+                select(MonitorRule).where(
+                    MonitorRule.conversation_id == rule.conversation_id,
+                    MonitorRule.id != rule.id,
+                    MonitorRule.task.is_not(None),
+                )
+            )
+        )
+        for dep in dependent_rules:
+            if (
+                isinstance(dep.task, dict)
+                and dep.task.get("kind") == "prompt"
+                and ref_id in {str(x) for x in (dep.task.get("monitor_rule_ids") or ())}
+            ):
+                dep.external_consent_at = None
+                dep.external_consent_destination = None
+    elif (
+        changed_prompt
+        or (rule.summary_engine != checked.summary_engine and not checked.allow_external)
+    ) and rule.last_status == "EXTERNAL_CONSENT_REQUIRED":
         rule.last_status = "READY"
     if (checked.interval_minutes, checked.timezone, checked.at_time, checked.weekday, enabled) != (
         rule.interval_minutes,
@@ -871,10 +933,31 @@ async def read_canvas(
     except AppException as exc:
         return Capture(exc.code)
     png = getattr(redacted, "png", None)
+    screenshot_error = False
+    if png is not None:
+        visible_unredacted = redacted.text.replace("[가림]", "").strip()
+        if visible_unredacted:
+            try:
+                with DocumentVault(terms, aliases) as vault:
+                    if active_profile()[0] is None and vault.free_text(visible_unredacted):
+                        raise ProtectionError()
+                    verify_masked_fields(
+                        vault,
+                        [
+                            (
+                                MaskedField(visible_unredacted, [], {"field": "canvas"}),
+                                visible_unredacted,
+                            )
+                        ],
+                    )
+            except ProtectionError:
+                png = None
+                screenshot_error = True
     return Capture(
         "COLLECTED",
         redacted.text,
         screenshot=png,
+        screenshot_error=screenshot_error,
         pre_redacted=png is not None,
     )
 
@@ -1001,24 +1084,43 @@ async def _run_claimed_job(job: Job) -> None:
         logger.warning("Monitor worker could not finish a job (%s)", type(exc).__name__)
 
 
+async def _next_capture_delay(db: AsyncSession, now: datetime) -> float:
+    earliest_lease = await db.scalar(
+        select(func.min(MonitorRun.lease_until)).where(
+            MonitorRun.status.in_(("RUNNING", "SUMMARIZING", "RUNNING_PROMPT")),
+            MonitorRun.lease_until.is_not(None),
+        )
+    )
+    if earliest_lease is None:
+        return _IDLE_POLL_SECONDS
+    remaining = (earliest_lease - now).total_seconds()
+    return max(1.0, min(15.0, remaining))
+
+
 async def capture_loop() -> None:
     running: dict[asyncio.Task[None], bool] = {}
     async with asyncio.TaskGroup() as workers:
         while True:
             running = {task: parallel for task, parallel in running.items() if not task.done()}
             can_start = True
+            idle_delay = _IDLE_POLL_SECONDS
             try:
                 paused, _ = read_power_state()
-                if not paused:
+                if paused:
+                    idle_delay = min(_IDLE_POLL_SECONDS, 15.0)
+                else:
                     can_start = len(running) < _capture_capacity() and all(running.values())
                     async with get_worker_db_context() as db:
+                        now = datetime.now(UTC)
                         claimed = await _claim_next_job(
                             db,
-                            datetime.now(UTC),
+                            now,
                             clock=lambda: datetime.now(UTC),
                             require_parallel=bool(running),
                             can_start=can_start,
                         )
+                        if not claimed:
+                            idle_delay = await _next_capture_delay(db, now)
                     if claimed:
                         job, parallel = claimed
                         running[workers.create_task(_run_claimed_job(job))] = parallel
@@ -1030,7 +1132,7 @@ async def capture_loop() -> None:
                     running, timeout=_ACTIVE_POLL_SECONDS, return_when=asyncio.FIRST_COMPLETED
                 )
             else:
-                delay = _ACTIVE_POLL_SECONDS if not can_start else _IDLE_POLL_SECONDS
+                delay = _ACTIVE_POLL_SECONDS if not can_start else idle_delay
                 await _wait_or_wake(_CAPTURE_EVENTS, delay)
 
 
@@ -1168,13 +1270,14 @@ async def get_run_screenshot_path(db: AsyncSession, room: UUID, run_id: UUID) ->
                 MonitorRun.id == run_id,
                 MonitorRule.conversation_id == room,
                 MonitorRun.screenshot_file_id.is_not(None),
+                ChatFile.file_type == "monitor_screenshot",
             )
         )
     ).one_or_none()
     if row is None:
         raise NotFoundError("저장된 방문 화면이 없습니다.")
     _, expires_at, storage_path = row
-    if expires_at is not None and expires_at <= datetime.now(UTC):
+    if expires_at is None or expires_at <= datetime.now(UTC):
         raise NotFoundError("방문 화면 보관 기한이 만료되었습니다.")
     full = get_file_storage().get_full_path(storage_path)
     if full is None or not full.is_file():
@@ -1184,10 +1287,21 @@ async def get_run_screenshot_path(db: AsyncSession, room: UUID, run_id: UUID) ->
 
 async def delete_run_screenshot(db: AsyncSession, room: UUID, run_id: UUID) -> None:
     """Manually delete one visit screenshot before its 7-day retention expires."""
+    # Acquire SQLite's writer lock up front so concurrent publish() cannot trigger SQLITE_BUSY.
+    locked_rule = await db.scalar(
+        update(MonitorRule)
+        .where(
+            MonitorRule.conversation_id == room,
+            MonitorRule.id
+            == select(MonitorRun.rule_id).where(MonitorRun.id == run_id).scalar_subquery(),
+        )
+        .values(enabled=MonitorRule.enabled)
+        .returning(MonitorRule.id)
+    )
+    if locked_rule is None:
+        raise NotFoundError("이 방의 예약 회차를 찾을 수 없습니다.")
     run = await db.scalar(
-        select(MonitorRun)
-        .join(MonitorRule, MonitorRule.id == MonitorRun.rule_id)
-        .where(MonitorRun.id == run_id, MonitorRule.conversation_id == room)
+        select(MonitorRun).where(MonitorRun.id == run_id, MonitorRun.rule_id == locked_rule)
     )
     if run is None:
         raise NotFoundError("이 방의 예약 회차를 찾을 수 없습니다.")
@@ -1205,19 +1319,29 @@ async def delete_run_screenshot(db: AsyncSession, room: UUID, run_id: UUID) -> N
 async def purge_expired_screenshots(db: AsyncSession, now: datetime | None = None) -> int:
     """Expire visit screenshots past their 7-day retention window and delete local files."""
     cutoff = now or datetime.now(UTC)
-    expired = list(
+    expired_ids_subq = (
+        select(MonitorRun.id)
+        .where(
+            MonitorRun.screenshot_file_id.is_not(None),
+            MonitorRun.screenshot_expires_at.is_not(None),
+            MonitorRun.screenshot_expires_at <= cutoff,
+        )
+        .limit(200)
+        .scalar_subquery()
+    )
+    # Single write statement acquires SQLite's write lock up front without a deferred read upgrade.
+    # Capture file IDs before nulling via a write-locked read after taking the lock on matching rows.
+    locked_rows = list(
         await db.scalars(
-            select(MonitorRun)
-            .where(
-                MonitorRun.screenshot_file_id.is_not(None),
-                MonitorRun.screenshot_expires_at.is_not(None),
-                MonitorRun.screenshot_expires_at <= cutoff,
-            )
-            .limit(200)
+            update(MonitorRun)
+            .where(MonitorRun.id.in_(expired_ids_subq))
+            .values(screenshot_status="EXPIRED")
+            .returning(MonitorRun.id)
         )
     )
-    if not expired:
+    if not locked_rows:
         return 0
+    expired = list(await db.scalars(select(MonitorRun).where(MonitorRun.id.in_(locked_rows))))
     file_ids: set[UUID] = set()
     for run in expired:
         if run.screenshot_file_id is not None:
@@ -1232,13 +1356,15 @@ async def purge_expired_screenshots(db: AsyncSession, now: datetime | None = Non
 
 async def screenshot_cleanup_loop() -> None:
     while True:
+        sleep_seconds = 3600
         try:
             async with get_worker_db_context() as db:
                 while await purge_expired_screenshots(db):
                     pass
         except Exception as exc:
             logger.warning("Screenshot cleanup unavailable (%s)", type(exc).__name__)
-        await asyncio.sleep(3600)
+            sleep_seconds = 60
+        await asyncio.sleep(sleep_seconds)
 
 
 async def monitor_loop() -> None:

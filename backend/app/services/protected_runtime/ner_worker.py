@@ -17,10 +17,21 @@ _MAX_REUSED_WINDOWS = 64
 _WindowInputs = tuple[tuple[int, ...], ...]
 
 
+_BLOCKED_AUDIT_PREFIXES = (
+    "socket.",
+    "subprocess.",
+    "os.system",
+    "os.posix_spawn",
+    "os.spawn",
+    "os.fork",
+    "os.exec",
+    "os.startfile",
+    "webbrowser.",
+)
+
+
 def _offline(event: str, _args: tuple[Any, ...]) -> None:
-    if event.startswith(
-        ("socket.connect", "socket.getaddrinfo", "socket.sendto", "subprocess.Popen")
-    ):
+    if event.startswith(_BLOCKED_AUDIT_PREFIXES):
         raise PermissionError("Offline NER worker")
 
 

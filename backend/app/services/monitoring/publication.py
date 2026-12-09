@@ -19,6 +19,7 @@ from app.services.monitoring.screenshot import SCREENSHOT_TTL
 from app.services.storage_budget import StorageFull
 
 _MAX_SCREENSHOT_TOTAL_BYTES = 100 * 1024 * 1024
+_TEXT_SNAPSHOT_RESERVE_BYTES = 16 * 1024 * 1024
 
 
 async def _store_visit_screenshot(
@@ -37,10 +38,11 @@ async def _store_visit_screenshot(
         return
     if not screenshot_png:
         return
-    # Dedicated screenshot ceiling (max 25% of storage limit, capped at 100 MiB) prevents visit
-    # images from consuming the quota reserved for text snapshots and documents (ADR 0006 D3).
+    # Dedicated screenshot ceiling (max 25% of storage limit, capped at 100 MiB) plus reserved
+    # shared headroom prevents visit images from pushing subsequent text snapshots into STORAGE_FULL.
     budget = storage_budget.usage()
     screenshot_cap = min(_MAX_SCREENSHOT_TOTAL_BYTES, budget["limit_bytes"] // 4)
+    reserve = min(_TEXT_SNAPSHOT_RESERVE_BYTES, budget["limit_bytes"] // 10)
     used_screenshots = int(
         await db.scalar(
             select(func.coalesce(func.sum(ChatFile.size), 0)).where(
@@ -49,7 +51,10 @@ async def _store_visit_screenshot(
         )
         or 0
     )
-    if used_screenshots + len(screenshot_png) > screenshot_cap:
+    if (
+        used_screenshots + len(screenshot_png) > screenshot_cap
+        or budget["used_bytes"] + len(screenshot_png) > budget["limit_bytes"] - reserve
+    ):
         run.screenshot_status = "STORAGE_FULL"
         return
     try:

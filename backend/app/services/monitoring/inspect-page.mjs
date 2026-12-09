@@ -252,6 +252,18 @@ async function inspectPage(page, input) {
 async function captureScopedScreenshot(page, input) {
   // Capture only the authorized selector bounds + visible text/media coordinates for local redaction.
   try {
+    // Fail closed if any open or closed Shadow DOM exists in the document (CDP pierces closed roots).
+    const domDoc = await page.cdp("DOM.getDocument", { depth: -1, pierce: true });
+    const hasShadowRoot = (node) => {
+      if (!node || typeof node !== "object") return false;
+      if (Array.isArray(node.shadowRoots) && node.shadowRoots.length > 0) return true;
+      if (Array.isArray(node.children) && node.children.some(hasShadowRoot)) return true;
+      return false;
+    };
+    if (!domDoc?.root || hasShadowRoot(domDoc.root)) {
+      return { screenshotError: true };
+    }
+
     const meta = await page.evaluate(
       ({ selector, expectedUrl }) => {
         const here = new URL(location.href);
@@ -262,9 +274,18 @@ async function captureScopedScreenshot(page, input) {
           here.search !== expected.search
         )
           return { error: true };
+        if (window.visualViewport && Math.abs(window.visualViewport.scale - 1) > 0.01) {
+          return { error: true };
+        }
         const isVisible = (element) =>
           element.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
           element.getClientRects().length > 0;
+        const isRendered = (element) => {
+          for (let cur = element; cur && cur.nodeType === Node.ELEMENT_NODE; cur = cur.parentElement) {
+            if (getComputedStyle(cur).display === "none") return false;
+          }
+          return true;
+        };
         const credentials = document.querySelectorAll(
           "input[type=password],input[autocomplete=one-time-code],input[autocomplete=username]",
         );
@@ -273,25 +294,35 @@ async function captureScopedScreenshot(page, input) {
         if (nodes.length !== 1 || !(nodes[0] instanceof HTMLElement) || !isVisible(nodes[0]))
           return { error: true };
         const region = nodes[0];
+        for (let cur = region; cur && cur.nodeType === Node.ELEMENT_NODE; cur = cur.parentElement) {
+          const z = getComputedStyle(cur).zoom;
+          if (z && z !== "1" && z !== "normal") return { error: true };
+        }
         region.scrollIntoView({ behavior: "instant", block: "nearest", inline: "nearest" });
         const box = region.getBoundingClientRect();
-        const docWidth = Math.max(
-          document.documentElement.scrollWidth,
-          document.documentElement.clientWidth,
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        // Require the entire scope to fit within the current visible viewport so captureBeyondViewport
+        // is never needed (preventing vh/fixed layout reflow and clipped text mismatches).
+        if (box.left < 0 || box.top < 0 || box.right > vw || box.bottom > vh) {
+          return { error: true };
+        }
+        const clipX = Math.max(0, Math.floor(box.left + window.scrollX));
+        const clipY = Math.max(0, Math.floor(box.top + window.scrollY));
+        const clipRight = Math.min(
+          Math.floor(vw + window.scrollX),
+          Math.ceil(box.right + window.scrollX),
+          clipX + 1280,
         );
-        const docHeight = Math.max(
-          document.documentElement.scrollHeight,
-          document.documentElement.clientHeight,
+        const clipBottom = Math.min(
+          Math.floor(vh + window.scrollY),
+          Math.ceil(box.bottom + window.scrollY),
+          clipY + 2400,
         );
-        const rawX = box.left + window.scrollX;
-        const rawY = box.top + window.scrollY;
-        const clipX = Math.max(0, Math.floor(rawX));
-        const clipY = Math.max(0, Math.floor(rawY));
-        const clipRight = Math.min(docWidth, Math.ceil(rawX + box.width), clipX + 1280);
-        const clipBottom = Math.min(docHeight, Math.ceil(rawY + box.height), clipY + 2400);
         const width = clipRight - clipX;
         const height = clipBottom - clipY;
         if (width < 2 || height < 2 || width * height > 4000000) return { error: true };
+        const dpr = Math.max(1, Number(window.devicePixelRatio) || 1);
         const originLeft = clipX - window.scrollX;
         const originTop = clipY - window.scrollY;
         const clip = {
@@ -299,7 +330,7 @@ async function captureScopedScreenshot(page, input) {
           y: clipY,
           width,
           height,
-          scale: 1,
+          scale: Math.min(1, 1 / dpr),
         };
         const toClipRect = (r) => {
           const x0 = Math.max(0, r.left - originLeft);
@@ -315,18 +346,36 @@ async function captureScopedScreenshot(page, input) {
           ];
         };
 
-        // Fail closed when Shadow DOM or CSS generated text could render unwalkable PII.
+        // Fail closed when Shadow DOM or CSS generated/replaced content could render unwalkable PII.
         const ignoredPseudo = new Set([
           "",
           "none",
           "normal",
           '""',
           "''",
-          "open-quote",
-          "close-quote",
           "no-open-quote",
           "no-close-quote",
         ]);
+        const ignoredElemContent = new Set(["", "none", "normal"]);
+        const safeListTypes = new Set([
+          "none",
+          "disc",
+          "circle",
+          "square",
+          "decimal",
+          "decimal-leading-zero",
+          "lower-alpha",
+          "upper-alpha",
+          "lower-roman",
+          "upper-roman",
+        ]);
+        const hasUnsafePseudo = (element) => {
+          for (const pseudo of ["::before", "::after", "::marker"]) {
+            const content = getComputedStyle(element, pseudo).content;
+            if (content && !ignoredPseudo.has(content.trim())) return true;
+          }
+          return false;
+        };
         const opaqueRects = [];
         const opaqueTags = new Set([
           "IMG",
@@ -342,27 +391,38 @@ async function captureScopedScreenshot(page, input) {
         ]);
         const regionElements = [region, ...region.querySelectorAll("*")];
         for (const el of regionElements) {
-          if (!isVisible(el)) continue;
-          if (el.shadowRoot || (el.tagName.includes("-") && el.childNodes.length === 0)) {
+          if (!isRendered(el)) continue;
+          const style = getComputedStyle(el);
+          const contentsDisplay = style.display === "contents";
+          if (!contentsDisplay && !isVisible(el)) continue;
+          if (el.shadowRoot || el.tagName.includes("-")) {
             return { error: true };
           }
-          for (const pseudo of ["::before", "::after"]) {
-            const content = getComputedStyle(el, pseudo).content;
-            if (content && !ignoredPseudo.has(content.trim())) {
-              return { error: true };
-            }
+          if (hasUnsafePseudo(el)) {
+            return { error: true };
           }
-          const style = getComputedStyle(el);
+          if (style.content && !ignoredElemContent.has(style.content.trim())) {
+            return { error: true };
+          }
+          if (style.display === "list-item" && !safeListTypes.has(style.listStyleType)) {
+            return { error: true };
+          }
+          if (contentsDisplay) continue;
           const hasBgMedia =
             (style.backgroundImage && style.backgroundImage !== "none" && style.backgroundImage.includes("url(")) ||
             (style.borderImageSource && style.borderImageSource !== "none") ||
-            (style.listStyleImage && style.listStyleImage !== "none");
+            (style.listStyleImage && style.listStyleImage !== "none") ||
+            (style.maskImage && style.maskImage !== "none" && style.maskImage.includes("url(")) ||
+            (style.webkitMaskImage &&
+              style.webkitMaskImage !== "none" &&
+              style.webkitMaskImage.includes("url("));
           const tag = el.tagName.toUpperCase();
+          if (tag === "SVG" && (style.overflowX === "visible" || style.overflowY === "visible")) {
+            return { error: true };
+          }
           if (opaqueTags.has(tag) || hasBgMedia) {
             const r = el.getBoundingClientRect();
             if (r.width <= 0 || r.height <= 0) continue;
-            if ((tag === "IMG" || tag === "SVG") && !hasBgMedia && r.width <= 32 && r.height <= 32)
-              continue;
             const clipped = toClipRect(r);
             if (!clipped) continue;
             if (opaqueRects.length >= 512) return { error: true };
@@ -370,16 +430,21 @@ async function captureScopedScreenshot(page, input) {
           }
         }
 
-        // Mask visible overlays outside region (fixed headers, sticky navs, toasts, modals) that
-        // paint over the captured clip area.
+        // Mask any visible element outside region that overlaps the captured clip area, regardless
+        // of CSS positioning (covers fixed/sticky/absolute, negative margins, transforms, height-0 wrappers).
         const skipOverlayTags = new Set(["HTML", "BODY", "HEAD", "SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
         for (const el of document.querySelectorAll("*")) {
           if (el === region || region.contains(el) || el.contains(region)) continue;
-          if (skipOverlayTags.has(el.tagName.toUpperCase()) || !isVisible(el)) continue;
-          const pos = getComputedStyle(el).position;
-          if (pos !== "fixed" && pos !== "sticky" && pos !== "absolute") continue;
-          const clipped = toClipRect(el.getBoundingClientRect());
-          if (!clipped) continue;
+          if (skipOverlayTags.has(el.tagName.toUpperCase()) || !isRendered(el)) continue;
+          const st = getComputedStyle(el);
+          if (st.display !== "contents" && !isVisible(el)) continue;
+          const r = el.getBoundingClientRect();
+          const clipped = toClipRect(r);
+          if (!clipped) {
+            if (st.display === "contents" && hasUnsafePseudo(el)) return { error: true };
+            continue;
+          }
+          if (hasUnsafePseudo(el)) return { error: true };
           if (opaqueRects.length >= 512) return { error: true };
           opaqueRects.push(clipped);
         }
@@ -473,7 +538,15 @@ async function captureScopedScreenshot(page, input) {
         }
         return {
           clip,
-          clipped: box.width > 1280 || box.height > 2400,
+          clipped: false,
+          preState: {
+            left: box.left,
+            top: box.top,
+            width: box.width,
+            height: box.height,
+            scrollX: window.scrollX,
+            scrollY: window.scrollY,
+          },
           visibleText: region.innerText.trim(),
           segments,
           opaqueRects,
@@ -485,11 +558,31 @@ async function captureScopedScreenshot(page, input) {
     const shot = await page.cdp("Page.captureScreenshot", {
       format: "png",
       fromSurface: true,
-      captureBeyondViewport: true,
       clip: meta.clip,
     });
     if (!shot || typeof shot.data !== "string" || shot.data.length > 2800000)
       return { screenshotError: true };
+
+    // Post-capture stability check: reject if layout/scroll/text shifted between measurement and shot.
+    const stable = await page.evaluate(
+      ({ selector, preState, visibleText }) => {
+        const nodes = document.querySelectorAll(selector);
+        if (nodes.length !== 1 || !(nodes[0] instanceof HTMLElement)) return false;
+        const r = nodes[0].getBoundingClientRect();
+        return (
+          Math.abs(r.left - preState.left) <= 0.5 &&
+          Math.abs(r.top - preState.top) <= 0.5 &&
+          Math.abs(r.width - preState.width) <= 0.5 &&
+          Math.abs(r.height - preState.height) <= 0.5 &&
+          window.scrollX === preState.scrollX &&
+          window.scrollY === preState.scrollY &&
+          nodes[0].innerText.trim() === visibleText
+        );
+      },
+      { selector: input.selector, preState: meta.preState, visibleText: meta.visibleText },
+    );
+    if (!stable) return { screenshotError: true };
+
     const payload = {
       screenshot: shot.data,
       screenshotMeta: {
@@ -513,3 +606,4 @@ async function captureScopedScreenshot(page, input) {
 }
 
 export { inspectPage, QUIET_PERMISSIONS };
+

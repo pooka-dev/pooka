@@ -411,3 +411,108 @@ async def test_untrusted_browser_json_pre_redacted_cannot_bypass_redaction(scree
         assert row.status == "BASELINE_SAVED"
         assert row.screenshot_file_id is None
         assert row.screenshot_status == "REDACTION_FAILED"
+
+
+def test_redact_visit_screenshot_two_pass_ner_and_term_variant_fail_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.monitoring import screenshot as screenshot_mod
+    from app.services.protected_runtime.outbound_guard import KnownValueError
+
+    monkeypatch.setattr(screenshot_mod, "active_profile", lambda: (object(), "verified"))
+
+    # NER detects "김철수" only on its first occurrence; 2nd pass with include_known=True must mask both!
+    def one_hit_ner(text: str) -> list[tuple[int, int, str]]:
+        idx = text.find("김철수")
+        return [(idx, idx + 3, "PER")] if idx != -1 else []
+
+    monkeypatch.setattr(screenshot_mod, "ner_spans", one_hit_ner)
+    raw = _sample_png(220, 80, (240, 240, 240))
+    meta = {
+        "width": 220,
+        "height": 80,
+        "visibleText": "담당 김철수 결재 김철수",
+        "segments": [
+            {"text": "담당", "gap": "", "rects": [[5, 20, 30, 16]]},
+            {"text": "김철수", "gap": " ", "rects": [[45, 20, 45, 16]]},
+            {"text": "결재", "gap": " ", "rects": [[100, 20, 30, 16]]},
+            {"text": "김철수", "gap": " ", "rects": [[140, 20, 45, 16]]},
+        ],
+        "opaqueRects": [],
+    }
+    out = redact_visit_screenshot(raw, "담당 김철수 결재 김철수", meta, terms={}, aliases={})
+    with Image.open(io.BytesIO(out)) as img:
+        assert img.getpixel((60, 28)) == (17, 17, 17)
+        assert img.getpixel((160, 28)) == (17, 17, 17)
+
+    # Spaced/cased variant of configured room term fails closed via verify_masked_fields.
+    monkeypatch.setattr(screenshot_mod, "ner_spans", lambda _text: [])
+    variant_meta = {
+        "width": 220,
+        "height": 80,
+        "visibleText": "SAFFRON ORCHARD",
+        "segments": [
+            {"text": "SAFFRON", "gap": "", "rects": [[10, 20, 70, 16]]},
+            {"text": "ORCHARD", "gap": " ", "rects": [[90, 20, 70, 16]]},
+        ],
+        "opaqueRects": [],
+    }
+    with pytest.raises(KnownValueError):
+        redact_visit_screenshot(
+            raw,
+            "SAFFRON ORCHARD",
+            variant_meta,
+            terms={"Saffron Orchard": "ORG"},
+            aliases={},
+        )
+
+
+@pytest.mark.anyio
+async def test_read_canvas_ner_gate_and_screenshot_cannot_link_to_message(
+    screenshot_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from app.db.models import Message
+    from app.repositories import chat_file as chat_file_repo
+
+    factory, _, room, rule, owner, _, _ = screenshot_env
+    raw = _sample_png(120, 80, (240, 240, 240))
+
+    # R2-H2: Without verified NER, read_canvas drops the PNG (REDACTION_FAILED) when free text remains.
+    monkeypatch.setattr(service, "active_profile", lambda: (None, ""))
+
+    async def fake_redactor(image, terms, aliases):
+        return SimpleNamespace(text="담당자 김철수 출하", png=raw)
+
+    cap = await service.read_canvas(raw, {}, {}, redactor=fake_redactor)
+    assert cap.status == "COLLECTED"
+    assert cap.screenshot is None
+    assert cap.screenshot_error is True
+    assert cap.pre_redacted is False
+
+    # R2-M4: link_to_message refuses to pin a monitor_screenshot ChatFile to a chat message.
+    now = datetime.now(UTC)
+    async with factory.begin() as db:
+        cur = await service.get_rule(db, room.id, rule.id)
+        await service.act(db, cur, "run")
+        run_id = cur.active_id
+    async with factory.begin() as db:
+        await service.claim_job(db, now)
+    async with factory.begin() as db:
+        await service.publish(
+            db,
+            run_id,
+            Capture("COLLECTED", "공지 본문"),
+            now=now,
+            screenshot_png=raw,
+        )
+        run_row = await db.get(MonitorRun, run_id)
+        assert run_row is not None and run_row.screenshot_file_id is not None
+        shot_id = run_row.screenshot_file_id
+        msg = Message(conversation_id=room.id, role="user", content="pin attempt")
+        db.add(msg)
+        await db.flush()
+        await chat_file_repo.link_to_message(db, message_id=msg.id, file_ids=[shot_id])
+        shot_file = await db.get(ChatFile, shot_id)
+        assert shot_file is not None and shot_file.message_id is None

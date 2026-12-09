@@ -5,8 +5,10 @@ import hashlib
 import json
 import re
 import threading
+import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
@@ -52,6 +54,7 @@ _SYSTEM = (
 )
 _MAX_BODY = 1_048_576
 _WORKERS = threading.BoundedSemaphore(2)
+_PROJECTION_DEADLINE: ContextVar[float | None] = ContextVar("_projection_deadline", default=None)
 _EXTERNAL = frozenset({"managed", "company"})
 _REVIEW_POLICIES = {
     "manual": "veilkit-rc3.dev1/011/manual/v2",
@@ -172,11 +175,14 @@ def _mask_fields(
     external = underlying in _EXTERNAL
     fields: list[tuple[MaskedField, str]] = []
 
-    def mask(value: str, **location: str) -> str:
+    def mask(value: str, *, value_start: int = 0, **location: str) -> str:
+        deadline = _PROJECTION_DEADLINE.get()
+        if deadline is not None and time.monotonic() >= deadline:
+            raise ProtectionError(message="개인정보 검사 시간이 초과되었습니다.")
         entities = ner_spans(value)
         if not external:
             return vault.mask(value, entities=entities)
-        source = MaskedField(value, entities, location)
+        source = MaskedField(value, entities, location, value_start=value_start)
         projected = vault.mask(value, entities=entities, on_replacement=source.record_replacement)
         if review_fields is None:
             fields.append((source, projected))
@@ -188,7 +194,12 @@ def _mask_fields(
         # Always mask and verify the complete wire text so a protected term matching a trusted
         # column label (FIELD_LABELS) is still masked and checked by verify_masked_fields.
         if isinstance(target, TargetField):
-            return mask(target.wire_text(), target_ref=key)
+            value_start = (
+                len(target.label) + len(_CURRENT_VALUE_SEPARATOR)
+                if target.trusted_label() and target.current_value is not None
+                else 0
+            )
+            return mask(target.wire_text(), value_start=value_start, target_ref=key)
         return mask(target, target_ref=key)
 
     projection: dict[str, Any] = {
@@ -202,18 +213,41 @@ def _mask_fields(
     if external and review_fields is None:
         verify_masked_fields(vault, fields)
         residual = _verify_free_text(
-            vault, projection, [instruction, *targets.values(), *evidence.values()]
+            vault,
+            projection,
+            [instruction, *targets.values(), *evidence.values()],
+            [source for source, _ in fields],
         )
     return projection, residual
 
 
-def _has_residual_free_text(vault: DocumentVault, original: TargetInput, projected: str) -> bool:
+def _unmasked_tail_text(source: MaskedField, value_start: int) -> str:
+    """Return only unmasked slices of source.original starting at value_start."""
+    parts: list[str] = []
+    cursor = value_start
+    for start, end, _token in source.replacements:
+        if end <= value_start:
+            continue
+        if start > cursor:
+            parts.append(source.original[cursor:start])
+        cursor = max(cursor, end)
+    if cursor < len(source.original):
+        parts.append(source.original[cursor:])
+    return " ".join(parts)
+
+
+def _has_residual_free_text(
+    vault: DocumentVault,
+    original: TargetInput,
+    projected: str,
+    source: MaskedField | None = None,
+) -> bool:
     if isinstance(original, TargetField) and original.trusted_label():
         if original.current_value is None:
-            return False if projected == original.label else vault.free_text(projected)
-        head, sep, tail = projected.partition(_CURRENT_VALUE_SEPARATOR)
-        if sep and (head == original.label or not vault.free_text(head)):
-            return vault.free_text(tail)
+            return False
+        if source is not None:
+            val_start = len(original.label) + len(_CURRENT_VALUE_SEPARATOR)
+            return vault.free_text(_unmasked_tail_text(source, val_start))
         return vault.free_text(projected)
     if isinstance(original, str) and original in _APP_AUTHORED:
         return False
@@ -221,7 +255,10 @@ def _has_residual_free_text(vault: DocumentVault, original: TargetInput, project
 
 
 def _verify_free_text(
-    vault: DocumentVault, projection: dict[str, Any], originals: Sequence[TargetInput]
+    vault: DocumentVault,
+    projection: dict[str, Any],
+    originals: Sequence[TargetInput],
+    sources: Sequence[MaskedField] | None = None,
 ) -> list[dict[str, str]]:
     """Block free text without verified NER. With it, return the fields that need user review.
 
@@ -236,10 +273,13 @@ def _verify_free_text(
             for item in projection["evidence"]
         ),
     ]
+    source_list: Sequence[MaskedField | None] = (
+        sources if sources is not None else [None] * len(located)
+    )
     residual = [
         location
-        for original, (location, text) in zip(originals, located, strict=True)
-        if _has_residual_free_text(vault, original, text)
+        for original, (location, text), source in zip(originals, located, source_list, strict=True)
+        if _has_residual_free_text(vault, original, text, source)
     ]
     # Rules alone miss unmarked names, so free text requires verified NER before external dispatch.
     if residual and active_profile()[0] is None:
@@ -253,11 +293,13 @@ def _review_decision(response: dict[str, Any], residual: list[dict[str, str]]) -
     return response
 
 
-async def completion(url: str, headers: dict[str, str], body: bytes) -> tuple[str, dict[str, int]]:
+async def completion(
+    url: str, headers: dict[str, str], body: bytes, *, timeout: float = 80.0
+) -> tuple[str, dict[str, int]]:
     """The single outbound inference call. It sends exactly ``body``, never re-serialized."""
     async with (
-        asyncio.timeout(90),
-        httpx.AsyncClient(timeout=80, trust_env=False, follow_redirects=False) as client,
+        asyncio.timeout(timeout + 10.0),
+        httpx.AsyncClient(timeout=timeout, trust_env=False, follow_redirects=False) as client,
     ):
         answer = await read_json(
             client,
@@ -279,8 +321,10 @@ async def completion(url: str, headers: dict[str, str], body: bytes) -> tuple[st
     return content, totals
 
 
-async def complete_request(url: str, headers: dict[str, str], data: dict[str, Any]) -> str:
-    content, _ = await completion(url, headers, encode_body(data))
+async def complete_request(
+    url: str, headers: dict[str, str], data: dict[str, Any], *, timeout: float = 80.0
+) -> str:
+    content, _ = await completion(url, headers, encode_body(data), timeout=timeout)
     return content
 
 
@@ -304,11 +348,13 @@ async def _prepare_projection(
     wait_for_slot: bool = False,
 ) -> tuple[DocumentVault, Any]:
     effective_timeout = max(timeout, _COLD_NER_TIMEOUT) if worker_cold() else timeout
+    deadline = time.monotonic() + effective_timeout
 
     # The worker owns its vault: timeout/cancellation cannot race cleanup with a live model.
     def make_projection() -> tuple[DocumentVault, Any]:
+        slot_wait = min(effective_timeout, max(5.0, effective_timeout - 5.0))
         acquired = (
-            _WORKERS.acquire(timeout=min(5.0, effective_timeout))
+            _WORKERS.acquire(timeout=slot_wait)
             if wait_for_slot
             else _WORKERS.acquire(blocking=False)
         )
@@ -316,7 +362,12 @@ async def _prepare_projection(
             if resuming is not None:
                 resuming.close()
             raise ProtectionError(message="다른 개인정보 검사가 진행 중입니다.")
+        token = _PROJECTION_DEADLINE.set(deadline)
         try:
+            if time.monotonic() >= deadline:
+                if resuming is not None:
+                    resuming.close()
+                raise ProtectionError(message="개인정보 검사 시간이 초과되었습니다.")
             vault = resuming if resuming is not None else DocumentVault(terms, aliases)
             try:
                 return vault, project(vault)
@@ -324,6 +375,7 @@ async def _prepare_projection(
                 vault.close()
                 raise
         finally:
+            _PROJECTION_DEADLINE.reset(token)
             _WORKERS.release()
 
     worker = asyncio.create_task(asyncio.to_thread(make_projection))

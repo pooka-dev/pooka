@@ -11,6 +11,7 @@ from datetime import timedelta
 from typing import Any
 
 from app.services.protected_runtime.ner import active_profile, ner_spans
+from app.services.protected_runtime.outbound_guard import MaskedField, verify_masked_fields
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
 
 SCREENSHOT_TTL = timedelta(days=7)
@@ -134,16 +135,22 @@ def redact_visit_screenshot(
     if scale_x < 0.95 or scale_y < 0.95 or abs(scale_x - scale_y) > 0.02:
         raise ProtectionError(message="방문 화면 크기와 좌표 비율이 일치하지 않습니다.")
 
-    # Detect PII across the joined text so spans crossing adjacent inline DOM nodes are caught.
+    # Detect PII across the joined text (2-pass + verify_masked_fields) so spans crossing
+    # adjacent inline DOM nodes, repeated NER entities, and term variants are all masked/verified.
     detected_spans: list[tuple[int, int]] = []
     if joined:
         with DocumentVault(terms, aliases) as vault:
             entities = ner_spans(joined)
+            vault.mask(joined, entities=entities)
+            record = MaskedField(joined, entities, {"field": "visit_screenshot"})
             masked = vault.mask(
                 joined,
                 entities=entities,
-                on_replacement=lambda s, e, _tok: detected_spans.append((s, e)),
+                include_known=True,
+                on_replacement=record.record_replacement,
             )
+            verify_masked_fields(vault, [(record, masked)])
+            detected_spans = [(s, e) for s, e, _tok in record.replacements]
             if active_profile()[0] is None and vault.free_text(masked):
                 raise ProtectionError(
                     message="검증된 한국어 NER 프로필이 없어 문장이 포함된 방문 화면을 저장하지 않았습니다."

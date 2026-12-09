@@ -15,6 +15,7 @@ import httpx
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.exceptions import AppException
 from app.db.models.chat_file import ChatFile
 from app.db.models.conversation import Conversation, Message
@@ -26,6 +27,7 @@ from app.schemas.monitor import PromptEngine, ScheduledTask
 from app.schemas.runtime import CliEffort, CliEngine
 from app.services.monitoring import consent
 from app.services.monitoring.prompt_draft import PROMPT_FILE_TYPES
+from app.services.protected_runtime import doctor
 from app.services.protected_runtime.chat_models import CLI_MODELS
 from app.services.protected_runtime.cli import CliRequest, room_workdir
 from app.services.protected_runtime.connection import LocalModelConfig
@@ -54,13 +56,29 @@ from pipeline.runtime import stream_local_cli as stream_local_cli
 logger = logging.getLogger(__name__)
 Sessions = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
+_DEFAULT_CHECK_CLI = check_cli
+_DEFAULT_COMPLETE_REQUEST = complete_request
 PROMPT_TIMEOUT_SECONDS = 120
 PUBLISH_MARGIN = timedelta(seconds=15)
 PROMPT_BOUND = timedelta(seconds=PROMPT_TIMEOUT_SECONDS) + PUBLISH_MARGIN
 MAX_CONTEXT_CHARS = 24_000
-AGY_MAX_PROMPT_CHARS = 24_000
+AGY_MAX_CONTEXT_CHARS = 12_000
+AGY_MAX_UTF16_UNITS = 28_000
 MAX_OUTPUT_CHARS = 12_000
 _LABEL_UNSAFE = re.compile(r'["<>\r\n]+')
+_ATTACHMENT_TAG = re.compile(r"<(/?)첨부")
+_ALLOWED_RUN_ERROR_CODES = frozenset(
+    {
+        "EXTERNAL_CONSENT_REQUIRED",
+        "RULES_ONLY_FREE_TEXT",
+        "RUNNER_UNAVAILABLE",
+        "TASK_SOURCE_UNAVAILABLE",
+        "PROTECTION_BLOCKED",
+        "PROMPT_REVOKED",
+        "PROMPT_LEASE_SHORT",
+        "EXPIRED",
+    }
+)
 _RULES_ONLY = (
     "검증된 NER 프로필이 없어 문장이 포함된 예약 프롬프트를 외부 실행기로 보낼 수 없습니다. "
     "로컬 모델을 사용하거나 검증된 한국어 NER 프로필을 설치하세요."
@@ -144,17 +162,34 @@ def _mask_payload(
         masked_label = _mask_checked(label, label_entities, {"source_label": str(index)})
         safe_label = _LABEL_UNSAFE.sub(" ", masked_label).strip()
         masked_content = _mask_checked(content, content_entities, {"source_content": str(index)})
+        # Neutralize attachment tag delimiters inside untrusted content (matching cli-attachments.tsx).
+        safe_content = _ATTACHMENT_TAG.sub("\u2039\\1첨부", masked_content)
         user_parts.append(masked_label)
         user_parts.append(masked_content)
-        blocks.append(f'<첨부 이름="{safe_label}">\n{masked_content}\n</첨부>')
+        blocks.append(f'<첨부 이름="{safe_label}">\n{safe_content}\n</첨부>')
 
     if external:
         verify_masked_fields(vault, guarded_fields)
-    return "\n\n".join(blocks), user_parts
+    assembled = "\n\n".join(blocks)
+    vault.retain_input_tokens(assembled)
+    return assembled, user_parts
 
 
-def _bound_sources(raw_sources: list[tuple[str, str]]) -> list[tuple[str, str]]:
-    remaining = MAX_CONTEXT_CHARS
+def _trim_at_boundary(text: str, limit: int) -> str:
+    """Trim to at most ``limit`` chars on a whitespace boundary to avoid bisecting PII tokens."""
+    if len(text) <= limit:
+        return text
+    window = text[:limit]
+    cut = max(window.rfind("\n"), window.rfind(" "), window.rfind("\t"))
+    if cut > 0:
+        return window[:cut].rstrip()
+    return ""
+
+
+def _bound_sources(
+    raw_sources: list[tuple[str, str]], *, max_chars: int = MAX_CONTEXT_CHARS
+) -> list[tuple[str, str]]:
+    remaining = max_chars
     bounded: list[tuple[str, str]] = []
     for label, content in raw_sources:
         if remaining <= 0:
@@ -163,7 +198,9 @@ def _bound_sources(raw_sources: list[tuple[str, str]]) -> list[tuple[str, str]]:
         if not cleaned:
             continue
         if len(cleaned) > remaining:
-            bounded.append((label, cleaned[:remaining]))
+            trimmed = _trim_at_boundary(cleaned, remaining)
+            if trimmed:
+                bounded.append((label, trimmed))
             remaining = 0
         else:
             bounded.append((label, cleaned))
@@ -284,7 +321,10 @@ async def _prepare(db: AsyncSession, run_id: UUID) -> _PreparedJob | None:
         allow_external=consent.current(rule, now) if consent.is_external_engine(engine) else False,
         task_snapshot=dict(run.task),
         instruction=task.instruction,
-        sources=_bound_sources(raw_sources),
+        sources=_bound_sources(
+            raw_sources,
+            max_chars=AGY_MAX_CONTEXT_CHARS if engine == "agy" else MAX_CONTEXT_CHARS,
+        ),
         terms=terms,
         aliases=aliases,
         local_model=local_model,
@@ -308,7 +348,6 @@ async def _still_current(sessions: Sessions, job: _PreparedJob, now: datetime) -
             run.status != "RUNNING_PROMPT"
             or run.lease_until is None
             or run.lease_until <= now
-            or not rule.enabled
             or rule.prompt_engine != job.engine
             or rule.prompt_model != job.model
             or rule.prompt_effort != job.effort
@@ -325,9 +364,10 @@ async def _execute_cli(
 ) -> str:
     engine = cast(CliEngine, job.engine)
     cli_input = f"{_CLI_PREAMBLE}\n\n{masked_prompt}"
-    if engine == "agy" and len(cli_input) > AGY_MAX_PROMPT_CHARS:
-        # Windows CreateProcessW caps argv at 32,767 chars; agy passes prompts via --print=...
-        cli_input = cli_input[:AGY_MAX_PROMPT_CHARS]
+    if engine == "agy" and len(cli_input.encode("utf-16-le")) // 2 > AGY_MAX_UTF16_UNITS:
+        # Windows CreateProcessW caps argv at 32,767 UTF-16 code units; fail closed rather than
+        # slicing after masking and bisecting a [P1#abcdef] placeholder token.
+        raise LocalCliError("Scheduled prompt exceeds Antigravity CLI command-line limit.")
     chunks: list[str] = []
     total = 0
     with room_workdir(job.room_id) as cwd:
@@ -360,7 +400,40 @@ async def _execute_local(url: str, headers: dict[str, str], model: str, masked_p
         ],
     }
     async with asyncio.timeout(PROMPT_TIMEOUT_SECONDS):
+        if complete_request is _DEFAULT_COMPLETE_REQUEST:
+            return await complete_request(url, headers, body, timeout=PROMPT_TIMEOUT_SECONDS)
         return await complete_request(url, headers, body)
+
+
+async def _resolve_cli_model_and_effort(
+    cli_engine: CliEngine,
+    saved_model: str | None,
+    default_model: str | None,
+    saved_effort: CliEffort | None,
+) -> tuple[str, CliEffort]:
+    if saved_model is not None and saved_effort is not None:
+        return saved_model, saved_effort
+    if check_cli is _DEFAULT_CHECK_CLI:
+        info = await doctor._cli(cli_engine)
+        if default_model:
+            doctor._apply_default_models([info], {cli_engine: default_model})
+        model = (
+            saved_model
+            or info.model
+            or (info.models[0].id if info.models else None)
+            or CLI_MODELS[cli_engine]
+        )
+        if saved_effort is not None:
+            return model, saved_effort
+        chosen = next((item for item in info.models if item.id == model), None)
+        effort_candidate = (
+            chosen.default_effort or (chosen.efforts[0] if chosen.efforts else None)
+            if chosen is not None
+            else None
+        )
+        effort: CliEffort = cast(CliEffort, effort_candidate) if effort_candidate else "medium"
+        return model, effort
+    return saved_model or default_model or CLI_MODELS[cli_engine], saved_effort or "medium"
 
 
 async def _execute(job: _PreparedJob, sessions: Sessions) -> tuple[str | None, str | None]:
@@ -399,10 +472,14 @@ async def _execute(job: _PreparedJob, sessions: Sessions) -> tuple[str | None, s
             cli_effort: CliEffort = job.effort or "medium"
             if job.engine == "local":
                 effective_local = job.local_model
-                if job.model and effective_local is not None:
-                    effective_local = LocalModelConfig(
-                        base_url=effective_local.base_url, model=job.model
+                if job.model:
+                    base_url = (
+                        effective_local.base_url
+                        if effective_local is not None
+                        else settings.DOCUMENT_LOCAL_BASE_URL
                     )
+                    if base_url:
+                        effective_local = LocalModelConfig(base_url=base_url, model=job.model)
                 try:
                     local_conn = engine_connection("local", False, effective_local)
                 except AppException:
@@ -410,7 +487,9 @@ async def _execute(job: _PreparedJob, sessions: Sessions) -> tuple[str | None, s
             else:
                 cli_engine = job.engine
                 # Always pass the concrete model and effort to check_cli so no unverified fallback runs.
-                cli_model = job.model or job.default_model or CLI_MODELS[cli_engine]
+                cli_model, cli_effort = await _resolve_cli_model_and_effort(
+                    cli_engine, job.model, job.default_model, job.effort
+                )
                 try:
                     cli_req = CliRequest(
                         engine=cli_engine,
@@ -461,9 +540,12 @@ async def _execute(job: _PreparedJob, sessions: Sessions) -> tuple[str | None, s
             restored = vault.restore_generated_prose(raw_output, masked_source=masked_prompt)
             return restored, None
     except ProtectionError as exc:
-        return None, exc.code
+        code = (
+            "RULES_ONLY_FREE_TEXT" if exc.code == "RULES_ONLY_FREE_TEXT" else "PROTECTION_BLOCKED"
+        )
+        return None, code
     except AppException as exc:
-        return None, exc.code
+        return None, exc.code if exc.code in _ALLOWED_RUN_ERROR_CODES else "PROMPT_FAILED"
 
 
 async def _publish(

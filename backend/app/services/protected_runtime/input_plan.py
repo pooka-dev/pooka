@@ -35,6 +35,7 @@ class CliDestination(BaseModel):
 
 class CliInputPlanRequest(CliDestination):
     text: str = Field(min_length=CLI_TEXT_LIMIT + 1, max_length=FULL_DRAFT_LIMIT)
+    allow_schedule_text: bool = False
 
 
 class CliInputSelection(BaseModel):

@@ -21,6 +21,7 @@ from pipeline.privacy.normalization import strip_ignorable_with_offsets
 
 _LOCK = threading.Lock()
 _STATE: tuple[tuple[Path, str], Any] | None = None
+_ACTIVE_WORKER: "_NerWorker | None" = None
 _TIMER: threading.Timer | None = None
 _GENERATION = 0
 _MAX_REUSED_WINDOWS = 64
@@ -38,24 +39,37 @@ def _close_state(state: tuple[tuple[Path, str], Any] | None) -> None:
 
 
 def _expire(generation: int) -> None:
-    global _STATE
+    global _STATE, _ACTIVE_WORKER
     stale = None
     with _LOCK:
         if generation == _GENERATION:
             stale = _STATE
             _STATE = None
+            _ACTIVE_WORKER = None
     _close_state(stale)
 
 
 def _shutdown_all() -> None:
-    global _STATE, _TIMER
+    global _STATE, _TIMER, _ACTIVE_WORKER
     stale = None
-    with _LOCK:
-        if _TIMER:
-            _TIMER.cancel()
-            _TIMER = None
-        stale = _STATE
-        _STATE = None
+    acquired = _LOCK.acquire(timeout=0.5)
+    try:
+        if acquired:
+            if _TIMER:
+                _TIMER.cancel()
+                _TIMER = None
+            stale = _STATE
+            _STATE = None
+            _ACTIVE_WORKER = None
+        else:
+            worker = _ACTIVE_WORKER
+            if worker is not None:
+                with suppress(OSError):
+                    worker._proc.kill()
+            return
+    finally:
+        if acquired:
+            _LOCK.release()
     _close_state(stale)
 
 
@@ -146,7 +160,7 @@ class _NerWorker:
             )
             if not reply.get("ok"):
                 raise ProtectionError(message="필수 NER 검사를 완료하지 못했습니다.")
-        except Exception:
+        except BaseException:
             self.close()
             raise
 
@@ -158,13 +172,18 @@ class _NerWorker:
         self, payload: dict[str, Any], *, timeout: float = _INFER_TIMEOUT_SECONDS
     ) -> dict[str, Any]:
         assert self._proc.stdin is not None and self._proc.stdout is not None
+        req_lock = threading.Lock()
+        done = False
         timed_out = False
 
         def _kill_on_timeout() -> None:
             nonlocal timed_out
-            timed_out = True
-            with suppress(OSError):
-                self._proc.kill()
+            with req_lock:
+                if done:
+                    return
+                timed_out = True
+                with suppress(OSError):
+                    self._proc.kill()
 
         watchdog = threading.Timer(timeout, _kill_on_timeout)
         watchdog.daemon = True
@@ -175,6 +194,8 @@ class _NerWorker:
             self._proc.stdin.flush()
             line = self._proc.stdout.readline()
         finally:
+            with req_lock:
+                done = True
             watchdog.cancel()
         if timed_out or not line:
             raise ProtectionError(message="필수 NER 검사를 완료하지 못했습니다.")
@@ -221,8 +242,18 @@ class _NerWorker:
 
 def worker_cold() -> bool:
     """True when an active NER profile would need to spawn a cold child worker."""
-    path, _ = active_profile()
-    return path is not None and _load is _DEFAULT_LOAD and _STATE is None
+    path, digest = active_profile()
+    if path is None or _load is not _DEFAULT_LOAD:
+        return False
+    profile = (path, digest)
+    with _LOCK:
+        if _STATE is None or _STATE[0] != profile:
+            return True
+        handle = _STATE[1]
+        if isinstance(handle, _NerWorker) and not handle.alive:
+            return True
+        _touch_timer()
+        return False
 
 
 def active_profile() -> tuple[Path | None, str]:
@@ -247,8 +278,10 @@ def _touch_timer() -> None:
     _TIMER.start()
 
 
-def _session(path: Path, digest: str) -> Any:
-    global _STATE
+def _session(
+    path: Path, digest: str, *, stale_out: list[tuple[tuple[Path, str], Any]] | None = None
+) -> Any:
+    global _STATE, _ACTIVE_WORKER
     profile = (path, digest)
     # Honor tests that explicitly monkeypatch _load with an in-process stub.
     use_in_process = _load is not _DEFAULT_LOAD
@@ -258,22 +291,32 @@ def _session(path: Path, digest: str) -> Any:
         is_worker = isinstance(handle, _NerWorker)
         valid = same_profile and (not is_worker or (not use_in_process and handle.alive))
         if not valid:
-            _close_state(_STATE)
+            stale = _STATE
             _STATE = None
+            _ACTIVE_WORKER = None
+            if stale_out is not None:
+                stale_out.append(stale)
+            else:
+                _close_state(stale)
     if _STATE is None:
         handle = _load(path, digest) if use_in_process else _NerWorker(path, digest)
         _STATE = (profile, handle)
+        _ACTIVE_WORKER = handle if isinstance(handle, _NerWorker) else None
     _touch_timer()
     return _STATE[1]
 
 
 def ensure_ner_profile(path: Path, digest: str) -> None:
     """Load and validate the selected profile without running inference."""
+    stale_out: list[tuple[tuple[Path, str], Any]] = []
     try:
         with _LOCK:
-            _session(path, digest)
+            _session(path, digest, stale_out=stale_out)
     except Exception as exc:
         raise ProtectionError(message="필수 NER 검사를 완료하지 못했습니다.") from exc
+    finally:
+        for stale in stale_out:
+            _close_state(stale)
 
 
 def _infer_spans(
@@ -348,23 +391,28 @@ def _infer_spans(
 
 
 def ner_spans(text: str) -> list[tuple[int, int, str]]:
-    global _STATE
+    global _STATE, _ACTIVE_WORKER
     path, digest = active_profile()
     if path is None:
         if digest:
             raise ProtectionError(message="필수 NER 매니페스트 경로를 찾을 수 없습니다.")
         return []
+    stale_out: list[tuple[tuple[Path, str], Any]] = []
     try:
+        # Reject lone surrogates before IPC so malformed input fails closed without killing the worker.
+        text.encode("utf-8")
         comparable, offsets = strip_ignorable_with_offsets(text)
         source_edges = None if comparable == text else [-1, *offsets, len(text)]
         with _LOCK:
-            handle = _session(path, digest)
+            handle = _session(path, digest, stale_out=stale_out)
             if isinstance(handle, _NerWorker):
                 try:
                     original, normalized = handle.infer(text, comparable, source_edges)
                 except Exception:
-                    _close_state(_STATE)
+                    if _STATE is not None:
+                        stale_out.append(_STATE)
                     _STATE = None
+                    _ACTIVE_WORKER = None
                     raise
                 if normalized is None:
                     return original
@@ -392,3 +440,6 @@ def ner_spans(text: str) -> list[tuple[int, int, str]]:
         return sorted(spans)
     except Exception as exc:
         raise ProtectionError(message="필수 NER 검사를 완료하지 못했습니다.") from exc
+    finally:
+        for stale in stale_out:
+            _close_state(stale)

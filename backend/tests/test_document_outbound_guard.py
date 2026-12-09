@@ -1053,3 +1053,51 @@ async def test_target_field_masks_trusted_label_when_label_is_a_protected_term(
     assert "단가" not in preview["body"]
     assert preview["confirmation"] == "consent"
     assert preview["residual_text"] == []
+
+
+@pytest.mark.anyio
+async def test_target_field_offset_based_residual_and_whole_field_verification(
+    receiver, verified_ner
+):
+    from app.services.protected_runtime.engines import TargetField
+    from app.services.protected_runtime.outbound_guard import KnownValueError
+
+    # R2-M1 (false-negative bypass): user current_value containing the app separator must still
+    # be flagged as residual free text even when a term spans label + app separator.
+    bypass = await engines.preview_protected_document(
+        **_args(
+            "managed",
+            terms={"거래처 · 현재 값: 비밀": "TERM"},
+            targets={
+                "t1": TargetField(label="거래처", current_value="비밀 · 현재 값: 12345"),
+            },
+            evidence={"e": "25000"},
+        )
+    )
+    assert bypass["confirmation"] == "review-and-consent"
+    assert bypass["residual_text"] == [{"target_ref": "t1"}]
+
+    # R2-M1 (false-positive DoS): a room term matching part of the separator ("현재") must NOT
+    # mark a purely numeric cell value as residual free text.
+    numeric = await engines.preview_protected_document(
+        **_args(
+            "managed",
+            terms={"현재": "TERM"},
+            targets={"t1": TargetField(label="단가", current_value="12000")},
+            evidence={"e": "25000"},
+        )
+    )
+    assert numeric["confirmation"] == "consent"
+    assert numeric["residual_text"] == []
+
+    # R2-L1: 1-character case-folded protected term occupying the full current_value of a
+    # TargetField is still caught as whole_field by verify_masked_fields.
+    with pytest.raises(KnownValueError):
+        await engines.preview_protected_document(
+            **_args(
+                "managed",
+                terms={"A": "ORG"},
+                targets={"t1": TargetField(label="거래처", current_value="a")},
+                evidence={"e": "25000"},
+            )
+        )

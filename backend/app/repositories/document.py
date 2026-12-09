@@ -11,8 +11,46 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import AlreadyExistsError, NotFoundError
 from app.db.models.chat_file import ChatFile
 from app.db.models.conversation import Conversation, Message
-from app.db.models.document import DocumentImage, DocumentRun, WorkbookHead
-from app.db.models.monitor import MonitorRule, MonitorRun
+from app.db.models.document import DocumentImage, DocumentRun, ProtectedColumn, WorkbookHead
+from app.db.models.monitor import MonitorRule, MonitorRun, ScheduleProposal
+
+_ACTIVE_MONITOR_RUN_STATUSES = (
+    "QUEUED",
+    "RUNNING",
+    "RUNNING_PROMPT",
+    "SUMMARIZING",
+    "WAITING_AUTH",
+    "WAITING_CAPTCHA",
+)
+
+
+def _extract_task_file_ids(payload: Any) -> set[UUID]:
+    """Collect every ChatFile UUID referenced by a monitor task or schedule proposal payload."""
+    found: set[UUID] = set()
+    if not isinstance(payload, dict):
+        return found
+    task = (
+        payload.get("task")
+        if "task" in payload and isinstance(payload.get("task"), dict)
+        else payload
+    )
+    if not isinstance(task, dict):
+        return found
+    raw_ids: list[Any] = list(task.get("source_file_ids") or ())
+    if raw_source := task.get("source_id"):
+        raw_ids.append(raw_source)
+    notice_scope = task.get("notice_scope")
+    if isinstance(notice_scope, dict):
+        raw_ids.extend(notice_scope.get("source_ids") or ())
+        if wb := notice_scope.get("workbook_id"):
+            raw_ids.append(wb)
+    change = task.get("change")
+    if isinstance(change, dict) and (wb := change.get("workbook_id")):
+        raw_ids.append(wb)
+    for raw_id in raw_ids:
+        with suppress(ValueError):
+            found.add(UUID(str(raw_id)))
+    return found
 
 
 def conflict() -> AlreadyExistsError:
@@ -148,24 +186,53 @@ async def file_owned_by_other_room(db: AsyncSession, room: UUID, file: UUID) -> 
     """True if an unattached ChatFile is already referenced by another room's work or schedules."""
     if await has_other_room_file(db, room, file):
         return True
-    target = str(file)
-    other_tasks = await db.scalars(
+    direct_other = await db.scalar(
+        select(MonitorRule.conversation_id)
+        .where(MonitorRule.conversation_id != room, MonitorRule.baseline_id == file)
+        .union(
+            select(MonitorRule.conversation_id)
+            .join(MonitorRun, MonitorRun.rule_id == MonitorRule.id)
+            .where(
+                MonitorRule.conversation_id != room,
+                or_(MonitorRun.source_file_id == file, MonitorRun.screenshot_file_id == file),
+            ),
+            select(ProtectedColumn.conversation_id).where(
+                ProtectedColumn.conversation_id != room, ProtectedColumn.workbook_id == file
+            ),
+        )
+        .limit(1)
+    )
+    if direct_other is not None:
+        return True
+    other_rule_tasks = await db.scalars(
         select(MonitorRule.task).where(
             MonitorRule.conversation_id != room,
             MonitorRule.task.is_not(None),
         )
     )
-    for task in other_tasks:
-        if not isinstance(task, dict):
-            continue
-        raw_ids = list(task.get("source_file_ids") or ())
-        if raw_source := task.get("source_id"):
-            raw_ids.append(raw_source)
-        for raw_id in raw_ids:
-            with suppress(ValueError):
-                if str(UUID(str(raw_id))) == target:
-                    return True
-    return False
+    for task in other_rule_tasks:
+        if file in _extract_task_file_ids(task):
+            return True
+    other_run_tasks = await db.scalars(
+        select(MonitorRun.task)
+        .join(MonitorRule, MonitorRule.id == MonitorRun.rule_id)
+        .where(
+            MonitorRule.conversation_id != room,
+            MonitorRun.task.is_not(None),
+            MonitorRun.status.in_(_ACTIVE_MONITOR_RUN_STATUSES),
+        )
+    )
+    for task in other_run_tasks:
+        if file in _extract_task_file_ids(task):
+            return True
+    other_proposals = await db.scalars(
+        select(ScheduleProposal.data).where(
+            ScheduleProposal.conversation_id != room,
+            ~ScheduleProposal.cancelled,
+            ~ScheduleProposal.confirmed,
+        )
+    )
+    return any(file in _extract_task_file_ids(data) for data in other_proposals)
 
 
 async def create(db: AsyncSession, **fields: Any) -> DocumentRun:
@@ -348,17 +415,17 @@ async def detach_room_files(db: AsyncSession, room: UUID) -> set[UUID]:
     )
     for row in monitor_files:
         attached.update(file_id for file_id in row if file_id is not None)
-    room_tasks = await db.scalars(
-        select(MonitorRule.task).where(
-            MonitorRule.conversation_id == room, MonitorRule.task.is_not(None)
-        )
+    room_rules = await db.execute(
+        select(MonitorRule.baseline_id, MonitorRule.task).where(MonitorRule.conversation_id == room)
     )
-    for task in room_tasks:
-        if not isinstance(task, dict):
-            continue
-        for raw_id in task.get("source_file_ids") or ():
-            with suppress(ValueError):
-                attached.add(UUID(str(raw_id)))
+    for baseline_id, task in room_rules:
+        if baseline_id is not None:
+            attached.add(baseline_id)
+        attached.update(_extract_task_file_ids(task))
+    for data in await db.scalars(
+        select(ScheduleProposal.data).where(ScheduleProposal.conversation_id == room)
+    ):
+        attached.update(_extract_task_file_ids(data))
     return attached
 
 
@@ -368,14 +435,20 @@ async def remove_unused_files(db: AsyncSession, candidates: set[UUID]) -> list[s
         return []
     referenced_in_tasks: set[UUID] = set()
     for task in await db.scalars(select(MonitorRule.task).where(MonitorRule.task.is_not(None))):
-        if not isinstance(task, dict):
-            continue
-        for raw_id in task.get("source_file_ids") or ():
-            with suppress(ValueError):
-                referenced_in_tasks.add(UUID(str(raw_id)))
-        if raw_source := task.get("source_id"):
-            with suppress(ValueError):
-                referenced_in_tasks.add(UUID(str(raw_source)))
+        referenced_in_tasks.update(_extract_task_file_ids(task))
+    for task in await db.scalars(
+        select(MonitorRun.task).where(
+            MonitorRun.task.is_not(None),
+            MonitorRun.status.in_(_ACTIVE_MONITOR_RUN_STATUSES),
+        )
+    ):
+        referenced_in_tasks.update(_extract_task_file_ids(task))
+    for data in await db.scalars(
+        select(ScheduleProposal.data).where(
+            ~ScheduleProposal.cancelled, ~ScheduleProposal.confirmed
+        )
+    ):
+        referenced_in_tasks.update(_extract_task_file_ids(data))
     files = list(candidates - referenced_in_tasks)
     unlinked: list[str] = []
     for offset in range(0, len(files), 500):
@@ -408,6 +481,7 @@ async def remove_unused_files(db: AsyncSession, candidates: set[UUID]) -> list[s
                 )
             )
             .exists(),
+            select(1).where(ProtectedColumn.workbook_id == ChatFile.id).exists(),
             select(1).where(MonitorRun.source_file_id == ChatFile.id).exists(),
             select(1).where(MonitorRun.screenshot_file_id == ChatFile.id).exists(),
             select(1).where(MonitorRule.baseline_id == ChatFile.id).exists(),

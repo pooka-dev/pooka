@@ -263,6 +263,8 @@ class MonitorInput(BaseModel):
                 raise ValueError("Prompt schedules do not use browser or web summary fields")
             if self.prompt_engine is None:
                 raise ValueError("Select a runner for the prompt schedule")
+            if self.prompt_engine == "local" and self.prompt_effort is not None:
+                raise ValueError("Local models do not accept an effort level")
             _check_prompt_model(self.prompt_engine, self.prompt_model)
             external = self.prompt_engine in {"claude", "codex", "agy"}
             if external != self.allow_external:

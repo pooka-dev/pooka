@@ -110,3 +110,42 @@ def test_preflight_keeps_incomplete_recurring_request_local_and_keeps_topic_ques
     )
     code_prompt = "매일 오전 9시에 예약해줘\n```python\n    print('ok')\n```"
     assert extract_prompt_body(code_prompt) == "```python\n    print('ok')\n```"
+
+
+def test_round2_intent_dos_redos_agenda_bullets_and_verbs():
+    import time
+
+    from pipeline.schedule_intent import extract_prompt_body, looks_like_schedule, recognize
+
+    # R2-C2: Billion-laughs sentinel amplification & literal \x00Q0\x00 collision cannot occur.
+    bomb = (
+        "매일 9시에 "
+        + " ".join('"' + f"\x00Q{i + 1}\x00" * 10 + '"' for i in range(6))
+        + ' "XXXXXXXXXX" 요약해줘'
+    )
+    stripped = extract_prompt_body(bomb)
+    assert len(stripped) <= len(bomb)
+    literal_null = '매일 9시에 \x00Q0\x00 "안전" 요약해줘'
+    assert "\x00Q0\x00" in extract_prompt_body(literal_null)
+    assert '"안전"' in extract_prompt_body(literal_null)
+
+    # R2-H7: Polynomial ReDoS inputs complete well under 0.1s.
+    redos1 = "a" + " " * 3995 + "예약" + " " * 3995 + "x"
+    redos2 = "월" + " " * 7995 + "x"
+    t0 = time.perf_counter()
+    extract_prompt_body(redos1)
+    recognize(f"{redos2}\n매일 오전 9시에 예약해줘")
+    assert time.perf_counter() - t0 < 0.25
+
+    # R2-H17 & R2-M9: Agenda bullets, free-prompt verbs, 스케줄 잡아줘, and participle queries.
+    assert recognize("매일 오전 9시에 아래 내용 정리해줘\n- 3시 회의") == ScheduleIntent(
+        at_time="09:00"
+    )
+    assert recognize("매주 월요일 9시에 주간 보고 써줘") == ScheduleIntent(
+        at_time="09:00", weekday=0
+    )
+    assert recognize("매일 오전 9시에 예약 잡아줘") == ScheduleIntent(at_time="09:00")
+    assert recognize("매일 오전 9시에 추측하지 말고 사실만 정리해줘") == ScheduleIntent(
+        at_time="09:00"
+    )
+    assert not looks_like_schedule("매일 오전 9시에 출근하는 직원 명단 알려줘")

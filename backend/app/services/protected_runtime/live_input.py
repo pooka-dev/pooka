@@ -122,10 +122,10 @@ class LiveInput:
 
     async def mask_page(self, text: str) -> str:
         try:
-            spans = await asyncio.wait_for(
-                asyncio.to_thread(ner_spans, text), timeout=_PAGE_MASK_SECONDS
-            )
-        except TimeoutError as exc:
+            text.encode()
+            budget = max(_PAGE_MASK_SECONDS, 20.0) if worker_cold() else _PAGE_MASK_SECONDS
+            spans = await asyncio.wait_for(asyncio.to_thread(ner_spans, text), timeout=budget)
+        except (TimeoutError, UnicodeEncodeError) as exc:
             raise ProtectionError(message="페이지의 개인정보 검사를 완료하지 못했습니다.") from exc
         return self.vault.mask(text, entities=spans, include_known=True)
 

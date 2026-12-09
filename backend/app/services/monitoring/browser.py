@@ -112,7 +112,7 @@ async def capture_page(
         return Capture("BROWSER_MISSING")
     shared = Path(__file__).with_name("inspect-page.mjs").read_text(encoding="utf8")
     # ego-browser executes an inline script; the Chrome driver imports the same ES module.
-    shared = shared.removesuffix("export { inspectPage, QUIET_PERMISSIONS };\n")
+    shared = shared.rstrip().removesuffix("export { inspectPage, QUIET_PERMISSIONS };") + "\n"
     script = Path(__file__).with_name("read-page.mjs").read_text(encoding="utf8")
     body = "const input = " + json.dumps(request) + ";\n" + shared + script
     return await _child((binary, "nodejs"), body, response_scope, skip_captcha)

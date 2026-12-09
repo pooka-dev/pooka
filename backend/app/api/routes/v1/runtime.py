@@ -428,7 +428,9 @@ async def edit_cli_preferences(
     return await save_cli_preferences(db, room, choice)
 
 
-def _check_schedule_request(text: str) -> None:
+def _check_schedule_request(text: str, *, allow_schedule_text: bool = False) -> None:
+    if allow_schedule_text:
+        return
     if is_one_time_reminder(text):
         raise ValidationError(message="현재 POOKA에서는 반복 예약만 지원합니다.")
     if looks_like_schedule(text):
@@ -456,7 +458,7 @@ async def cli_input_plan(
     conversations: ConversationSvc,
 ) -> Any:
     await _owner(room, user, conversations)
-    _check_schedule_request(body.text)
+    _check_schedule_request(body.text, allow_schedule_text=body.allow_schedule_text)
     terms, aliases = await room_dictionary(db, room)
     history = (
         await recent_cli_turns(db, room, limit=body.recent_limit) if body.include_recent else []
@@ -469,7 +471,7 @@ async def cli_chat(
     room: UUID, body: CliRequest, user: CurrentUser, db: DBSession, conversations: ConversationSvc
 ) -> StreamingResponse:
     await _owner(room, user, conversations)
-    _check_schedule_request(body.text)
+    _check_schedule_request(body.text, allow_schedule_text=body.allow_schedule_text)
     binary = await check_cli(body)
     terms, aliases = await room_dictionary(db, room)
     history = (

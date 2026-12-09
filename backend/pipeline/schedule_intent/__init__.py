@@ -64,15 +64,22 @@ _RESERVATION = re.compile(
     r"(?<!\w)예약(?:을)?\s*(?:(?:등록|설정)\s*)?(?:해\s*)?(?:줘|주세요|줄래요)?[.!?。]*$"
 )
 _TASK = re.compile(
-    r"(?:알려|올려|확인해|실행해|점검해|보내|정리해|찾아|걸어|요약해|검토해|수정해|고쳐|바꿔|업데이트해)\s*(?:줘|주세요|줄래요)[.!?。]*$"
+    r"(?:알려|올려|확인해|실행해|점검해|보내|정리해|찾아|걸어|요약해|검토해|수정해|고쳐|바꿔|업데이트해|"
+    r"써|작성해|분석해|번역해|만들어|추천해)\s*(?:줘|주세요|줄래요)[.!?。]*$"
+)
+_BODY_CONFLICT_ACTION = re.compile(
+    r"(?:바꿔|변경|실행|추가|예약|스케줄|"
+    r"(?:알려|올려|확인해|점검해|보내|정리해|찾아|걸어|요약해|검토해|수정해|고쳐|업데이트해|"
+    r"써|작성해|분석해|번역해|만들어|추천해)\s*(?:줘|주세요|줄래요))"
 )
 _NOT_REQUEST = re.compile(
-    r"(?:하지\s*(?:마|말|않)|안\s*해|예약(?:을|은)?\s*(?:취소|해제|삭제|조회|중지)|"
-    r"(?:알람|알림)(?:을|를)?\s*(?:취소|해제|삭제|조회|중지|꺼|끄)|예약(?:된|\s*(?:방법|가능)|할\s*수|하는\s*(?:법|방법)))"
+    r"(?:(?:예약|스케줄|알림|알람|등록|설정|반복|자동|실행)(?:을|를|은|는|으로)?\s*"
+    r"(?:하지\s*(?:마|말|않)|안\s*해|취소|해제|삭제|조회|중지|꺼|끄)|"
+    r"예약(?:된|\s*(?:방법|가능)|할\s*수|하는\s*(?:법|방법)))"
 )
 _OTHER_CADENCE = re.compile(
-    r"(?:격주|평일(?:마다)?|주말(?:마다)?|매월|매달|매년|하루\s*걸러|한\s*번만|"
-    r"(?:이번|다음)\s*주|(?<!\w)[월화수목금토일](?:요일)?\s*(?:[,·/&+~\u2013-]|와|과|및|또는|혹은|그리고)?)\s*$"
+    r"(?:격주|평일(?:마다)?|주말(?:마다)?|매월|매달|매년|하루\s+걸러|한\s+번만|"
+    r"(?:이번|다음)\s+주|(?<!\w)[월화수목금토일](?:요일)?(?:[,·/&+~\u2013-]|\s+(?:와|과|및|또는|혹은|그리고))?)\s*$"
 )
 _OTHER_CADENCE_ANY = re.compile(
     r"(?<!\w)(?:격주(?:로|마다)?|평일(?:마다)?|주말(?:마다)?|매월|매달|매년|하루\s*걸러|한\s*번만)(?!\w)"
@@ -97,7 +104,8 @@ _REFERENTIAL_CORE = re.compile(
     r"^(?:이걸|이것을|방금\s*(?:요청|한\s*거|작업|내용)(?:을|를)?|위\s*(?:작업|요청|내용)(?:을|를)?|직전\s*(?:요청|작업)(?:을|를)?)$"
 )
 _STRIP_RESERVATION_TAIL = re.compile(
-    r"\s*(?:예약(?:을)?\s*(?:(?:등록|설정)\s*)?(?:해\s*)?(?:줘|주세요|줄래요)?|(?:예약|스케줄)(?:을|로)?\s*(?:잡아|걸어)\s*(?:줘|주세요|줄래요))[.!?。]*$"
+    r"(?:^|\s)(?:예약(?:을)?(?:\s+(?:등록|설정))?(?:\s*해)?(?:\s*(?:줘|주세요|줄래요))?"
+    r"|(?:예약|스케줄)(?:을|로)?\s+(?:잡아|걸어)\s*(?:줘|주세요|줄래요))[.!?。]*$"
 )
 
 
@@ -122,7 +130,8 @@ def _clock_value(match: re.Match[str]) -> str | None:
 
 def _direct_timing(request: str, start: int, end: int, explicit: bool) -> bool:
     prefix, task = request[:start], request[end:].lstrip()
-    if _OTHER_CADENCE.search(prefix) or task.startswith((".", ";", "!", "?")):
+    collapsed_prefix = re.sub(r"\s+", " ", prefix)
+    if _OTHER_CADENCE.search(collapsed_prefix) or task.startswith((".", ";", "!", "?")):
         return False
     task = task.removeprefix(",").lstrip()
     # “Every five minutes” may describe the events in a question instead of when to run it.
@@ -141,6 +150,7 @@ def _recognize_single_line(text: str) -> ScheduleIntent | None:
     request = _QUOTE.sub(" ", request).strip()
     explicit = bool(
         _RESERVATION.search(request)
+        or _SCHEDULING_COMMAND.search(request)
         or _REGISTER_ALARM.search(request)
         or _ALARM_ACTION.search(request)
     )
@@ -178,15 +188,22 @@ def _recognize_single_line(text: str) -> ScheduleIntent | None:
 
 
 def _line_has_timing_conflict(line: str) -> bool:
-    unquoted = _QUOTE.sub(" ", line)
-    return bool(
+    if line.startswith(">") or _QUOTED_RECORD.match(line):
+        return False
+    unquoted = re.sub(r"\s+", " ", _QUOTE.sub(" ", line)).strip()
+    if (
         _CADENCE.search(unquoted)
         or _INTERVAL.search(unquoted)
-        or _CLOCK_ANY.search(unquoted)
         or _OTHER_CADENCE.search(unquoted)
         or _OTHER_CADENCE_ANY.search(unquoted)
         or _DAY_EXCEPTION.search(unquoted)
-        or _IMMEDIATE.search(unquoted)
+    ):
+        return True
+    # Only treat a body clock/immediate mention as conflicting when it carries a directive verb
+    # so agenda bullets like "- 3시 회의" stay valid inside multi-line prompt schedules.
+    return bool(
+        (_CLOCK_ANY.search(unquoted) or _IMMEDIATE.search(unquoted))
+        and _BODY_CONFLICT_ACTION.search(unquoted)
     )
 
 
@@ -207,7 +224,12 @@ def recognize(text: str) -> ScheduleIntent | None:
         not active
         or active[0].startswith(">")
         or _QUOTED_RECORD.match(active[0])
-        or any(_NOT_REQUEST.search(_QUOTE.sub(" ", line)) for line in active)
+        or any(
+            not line.startswith(">")
+            and not _QUOTED_RECORD.match(line)
+            and _NOT_REQUEST.search(_QUOTE.sub(" ", line))
+            for line in active
+        )
     ):
         return None
     candidates: list[tuple[int, ScheduleIntent]] = []
@@ -233,11 +255,23 @@ def extract_prompt_body(text: str) -> str:
     if len(non_empty) == 1:
         return _strip_single_line_timing(raw_lines[non_empty[0]].strip())
     first_idx, last_idx = non_empty[0], non_empty[-1]
+    in_fence = False
+    fenced_lines: set[int] = set()
+    for idx, line in enumerate(raw_lines):
+        if line.strip().startswith("```"):
+            fenced_lines.add(idx)
+            in_fence = not in_fence
+        elif in_fence:
+            fenced_lines.add(idx)
     kept: list[str] = []
     for idx in range(first_idx, last_idx + 1):
         line = raw_lines[idx]
         trimmed = line.strip()
-        if idx in (first_idx, last_idx) and _recognize_single_line(trimmed) is not None:
+        if (
+            idx in (first_idx, last_idx)
+            and idx not in fenced_lines
+            and _recognize_single_line(trimmed) is not None
+        ):
             stripped = _strip_single_line_timing(trimmed)
             if stripped and not _REFERENTIAL_CORE.fullmatch(stripped):
                 kept.append(stripped)
@@ -247,24 +281,37 @@ def extract_prompt_body(text: str) -> str:
 
 
 def _strip_single_line_timing(line: str) -> str:
-    # Protect quoted text so phrases like '"오후 6시 마감" 공지 요약해줘' stay intact.
-    saved: list[str] = []
+    # Operate directly on unquoted slices (never sentinel-replacing) so quoted time phrases stay
+    # intact with O(N) runtime and zero string-amplification or sentinel-collision risk.
+    parts: list[tuple[bool, str]] = []
+    pos = 0
+    for match in _QUOTE.finditer(line):
+        if match.start() > pos:
+            parts.append((False, line[pos : match.start()]))
+        parts.append((True, match.group(0)))
+        pos = match.end()
+    if pos < len(line):
+        parts.append((False, line[pos:]))
 
-    def _stash(match: re.Match[str]) -> str:
-        token = f"\x00Q{len(saved)}\x00"
-        saved.append(match.group(0))
-        return token
+    processed: list[tuple[bool, str]] = []
+    for is_quote, segment in parts:
+        if is_quote:
+            processed.append((True, segment))
+            continue
+        cleaned = _CADENCE.sub(" ", segment)
+        cleaned = _INTERVAL.sub(" ", cleaned)
+        cleaned = _CLOCK.sub(" ", cleaned)
+        cleaned = re.sub(r"\s+", " ", cleaned)
+        processed.append((False, cleaned))
 
-    cleaned = _QUOTE.sub(_stash, line)
-    cleaned = _CADENCE.sub(" ", cleaned)
-    cleaned = _INTERVAL.sub(" ", cleaned)
-    cleaned = _CLOCK.sub(" ", cleaned)
-    cleaned = _STRIP_RESERVATION_TAIL.sub("", cleaned)
-    cleaned = re.sub(r"^\s*,\s*|\s*,\s*$", "", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    for idx, original in enumerate(saved):
-        cleaned = cleaned.replace(f"\x00Q{idx}\x00", original)
-    return cleaned
+    if processed and not processed[-1][0]:
+        tail = processed[-1][1].rstrip()
+        tail = _STRIP_RESERVATION_TAIL.sub("", tail)
+        processed[-1] = (False, tail)
+
+    joined = "".join(segment for _, segment in processed)
+    joined = re.sub(r"\s+", " ", joined).strip()
+    return re.sub(r"^\s*,\s*|\s*,\s*$", "", joined).strip()
 
 
 def is_referential_prompt(text: str) -> bool:
@@ -343,6 +390,9 @@ def looks_like_schedule(text: str) -> bool:
             or _ALARM_ACTION.search(row)
         ):
             task = without_reference[recurring.end() :].lstrip()
+            clock_prefix = _CLOCK.match(task)
+            if clock_prefix:
+                task = task[clock_prefix.end() :].lstrip().removeprefix(",").lstrip()
             if not (_DESCRIBES_TASK_SUBJECT.match(task) or _IMMEDIATE.search(task)):
                 return True
     return False

@@ -29,9 +29,7 @@ def upgrade() -> None:
     )
     with op.batch_alter_table("monitor_runs") as batch_op:
         batch_op.add_column(sa.Column("screenshot_file_id", sa.Uuid(), nullable=True))
-        batch_op.add_column(
-            sa.Column("screenshot_expires_at", sa.DateTime(timezone=True), nullable=True)
-        )
+        batch_op.add_column(sa.Column("screenshot_expires_at", sa.DateTime(), nullable=True))
         batch_op.add_column(sa.Column("screenshot_status", sa.String(length=32), nullable=True))
         batch_op.create_foreign_key(
             "monitor_runs_screenshot_file_id_fkey",

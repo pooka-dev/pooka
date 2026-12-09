@@ -31,18 +31,28 @@ from app.services.protected_runtime.preferences import (
     read_local_model,
     read_priorities,
 )
-from pipeline.schedule_intent import extract_prompt_body, is_referential_prompt
+from pipeline.schedule_intent import _REFERENTIAL_CORE, extract_prompt_body
 
 PROMPT_FILE_TYPES = frozenset(
     {"text", "hwp", "hwpx", "docx", "xlsx", "pptx", "csv", "pdf", "markdown"}
 )
-_ATTACHMENT_BLOCK = re.compile(r'<첨부 이름="[^"\n]*">\n[\s\S]*?\n</첨부>')
+_TRAILING_ATTACHMENT_BLOCK = re.compile(
+    r'(?:\r?\n)*<첨부 이름="[^"\r\n]*">\r?\n(?:(?!<첨부 이름=).)*?\r?\n</첨부>\s*$',
+    re.S,
+)
 _PROMPT_CLI_ENGINES: tuple[PromptEngine, ...] = ("claude", "codex", "agy")
 
 
 def strip_attachment_blocks(text: str) -> str:
     """Remove composer-inlined attachment XML blocks to recover the plain chat prompt."""
-    return _ATTACHMENT_BLOCK.sub("", text).strip()
+    # Strip trailing attachment blocks emitted by composer (withAttachments appends them at the end).
+    cleaned = text
+    while True:
+        match = _TRAILING_ATTACHMENT_BLOCK.search(cleaned)
+        if match is None:
+            break
+        cleaned = cleaned[: match.start()]
+    return cleaned.strip()
 
 
 async def discover_prompt_runners(
@@ -61,6 +71,7 @@ def _runner_option(info: doctor.RuntimeInfo) -> PromptRunnerOption:
     engine = cast(PromptEngine, info.id)
     if engine == "local":
         models = [PromptRunnerModel(id=info.model, label=info.model)] if info.model else []
+        chosen_id: str | None = info.model
         default_effort: CliEffort | None = None
     else:
         models = [
@@ -75,6 +86,7 @@ def _runner_option(info: doctor.RuntimeInfo) -> PromptRunnerOption:
         chosen_model = next(
             (m for m in models if m.id == info.model), models[0] if models else None
         )
+        chosen_id = chosen_model.id if chosen_model else info.model
         default_effort = (
             chosen_model.default_effort
             or (chosen_model.efforts[0] if chosen_model.efforts else None)
@@ -88,7 +100,7 @@ def _runner_option(info: doctor.RuntimeInfo) -> PromptRunnerOption:
         available=info.available,
         detail=info.detail,
         destination=consent.destination(engine),
-        model=info.model,
+        model=chosen_id,
         models=models,
         default_effort=default_effort,
     )
@@ -197,13 +209,15 @@ async def build_draft_context(
     if not raw_text:
         suggested_prompt = ""
         from_previous = False
-    elif is_referential_prompt(raw_text) and previous_available:
-        suggested_prompt = previous_prompt[:8000]
-        from_previous = True
     else:
         extracted = extract_prompt_body(raw_text)
-        suggested_prompt = (extracted or raw_text).strip()[:8000]
-        from_previous = False
+        referential = not extracted or bool(_REFERENTIAL_CORE.fullmatch(extracted))
+        if referential:
+            suggested_prompt = previous_prompt[:8000] if previous_available else ""
+            from_previous = previous_available
+        else:
+            suggested_prompt = extracted.strip()[:8000]
+            from_previous = False
 
     sources = await _room_candidates(db, room, owner, body.attachment_ids)
 

@@ -3,7 +3,6 @@
 import asyncio
 import json
 import os
-import re
 import secrets
 import socket
 import sqlite3
@@ -38,8 +37,7 @@ if veilkit_manifest.is_file():
 
 bundled_ner = runtime_dir / "korean-ner" / "manifest.json"
 if bundled_ner.is_file() and not (
-    os.environ.get("DOCUMENT_NER_MANIFEST")
-    or os.environ.get("DOCUMENT_NER_MANIFEST_SHA256")
+    os.environ.get("DOCUMENT_NER_MANIFEST") or os.environ.get("DOCUMENT_NER_MANIFEST_SHA256")
 ):
     os.environ["POOKA_BUNDLED_NER_MANIFEST"] = str(bundled_ner)
 
@@ -49,27 +47,59 @@ if bundled_ner.is_file() and not (
 
 def _head_migration_revision(versions_dir: Path) -> str | None:
     """Resolve the single Alembic head revision without importing Alembic into this process."""
+    import ast
+
     if not versions_dir.is_dir():
         return None
     revs: set[str] = set()
     parents: set[str] = set()
-    rev_re = re.compile(r'^revision(?:\s*:\s*[^=]+)?\s*=\s*["\']([^"\']+)["\']', re.MULTILINE)
-    down_re = re.compile(
-        r'^down_revision(?:\s*:\s*[^=]+)?\s*=\s*(.+)$', re.MULTILINE
-    )
-    quoted_re = re.compile(r'["\']([^"\']+)["\']')
     for path in versions_dir.glob("*.py"):
         if path.name.startswith("_"):
             continue
-        text = path.read_text(encoding="utf-8")
-        rev_match = rev_re.search(text)
-        if not rev_match:
-            continue
-        revs.add(rev_match.group(1))
-        down_match = down_re.search(text)
-        if down_match:
-            for parent in quoted_re.findall(down_match.group(1)):
-                parents.add(parent)
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        except (OSError, SyntaxError, ValueError):
+            return None
+        rev: str | None = None
+        down_seen = False
+        down_values: list[str] = []
+        for node in tree.body:
+            if (
+                isinstance(node, ast.Assign)
+                and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+            ):
+                name, value = node.targets[0].id, node.value
+            elif (
+                isinstance(node, ast.AnnAssign)
+                and isinstance(node.target, ast.Name)
+                and node.value is not None
+            ):
+                name, value = node.target.id, node.value
+            else:
+                continue
+            if name == "revision":
+                if isinstance(value, ast.Constant) and isinstance(value.value, str) and value.value:
+                    rev = value.value
+                else:
+                    return None
+            elif name == "down_revision":
+                down_seen = True
+                if isinstance(value, ast.Constant) and value.value is None:
+                    down_values = []
+                elif isinstance(value, ast.Constant) and isinstance(value.value, str):
+                    down_values = [value.value]
+                elif isinstance(value, (ast.Tuple, ast.List)) and all(
+                    isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+                    for elt in value.elts
+                ):
+                    down_values = [elt.value for elt in value.elts]
+                else:
+                    return None
+        if rev is None or not down_seen:
+            return None
+        revs.add(rev)
+        parents.update(down_values)
     heads = revs - parents
     return next(iter(heads)) if len(heads) == 1 else None
 
@@ -141,9 +171,7 @@ async def main():
                 if scope["type"] == "websocket":
                     await send({"type": "websocket.close", "code": 1008})
                 else:
-                    await PlainTextResponse("Forbidden", status_code=403)(
-                        scope, receive, send
-                    )
+                    await PlainTextResponse("Forbidden", status_code=403)(scope, receive, send)
                 return
         if scope["type"] == "lifespan":
 
@@ -168,9 +196,7 @@ async def main():
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
-        server = uvicorn.Server(
-            uvicorn.Config(guarded, access_log=False, log_level="warning")
-        )
+        server = uvicorn.Server(uvicorn.Config(guarded, access_log=False, log_level="warning"))
 
         def follow_parent():
             # Parent pipe EOF also stops the sidecar after a shell crash.
