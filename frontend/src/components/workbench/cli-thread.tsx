@@ -525,8 +525,8 @@ function InteractiveThread({
                   : "CLI 연결에 실패했습니다.";
             const deliveryUnknown = res.ok || res.status === 502 || res.status === 504;
             update((run) => ({ ...run, phase: "failed", recovery: recover(deliveryUnknown, message) }));
-            // A refused send may mean the runner changed outside the app (update, sign-out); reread it.
-            if (res.status !== 429) refresh();
+            // 503 is the runner check refusing: it may have changed outside the app (update, sign-out).
+            if (res.status === 503) refresh();
             if (runKey.current === attempt) draft.current(pick.original || last.content, pick.remainder);
             throw new Error(message);
           }
