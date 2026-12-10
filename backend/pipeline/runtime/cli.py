@@ -6,6 +6,7 @@ import os
 import re
 import signal
 import tempfile
+import unicodedata
 from collections import deque
 from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing, asynccontextmanager, suppress
@@ -712,6 +713,13 @@ PAGE_KEYS = frozenset(
     }
 )
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+# Selector syntax that leaves the CSS engine: `>>` chaining, engine prefixes such as `xpath=` or
+# `internal:control=enter-frame`, XPath shorthand, snapshot refs and Playwright text pseudo-classes.
+_LOCATOR_SYNTAX = re.compile(
+    r">>|^\s*(?:[A-Za-z_][\w:-]*\s*=|@|\.\.|/)"
+    r"|:(?:has-text|text|text-is|text-matches|nth-match|left-of|right-of|above|below|near)\b",
+    re.IGNORECASE,
+)
 PageAction = dict[str, str | int]
 _PAGE_TOOL_SPEC = {
     "name": PAGE_TOOL,
@@ -735,8 +743,8 @@ _PAGE_TOOL_SPEC = {
                 "maxItems": PAGE_ACTION_LIMIT,
                 "description": (
                     "Optional steps done in order after the page opens, before it is read. "
-                    'click: {"type":"click","selector":CSS} or {"type":"click","text":visible '
-                    'text}; type: {"type":"type","selector":CSS,"text":value} replaces the '
+                    'click: {"type":"click","selector":CSS} or {"type":"click","text":exact '
+                    'visible text}; type: {"type":"type","selector":CSS,"text":value} replaces the '
                     'field\'s value; press: {"type":"press","key":"Enter"} (Enter, Tab, Escape, '
                     "Backspace, Delete, Space, arrows, PageUp, PageDown, Home, End); wait: "
                     f'{{"type":"wait","ms":1000}} up to {PAGE_WAIT_LIMIT} ms each and '
@@ -768,7 +776,23 @@ def _bounded(value: object, limit: int, *, typed: bool = False) -> str | None:
         return None
     # Typed text may hold line breaks and tabs; other control characters never.
     checked = value.replace("\n", "").replace("\t", "") if typed else value
-    return None if _CONTROL.search(checked) else value
+    return None if _CONTROL.search(checked) or invisible(value) else value
+
+
+def invisible(text: str) -> bool:
+    """Format characters (bidi overrides, zero-width marks, BOM) make the card differ from the input."""
+    return any(unicodedata.category(char) == "Cf" for char in text)
+
+
+def _selector(value: object) -> str | None:
+    selector = _bounded(value, PAGE_SELECTOR_LIMIT)
+    return None if selector is None or _LOCATOR_SYNTAX.search(selector) else selector
+
+
+def _click_text(value: object) -> str | None:
+    # Matched as an exact quoted string, so quotes and backslashes cannot end the quote.
+    text = _bounded(value, PAGE_SELECTOR_LIMIT)
+    return None if text is None or any(char in text for char in '"\\') or ">>" in text else text
 
 
 def _page_action(item: object) -> PageAction | None:
@@ -777,10 +801,10 @@ def _page_action(item: object) -> PageAction | None:
     kind, keys = item.get("type"), set(item) - {"type"}
     if kind == "click" and keys in ({"selector"}, {"text"}):
         (name,) = keys
-        target = _bounded(item[name], PAGE_SELECTOR_LIMIT)
+        target = _selector(item[name]) if name == "selector" else _click_text(item[name])
         return None if target is None else {"type": "click", name: target}
     if kind == "type" and keys == {"selector", "text"}:
-        selector = _bounded(item["selector"], PAGE_SELECTOR_LIMIT)
+        selector = _selector(item["selector"])
         text = _bounded(item["text"], PAGE_TYPE_LIMIT, typed=True)
         if selector is None or text is None:
             return None

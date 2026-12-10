@@ -484,6 +484,7 @@ async def stream_cli(
                                         browser_choice,
                                         actions=approved_steps,
                                     )
+                                    already: int | None = 0
                                     for _ in range(PAGE_LOGIN_ATTEMPTS):
                                         # The runner's tool call waits while the user signs in,
                                         # only as long as the run's vault can still restore output.
@@ -513,6 +514,11 @@ async def stream_cli(
                                                 "status": "reading",
                                             },
                                         )
+                                        # Steps that already ran are not done twice; the
+                                        # page is read as it is now.
+                                        if already == 0:
+                                            already = outcome.actions_done
+                                        repeat = approved_steps if already == 0 else []
                                         outcome = await read_for_agent(
                                             chunk.identifier,
                                             owner,
@@ -521,7 +527,10 @@ async def stream_cli(
                                             live.mask_page,
                                             browser_choice,
                                             outcome.resume,
-                                            actions=approved_steps,
+                                            actions=repeat,
+                                            not_repeated=(already, len(approved_steps))
+                                            if approved_steps and not repeat
+                                            else None,
                                         )
                                     async with live.lock:
                                         await live.channel.page_result(

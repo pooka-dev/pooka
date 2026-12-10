@@ -1,6 +1,8 @@
 """A runner's browser actions run only as approved, with real values the user saw on the card."""
 
 import json
+import shutil
+import subprocess
 import sys
 from contextlib import aclosing
 from pathlib import Path
@@ -348,3 +350,103 @@ def test_the_browser_child_reports_only_bounded_action_outcomes() -> None:
     }
     assert outcome({"done": 1, "failed": 1, "reason": "secret value"}) == {"done": 1}
     assert outcome({"done": "2"}) is None and outcome(None) is None
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        "div >> internal:control=enter-frame >> #q",
+        "xpath=//input",
+        "internal:role=button",
+        "//input",
+        "@21",
+        "text=로그인",
+        "a:has-text('로그인')",
+    ],
+)
+def test_selectors_outside_the_css_engine_are_refused(selector: str) -> None:
+    assert isinstance(page_actions([{"type": "click", "selector": selector}]), str)
+    assert isinstance(page_actions([{"type": "type", "selector": selector, "text": "x"}]), str)
+
+
+def test_plain_css_selectors_and_exact_text_are_accepted() -> None:
+    for selector in ["input[name=q]", "#search > button.primary", "li:nth-child(2) a"]:
+        assert not isinstance(page_actions([{"type": "click", "selector": selector}]), str)
+    for text in ['저장 "초안"', "a >> b", "back\\slash"]:
+        assert isinstance(page_actions([{"type": "click", "text": text}]), str)
+
+
+@pytest.mark.parametrize("mark", ["‮", "⁦", "​", "‏", "﻿", "­"])
+def test_invisible_characters_are_refused(mark: str) -> None:
+    assert isinstance(page_actions([{"type": "type", "selector": "#q", "text": f"a{mark}b"}]), str)
+    assert isinstance(page_actions([{"type": "click", "text": f"저장{mark}"}]), str)
+    assert isinstance(page_actions([{"type": "click", "selector": f"#q{mark}"}]), str)
+
+
+def test_a_restored_value_with_invisible_characters_is_refused() -> None:
+    steps = ({"type": "type", "selector": "#q", "text": "[PER1#ab12]"},)
+    restored = agent_pages.real_actions(steps, lambda _: "김‮해온", lambda _: False)
+    assert isinstance(restored, str)
+
+
+async def _signed_in_read(tmp_path, chat_db, browser, first: Capture) -> tuple[list[dict], str]:
+    from app.services.protected_runtime.live_input import PageLogin
+
+    browser.side_effect = [
+        first,
+        Capture("COLLECTED", "검색 결과", final_url="https://example.com/search"),
+    ]
+    steps = [{"type": "click", "text": "검색"}, {"type": "press", "key": "Enter"}]
+    binary, _ = codex_pages.synthetic_codex(
+        tmp_path, [{"arguments": {"url": "https://example.com/", "actions": steps}}]
+    )
+
+    async def allow(live, request):
+        await live.decide_page(PageDecision(request=request["id"], allow=True))
+
+    async def signed_in(live, page):
+        live.resolve_login(PageLogin(request=page["id"], retry=True))
+
+    seen = await codex_pages.run_codex(binary, chat_db, allow, login=signed_in)
+    return [call.kwargs.get("actions") for call in browser.await_args_list], codex_pages.answer(
+        seen
+    )
+
+
+@pytest.mark.anyio
+async def test_actions_that_ran_before_a_sign_in_are_not_repeated(
+    tmp_path, chat_db, browser
+) -> None:
+    first = Capture("WAITING_AUTH", space=3, actions={"done": 1, "failed": 1, "reason": "not_done"})
+
+    sent, text = await _signed_in_read(tmp_path, chat_db, browser, first)
+
+    assert sent[0] is not None and sent[1] is None
+    assert "1 of 2 requested actions were done before the sign-in and were not repeated" in text
+
+
+@pytest.mark.anyio
+async def test_unreported_actions_before_a_sign_in_are_not_repeated(
+    tmp_path, chat_db, browser
+) -> None:
+    sent, text = await _signed_in_read(tmp_path, chat_db, browser, Capture("WAITING_AUTH", space=3))
+
+    assert sent[1] is None and "some of the 2 requested actions" in text
+
+
+@pytest.mark.anyio
+async def test_actions_that_never_started_run_after_the_sign_in(tmp_path, chat_db, browser) -> None:
+    first = Capture("WAITING_AUTH", space=3, actions={"done": 0, "failed": 0, "reason": "moved"})
+
+    sent, _ = await _signed_in_read(tmp_path, chat_db, browser, first)
+
+    assert sent[1] == sent[0] and len(sent[0]) == 2
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js is not installed")
+def test_run_actions_in_the_browser_scripts() -> None:
+    script = Path(__file__).parent / "js" / "run-actions.test.mjs"
+    done = subprocess.run(
+        ["node", "--test", str(script)], capture_output=True, text=True, timeout=60
+    )
+    assert done.returncode == 0, done.stdout + done.stderr

@@ -273,15 +273,15 @@ async function captureOnce(input) {
       // After a sign-in a chat read opens the requested page in the same tab, then closes it.
       await page.goto(input.url, { waitUntil: "load", timeout: 15000 });
     }
-    // `css=` keeps a selector from being read as another Playwright selector engine.
+    // `css=` keeps a selector in the CSS engine; the host refuses `>>` chaining and engine prefixes.
     const acted = input.actions?.length
       ? await runActions({
-          click: (selector) => page.locator("css=" + selector).click({ timeout: 5000 }),
-          clickText: (text) => page.getByText(text).click({ timeout: 5000 }),
-          fill: (selector, text) => page.locator("css=" + selector).fill(text, { timeout: 5000 }),
+          click: (selector, timeout) => page.locator("css=" + selector).click({ timeout }),
+          clickText: (text, timeout) => page.getByText(text, { exact: true }).click({ timeout }),
+          fill: (selector, text, timeout) => page.locator("css=" + selector).fill(text, { timeout }),
           press: (key) => page.keyboard.press(key),
           wait: (ms) => page.waitForTimeout(ms),
-          settle: () => page.waitForLoadState("load", { timeout: 3000 }),
+          settle: (timeout) => page.waitForLoadState("load", { timeout }),
           url: () => page.url(),
         }, input)
       : null;

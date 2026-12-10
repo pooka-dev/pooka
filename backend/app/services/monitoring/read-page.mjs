@@ -63,15 +63,16 @@ try {
     // After a sign-in a chat read opens the requested page in the same tab, then closes it.
     else if (input.mode === "chat") await beforeDeadline(page.goto(input.url), "timeout");
   }
-  // CSS selectors only: ego lite would read other prefixes such as text= or xpath= as locators.
+  // CSS selectors only, and text as an exact quoted match: other prefixes are ego lite locators.
+  // The host refuses selectors with locator syntax and text with quotes or backslashes.
   const acted = input.actions?.length
     ? await runActions({
-        click: (selector) => page.click("loc=css:" + selector, { timeout: 5000 }),
-        clickText: (text) => page.click("text=" + text, { timeout: 5000 }),
-        fill: (selector, text) => page.fill("loc=css:" + selector, text, { clearFirst: true, timeout: 5000 }),
+        click: (selector, timeout) => page.click("loc=css:" + selector, { timeout }),
+        clickText: (text, timeout) => page.click('text="' + text + '"', { timeout }),
+        fill: (selector, text, timeout) => page.fill("loc=css:" + selector, text, { clearFirst: true, timeout }),
         press: (key) => page.keyboard.press(key),
         wait: (ms) => page.waitForTimeout(ms),
-        settle: () => page.waitForLoadState("load", { timeout: 3000 }),
+        settle: (timeout) => page.waitForLoadState("load", { timeout }),
         url: () => page.url(),
       }, input)
     : null;

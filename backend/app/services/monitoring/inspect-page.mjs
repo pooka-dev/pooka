@@ -2389,15 +2389,17 @@ async function captureScopedScreenshot(page, input) {
   }
 }
 
-// A runner's approved steps, done in order on the page that is read next. `ops` adapts the browser.
-// A failed step, a page that left the requested site or a near deadline skips the rest, and the
-// page is still read so the runner sees where it stopped.
+// A runner's approved steps, done in order on the page that is read next. `ops` adapts the browser
+// and every step receives the time left. The page must be on the approved site before each step,
+// so a redirect never receives a typed value; a failed step, a page off the site or a near deadline
+// skips the rest, and the page is still read so the runner sees where it stopped.
 function onSite(address, site) {
   try {
     const url = new URL(address);
     if (url.protocol !== "https:" && url.protocol !== "http:") return false;
     const host = url.hostname.toLowerCase().replace(/\.$/, "").replace(/^www\./, "");
-    return host === site.host || (site.subdomains === true && host.endsWith("." + site.host));
+    return typeof site?.host === "string" && site.host.length > 0 &&
+      (host === site.host || (site.subdomains === true && host.endsWith("." + site.host)));
   } catch {
     return false;
   }
@@ -2408,21 +2410,24 @@ async function runActions(ops, input) {
   // Keep time for the read that follows.
   const until = (input.deadline ?? Date.now() + 45000) - 15000;
   for (let index = 0; index < actions.length; index += 1) {
-    if (Date.now() > until) return { done: index, failed: index, reason: "timeout" };
+    const left = until - Date.now();
+    if (left < 250) return { done: index, failed: index, reason: "timeout" };
     const action = actions[index];
+    const budget = Math.min(5000, left);
     try {
-      if (action.type === "click" && typeof action.selector === "string") await ops.click(action.selector);
-      else if (action.type === "click" && typeof action.text === "string") await ops.clickText(action.text);
-      else if (action.type === "type") await ops.fill(action.selector, action.text);
+      if (!onSite(await ops.url(), input.site)) return { done: index, failed: index, reason: "moved" };
+      if (action.type === "click" && typeof action.selector === "string") await ops.click(action.selector, budget);
+      else if (action.type === "click" && typeof action.text === "string") await ops.clickText(action.text, budget);
+      else if (action.type === "type") await ops.fill(action.selector, action.text, budget);
       else if (action.type === "press") await ops.press(action.key);
-      else if (action.type === "wait") await ops.wait(Math.min(5000, Math.max(0, Number(action.ms) || 0)));
+      else if (action.type === "wait") await ops.wait(Math.min(budget, Math.max(0, Number(action.ms) || 0)));
       else return { done: index, failed: index, reason: "not_done" };
-      await ops.settle().catch(() => {});
+      await ops.settle(Math.max(1, Math.min(3000, until - Date.now()))).catch(() => {});
     } catch (error) {
       const timedOut = /time ?out|timed out/i.test(String(error?.message ?? error));
       return { done: index, failed: index, reason: timedOut ? "timeout" : "not_done" };
     }
-    if (!onSite(await ops.url(), input.site ?? {})) return { done: index + 1, failed: index, reason: "moved" };
+    if (!onSite(await ops.url(), input.site)) return { done: index + 1, failed: index, reason: "moved" };
   }
   return { done: actions.length };
 }

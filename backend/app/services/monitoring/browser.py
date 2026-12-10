@@ -247,7 +247,9 @@ async def _child(
                 if len(raw) <= 1_050_000 and raw.startswith(b"\x89PNG\r\n\x1a\n"):
                     return Capture("CANVAS_READY", image=raw)
         if status in {"WAITING_AUTH", "WAITING_CAPTCHA"} and type(result.get("space")) is int:
-            return Capture(status, space=result["space"])
+            return Capture(
+                status, space=result["space"], actions=_action_outcome(result.get("actions"))
+            )
         if (
             status == "COLLECTED"
             and isinstance(result.get("text"), str)

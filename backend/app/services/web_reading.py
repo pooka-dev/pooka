@@ -194,5 +194,5 @@ class WebReadingService:
             truncated=capture.truncated,
             reason=reason if status == "BROWSER_ERROR" else None,
             resume=(run, capture.space) if capture.space is not None else None,
-            actions=capture.actions if status == "COLLECTED" else None,
+            actions=capture.actions,
         )

@@ -18,7 +18,7 @@ from app.core.exceptions import ValidationError
 from app.db.session import get_db_context
 from app.schemas.monitor import MonitorBrowser
 from app.services.protected_runtime.privacy import ProtectionError
-from pipeline.runtime import PageAction
+from pipeline.runtime import PageAction, invisible
 
 PAGE_TEXT_LIMIT = 12_000
 PAGE_APPROVAL_SECONDS = 60
@@ -44,6 +44,9 @@ class PageOutcome:
     login: bool = False
     # The tab handed to the user; the read after the sign-in reuses it.
     resume: tuple[UUID, int] | None = None
+    # Approved actions the browser reported as done before it stopped for the sign-in; None if
+    # it did not say, so a retry must not assume nothing happened.
+    actions_done: int | None = None
 
 
 def address_problem(url: str, issued: Callable[[str], bool] = lambda _: False) -> str | None:
@@ -86,8 +89,12 @@ def real_actions(
                 return (
                     "브라우저 동작에 이 실행에서 확인할 수 없는 가명 값이 있어 실행할 수 없습니다."
                 )
-            if len(str(step["text"])) > 2_000:
+            real = str(step["text"])
+            if len(real) > 2_000:
                 return "브라우저 동작의 글자가 너무 깁니다."
+            # The card must show exactly what is typed, and click text stays one quoted match.
+            if invisible(real) or (step["type"] == "click" and any(char in real for char in '"\\')):
+                return "브라우저 동작의 실제 값에 보이지 않거나 쓸 수 없는 문자가 있습니다."
         steps.append(step)
     return steps
 
@@ -150,11 +157,14 @@ async def read_for_agent(
     browser: MonitorBrowser | None = None,
     resume: tuple[UUID, int] | None = None,
     actions: list[PageAction] | None = None,
+    not_repeated: tuple[int | None, int] | None = None,
 ) -> PageOutcome:
     """Open the page once in the user's browser, do the approved steps, then read it and
     pseudonymize the text with the run's vault.
 
     Every runner reads through the same per-user browser profile, so one sign-in serves all.
+    `not_repeated` is (done, total) for approved actions that already ran before a sign-in and
+    are not done again in this read.
     """
     from app.services.web_reading import WebReadingService
 
@@ -187,6 +197,8 @@ async def read_for_agent(
         )
         outcome.login = True
         outcome.resume = result.resume
+        done = result.actions.get("done") if result.actions else None
+        outcome.actions_done = done if isinstance(done, int) else None
         outcome.event["browser"] = result.browser
         outcome.event["need"] = "captcha" if result.status == "WAITING_CAPTCHA" else "login"
         return outcome
@@ -212,6 +224,13 @@ async def read_for_agent(
         )
     note = ", first 12,000 characters" if cut else ""
     steps = _action_note(actions or [], result.actions)
+    if not_repeated is not None:
+        before, total = not_repeated
+        ran = f"{before} of {total}" if before is not None else f"some of the {total}"
+        steps = (
+            f" ({ran} requested actions were done before the sign-in and were not repeated, "
+            "so this is the page as it is now)"
+        )
     done = result.actions.get("done") if result.actions else 0
     return PageOutcome(
         text=(
