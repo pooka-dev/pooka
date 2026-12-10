@@ -28,11 +28,11 @@ import {
   sectionClass,
   selectClass,
   useWorkbenchAction,
-  useWorkbenchData,
   type Doctor,
   type RuntimeInfo,
   type TaskType,
 } from "./shared";
+import { useRuntimeDoctor } from "@/domain/runtime/use-runtime-doctor";
 
 const taskNames = { document: "문서 검토", web: "웹 조사", chat: "채팅" };
 const authNames = {
@@ -180,7 +180,7 @@ export function RuntimeAccountRow({ runtime }: { runtime: RuntimeInfo }) {
 
 function RunnerStatusList({ roomId }: { roomId?: string }) {
   const ui = useWorkspaceText();
-  const query = useWorkbenchData<Doctor>("runtime/doctor");
+  const query = useRuntimeDoctor({ fresh: true });
   return (
       <section className={sectionClass}>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -241,7 +241,7 @@ function RunnerStatusList({ roomId }: { roomId?: string }) {
 
 /** Settings → Runners: connection, accounts and default models of each runner, and routing. */
 export function RunnerSettings() {
-  const query = useWorkbenchData<Doctor>("runtime/doctor");
+  const query = useRuntimeDoctor();
   return (
     <div className="space-y-4">
       <DesktopSetupGuide />
@@ -255,7 +255,7 @@ export function RunnerSettings() {
 
 /** Settings → App and storage: app information, usage guidance and statistics, storage. */
 export function AppSettings() {
-  const query = useWorkbenchData<Doctor>("runtime/doctor");
+  const query = useRuntimeDoctor();
   return (
     <div className="space-y-4">
       {query.data && <DesktopInformation doctor={query.data} />}

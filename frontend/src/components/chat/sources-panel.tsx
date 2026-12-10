@@ -68,7 +68,7 @@ export function SourcesPanel() {
   ] as const;
 
   return (
-    <ChatDetailPanel
+    <ChatDetailPanel pane="sources"
       invoker={invoker}
       title={ui("출처")}
       subtitle={ui("{0}개", [sources.length])}

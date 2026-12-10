@@ -19,7 +19,7 @@ export function WorkspaceFiles({ room, invoker, onSelect, onClose, selected, doc
   const files = useWorkbenchData<{ items: { name: string }[] }>(roomPath(room) + "/workspace", 4000);
   const rows = files.data?.items ?? [];
   return (
-    <ChatDetailPanel title={ui("작업 파일")} closeLabel={ui("작업 파일 닫기")}
+    <ChatDetailPanel pane="files" title={ui("작업 파일")} closeLabel={ui("작업 파일 닫기")}
       panelId="workspace-files" invoker={invoker} docked={docked} width={width} onClose={onClose}>
       <div className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain p-2">
         {files.isPending && <p role="status" className="text-meta text-muted-foreground p-2">{ui("Loading…")}</p>}

@@ -1,2 +1,2 @@
-{"type":"system","subtype":"init","model":"claude-opus-5-5","session_id":"session-local-a"}
+{"type":"system","subtype":"init","model":"claude-opus-5-5","session_id":"session-local-a","tools":[]}
 {"type":"stream_event","event":{"type":"message_start","message":{"id":"message-local-a","model":"claude-opus-5-5"}}}

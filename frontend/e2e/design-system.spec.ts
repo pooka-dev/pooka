@@ -353,7 +353,7 @@ test("the narrow workspace keeps search and settings reachable and applies keybo
   const drawer = page.getByRole("complementary", { name: "Conversations" });
   await menu.click();
   await drawer.getByRole("button", { name: "Search" }).click();
-  const palette = page.getByRole("complementary", { name: "Command palette" });
+  const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("option", { name: roomTitle }).click();
   await expect(drawer).toBeHidden();
   await expect(page.getByRole("heading", { name: roomTitle })).toBeVisible();
