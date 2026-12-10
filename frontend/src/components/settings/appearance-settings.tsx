@@ -24,6 +24,8 @@ const interfaceDefaults = {
   darkTheme: defaults.darkTheme,
   accent: defaults.accent,
   uiScale: defaults.uiScale,
+  paneOrder: defaults.paneOrder,
+  paneWidths: defaults.paneWidths,
 };
 const textDefaults = {
   uiFont: defaults.uiFont,
@@ -59,7 +61,8 @@ export function AppearanceSettings() {
       className="pointer-coarse:min-h-11"
       disabled={
         !ready ||
-        Object.entries(values).every(([key, value]) => view[key as keyof typeof values] === value)
+        Object.entries(values).every(([key, value]) =>
+          JSON.stringify(view[key as keyof typeof values]) === JSON.stringify(value))
       }
       onClick={() => setView(values)}
     >

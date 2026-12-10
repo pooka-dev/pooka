@@ -37,6 +37,9 @@ export function returnPanelFocus(
   }
 }
 
+/** One open panel per kind, so saved order and widths name a single pane. */
+const openPanes = new Map<WorkspacePaneKind, { replace: () => void }>();
+
 interface ChatDetailPanelProps {
   /** Kind whose order and grid width are saved, such as `document` or `preview`. */
   pane: WorkspacePaneKind;
@@ -123,13 +126,28 @@ export function ChatDetailPanel({
     requestAnimationFrame(() => returnPanelFocus(opener.current, returnFocus));
   }, [onClose, returnFocus]);
 
+  const latestClose = useRef(onClose);
+  useLayoutEffect(() => {
+    latestClose.current = onClose;
+  });
+  // A newer panel of the same kind replaces this one; focus stays with the newer panel.
+  useLayoutEffect(() => {
+    openPanes.get(pane)?.replace();
+    const entry = { replace: () => latestClose.current() };
+    openPanes.set(pane, entry);
+    return () => {
+      if (openPanes.get(pane) === entry) openPanes.delete(pane);
+    };
+  }, [pane]);
+
   useEffect(() => {
     const region = sidebar.current;
     if (!region) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       // Escape during a pane move cancels the move, not the panel.
-      if (document.documentElement.hasAttribute("data-workspace-moving")) return;
+      if (document.documentElement.hasAttribute("data-workspace-moving") ||
+        (event.target instanceof Element && event.target.closest("[data-pane-grip][data-pressed]"))) return;
       event.preventDefault();
       close();
     };

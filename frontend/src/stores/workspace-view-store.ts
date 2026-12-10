@@ -102,7 +102,7 @@ function readBrowserView(initialLocale?: Locale) {
 }
 
 function onBrowserStorage(event: StorageEvent) {
-  if (event.key !== null && event.key !== key && event.key !== previousKey && event.key !== legacyThemeKey &&
+  if (event.key !== null && event.key !== key && event.key !== legacyThemeKey &&
       !event.key.startsWith(legacyPrefix)) return;
   try {
     useWorkspaceViewStore.setState({ ...readBrowserView(), ready: true, error: false, loadError: false });

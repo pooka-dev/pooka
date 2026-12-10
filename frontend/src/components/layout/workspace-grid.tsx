@@ -222,7 +222,11 @@ export function useWorkspaceGrid(
 
   const side = arrangement === "side";
   const available = Math.max(0, width - mainMin * scale);
-  const fit = useMemo(() => fitGridPanes(available, scale, kinds, view), [available, scale, kinds, view]);
+  // A drag in progress fits like a saved width, so later panes give way as the pane grows.
+  const preferences = useMemo(() => override
+    ? { ...view, ...paneWidthChange(view, override.kind, override.width / scale) }
+    : view, [view, override, scale]);
+  const fit = useMemo(() => fitGridPanes(available, scale, kinds, preferences), [available, scale, kinds, preferences]);
   const toolsWidth = Math.min(fit.total, available);
   useLayoutEffect(() => {
     if (!frame) return;
@@ -234,7 +238,7 @@ export function useWorkspaceGrid(
     const geometry = [available, scale, side, ...kinds].join(":");
     const paneWidth = (kind: WorkspacePaneKind) => {
       if (!side || !fit.widths.has(kind)) return undefined;
-      return override?.kind === kind ? override.width : fit.widths.get(kind);
+      return fit.widths.get(kind);
     };
     return {
       width: paneWidth,
@@ -243,7 +247,10 @@ export function useWorkspaceGrid(
         if (value === undefined) return null;
         const range = paneRange(kind);
         const min = range.min * scale;
-        const max = Math.max(min, Math.min(range.max * scale, fit.widths.get(kind)! + fit.slack));
+        // Growing takes free space first, then later panes down to their minimum.
+        const later = kinds.slice(kinds.indexOf(kind) + 1)
+          .reduce((sum, other) => sum + fit.widths.get(other)! - fit.minimum.get(other)!, 0);
+        const max = Math.max(min, Math.min(range.max * scale, value + fit.slack + later));
         return {
           geometry,
           value, min, max, scale,
@@ -271,7 +278,7 @@ export function useWorkspaceGrid(
       canMove: view.ready,
       announcement,
     };
-  }, [available, scale, side, kinds, fit, override, view, arrange, announcement]);
+  }, [available, scale, side, kinds, fit, view, arrange, announcement]);
 
   const layout = useMemo<WorkspaceLayout>(() => ({
     arrangement,

@@ -178,3 +178,58 @@ it("keeps reordering in the stacked arrangement, where panes take the full row w
   await waitFor(() => expect(order()).toEqual(["sources", "document"]));
   expect(grip).toHaveFocus();
 });
+
+it("closes the earlier panel when a second panel of the same kind opens", async () => {
+  function Ratings() {
+    const [open, setOpen] = useState<string[]>([]);
+    return (
+      <>
+        {["첫 답변", "둘째 답변"].map((title) => (
+          <button key={title} type="button" onClick={() => setOpen((current) => [...current, title])}>{title}</button>
+        ))}
+        {open.map((title) => (
+          <ChatDetailPanel key={title} pane="rating" title={title} closeLabel="닫기"
+            onClose={() => setOpen((current) => current.filter((item) => item !== title))}>의견</ChatDetailPanel>
+        ))}
+      </>
+    );
+  }
+  render(<Ratings />);
+  fireEvent.click(screen.getByRole("button", { name: "첫 답변" }));
+  fireEvent.click(screen.getByRole("button", { name: "둘째 답변" }));
+  await waitFor(() => expect(screen.queryByRole("complementary", { name: "첫 답변" })).toBeNull());
+  expect(screen.getAllByRole("complementary")).toHaveLength(1);
+  expect(screen.getByRole("complementary", { name: "둘째 답변" })).toBeInTheDocument();
+});
+
+it("keeps the panel open when Escape is pressed on a held grip before the drag starts", async () => {
+  render(<Harness />);
+  await waitFor(() => expect(order()).toEqual(["document", "sources"]));
+  const grip = screen.getByRole("button", { name: "문서 작업 패널 위치 이동" });
+  grip.setPointerCapture = () => {};
+  fireEvent.pointerDown(grip, { pointerId: 1, button: 0, clientX: 810, clientY: 10 });
+  fireEvent.keyDown(grip, { key: "Escape" });
+  expect(screen.getByRole("complementary", { name: "문서 작업" })).toBeInTheDocument();
+  expect(grip).not.toHaveAttribute("data-pressed");
+  fireEvent.keyDown(grip, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("complementary", { name: "문서 작업" })).toBeNull());
+});
+
+it("widens a pane into the space a later pane has above its minimum", async () => {
+  useWorkspaceViewStore.setState({ paneWidths: { document: 400 } });
+  render(<Harness />);
+  // 800px beside the chat: document 400 + sources 440 + 2 dividers leave sources at 398, 38px above its minimum.
+  const divider = await screen.findByRole("separator", { name: "문서 작업 너비 조절" });
+  expect(divider).toHaveAttribute("aria-valuenow", "400");
+  expect(divider).toHaveAttribute("aria-valuemax", "438");
+  divider.focus();
+  fireEvent.keyDown(divider, { key: "End" });
+  expect(useWorkspaceViewStore.getState().paneWidths).toEqual({ document: 438 });
+  await waitFor(() => expect(screen.getByRole("separator", { name: "출처 너비 조절" })).toHaveAttribute("aria-valuenow", "360"));
+});
+
+it("describes the grip's keyboard controls", async () => {
+  render(<Harness />);
+  const grip = await screen.findByRole("button", { name: "출처 패널 위치 이동" });
+  expect(grip).toHaveAccessibleDescription(/arrow keys|화살표 키/);
+});
