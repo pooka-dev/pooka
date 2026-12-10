@@ -1090,8 +1090,9 @@ async function checkMemoryRelease(app, page, profileInfo, approved, profile) {
       JOIN monitor_rules ON monitor_rules.id = monitor_runs.rule_id
       WHERE monitor_rules.name = ? AND monitor_runs.status = 'REMINDER_POSTED'
     `);
+    // An out-of-band next_due change sends no wake event; the scheduler polls every 15 s when idle.
     await waitUntil(() => posted.get(unloadedScheduleName).count === 1,
-      "the schedule worker should post with the chat window and UI server unloaded", 15000);
+      "the schedule worker should post with the chat window and UI server unloaded", 30000);
   } finally {
     db.close();
   }
