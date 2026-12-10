@@ -1176,6 +1176,9 @@ it("sends allow_schedule_text=true and breaks URL confirmation loops on user ord
         recurrence: { interval_minutes: 1440, timezone: "Asia/Seoul", at_time: "09:00", weekday: null },
       };
     }
+    if (path.endsWith("/schedule-draft-context")) {
+      return { suggested_prompt: "", prompt_from_previous_turn: false, previous_turn_available: false, sources: [], runners: [] };
+    }
     return {};
   });
   renderThread();
@@ -1200,10 +1203,37 @@ it("sends allow_schedule_text=true and breaks URL confirmation loops on user ord
   expect(detectionCalls).toHaveLength(1);
 });
 
-it("keeps schedule composer parity for drafts longer than 8,000 characters", async () => {
+it("keeps schedule composer parity around the 32,000-character draft ceiling", async () => {
   renderThread();
   const input = await screen.findByLabelText("CLI 입력");
-  fireEvent.change(input, { target: { value: "매일 오전 9시에 " + "가".repeat(8001) + " 정리해줘" } });
+  fireEvent.change(input, { target: { value: "매일 오전 9시에 " + "가".repeat(12000) + " 정리해줘" } });
+  expect(screen.getByRole("button", { name: "예약 제안 보기" })).toBeEnabled();
+  fireEvent.change(input, { target: { value: "매일 오전 9시에 " + "가".repeat(32001) + " 정리해줘" } });
   expect(screen.queryByRole("button", { name: "예약 제안 보기" })).toBeNull();
   expect(screen.getByRole("button", { name: "Claude Code로 보내기" })).toBeEnabled();
+});
+
+it("does not submit edited text when clicking bypass on a stale schedule proposal", async () => {
+  vi.mocked(apiClient.post).mockImplementation(async (path: string) => {
+    if (path.endsWith("/schedule-detection")) {
+      return {
+        status: "proposal",
+        recurrence: { interval_minutes: 1440, timezone: "Asia/Seoul", at_time: "09:00", weekday: null },
+      };
+    }
+    if (path.endsWith("/schedule-draft-context")) {
+      return { suggested_prompt: "", prompt_from_previous_turn: false, previous_turn_available: false, sources: [], runners: [] };
+    }
+    return {};
+  });
+  renderThread();
+  const input = await screen.findByLabelText("CLI 입력");
+  fireEvent.change(input, { target: { value: "매일 오전 9시에 보고서 정리해줘" } });
+  fireEvent.click(await screen.findByRole("button", { name: "예약 제안 보기" }));
+  const bypass = await screen.findByRole("button", { name: "예약이 아니라 지금 바로 질문 보내기" });
+  // Edit composer to a different draft before clicking bypass on the open draft.
+  fireEvent.change(input, { target: { value: "매일 오전 10시에 https://example.com 요약해줘" } });
+  fireEvent.click(bypass);
+  await waitFor(() => expect(screen.queryByRole("region", { name: "예약 제안" })).toBeNull());
+  expect(sent).toHaveLength(0);
 });

@@ -185,6 +185,7 @@ export function CliThread({
 }: CliThreadProps) {
   const ui = useWorkspaceText();
   const [openedRoom] = useState(initialRoom);
+  const [errorFilePanelOpen, setErrorFilePanelOpen] = useState(false);
   const doctor = useWorkbenchData<Doctor>("runtime/doctor");
   const userId = useAuthStore((state) => state.user?.id);
   const history = useQuery({
@@ -211,9 +212,14 @@ export function CliThread({
             <Notice error={historyError} />
             <Button variant="outline" onClick={() => history.refetch()}>{ui("대화 기록 다시 읽기")}
             </Button>
-            <details className="border-workspace-divider mt-3 rounded-md border p-3">
+            <details
+              className="border-workspace-divider mt-3 rounded-md border p-3"
+              onToggle={(event) => setErrorFilePanelOpen(event.currentTarget.open)}
+            >
               <summary className="text-body cursor-pointer font-medium">{ui("파일 보호")}</summary>
-              <div className="pt-2"><FilePseudonymPanel resolveRoom={async () => openedRoom} /></div>
+              <div className="pt-2">
+                <FilePseudonymPanel resolveRoom={async () => openedRoom} open={errorFilePanelOpen} />
+              </div>
             </details>
           </>
         ) : (
@@ -415,8 +421,14 @@ function InteractiveThread({
               update((run) =>
                 run.phase !== "stopping"
                   ? run
-                  : { ...run, phase: phase ?? "stopped", unconfirmed: !phase,
-                    recovery: needsRecovery ? recover(true) : run.recovery },
+                  : {
+                      ...run,
+                      phase: phase ?? "stopped",
+                      unconfirmed: !phase,
+                      question: undefined,
+                      pageRequest: undefined,
+                      recovery: needsRecovery ? recover(true) : run.recovery,
+                    },
               );
             };
             if (issued) void settledPhase(room, issued).then(settle);
@@ -471,7 +483,7 @@ function InteractiveThread({
                 case "saving":
                   return { ...run, phase: "saving" };
                 case "done":
-                  return { ...run, phase: "saved", usage: status.usage };
+                  return { ...run, phase: "saved", question: undefined, pageRequest: undefined, usage: status.usage };
                 case "error":
                   return {
                     ...run,
@@ -634,7 +646,7 @@ function InteractiveThread({
     const composer = runtime.thread.composer;
     const typed = composer.getState().text;
     const source = withAttachments(typed, attachments);
-    const typedLength = Array.from(typed).length;
+    const typedLength = Array.from(typed.trim()).length;
     const scheduleCandidate =
       explicitMessage === undefined &&
       typedLength <= 8000 &&
@@ -800,13 +812,7 @@ function InteractiveThread({
         toolbar,
       )}
       <ThreadPrimitive.Root
-        data-unsaved-draft={
-          busy ||
-          Boolean(current?.recovery) ||
-          Boolean(current?.question) ||
-          Boolean(current?.pageRequest) ||
-          undefined
-        }
+        data-unsaved-draft={busy || Boolean(current?.recovery) || undefined}
         className={`flex min-h-0 min-w-0 flex-1 flex-col ${empty ? "justify-center overflow-y-auto" : ""}`}
       >
         <ThreadPrimitive.Viewport
@@ -1253,8 +1259,8 @@ function Composer({
       );
       return;
     }
+    const submittedText = text;
     const markOrdinary = fallback.onOrdinary();
-    const markBypass = fallback.onBypass();
     void onSubmit(
       markOrdinary,
       explicitMessage,
@@ -1262,13 +1268,16 @@ function Composer({
       sendingFileIds,
       () => attachments.removeMany(sendingFileChipIds),
       () => {
-        markBypass();
+        const currentText = aui.composer.getState().text;
         const { active: isBusy, ready: isReady, canEnqueue: canQueueNow } = liveState.current;
-        if ((!isBusy && isReady) || canQueueNow) {
-          queueMicrotask(() => submitLatest.current(aui.composer.getState().text, false, true));
-        } else {
-          document.getElementById("cli-message-input")?.focus({ preventScroll: true });
+        if (currentText === submittedText) {
+          fallbackRef.current.bypass(currentText);
+          if ((!isBusy && isReady) || canQueueNow) {
+            queueMicrotask(() => submitLatest.current(currentText, false, true));
+            return;
+          }
         }
+        document.getElementById("cli-message-input")?.focus({ preventScroll: true });
       },
       bypassSchedule,
     ).then((outcome) => {
@@ -1409,7 +1418,7 @@ function Composer({
           </div>
         </div>
         <div id={filePanelId} hidden={!showFilePanel} className="border-workspace-divider border-t px-2 pt-2">
-          <FilePseudonymPanel resolveRoom={resolveFileRoom} />
+          <FilePseudonymPanel resolveRoom={resolveFileRoom} open={showFilePanel} />
         </div>
       </ComposerPrimitive.Root>
       {fallback.detectedOrdinary && (

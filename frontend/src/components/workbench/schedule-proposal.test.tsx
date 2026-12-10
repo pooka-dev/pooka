@@ -507,12 +507,24 @@ it.each([
   expect(screen.getByLabelText(/^업무/u)).toHaveValue(expected);
 });
 
-it("enforces the 8,000-char limit and FE/BE parity on schedule candidates", () => {
-  expect(isScheduleComposerCandidate("매일 오전 9시에 " + "가".repeat(8000) + " 정리해줘")).toBe(false);
+it("enforces the 32,000-char limit and FE/BE parity on schedule candidates", () => {
+  expect(isScheduleComposerCandidate("매일 오전 9시에 " + "가".repeat(32000) + " 정리해줘")).toBe(false);
+  expect(isScheduleComposerCandidate("  매일 오전 9시에 " + "가".repeat(31985) + " 정리해줘  ")).toBe(true);
+  expect(isScheduleComposerCandidate("```foo```\n매주 월요일 오전 9시에 예약해줘")).toBe(true);
+  expect(isScheduleComposerCandidate("```md\n```foo```\n매주 월요일 오전 9시에 예약해줘")).toBe(false);
+  expect(isScheduleComposerCandidate("``````\n매주 월요일 오전 9시에 예약해줘")).toBe(false);
   expect(isScheduleComposerCandidate("매일 오전 9시에 출근하는 직원 명단 알려줘")).toBe(false);
   expect(isScheduleComposerCandidate("매주 월요일 9시에 주간 보고 써줘")).toBe(true);
   expect(isScheduleComposerCandidate("매일 오전 9시에 추측하지 말고 정리해줘")).toBe(true);
   expect(isScheduleComposerCandidate("매일 9시 알람 꺼줘")).toBe(false);
+  expect(isScheduleComposerCandidate("오후 3:30에 매일 알람을 울려줘")).toBe(true);
+  expect(isScheduleComposerCandidate("평일 오전 9시에 알람 울려줘")).toBe(true);
+  expect(isScheduleComposerCandidate("매일 오전 9시에 알람 설정하는 법 알려줘")).toBe(false);
+  expect(isScheduleComposerCandidate("오후 3:30에 매일 기상알람 울려줘")).toBe(true);
+  expect(isScheduleComposerCandidate("내일 오전 9시에, 알림을 울려줘")).toBe(true);
+  expect(isScheduleComposerCandidate("내일 오전 9시. 알림을 울려줘")).toBe(true);
+  expect(isScheduleComposerCandidate("내일 오전 9시에 한 번만 PR 줘")).toBe(true);
+  expect(isScheduleComposerCandidate("매일 오전 9시에 보고서 정리해줘\n알람 설정하는 법도 알려줘")).toBe(false);
 });
 
 it("hides the previous-turn hint once the user edits the prompt instruction", async () => {

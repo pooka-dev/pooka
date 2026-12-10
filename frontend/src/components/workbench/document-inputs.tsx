@@ -131,6 +131,7 @@ export function DocumentInputs({
     if (file?.id !== source?.id) setBinding(emptyEntityBinding);
   }
   const [cell, setCell] = useState(editorRequest?.cell ?? "");
+  const [filePanelOpen, setFilePanelOpen] = useState(false);
   const action = useWorkbenchAction(() => {});
   return (
     <form
@@ -202,9 +203,11 @@ export function DocumentInputs({
       <div hidden={step !== 2} className="space-y-3">
         <p className="text-body flex items-start gap-2"><ShieldCheck aria-hidden="true" className="text-status-success size-4 shrink-0" />
           {ui("AI에 보낼 때 탐지한 개인정보를 기기에서 가리고, 전송 내용을 먼저 보여줍니다.")}</p>
-        <details>
+        <details onToggle={(event) => setFilePanelOpen(event.currentTarget.open)}>
           <summary className={disclosureClass}>{ui("가명 사본 만들기 · 선택 사항")}</summary>
-          <div className="pt-2"><FilePseudonymPanel resolveRoom={async () => roomId} /></div>
+          <div className="pt-2">
+            <FilePseudonymPanel resolveRoom={async () => roomId} open={step === 2 && filePanelOpen} />
+          </div>
         </details>
         <Button type="button" disabled={!source || !book || action.isPending} onClick={() => onStep(3)}>{ui("변경할 셀 선택")}</Button>
       </div>

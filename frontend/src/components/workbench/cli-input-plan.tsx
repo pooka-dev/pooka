@@ -59,8 +59,12 @@ export async function planCliInput(room: string, source: string, destination: In
   return { ...plan, ...destination };
 }
 
-export function planCliFollowup(endpoint: string, source: string) {
-  return requestPlan(endpoint + "-plan", source);
+export function planCliFollowup(endpoint: string, source: string, allowScheduleText?: boolean) {
+  return requestPlan(
+    endpoint + "-plan",
+    source,
+    allowScheduleText ? { allow_schedule_text: true } : undefined,
+  );
 }
 
 export function selectedInput(plan: InputPlan, index: number) {

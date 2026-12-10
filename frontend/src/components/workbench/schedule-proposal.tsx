@@ -72,25 +72,26 @@ const knownCommand =
   /(?:알려|올려|확인해|실행해|점검해|보내|정리해|찾아|걸어|요약해|검토해|수정해|고쳐|바꿔|업데이트해|써|작성해|분석해|번역해|만들어|추천해)\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
 
 const directEnding = /[가-힣]\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
+const directCommandEnding = /(?:줘|주세요|줄래요)[.!?。]*$/u;
 const scheduleQuestion =
-  /(?:알림|알람|예약|스케줄).{0,24}(?:하는|하는지|되는)\s*(?:법|방법)|(?:알림|알람)(?:을|은)?\s*(?:취소|해제|삭제|조회|중지)/u;
+  /(?:알림|알람|예약|스케줄).{0,24}(?:하는|하는지|되는)\s*(?:법|방법)|(?:알림|알람)(?:을|를|은)?\s*(?:취소|해제|삭제|조회|중지)/u;
 const taskDescription = /^[가-힣]+(?:는|던|하는지|되는지)(?=\s|$)/u;
 const onceModifier = /(?:^|\s)(?:딱\s*)?한\s*번(?:만)?(?=\s|$)/u;
-const alarmObject = /(?:^|\s)(?:알림|알람)(?:을)?\s*[가-힣]+\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
+const alarmObject = /(?:알림|알람)(?:을|를)?\s*[가-힣]+\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
 const notRequest =
-  /(?:(?:예약|스케줄|알림|알람|등록|설정|반복|자동|실행)(?:을|를|은|는|으로)?\s*(?:하지\s*(?:마|말|않)|안\s*해|취소|해제|삭제|조회|중지|꺼|끄)|예약(?:된|\s*(?:방법|가능)|할\s*수|하는\s*(?:법|방법)))/u;
+  /(?:(?:예약|스케줄|알림|알람|등록|설정|반복|자동|실행)(?:을|를|은|는|으로)?\s*(?:하지\s*(?:마|말|않)|안\s*해|취소|해제|삭제|조회|중지|꺼|끄)|(?:알림|알람|예약|스케줄).{0,24}(?:하는|하는지|되는)\s*(?:법|방법)|예약(?:된|\s*(?:방법|가능)|할\s*수))/u;
 const checklistPost =
   /체크리스트(?:를)?\s*(?:(?:이\s*방|여기)(?:에|로)\s*)?올려\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
 const clockPrefix =
-  /^(?:(?:아침|저녁|오전|오후)\s*)?(?:\d{1,2}|열한|열두|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(?:시(?:\s*(?:반|\d{1,2}\s*분))?|:\s*\d{2})(?:에|,)?(?=\s|$)/u;
+  /^(?:(?:아침|저녁|오전|오후)\s*)?(?:\d{1,2}|열한|열두|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(?:시(?:\s*(?:반|\d{1,2}\s*분))?|:\s*\d{2})(?:에)?(?=$|\s|[,.;!?])/u;
 const reminderCommand =
-  /^(?:(?:알림|알람)(?:을)?\s*)?(?:알려|보내|예약해|등록해|설정해|걸어)\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
+  /^(?:(?:알림|알람)(?:을|를)?\s*)?(?:알려|보내|예약해|등록해|설정해|걸어)\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
 const alarmDelivery =
-  /(?:^|\s)(?:알림|알람)(?:을)?\s*(?:울려|알려|보내|걸어)\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
+  /(?:알림|알람)(?:을|를)?\s*(?:울려|알려|보내|걸어)\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
 const eventReminder =
   /^.{0,80}(?:시작|종료|마감)(?:을|를)?\s*알려\s*(?:줘|주세요|줄래요)[.!?。]*$/u;
 const alarmReservation =
-  /(?:알림|알람)(?:을)?\s*(?:예약(?:을)?\s*(?:등록|설정)?|등록|설정)(?:해\s*)?(?:줘|주세요|줄래요)?[.!?。]*$/u;
+  /(?:알림|알람)(?:을|를)?\s*(?:예약(?:을)?\s*(?:등록|설정)?|등록|설정)(?:해\s*)?(?:줘|주세요|줄래요)?[.!?。]*$/u;
 const quotedRecord = /^(?:예시|예문|기록|이전 요청|과거 요청|대화 기록)\s*:/u;
 const recurringPrefix =
   /^(?:(?:이걸|이것을)\s+)?(?:매일|날마다|매주\s*[월화수목금토일]요일(?:마다)?|[월화수목금토일]요일마다|(?:매\s*)?\d+\s*분(?:마다|\s*간격으로))(?:에|,)?\s+/u;
@@ -102,11 +103,12 @@ function isDatedReminder(row: string): boolean {
   const normalized = rest.replace(onceModifier, " ").trim();
   const clock = clockPrefix.exec(normalized);
   if (!clock) return false;
-  const task = normalized.slice(clock[0].length).trim();
+  const task = normalized.slice(clock[0].length).replace(/^[,.;!?\s]+/u, "").trim();
   // An explicit once-only or alarm instruction gets a local decision even for a new verb.
   return (
-    (directEnding.test(task) && onceModifier.test(rest)) ||
+    (directCommandEnding.test(task) && onceModifier.test(rest)) ||
     alarmObject.test(task) ||
+    alarmDelivery.test(task) ||
     alarmReservation.test(task) ||
     reminderCommand.test(task) ||
     eventReminder.test(task)
@@ -116,7 +118,7 @@ function isDatedReminder(row: string): boolean {
 function isRecurringRequest(row: string): boolean {
   const cadence = recurringPrefix.exec(row);
   if (cadence) {
-    const task = row.slice(cadence[0].length).replace(clockPrefix, "").trim();
+    const task = row.slice(cadence[0].length).replace(clockPrefix, "").replace(/^,\s*/u, "").trim();
     if (!task) return false;
     return (
       !taskDescription.test(task) &&
@@ -128,6 +130,7 @@ function isRecurringRequest(row: string): boolean {
     recurrencePhrase.test(row) &&
     (knownCommand.test(row) ||
       checklistPost.test(row) ||
+      alarmDelivery.test(row) ||
       alarmReservation.test(row) ||
       abbreviatedReservation.test(row))
   );
@@ -150,12 +153,32 @@ function isRecurringReminder(row: string): boolean {
   );
 }
 
+function stripFencedBlocks(text: string): string {
+  const lines = text.split(/\r\n|[\n\r\u2028\u2029]/u);
+  let openLen = 0;
+  return lines
+    .map((line) => {
+      if (openLen === 0) {
+        const open = /^[ \t]*(`{3,})[^`]*$/u.exec(line);
+        if (open) {
+          openLen = open[1]!.length;
+          return " ";
+        }
+        return line;
+      }
+      const close = /^[ \t]*(`{3,})[ \t]*$/u.exec(line);
+      if (close && close[1]!.length >= openLen) openLen = 0;
+      return " ";
+    })
+    .join("\n");
+}
+
 export function isScheduleComposerCandidate(text: string): boolean {
-  if (Array.from(text).length > 8000) return false;
-  const plain = text
-    .normalize("NFKC")
-    .replace(/`{3}[^\n]*\n[\s\S]*?(?:`{3}|$)/gu, " ")
-    .replace(/"[^"]*"|'[^']*'|`[^`]*`|“[^”]*”|‘[^’]*’/gu, " ");
+  if (Array.from(text.trim()).length > 32000) return false;
+  const plain = stripFencedBlocks(text.normalize("NFKC")).replace(
+    /"[^"]*"|'[^']*'|`[^`]*`|“[^”]*”|‘[^’]*’/gu,
+    " ",
+  );
   const rows = plain
     .split(/\r\n|[\n\r\u2028\u2029]/u)
     .map((part) => part.trim())
@@ -794,7 +817,7 @@ export function ScheduleDraft({
                   )}
                 </div>
               )}
-              {draftContext && draftContext.sources.length > 0 && (
+              {(draftContext?.sources?.length ?? 0) > 0 && (
                 <details
                   open={selectedFileIds.length > 0 || selectedWebRuleIds.length > 0}
                   className="rounded-md border p-2"
@@ -803,7 +826,7 @@ export function ScheduleDraft({
                     {ui("함께 참고할 이 방의 자료")} ({selectedFileIds.length + selectedWebRuleIds.length})
                   </summary>
                   <div className="mt-2 space-y-2">
-                    {draftContext.sources.map((item) => {
+                    {(draftContext?.sources ?? []).map((item) => {
                       const checked =
                         item.kind === "file"
                           ? selectedFileIds.includes(item.id)
@@ -1137,11 +1160,8 @@ export function useScheduleFallback(text: string) {
         if (revision.current === submitted) setFallback({ text, reason: "detected" });
       };
     },
-    onBypass() {
-      const submitted = revision.current;
-      return () => {
-        if (revision.current === submitted) setFallback({ text, reason: "bypass" });
-      };
+    bypass(value: string) {
+      setFallback({ text: value, reason: "bypass" });
     },
   };
 }
@@ -1188,7 +1208,7 @@ export function useScheduleComposer() {
         const room = await ensureRoom();
         const reply = await apiClient.post<Intent>(
           "/workbench/" + roomPath(room) + "/monitors/schedule-detection",
-          { text, timezone: zone() },
+          { text: text.trim(), timezone: zone() },
         );
         if (reply.status === "ordinary") return false;
         if (reply.status === "unsupported_once") {
