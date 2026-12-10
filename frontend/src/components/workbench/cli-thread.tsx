@@ -504,7 +504,7 @@ function InteractiveThread({
                 text: pick.text,
                 ...(pick.selection ? { selection: pick.selection } : {}),
                 ...(pick.liveInput ? { live_input: true } : {}),
-                ...(pick.pageTool && pick.engine === "codex" ? { page_tool: true } : {}),
+                ...(pick.pageTool && (pick.engine === "codex" || pick.engine === "agy") ? { page_tool: true } : {}),
                 allow_external: true,
                 protected: false,
               }),

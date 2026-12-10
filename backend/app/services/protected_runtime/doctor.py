@@ -29,7 +29,8 @@ from app.services.protected_runtime.executables import resolve_cli
 from app.services.protected_runtime.installers import InstallTarget, install_command
 from app.services.protected_runtime.isolated_claude import supported_binary
 from app.services.protected_runtime.privacy import ProtectionError
-from pipeline.runtime import LocalCliError, cli_environment
+from pipeline.runtime import LocalCliError, agy_acp_ready, cli_environment
+from pipeline.runtime.agy_acp import ACP_FLAGS
 from pipeline.runtime.cli import codex_efforts, codex_supports_fast, discover_cli_models
 
 _CATALOG = {
@@ -285,6 +286,18 @@ async def _probe(
                 await proc.wait()
 
 
+_agy_acp: dict[tuple[str, str | None], bool] = {}
+
+
+async def _agy_page_tool(path: str, version: str | None) -> bool:
+    """The page tool needs `agy acp` with the measured flags and `initialize` capabilities."""
+    key = path, version
+    if key not in _agy_acp:
+        _, help_text = await _probe(path, "acp", "--help", engine="agy")
+        _agy_acp[key] = all(flag in help_text for flag in ACP_FLAGS) and await agy_acp_ready(path)
+    return _agy_acp[key]
+
+
 async def _cli(
     engine: str, *, executable: str | None = None, probe_catalog: bool = True
 ) -> RuntimeInfo:
@@ -385,6 +398,7 @@ async def _cli(
                 )
                 return base
             base.protocol = "ready"
+            base.page_tool = await _agy_page_tool(path, base.version)
             # `agy models` is the only sign-in check; it also lists the models.
             try:
                 base.models = await _model_catalog("agy", path)
@@ -656,7 +670,7 @@ async def check_cli(request: CliRequest) -> str:
             for model in models
         ):
             raise ExternalServiceError(message="모델, 노력 수준 또는 속도를 다시 선택하세요.")
-    if request.page_tool and (request.engine != "codex" or not state.page_tool):
+    if request.page_tool and (request.engine not in {"codex", "agy"} or not state.page_tool):
         raise ExternalServiceError(
             message="이 실행기 버전에서는 페이지 읽기 도구를 사용할 수 없습니다."
         )

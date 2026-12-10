@@ -726,6 +726,8 @@ class PageRead:
     provider_id: int | str
     rpc_id: int | str
     url: str
+    # Time left before the runner itself ends the tool call; None when it waits without limit.
+    seconds: float | None = None
 
 
 ClaudeEvent = (
