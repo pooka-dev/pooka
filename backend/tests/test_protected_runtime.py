@@ -2065,37 +2065,33 @@ def test_codex_home_matches_how_the_cli_resolves_it(monkeypatch, tmp_path):
     assert doctor.codex_home() == tmp_path / ".codex"
 
 
+_CLAUDE_REPLY = [
+    {
+        "type": "stream_event",
+        "event": {"type": "message_start", "message": {"model": "claude-opus-5-5"}},
+    },
+    {
+        "type": "stream_event",
+        "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "early"}},
+    },
+    {"type": "result", "subtype": "success", "result": "early"},
+]
+
+
+def _init(**fields):
+    return {"type": "system", "subtype": "init", "model": "claude-opus-5-5", **fields}
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     "frames",
     [
-        [{"type": "system", "subtype": "init", "model": "claude-opus-5-5", "tools": ["Bash"]}],
-        [{"type": "system", "subtype": "init", "model": "claude-opus-5-5"}],
-        [
-            {
-                "type": "system",
-                "subtype": "init",
-                "model": "claude-opus-5-5",
-                "tools": [{"name": "x"}],
-            }
-        ],
-        [
-            {
-                "type": "stream_event",
-                "event": {"type": "message_start", "message": {"model": "claude-opus-5-5"}},
-            },
-            {
-                "type": "stream_event",
-                "event": {
-                    "type": "content_block_delta",
-                    "delta": {"type": "text_delta", "text": "early"},
-                },
-            },
-        ],
-        [
-            {"type": "assistant", "message": {"model": "claude-opus-5-5"}},
-            {"type": "result", "subtype": "success", "result": "early"},
-        ],
+        # Each case is a complete, otherwise valid run, so only the tool check can stop it.
+        [_init(tools=["Bash"]), *_CLAUDE_REPLY],
+        [_init(), *_CLAUDE_REPLY],
+        [_init(tools=[{"name": "x"}]), *_CLAUDE_REPLY],
+        _CLAUDE_REPLY,
+        [{"type": "assistant", "message": {"model": "claude-opus-5-5"}}, _CLAUDE_REPLY[-1]],
     ],
     ids=["extra-tool", "no-tools", "tool-object", "text-before-init", "result-before-init"],
 )

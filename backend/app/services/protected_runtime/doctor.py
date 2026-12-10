@@ -73,7 +73,9 @@ def _claude_live_input_protocol(version: str, help_text: str) -> bool:
     # Newer releases route prompts with --permission-prompts; the host must stay the default.
     # 2.1.339 lists --permission-prompt-tool only inside this description, as the host's route.
     if prompts := options.get("--permission-prompts"):
-        return 'default: "host"' in prompts and "--permission-prompt-tool" in prompts
+        return 'default: "host"' in prompts and bool(
+            re.search(r"--permission-prompt-tool(?![\w-])", prompts)
+        )
     return "--permission-prompt-tool" in options
 
 
