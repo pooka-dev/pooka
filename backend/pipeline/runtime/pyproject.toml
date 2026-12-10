@@ -1,7 +1,7 @@
 [project]
 name = "pooka-pipeline-runtime"
 version = "0.1.0"
-description = "Local Claude Code and Codex subprocess adapters for POOKA"
+description = "Local Claude Code, Codex and Antigravity CLI subprocess adapters for POOKA"
 requires-python = ">=3.12"
 license = "MIT"
 dependencies = []
@@ -18,5 +18,7 @@ bypass-selection = true
 
 [tool.hatch.build.targets.wheel.force-include]
 "__init__.py" = "pipeline/runtime/__init__.py"
+"agy_acp.py" = "pipeline/runtime/agy_acp.py"
+"agy_mcp_relay.py" = "pipeline/runtime/agy_mcp_relay.py"
 "cli.py" = "pipeline/runtime/cli.py"
 "executables.py" = "pipeline/runtime/executables.py"

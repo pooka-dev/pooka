@@ -20,6 +20,8 @@ const defaults = {
   uiFont: "app",
   baseSize: 12,
   chatLineHeight: 145,
+  paneOrder: [],
+  paneWidths: {},
 };
 const selected = {
   locale: "ko",
@@ -37,6 +39,8 @@ const selected = {
   uiFont: "Helvetica Neue",
   baseSize: 16,
   chatLineHeight: 160,
+  paneOrder: ["files", "document", "preview", "sources"],
+  paneWidths: { document: 720, sources: 360 },
 };
 
 function profileFor(t) {
@@ -197,4 +201,34 @@ test("only the active app window's own frame and origin may access workspace set
     assert.throws(() => app.write(selected));
   }
   assert.deepEqual(preview.read(), defaults);
+});
+
+test("a profile saved before movable panes reads the default order and drops invalid pane values", (t) => {
+  const profile = profileFor(t);
+  const previous = Object.fromEntries(Object.entries(selected).filter(([key]) => !key.startsWith("pane")));
+  fs.writeFileSync(path.join(profile, "workspace-view.json"), JSON.stringify(previous));
+  assert.deepEqual(workspace(profile).read(), { ...previous, paneOrder: [], paneWidths: {} });
+
+  fs.writeFileSync(path.join(profile, "workspace-view.json"), JSON.stringify({
+    ...previous,
+    paneOrder: ["document", "unknown", "document", "files"],
+    paneWidths: { document: 9999, share: "400", bogus: 500, rating: null },
+  }));
+  const read = workspace(profile).read();
+  assert.deepEqual(read.paneOrder, ["document", "files"]);
+  assert.deepEqual(read.paneWidths, { document: 960, share: 400 });
+});
+
+test("saving rejects pane order or widths outside the known panes and ranges", (t) => {
+  const view = workspace(profileFor(t));
+  for (const change of [
+    { paneOrder: ["document", "document"] },
+    { paneOrder: ["unknown"] },
+    { paneOrder: "document" },
+    { paneWidths: { document: 100 } },
+    { paneWidths: { preview: 500 } },
+    { paneWidths: [] },
+  ]) {
+    assert.throws(() => view.write({ ...defaults, theme: "system", ...change }), /Invalid workspace view/);
+  }
 });

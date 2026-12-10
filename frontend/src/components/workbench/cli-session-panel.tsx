@@ -85,7 +85,7 @@ interface PanelProps {
 export function CliSessionView(props: PanelProps) {
   const ui = useWorkspaceText();
   return (
-    <ChatDetailPanel title={ui("{0} 터미널 출력", [props.target.engine])}
+    <ChatDetailPanel pane="cliOutput" title={ui("{0} 터미널 출력", [props.target.engine])}
       closeLabel={ui("터미널 출력 닫기")} onClose={props.onClose} focusOnOpen={false}>
       <SessionPanel {...props} />
     </ChatDetailPanel>

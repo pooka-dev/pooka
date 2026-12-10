@@ -15,7 +15,7 @@ it.each([false, true])(
             원문 열기
           </button>
           {open && (
-            <ChatDetailPanel
+            <ChatDetailPanel pane="document"
               docked={docked}
               title="납품 일정 공지"
               closeLabel="원문 닫기"
@@ -57,7 +57,7 @@ it("returns to the latest opener when a second reading item replaces the first",
           </button>
         ))}
         {invoker && (
-          <ChatDetailPanel
+          <ChatDetailPanel pane="document"
             docked
             invoker={invoker}
             title="출처"
@@ -92,7 +92,7 @@ it("returns focus to the control that replaced an opener that left the page", as
           <button key="card" type="button" onClick={() => setOpen(true)}>문서 작업 카드</button>
         )}
         {open && (
-          <ChatDetailPanel title="문서 작업" closeLabel="닫기" returnFocus={() => toolbar.current}
+          <ChatDetailPanel pane="document" title="문서 작업" closeLabel="닫기" returnFocus={() => toolbar.current}
             onClose={() => setOpen(false)}>
             <button type="button" onClick={() => setRoom(true)}>작업용 채팅방 만들기</button>
           </ChatDetailPanel>
@@ -120,7 +120,7 @@ it("falls back to the room heading rather than the enclosing main", async () => 
         <h1 data-chat-room-heading tabIndex={-1}>납품 확인</h1>
         {!open && <button type="button" onClick={() => setOpen(true)}>출처 열기</button>}
         {open && (
-          <ChatDetailPanel title="출처" closeLabel="출처 닫기" onClose={() => setOpen(false)}>
+          <ChatDetailPanel pane="document" title="출처" closeLabel="출처 닫기" onClose={() => setOpen(false)}>
             본문
           </ChatDetailPanel>
         )}
@@ -141,7 +141,7 @@ it("keeps the same reader, scroll and keyboard focus while switching between the
   document.body.appendChild(grid);
   const preview = (docked: boolean) => (
     <WorkspaceGridHost.Provider value={grid}>
-    <ChatDetailPanel docked={docked} title="문서" closeLabel="문서 닫기" onClose={() => {}}>
+    <ChatDetailPanel pane="document" docked={docked} title="문서" closeLabel="문서 닫기" onClose={() => {}}>
       <div role="region" aria-label="미리보기" className="overflow-auto">
         <button type="button">원문 정보</button>
         <video title="첨부 영상" controls>

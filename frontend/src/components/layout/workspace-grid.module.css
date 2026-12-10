@@ -5,8 +5,9 @@
 }
 
 /* Only a non-empty work grid in the frame's own slot takes a column; on the stacked chat page it sits in the chat. */
+/* The panes' fitted widths, which leave the main column its minimum width, are set from the frame width. */
 .grid:has(> .slot > .tools:not(:empty)) {
-  grid-template-columns: minmax(0, 1fr) clamp(min(18rem, 43%), 34%, 38rem);
+  grid-template-columns: minmax(0, 1fr) minmax(0, var(--workspace-tools-width, clamp(min(18rem, 43%), 34%, 38rem)));
 }
 
 .slot {
@@ -27,8 +28,21 @@
   display: none;
 }
 
-.tools > * + * {
+.tools:not([data-arrangement="side"]) > * + * {
   border-block-start: 1px solid var(--workspace-divider);
+}
+
+/* Side by side, each pane has its own resizable width and a divider on its leading edge. */
+.tools[data-arrangement="side"] {
+  display: flex;
+  overflow: auto hidden;
+  border-inline-start: 0;
+}
+
+.tools[data-arrangement="side"] > * {
+  flex: 0 0 auto;
+  inline-size: var(--workspace-pane-width, auto);
+  min-block-size: 0;
 }
 
 /* Set from the frame width and interface size when chat and a work panel no longer fit side by side. */

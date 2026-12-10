@@ -47,7 +47,7 @@
 - 알려진 한계:
   - 사용자 훅(`hooks.json`)과 `GEMINI.md`가 실행에 적용될 수 있다. POOKA는 이를 끌 수 없다.
   - 가명처리한 대화가 `agy`의 대화 기록에 남는다. 방을 삭제해도 그 기록은 지우지 않는다.
-  - 실시간 입력, 실행 중 질문, 페이지 읽기 도구([ADR 0021](0021-agent-page-tool.md))는 지원하지 않는다.
+  - 실시간 입력과 실행 중 질문은 지원하지 않는다. 페이지 읽기 도구([ADR 0021](0021-agent-page-tool.md))는 2026-12-10 개정으로 `agy acp` 경로에서 지원한다. [ADR 0034](0034-antigravity-page-tool.md)
 - `agy`가 출력 형식이나 설정 키를 바꾸면 Doctor가 **업데이트 안내**를 표시하고 실행하지 않는다.
 
 [채팅방의 실행기](../specs/protected-runtime.md#채팅방의-실행기) · [데스크톱 사용](../specs/desktop-runtime.md)

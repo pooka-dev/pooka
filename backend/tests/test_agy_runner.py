@@ -14,7 +14,12 @@ from app.services.protected_runtime import doctor
 from app.services.protected_runtime.cli import CliRequest
 from app.services.protected_runtime.cli_account import CliAccountService
 from pipeline.runtime import LocalCliError
-from pipeline.runtime.cli import agy_catalog, discover_cli_models, stream_local_cli
+from pipeline.runtime.cli import (
+    MASKED_VALUE_NOTICE,
+    agy_catalog,
+    discover_cli_models,
+    stream_local_cli,
+)
 
 LISTING = """Fetching available models...
 gemini-4-neon-high\tGemini 4 Neon (High)
@@ -82,7 +87,7 @@ async def test_a_turn_streams_text_and_refuses_every_tool(tmp_path: Path) -> Non
     assert await run(binary, tmp_path) == "안녕 [P1#ab]님"
 
     args = json.loads(record.read_text())
-    assert args[0] == "--print=--질문 [P1#ab]"
+    assert args[0] == f"--print={MASKED_VALUE_NOTICE}\n\n--질문 [P1#ab]"
     settings = json.loads(args[args.index("--settings") + 1])
     assert set(settings["permissions"]["deny"]) >= {
         "read_file(*)",

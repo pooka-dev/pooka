@@ -3,9 +3,8 @@
 import { Search, Settings } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { AccountMenu } from "@/components/layout/header";
-import { GuardedLink } from "@/components/layout/guarded-link";
 import { Button } from "@/components/ui/button";
-import { ROUTES } from "@/lib/constants";
+import { useSettingsViewStore } from "@/stores/settings-view-store";
 import { cn } from "@/lib/utils";
 
 export function WorkspaceUtilities({
@@ -14,16 +13,17 @@ export function WorkspaceUtilities({
   placement?: "sidebar" | "toolbar";
 }) {
   const t = useTranslations("nav");
+  const openSettings = useSettingsViewStore((state) => state.open);
   return (
     <div className={cn(
       "flex shrink-0 items-center gap-1",
       placement === "sidebar" && "border-workspace-divider mt-auto min-h-bar border-t px-2",
     )}>
       <AccountMenu workspace />
-      {placement === "toolbar" && <Button asChild variant="ghost" size="icon-sm" className="text-muted-foreground pointer-coarse:size-11">
-        <GuardedLink href={ROUTES.SETTINGS_APPEARANCE} aria-label={t("settings")} title={t("settings")}>
-          <Settings aria-hidden="true" />
-        </GuardedLink>
+      {placement === "toolbar" && <Button type="button" variant="ghost" size="icon-sm"
+        className="text-muted-foreground pointer-coarse:size-11" aria-label={t("settings")} title={t("settings")}
+        aria-haspopup="dialog" onClick={(event) => openSettings("runners", event.currentTarget)}>
+        <Settings aria-hidden="true" />
       </Button>}
       <Button
         type="button"

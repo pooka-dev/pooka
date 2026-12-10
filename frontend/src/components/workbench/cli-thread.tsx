@@ -84,10 +84,9 @@ import {
   Notice,
   orderedRuntimes,
   safeLink,
-  useWorkbenchData,
-  type Doctor,
   type RuntimeInfo,
 } from "./shared";
+import { runtimeDoctorChecking, runtimeDoctorError, useRuntimeDoctor } from "@/domain/runtime/use-runtime-doctor";
 
 /** The typed message followed by its attachment blocks, or the blocks alone. */
 // A request to use a browser, in Korean or English, without a page address to read.
@@ -186,7 +185,7 @@ export function CliThread({
   const ui = useWorkspaceText();
   const [openedRoom] = useState(initialRoom);
   const [errorFilePanelOpen, setErrorFilePanelOpen] = useState(false);
-  const doctor = useWorkbenchData<Doctor>("runtime/doctor");
+  const doctor = useRuntimeDoctor();
   const userId = useAuthStore((state) => state.user?.id);
   const history = useQuery({
     queryKey: ["cli-transcript", userId, openedRoom],
@@ -240,8 +239,8 @@ export function CliThread({
       history={history.data?.messages ?? EMPTY_HISTORY}
       initialPreference={history.data?.preferences ?? null}
       engines={candidates}
-      checking={doctor.isPending || doctor.isFetching}
-      doctorError={doctor.error}
+      checking={runtimeDoctorChecking(doctor)}
+      doctorError={runtimeDoctorError(doctor)}
       refresh={() => doctor.refetch()}
       widgets={widgets}
     >
@@ -504,7 +503,7 @@ function InteractiveThread({
                 text: pick.text,
                 ...(pick.selection ? { selection: pick.selection } : {}),
                 ...(pick.liveInput ? { live_input: true } : {}),
-                ...(pick.pageTool && pick.engine === "codex" ? { page_tool: true } : {}),
+                ...(pick.pageTool && (pick.engine === "codex" || pick.engine === "agy") ? { page_tool: true } : {}),
                 allow_external: true,
                 protected: false,
               }),
@@ -526,6 +525,8 @@ function InteractiveThread({
                   : "CLI 연결에 실패했습니다.";
             const deliveryUnknown = res.ok || res.status === 502 || res.status === 504;
             update((run) => ({ ...run, phase: "failed", recovery: recover(deliveryUnknown, message) }));
+            // 503 is the runner check refusing: it may have changed outside the app (update, sign-out).
+            if (res.status === 503) refresh();
             if (runKey.current === attempt) draft.current(pick.original || last.content, pick.remainder);
             throw new Error(message);
           }

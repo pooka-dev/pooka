@@ -29,8 +29,56 @@ from app.services.protected_runtime.executables import resolve_cli
 from app.services.protected_runtime.installers import InstallTarget, install_command
 from app.services.protected_runtime.isolated_claude import supported_binary
 from app.services.protected_runtime.privacy import ProtectionError
-from pipeline.runtime import LocalCliError, cli_environment
+from pipeline.runtime import LocalCliError, agy_acp_ready, cli_environment
+from pipeline.runtime.agy_acp import ACP_FLAGS
 from pipeline.runtime.cli import codex_efforts, codex_supports_fast, discover_cli_models
+
+# Live input and the page tool need the stream-json control protocol measured on 2.1.332.
+# Later stable releases qualify while their --help still lists, as options, everything that path sends.
+_CLAUDE_LIVE_INPUT_MINIMUM = (2, 1, 332)
+_CLAUDE_LIVE_INPUT_OPTIONS = (
+    "--input-format",
+    "--disallowedTools",
+    "--mcp-config",
+    "--strict-mcp-config",
+    "--no-chrome",
+    "--include-partial-messages",
+    "--permission-mode",
+)
+_HELP_OPTION = re.compile(r"^ {2}(?:-\w, )?(--[\w-]+)(?:, (--[\w-]+))?", re.MULTILINE)
+
+
+def _help_options(help_text: str) -> dict[str, str]:
+    """Each option named on its own `--help` line, with its whitespace-collapsed description."""
+    matches = list(_HELP_OPTION.finditer(help_text))
+    options: dict[str, str] = {}
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(help_text)
+        block = " ".join(help_text[match.start() : end].split())
+        for name in match.groups():
+            if name:
+                options[name] = block
+    return options
+
+
+def _claude_live_input_protocol(version: str, help_text: str) -> bool:
+    # _probe merges stderr, so a warning line may sit beside the version line.
+    match = re.search(r"^(\d+)\.(\d+)\.(\d+)(?: \(Claude Code\))?$", version, re.MULTILINE)
+    if not match or tuple(map(int, match.groups())) < _CLAUDE_LIVE_INPUT_MINIMUM:
+        return False
+    options = _help_options(help_text)
+    if any(flag not in options for flag in _CLAUDE_LIVE_INPUT_OPTIONS):
+        return False
+    if '"manual"' not in options["--permission-mode"]:
+        return False
+    # Newer releases route prompts with --permission-prompts; the host must stay the default.
+    # 2.1.339 lists --permission-prompt-tool only inside this description, as the host's route.
+    if prompts := options.get("--permission-prompts"):
+        return 'default: "host"' in prompts and bool(
+            re.search(r"--permission-prompt-tool(?![\w-])", prompts)
+        )
+    return "--permission-prompt-tool" in options
+
 
 _CATALOG = {
     "claude": ("Claude Code", "claude", "https://code.claude.com/docs/en/setup"),
@@ -285,6 +333,22 @@ async def _probe(
                 await proc.wait()
 
 
+_agy_acp: set[tuple[str, str | None]] = set()
+
+
+async def _agy_page_tool(path: str, version: str | None) -> bool:
+    """The page tool needs `agy acp` with the measured flags and `initialize` capabilities."""
+    key = path, version
+    if key in _agy_acp:
+        return True
+    _, help_text = await _probe(path, "acp", "--help", engine="agy")
+    # Only a confirmed check is kept; a failed one (a slow start, say) is tried again next time.
+    if all(flag in help_text for flag in ACP_FLAGS) and await agy_acp_ready(path):
+        _agy_acp.add(key)
+        return True
+    return False
+
+
 async def _cli(
     engine: str, *, executable: str | None = None, probe_catalog: bool = True
 ) -> RuntimeInfo:
@@ -385,6 +449,7 @@ async def _cli(
                 )
                 return base
             base.protocol = "ready"
+            base.page_tool = await _agy_page_tool(path, base.version)
             # `agy models` is the only sign-in check; it also lists the models.
             try:
                 base.models = await _model_catalog("agy", path)
@@ -412,6 +477,7 @@ async def _cli(
                     "--strict-mcp-config",
                     "--no-session-persistence",
                     "--setting-sources",
+                    "--append-system-prompt",
                 )
             ):
                 base.protocol = "unsupported"
@@ -421,10 +487,9 @@ async def _cli(
                 return base
             base.protocol = "ready"
             base.live_input = (
-                tuple(map(int, match.groups())) == (2, 1, 332)
-                and platform.system() == "Darwin"
+                platform.system() == "Darwin"
                 and platform.machine() == "arm64"
-                and "--input-format" in help_text
+                and _claude_live_input_protocol(version, help_text)
             )
             base.page_tool = base.live_input
             _, msg = await _probe(path, "auth", "status", engine=engine)
@@ -656,7 +721,7 @@ async def check_cli(request: CliRequest) -> str:
             for model in models
         ):
             raise ExternalServiceError(message="모델, 노력 수준 또는 속도를 다시 선택하세요.")
-    if request.page_tool and (request.engine != "codex" or not state.page_tool):
+    if request.page_tool and (request.engine not in {"codex", "agy"} or not state.page_tool):
         raise ExternalServiceError(
             message="이 실행기 버전에서는 페이지 읽기 도구를 사용할 수 없습니다."
         )

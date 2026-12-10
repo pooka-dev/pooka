@@ -1,7 +1,7 @@
 "use client";
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import dynamic from "next/dynamic";
 import { FileSpreadsheet, PanelRight, SquarePen } from "lucide-react";
@@ -486,25 +486,32 @@ export function ChatContainer({
               // A room created from the empty chat replaces its card with the toolbar button.
               returnFocus={() => headerWorkbenchButton.current}
             />
-            {panels.preview && edge("previewWidth", "미리보기 너비 조절", "workspace-file-preview")}
-            <FilePreviewPanel roomId={currentConversationId} docked={panels.preview}
-              width={panels.widths.previewWidth}
-              onShowFiles={!panels.preview && currentConversationId ? () => {
-                setWorkspaceFilesRoom(currentConversationId);
-              } : undefined} />
-            {panels.files && edge("filesWidth", "작업 파일 너비 조절", "workspace-files")}
-            {workspaceFilesOpen && currentConversationId && <WorkspaceFiles room={currentConversationId}
-              docked={panels.files} width={panels.widths.filesWidth}
-              selected={selectedFile} invoker={workspaceFilesButton.current}
-              onClose={() => setWorkspaceFilesRoom(null)}
-              onSelect={(filename, invoker) => {
-                if (filename === selectedFile) {
-                  document.querySelector<HTMLElement>("#workspace-file-preview h2")
-                    ?.focus({ preventScroll: true });
-                  return;
-                }
-                useFilePreviewStore.getState().openWorkspace({ roomId: currentConversationId, filename }, invoker);
-              }} />}
+            {panels.dockOrder.map((pane) => pane === "previewWidth" ? (
+              <Fragment key={pane}>
+                {panels.preview && edge("previewWidth", "미리보기 너비 조절", "workspace-file-preview")}
+                <FilePreviewPanel roomId={currentConversationId} docked={panels.preview}
+                  width={panels.widths.previewWidth}
+                  onShowFiles={!panels.preview && currentConversationId ? () => {
+                    setWorkspaceFilesRoom(currentConversationId);
+                  } : undefined} />
+              </Fragment>
+            ) : (
+              <Fragment key={pane}>
+                {panels.files && edge("filesWidth", "작업 파일 너비 조절", "workspace-files")}
+                {workspaceFilesOpen && currentConversationId && <WorkspaceFiles room={currentConversationId}
+                  docked={panels.files} width={panels.widths.filesWidth}
+                  selected={selectedFile} invoker={workspaceFilesButton.current}
+                  onClose={() => setWorkspaceFilesRoom(null)}
+                  onSelect={(filename, invoker) => {
+                    if (filename === selectedFile) {
+                      document.querySelector<HTMLElement>("#workspace-file-preview h2")
+                        ?.focus({ preventScroll: true });
+                      return;
+                    }
+                    useFilePreviewStore.getState().openWorkspace({ roomId: currentConversationId, filename }, invoker);
+                  }} />}
+              </Fragment>
+            ))}
             <SourcesPanel />
             <SetupGuidePanel />
             <WorkspaceDiscardDialog />

@@ -19,6 +19,7 @@ from uuid import UUID
 from pydantic import Field
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.core.config import settings
 from app.core.exceptions import AppException, ExternalServiceError
 from app.db.session import get_db_context
 from app.schemas.runtime import CliEffort, CliEngine
@@ -61,6 +62,7 @@ from app.services.protected_runtime.session_view import bind_signal, open_feed, 
 from app.services.storage_budget import StorageFull
 from pipeline.runtime import (
     MAX_OUTPUT,
+    AgyPageChannel,
     ClaudeContinuation,
     ClaudeQuestion,
     ClaudeQuestionCancelled,
@@ -70,6 +72,7 @@ from pipeline.runtime import (
     PageRequest,
     PageRequestCancelled,
     open_cli_process,
+    stream_agy_pages,
     stream_claude_live,
     stream_codex_pages,
     stream_local_cli,
@@ -81,7 +84,7 @@ class CliRequest(CliDestination):
     text: str = Field(min_length=1, max_length=CLI_TEXT_LIMIT)
     selection: CliInputSelection | None = None
     live_input: bool = False
-    # Codex's approval-gated page tool; Claude Code gets it through live input.
+    # The approval-gated page tool of Codex and Antigravity CLI; Claude Code gets it through live input.
     page_tool: bool = False
     # True only when the user explicitly chose "send as ordinary message" on a schedule candidate.
     allow_schedule_text: bool = False
@@ -343,11 +346,11 @@ async def stream_cli(
                     terms=[*terms, *aliases, *aliases.values()],
                 )
                 bind_signal(feed)
-                page_mode: Literal["claude", "codex"] | None = (
+                page_mode: Literal["claude", "codex", "agy"] | None = (
                     "claude"
                     if request.engine == "claude" and request.live_input
-                    else "codex"
-                    if request.engine == "codex" and request.page_tool
+                    else request.engine
+                    if request.engine in {"codex", "agy"} and request.page_tool
                     else None
                 )
                 with register_input(owner, room, feed.id, vault, page_mode) as live:
@@ -383,6 +386,16 @@ async def stream_cli(
                                 continuation=live.channel,
                             )
                             if isinstance(live.channel, ClaudeContinuation)
+                            else stream_agy_pages(
+                                binary,
+                                approved_text=prompt,
+                                model=request.model or CLI_MODELS["agy"],
+                                effort=request.effort,
+                                channel=live.channel,
+                                state_root=str(settings.sqlite_db_path.parent / "agy-runs"),
+                                on_status=run_signal,
+                            )
+                            if isinstance(live.channel, AgyPageChannel)
                             else stream_codex_pages(
                                 binary,
                                 cwd,
@@ -487,11 +500,15 @@ async def stream_cli(
                                     already: int | None = 0
                                     for _ in range(PAGE_LOGIN_ATTEMPTS):
                                         # The runner's tool call waits while the user signs in,
-                                        # only as long as the run's vault can still restore output.
+                                        # only as long as the run's vault can still restore output
+                                        # and the runner keeps the call open.
                                         wait = min(
                                             PAGE_LOGIN_SECONDS,
                                             vault.time_left(limit=RUN_VAULT_LIMIT) - 60,
                                         )
+                                        if chunk.seconds is not None:
+                                            spent = asyncio.get_running_loop().time() - began
+                                            wait = min(wait, chunk.seconds - spent - 30)
                                         if not outcome.login or wait < 30:
                                             break
                                         vault.keep_alive(wait + 60, limit=RUN_VAULT_LIMIT)

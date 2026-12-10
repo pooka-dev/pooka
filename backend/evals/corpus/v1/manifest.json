@@ -12,7 +12,7 @@
     "evals/corpus/v1/cli/claude-conflict.ndjson": "87c107d019c8cdf892ff0013e084fdf4aae6392cc4a1c08a5529619a3e96e4c8",
     "evals/corpus/v1/cli/claude-eof.ndjson": "75e0abb2d265d46f61de47e2b589dedf59093fc0487267147d25e5603fff5d89",
     "evals/corpus/v1/cli/claude-error.ndjson": "528839d92f1f6292ce277ab20bf769523c42b9e1bac0a479add500b5006fc268",
-    "evals/corpus/v1/cli/claude-handshake.ndjson": "e35a99461dc3dd36c67289bb5b4a2fb16d1028daf4aab06587d0f05cc4ac711d",
+    "evals/corpus/v1/cli/claude-handshake.ndjson": "72a6b90b85a2da76bfe119854bcd365d5f9c062a15658710cac390696bc012d0",
     "evals/corpus/v1/cli/claude-invalid-line.stdout": "fe78d74953481b0567f6f8c406237bf8b6781015740ebe0e93e2d725956b6c37",
     "evals/corpus/v1/cli/claude-prefix.ndjson": "1d3a62fde2da466e757f72e6f7e283b7a268afa7bc2285701cab7ddb2a4c7df3",
     "evals/corpus/v1/cli/claude-result-only.ndjson": "1ba1f4e952bf61e5251930f8037da2b45be67ab2d1dd615b5cafa4318ec3bda4",

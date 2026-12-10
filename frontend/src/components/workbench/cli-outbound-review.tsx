@@ -48,7 +48,7 @@ export function CliOutboundReview({ comparison, limited, preparing, engine }: {
         </Button>
       </ControlTooltip>
       {open && (
-        <ChatDetailPanel
+        <ChatDetailPanel pane="outboundReview"
           title={ui("전송 내용")}
           subtitle={engine}
           docked={false}

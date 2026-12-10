@@ -32,7 +32,7 @@ it("keeps an existing web layout when the reading-width preference is missing", 
     roomWidth: 288,
     readingWidth: 735,
   });
-  const key = "pooka.workspace-view.v2";
+  const key = "pooka.workspace-view.v3";
   const stored = JSON.parse(localStorage.getItem(key)!);
   expect(stored).toMatchObject({ density: 40, readingWidth: 735, uiFont: "Apple SD Gothic Neo" });
   localStorage.setItem(key, JSON.stringify({ ...stored, roomWidth: 201 }));
@@ -173,4 +173,16 @@ it("does not write defaults when native JSON fails to load", async () => {
     ready: true, loadError: false, roomWidth: 287, uiFont: "Helvetica Neue",
   });
   expect(write).not.toHaveBeenCalled();
+});
+
+it("reads a v2 web profile without pane settings and saves pane order and widths under v3", async () => {
+  const previous = JSON.stringify({ roomWidth: 300, theme: "dark", baseSize: 12 });
+  localStorage.setItem("pooka.workspace-view.v2", previous);
+  const { initializeWorkspaceView, useWorkspaceViewStore } = await import("./workspace-view-store");
+  await initializeWorkspaceView();
+  expect(useWorkspaceViewStore.getState()).toMatchObject({ roomWidth: 300, theme: "dark", paneOrder: [], paneWidths: {} });
+  useWorkspaceViewStore.getState().setView({ paneOrder: ["document", "files"], paneWidths: { document: 9999, share: 400 } });
+  const stored = JSON.parse(localStorage.getItem("pooka.workspace-view.v3")!);
+  expect(stored).toMatchObject({ roomWidth: 300, paneOrder: ["document", "files"], paneWidths: { document: 960, share: 400 } });
+  expect(localStorage.getItem("pooka.workspace-view.v2")).toBe(previous);
 });

@@ -52,6 +52,7 @@ from app.services.protected_runtime.preferences import (
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
 from pipeline.runtime import MAX_OUTPUT, LocalCliError
 from pipeline.runtime import stream_local_cli as stream_local_cli
+from pipeline.runtime.cli import MASKED_VALUE_NOTICE
 
 logger = logging.getLogger(__name__)
 Sessions = Callable[[], AbstractAsyncContextManager[AsyncSession]]
@@ -364,7 +365,9 @@ async def _execute_cli(
 ) -> str:
     engine = cast(CliEngine, job.engine)
     cli_input = f"{_CLI_PREAMBLE}\n\n{masked_prompt}"
-    if engine == "agy" and len(cli_input.encode("utf-16-le")) // 2 > AGY_MAX_UTF16_UNITS:
+    # Antigravity print mode carries the masked-value notice in the same argument.
+    agy_argument = f"{MASKED_VALUE_NOTICE}\n\n{cli_input}"
+    if engine == "agy" and len(agy_argument.encode("utf-16-le")) // 2 > AGY_MAX_UTF16_UNITS:
         # Windows CreateProcessW caps argv at 32,767 UTF-16 code units; fail closed rather than
         # slicing after masking and bisecting a [P1#abcdef] placeholder token.
         raise LocalCliError("Scheduled prompt exceeds Antigravity CLI command-line limit.")
