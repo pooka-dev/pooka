@@ -28,7 +28,7 @@ Antigravity CLI(`agy`) 실행기는 인쇄 모드(`--print`)로 모든 도구를
 
 **실행**
 
-- `agy acp --gemini-dir <앱 데이터>/agy-runs/run-<임의> --agent pooka-reader --disable-telemetry --sandbox`를 다른 실행기와 같은 제한된 환경으로 실행한다. 작업 폴더는 방 폴더가 아니라 실행마다 새로 만드는 빈 임시 폴더(`pooka-agy-work-*`)다. 페이지 도구에는 파일이 필요 없다. 시작 전에 그 폴더와, 저장소 안이면 저장소 최상위까지의 상위 폴더에 `.agents`·`.agent`·`_agents`·`_agent`가 있는지 보고, 있으면 `agy`를 띄우지 않고 실패로 끝낸다. 작업 공간의 에이전트나 MCP 설정이 POOKA의 에이전트·서버를 대신하지 못하게 하기 위해서다.
+- `agy acp --gemini-dir <앱 데이터>/agy-runs/run-<임의> --agent pooka-reader --disable-telemetry --sandbox`를 다른 실행기와 같은 제한된 환경으로 실행한다. 작업 폴더는 방 폴더가 아니라 실행마다 새로 만드는 빈 임시 폴더(`pooka-agy-work-*`)다. 페이지 도구에는 파일이 필요 없다. 시작 전에 그 폴더와 파일 시스템 최상위까지의 모든 상위 폴더에(저장소 표시가 `.git`·`.hg`·`.jj` 무엇이든) `.agents`·`.agent`·`_agents`·`_agent`가 있는지 보고, 있으면 `agy`를 띄우지 않고 실패로 끝낸다. 작업 공간의 에이전트나 MCP 설정이 POOKA의 에이전트·서버를 대신하지 못하게 하기 위해서다.
 - 상태 폴더는 실행마다 새로 만들고(0700) 실행이 끝나면 지운다. 가명처리한 대화 기록도 함께 지워진다. 비정상 종료로 남은 폴더는 하루가 지나면 다음 실행이 지운다.
 - 폴더에는 `tools: []`인 `pooka-reader` 에이전트와, 인쇄 모드와 같은 거부 규칙(`read_file`, `write_file`, `command`, `read_url`)과 터미널 샌드박스를 켠 `settings.json`을 둔다.
 - 순서: `initialize`(프로토콜 1과 시스템 문구 추가 지원 확인) → `session/new`(POOKA MCP 서버 하나, `_meta.antigravity.systemPrompt.append`로 도구 사용 규칙) → `session/set_model`. 고른 모델·노력 수준이 `availableModels`에 없거나 뒤따르는 `config_option_update`가 같은 값을 보고하지 않으면 프롬프트를 보내지 않는다. 턴 중에 다른 값을 보고하면 실행을 끝낸다.
@@ -61,7 +61,8 @@ Antigravity CLI(`agy`) 실행기는 인쇄 모드(`--print`)로 모든 도구를
 ## 영향
 
 - `agy acp`의 메시지 형식, 에이전트 정의, 도구 이름이 바뀌면 실행이 실패로 끝난다. 도구를 쓰지 않는 Antigravity 실행(인쇄 모드)은 영향이 없다.
-- Antigravity CLI가 기본 에이전트 규칙 일부를 계속 적용할 수 있다. 사용자 `GEMINI.md`·훅은 별도 상태 폴더라 적용되지 않는다. 작업 폴더는 빈 임시 폴더라 프로젝트 지시서가 없다. 임시 폴더가 저장소 안에 있으면서 상위에 `.agents` 등이 있는 기기에서는 이 도구로 실행할 수 없다.
+- Antigravity CLI가 기본 에이전트 규칙 일부를 계속 적용할 수 있다. 사용자 `GEMINI.md`·훅은 별도 상태 폴더라 적용되지 않는다. 작업 폴더는 빈 임시 폴더라 프로젝트 지시서가 없다. 임시 폴더의 상위 어디에든 `.agents` 등이 있는 기기에서는 이 도구로 실행할 수 없다.
+- 남은 위험: `agy` 1.5.x는 사용자 전역 스킬을 `~/.agents/skills`에서 읽는다. `--gemini-dir`이 이 위치를 바꾸는지는 확인하지 않았으므로 사용자의 스킬 문구가 모델 맥락에 들어갈 수 있다. 에이전트에 도구가 없고 POOKA 밖 도구 호출은 실행을 끝내므로 도구는 계속 막힌다.
 - 이 경로의 가명처리 대화는 실행이 끝나면 지워진다. 인쇄 모드의 기록은 ADR 0023처럼 남는다.
 - 최종 응답 본문을 다시 보내 주는 필드가 없어 인쇄 모드의 "최종 응답 = 스트림 본문" 검사는 하지 않는다. 대신 턴이 `end_turn`으로 끝나야 저장한다.
 - Windows에서 빈 `--gemini-dir`로 로그인이 유지되는지는 확인하지 않았다. 실패하면 로그인 오류로 실행이 끝난다.

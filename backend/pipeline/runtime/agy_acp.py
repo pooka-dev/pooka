@@ -57,9 +57,9 @@ _RULES = (
     "the user asks about a specific web page, you may call the read_web_page tool of the {server} "
     "MCP server with its full address; the user approves each read."
 )
-# Workspace customizations (agents, MCP servers, skills) that `agy` loads from its working folder,
-# and from every folder up to the repository root when that folder is inside one. A workspace
-# agent outranks the one in `--gemini-dir`.
+# Workspace customizations (agents, MCP servers, skills) that `agy` loads from its working folder
+# and from folders above it up to a repository root. A workspace agent outranks the one in
+# `--gemini-dir`, so every ancestor is checked, whatever marks the repository.
 _WORKSPACE_FOLDERS = (".agents", ".agent", "_agents", "_agent")
 # The same refusals as print mode, kept in case a later release gives the agent tools again.
 _SETTINGS = {
@@ -138,12 +138,10 @@ async def agy_acp_ready(binary: str) -> bool:
 
 
 def workspace_customizations(folder: Path) -> list[Path]:
-    """Customization folders `agy` would load for a session in `folder`."""
-    chain = [folder, *folder.parents]
-    root = next((index for index, item in enumerate(chain) if (item / ".git").exists()), 0)
+    """Customization folders in `folder` or any folder above it that `agy` might load."""
     return [
         item / name
-        for item in chain[: root + 1]
+        for item in [folder, *folder.parents]
         for name in _WORKSPACE_FOLDERS
         if (item / name).exists()
     ]

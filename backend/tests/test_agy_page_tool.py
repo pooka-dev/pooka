@@ -487,10 +487,9 @@ async def test_no_browser_read_when_too_little_tool_time_is_left(
 
 
 @pytest.mark.anyio
-async def test_workspace_customizations_up_to_the_repository_stop_the_run(
+async def test_workspace_customizations_above_the_run_folder_stop_the_run(
     tmp_path, chat_db, browser, state_root
 ) -> None:
-    (tmp_path / ".git").mkdir()
     (tmp_path / ".agents" / "agents").mkdir(parents=True)
     binary, wire = synthetic_agy(tmp_path, [{"arguments": {"url": "https://example.com/events"}}])
 
@@ -501,16 +500,14 @@ async def test_workspace_customizations_up_to_the_repository_stop_the_run(
     browser.assert_not_awaited()
 
 
-def test_workspace_customizations_follow_agy_discovery(tmp_path) -> None:
-    work = tmp_path / "repo" / "work"
+def test_workspace_customizations_are_checked_in_every_ancestor(tmp_path) -> None:
+    work = tmp_path / "outer" / "work"
     work.mkdir(parents=True)
-    (tmp_path / "repo" / "_agent").mkdir()
-    # Outside a repository only the working folder itself is searched.
     assert agy_acp.workspace_customizations(work) == []
+    # No repository marker is needed: a folder above still counts.
+    (tmp_path / "_agent").mkdir()
     (work / ".agent").mkdir()
-    assert agy_acp.workspace_customizations(work) == [work / ".agent"]
-    (tmp_path / "repo" / ".git").write_text("gitdir: elsewhere")
-    assert agy_acp.workspace_customizations(work) == [work / ".agent", tmp_path / "repo" / "_agent"]
+    assert agy_acp.workspace_customizations(work) == [work / ".agent", tmp_path / "_agent"]
 
 
 @pytest.mark.anyio
