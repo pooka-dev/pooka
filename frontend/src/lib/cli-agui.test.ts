@@ -115,3 +115,22 @@ it("hands a saved reply's token usage to the chat with the reply's message id", 
     expect((await run({ type: "done", usage: broken })).done).toEqual({ type: "done" });
   }
 });
+it("passes a page request's actions to the card and refuses one it cannot show", async () => {
+  const stream = (request: object) =>
+    new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode(JSON.stringify({ type: "page_request", request }) + "\n"));
+        c.close();
+      },
+    });
+  const base = { id: "p1", url: "https://example.com/", seconds: 60, browsers: ["ego-lite"] };
+  const seen: unknown[] = [];
+  const actions = [{ type: "type", selector: "#q", text: "김해온" }, { type: "press", key: "Enter" }];
+  await new Response(cliEventStream(stream({ ...base, actions }), "thread", "run", (s) => seen.push(s))).text();
+  expect(seen[0]).toEqual({ type: "page_request", request: { ...base, actions } });
+
+  const failed = await new Response(
+    cliEventStream(stream({ ...base, actions: [{ type: "eval", script: "x" }] }), "thread", "run"),
+  ).text();
+  expect(failed).toContain("RUN_ERROR");
+});

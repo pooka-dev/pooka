@@ -110,6 +110,8 @@ class WebSourceRead(BaseModel):
     reason: WebSourceReason | None = None
     # The browser tab handed to the user for a sign-in, so the next read reuses it.
     resume: tuple[UUID, int] | None = Field(default=None, exclude=True)
+    # How far a runner's approved browser actions got: `done`, and `failed` with `reason`.
+    actions: dict[str, int | str] | None = Field(default=None, exclude=True)
 
 
 class CliAccountStatus(BaseModel):

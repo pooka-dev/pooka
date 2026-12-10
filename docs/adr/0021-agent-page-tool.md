@@ -1,6 +1,6 @@
 # ADR 0021 · Claude Code의 승인형 페이지 읽기 도구
 
-2026-12-02 · 채택 · [ADR 0002](0002-subscription-cli-chat.md)의 "일반 채팅은 도구 없이 실행" 원칙에 예외 하나를 더한다 · 로그인 처리는 [ADR 0025](0025-user-browser-session.md)가 바꿨다
+2026-12-02 · 채택 · [ADR 0002](0002-subscription-cli-chat.md)의 "일반 채팅은 도구 없이 실행" 원칙에 예외 하나를 더한다 · 로그인 처리는 [ADR 0025](0025-user-browser-session.md)가 바꿨다 · 읽기만 하는 제한은 [ADR 0033](0033-runner-browser-actions.md)이 대체했다
 
 ## 맥락
 
@@ -61,3 +61,5 @@
 - **API:** 새 엔드포인트는 `POST /runtime/rooms/{room}/cli-runs/{run}/page-requests`(`{request, allow}`)이다. 실행 스트림에는 `page_request`, `page_request_closed`, `page_read` 이벤트가 추가된다.
 
 2026-12-02 추가: Codex 0.172 이상에도 같은 도구를 주고, 승인 카드에서 읽을 브라우저를 고르며, 승인한 호스트의 하위 도메인 이동을 허용한다. [ADR 0024](0024-codex-page-tool-and-browser-choice.md)
+
+2026-12-10 추가: 사용자가 승인하면 읽기 전에 클릭·입력·키·대기 동작을 할 수 있다. 입력값의 가명 토큰은 카드에 실제 값으로 보인 뒤 허용될 때만 되돌려 입력한다. [ADR 0033](0033-runner-browser-actions.md)

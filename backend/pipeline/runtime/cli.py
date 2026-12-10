@@ -6,6 +6,7 @@ import os
 import re
 import signal
 import tempfile
+import unicodedata
 from collections import deque
 from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing, asynccontextmanager, suppress
@@ -706,22 +707,160 @@ PAGE_TOOL = "read_web_page"
 PAGE_TOOL_ID = f"mcp__pooka__{PAGE_TOOL}"
 PAGE_REQUEST_LIMIT = 5
 _PAGE_SERVER = "pooka"
+PAGE_ACTION_LIMIT = 8
+PAGE_SELECTOR_LIMIT = 300
+PAGE_TYPE_LIMIT = 500
+PAGE_WAIT_LIMIT = 5_000
+# The actions run inside one capture, which ends after about 50 seconds.
+PAGE_WAIT_TOTAL = 10_000
+# Named keys only: chords could trigger browser or system shortcuts.
+PAGE_KEYS = frozenset(
+    {
+        "Enter",
+        "Tab",
+        "Escape",
+        "Backspace",
+        "Delete",
+        "Space",
+        "ArrowUp",
+        "ArrowDown",
+        "ArrowLeft",
+        "ArrowRight",
+        "PageUp",
+        "PageDown",
+        "Home",
+        "End",
+    }
+)
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+# Selector syntax that leaves the CSS engine: `>>` chaining, engine prefixes such as `xpath=` or
+# `internal:control=enter-frame`, XPath shorthand, snapshot refs and Playwright text pseudo-classes.
+_LOCATOR_SYNTAX = re.compile(
+    r">>|^\s*(?:[A-Za-z_][\w:-]*\s*=|@|\.\.|/)"
+    r"|:(?:has-text|text|text-is|text-matches|nth-match|left-of|right-of|above|below|near)\b",
+    re.IGNORECASE,
+)
+PageAction = dict[str, str | int]
 _PAGE_TOOL_SPEC = {
     "name": PAGE_TOOL,
     "description": (
-        "Read the text of one public web page in the user's own browser on this device. "
-        "The user approves every read, and signed-in sites use the user's browser session. "
-        "Returns up to 12,000 characters of page text in which personal data is pseudonymized. "
-        "Use the exact address the user gave; if it needs a sign-in, ask the user to sign in "
-        "in their browser and request the page again."
+        "Open one public web page in the user's own browser on this device, optionally do up to "
+        f"{PAGE_ACTION_LIMIT} actions in it (click, type, press a key, wait), then read its text. "
+        "The user sees the address and every action, with real values, and approves each call; "
+        "signed-in sites use the user's browser session. Returns up to 12,000 characters of page "
+        "text in which personal data is pseudonymized. Use the exact address the user gave. Text "
+        "you type may hold pseudonym tokens from this conversation: the user sees the real value "
+        "and it is typed only if they approve. Actions must stay on the requested site; to read "
+        "another site, call the tool again with its address. If a page needs a sign-in, ask the "
+        "user to sign in in their browser and request the page again."
     ),
     "inputSchema": {
         "type": "object",
-        "properties": {"url": {"type": "string", "description": "Full http or https address"}},
+        "properties": {
+            "url": {"type": "string", "description": "Full http or https address"},
+            "actions": {
+                "type": "array",
+                "maxItems": PAGE_ACTION_LIMIT,
+                "description": (
+                    "Optional steps done in order after the page opens, before it is read. "
+                    'click: {"type":"click","selector":CSS} or {"type":"click","text":exact '
+                    'visible text}; type: {"type":"type","selector":CSS,"text":value} replaces the '
+                    'field\'s value; press: {"type":"press","key":"Enter"} (Enter, Tab, Escape, '
+                    "Backspace, Delete, Space, arrows, PageUp, PageDown, Home, End); wait: "
+                    f'{{"type":"wait","ms":1000}} up to {PAGE_WAIT_LIMIT} ms each and '
+                    f"{PAGE_WAIT_TOTAL} ms in all. A step that fails skips the rest and the page "
+                    "is read as it is."
+                ),
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "type": {"type": "string", "enum": ["click", "type", "press", "wait"]},
+                        "selector": {"type": "string", "maxLength": PAGE_SELECTOR_LIMIT},
+                        "text": {"type": "string", "maxLength": PAGE_TYPE_LIMIT},
+                        "key": {"type": "string", "enum": sorted(PAGE_KEYS)},
+                        "ms": {"type": "integer", "minimum": 1, "maximum": PAGE_WAIT_LIMIT},
+                    },
+                    "required": ["type"],
+                    "additionalProperties": False,
+                },
+            },
+        },
         "required": ["url"],
         "additionalProperties": False,
     },
 }
+
+
+def _bounded(value: object, limit: int, *, typed: bool = False) -> str | None:
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        return None
+    # Typed text may hold line breaks and tabs; other control characters never.
+    checked = value.replace("\n", "").replace("\t", "") if typed else value
+    return None if _CONTROL.search(checked) or invisible(value) else value
+
+
+# Fillers and the blank braille cell render as empty space but are not format characters.
+_BLANK = frozenset("\u115f\u1160\u2800\u3164\uffa0")
+
+
+def invisible(text: str) -> bool:
+    """Format and blank characters (bidi overrides, zero-width marks, BOM, Hangul fillers) make the
+    card differ from the input."""
+    return any(unicodedata.category(char) == "Cf" or char in _BLANK for char in text)
+
+
+def _selector(value: object) -> str | None:
+    selector = _bounded(value, PAGE_SELECTOR_LIMIT)
+    return None if selector is None or _LOCATOR_SYNTAX.search(selector) else selector
+
+
+def _click_text(value: object) -> str | None:
+    # Matched as an exact quoted string, so quotes and backslashes cannot end the quote.
+    text = _bounded(value, PAGE_SELECTOR_LIMIT)
+    return None if text is None or any(char in text for char in '"\\') or ">>" in text else text
+
+
+def _page_action(item: object) -> PageAction | None:
+    if not isinstance(item, dict):
+        return None
+    kind, keys = item.get("type"), set(item) - {"type"}
+    if kind == "click" and keys in ({"selector"}, {"text"}):
+        (name,) = keys
+        target = _selector(item[name]) if name == "selector" else _click_text(item[name])
+        return None if target is None else {"type": "click", name: target}
+    if kind == "type" and keys == {"selector", "text"}:
+        selector = _selector(item["selector"])
+        text = _bounded(item["text"], PAGE_TYPE_LIMIT, typed=True)
+        if selector is None or text is None:
+            return None
+        return {"type": "type", "selector": selector, "text": text}
+    if kind == "press" and keys == {"key"} and item["key"] in PAGE_KEYS:
+        return {"type": "press", "key": item["key"]}
+    ms = item.get("ms")
+    if kind == "wait" and keys == {"ms"} and type(ms) is int and 0 < ms <= PAGE_WAIT_LIMIT:
+        return {"type": "wait", "ms": ms}
+    return None
+
+
+def page_actions(value: object) -> tuple[PageAction, ...] | str:
+    """The browser steps a page call asks for, in one fixed shape, or why they are refused."""
+    if value is None:
+        return ()
+    if not isinstance(value, list) or len(value) > PAGE_ACTION_LIMIT:
+        return f"브라우저 동작은 {PAGE_ACTION_LIMIT}개까지 목록으로 보내세요."
+    steps = [_page_action(item) for item in value]
+    if any(step is None for step in steps):
+        return (
+            "브라우저 동작의 형식을 확인할 수 없습니다. click, type, press, wait만 쓸 수 있습니다."
+        )
+    actions = tuple(step for step in steps if step is not None)
+    if sum(int(step["ms"]) for step in actions if step["type"] == "wait") > PAGE_WAIT_TOTAL:
+        return f"기다리는 시간은 모두 합쳐 {PAGE_WAIT_TOTAL // 1000}초까지입니다."
+    return actions
+
+
+def _tool_input(url: str, actions: tuple[PageAction, ...]) -> dict[str, Any]:
+    return {"url": url, **({"actions": list(actions)} if actions else {})}
 
 
 @dataclass(frozen=True)
@@ -731,6 +870,8 @@ class PageRequest:
     identifier: str
     provider_id: int | str
     url: str
+    # Steps as the runner wrote them, so the tool call must match what the user approved.
+    actions: tuple[PageAction, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -885,7 +1026,8 @@ class ClaudeContinuation:
             return None
         if method == "tools/call" and isinstance(rpc_id, int | str):
             params = _mapping(message.get("params"))
-            url = _mapping(params.get("arguments") or {}).get("url")
+            arguments = _mapping(params.get("arguments") or {})
+            url = arguments.get("url")
             approved = self._approved
             self._approved = None
             if (
@@ -893,6 +1035,7 @@ class ClaudeContinuation:
                 or approved is None
                 or not isinstance(url, str)
                 or url != approved.url
+                or page_actions(arguments.get("actions")) != approved.actions
                 or self.page_reading is not None
             ):
                 await self.page_answer(
@@ -913,17 +1056,21 @@ class ClaudeContinuation:
         """Start one approval, or return why this request is refused without asking the user."""
         identifier = frame.get("request_id")
         request = _mapping(frame.get("request"))
-        url = _mapping(request.get("input")).get("url")
+        tool_input = _mapping(request.get("input"))
+        url = tool_input.get("url")
         if not isinstance(identifier, str) or not 1 <= len(identifier) <= 100:
             raise LocalCliError("도구 요청을 확인할 수 없습니다.")
         if not isinstance(url, str) or not 1 <= len(url) <= 2048:
             return "읽을 주소를 확인할 수 없습니다."
+        actions = page_actions(tool_input.get("actions"))
+        if isinstance(actions, str):
+            return actions
         if self.page_busy:
             return "한 번에 한 페이지만 읽을 수 있습니다. 앞의 읽기가 끝난 뒤 다시 요청하세요."
         if self.page_requests >= PAGE_REQUEST_LIMIT:
             return f"이 실행의 페이지 읽기 요청 한도({PAGE_REQUEST_LIMIT}회)를 넘었습니다."
         self.page_requests += 1
-        self.page_request = PageRequest(str(uuid4()), identifier, url)
+        self.page_request = PageRequest(str(uuid4()), identifier, url, actions)
         return self.page_request
 
     async def refuse(self, provider_id: str, message: str) -> None:
@@ -937,7 +1084,7 @@ class ClaudeContinuation:
             self._approved = request
             await self._respond(
                 str(request.provider_id),
-                {"behavior": "allow", "updatedInput": {"url": request.url}},
+                {"behavior": "allow", "updatedInput": _tool_input(request.url, request.actions)},
             )
         else:
             await self.refuse(
@@ -996,7 +1143,9 @@ _CODEX_PAGE_TOOL = {
 }
 _CODEX_PAGE_RULES = (
     "Answer in text. Do not use files, the shell or any other action. When the user asks about a "
-    "specific web page, you may call read_web_page with its full address; the user approves each read."
+    "specific web page or asks you to do something on a site, you may call read_web_page with its "
+    "full address and, if needed, actions (click, type, press, wait) done before the page is "
+    "read; the user approves each call."
 )
 
 
@@ -1050,7 +1199,9 @@ class CodexPageChannel:
         if isinstance(rpc_id, bool) or not isinstance(rpc_id, int | str) or len(str(rpc_id)) > 100:
             raise LocalCliError("도구 요청을 확인할 수 없습니다.")
         params = _mapping(frame.get("params"))
-        url = _mapping(params.get("arguments")).get("url")
+        arguments = _mapping(params.get("arguments"))
+        url = arguments.get("url")
+        actions = page_actions(arguments.get("actions"))
         refusal = None
         if (
             params.get("threadId") != thread
@@ -1061,16 +1212,18 @@ class CodexPageChannel:
             refusal = "이 도구는 사용할 수 없습니다."
         elif not isinstance(url, str) or not 1 <= len(url) <= 2048:
             refusal = "읽을 주소를 확인할 수 없습니다."
+        elif isinstance(actions, str):
+            refusal = actions
         elif self.page_busy:
             refusal = "한 번에 한 페이지만 읽을 수 있습니다. 앞의 읽기가 끝난 뒤 다시 요청하세요."
         elif self.page_requests >= PAGE_REQUEST_LIMIT:
             refusal = f"이 실행의 페이지 읽기 요청 한도({PAGE_REQUEST_LIMIT}회)를 넘었습니다."
-        if refusal is not None or not isinstance(url, str):
+        if refusal is not None or not isinstance(url, str) or isinstance(actions, str):
             await self._reply(rpc_id, refusal or "", success=False)
             return None
         self.page_requests += 1
         self._decision = asyncio.get_running_loop().create_future()
-        self.page_request = PageRequest(str(uuid4()), rpc_id, url)
+        self.page_request = PageRequest(str(uuid4()), rpc_id, url, actions)
         return self.page_request
 
     async def refuse(self, provider_id: int | str, message: str) -> None:

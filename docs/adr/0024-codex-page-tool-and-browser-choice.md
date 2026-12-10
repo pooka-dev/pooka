@@ -1,6 +1,6 @@
 # ADR 0024 · Codex 페이지 읽기 도구와 읽을 브라우저 선택
 
-2026-12-02 · 채택 · [ADR 0021](0021-agent-page-tool.md)의 범위를 Codex로 넓히고 브라우저 선택과 이동 허용 범위를 바꾼다
+2026-12-02 · 채택 · [ADR 0021](0021-agent-page-tool.md)의 범위를 Codex로 넓히고 브라우저 선택과 이동 허용 범위를 바꾼다 · 읽기만 하는 제한은 [ADR 0033](0033-runner-browser-actions.md)이 대체했다
 
 ## 맥락
 
@@ -43,3 +43,5 @@
 - 이미 실행 중인 이전 버전의 Chrome 호스트에는 버전 보고가 없어 교체되지 않는다. POOKA Chrome 창을 한 번 닫으면 새 호스트로 바뀐다.
 
 [채팅방의 실행기](../specs/protected-runtime.md#채팅방의-실행기) · [디자인 시스템](../specs/design-system.md)
+
+2026-12-10 추가: Codex도 같은 도구의 `actions`로 승인된 브라우저 동작을 한 뒤 읽는다. [ADR 0033](0033-runner-browser-actions.md)

@@ -2389,5 +2389,60 @@ async function captureScopedScreenshot(page, input) {
   }
 }
 
-export { inspectPage, QUIET_PERMISSIONS };
+// A runner's approved steps, done in order on the page that is read next. `ops` adapts the browser
+// and every step receives the time left. The page must be on the approved site before each step,
+// so a redirect never receives a typed value; a failed step, a page off the site or a near deadline
+// skips the rest, and the page is still read so the runner sees where it stopped.
+function onSite(address, site) {
+  try {
+    const url = new URL(address);
+    if (url.protocol !== "https:" && (url.protocol !== "http:" || site?.secure === true)) return false;
+    const host = url.hostname.toLowerCase().replace(/\.$/, "").replace(/^www\./, "");
+    return typeof site?.host === "string" && site.host.length > 0 &&
+      (host === site.host || (site.subdomains === true && host.endsWith("." + site.host)));
+  } catch {
+    return false;
+  }
+}
+
+class OffSite extends Error {}
+
+async function runActions(ops, input) {
+  const actions = Array.isArray(input.actions) ? input.actions : [];
+  // Adapters call this with the address of the document that holds the target, in the same step
+  // that acts on it, so a navigation in between cannot move the input to another site.
+  const allowed = (address) => {
+    if (!onSite(address, input.site)) throw new OffSite("off_site");
+  };
+  // Keep time for the read that follows.
+  const until = (input.deadline ?? Date.now() + 45000) - 15000;
+  for (let index = 0; index < actions.length; index += 1) {
+    const left = until - Date.now();
+    if (left < 250) return { done: index, failed: index, reason: "timeout" };
+    const action = actions[index];
+    const budget = Math.min(5000, left);
+    try {
+      if (!onSite(await ops.url(), input.site)) return { done: index, failed: index, reason: "moved" };
+      if (action.type === "click" && typeof action.selector === "string") await ops.click(action.selector, budget, allowed);
+      else if (action.type === "click" && typeof action.text === "string") await ops.clickText(action.text, budget, allowed);
+      else if (action.type === "type") {
+        // Find the field first, then check the site again: a redirect may land while it waits.
+        await ops.resolve(action.selector, budget);
+        if (!onSite(await ops.url(), input.site)) return { done: index, failed: index, reason: "moved" };
+        await ops.fill(action.selector, action.text, 1000, allowed);
+      } else if (action.type === "press") await ops.press(action.key);
+      else if (action.type === "wait") await ops.wait(Math.min(budget, Math.max(0, Number(action.ms) || 0)));
+      else return { done: index, failed: index, reason: "not_done" };
+      await ops.settle(Math.max(1, Math.min(3000, until - Date.now()))).catch(() => {});
+    } catch (error) {
+      if (error instanceof OffSite) return { done: index, failed: index, reason: "moved" };
+      const timedOut = /time ?out|timed out/i.test(String(error?.message ?? error));
+      return { done: index, failed: index, reason: timedOut ? "timeout" : "not_done" };
+    }
+    if (!onSite(await ops.url(), input.site)) return { done: index + 1, failed: index, reason: "moved" };
+  }
+  return { done: actions.length };
+}
+
+export { inspectPage, QUIET_PERMISSIONS, runActions };
 

@@ -33,6 +33,7 @@ from app.services.protected_runtime.agent_pages import (
     address_problem,
     page_browsers,
     read_for_agent,
+    real_actions,
 )
 from app.services.protected_runtime.api_runners import TurnUsage, stream_api
 from app.services.protected_runtime.chat_models import CLI_MODELS
@@ -66,6 +67,7 @@ from pipeline.runtime import (
     ClaudeQuestion,
     ClaudeQuestionCancelled,
     LocalCliError,
+    PageAction,
     PageRead,
     PageRequest,
     PageRequestCancelled,
@@ -361,6 +363,8 @@ async def stream_cli(
                         yield event("start", **start, input_display_limited=True)
                     deadline = asyncio.get_running_loop().time() + _RUN_SECONDS
                     waiting: float | None = None
+                    # Approved steps with real values, kept on this device until the call runs.
+                    page_steps: dict[str, list[PageAction]] = {}
                     try:
                         output = (
                             runner(
@@ -428,9 +432,15 @@ async def stream_cli(
                                     yield event("page_request_closed", id=chunk.identifier)
                                     continue
                                 if isinstance(chunk, PageRequest) and live is not None:
-                                    if problem := address_problem(chunk.url, vault.mentions_token):
+                                    steps = real_actions(
+                                        chunk.actions, vault.restore, vault.mentions_token
+                                    )
+                                    problem = address_problem(chunk.url, vault.mentions_token) or (
+                                        steps if isinstance(steps, str) else None
+                                    )
+                                    if problem is not None or isinstance(steps, str):
                                         async with live.lock:
-                                            await live.channel.decide(chunk, False, problem)
+                                            await live.channel.decide(chunk, False, problem or "")
                                         track("agent_page_read", result="refused")
                                         yield event(
                                             "page_read",
@@ -438,10 +448,11 @@ async def stream_cli(
                                                 "id": chunk.identifier,
                                                 "url": chunk.url,
                                                 "status": "refused",
-                                                "message": problem,
+                                                "message": problem or "",
                                             },
                                         )
                                         continue
+                                    page_steps[chunk.identifier] = steps
                                     # The user's decision and the read do not count against the
                                     # run limit; the vault lives as long, within its cap.
                                     deadline += PAGE_APPROVAL_SECONDS + 5
@@ -457,6 +468,7 @@ async def stream_cli(
                                             "seconds": PAGE_APPROVAL_SECONDS,
                                             "browser": chosen,
                                             "browsers": installed,
+                                            **({"actions": steps} if steps else {}),
                                         },
                                     )
                                     continue
@@ -475,6 +487,7 @@ async def stream_cli(
                                         },
                                     )
                                     browser_choice = live.page_browsers.pop(chunk.identifier, None)
+                                    approved_steps = page_steps.pop(chunk.identifier, [])
                                     outcome = await read_for_agent(
                                         chunk.identifier,
                                         owner,
@@ -482,7 +495,9 @@ async def stream_cli(
                                         chunk.url,
                                         live.mask_page,
                                         browser_choice,
+                                        actions=approved_steps,
                                     )
+                                    already: int | None = 0
                                     for _ in range(PAGE_LOGIN_ATTEMPTS):
                                         # The runner's tool call waits while the user signs in,
                                         # only as long as the run's vault can still restore output
@@ -516,6 +531,11 @@ async def stream_cli(
                                                 "status": "reading",
                                             },
                                         )
+                                        # Steps that already ran are not done twice; the
+                                        # page is read as it is now.
+                                        if already == 0:
+                                            already = outcome.actions_done
+                                        repeat = approved_steps if already == 0 else []
                                         outcome = await read_for_agent(
                                             chunk.identifier,
                                             owner,
@@ -524,6 +544,10 @@ async def stream_cli(
                                             live.mask_page,
                                             browser_choice,
                                             outcome.resume,
+                                            actions=repeat,
+                                            not_repeated=(already, len(approved_steps))
+                                            if approved_steps and not repeat
+                                            else None,
                                         )
                                     async with live.lock:
                                         await live.channel.page_result(

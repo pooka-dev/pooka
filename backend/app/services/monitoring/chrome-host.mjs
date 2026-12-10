@@ -6,7 +6,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { inspectPage, QUIET_PERMISSIONS } from "./inspect-page.mjs";
+import { inspectPage, QUIET_PERMISSIONS, runActions } from "./inspect-page.mjs";
 
 const [profile, executablePath, version] = process.argv.slice(2);
 const require = createRequire(import.meta.url);
@@ -261,7 +261,8 @@ async function captureOnce(input) {
     await useChrome(visible && (waiting.size > 0 || userOpened));
     page = await context.newPage();
   }
-  const deadline = setTimeout(() => { void page?.close().catch(() => {}); }, 32000);
+  // Approved actions get the time the read leaves within this capture.
+  const deadline = setTimeout(() => { void page?.close().catch(() => {}); }, input.actions?.length ? 44000 : 32000);
   let quiet;
   try {
     if (input.space == null) {
@@ -272,7 +273,37 @@ async function captureOnce(input) {
       // After a sign-in a chat read opens the requested page in the same tab, then closes it.
       await page.goto(input.url, { waitUntil: "load", timeout: 15000 });
     }
+    // `css=` keeps a selector in the CSS engine; the host refuses `>>` chaining and engine prefixes.
+    // Each action checks its element's own document and then acts on that same handle, so a
+    // navigation in between makes the action fail instead of finding a match on the new page.
+    async function onHandle(locator, timeout, allowed, act) {
+      const handle = await locator.elementHandle({ timeout });
+      try {
+        const address = await handle.evaluate(
+          (element) => (element.isConnected && element.ownerDocument === document ? location.href : null),
+        );
+        if (address === null) throw new Error("Element is no longer in the page");
+        allowed(address);
+        await act(handle);
+      } finally { await handle.dispose().catch(() => {}); }
+    }
+    const acted = input.actions?.length
+      ? await runActions({
+          click: (selector, timeout, allowed) =>
+            onHandle(page.locator("css=" + selector), timeout, allowed, (handle) => handle.click({ timeout })),
+          clickText: (text, timeout, allowed) =>
+            onHandle(page.getByText(text, { exact: true }), timeout, allowed, (handle) => handle.click({ timeout })),
+          resolve: (selector, timeout) => page.locator("css=" + selector).waitFor({ state: "visible", timeout }),
+          fill: (selector, text, timeout, allowed) =>
+            onHandle(page.locator("css=" + selector), timeout, allowed, (handle) => handle.fill(text, { timeout })),
+          press: (key) => page.keyboard.press(key),
+          wait: (ms) => page.waitForTimeout(ms),
+          settle: (timeout) => page.waitForLoadState("load", { timeout }),
+          url: () => page.url(),
+        }, input)
+      : null;
     const result = await read(page, input);
+    if (acted) result.actions = acted;
     if (result.status === "WAITING_AUTH" || result.status === "WAITING_CAPTCHA") {
       if (input.space != null) {
         // Still not signed in: the same window stays with the user.

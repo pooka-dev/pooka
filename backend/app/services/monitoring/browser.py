@@ -41,6 +41,8 @@ class Capture:
     screenshot_error: bool = field(default=False, compare=False)
     # Set only by trusted in-process redaction (read_canvas), never from browser child JSON.
     pre_redacted: bool = field(default=False, compare=False)
+    # How far a chat read's approved actions got before the read: `done`, `failed`, `reason`.
+    actions: dict[str, int | str] | None = field(default=None, compare=False)
 
 
 # Seconds the adapter waits for the browser child before killing it. Part of the run lease.
@@ -48,6 +50,7 @@ CAPTURE_TIMEOUT = 50
 # The child gets its own deadline a little earlier, so it can report a timeout itself.
 _CHILD_MARGIN = 3
 _REASON = re.compile(r"[a-z][a-z0-9_]{0,31}")
+_ACTION_REASONS = frozenset({"not_done", "moved", "timeout"})
 _DIAGNOSTIC_TAIL = 2048
 # Addresses in error output keep their path; queries and fragments can hold account data.
 _QUERY = re.compile(r"(https?://[^\s?#\"']+)[?#][^\s\"']*")
@@ -92,6 +95,8 @@ async def capture_page(
     chat: bool = False,
     ego_profile: str | None = None,
     capture_screenshot: bool = False,
+    actions: list[dict[str, str | int]] | None = None,
+    site: dict[str, str | bool] | None = None,
 ) -> Capture:
     request = {
         "run": str(run_id),
@@ -104,6 +109,7 @@ async def capture_page(
         **({"mode": "chat"} if chat else {}),
         **({"profile": ego_profile} if ego_profile else {}),
         **({"captureScreenshot": True} if capture_screenshot and not chat else {}),
+        **({"actions": actions, "site": site} if chat and actions and site else {}),
     }
     if chrome_owner is not None:
         return await _chrome_request(chrome_owner, request, response_scope, skip_captcha)
@@ -112,7 +118,10 @@ async def capture_page(
         return Capture("BROWSER_MISSING")
     shared = Path(__file__).with_name("inspect-page.mjs").read_text(encoding="utf8")
     # ego-browser executes an inline script; the Chrome driver imports the same ES module.
-    shared = shared.rstrip().removesuffix("export { inspectPage, QUIET_PERMISSIONS };") + "\n"
+    shared = (
+        shared.rstrip().removesuffix("export { inspectPage, QUIET_PERMISSIONS, runActions };")
+        + "\n"
+    )
     script = Path(__file__).with_name("read-page.mjs").read_text(encoding="utf8")
     body = "const input = " + json.dumps(request) + ";\n" + shared + script
     return await _child((binary, "nodejs"), body, response_scope, skip_captcha)
@@ -135,6 +144,16 @@ async def _chrome_request(
     script = Path(__file__).with_name("chrome-client.mjs")
     body = json.dumps({**request, "profile": str(chrome.profile(owner)), "executable": executable})
     return await _child((node, str(script)), body, response_scope, skip_captcha)
+
+
+def _action_outcome(value: object) -> dict[str, int | str] | None:
+    if not isinstance(value, dict) or type(value.get("done")) is not int:
+        return None
+    outcome: dict[str, int | str] = {"done": max(0, min(value["done"], 64))}
+    failed, reason = value.get("failed"), value.get("reason")
+    if type(failed) is int and 0 <= failed < 64 and reason in _ACTION_REASONS:
+        outcome |= {"failed": failed, "reason": reason}
+    return outcome
 
 
 def _ensure_diagnostic_file() -> None:
@@ -228,7 +247,9 @@ async def _child(
                 if len(raw) <= 1_050_000 and raw.startswith(b"\x89PNG\r\n\x1a\n"):
                     return Capture("CANVAS_READY", image=raw)
         if status in {"WAITING_AUTH", "WAITING_CAPTCHA"} and type(result.get("space")) is int:
-            return Capture(status, space=result["space"])
+            return Capture(
+                status, space=result["space"], actions=_action_outcome(result.get("actions"))
+            )
         if (
             status == "COLLECTED"
             and isinstance(result.get("text"), str)
@@ -253,6 +274,7 @@ async def _child(
             return Capture(
                 "COLLECTED",
                 result["text"],
+                actions=_action_outcome(result.get("actions")),
                 truncated=result.get("truncated") is True,
                 final_url=final_url if isinstance(final_url, str) else None,
                 screenshot=screenshot_bytes,

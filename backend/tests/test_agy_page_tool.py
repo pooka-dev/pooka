@@ -522,3 +522,23 @@ async def test_the_doctor_keeps_only_a_confirmed_acp_check(monkeypatch) -> None:
     assert await doctor._agy_page_tool("/tmp/agy", "1.5.28") is True
     assert await doctor._agy_page_tool("/tmp/agy", "1.5.28") is True
     assert ready.await_count == 2
+
+
+def test_agy_is_offered_the_page_tool_without_browser_actions() -> None:
+    schema = agy_acp._AGY_PAGE_TOOL_SPEC["inputSchema"]
+    assert set(schema["properties"]) == {"url"} and schema["additionalProperties"] is False
+
+
+@pytest.mark.anyio
+async def test_a_call_with_browser_actions_is_refused_without_opening_the_browser(
+    tmp_path, chat_db, browser, state_root
+) -> None:
+    actions = [{"type": "type", "selector": "#q", "text": "x"}]
+    binary, _ = synthetic_agy(
+        tmp_path, [{"arguments": {"url": "https://example.com/events", "actions": actions}}]
+    )
+
+    seen = await run_agy(binary, chat_db, allow)
+
+    browser.assert_not_awaited()
+    assert "읽기만" in answer(seen) and seen[-1]["type"] == "done"

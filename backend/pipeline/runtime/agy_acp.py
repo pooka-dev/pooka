@@ -21,7 +21,6 @@ from uuid import uuid4
 
 from pipeline.runtime.cli import (
     _PAGE_SERVER,
-    _PAGE_TOOL_SPEC,
     MAX_OUTPUT,
     PAGE_REQUEST_LIMIT,
     PAGE_TOOL,
@@ -347,6 +346,8 @@ class AgyPageChannel:
             refusal = "이 도구는 사용할 수 없습니다."
         elif not isinstance(url, str) or not 1 <= len(url) <= 2048:
             refusal = "읽을 주소를 확인할 수 없습니다."
+        elif set(arguments) - {"url"}:
+            refusal = _NO_ACTIONS
         elif self.page_busy or self._granted:
             refusal = "한 번에 한 페이지만 읽을 수 있습니다. 앞의 읽기가 끝난 뒤 다시 요청하세요."
         elif self.page_requests >= PAGE_REQUEST_LIMIT:
@@ -412,6 +413,9 @@ class AgyPageChannel:
             await self.reply(rpc_id, "승인되지 않은 페이지 읽기입니다.", error=True)
             return None
         self._granted.remove(granted)
+        if granted.request is not None and set(arguments) - {"url"}:
+            await self.reply(rpc_id, _NO_ACTIONS, error=True)
+            return None
         if granted.request is None or not isinstance(url, str):
             await self.reply(rpc_id, granted.refusal or "이 도구는 사용할 수 없습니다.", error=True)
             return None
@@ -463,6 +467,29 @@ class AgyPageChannel:
             self._timer = None
         if self._decision is not None and not self._decision.done():
             self._decision.set_result((False, ""))
+
+
+# Antigravity CLI reads pages only: browser actions need the approval card that lists each step,
+# which this ACP path does not build, so agy is offered the tool without `actions`.
+_AGY_PAGE_TOOL_SPEC = {
+    "name": PAGE_TOOL,
+    "description": (
+        "Open one public web page in the user's own browser on this device and read its text. "
+        "The user sees the address and approves each call; signed-in sites use the user's browser "
+        "session. Returns up to 12,000 characters of page text in which personal data is "
+        "pseudonymized. Use the exact address the user gave. This tool cannot click or type. If a "
+        "page needs a sign-in, ask the user to sign in in their browser and request the page again."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {"url": {"type": "string", "description": "Full http or https address"}},
+        "required": ["url"],
+        "additionalProperties": False,
+    },
+}
+_NO_ACTIONS = (
+    "Antigravity CLI에서는 페이지를 읽기만 할 수 있습니다. 클릭이나 입력 없이 다시 요청하세요."
+)
 
 
 def _call_id(tool: dict[str, Any]) -> str | None:
@@ -551,7 +578,7 @@ class _Turn:
             await self.listener.send({"id": rpc_id, "result": result})
             return None
         if method == "tools/list":
-            await self.listener.send({"id": rpc_id, "result": {"tools": [_PAGE_TOOL_SPEC]}})
+            await self.listener.send({"id": rpc_id, "result": {"tools": [_AGY_PAGE_TOOL_SPEC]}})
             return None
         if method == "ping":
             await self.listener.send({"id": rpc_id, "result": {}})

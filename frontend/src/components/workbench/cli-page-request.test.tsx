@@ -96,3 +96,44 @@ it("lets the user finish signing in and read the page again, or continue without
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
   expect(JSON.parse(String(post.mock.calls[1]![1]?.body))).toEqual({ request: "p1", retry: false });
 });
+
+it("lists every action with the real values the site will receive before the user allows it", async () => {
+  const post = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(JSON.stringify({ decided: true }), { status: 200 }),
+  );
+  const decided = vi.fn();
+  render(
+    <CliPageRequest
+      request={{
+        id: "p2", url: "https://example.com/search", seconds: 60, browser: "ego-lite", browsers: ["ego-lite"],
+        actions: [
+          { type: "click", text: "로그인 버튼" },
+          { type: "type", selector: "#q", text: "김해온 일정" },
+          { type: "press", key: "Enter" },
+          { type: "wait", ms: 500 },
+        ],
+      }}
+      runner="Claude Code" endpoint={endpoint} disabled={false} onDecided={decided} />,
+  );
+
+  expect(screen.getByText("Claude Code가 이 페이지에서 동작한 뒤 읽으려 합니다")).toBeVisible();
+  const steps = screen.getByRole("list", { name: "실행할 브라우저 동작" });
+  expect([...steps.querySelectorAll("li")].map((item) => item.textContent)).toEqual([
+    "클릭: “로그인 버튼”",
+    "입력: #q ← 김해온 일정",
+    "키 누르기: Enter",
+    "기다리기: 500ms",
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "동작과 읽기 허용" }));
+  await waitFor(() => expect(decided).toHaveBeenCalled());
+  expect(JSON.parse(String(post.mock.calls[0]![1]?.body))).toEqual({ request: "p2", allow: true, browser: "ego-lite" });
+});
+
+it("shows how many approved actions ran before the read", () => {
+  render(<CliPageReads pages={[{
+    id: "p3", url: "https://example.com/search", status: "read", chars: 120, preview: "결과",
+    actions: { done: 1, total: 2 },
+  }]} />);
+
+  expect(screen.getByText("페이지 읽음 · 동작 1/2 · 120자")).toBeVisible();
+});

@@ -7,8 +7,36 @@ export type CliQuestionData = {
 };
 
 export type PageBrowser = "ego-lite" | "chrome";
-export type CliPageRequestData = { id: string; url: string; seconds: number; browser?: PageBrowser; browsers?: PageBrowser[] };
+/** A step the runner asks to do before the page is read; typed and clicked text holds real values. */
+export type PageAction =
+  | { type: "click"; selector: string }
+  | { type: "click"; text: string }
+  | { type: "type"; selector: string; text: string }
+  | { type: "press"; key: string }
+  | { type: "wait"; ms: number };
+export type CliPageRequestData = {
+  id: string;
+  url: string;
+  seconds: number;
+  browser?: PageBrowser;
+  browsers?: PageBrowser[];
+  actions?: PageAction[];
+};
 const isPageBrowser = (value: unknown): value is PageBrowser => value === "ego-lite" || value === "chrome";
+const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
+
+function pageAction(value: unknown): PageAction | null {
+  if (typeof value !== "object" || value === null) return null;
+  const step = value as Record<string, unknown>;
+  if (step.type === "click" && isText(step.selector)) return { type: "click", selector: step.selector };
+  if (step.type === "click" && isText(step.text)) return { type: "click", text: step.text };
+  if (step.type === "type" && isText(step.selector) && isText(step.text)) {
+    return { type: "type", selector: step.selector, text: step.text };
+  }
+  if (step.type === "press" && isText(step.key)) return { type: "press", key: step.key };
+  if (step.type === "wait" && typeof step.ms === "number") return { type: "wait", ms: step.ms };
+  return null;
+}
 
 export type CliPageReadData = {
   id: string;
@@ -23,6 +51,8 @@ export type CliPageReadData = {
   seconds?: number;
   browser?: PageBrowser;
   need?: "login" | "captcha";
+  /** How many of the approved actions ran before the read. */
+  actions?: { done: number; total: number };
 };
 
 const PAGE_STATUSES = new Set(["reading", "read", "login", "error", "refused"]);
@@ -109,6 +139,11 @@ export function cliEventStream(
             throw new Error("페이지 읽기 요청을 확인하지 못했습니다.");
           }
           const browsers = Array.isArray(request.browsers) ? request.browsers.filter(isPageBrowser) : [];
+          const actions = Array.isArray(request.actions) ? request.actions.map(pageAction) : [];
+          // The user approves exactly these steps; one the card cannot show is not approvable.
+          if (actions.some((step: PageAction | null) => step === null)) {
+            throw new Error("페이지 읽기 요청을 확인하지 못했습니다.");
+          }
           onStatus?.({
             type: "page_request",
             request: {
@@ -117,6 +152,7 @@ export function cliEventStream(
               seconds: request.seconds,
               ...(isPageBrowser(request.browser) ? { browser: request.browser } : {}),
               browsers,
+              ...(actions.length ? { actions: actions as PageAction[] } : {}),
             },
           });
           return;
@@ -143,6 +179,9 @@ export function cliEventStream(
               ...(page.waiting === true && typeof page.seconds === "number" ? { waiting: true, seconds: page.seconds } : {}),
               ...(isPageBrowser(page.browser) ? { browser: page.browser } : {}),
               ...(page.need === "login" || page.need === "captcha" ? { need: page.need } : {}),
+              ...(typeof page.actions?.done === "number" && typeof page.actions?.total === "number"
+                ? { actions: { done: page.actions.done, total: page.actions.total } }
+                : {}),
             },
           });
           return;
