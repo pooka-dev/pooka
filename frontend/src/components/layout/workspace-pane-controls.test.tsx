@@ -233,3 +233,30 @@ it("describes the grip's keyboard controls", async () => {
   const grip = await screen.findByRole("button", { name: "출처 패널 위치 이동" });
   expect(grip).toHaveAccessibleDescription(/arrow keys|화살표 키/);
 });
+
+it("does not open a second panel of a kind while the first keeps unsaved work", async () => {
+  function Documents() {
+    const [open, setOpen] = useState<string[]>([]);
+    return (
+      <>
+        {["첫 문서", "둘째 문서"].map((title) => (
+          <button key={title} type="button" onClick={() => setOpen((current) => [...current, title])}>{title}</button>
+        ))}
+        {open.map((title) => (
+          <ChatDetailPanel key={title} pane="document" title={title} closeLabel="닫기"
+            onClose={() => {
+              if (title === "첫 문서") return false;
+              setOpen((current) => current.filter((item) => item !== title));
+            }}>본문</ChatDetailPanel>
+        ))}
+      </>
+    );
+  }
+  render(<Documents />);
+  fireEvent.click(screen.getByRole("button", { name: "첫 문서" }));
+  const second = screen.getByRole("button", { name: "둘째 문서" });
+  second.focus();
+  fireEvent.click(second);
+  await waitFor(() => expect(screen.queryByRole("complementary", { name: "둘째 문서" })).toBeNull());
+  expect(screen.getByRole("complementary", { name: "첫 문서" })).toBeInTheDocument();
+});

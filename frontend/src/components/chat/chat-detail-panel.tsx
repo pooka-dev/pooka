@@ -38,7 +38,7 @@ export function returnPanelFocus(
 }
 
 /** One open panel per kind, so saved order and widths name a single pane. */
-const openPanes = new Map<WorkspacePaneKind, { replace: () => void }>();
+const openPanes = new Map<WorkspacePaneKind, { replace: () => void | boolean }>();
 
 interface ChatDetailPanelProps {
   /** Kind whose order and grid width are saved, such as `document` or `preview`. */
@@ -54,6 +54,11 @@ interface ChatDetailPanelProps {
   /** Control that takes focus on close when the opener has left the page, such as a button that replaced it. */
   returnFocus?: () => HTMLElement | null | undefined;
   onClose: () => void | boolean;
+  /**
+   * Called instead of `onClose` when a newer panel of the same kind replaces this one, so the
+   * owner can keep a draft. Return false, like `onClose`, to keep this panel open.
+   */
+  onReplace?: () => void | boolean;
   actions?: ReactNode;
   children: ReactNode;
 }
@@ -70,6 +75,7 @@ export function ChatDetailPanel({
   invoker,
   returnFocus,
   onClose,
+  onReplace,
   actions,
   children,
 }: ChatDetailPanelProps) {
@@ -126,14 +132,19 @@ export function ChatDetailPanel({
     requestAnimationFrame(() => returnPanelFocus(opener.current, returnFocus));
   }, [onClose, returnFocus]);
 
-  const latestClose = useRef(onClose);
+  const latest = useRef({ close, replace: onReplace ?? onClose });
   useLayoutEffect(() => {
-    latestClose.current = onClose;
+    latest.current = { close, replace: onReplace ?? onClose };
   });
-  // A newer panel of the same kind replaces this one; focus stays with the newer panel.
+  // A newer panel of the same kind replaces this one, through the same guard as closing it.
+  // If the earlier panel keeps unsaved work open, the newer one closes instead, so one pane per
+  // kind stays open and its saved width and order stay unambiguous.
   useLayoutEffect(() => {
-    openPanes.get(pane)?.replace();
-    const entry = { replace: () => latestClose.current() };
+    if (openPanes.get(pane)?.replace() === false) {
+      latest.current.close();
+      return;
+    }
+    const entry = { replace: () => latest.current.replace() };
     openPanes.set(pane, entry);
     return () => {
       if (openPanes.get(pane) === entry) openPanes.delete(pane);
