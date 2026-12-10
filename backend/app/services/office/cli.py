@@ -5,8 +5,10 @@ import contextlib
 import json
 import logging
 import os
+import re
 import shutil
 import signal
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -39,6 +41,24 @@ def resolve_binary(configured: str) -> str | None:
     if _LOCAL_BIN.is_file() and os.access(_LOCAL_BIN, os.X_OK):
         return str(_LOCAL_BIN)
     return None
+
+
+_VERSION = re.compile(r"v?(\d+(?:\.\d+){1,3}[\w.+-]*)")
+
+
+async def officecli_version(binary: str) -> str | None:
+    """The version officecli reports, read with the same fixed environment as real runs."""
+    with tempfile.TemporaryDirectory(prefix="officecli-version-") as tmp:
+        try:
+            result = await OfficeCli(binary, timeout=5.0, home=Path(tmp)).run(
+                ["--version"], cwd=Path(tmp)
+            )
+        except OfficeUnavailableError:
+            return None
+    if not result.ok:
+        return None
+    match = _VERSION.search(result.stdout.strip().splitlines()[0] if result.stdout.strip() else "")
+    return match[1][:40] if match else None
 
 
 @dataclass

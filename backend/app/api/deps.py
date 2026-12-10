@@ -324,3 +324,11 @@ def get_admin_service(db: DBSession) -> AdminService:
 
 
 AdminSvc = Annotated[AdminService, Depends(get_admin_service)]
+from app.services.document_tools import DocumentToolService
+
+
+def get_document_tool_service() -> DocumentToolService:
+    return DocumentToolService()
+
+
+DocumentToolSvc = Annotated[DocumentToolService, Depends(get_document_tool_service)]
