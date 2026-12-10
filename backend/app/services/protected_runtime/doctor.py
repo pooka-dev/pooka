@@ -33,17 +33,47 @@ from pipeline.runtime import LocalCliError, cli_environment
 from pipeline.runtime.cli import codex_efforts, codex_supports_fast, discover_cli_models
 
 # Live input and the page tool need the stream-json control protocol measured on 2.1.332.
-# Later releases qualify while they still advertise every flag that path sends.
+# Later stable releases qualify while their --help still lists, as options, everything that path sends.
 _CLAUDE_LIVE_INPUT_MINIMUM = (2, 1, 332)
-_CLAUDE_LIVE_INPUT_FLAGS = (
+_CLAUDE_LIVE_INPUT_OPTIONS = (
     "--input-format",
-    "--permission-prompt-tool",
     "--disallowedTools",
     "--mcp-config",
     "--strict-mcp-config",
     "--no-chrome",
     "--include-partial-messages",
+    "--permission-mode",
 )
+_HELP_OPTION = re.compile(r"^ {2}(?:-\w, )?(--[\w-]+)(?:, (--[\w-]+))?", re.MULTILINE)
+
+
+def _help_options(help_text: str) -> dict[str, str]:
+    """Each option named on its own `--help` line, with its whitespace-collapsed description."""
+    matches = list(_HELP_OPTION.finditer(help_text))
+    options: dict[str, str] = {}
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(help_text)
+        block = " ".join(help_text[match.start() : end].split())
+        for name in match.groups():
+            if name:
+                options[name] = block
+    return options
+
+
+def _claude_live_input_protocol(version: str, help_text: str) -> bool:
+    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?: \(Claude Code\))?", version.strip())
+    if not match or tuple(map(int, match.groups())) < _CLAUDE_LIVE_INPUT_MINIMUM:
+        return False
+    options = _help_options(help_text)
+    if any(flag not in options for flag in _CLAUDE_LIVE_INPUT_OPTIONS):
+        return False
+    if '"manual"' not in options["--permission-mode"]:
+        return False
+    # Newer releases route prompts with --permission-prompts; the host must stay the default.
+    if prompts := options.get("--permission-prompts"):
+        return 'default: "host"' in prompts
+    return "--permission-prompt-tool" in options
+
 
 _CATALOG = {
     "claude": ("Claude Code", "claude", "https://code.claude.com/docs/en/setup"),
@@ -434,10 +464,9 @@ async def _cli(
                 return base
             base.protocol = "ready"
             base.live_input = (
-                tuple(map(int, match.groups())) >= _CLAUDE_LIVE_INPUT_MINIMUM
-                and platform.system() == "Darwin"
+                platform.system() == "Darwin"
                 and platform.machine() == "arm64"
-                and all(flag in help_text for flag in _CLAUDE_LIVE_INPUT_FLAGS)
+                and _claude_live_input_protocol(version, help_text)
             )
             base.page_tool = base.live_input
             _, msg = await _probe(path, "auth", "status", engine=engine)

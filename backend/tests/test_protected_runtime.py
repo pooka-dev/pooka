@@ -44,6 +44,7 @@ from app.services.protected_runtime.models import CliTurn, RuntimePriority
 from app.services.protected_runtime.privacy import TOKEN, RestoredStream
 from pipeline.privacy import document
 from pipeline.privacy.normalization import strip_ignorable_with_offsets
+from pipeline.runtime import cli as runtime_cli
 
 
 @pytest.fixture(autouse=True)
@@ -712,6 +713,7 @@ assert '--no-session-persistence' in sys.argv and sys.argv[sys.argv.index('--too
 assert sys.argv[sys.argv.index('--model')+1]=='claude-opus-5-5'
 assert sys.argv[sys.argv.index('--effort')+1]=='high'
 assert sys.stdin.read()=='synthetic'
+print(json.dumps({'type':'system','subtype':'init','model':'claude-opus-5-5','tools':[]}))
 print(json.dumps({'type':'stream_event','event':{'type':'message_start','message':{'model':'claude-opus-5-5'}}}))
 print(json.dumps({'type':'stream_event','event':{'type':'content_block_delta','delta':{'type':'text_delta','text':'new'}}}))
 print(json.dumps({'type':'result','subtype':'success','result':'new'}))
@@ -779,39 +781,67 @@ async def test_cli_doctor_requires_subscriber_login_and_current_claude(monkeypat
     assert not (await doctor._cli("codex")).available
 
 
-_CLAUDE_BASE_FLAGS = (
-    "--effort --model --tools --strict-mcp-config --no-session-persistence --setting-sources"
-)
-_CLAUDE_LIVE_FLAGS = (
-    " --input-format --permission-prompt-tool --disallowedTools --mcp-config --no-chrome"
-    " --include-partial-messages"
-)
+def _claude_help(*, drop: str = "", described_only: str = "", prompts: str | None = "host") -> str:
+    options = [
+        "--effort <level>",
+        "--model <model>",
+        "--tools <tools...>",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        "--setting-sources <sources>",
+        "--input-format <format>",
+        "--disallowedTools, --disallowed-tools <tools...>",
+        "--mcp-config <configs...>",
+        "--no-chrome",
+        "--include-partial-messages",
+        '--permission-mode <mode>   Mode (choices: "acceptEdits", "manual",\n'
+        '                           "dontAsk", "plan")',
+    ]
+    if prompts is not None:
+        options.append(
+            '--permission-prompts <target>   "host" (the SDK host or --permission-prompt-tool)\n'
+            f'                                (choices: "host", "none", default: "{prompts}")'
+        )
+    lines = [f"  {option}" for option in options if not drop or not option.startswith(drop)]
+    if described_only:
+        lines.append(f"  --bare   Skips {described_only} and more")
+    return "Usage: claude [options]\n\nOptions:\n" + "\n".join(lines) + "\n"
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("version", "help_text", "system", "machine", "enabled"),
+    ("version", "help_text", "system", "enabled"),
     [
-        ("2.1.332", _CLAUDE_BASE_FLAGS + _CLAUDE_LIVE_FLAGS, "Darwin", "arm64", True),
-        ("2.1.339", _CLAUDE_BASE_FLAGS + _CLAUDE_LIVE_FLAGS, "Darwin", "arm64", True),
-        ("2.2.0", _CLAUDE_BASE_FLAGS + _CLAUDE_LIVE_FLAGS, "Darwin", "arm64", True),
-        ("2.1.331", _CLAUDE_BASE_FLAGS + _CLAUDE_LIVE_FLAGS, "Darwin", "arm64", False),
+        ("2.1.332", _claude_help(), "Darwin", True),
+        ("2.1.339 (Claude Code)", _claude_help(), "Darwin", True),
+        ("3.0.0", _claude_help(), "Darwin", True),
+        ("2.1.331", _claude_help(), "Darwin", False),
+        ("2.1.340-beta.1", _claude_help(), "Darwin", False),
+        # A flag named only inside another option's description does not count as offered.
         (
             "2.1.339",
-            _CLAUDE_BASE_FLAGS + _CLAUDE_LIVE_FLAGS.replace(" --permission-prompt-tool", ""),
+            _claude_help(drop="--mcp-config", described_only="--mcp-config"),
             "Darwin",
-            "arm64",
             False,
         ),
-        ("2.1.339", _CLAUDE_BASE_FLAGS + _CLAUDE_LIVE_FLAGS, "Linux", "x86_64", False),
+        ("2.1.339", _claude_help(prompts="none"), "Darwin", False),
+        # Before --permission-prompts existed the tool flag itself had to be listed.
+        ("2.1.332", _claude_help(prompts=None), "Darwin", False),
+        (
+            "2.1.332",
+            _claude_help(prompts=None) + "  --permission-prompt-tool <tool>\n",
+            "Darwin",
+            True,
+        ),
+        ("2.1.339", _claude_help(), "Linux", False),
     ],
 )
 async def test_claude_page_tool_follows_the_live_input_protocol_not_one_release(
-    monkeypatch, version, help_text, system, machine, enabled
+    monkeypatch, version, help_text, system, enabled
 ):
     monkeypatch.setattr(doctor, "resolve_cli", lambda command: "/tmp/" + command)
     monkeypatch.setattr(doctor.platform, "system", lambda: system)
-    monkeypatch.setattr(doctor.platform, "machine", lambda: machine)
+    monkeypatch.setattr(doctor.platform, "machine", lambda: "arm64")
     monkeypatch.setattr(
         doctor,
         "discover_cli_models",
@@ -828,6 +858,43 @@ async def test_claude_page_tool_follows_the_live_input_protocol_not_one_release(
     state = await doctor._cli("claude")
     assert state.available
     assert (state.live_input, state.page_tool) == (enabled, enabled)
+
+
+@pytest.mark.anyio
+async def test_claude_live_argv_only_uses_options_the_doctor_checks(monkeypatch):
+    sent: list[str] = []
+
+    def capture(binary, opts, cwd, **kwargs):
+        sent.extend(opts)
+        raise runtime_cli.LocalCliError("captured")
+
+    monkeypatch.setattr(runtime_cli, "open_cli_process", capture)
+    continuation = runtime_cli.ClaudeContinuation(page_tool=True)
+    with pytest.raises(runtime_cli.LocalCliError):
+        async for _ in runtime_cli.stream_claude_live(
+            "/tmp/claude",
+            "/tmp",
+            approved_text="x",
+            model="m",
+            effort="high",
+            continuation=continuation,
+        ):
+            pass
+    checked = set(doctor._CLAUDE_LIVE_INPUT_OPTIONS) | {
+        "--effort",
+        "--model",
+        "--tools",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        "--setting-sources",
+        "--permission-prompt-tool",
+        # Older print-mode options every supported release has.
+        "--print",
+        "--verbose",
+        "--output-format",
+        "--disable-slash-commands",
+    }
+    assert {item for item in sent if item.startswith("--")} <= checked
 
 
 def test_cli_environment_keeps_keychain_account_and_drops_app_secrets(monkeypatch):

@@ -1107,6 +1107,16 @@ def _user_input(approved_text: str) -> dict[str, Any]:
     }
 
 
+def _claude_tools(continuation: "ClaudeContinuation | None") -> set[str]:
+    """The only tools a run may report at init; a newer CLI adding a default tool fails closed."""
+    if continuation is None:
+        return set()
+    allowed = {"AskUserQuestion"}
+    if continuation.page_tool:
+        allowed.add(f"mcp__{_PAGE_SERVER}__read_web_page")
+    return allowed
+
+
 async def _claude(
     binary: str,
     cwd: str,
@@ -1187,6 +1197,7 @@ async def _claude(
             pieces: list[str] = []
             emitted = 0
             verified = False
+            tools_checked = False
             ready = False
             session = None
             accepted_model = model if model != "default" else None
@@ -1270,6 +1281,12 @@ async def _claude(
                     session = bound
                 if kind == "system" and frame.get("subtype") == "init":
                     verify(frame.get("model"))
+                    tools = frame.get("tools")
+                    if not isinstance(tools, list) or not set(tools) <= _claude_tools(continuation):
+                        raise LocalCliError(
+                            "Claude Code가 허용하지 않은 도구를 켜 실행을 중단했습니다."
+                        )
+                    tools_checked = True
                 if frame.get("type") == "assistant":
                     verify(_mapping(frame.get("message")).get("model"))
                     verified = True
@@ -1284,6 +1301,8 @@ async def _claude(
                             continue
                         if not verified:
                             raise LocalCliError("Claude 응답에서 모델 정보를 찾을 수 없습니다.")
+                        if not tools_checked:
+                            raise LocalCliError("Claude Code가 켠 도구를 확인하지 못했습니다.")
                         part = delta.get("text")
                         if not isinstance(part, str):
                             raise LocalCliError()
@@ -1293,7 +1312,12 @@ async def _claude(
                         pieces.append(part)
                         yield part
                 if frame.get("type") == "result":
-                    if frame.get("is_error") or frame.get("subtype") != "success" or not verified:
+                    if (
+                        frame.get("is_error")
+                        or frame.get("subtype") != "success"
+                        or not verified
+                        or not tools_checked
+                    ):
                         raise LocalCliError()
                     final = frame.get("result")
                     if not isinstance(final, str) or not final.startswith("".join(pieces)):
