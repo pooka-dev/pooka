@@ -30,9 +30,6 @@ import {
   KeyRound,
   type LucideIcon,
 } from "lucide-react";
-import { APP_NAME, ROUTES } from "@/lib/constants";
-import { GuardedLink } from "@/components/layout/guarded-link";
-import { BrandMark } from "@/components/layout/brand-mark";
 import { WorkspaceUtilities } from "./workspace-utilities";
 import { RoomListToggle, useRoomListShortcut } from "./room-list-toggle";
 import type { Conversation } from "@/types";
@@ -515,11 +512,6 @@ export function ConversationSidebar({ className, width, docked = true, compactMo
         compact && "border-workspace-divider border-r", visible && "flex", className)}>
       <div data-native-primary-toolbar data-workspace-toolbar="rooms"
         className={cn(styles.toolbar, "flex shrink-0 items-center gap-1 px-2")}>
-        <GuardedLink href={ROUTES.DASHBOARD} data-app-brand-link
-          className="focus-visible:outline-ring flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-heading focus-visible:outline-2">
-          <BrandMark className="size-[1.2em]" />
-          <span className="min-w-0 truncate">{APP_NAME}</span>
-        </GuardedLink>
         <div data-room-titlebar-actions className="ml-auto flex shrink-0 items-center gap-1">
           {newChatControl(newChat)}
           <RoomListToggle action={compact ? "close" : "collapse"} />
