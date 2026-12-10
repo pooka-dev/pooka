@@ -10,6 +10,10 @@
 | [사용 통계](analytics.ts) | `GET`·`PUT /api/workbench/analytics`, `POST /api/workbench/analytics/page-views` | 이 설치의 사용 가능 여부와 동의 상태 |
 | [CLI 계정 연결](cli-accounts.ts) | `/api/workbench/runtime/cli-accounts/{codex\|claude}/login`의 `GET`·`POST`·`DELETE`, Claude 코드 `POST …/login/code`, 연결 해제 `DELETE …/{engine}` | 로그인 상태(`idle`·`waiting`·`connected`·`failed`), 로그인 페이지 주소와 실패 이유 |
 | [실행기 기본 모델](default-models.ts) | `PUT /api/workbench/runtime/default-models/{engine}` (`{ model }`, `null`이면 자동) | 본문 없음(204) |
+| [문서 도구 점검](document-tools.ts) | `GET /api/workbench/runtime/document-tools` | `DocumentToolList` 전체 (`items`: OfficeCLI·kordoc·Archify의 `state`·`enabled`·`installed`·`version`·`setting`·`install_target`, `total`) |
+| [가명처리 확인](masking-preview.ts) | `POST /api/workbench/runtime/masking-preview` (`{ text }`, 4,000자까지) | 가명 문장 `masked`, `replacements`(가명·종류·원래 값·위치), `ner_enabled`, `limit` |
+| [기본 브라우저](desktop-setup.ts) | `PATCH /api/users/me` (`{ monitor_browser }`) | 저장한 사용자 프로필 |
+| [Chrome 업무 프로필 열기](browser-profiles.ts) | `POST /api/workbench/runtime/chrome-profile` | 열기 결과 |
 | [API 키 실행기 토큰 사용량](token-usage.ts) | `GET /api/workbench/runtime/token-usage`, 방별 `GET …/runtime/rooms/{room}/token-usage` | `TokenUsageList` 전체 (`items`: 실행기별 응답 수·입력·출력·합계·캐시 토큰, `total`) |
 
 | [장부 편집 요청](document-editor.ts) | 방의 XLSX 조회와 초안 생성 | 원문 셀·기준판·편집 리비전 또는 작업 응답 전체 |
