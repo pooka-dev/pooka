@@ -63,7 +63,20 @@ try {
     // After a sign-in a chat read opens the requested page in the same tab, then closes it.
     else if (input.mode === "chat") await beforeDeadline(page.goto(input.url), "timeout");
   }
+  // CSS selectors only: ego lite would read other prefixes such as text= or xpath= as locators.
+  const acted = input.actions?.length
+    ? await runActions({
+        click: (selector) => page.click("loc=css:" + selector, { timeout: 5000 }),
+        clickText: (text) => page.click("text=" + text, { timeout: 5000 }),
+        fill: (selector, text) => page.fill("loc=css:" + selector, text, { clearFirst: true, timeout: 5000 }),
+        press: (key) => page.keyboard.press(key),
+        wait: (ms) => page.waitForTimeout(ms),
+        settle: () => page.waitForLoadState("load", { timeout: 3000 }),
+        url: () => page.url(),
+      }, input)
+    : null;
   const result = await inspectPage(page, input);
+  if (acted) result.actions = acted;
   if (result.status === "WAITING_AUTH" || result.status === "WAITING_CAPTCHA") {
     // The user signs in with the site's own permission prompts.
     if (quietScript?.identifier)

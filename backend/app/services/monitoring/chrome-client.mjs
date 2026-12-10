@@ -29,7 +29,8 @@ async function call(channel, operation, payload) {
     });
     request.on("error", reject);
     const remaining = (payload.deadline ?? Date.now() + 35000) - Date.now();
-    request.setTimeout(Math.max(1000, Math.min(35000, remaining)), () => request.destroy(new Error("Browser request expired")));
+    const longest = payload.actions?.length ? 46000 : 35000;
+    request.setTimeout(Math.max(1000, Math.min(longest, remaining)), () => request.destroy(new Error("Browser request expired")));
     request.end(JSON.stringify(payload));
   });
 }

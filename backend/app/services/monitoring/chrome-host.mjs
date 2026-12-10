@@ -6,7 +6,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { inspectPage, QUIET_PERMISSIONS } from "./inspect-page.mjs";
+import { inspectPage, QUIET_PERMISSIONS, runActions } from "./inspect-page.mjs";
 
 const [profile, executablePath, version] = process.argv.slice(2);
 const require = createRequire(import.meta.url);
@@ -261,7 +261,8 @@ async function captureOnce(input) {
     await useChrome(visible && (waiting.size > 0 || userOpened));
     page = await context.newPage();
   }
-  const deadline = setTimeout(() => { void page?.close().catch(() => {}); }, 32000);
+  // Approved actions get the time the read leaves within this capture.
+  const deadline = setTimeout(() => { void page?.close().catch(() => {}); }, input.actions?.length ? 44000 : 32000);
   let quiet;
   try {
     if (input.space == null) {
@@ -272,7 +273,20 @@ async function captureOnce(input) {
       // After a sign-in a chat read opens the requested page in the same tab, then closes it.
       await page.goto(input.url, { waitUntil: "load", timeout: 15000 });
     }
+    // `css=` keeps a selector from being read as another Playwright selector engine.
+    const acted = input.actions?.length
+      ? await runActions({
+          click: (selector) => page.locator("css=" + selector).click({ timeout: 5000 }),
+          clickText: (text) => page.getByText(text).click({ timeout: 5000 }),
+          fill: (selector, text) => page.locator("css=" + selector).fill(text, { timeout: 5000 }),
+          press: (key) => page.keyboard.press(key),
+          wait: (ms) => page.waitForTimeout(ms),
+          settle: () => page.waitForLoadState("load", { timeout: 3000 }),
+          url: () => page.url(),
+        }, input)
+      : null;
     const result = await read(page, input);
+    if (acted) result.actions = acted;
     if (result.status === "WAITING_AUTH" || result.status === "WAITING_CAPTCHA") {
       if (input.space != null) {
         // Still not signed in: the same window stays with the user.

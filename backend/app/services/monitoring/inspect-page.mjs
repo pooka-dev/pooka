@@ -2389,5 +2389,43 @@ async function captureScopedScreenshot(page, input) {
   }
 }
 
-export { inspectPage, QUIET_PERMISSIONS };
+// A runner's approved steps, done in order on the page that is read next. `ops` adapts the browser.
+// A failed step, a page that left the requested site or a near deadline skips the rest, and the
+// page is still read so the runner sees where it stopped.
+function onSite(address, site) {
+  try {
+    const url = new URL(address);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return false;
+    const host = url.hostname.toLowerCase().replace(/\.$/, "").replace(/^www\./, "");
+    return host === site.host || (site.subdomains === true && host.endsWith("." + site.host));
+  } catch {
+    return false;
+  }
+}
+
+async function runActions(ops, input) {
+  const actions = Array.isArray(input.actions) ? input.actions : [];
+  // Keep time for the read that follows.
+  const until = (input.deadline ?? Date.now() + 45000) - 15000;
+  for (let index = 0; index < actions.length; index += 1) {
+    if (Date.now() > until) return { done: index, failed: index, reason: "timeout" };
+    const action = actions[index];
+    try {
+      if (action.type === "click" && typeof action.selector === "string") await ops.click(action.selector);
+      else if (action.type === "click" && typeof action.text === "string") await ops.clickText(action.text);
+      else if (action.type === "type") await ops.fill(action.selector, action.text);
+      else if (action.type === "press") await ops.press(action.key);
+      else if (action.type === "wait") await ops.wait(Math.min(5000, Math.max(0, Number(action.ms) || 0)));
+      else return { done: index, failed: index, reason: "not_done" };
+      await ops.settle().catch(() => {});
+    } catch (error) {
+      const timedOut = /time ?out|timed out/i.test(String(error?.message ?? error));
+      return { done: index, failed: index, reason: timedOut ? "timeout" : "not_done" };
+    }
+    if (!onSite(await ops.url(), input.site ?? {})) return { done: index + 1, failed: index, reason: "moved" };
+  }
+  return { done: actions.length };
+}
+
+export { inspectPage, QUIET_PERMISSIONS, runActions };
 

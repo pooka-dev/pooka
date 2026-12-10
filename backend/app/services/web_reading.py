@@ -145,12 +145,16 @@ class WebReadingService:
         stay_on_host: bool = False,
         browser: MonitorBrowser | None = None,
         resume: tuple[UUID, int] | None = None,
+        actions: list[dict[str, str | int]] | None = None,
     ) -> WebSourceRead:
-        """Read one page in `browser`, or the user's chosen browser.
+        """Read one page in `browser`, or the user's chosen browser, after the approved `actions`.
 
-        With `stay_on_host`, a page that moved to another host is not used.
+        With `stay_on_host`, a page that moved to another host is not used. Actions stop once
+        the page leaves the requested site.
         """
         target = await _checked_public(url)
+        host = checked_url(target)[1]
+        site = {"host": _site(host), "subdomains": _site(host) not in _SHARED_HOSTS}
         if owner in _READING:
             raise ValidationError(message="다른 페이지를 읽는 중입니다. 잠시 후 다시 시도하세요.")
         _READING.add(owner)
@@ -165,6 +169,8 @@ class WebReadingService:
                 chat=True,
                 chrome_owner=owner if browser == "chrome" else None,
                 ego_profile=await ego_profile(self.db, owner) if browser == "ego-lite" else None,
+                actions=actions,
+                site=site if actions else None,
             )
         finally:
             _READING.discard(owner)
@@ -188,4 +194,5 @@ class WebReadingService:
             truncated=capture.truncated,
             reason=reason if status == "BROWSER_ERROR" else None,
             resume=(run, capture.space) if capture.space is not None else None,
+            actions=capture.actions if status == "COLLECTED" else None,
         )

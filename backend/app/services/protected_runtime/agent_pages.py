@@ -1,4 +1,4 @@
-"""Pages a Claude Code or Codex run asks to read, after the user approves each one.
+"""Pages a Claude Code or Codex run asks to open, act on and read, after the user approves each one.
 
 Only pseudonymized page text goes back to the runner. Browser sessions, cookies and the original
 text stay on this device, and the text is not added to the room's saved prompt.
@@ -18,6 +18,7 @@ from app.core.exceptions import ValidationError
 from app.db.session import get_db_context
 from app.schemas.monitor import MonitorBrowser
 from app.services.protected_runtime.privacy import ProtectionError
+from pipeline.runtime import PageAction
 
 PAGE_TEXT_LIMIT = 12_000
 PAGE_APPROVAL_SECONDS = 60
@@ -64,6 +65,56 @@ def address_problem(url: str, issued: Callable[[str], bool] = lambda _: False) -
     return None
 
 
+def real_actions(
+    actions: tuple[PageAction, ...], restore: Callable[[str], str], issued: Callable[[str], bool]
+) -> list[PageAction] | str:
+    """The steps with this run's tokens restored to real values, or why they are refused.
+
+    The approval card shows these values, and only an approved call types or clicks them.
+    Selectors are never restored: a token there would reach the page as markup, not as typed text.
+    """
+    steps: list[PageAction] = []
+    for step in actions:
+        selector = step.get("selector")
+        if isinstance(selector, str) and (_TOKEN.search(selector) or issued(selector)):
+            return "브라우저 동작의 선택자에 가명처리된 값이 있어 실행할 수 없습니다."
+        text = step.get("text")
+        if isinstance(text, str):
+            try:
+                step = {**step, "text": restore(text)}
+            except ProtectionError:
+                return (
+                    "브라우저 동작에 이 실행에서 확인할 수 없는 가명 값이 있어 실행할 수 없습니다."
+                )
+            if len(str(step["text"])) > 2_000:
+                return "브라우저 동작의 글자가 너무 깁니다."
+        steps.append(step)
+    return steps
+
+
+_ACTION_REASON = {
+    "moved": "the page left the requested site",
+    "timeout": "time ran out",
+}
+
+
+def _action_note(actions: list[PageAction], outcome: dict[str, Any] | None) -> str:
+    """What the runner learns about the steps; never the real values typed."""
+    if not actions:
+        return ""
+    if outcome is None:
+        return f" after {len(actions)} requested actions (the browser did not report them)"
+    note = f" after {outcome.get('done', 0)} of {len(actions)} requested actions"
+    failed = outcome.get("failed")
+    if isinstance(failed, int) and 0 <= failed < len(actions):
+        reason = _ACTION_REASON.get(str(outcome.get("reason")), "it could not be done")
+        note += (
+            f"; action {failed + 1} ({actions[failed]['type']}) stopped because {reason}, "
+            "so the later ones were skipped"
+        )
+    return note
+
+
 def _failure(identifier: str, url: str, status: str, message: str) -> PageOutcome:
     return PageOutcome(
         text=message,
@@ -98,8 +149,10 @@ async def read_for_agent(
     mask: Any,
     browser: MonitorBrowser | None = None,
     resume: tuple[UUID, int] | None = None,
+    actions: list[PageAction] | None = None,
 ) -> PageOutcome:
-    """Read once in the user's browser and pseudonymize the text with the run's vault.
+    """Open the page once in the user's browser, do the approved steps, then read it and
+    pseudonymize the text with the run's vault.
 
     Every runner reads through the same per-user browser profile, so one sign-in serves all.
     """
@@ -108,7 +161,13 @@ async def read_for_agent(
     try:
         async with get_db_context() as db:
             result = await WebReadingService(db).read(
-                room, owner, url, stay_on_host=True, browser=browser, resume=resume
+                room,
+                owner,
+                url,
+                stay_on_host=True,
+                browser=browser,
+                resume=resume,
+                actions=actions or None,
             )
     except ValidationError as exc:
         return _failure(identifier, url, "error", exc.message)
@@ -152,9 +211,11 @@ async def read_for_agent(
             "페이지의 개인정보 검사를 마치지 못해 내용을 보내지 않았습니다.",
         )
     note = ", first 12,000 characters" if cut else ""
+    steps = _action_note(actions or [], result.actions)
+    done = result.actions.get("done") if result.actions else 0
     return PageOutcome(
         text=(
-            f"Text of {url}, read in the user's browser on their device "
+            f"Text of {url}{steps}, read in the user's browser on their device "
             f"(personal data is pseudonymized{note}):\n\n{masked}"
         ),
         error=False,
@@ -165,5 +226,6 @@ async def read_for_agent(
             "chars": len(masked),
             "truncated": cut,
             "preview": masked,
+            **({"actions": {"done": done, "total": len(actions)}} if actions else {}),
         },
     )

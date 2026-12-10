@@ -3,8 +3,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { StatusWidget, type StatusTone } from "@/components/chat/status-widget";
 import { Button } from "@/components/ui/button";
-import type { CliPageReadData, CliPageRequestData, PageBrowser } from "@/lib/cli-agui";
-import { useWorkspaceText } from "@/lib/workspace-copy";
+import type { CliPageReadData, CliPageRequestData, PageAction, PageBrowser } from "@/lib/cli-agui";
+import { useWorkspaceText, type WorkspaceText } from "@/lib/workspace-copy";
 
 function host(url: string) {
   try {
@@ -15,6 +15,30 @@ function host(url: string) {
 }
 
 const BROWSER_LABEL: Record<PageBrowser, string> = { "ego-lite": "ego lite", chrome: "Chrome" };
+
+function actionLabel(ui: WorkspaceText, step: PageAction) {
+  switch (step.type) {
+    case "click":
+      return "selector" in step ? ui("클릭: {0}", [step.selector]) : ui("클릭: “{0}”", [step.text]);
+    case "type":
+      return ui("입력: {0} ← {1}", [step.selector, step.text]);
+    case "press":
+      return ui("키 누르기: {0}", [step.key]);
+    case "wait":
+      return ui("기다리기: {0}ms", [step.ms]);
+  }
+}
+
+/** The steps exactly as they will run, with the real values that will reach the site. */
+function PageActions({ actions }: { actions: PageAction[] }) {
+  const ui = useWorkspaceText();
+  return (
+    <ol aria-label={ui("실행할 브라우저 동작")}
+      className="text-meta bg-muted w-full list-decimal space-y-0.5 rounded-md py-1 pr-2 pl-6 font-mono wrap-anywhere whitespace-pre-wrap">
+      {actions.map((step, index) => <li key={index}>{actionLabel(ui, step)}</li>)}
+    </ol>
+  );
+}
 
 /**
  * Asks the user before a runner reads a page. Focus stays in the composer until they act.
@@ -71,14 +95,21 @@ export function CliPageRequest({ request, runner, endpoint, disabled, onDecided 
     }
   }
 
+  const actions = request.actions ?? [];
   return (
-    <StatusWidget kind="page-request" tone="attention" title={ui("{0}가 이 페이지를 읽으려 합니다", [runner])}
+    <StatusWidget kind="page-request" tone="attention"
+      title={actions.length
+        ? ui("{0}가 이 페이지에서 동작한 뒤 읽으려 합니다", [runner])
+        : ui("{0}가 이 페이지를 읽으려 합니다", [runner])}
       meta={browser && choices.length < 2
         ? ui("{0} · 한 번만 읽기", [BROWSER_LABEL[browser]])
         : ui("내 브라우저 · 한 번만 읽기")}
-      detail={ui("허용하면 이 기기의 브라우저에서 한 번 읽고, 개인정보를 가명처리한 본문 앞 12,000자만 보냅니다. {0}초 안에 답하지 않으면 읽지 않습니다.", [request.seconds])}
+      detail={actions.length
+        ? ui("허용하면 이 기기의 브라우저에서 아래 동작을 순서대로 한 뒤 한 번 읽습니다. 입력과 클릭에는 보이는 실제 값이 그대로 쓰여 이 사이트에 전달됩니다. 모델에는 개인정보를 가명처리한 본문 앞 12,000자만 보냅니다. {0}초 안에 답하지 않으면 하지 않습니다.", [request.seconds])
+        : ui("허용하면 이 기기의 브라우저에서 한 번 읽고, 개인정보를 가명처리한 본문 앞 12,000자만 보냅니다. {0}초 안에 답하지 않으면 읽지 않습니다.", [request.seconds])}
       code={request.url}
       action={<>
+        {actions.length > 0 && <PageActions actions={actions} />}
         {choices.length > 1 && (
           <label htmlFor={selectId} className="text-meta flex items-center gap-1">
             {ui("읽을 브라우저")}
@@ -90,7 +121,7 @@ export function CliPageRequest({ request, runner, endpoint, disabled, onDecided 
           </label>
         )}
         <Button type="button" size="compact" disabled={disabled || waiting} onClick={() => void decide(true)}>
-          {ui("읽기 허용")}
+          {actions.length ? ui("동작과 읽기 허용") : ui("읽기 허용")}
         </Button>
         <Button type="button" size="compact" variant="outline" disabled={disabled || waiting}
           onClick={() => void decide(false)}>{ui("거부")}</Button>
@@ -165,9 +196,10 @@ export function CliPageReads({ pages, loginEndpoint, disabled = false }: {
         if (page.waiting) return <PageLogin key={page.id} page={page} endpoint={loginEndpoint} disabled={disabled} />;
         const { tone, title } = outcome[page.status];
         const size = page.chars === undefined ? "" : ui(page.truncated ? "{0}자 · 앞부분만" : "{0}자", [page.chars]);
+        const steps = page.actions ? ui("동작 {0}/{1}", [page.actions.done, page.actions.total]) : "";
         return (
           <StatusWidget key={page.id} kind={`page-${page.status}`} tone={tone}
-            title={[ui(title), size].filter(Boolean).join(" · ")}
+            title={[ui(title), steps, size].filter(Boolean).join(" · ")}
             meta={host(page.url)} detail={page.message ? ui(page.message) : undefined}
             action={page.preview ? (
               <details className="text-meta w-full">
