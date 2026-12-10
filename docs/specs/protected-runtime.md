@@ -159,7 +159,7 @@ pooka 백엔드와 독립 설치용 `pooka-pipeline-privacy`는 `regex`를 직�
 - 한 발췌의 탐지 구간이 8,192개를 넘거나 새 국소 비교가 8,192회를 넘으면 처리를 중단한다. 숫자와 제외 문자가 번갈아 있는 16,000자 합성 입력에서 국소 비교 한도로 차단됐다. 제외 문자가 12,000자 안팎으로 연속되어 CLI 입력에서 안전한 분할점을 찾지 못하면 전송을 중단한다.
 - 원문과 정규화 토큰 창을 함께 추론하면 준비 시간이 늘어난다. 고정 한국어 NER에서 매 줄에 U+FFA0가 있는 12,000자 합성 문장은 1.5초 준비 제한에 도달해 발신을 중단했다.
 - 원문과 정규화 본문의 한국어 NER 탐지 범위를 합칠 때, 인명과 한글 채움 문자로만 구분된 공개 단어의 일부도 가려질 수 있다. 고정 모델은 합성 입력 `김민수ㅤCorp 발표`에서 이름과 U+3164에 이어 `Cor`까지 가렸다. 합성 XLSX 셀의 `김ﾠ민수에게`에서는 이름에 붙은 조사까지 가려졌다.
-- 편집 리비전의 `현재 값`이나 열 머리글 힌트처럼 앱 문구와 사용자 값이 합쳐진 대상 설명은 글자가 남으므로 `review-and-consent` 대상이다. 앱 문구의 출처를 확인해 이 검토를 줄이는 방법은 후속 과제다.
+- 편집 리비전의 `현재 값`과 허용 목록(`FIELD_LABELS`) 열 머리글 힌트는 앱이 생성한 구조(`TargetField`)로 출처를 분리해 전달한다. 허용 목록에 속한 머리글과 ` · 현재 값: ` 구분자는 잔여 자유문 판정에서 제외하고, 사용자가 편집한 셀 값 자체만 검사한다. 허용 목록 밖 머리글이나 평문 문자열 호출자는 기존과 동일하게 자유문 전체를 검사한다.
 - 보호 헤더로 인식된 한컴 근거 열의 값, 이전 방 사전 항목과 추가 가림 표현이 제외 문자로만 구성되면 금고를 열 수 없어 해당 문서 실행을 중단한다. 한컴의 보호 용어는 출처 문서 전체에서 수집하므로 해당 셀의 발췌 선택만 해제해도 차단은 계속된다. 저장한 Excel 헤더가 채움 문자로 바뀌는 경우에는 헤더 변경 검사에서 먼저 차단한다. 실패한 미리보기는 새 승인 ID를 발급하지 않고, 실행권을 얻은 기기 내 직접 실행이 금고에서 실패하면 `FAILED`가 된다. 업로드와 직전 확정본은 보존한다. [복구 정책](../adr/0004-outbound-privacy-boundary.md#빈-보호값에서의-복구)
 
 ### 선택형 한국어 CPU NER
@@ -171,13 +171,15 @@ uv sync --directory backend --extra korean-ner
 uv run --directory backend --extra korean-ner pooka cmd install-korean-ner
 ```
 
-개별 진단용 폴더에는 `--destination <폴더>`로 설치할 수 있다. 이 경우 명령이 출력하는 `DOCUMENT_NER_MANIFEST`와 `DOCUMENT_NER_MANIFEST_SHA256`으로 해당 프로필을 선택한다. ONNX Runtime과 Rust 토크나이저만 필요하다. 첫 보호 요청 때 모델을 로드하고 256토큰 창과 32토큰 중첩으로 처리한다. 5분 유휴 후 세션 참조를 해제한다. 선택한 파일이 손상되거나 필수 라이브러리가 빠지면 전송을 차단한다.
+개별 진단용 폴더에는 `--destination <폴더>`로 설치할 수 있다. 이 경우 명령이 출력하는 `DOCUMENT_NER_MANIFEST`와 `DOCUMENT_NER_MANIFEST_SHA256`으로 해당 프로필을 선택한다. ONNX Runtime과 Rust 토크나이저만 필요하다. 첫 보호 요청 때 격리된 오프라인 자식 프로세스(`ner_worker.py`, `sys.addaudithook`으로 네트워크 소켓 차단, `ORT_DISABLE_TELEMETRY=1` 강제)의 주 스레드에서 모델을 로드하고 256토큰 창과 32토큰 중첩으로 처리한다. 5분 유휴 후 자식 프로세스를 종료해 OS가 ONNX Runtime·NumPy·토크나이저 메모리를 전량 회수한다. 선택한 파일이 손상되거나 필수 라이브러리가 빠지면 전송을 차단한다.
 
 NER은 원문을 검사한 다음 공용 금고와 같은 제외 문자 집합을 뺀 본문의 토큰 창 중 그 문자가 있던 위치를 포함하거나 맞닿은 창을 다시 검사한다. 모델 입력 배열이 동일한 창의 분류 결과는 발췌별로 최대 64개까지 재사용한다. 두 검사 결과를 원문 Unicode 코드 포인트 좌표로 합치고 실제 일치 범위 내부의 제외 문자도 함께 가린다. 범위 양끝 바깥의 제외 문자는 보존한다.
 
-번들 CPU NER와 RapidOCR의 ONNX Runtime 텔레메트리를 끄기 위해 데스크톱 사이드카와 OCR 작업자의 시작 환경에 `ORT_DISABLE_TELEMETRY=1`을 강제한다. Python 사이드카와 NER·OCR 진입점도 ONNX Runtime을 불러오기 전에 같은 값을 강제한다. macOS 소스에서 NER·OCR을 실행해 기기 식별자·이벤트 저장소 생성과 텔레메트리 발신 시도가 0건임을 확인했다. macOS arm64 개발 DMG 검증에서 런처 설정 재현은 사이드카에 `1`을 전달했고 ORT 저장소는 0건이었다. 같은 설치본에서 Python 가드만 확인하는 DOCX 왕복은 사이드카에 변수를 전달하지 않은 경우와 문자열 `0`을 전달한 경우 각각 저장소 0건을 기록했다. 배포 서명·공증 후보와 Windows는 출시 후보 인수에서 확인한다. [macOS 번들 검증](../desktop-office-reacceptance.md#b1-반영-arm64-dmg) · [출시 인수](../desktop-release.md)
+번들 CPU NER와 RapidOCR의 ONNX Runtime 텔레메트리를 끄기 위해 데스크톱 사이드카와 NER·OCR 작업자의 시작 환경에 `ORT_DISABLE_TELEMETRY=1`을 강제한다. Python 사이드카와 NER·OCR 진입점도 ONNX Runtime을 불러오기 전에 같은 값을 강제한다. macOS 소스에서 NER·OCR을 실행해 기기 식별자·이벤트 저장소 생성과 텔레메트리 발신 시도가 0건임을 확인했다. macOS arm64 개발 DMG 검증에서 런처 설정 재현은 사이드카에 `1`을 전달했고 ORT 저장소는 0건이었다. 같은 설치본에서 Python 가드만 확인하는 DOCX 왕복은 사이드카에 변수를 전달하지 않은 경우와 문자열 `0`을 전달한 경우 각각 저장소 0건을 기록했다. 배포 서명·공증 후보와 Windows는 출시 후보 인수에서 확인한다. [macOS 번들 검증](../desktop-office-reacceptance.md#b1-반영-arm64-dmg) · [출시 인수](../desktop-release.md)
 
-CPU NER의 ONNX Runtime 로드는 `ner._load` 한 곳에 있다. Office의 프로필 사전 확인(`ensure_ner_profile`)과 본문 탐지(`ner_spans`)는 같은 로더를 사용한다. 제외 문자 제거 전후의 토큰 창도 같은 세션을 사용한다. RapidOCR는 검사기 부모가 만든 제한된 환경으로 작업자를 실행하고, 작업자는 ONNX Runtime 및 RapidOCR를 가져오기 전에 값을 다시 강제한다. OCR 사용 가능 여부의 `find_spec`는 모듈을 로드하지 않는다.
+CPU NER의 기본 추론은 `ner_worker.py` 자식 프로세스를 통해 격리 실행하며, 테스트 등에서 `ner._load`가 대체된 경우에만 동일 프로세스 로더로 폴백한다. Office의 프로필 사전 확인(`ensure_ner_profile`)과 본문 탐지(`ner_spans`)는 같은 프로필 검증을 사용한다. 제외 문자 제거 전후의 토큰 창도 같은 세션을 사용한다. RapidOCR는 검사기 부모가 만든 제한된 환경으로 작업자를 실행하고, 작업자는 ONNX Runtime 및 RapidOCR를 가져오기 전에 값을 다시 강제한다. OCR 사용 가능 여부의 `find_spec`는 모듈을 로드하지 않는다.
+
+예약된 자유 프롬프트(`task.kind = "prompt"`)가 외부 CLI(`claude`, `codex`, `agy`)로 나갈 때도 같은 `DocumentVault`·방 사전·NER 탐지를 적용한다. 프롬프트 본문과 첨부 파일명·내용·웹 스냅샷을 각각 가명처리한 뒤, 검증된 NER 프로필이 없고 사용자·자료 영역에 자유 텍스트가 남으면 실행기 호출 전에 `RULES_ONLY_FREE_TEXT`로 차단한다. 응답 복원 시 미발급·변형 토큰이 포함되면 `PROTECTION_BLOCKED`로 게시를 중단한다. [예약 프롬프트 결정](../adr/0032-scheduled-prompt-runs.md)
 
 고정 모델은 KoELECTRA-small-v3를 한국어 개인정보 탐지용으로 미세 조정한 INT8 그래프다. 모델 카드에 가중치 Apache-2.0 및 두 외부 학습 자료 CC BY 4.0가 기재돼 있다. 설치본에는 CPU 추론용 INT8 그래프, 매니페스트, 토크나이저와 모델 카드가 들어간다. 별도 설정이나 사용자 설치 프로필이 없는 데스크톱에서는 내장 매니페스트를 자동으로 선택하고 앱에 포함된 Python으로 읽는다. 런타임에서 모델 다운로드가 필요 없다. [고정 모델 카드](https://huggingface.co/atonlee/koelectra-ko-pii-ner/blob/1e75c01e707232401883cf364151bbe2e560c708/README.md) · [내장 프로필 선택](../../desktop/sidecar.py)
 

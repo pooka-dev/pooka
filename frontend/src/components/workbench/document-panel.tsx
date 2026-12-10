@@ -2,7 +2,7 @@
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Download, FileSpreadsheet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -96,6 +96,7 @@ function DocumentApprovalReview({
   const [confirmUnverified, setConfirmUnverified] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const pendingFocus = useRef<"open" | "close" | null>(null);
   const onReviewReady = useCallback(() => setReady(true), []);
   const staleNotice = action.error instanceof ApiError && action.error.code === "STALE_NOTICE";
   const selected = run.changes.filter((change) => !excluded.has(change.target_ref));
@@ -128,13 +129,20 @@ function DocumentApprovalReview({
     }
   }
 
+  useLayoutEffect(() => {
+    const target = pendingFocus.current;
+    if (!target) return;
+    pendingFocus.current = null;
+    (target === "open" ? heading.current : opener.current)?.focus({ preventScroll: true });
+  }, [open]);
+
   function changeOpen(next: boolean) {
     if (action.isPending) return;
     if (next) setReady(false);
     setConfirmUnverified(false);
     action.reset();
+    pendingFocus.current = next ? "open" : "close";
     onReviewChange(next);
-    requestAnimationFrame(() => (next ? heading.current : opener.current)?.focus());
   }
 
   return (
@@ -158,7 +166,7 @@ function DocumentApprovalReview({
                 type="checkbox"
                 className={checkboxClass}
                 checked={confirmUnverified}
-                disabled={action.isPending}
+                disabled={action.isPending || !ready}
                 onChange={(event) => setConfirmUnverified(event.target.checked)}
               />
               {ui("자동 검증되지 않은 변경 값을 원문에서 확인했습니다.")}
@@ -194,7 +202,7 @@ function DocumentApprovalReview({
               onClick={() =>
                 action.mutate(async () => {
                   await approve(confirmUnverified, partial ? selected.map((change) => change.target_ref) : undefined);
-                  requestAnimationFrame(focusAfterApproval);
+                  focusAfterApproval();
                 })
               }
             >
@@ -219,6 +227,7 @@ function RunCard({
   setHeadChanging,
   onHeadChanged,
   focusAfterApproval,
+  headingRef,
   approvalOpen,
   onReviewChange,
 }: {
@@ -233,6 +242,7 @@ function RunCard({
   setHeadChanging: (changing: boolean) => void;
   onHeadChanged: (workbook: string) => void;
   focusAfterApproval: () => void;
+  headingRef?: React.RefObject<HTMLHeadingElement | null>;
   approvalOpen: boolean;
   onReviewChange: (open: boolean) => void;
 }) {
@@ -254,7 +264,7 @@ function RunCard({
   return (
     <section className={sectionClass}>
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <h3 className="text-body min-w-0 font-semibold wrap-anywhere">
+        <h3 ref={headingRef} tabIndex={-1} className="text-body min-w-0 font-semibold wrap-anywhere">
           {run.workbook_filename}
         </h3>
         <WorkbenchStatus live tone={documentTones[run.status]}>
@@ -398,6 +408,7 @@ export function DocumentPanel({
   const [furthestStep, setFurthestStep] = useState(selectedRunId ? 3 : 0);
   const [preparing, setPreparing] = useState(!selectedRunId);
   const [approvalOpen, setApprovalOpen] = useState(false);
+  const [stepFocus, setStepFocus] = useState(0);
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const [workbook, setWorkbook] = useState<string>();
   const [editorDirty, setEditorDirty] = useState(false);
@@ -406,11 +417,15 @@ export function DocumentPanel({
   const [hancom, setHancom] = useState<{ id: string; filename: string }>();
   const [editorRequest, setEditorRequest] = useState<EditorRequest>();
   const opener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!stepFocus) return;
+    stepHeading.current?.focus({ preventScroll: true });
+  }, [stepFocus]);
   function goTo(next: number) {
     setStep(next);
     setFurthestStep((current) => Math.max(current, next));
     if (next < 4) setApprovalOpen(false);
-    requestAnimationFrame(() => stepHeading.current?.focus());
+    setStepFocus((count) => count + 1);
   }
   const updateEditing = useCallback((dirty: boolean) => {
     setEditorDirty(dirty);
@@ -445,7 +460,7 @@ export function DocumentPanel({
     !!requestedId && !requested,
   );
   const run = requested ?? selected.data ?? (requestedId ? undefined : runs[0]);
-  const detail = useRef<HTMLElement>(null);
+  const detailHeading = useRef<HTMLHeadingElement>(null);
   const focusWhenLoaded = useRef(selectedRunId);
   const renderedRunId = run?.id;
   useEffect(() => {
@@ -454,7 +469,7 @@ export function DocumentPanel({
         setStep(4);
         setFurthestStep(4);
       }
-      detail.current?.focus();
+      detailHeading.current?.focus();
       focusWhenLoaded.current = undefined;
     }
   }, [renderedRunId, run?.status]);
@@ -481,7 +496,10 @@ export function DocumentPanel({
   }
   const showingRun = run && (step === 3 && !preparing || step === 4 && (run.status === "APPROVED" || approvalOpen));
   return (
-    <div className="space-y-4">
+    <div
+      className="space-y-4"
+      data-unsaved-draft={editorDirty || approvalOpen || Boolean(editorRequest) || undefined}
+    >
       <nav aria-label={ui("문서 작업 단계")} className="bg-background sticky top-0 z-10 pt-1">
         <ol className="border-workspace-divider flex flex-wrap items-center gap-1 border-b pb-2">
           {documentSteps.map((label, index) => (
@@ -571,7 +589,8 @@ export function DocumentPanel({
         </DropdownMenu>
       )}
       {showingRun && (
-        <section ref={detail} id="selected-document-version" data-document-run={run.id} tabIndex={-1} className="grid gap-3">
+        // Keep focus target on the card heading so clicking controls inside the section never scrolls on WebKit.
+        <section id="selected-document-version" data-document-run={run.id} className="grid gap-3">
           <RunCard
             key={run.id + run.status}
             run={run}
@@ -584,6 +603,7 @@ export function DocumentPanel({
             headChanging={Boolean(changingHead)}
             setHeadChanging={(changing) => setChangingHead(changing ? run.workbook_id : undefined)}
             focusAfterApproval={() => { setApprovalOpen(false); goTo(4); }}
+            headingRef={detailHeading}
             approvalOpen={approvalOpen}
             onReviewChange={(open) => { setApprovalOpen(open); setStep(open ? 4 : 3); }}
             onHeadChanged={(approved) => {

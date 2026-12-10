@@ -145,7 +145,8 @@ export function useCliMessageQueue(options: Options) {
     setSendingId(item.id);
     try {
       if (!item.uncertain && !selected && Array.from(item.text).length > CLI_TEXT_LIMIT) {
-        const plan = live ? await planCliFollowup(live.endpoint, item.text)
+        const plan = live
+          ? await planCliFollowup(live.endpoint, item.text, item.destination.allowScheduleText)
           : await planCliInput(source.room, item.text, item.destination);
         const now = latest.current;
         if (mounted.current && (live ? now.live?.endpoint === live.endpoint : !now.active)) {
@@ -162,7 +163,12 @@ export function useCliMessageQueue(options: Options) {
         const response = await fetch(live.endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: attempt.text, attempt: attempt.id, selection: attempt.selection }),
+          body: JSON.stringify({
+            text: attempt.text,
+            attempt: attempt.id,
+            selection: attempt.selection,
+            ...(item.destination.allowScheduleText ? { allow_schedule_text: true } : {}),
+          }),
         });
         const result = await response.json();
         function record(next?: QueuedCliMessage) {
@@ -179,12 +185,20 @@ export function useCliMessageQueue(options: Options) {
             if (mounted.current && source.phase === "running" && result.error.details?.available === false) {
               setExhaustedRun(live.run);
             }
+          } else if (response.status === 422) {
+            record({ ...item, uncertain: undefined, needsConfirmation: true });
           }
           const message = result.error?.message ?? result.detail;
           throw new Error(typeof message === "string" ? message : "추가 입력의 전달을 확인하지 못했습니다.");
         }
         record(attempt.remainder
-          ? { ...item, text: attempt.remainder, uncertain: undefined, needsConfirmation: true }
+          ? {
+              ...item,
+              text: attempt.remainder,
+              destination: { ...item.destination, allowScheduleText: true },
+              uncertain: undefined,
+              needsConfirmation: true,
+            }
           : undefined);
         if (!mounted.current) return;
         if (result.available === false) setExhaustedRun(live.run);
@@ -192,7 +206,17 @@ export function useCliMessageQueue(options: Options) {
         source.onQueued(live.run, { id: attempt.id, original: attempt.text, masked: result.preview, queued: true });
       } else {
         if (!source.sendNext(item, text, selection)) return;
-        update(item, remainder ? { ...item, text: remainder, needsConfirmation: true } : undefined);
+        update(
+          item,
+          remainder
+            ? {
+                ...item,
+                text: remainder,
+                destination: { ...item.destination, allowScheduleText: true },
+                needsConfirmation: true,
+              }
+            : undefined,
+        );
       }
       focusComposer();
     } catch (failure) {

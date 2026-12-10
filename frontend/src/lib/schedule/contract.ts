@@ -15,6 +15,8 @@ export const SCHEDULE_STATUS_CODES = [
   "QUEUED",
   "RUNNING",
   "SUMMARIZING",
+  "RUNNING_PROMPT",
+  "PROMPT_COMPLETED",
   "WAITING_AUTH",
   "WAITING_CAPTCHA",
   "SKIPPED_CAPTCHA",
@@ -32,6 +34,12 @@ export const SCHEDULE_STATUS_CODES = [
   "BROWSER_ERROR",
   "STORAGE_FULL",
   "SUMMARY_FAILED",
+  "PROMPT_FAILED",
+  "RUNNER_UNAVAILABLE",
+  "PROMPT_REVOKED",
+  "PROMPT_LEASE_SHORT",
+  "TASK_SOURCE_UNAVAILABLE",
+  "INTERRUPTED",
   "CANCELLED",
   "EXTERNAL_CONSENT_REQUIRED",
   "RULES_ONLY_FREE_TEXT",
@@ -50,7 +58,16 @@ export type OccurrenceStatus = ScheduleStatusCode | "PLANNED";
 export type SummaryEngine =
   "diff" | "local" | "claude-local" | "managed" | "claude-managed" | "company";
 
-export type ScheduleTaskKind = "web" | "reminder" | "checklist" | "review" | "summary" | "modify";
+export type PromptEngine = "claude" | "codex" | "agy" | "local";
+
+export type ScheduleTaskKind =
+  | "web"
+  | "reminder"
+  | "checklist"
+  | "review"
+  | "summary"
+  | "modify"
+  | "prompt";
 export interface RunChecklistItem {
   label: string;
   checked: boolean;
@@ -71,8 +88,12 @@ export interface MonitorView {
   url: string;
   selector: string;
   summary_engine: SummaryEngine;
+  prompt_engine?: PromptEngine | null;
+  prompt_model?: string | null;
+  prompt_effort?: string | null;
   browser?: "ego-lite" | "chrome";
   skip_captcha?: boolean;
+  keep_screenshots?: boolean;
   allow_external: boolean;
   account: string | null;
   /** "HH:MM" in `timezone`; null for minute intervals. */
@@ -85,6 +106,17 @@ export interface MonitorView {
   enabled: boolean;
   next_due: IsoDateTime;
   missed_count: number;
+  active_id?: string | null;
+  task?: {
+    kind: ScheduleTaskKind;
+    instruction: string;
+    items?: string[] | null;
+    source_id?: string | null;
+    source_file_ids?: string[];
+    monitor_rule_ids?: string[];
+    notice_scope?: NoticeScope | null;
+    change?: FixedNoticeCell | null;
+  } | null;
   /** Typed as string by the backend today (G6). */
   last_status: ScheduleStatusCode | (string & {});
   /** @proposed G1 – present on the cross-room list only. */
@@ -103,6 +135,10 @@ export interface RunView {
   summary: string;
   source_url: string;
   source_file_id: string | null;
+  screenshot_file_id?: string | null;
+  screenshot_expires_at?: IsoDateTime | null;
+  screenshot_status?: string | null;
+  checkpoint?: string | null;
   checklist?: RunChecklistItem[];
   /** @proposed G3 – "<ISO>", "missed:<ISO>" or "manual:<uuid>"; stored on the model already. */
   occurrence?: string;
@@ -200,3 +236,43 @@ export interface NoticeReview {
 
 export interface RoomSource { id: string; filename: string; format: "text" | "workbook" }
 export interface FixedNoticeCell {workbook_id: string; sheet: string; cell: string; value: string | number | boolean | null}
+
+export interface PromptSourceCandidate {
+  id: string;
+  kind: "file" | "web_rule";
+  label: string;
+  detail?: string | null;
+  preselected: boolean;
+  has_baseline?: boolean | null;
+}
+
+export interface PromptRunnerModel {
+  id: string;
+  label: string;
+  efforts: string[];
+  default_effort?: string | null;
+}
+
+export interface PromptRunnerOption {
+  engine: PromptEngine;
+  label: string;
+  location: "local" | "external";
+  available: boolean;
+  detail: string;
+  destination?: string | null;
+  model?: string | null;
+  models: PromptRunnerModel[];
+  default_effort?: string | null;
+}
+
+export interface ScheduleDraftContextRead {
+  suggested_prompt: string;
+  prompt_from_previous_turn: boolean;
+  previous_turn_available: boolean;
+  sources: PromptSourceCandidate[];
+  runners: PromptRunnerOption[];
+  default_engine?: PromptEngine | null;
+  default_model?: string | null;
+  default_effort?: string | null;
+  runner_notice?: "API_RUNNER_SCHEDULE_UNSUPPORTED" | null;
+}

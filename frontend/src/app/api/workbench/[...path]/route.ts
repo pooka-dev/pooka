@@ -7,8 +7,8 @@ async function smallBody(request: NextRequest) {
   const reader = request.body?.getReader();
   if (!reader) return "";
   const decoder = new TextDecoder();
-  let text = "",
-    size = 0;
+  const chunks: string[] = [];
+  let size = 0;
   try {
     while (true) {
       const { value, done } = await reader.read();
@@ -18,9 +18,10 @@ async function smallBody(request: NextRequest) {
         await reader.cancel();
         return null;
       }
-      text += decoder.decode(value, { stream: true });
+      chunks.push(decoder.decode(value, { stream: true }));
     }
-    return text + decoder.decode();
+    chunks.push(decoder.decode());
+    return chunks.join("");
   } finally {
     reader.releaseLock();
   }
@@ -65,6 +66,7 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
     if (body === null)
       return NextResponse.json({ detail: "요청 크기가 5 MiB를 초과했습니다.", code: "WORKBENCH_REQUEST_TOO_LARGE" }, { status: 413 });
     const hancomPage = request.method === "GET" && /\/hancom\/[^/]+\/page\/[0-9]+$/.test(path);
+    const monitorScreenshot = request.method === "GET" && /\/monitors\/runs\/[^/]+\/screenshot$/.test(path);
     const response = await desktopBackendFetch(target, {
       method: request.method,
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -81,7 +83,7 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
       const code = [error?.error?.code, error?.code].find((value) => typeof value === "string");
       return NextResponse.json(
         { detail: detail ?? `요청을 완료하지 못했습니다 (${response.status}).`, code },
-        { status: response.status },
+        { status: response.status, headers: { "Cache-Control": "private, no-store" } },
       );
     }
     return new NextResponse(response.body, {
@@ -90,11 +92,18 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
         "Cache-Control": "private, no-store",
         "Content-Type": workbookFile
           ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          : monitorScreenshot
+            ? "image/png"
           : hancomPage
             ? "image/svg+xml"
             : (path.endsWith("/cli-chat") && request.method === "POST") || sessionEvents
             ? "application/x-ndjson"
             : "application/json",
+        ...(monitorScreenshot && {
+          "Content-Disposition": "inline",
+          "Content-Security-Policy": "sandbox; default-src 'none'",
+          "X-Content-Type-Options": "nosniff",
+        }),
         ...(hancomPage && {
           "Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'none'",
           "X-Content-Type-Options": "nosniff",
@@ -106,7 +115,10 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
       },
     });
   } catch {
-    return NextResponse.json({ detail: "로컬 서버에 연결할 수 없습니다.", code: "WORKBENCH_UNAVAILABLE" }, { status: 502 });
+    return NextResponse.json(
+      { detail: "로컬 서버에 연결할 수 없습니다.", code: "WORKBENCH_UNAVAILABLE" },
+      { status: 502, headers: { "Cache-Control": "private, no-store" } },
+    );
   }
 }
 

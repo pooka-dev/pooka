@@ -39,6 +39,7 @@ const allowed = {
     `${monitors}/(?:task-sources|external-destinations|posts)`,
     `${monitors}/${uuid}/history`,
     `${monitors}/runs/${uuid}`,
+    `${monitors}/runs/${uuid}/screenshot`,
     `${monitors}/${uuid}/notices/history`,
   ],
   POST: [
@@ -67,7 +68,7 @@ const allowed = {
     `${room}/documents/workbooks/${uuid}/edits`,
     `${runs}/${uuid}/(?:preview|propose|correct|approve|reject|execute|restore)`,
     monitors,
-    `${monitors}/(?:preview|search|schedule-detection|proposals)`,
+    `${monitors}/(?:preview|search|schedule-detection|schedule-draft-context|proposals)`,
     `${monitors}/proposals/${uuid}/confirm`,
     `${monitors}/${uuid}/(?:run|resume|confirm|skip|cancel)`,
     `${monitors}/${uuid}/runs/${uuid}/(?:consent|notice-review)`,
@@ -87,7 +88,7 @@ const allowed = {
     "storage",
   ],
   PATCH: [`${monitors}/${uuid}/notices`, `${monitors}/${uuid}`, `${monitors}/${uuid}/runs/${uuid}/checklist/(?:[0-9]|1[0-9])`],
-  DELETE: [cliLogin, "runtime/cli-accounts/(?:codex|claude|agy)", runnerAccount, `${room}/documents/workbooks/${uuid}/edits/${uuid}`, column, `pages/${uuid}`, `runtime/rooms/${uuid}/aliases`, `${monitors}/${uuid}`, `${monitors}/proposals/${uuid}`],
+  DELETE: [cliLogin, "runtime/cli-accounts/(?:codex|claude|agy)", runnerAccount, `${room}/documents/workbooks/${uuid}/edits/${uuid}`, column, `pages/${uuid}`, `runtime/rooms/${uuid}/aliases`, `${monitors}/${uuid}`, `${monitors}/proposals/${uuid}`, `${monitors}/runs/${uuid}/screenshot`],
 };
 const routes = new Map(
   Object.entries(allowed).map(([method, paths]) => [

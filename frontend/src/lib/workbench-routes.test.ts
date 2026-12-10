@@ -135,6 +135,21 @@ describe("authenticated workbench forwarding", () => {
       expect(workbenchBackendPath("GET", path)).toBeUndefined();
     }
     expect(
+      workbenchBackendPath("POST", ["conversations", id, "monitors", "schedule-draft-context"]),
+    ).toBe(`/api/v1/conversations/${id}/monitors/schedule-draft-context`);
+    expect(
+      workbenchBackendPath("GET", ["conversations", id, "monitors", "schedule-draft-context"]),
+    ).toBeUndefined();
+    expect(
+      workbenchBackendPath("GET", ["conversations", id, "monitors", "runs", id, "screenshot"]),
+    ).toBe(`/api/v1/conversations/${id}/monitors/runs/${id}/screenshot`);
+    expect(
+      workbenchBackendPath("DELETE", ["conversations", id, "monitors", "runs", id, "screenshot"]),
+    ).toBe(`/api/v1/conversations/${id}/monitors/runs/${id}/screenshot`);
+    expect(
+      workbenchBackendPath("POST", ["conversations", id, "monitors", "runs", id, "screenshot"]),
+    ).toBeUndefined();
+    expect(
       workbenchBackendPath("DELETE", ["conversations", id, "documents", "runs", id]),
     ).toBeUndefined();
   });

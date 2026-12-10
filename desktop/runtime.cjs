@@ -170,13 +170,16 @@ function workspaceController({
         }
       });
     },
-    unload() {
+    unload(options = {}) {
+      const { silent = false, guard } = options;
       return perform(async () => {
         const expected = current;
         if (
           expected &&
-          (await confirm()) &&
+          (!guard || guard()) &&
+          (silent || (await confirm())) &&
           current === expected &&
+          (!guard || guard()) &&
           !isQuitting()
         )
           await release();

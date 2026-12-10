@@ -26,6 +26,7 @@ class Task(BaseModel):
     selector: str
     browser: MonitorBrowser = "ego-lite"
     skip_captcha: StrictBool = False
+    keep_screenshots: StrictBool = True
     response_scope: ResponseScope | None = None
     # Opaque label of the signed-in account, written by the agent; only compared for equality.
     account: Account | None = None
@@ -102,6 +103,7 @@ def preview(value: str, *, default_browser: MonitorBrowser = "ego-lite") -> Moni
             if "browser" in definition.task.model_fields_set
             else default_browser,
             skip_captcha=definition.task.skip_captcha,
+            keep_screenshots=definition.task.keep_screenshots,
             response_scope=definition.task.response_scope,
             account=definition.task.account,
             interval_minutes=definition.trigger.interval_minutes,

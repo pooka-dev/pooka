@@ -1829,6 +1829,7 @@ dependencies = [
     { name = "httpx" },
     { name = "lxml" },
     { name = "openai" },
+    { name = "pillow" },
     { name = "psutil" },
     { name = "pyahocorasick" },
     { name = "pydantic", extra = ["email"] },
@@ -1855,7 +1856,6 @@ archify-mcp = [
 ]
 image-ocr = [
     { name = "onnxruntime" },
-    { name = "pillow" },
     { name = "rapidocr" },
 ]
 korean-ner = [
@@ -1894,7 +1894,7 @@ requires-dist = [
     { name = "onnxruntime", marker = "extra == 'image-ocr'", specifier = ">=1.19,<2" },
     { name = "onnxruntime", marker = "extra == 'korean-ner'", specifier = ">=1.19,<2" },
     { name = "openai", specifier = ">=2.0" },
-    { name = "pillow", marker = "extra == 'image-ocr'", specifier = ">=11,<14" },
+    { name = "pillow", specifier = ">=11,<14" },
     { name = "psutil", specifier = ">=6" },
     { name = "pyahocorasick", specifier = ">=2.1" },
     { name = "pydantic", extras = ["email"], specifier = ">=2.12.0" },

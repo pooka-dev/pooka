@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { apiClient } from "@/lib/api-client";
 import { MonitorPanel } from "./monitor-panel";
 import { monitorStatusGuidance, monitorStatusLabel } from "./monitor-status";
+import { VisitScreenshot } from "./visit-screenshot";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -15,6 +16,10 @@ const blocked = [
   "RULES_ONLY_FREE_TEXT",
   "SUMMARY_LEASE_SHORT",
   "SUMMARY_REVOKED",
+  "RUNNER_UNAVAILABLE",
+  "PROMPT_REVOKED",
+  "PROMPT_LEASE_SHORT",
+  "PROMPT_FAILED",
 ];
 
 it.each(blocked)("labels %s and says what to do next", (code) => {
@@ -168,4 +173,298 @@ it("reopens the requested notice occurrence, registers its cited file and rechec
   fireEvent.click(screen.getByRole("button",{name:"이 회차 다시 준비"}));
   await waitFor(()=>expect(post).toHaveBeenCalledWith(root+"/rule/runs/held/notice-review",{version:"original-version",choices:{}}));
   expect(get.mock.calls.map(([path])=>path)).not.toContain(root+"/rule/history");
+});
+
+it("grants daily external consent for a blocked prompt schedule using prompt_engine", async () => {
+  const root = "/workbench/conversations/room/monitors";
+  const rule = {
+    id: "prompt-rule",
+    name: "주간 AI 보고",
+    url: "",
+    selector: "main",
+    interval_minutes: 1440,
+    timezone: "Asia/Seoul",
+    enabled: true,
+    next_due: null,
+    missed_count: 0,
+    last_status: "EXTERNAL_CONSENT_REQUIRED",
+    active_id: null,
+    summary_engine: "diff",
+    prompt_engine: "claude",
+    prompt_model: "claude-sonnet-4-5",
+    allow_external: true,
+    task: { kind: "prompt", instruction: "이번 주 핵심 이슈를 요약해줘" },
+  };
+  vi.spyOn(apiClient, "get").mockImplementation(async (path: string) => {
+    if (path === root) return [rule];
+    if (path === root + "/external-destinations") {
+      return { claude: "Claude Code (Anthropic)", codex: "Codex (OpenAI)" };
+    }
+    return [];
+  });
+  const post = vi.spyOn(apiClient, "post").mockResolvedValue({});
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MonitorPanel
+        roomId="room"
+        target={{
+          kind: "consent",
+          room_id: "room",
+          room_title: null,
+          run_id: "blocked-run",
+          rule_id: "prompt-rule",
+          title: "주간 AI 보고",
+          occurred_at: "2026-12-09T00:00:00Z",
+        }}
+        onOpenDocument={vi.fn()}
+        onUseSource={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  const allowButton = await screen.findByRole("button", { name: "오늘 외부 전송 허용" });
+  await waitFor(() => expect(allowButton).toBeEnabled());
+  fireEvent.click(allowButton);
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(root + "/prompt-rule/runs/blocked-run/consent", {
+      destination: "Claude Code (Anthropic)",
+      engine: "claude",
+      timezone: "Asia/Seoul",
+    }),
+  );
+});
+
+it("requires consent, syncs effort on model change, and lets users remove deleted sources when editing a prompt rule", async () => {
+  const root = "/workbench/conversations/room/monitors";
+  const rule = {
+    id: "prompt-edit",
+    name: "주간 분석",
+    url: "",
+    selector: "main",
+    interval_minutes: 1440,
+    at_time: "09:00",
+    weekday: 0,
+    timezone: "Asia/Seoul",
+    enabled: true,
+    next_due: "2027-01-04T00:00:00Z",
+    missed_count: 0,
+    last_status: "TASK_SOURCE_UNAVAILABLE",
+    active_id: null,
+    summary_engine: "diff",
+    prompt_engine: "claude",
+    prompt_model: "claude-opus-4-6",
+    prompt_effort: "max",
+    allow_external: true,
+    task: {
+      kind: "prompt",
+      instruction: "주간 분석을 작성해줘",
+      source_file_ids: ["deadbeef-1111-2222-3333-444444444444"],
+      monitor_rule_ids: [],
+    },
+  };
+  vi.spyOn(apiClient, "get").mockImplementation(async (path: string) =>
+    path === root ? [rule] : [],
+  );
+  vi.spyOn(apiClient, "post").mockResolvedValue({
+    suggested_prompt: "",
+    prompt_from_previous_turn: false,
+    previous_turn_available: false,
+    sources: [],
+    runners: [
+      {
+        engine: "claude",
+        label: "Claude Code",
+        location: "external",
+        available: true,
+        detail: "사용자 CLI 계정",
+        destination: "Claude Code (Anthropic)",
+        model: "claude-opus-4-6",
+        default_effort: "high",
+        models: [
+          {
+            id: "claude-opus-4-6",
+            label: "Claude Opus 4.6",
+            efforts: ["low", "medium", "high", "max"],
+            default_effort: "high",
+          },
+          {
+            id: "claude-haiku-4-5",
+            label: "Claude Haiku 4.5",
+            efforts: ["low", "medium"],
+            default_effort: "low",
+          },
+        ],
+      },
+    ],
+  });
+  const patch = vi.spyOn(apiClient, "patch").mockResolvedValue({});
+
+  expect(monitorStatusGuidance("RULES_ONLY_FREE_TEXT", "prompt")).toContain("로컬 모델");
+
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MonitorPanel roomId="room" onOpenDocument={vi.fn()} onUseSource={vi.fn()} />
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "수정" }));
+  const deletedBox = await screen.findByRole("checkbox", { name: /삭제된 자료 \(deadbeef\)/ });
+  expect(deletedBox).toBeChecked();
+  fireEvent.click(deletedBox);
+  expect(deletedBox).not.toBeChecked();
+
+  // Switching to Haiku must reconcile incompatible effort ("max") to Haiku's default ("low").
+  fireEvent.change(screen.getByLabelText("모델"), { target: { value: "claude-haiku-4-5" } });
+  expect(screen.getByLabelText("노력 수준")).toHaveValue("low");
+
+  // Submitting without ticking external consent must not call PATCH.
+  fireEvent.submit(screen.getByRole("button", { name: "변경 저장" }).closest("form")!);
+  expect(patch).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("checkbox", { name: /Claude Code \(Anthropic\)으로 전송하는 데 동의/ }));
+  fireEvent.click(screen.getByRole("button", { name: "변경 저장" }));
+
+  await waitFor(() =>
+    expect(patch).toHaveBeenCalledWith(
+      root + "/prompt-edit",
+      expect.objectContaining({
+        prompt_engine: "claude",
+        prompt_model: "claude-haiku-4-5",
+        prompt_effort: "low",
+        allow_external: true,
+        external_consent_destination: "Claude Code (Anthropic)",
+        task: expect.objectContaining({
+          kind: "prompt",
+          source_file_ids: [],
+        }),
+      }),
+    ),
+  );
+});
+
+it("does not flash deleted sources while context loads, preserves unlisted models, and keeps time input mounted when cleared", async () => {
+  const root = "/workbench/conversations/room/monitors";
+  const rule = {
+    id: "prompt-preserve",
+    name: "보존 검증",
+    url: "",
+    selector: "main",
+    interval_minutes: 1440,
+    at_time: "09:00",
+    weekday: 0,
+    timezone: "Asia/Seoul",
+    enabled: true,
+    next_due: "2027-01-04T00:00:00Z",
+    missed_count: 0,
+    last_status: "READY",
+    active_id: null,
+    summary_engine: "diff",
+    prompt_engine: "claude",
+    prompt_model: "claude-legacy-custom",
+    prompt_effort: "high",
+    allow_external: true,
+    task: {
+      kind: "prompt",
+      instruction: "주간 점검",
+      source_file_ids: ["file-valid-1111"],
+      monitor_rule_ids: [],
+    },
+  };
+  let resolveContext!: (value: unknown) => void;
+  const pendingContext = new Promise((resolve) => {
+    resolveContext = resolve;
+  });
+  vi.spyOn(apiClient, "get").mockImplementation(async (path: string) =>
+    path === root ? [rule] : [],
+  );
+  vi.spyOn(apiClient, "post").mockReturnValue(pendingContext as Promise<never>);
+
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MonitorPanel roomId="room" onOpenDocument={vi.fn()} onUseSource={vi.fn()} />
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "수정" }));
+  expect(await screen.findByText("실행기와 방 자료를 확인하는 중…")).toBeVisible();
+  expect(screen.queryByText(/삭제된 자료/)).toBeNull();
+
+  resolveContext({
+    suggested_prompt: "",
+    prompt_from_previous_turn: false,
+    previous_turn_available: false,
+    sources: [
+      { id: "file-valid-1111", kind: "file", label: "notes.txt", detail: "이 방의 파일", preselected: false },
+    ],
+    runners: [
+      {
+        engine: "claude",
+        label: "Claude Code",
+        location: "external",
+        available: true,
+        detail: "사용자 CLI 계정",
+        destination: "Claude Code (Anthropic)",
+        model: "claude-sonnet-4-5",
+        default_effort: "medium",
+        models: [
+          {
+            id: "claude-sonnet-4-5",
+            label: "Claude Sonnet 4.5",
+            efforts: ["low", "medium", "high"],
+            default_effort: "medium",
+          },
+        ],
+      },
+    ],
+  });
+
+  await waitFor(() => expect(screen.queryByText("실행기와 방 자료를 확인하는 중…")).toBeNull());
+  expect(screen.queryByText(/삭제된 자료/)).toBeNull();
+  expect(screen.getByLabelText("모델")).toHaveValue("claude-legacy-custom");
+
+  // Clearing the time input must keep it mounted and keep schedule mode on weekly (R2-M12).
+  const timeInput = screen.getByLabelText("실행 시각");
+  fireEvent.change(timeInput, { target: { value: "" } });
+  expect(screen.getByLabelText("실행 시각")).toBeVisible();
+  expect(screen.getByLabelText("실행 방식")).toHaveValue("weekly");
+});
+
+it("busts image cache on screenshot retry and renders zoom controls cleanly", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  try {
+    const refresh = vi.fn().mockResolvedValue(undefined);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <VisitScreenshot
+          monitorsPath="conversations/room/monitors"
+          runId="run-1"
+          screenshotFileId="file-1"
+          expiresAt="2099-01-01T00:00:00Z"
+          status="SAVED"
+          refresh={refresh}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /방문 화면 보기/ }));
+    const img = screen.getByAltText("가림 처리된 방문 화면");
+    expect(img).toHaveAttribute(
+      "src",
+      "/api/workbench/conversations/room/monitors/runs/run-1/screenshot",
+    );
+    fireEvent.error(img);
+    fireEvent.click(screen.getByRole("button", { name: "새로고침" }));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(screen.getByAltText("가림 처리된 방문 화면")).toHaveAttribute(
+      "src",
+      "/api/workbench/conversations/room/monitors/runs/run-1/screenshot?r=1",
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

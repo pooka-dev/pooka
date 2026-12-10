@@ -21,7 +21,15 @@ function isLocalDocument(raw, origin) {
   );
 }
 
-async function openDocument(electron, parent, appSession, secret, target, title = "File preview") {
+async function openDocument(
+  electron,
+  parent,
+  appSession,
+  secret,
+  target,
+  title = "File preview",
+  onClosed,
+) {
   const previewSession = electron.session.fromPartition(
     "document-" + randomBytes(12).toString("hex"),
   );
@@ -72,6 +80,7 @@ async function openDocument(electron, parent, appSession, secret, target, title 
       nodeIntegration: false,
     },
   });
+  if (typeof onClosed === "function") child.on("closed", onClosed);
   child.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   child.webContents.on("will-navigate", (event, dest) => {
     if (dest !== allowed) event.preventDefault();

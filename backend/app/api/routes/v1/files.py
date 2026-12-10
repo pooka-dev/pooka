@@ -59,6 +59,8 @@ async def download_file(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="File not found"
         ) from None
+    if chat_file.file_type == "monitor_screenshot":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
 
     file_path = file_upload_svc.get_file_path(chat_file.storage_path)
     if not file_path:
@@ -96,6 +98,8 @@ async def get_file_info(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="File not found"
         ) from None
+    if chat_file.file_type == "monitor_screenshot":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
 
     return FileInfo(
         id=chat_file.id,

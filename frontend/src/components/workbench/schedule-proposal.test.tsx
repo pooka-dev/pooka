@@ -1,6 +1,6 @@
 import inputContract from "../../../../backend/tests/fixtures/schedule/desktop-inputs.json";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { StrictMode, useRef, useState } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { apiClient, ApiError } from "@/lib/api-client";
@@ -292,4 +292,251 @@ it("keeps the original input and obtains a fresh preview when the first occurren
       "/workbench/conversations/room/monitors/proposals/new/confirm",
     ),
   );
+});
+
+it("loads previous-turn prompt, preselected sources, and runner choices for free-prompt schedules", async () => {
+  const post = vi.spyOn(apiClient, "post").mockImplementation(async (path: string) => {
+    if (path.endsWith("/schedule-draft-context")) {
+      return {
+        suggested_prompt: "이번 주 프로젝트 리스크를 3줄로 정리해줘",
+        prompt_from_previous_turn: true,
+        previous_turn_available: true,
+        runner_notice: "API_RUNNER_SCHEDULE_UNSUPPORTED",
+        default_engine: "claude",
+        default_model: "claude-sonnet-4-5",
+        default_effort: "medium",
+        sources: [
+          { id: "file-1", kind: "file", label: "notes.txt", detail: "현재 입력창 첨부", preselected: true },
+          { id: "rule-1", kind: "web_rule", label: "거래처 공지", detail: "https://vendor.example", preselected: false },
+        ],
+        runners: [
+          {
+            engine: "claude",
+            label: "Claude Code",
+            location: "external",
+            available: true,
+            detail: "사용자 CLI 계정",
+            destination: "Claude Code (Anthropic)",
+            model: "claude-sonnet-4-5",
+            default_effort: "medium",
+            models: [
+              { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5", efforts: ["low", "medium", "high"], default_effort: "medium" },
+            ],
+          },
+          {
+            engine: "local",
+            label: "로컬 모델",
+            location: "local",
+            available: true,
+            detail: "기기 내 모델 준비됨",
+            destination: null,
+            model: "llama3.2",
+            default_effort: null,
+            models: [{ id: "llama3.2", label: "llama3.2", efforts: [] }],
+          },
+        ],
+      };
+    }
+    if (path.endsWith("/proposals")) return { id: "prompt-prop", next_due: "2027-01-04T09:00:00Z" };
+    return null;
+  });
+
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScheduleDraft
+        room="room"
+        text="이걸 매주 월요일 오전 9시에 예약해줘"
+        recurrence={{ interval_minutes: 1440, timezone: "Asia/Seoul", at_time: "09:00", weekday: 0 }}
+        attachmentIds={["file-1"]}
+        onDone={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+
+  expect(screen.getByLabelText(/^업무/u)).toHaveValue("prompt");
+  expect(await screen.findByText("직전 채팅 요청에서 가져왔습니다.")).toBeVisible();
+  expect(screen.getByLabelText("실행할 프롬프트")).toHaveValue("이번 주 프로젝트 리스크를 3줄로 정리해줘");
+  expect(screen.getByText(/API 키 실행기는 예약 실행을 지원하지 않아/)).toBeVisible();
+  expect(screen.getByRole("checkbox", { name: /notes\.txt/ })).toBeChecked();
+
+  fireEvent.change(screen.getByLabelText("예약 이름"), { target: { value: "주간 리스크 요약" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: /Claude Code \(Anthropic\)으로 전송하는 데 동의/ }));
+  fireEvent.click(screen.getByRole("button", { name: "예약 미리보기" }));
+
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      "/workbench/conversations/room/monitors/proposals",
+      expect.objectContaining({
+        name: "주간 리스크 요약",
+        url: "",
+        prompt_engine: "claude",
+        prompt_model: "claude-sonnet-4-5",
+        prompt_effort: "medium",
+        allow_external: true,
+        external_consent_destination: "Claude Code (Anthropic)",
+        task: expect.objectContaining({
+          kind: "prompt",
+          instruction: "이번 주 프로젝트 리스크를 3줄로 정리해줘",
+          source_file_ids: ["file-1"],
+        }),
+      }),
+    ),
+  );
+});
+
+it("offers an immediate ordinary-send fallback and dismisses cleanly on Escape", () => {
+  vi.spyOn(apiClient, "post").mockResolvedValue({
+    suggested_prompt: "주간 리포트 작성",
+    prompt_from_previous_turn: false,
+    previous_turn_available: false,
+    sources: [],
+    runners: [],
+  });
+  const onCancel = vi.fn();
+  const onSendAsOrdinary = vi.fn();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScheduleDraft
+        room="room"
+        text="매주 월요일 오전 9시에 주간 리포트 작성해줘"
+        recurrence={{ interval_minutes: 1440, timezone: "Asia/Seoul", at_time: "09:00", weekday: 0 }}
+        onSendAsOrdinary={onSendAsOrdinary}
+        onDone={vi.fn()}
+        onCancel={onCancel}
+      />
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "예약이 아니라 지금 바로 질문 보내기" }));
+  expect(onCancel).toHaveBeenCalledTimes(1);
+  expect(onSendAsOrdinary).toHaveBeenCalledTimes(1);
+
+  fireEvent.keyDown(screen.getByRole("region", { name: "예약 제안" }), { key: "Escape" });
+  expect(onCancel).toHaveBeenCalledTimes(2);
+});
+
+it("loads draft context cleanly under React StrictMode, ignores IME Escape, and handles empty text", async () => {
+  const post = vi
+    .spyOn(apiClient, "post")
+    .mockRejectedValueOnce(new Error("일시적 오류"))
+    .mockResolvedValue({
+      suggested_prompt: "",
+      prompt_from_previous_turn: false,
+      previous_turn_available: false,
+      default_engine: "claude",
+      default_model: "claude-sonnet-4-5",
+      default_effort: "medium",
+      sources: [
+        {
+          id: "web-unbaselined",
+          kind: "web_rule",
+          label: "미수집 포털",
+          detail: "https://portal.example",
+          preselected: false,
+          has_baseline: false,
+        },
+      ],
+      runners: [
+        {
+          engine: "claude",
+          label: "Claude Code",
+          location: "external",
+          available: true,
+          detail: "사용자 CLI 계정",
+          destination: "Claude Code (Anthropic)",
+          model: "claude-sonnet-4-5",
+          default_effort: "medium",
+          models: [
+            {
+              id: "claude-sonnet-4-5",
+              label: "Claude Sonnet 4.5",
+              efforts: ["low", "medium", "high"],
+              default_effort: "medium",
+            },
+          ],
+        },
+      ],
+    });
+  const onCancel = vi.fn();
+  render(
+    <StrictMode>
+      <QueryClientProvider client={new QueryClient()}>
+        <ScheduleDraft room="room" onDone={vi.fn()} onCancel={onCancel} />
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+
+  // StrictMode aborts the first mount's call and succeeds on the second mount with empty text (not "예약").
+  await waitFor(() =>
+    expect(screen.getByRole("checkbox", { name: /미수집 포털/ })).toBeDisabled(),
+  );
+  expect(screen.getByLabelText("실행할 프롬프트")).toHaveValue("");
+  expect(post).toHaveBeenCalledWith(
+    "/workbench/conversations/room/monitors/schedule-draft-context",
+    { text: "", attachment_ids: [] },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  );
+
+  // IME composing Escape and Escape on a select element must not dismiss the draft.
+  const region = screen.getByRole("region", { name: "예약 제안" });
+  expect(region).toHaveAttribute("data-unsaved-draft", "true");
+  fireEvent.keyDown(region, { key: "Escape", isComposing: true });
+  fireEvent.keyDown(region, { key: "Escape", keyCode: 229 });
+  fireEvent.keyDown(screen.getByLabelText(/^업무/u), { key: "Escape" });
+  expect(onCancel).not.toHaveBeenCalled();
+
+  // Plain prose mentioning "수정" routes to prompt, while workbook cell edits route to modify.
+  expect(screen.getByLabelText(/^업무/u)).toHaveValue("prompt");
+});
+
+it.each([
+  ["매주 월요일 오전 9시에 코드 수정 방향을 정리해줘", "prompt"],
+  ["매일 오전 9시에 엑셀 장부 B4 셀을 수정해줘", "modify"],
+  ["매일 오전 9시에 등록해줘", "prompt"],
+])("distinguishes prose modification from workbook modification for %s", (text, expected) => {
+  vi.spyOn(apiClient, "get").mockResolvedValue([]);
+  vi.spyOn(apiClient, "post").mockResolvedValue({
+    suggested_prompt: text,
+    prompt_from_previous_turn: false,
+    previous_turn_available: false,
+    sources: [],
+    runners: [],
+  });
+  draft(text);
+  expect(screen.getByLabelText(/^업무/u)).toHaveValue(expected);
+});
+
+it("enforces the 32,000-char limit and FE/BE parity on schedule candidates", () => {
+  expect(isScheduleComposerCandidate("매일 오전 9시에 " + "가".repeat(32000) + " 정리해줘")).toBe(false);
+  expect(isScheduleComposerCandidate("  매일 오전 9시에 " + "가".repeat(31985) + " 정리해줘  ")).toBe(true);
+  expect(isScheduleComposerCandidate("```foo```\n매주 월요일 오전 9시에 예약해줘")).toBe(true);
+  expect(isScheduleComposerCandidate("```md\n```foo```\n매주 월요일 오전 9시에 예약해줘")).toBe(false);
+  expect(isScheduleComposerCandidate("``````\n매주 월요일 오전 9시에 예약해줘")).toBe(false);
+  expect(isScheduleComposerCandidate("매일 오전 9시에 출근하는 직원 명단 알려줘")).toBe(false);
+  expect(isScheduleComposerCandidate("매주 월요일 9시에 주간 보고 써줘")).toBe(true);
+  expect(isScheduleComposerCandidate("매일 오전 9시에 추측하지 말고 정리해줘")).toBe(true);
+  expect(isScheduleComposerCandidate("매일 9시 알람 꺼줘")).toBe(false);
+  expect(isScheduleComposerCandidate("오후 3:30에 매일 알람을 울려줘")).toBe(true);
+  expect(isScheduleComposerCandidate("평일 오전 9시에 알람 울려줘")).toBe(true);
+  expect(isScheduleComposerCandidate("매일 오전 9시에 알람 설정하는 법 알려줘")).toBe(false);
+  expect(isScheduleComposerCandidate("오후 3:30에 매일 기상알람 울려줘")).toBe(true);
+  expect(isScheduleComposerCandidate("내일 오전 9시에, 알림을 울려줘")).toBe(true);
+  expect(isScheduleComposerCandidate("내일 오전 9시. 알림을 울려줘")).toBe(true);
+  expect(isScheduleComposerCandidate("내일 오전 9시에 한 번만 PR 줘")).toBe(true);
+  expect(isScheduleComposerCandidate("매일 오전 9시에 보고서 정리해줘\n알람 설정하는 법도 알려줘")).toBe(false);
+});
+
+it("hides the previous-turn hint once the user edits the prompt instruction", async () => {
+  vi.spyOn(apiClient, "post").mockResolvedValue({
+    suggested_prompt: "이전 질문 본문",
+    prompt_from_previous_turn: true,
+    previous_turn_available: true,
+    sources: [],
+    runners: [],
+  });
+  draft("이걸 매주 월요일 오전 9시에 예약해줘");
+  expect(await screen.findByText("직전 채팅 요청에서 가져왔습니다.")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("실행할 프롬프트"), { target: { value: "직접 수정한 지시" } });
+  expect(screen.queryByText("직전 채팅 요청에서 가져왔습니다.")).toBeNull();
 });

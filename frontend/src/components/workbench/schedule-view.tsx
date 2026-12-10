@@ -32,8 +32,17 @@ export function ScheduleView({
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape returns to the conversation from this view.
     <section aria-label={ui("예약 작업")} className="flex min-h-0 min-w-0 flex-1 flex-col"
       onKeyDown={(event) => {
-        if (onBack && event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing
-          && event.currentTarget.contains(event.target as Node)) {
+        const targetEl = event.target instanceof Element ? event.target : null;
+        if (
+          onBack &&
+          event.key === "Escape" &&
+          !event.defaultPrevented &&
+          !event.nativeEvent.isComposing &&
+          event.keyCode !== 229 &&
+          !targetEl?.closest("dialog,[role='dialog'],[data-rmiz-modal-overlay],select") &&
+          !document.querySelector("dialog[open]") &&
+          event.currentTarget.contains(event.target as Node)
+        ) {
           event.preventDefault();
           onBack();
         }

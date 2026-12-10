@@ -40,10 +40,17 @@ function download(result: Result) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function FilePseudonymPanel({ resolveRoom }: { resolveRoom: () => Promise<string> }) {
+export function FilePseudonymPanel({
+  resolveRoom,
+  open = true,
+}: {
+  resolveRoom: () => Promise<string>;
+  open?: boolean;
+}) {
   const ui = useWorkspaceText();
   const inputId = useId();
   const [file, setFile] = useState<File>();
+  const [downloaded, setDownloaded] = useState(false);
   const format = file?.name.split(".").at(-1)?.toLowerCase();
   const error =
     file && (!format || !formats.includes(format) || file.size === 0 || file.size > maxBytes)
@@ -51,6 +58,7 @@ export function FilePseudonymPanel({ resolveRoom }: { resolveRoom: () => Promise
       : undefined;
   const action = useMutation({
     retry: false,
+    onMutate: () => setDownloaded(false),
     mutationFn: async (operation: Operation) => {
       if (!file || !format || error) throw error ?? new Error("파일을 선택하세요.");
       const roomId = await resolveRoom();
@@ -63,8 +71,16 @@ export function FilePseudonymPanel({ resolveRoom }: { resolveRoom: () => Promise
     },
   });
   const result = action.data;
+  const hasUnsaved =
+    action.isPending ||
+    (Boolean(result?.data) && !downloaded) ||
+    (open && Boolean(file) && !result);
   return (
-    <section aria-label={ui("파일 가명 사본과 복원")} className="min-w-0 space-y-2">
+    <section
+      data-unsaved-draft={hasUnsaved || undefined}
+      aria-label={ui("파일 가명 사본과 복원")}
+      className="min-w-0 space-y-2"
+    >
       <label className={fieldClass} htmlFor={inputId}>{ui("원본 또는 돌아온 사본")}
         <Input
           id={inputId}
@@ -73,6 +89,7 @@ export function FilePseudonymPanel({ resolveRoom }: { resolveRoom: () => Promise
           disabled={action.isPending}
           onChange={(event) => {
             setFile(event.target.files?.[0]);
+            setDownloaded(false);
             action.reset();
           }}
         />
@@ -108,7 +125,14 @@ export function FilePseudonymPanel({ resolveRoom }: { resolveRoom: () => Promise
                 : ui("복원 {0}건 · 확인이 필요한 표기 {1}건", [result.changed, result.unresolved])}
           </p>
           {result.data && (
-            <Button type="button" size="decision" onClick={() => download(result)}>
+            <Button
+              type="button"
+              size="decision"
+              onClick={() => {
+                download(result);
+                setDownloaded(true);
+              }}
+            >
               {result.operation === "restore" ? ui("원래 값 파일 저장") : ui("가명 사본 저장")}
             </Button>
           )}

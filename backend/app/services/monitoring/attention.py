@@ -63,7 +63,10 @@ async def pending_attention(
             | (
                 (MonitorRule.last_status == "EXTERNAL_CONSENT_REQUIRED")
                 & MonitorRule.enabled
-                & MonitorRule.summary_engine.in_(("managed", "claude-managed", "company"))
+                & (
+                    MonitorRule.summary_engine.in_(("managed", "claude-managed", "company"))
+                    | MonitorRule.prompt_engine.in_(("claude", "codex", "agy"))
+                )
                 & MonitorRule.active_id.is_(None)
                 & (MonitorRun.id == latest_run)
                 & (MonitorRun.status == "EXTERNAL_CONSENT_REQUIRED")

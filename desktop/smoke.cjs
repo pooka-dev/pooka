@@ -844,8 +844,11 @@ async function checkChatControls(page) {
     const doctor = await response.json();
     return doctor.runtimes.find((row) => row.id === id);
   }, engine);
-  const selected = catalog.models.find((entry) => entry.id === catalog.model);
-  assert.ok(selected?.efforts.length);
+  const selected =
+    catalog.model != null
+      ? catalog.models.find((entry) => entry.id === catalog.model)
+      : catalog.models[0];
+  assert.ok(selected, `catalog.model (${catalog.model}) must exist in catalog.models`);
   const defaultRow = page.getByRole("button", { name: /^Default/, pressed: true });
   await defaultRow.waitFor();
   const search = page.getByRole("searchbox", { name: "모델 검색" });
@@ -854,6 +857,7 @@ async function checkChatControls(page) {
   await selectedRow.waitFor();
   await selectedRow.click();
   if (selected.description) assert.ok((await selectedRow.textContent()).includes(selected.description));
+  assert.ok(selected.efforts.length > 0, `expected non-empty efforts for ${selected.id}`);
   const effort = page.getByRole("group", { name: "노력 수준" });
   assert.equal(await effort.getByRole("button", { pressed: true }).getAttribute("data-effort"),
     selected.default_effort ?? (selected.efforts.includes("medium") ? "medium" : selected.efforts[0]));

@@ -81,6 +81,8 @@ class CliRequest(CliDestination):
     live_input: bool = False
     # Codex's approval-gated page tool; Claude Code gets it through live input.
     page_tool: bool = False
+    # True only when the user explicitly chose "send as ordinary message" on a schedule candidate.
+    allow_schedule_text: bool = False
     allow_external: Literal[True]
     protected: Literal[False]
 

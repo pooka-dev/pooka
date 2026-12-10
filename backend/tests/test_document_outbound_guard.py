@@ -969,3 +969,135 @@ async def test_product_route_requires_review_and_consent_for_residual_text(
     again = await client.post(run_url + "/execute", json=execution(shown, reviewed=True))
     assert again.status_code in {409, 422}
     assert receiver.dials == receiver.connections == len(receiver.requests) == 1
+
+
+@pytest.mark.anyio
+async def test_target_field_provenance_exempts_app_scaffolding_but_checks_user_values(
+    receiver, verified_ner
+):
+    from app.services.protected_runtime.engines import TargetField
+
+    # Allowlisted field_hint alone and numeric or fully masked edit-revision values stay single-consent.
+    clean = await engines.preview_protected_document(
+        **_args(
+            "managed",
+            terms={"Saffron Orchard": "ORG"},
+            targets={
+                "t1": TargetField(label="견적액"),
+                "t2": TargetField(label="단가", current_value="12000"),
+                "t3": TargetField(label="거래처", current_value="Saffron Orchard"),
+            },
+            evidence={"e": "25000"},
+        )
+    )
+    assert clean["confirmation"] == "consent"
+    assert clean["residual_text"] == []
+    assert "견적액" in clean["body"]
+    assert "단가 · 현재 값: 12000" in clean["body"]
+    assert "거래처 · 현재 값: [" in clean["body"]
+    assert "Saffron Orchard" not in clean["body"]
+
+    # Free text inside current_value still requires review-and-consent.
+    free_value = await engines.preview_protected_document(
+        **_args(
+            "managed",
+            targets={"t1": TargetField(label="견적액", current_value="긴급 수정 메모")},
+            evidence={"e": "25000"},
+        )
+    )
+    assert free_value["confirmation"] == "review-and-consent"
+    assert free_value["residual_text"] == [{"target_ref": "t1"}]
+
+    # Untrusted non-allowlisted label and raw string callers fail closed.
+    untrusted_label = await engines.preview_protected_document(
+        **_args(
+            "managed",
+            targets={"t1": TargetField(label="사용자 임의 헤더", current_value="12000")},
+            evidence={"e": "25000"},
+        )
+    )
+    assert untrusted_label["confirmation"] == "review-and-consent"
+    assert untrusted_label["residual_text"] == [{"target_ref": "t1"}]
+
+    raw_string = await engines.preview_protected_document(
+        **_args(
+            "managed",
+            targets={"t1": "단가 · 현재 값: 12000"},
+            evidence={"e": "25000"},
+        )
+    )
+    assert raw_string["confirmation"] == "review-and-consent"
+    assert raw_string["residual_text"] == [{"target_ref": "t1"}]
+
+
+@pytest.mark.anyio
+async def test_target_field_masks_trusted_label_when_label_is_a_protected_term(
+    receiver, verified_ner
+):
+    from app.services.protected_runtime.engines import TargetField
+
+    # C0 regression: if a room term matches a FIELD_LABELS entry ("거래처" / "단가"),
+    # TargetField must STILL mask and verify the label instead of leaking it raw.
+    preview = await engines.preview_protected_document(
+        **_args(
+            "managed",
+            terms={"거래처": "ORG", "단가": "TERM"},
+            targets={
+                "t1": TargetField(label="거래처", current_value="12000"),
+                "t2": TargetField(label="단가"),
+            },
+            evidence={"e": "25000"},
+        )
+    )
+    assert "거래처" not in preview["body"]
+    assert "단가" not in preview["body"]
+    assert preview["confirmation"] == "consent"
+    assert preview["residual_text"] == []
+
+
+@pytest.mark.anyio
+async def test_target_field_offset_based_residual_and_whole_field_verification(
+    receiver, verified_ner
+):
+    from app.services.protected_runtime.engines import TargetField
+    from app.services.protected_runtime.outbound_guard import KnownValueError
+
+    # R2-M1 (false-negative bypass): user current_value containing the app separator must still
+    # be flagged as residual free text even when a term spans label + app separator.
+    bypass = await engines.preview_protected_document(
+        **_args(
+            "managed",
+            terms={"거래처 · 현재 값: 비밀": "TERM"},
+            targets={
+                "t1": TargetField(label="거래처", current_value="비밀 · 현재 값: 12345"),
+            },
+            evidence={"e": "25000"},
+        )
+    )
+    assert bypass["confirmation"] == "review-and-consent"
+    assert bypass["residual_text"] == [{"target_ref": "t1"}]
+
+    # R2-M1 (false-positive DoS): a room term matching part of the separator ("현재") must NOT
+    # mark a purely numeric cell value as residual free text.
+    numeric = await engines.preview_protected_document(
+        **_args(
+            "managed",
+            terms={"현재": "TERM"},
+            targets={"t1": TargetField(label="단가", current_value="12000")},
+            evidence={"e": "25000"},
+        )
+    )
+    assert numeric["confirmation"] == "consent"
+    assert numeric["residual_text"] == []
+
+    # R2-L1: 1-character case-folded protected term occupying the full current_value of a
+    # TargetField is still caught as whole_field by verify_masked_fields.
+    with pytest.raises(KnownValueError):
+        await engines.preview_protected_document(
+            **_args(
+                "managed",
+                terms={"A": "ORG"},
+                targets={"t1": TargetField(label="거래처", current_value="a")},
+                evidence={"e": "25000"},
+            )
+        )

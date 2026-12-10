@@ -62,6 +62,7 @@ from app.services.file_storage import get_file_storage
 from app.services.file_upload import FileUploadService
 from app.services.kordoc import hwp_table_source
 from app.services.protected_runtime.connection import LocalModelConfig
+from app.services.protected_runtime.engines import TargetField
 from app.services.protected_runtime.privacy import EmptyProtectionTermError
 from app.services.protected_runtime.privacy import token_shaped as token_shaped
 from pipeline.privacy.normalization import is_ignorable_gap
@@ -87,7 +88,7 @@ class _ExecutionContext(TypedDict):
     local_model: LocalModelConfig
     terms: dict[str, str]
     aliases: dict[str, str]
-    targets: dict[str, str]
+    targets: dict[str, str | TargetField]
     evidence: dict[str, str]
     instruction: str
     proposal_schema: dict[str, Any]
@@ -783,8 +784,8 @@ class DocumentService:
         empty_targets = {
             location.target_ref: location.model_dump() for location in protection.empty_terms
         }
-        target_text = {
-            t["target_ref"]: t.get("field_hint") or DEFAULT_TARGET_TEXT
+        target_text: dict[str, str | TargetField] = {
+            t["target_ref"]: TargetField(label=t.get("field_hint") or DEFAULT_TARGET_TEXT)
             for t in run.workbook_ir["units"]
         }
         if run.edit_revision_id and run.edit_revision_id != run.id:
@@ -799,7 +800,9 @@ class DocumentService:
                     terms.setdefault(value_text, kind)
                     if is_ignorable_gap(value_text):
                         empty_targets.setdefault(key, {"field": "target", "target_ref": key})
-                target_text[key] = f"{target_text[key]} · 현재 값: {value_text}"
+                current = target_text[key]
+                label = current.label if isinstance(current, TargetField) else current
+                target_text[key] = TargetField(label=label, current_value=value_text)
         context: _ExecutionContext = {
             "scope": self._preview_scope(run.workbook_id, run.id),
             "column_binding": protection.binding,

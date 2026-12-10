@@ -23,7 +23,7 @@ from app.services.protected_runtime.input_plan import (
     remember_input_plan,
     take_input_plan,
 )
-from app.services.protected_runtime.ner import ner_spans
+from app.services.protected_runtime.ner import ner_spans, worker_cold
 from app.services.protected_runtime.preview import revoke_previews
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
 from pipeline.runtime import ClaudeContinuation, CodexPageChannel, LocalCliError, PageRequest
@@ -34,11 +34,13 @@ class FollowupInput(BaseModel):
     attempt: UUID
     text: StrictStr = Field(min_length=1, max_length=CLI_TEXT_LIMIT)
     selection: CliInputSelection | None = None
+    allow_schedule_text: bool = False
 
 
 class FollowupPlanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: StrictStr = Field(min_length=CLI_TEXT_LIMIT + 1, max_length=FULL_DRAFT_LIMIT)
+    allow_schedule_text: bool = False
 
 
 class FollowupReceipt(BaseModel):
@@ -110,7 +112,8 @@ class LiveInput:
     async def locate(self, text: str) -> list[tuple[int, int, str]]:
         try:
             text.encode()
-            return await asyncio.wait_for(asyncio.to_thread(ner_spans, text), timeout=1.5)
+            budget = 20.0 if worker_cold() else 1.5
+            return await asyncio.wait_for(asyncio.to_thread(ner_spans, text), timeout=budget)
         except (TimeoutError, UnicodeEncodeError) as exc:
             raise ProtectionError(message="입력의 개인정보 검사를 완료하지 못했습니다.") from exc
 
@@ -121,10 +124,10 @@ class LiveInput:
 
     async def mask_page(self, text: str) -> str:
         try:
-            spans = await asyncio.wait_for(
-                asyncio.to_thread(ner_spans, text), timeout=_PAGE_MASK_SECONDS
-            )
-        except TimeoutError as exc:
+            text.encode()
+            budget = max(_PAGE_MASK_SECONDS, 20.0) if worker_cold() else _PAGE_MASK_SECONDS
+            spans = await asyncio.wait_for(asyncio.to_thread(ner_spans, text), timeout=budget)
+        except (TimeoutError, UnicodeEncodeError) as exc:
             raise ProtectionError(message="페이지의 개인정보 검사를 완료하지 못했습니다.") from exc
         return self.vault.mask(text, entities=spans, include_known=True)
 

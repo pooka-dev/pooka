@@ -9,7 +9,6 @@ import json
 import logging
 
 import httpx
-import openai
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +46,8 @@ class LocalEntityDetector:
                 url = url.copy_with(host="127.0.0.1")
         except (ValueError, httpx.InvalidURL):
             raise LocalModelError("PII_LOCAL_BASE_URL must point to loopback.") from None
+        import openai
+
         self.model = model
         self._client = openai.AsyncOpenAI(
             base_url=str(url),
@@ -75,6 +76,8 @@ class LocalEntityDetector:
         return unique
 
     async def _find_chunk(self, chunk: str) -> list[tuple[str, str]]:
+        import openai
+
         try:
             response = await self._client.chat.completions.create(
                 model=self.model,

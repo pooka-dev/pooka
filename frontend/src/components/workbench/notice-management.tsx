@@ -77,7 +77,10 @@ export function NoticeManagement({
   if (!scope && !fixed) return null;
   if (!scope && fixed)
     return (
-      <details className="space-y-2">
+      <details
+        data-unsaved-draft={preview || action.isPending || draft.source_ids.length > 0 || undefined}
+        className="space-y-2"
+      >
         <summary className="text-body cursor-pointer font-medium">{ui("고정값 예약 전환")}</summary>
         <p className={hintClass}>
           {ui("현재 고정값 · {0} · {1} · {2}", [
@@ -160,7 +163,10 @@ export function NoticeManagement({
         : labels[operation]!,
     );
   return (
-    <details className="space-y-2">
+    <details
+      data-unsaved-draft={preview || action.isPending || edits.length > 0 || undefined}
+      className="space-y-2"
+    >
       <summary className="text-body cursor-pointer font-medium">{ui("공지 등록 관리")}</summary>
       <NoticeScopeSummary scope={scope} timezone={timezone} files={files} />
       {preview ? (

@@ -290,7 +290,12 @@ class AgentSession:
             return []
         async with get_db_context() as db:
             files = await get_conversation_service(db).list_attached_files(valid)
-        owned = {str(f.id) for f in files if str(f.user_id) == str(self.user.id)}
+        owned = {
+            str(f.id)
+            for f in files
+            if str(f.user_id) == str(self.user.id)
+            and getattr(f, "file_type", None) != "monitor_screenshot"
+        }
         dropped = len(valid) - len(owned)
         if dropped:
             logger.warning("Ignoring %d attached file id(s) not owned by the user", dropped)

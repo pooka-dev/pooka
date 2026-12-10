@@ -150,7 +150,12 @@ export function DraftEditor({
   if (run.targets.length === 0) return null;
 
   return (
-    <div className="space-y-4">
+    <div
+      data-unsaved-draft={
+        executing || Boolean(termsText.trim()) || workAliases.length > 0 || refs.length > 0 || undefined
+      }
+      className="space-y-4"
+    >
       <div ref={evidencePanel}>
         <EvidenceSelection run={run} refs={refs} onChange={setRefs} disabled={executing} />
       </div>

@@ -15,7 +15,7 @@ import { DocumentPanel } from "./document-panel";
 import { RuntimePanel } from "./runtime-panel";
 import { Notice, hintClass } from "./shared";
 
-const tabPanelClass = "mt-0 min-h-0 min-w-0 overflow-y-auto px-4 pt-1 pb-4";
+const tabPanelClass = "mt-0 min-h-0 min-w-0 scroll-pt-16 overflow-y-auto px-4 pt-1 pb-4";
 const tabClass = "min-w-0 grow wrap-anywhere whitespace-normal";
 
 export type DocumentTarget = { roomId: string; runId?: string; source?: { id: string; filename: string } };
@@ -38,7 +38,8 @@ function RoomContent({ roomId, files, target, dirty, onDirty }: {
         <TabsTrigger value="runtime" disabled={dirty} className={tabClass}>{ui("실행 환경")}
         </TabsTrigger>
       </TabsList>
-      <TabsContent value="documents" className={tabPanelClass}>
+      {/* Omit Radix tabIndex=0 on scrollable panels with focusable children so WebKit mousedown on checkboxes does not jump scroll. */}
+      <TabsContent value="documents" tabIndex={undefined} className={tabPanelClass}>
         <DocumentPanel
           roomId={roomId}
           files={files}
@@ -47,7 +48,7 @@ function RoomContent({ roomId, files, target, dirty, onDirty }: {
           onEditorDirty={onDirty}
         />
       </TabsContent>
-      <TabsContent value="runtime" className={tabPanelClass}>
+      <TabsContent value="runtime" tabIndex={undefined} className={tabPanelClass}>
         <RuntimePanel roomId={roomId} />
       </TabsContent>
     </Tabs>

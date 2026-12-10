@@ -75,6 +75,13 @@ test(
         return response.json();
       }, endpoint);
     }
+    async function closeSetupGuide(page) {
+      const guide = page.getByRole("complementary", { name: "시작 가이드", exact: true });
+      if (await guide.isVisible()) {
+        await guide.getByRole("button", { name: "시작 가이드 닫기", exact: true }).click();
+        await guide.waitFor({ state: "hidden" });
+      }
+    }
     async function openHistory(page) {
       await page.getByRole("button", { name: "예약", exact: true }).click();
       const work = page.getByRole("region", { name: "예약 작업" });
@@ -88,6 +95,7 @@ test(
       let page = await start();
       const input = page.getByLabel("CLI 입력");
       await input.waitFor();
+      await closeSetupGuide(page);
       await dismissCookieNotice(page);
       await input.fill(scheduleRequest);
       await page.getByRole("button", { name: "예약 제안 보기" }).click();
@@ -162,24 +170,34 @@ test(
       });
       await app.close();
       app = null;
-      // Advance only the sample rule's due date while the app is fully closed.
-      const db = new DatabaseSync(path.join(profile, "media", "pooka.sqlite3"));
+      // Wait for the sidecar to release SQLite locks before updating next_due offline.
+      const dbPath = path.join(profile, "media", "pooka.sqlite3");
       const syntheticDue =
         new Date(Date.parse(nextDue) - 21 * 86400_000)
           .toISOString()
           .slice(0, -1)
           .replace("T", " ") + "000";
-      try {
-        assert.equal(
-          db
-            .prepare("UPDATE monitor_rules SET next_due = ? WHERE name = ?")
-            .run(syntheticDue, title).changes,
-          1,
-        );
-      } finally {
-        db.close();
+      const deadline = Date.now() + 10000;
+      for (;;) {
+        const db = new DatabaseSync(dbPath);
+        try {
+          db.exec("PRAGMA busy_timeout = 5000");
+          assert.equal(
+            db
+              .prepare("UPDATE monitor_rules SET next_due = ? WHERE name = ?")
+              .run(syntheticDue, title).changes,
+            1,
+          );
+          break;
+        } catch (error) {
+          if (!/locked|busy/i.test(String(error)) || Date.now() >= deadline) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 150));
+        } finally {
+          db.close();
+        }
       }
       page = await start();
+      await closeSetupGuide(page);
       // Missed runs open in a pane beside the chat; the composer stays available.
       const review = page.getByRole("complementary", { name: "놓친 예약", exact: true });
       await expect(review.getByRole("heading", { name: title })).toBeVisible({ timeout: 20000 });

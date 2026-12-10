@@ -13,36 +13,17 @@ import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 import httpx2
-from anthropic import AsyncAnthropic
-from google import genai
-from google.genai import types as genai_types
-from openai import AsyncOpenAI
-from pydantic_ai import Agent
-from pydantic_ai.exceptions import (
-    ModelAuthenticationError,
-    ModelContextWindowExceededError,
-    ModelHTTPError,
-    ModelNotFoundError,
-    ModelQuotaExceededError,
-    ModelRateLimitError,
-    ModelUnavailableError,
-)
-from pydantic_ai.models import Model
-from pydantic_ai.models.anthropic import AnthropicModel
-from pydantic_ai.models.google import GoogleModel
-from pydantic_ai.models.openai import OpenAIChatModel
-from pydantic_ai.providers.anthropic import AnthropicProvider
-from pydantic_ai.providers.google import GoogleProvider
-from pydantic_ai.providers.openai import OpenAIProvider
-from pydantic_ai.settings import ModelSettings
-from pydantic_ai.usage import RunUsage
 
 from app.core.exceptions import ExternalServiceError, ValidationError
 from app.schemas.runtime import ApiEngine, ApiKeyStatus, CliEffort
+
+if TYPE_CHECKING:
+    from pydantic_ai.models import Model
+    from pydantic_ai.usage import RunUsage
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +124,7 @@ class TurnUsage:
         return self.input_tokens + self.output_tokens
 
     @classmethod
-    def reported(cls, engine: ApiEngine, model: str, usage: RunUsage) -> "TurnUsage | None":
+    def reported(cls, engine: ApiEngine, model: str, usage: "RunUsage") -> "TurnUsage | None":
         """None when the provider sent no token counts, so nothing is shown or saved."""
         if not usage.input_tokens and not usage.output_tokens:
             return None
@@ -222,6 +203,8 @@ async def _client(
     """
     base_url = PROVIDERS[engine].base_url
     if engine == "anthropic":
+        from anthropic import AsyncAnthropic
+
         async with AsyncAnthropic(
             api_key=key,
             base_url=base_url,
@@ -231,6 +214,8 @@ async def _client(
             yield client
         return
     if engine == "openai":
+        from openai import AsyncOpenAI
+
         async with AsyncOpenAI(
             api_key=key,
             base_url=base_url,
@@ -239,6 +224,9 @@ async def _client(
         ) as client:
             yield client
         return
+    from google import genai
+    from google.genai import types as genai_types
+
     http = httpx.AsyncClient(timeout=timeout, trust_env=False, transport=transport)
     client = genai.Client(
         api_key=key,
@@ -447,16 +435,35 @@ async def available_models(engine: ApiEngine) -> list[str]:
     return connection.models or [PROVIDERS[engine].default_model]
 
 
-def _model(engine: ApiEngine, model_id: str, client: Any) -> Model:
+def _model(engine: ApiEngine, model_id: str, client: Any) -> "Model":
     if engine == "anthropic":
+        from pydantic_ai.models.anthropic import AnthropicModel
+        from pydantic_ai.providers.anthropic import AnthropicProvider
+
         return AnthropicModel(model_id, provider=AnthropicProvider(anthropic_client=client))
     if engine == "openai":
+        from pydantic_ai.models.openai import OpenAIChatModel
+        from pydantic_ai.providers.openai import OpenAIProvider
+
         return OpenAIChatModel(model_id, provider=OpenAIProvider(openai_client=client))
+    from pydantic_ai.models.google import GoogleModel
+    from pydantic_ai.providers.google import GoogleProvider
+
     return GoogleModel(model_id, provider=GoogleProvider(client=client))
 
 
 def _run_error(engine: ApiEngine, exc: BaseException) -> ExternalServiceError:
     """A fixed message for PydanticAI's provider-neutral error categories."""
+    from pydantic_ai.exceptions import (
+        ModelAuthenticationError,
+        ModelContextWindowExceededError,
+        ModelHTTPError,
+        ModelNotFoundError,
+        ModelQuotaExceededError,
+        ModelRateLimitError,
+        ModelUnavailableError,
+    )
+
     provider = PROVIDERS[engine]
     status = exc.status_code if isinstance(exc, ModelHTTPError) else None
     if isinstance(exc, ModelAuthenticationError) and status == 403:
@@ -485,6 +492,21 @@ def _run_error(engine: ApiEngine, exc: BaseException) -> ExternalServiceError:
     return ExternalServiceError(message=message, details={"engine": engine})
 
 
+def _agent_class() -> Any:
+    if "Agent" in globals():
+        return globals()["Agent"]
+    from pydantic_ai import Agent
+
+    globals()["Agent"] = Agent
+    return Agent
+
+
+def __getattr__(name: str) -> Any:
+    if name == "Agent":
+        return _agent_class()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 async def stream_api(
     engine: ApiEngine,
     _binary: str,
@@ -502,9 +524,11 @@ async def stream_api(
         raise ExternalServiceError(message=f"{PROVIDERS[engine].label} 키를 먼저 연결하세요.")
     model_id = model or (await available_models(engine))[0]
     try:
+        from pydantic_ai.settings import ModelSettings
+
         async with _client(engine, connection.key, _RUN_TIMEOUT) as client:
             # No max_tokens: PydanticAI sizes it above the thinking budget each model needs.
-            agent: Agent[None, str] = Agent(
+            agent: Any = _agent_class()(
                 _model(engine, model_id, client),
                 instructions=_INSTRUCTIONS,
                 model_settings=ModelSettings(thinking=_EFFORTS.get(effort, "medium")),

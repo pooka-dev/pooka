@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppException, BadRequestError, NotFoundError
@@ -12,6 +12,7 @@ from app.db.models.chat_file import ChatFile
 from app.db.models.conversation import Conversation, Message
 from app.db.models.monitor import MonitorRule, MonitorRun
 from app.repositories.conversation import create_message
+from app.repositories.document import file_owned_by_other_room
 from app.repositories.monitor import lock_rule_for_run, room_file
 from app.schemas.documents import CellChange, Evidence, Proposal, RunCreate, Target
 from app.schemas.monitor import ScheduledTask, ScheduleSource
@@ -19,6 +20,7 @@ from app.services.documents import DocumentService
 from app.services.file_storage import get_file_storage
 from app.services.file_upload import FileUploadService
 from app.services.monitoring import notice_review
+from app.services.monitoring.prompt_draft import PROMPT_FILE_TYPES
 
 _TEXT_TYPES = frozenset({"text", "hwp", "hwpx", "docx", "csv", "pdf", "markdown"})
 
@@ -106,6 +108,51 @@ async def set_checklist_item(
 
 
 async def validate_task(db: AsyncSession, room: UUID, task: ScheduledTask | None) -> None:
+    if task and task.kind == "prompt":
+        owner = await db.scalar(select(Conversation.user_id).where(Conversation.id == room))
+        if owner is None:
+            raise BadRequestError("채팅방을 찾을 수 없습니다.", code="TASK_SOURCE_UNAVAILABLE")
+        if task.source_file_ids:
+            room_messages = select(Message.id).where(Message.conversation_id == room)
+            rows = list(
+                await db.scalars(
+                    select(ChatFile).where(
+                        ChatFile.id.in_(task.source_file_ids),
+                        ChatFile.user_id == owner,
+                        ChatFile.file_type.in_(PROMPT_FILE_TYPES),
+                        ChatFile.parsed_content.is_not(None),
+                        ChatFile.parsed_content != "",
+                        or_(ChatFile.message_id.is_(None), ChatFile.message_id.in_(room_messages)),
+                    )
+                )
+            )
+            found = {
+                file.id
+                for file in rows
+                if file.message_id is not None
+                or not await file_owned_by_other_room(db, room, file.id)
+            }
+            if len(found) != len(task.source_file_ids):
+                raise BadRequestError(
+                    "텍스트를 읽을 수 있는 이 방의 첨부 자료를 선택하세요.",
+                    code="TASK_SOURCE_UNAVAILABLE",
+                )
+        if task.monitor_rule_ids:
+            found_rules = set(
+                await db.scalars(
+                    select(MonitorRule.id).where(
+                        MonitorRule.id.in_(task.monitor_rule_ids),
+                        MonitorRule.conversation_id == room,
+                        MonitorRule.url != "",
+                    )
+                )
+            )
+            if len(found_rules) != len(task.monitor_rule_ids):
+                raise BadRequestError(
+                    "이 방에 등록된 웹 수집 규칙을 선택하세요.",
+                    code="TASK_SOURCE_UNAVAILABLE",
+                )
+        return
     if task and task.notice_scope:
         scope = task.notice_scope
         if (await room_file(db, room, scope.workbook_id)).file_type != "xlsx":

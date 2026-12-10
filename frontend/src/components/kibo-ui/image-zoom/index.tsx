@@ -3,7 +3,8 @@
 /**
  * Adapted from Kibo UI Image Zoom (MIT, see ../LICENSE): https://www.kibo-ui.com/components/image-zoom
  * pooka changes: 32px zoom buttons with Korean names, an opaque card backdrop without blur, and
- * no zoom transition (it is shown rarely but must not move content for reduced-motion users).
+ * a 0.01ms modal image transition (visually instant while still emitting transitionend so
+ * react-medium-image-zoom never stalls in UNLOADING under normal OS motion settings).
  */
 import Zoom, { type UncontrolledProps } from "react-medium-image-zoom";
 
@@ -36,7 +37,7 @@ export function ImageZoom({ className, ...props }: ImageZoomProps) {
         "[&_[data-rmiz-modal-overlay]]:absolute [&_[data-rmiz-modal-overlay]]:inset-0",
         '[&_[data-rmiz-modal-overlay="visible"]]:bg-background/95',
         "[&_[data-rmiz-modal-content]]:relative [&_[data-rmiz-modal-content]]:size-full",
-        "[&_[data-rmiz-modal-img]]:absolute [&_[data-rmiz-modal-img]]:origin-top-left [&_[data-rmiz-modal-img]]:cursor-zoom-out",
+        "[&_[data-rmiz-modal-img]]:absolute [&_[data-rmiz-modal-img]]:origin-top-left [&_[data-rmiz-modal-img]]:cursor-zoom-out [&_[data-rmiz-modal-img]]:[transition:transform_0.01ms]",
         "[&_[data-rmiz-btn-unzoom]]:absolute [&_[data-rmiz-btn-unzoom]]:top-4 [&_[data-rmiz-btn-unzoom]]:right-4 [&_[data-rmiz-btn-unzoom]]:z-[1] [&_[data-rmiz-btn-unzoom]]:size-8 [&_[data-rmiz-btn-unzoom]]:rounded-md [&_[data-rmiz-btn-unzoom]]:bg-foreground/80 [&_[data-rmiz-btn-unzoom]]:p-1.5 [&_[data-rmiz-btn-unzoom]]:text-background [&_[data-rmiz-btn-unzoom]]:cursor-zoom-out",
       )}
       {...props}

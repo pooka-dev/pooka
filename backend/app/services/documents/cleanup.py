@@ -12,11 +12,17 @@ from app.services.office import get_office_service
 
 logger = logging.getLogger(__name__)
 _KEY = "deleted_document_rooms"
+_FILES_KEY = "deleted_local_files"
 _PREVIEW_KEY = "changed_protected_columns"
 
 
 def after_room_deleted(db: AsyncSession, room: UUID, storage_paths: list[str]) -> None:
     _queue(db, _KEY, [(room, storage_paths)])
+
+
+def after_files_deleted(db: AsyncSession, storage_paths: list[str]) -> None:
+    if storage_paths:
+        _queue(db, _FILES_KEY, storage_paths)
 
 
 def after_column_changed(db: AsyncSession, scopes: list[str]) -> None:
@@ -51,6 +57,16 @@ def _reclaim(session: Session) -> None:
 
         for scope in scopes:
             revoke_previews(scope)
+    file_keys = _committed(session, _FILES_KEY)
+    if file_keys:
+        storage = get_file_storage()
+        for key in file_keys:
+            try:
+                path = storage.get_full_path(key)
+                if path:
+                    path.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Could not remove an unused local file.")
     for room, keys in _committed(session, _KEY):
         from app.services.protected_runtime.cli import forget_room_workdir
         from app.services.protected_runtime.session_view import forget_room
@@ -70,7 +86,7 @@ def _reclaim(session: Session) -> None:
 
 @event.listens_for(Session, "after_transaction_end")
 def _cancel(session: Session, tx: SessionTransaction) -> None:
-    for key in (_KEY, _PREVIEW_KEY):
+    for key in (_KEY, _FILES_KEY, _PREVIEW_KEY):
         pending = session.info.get(key, {})
         pending.pop(tx, None)
         if not pending:

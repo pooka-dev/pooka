@@ -135,5 +135,19 @@
   {
     "text": "내일 9시에 알람을 취소해줘",
     "status": "ordinary"
+  },
+  {
+    "text": "매주 월요일 오전 9시에 지난주 매출 리스크를 3줄로 정리해줘",
+    "status": "proposal",
+    "kind": "prompt"
+  },
+  {
+    "text": "이걸 매주 월요일 오전 9시에 예약해줘",
+    "status": "proposal",
+    "kind": "prompt"
+  },
+  {
+    "text": "오늘 할 일\n매일 오전 9시에 보고서 정리해줘\n예약하지 마",
+    "status": "ordinary"
   }
 ]

@@ -142,6 +142,7 @@ async function start() {
     AGENT_KIT_SESSION: secret,
     BACKEND_URL: apiURL,
     NODE_ENV: "production",
+    NODE_OPTIONS: "--max-old-space-size=384",
     POOKA_SMOKE_DEMO: scriptedDemo ? "1" : "0",
     NEXT_TELEMETRY_DISABLED: "1",
     COOKIE_SECURE: "false",
@@ -193,6 +194,89 @@ async function start() {
       sameSite: "strict",
     });
   }
+  const memoryPrefsPath = path.join(data, "desktop-memory-prefs.json");
+  let autoUnloadHidden = false;
+  try {
+    const raw = JSON.parse(fs.readFileSync(memoryPrefsPath, "utf8"));
+    if (typeof raw?.autoUnloadHidden === "boolean") autoUnloadHidden = raw.autoUnloadHidden;
+  } catch { /* Default stays false when no preference file exists yet. */ }
+  let autoUnloadTimer = null;
+  let autoUnloadEpoch = 0;
+  const AUTO_UNLOAD_IDLE_MS = 15 * 60 * 1000;
+  function clearAutoUnloadTimer() {
+    autoUnloadEpoch += 1;
+    if (autoUnloadTimer) {
+      clearTimeout(autoUnloadTimer);
+      autoUnloadTimer = null;
+    }
+  }
+  function saveAutoUnloadPref(enabled) {
+    autoUnloadHidden = enabled;
+    const pending = memoryPrefsPath + ".new";
+    try {
+      fs.writeFileSync(pending, JSON.stringify({ autoUnloadHidden: enabled }), { mode: 0o600 });
+      fs.renameSync(pending, memoryPrefsPath);
+    } catch { /* Non-fatal if profile disk is temporarily read-only. */ }
+  }
+  function trimSessionMemory() {
+    void work.clearCache().catch(() => {});
+    void work.clearCodeCaches({}).catch(() => {});
+  }
+  function hasVisibleChildWindow() {
+    return (
+      !!window &&
+      !window.isDestroyed() &&
+      window.getChildWindows().some((child) => !child.isDestroyed() && child.isVisible())
+    );
+  }
+  function canAutoUnloadNow() {
+    return (
+      autoUnloadHidden &&
+      !quitting &&
+      !!window &&
+      !window.isDestroyed() &&
+      !window.isVisible() &&
+      !hasVisibleChildWindow()
+    );
+  }
+  function scheduleAutoUnload() {
+    clearAutoUnloadTimer();
+    if (!canAutoUnloadNow()) return;
+    const epoch = autoUnloadEpoch;
+    const isCurrent = () => epoch === autoUnloadEpoch && canAutoUnloadNow();
+    autoUnloadTimer = setTimeout(async () => {
+      autoUnloadTimer = null;
+      if (!isCurrent()) return;
+      try {
+        let probeTimeout;
+        const hasDraft = await Promise.race([
+          window.webContents.executeJavaScript(
+            `(() => {
+              const composer = document.querySelector("#cli-message-input");
+              if (composer && "value" in composer && String(composer.value || "").trim().length > 0) return true;
+              return !!document.querySelector('[data-unsaved-draft="true"]');
+            })()`,
+            true,
+          ),
+          new Promise((_, reject) => {
+            probeTimeout = setTimeout(() => reject(new Error("draft probe timed out")), 2000);
+          }),
+        ]).finally(() => clearTimeout(probeTimeout));
+        if (hasDraft || !isCurrent()) return;
+      } catch {
+        // Fail safe: keep the workspace alive if draft state cannot be checked.
+        return;
+      }
+      if (isCurrent()) {
+        try {
+          await foreground?.unload({ silent: true, guard: isCurrent });
+        } catch {
+          // Non-fatal; workspace lifecycle handles unexpected exits separately.
+        }
+      }
+    }, AUTO_UNLOAD_IDLE_MS);
+    autoUnloadTimer.unref();
+  }
   if (quitting) return;
   foreground = workspaceController({
     isQuitting: () => quitting,
@@ -212,10 +296,15 @@ async function start() {
       };
     },
     reveal: () => {
+      clearAutoUnloadTimer();
       window?.show();
       window?.focus();
     },
-    destroy: destroyWindows,
+    destroy: () => {
+      clearAutoUnloadTimer();
+      destroyWindows();
+      trimSessionMemory();
+    },
     confirm: async () => {
       const { response } = await dialog.showMessageBox({
         type: "question",
@@ -262,7 +351,9 @@ async function start() {
       });
       view.webContents.setWindowOpenHandler(({ url }) => {
         if (isLocalDocument(url, ui)) {
-          void openDocument(require("electron"), view, work, token, url, copy().preview);
+          void openDocument(require("electron"), view, work, token, url, copy().preview, () => {
+            if (canAutoUnloadNow()) scheduleAutoUnload();
+          });
         } else if (/^https?:\/\//i.test(url) && new URL(url).origin !== ui) {
           dialog
             .showMessageBox(view, {
@@ -278,10 +369,13 @@ async function start() {
         }
         return { action: "deny" };
       });
+      view.on("show", clearAutoUnloadTimer);
       view.on("close", (e) => {
         if (!quitting) {
           e.preventDefault();
           view.hide();
+          trimSessionMemory();
+          scheduleAutoUnload();
         }
       });
       await work.cookies.set({ url: ui, name: "pooka_locale", value: locale, path: "/" });
@@ -334,7 +428,26 @@ async function start() {
         {
           id: "unload-workspace",
           label: copy().trayUnload,
-          click: () => foreground.unload().catch(showError),
+          click: () => {
+            clearAutoUnloadTimer();
+            foreground
+              .unload()
+              .then(() => {
+                if (canAutoUnloadNow()) scheduleAutoUnload();
+              })
+              .catch(showError);
+          },
+        },
+        {
+          id: "auto-unload-workspace",
+          label: copy().trayAutoUnload,
+          type: "checkbox",
+          checked: autoUnloadHidden,
+          click: (item) => {
+            saveAutoUnloadPref(item.checked);
+            if (!item.checked) clearAutoUnloadTimer();
+            else if (canAutoUnloadNow()) scheduleAutoUnload();
+          },
         },
         {
           label: copy().trayLogin,

@@ -9,7 +9,7 @@
 | 0003 | [로컬 업무 제어와 교체 가능한 에이전트 런타임](0003-agent-runtime-contract.md) | 제안 · 일부 구현 |
 | 0004 | [기기 밖으로 나가는 자료의 가명처리와 전송 동의](0004-outbound-privacy-boundary.md) | 채택 |
 | 0005 | [모델 없이 시작하는 기본 경로와 선택 연결하는 기기 내 모델](0005-model-free-defaults.md) | 채택 |
-| 0006 | [앱이 켜져 있을 때만 도는 예약과 하루 단위 전송 동의](0006-schedule-run-boundary.md) | 채택 · 방문 화면 보관 구현 전 |
+| 0006 | [앱이 켜져 있을 때만 도는 예약과 하루 단위 전송 동의](0006-schedule-run-boundary.md) | 채택 · 구현 |
 | 0007 | [다중 사용자 화면과 데모 에이전트 경로 유지](0007-keep-template-surfaces.md) | 채택 |
 | 0008 | [파일 가명 사본과 방 단위 대응표 저장](0008-file-pseudonym-copies.md) | 채택 · 구현 |
 | 0009 | [반복 체크리스트의 항목과 회차별 완료 상태](0009-scheduled-checklists.md) | 채택 |
@@ -35,5 +35,6 @@
 | 0029 | [실행기 계정 추가와 전환](0029-added-runner-accounts.md) | 채택 · 0019 확장 |
 | 0030 | [Antigravity CLI 앱 안 로그인과 로그인 방식 선택](0030-antigravity-in-app-login.md) | 채택 · 0023 연결 개정 |
 | 0031 | [단일 기준 글자 크기와 단일 앱 글꼴](0031-single-base-typography-scale.md) | 채택 · 0017 글자 크기 대체 |
+| 0032 | [채팅 자유 프롬프트 반복 예약 실행 경계](0032-scheduled-prompt-runs.md) | 채택 · 구현 |
 
 새 결정은 다음 번호의 `NNNN-<slug>.md`에 날짜, 상태, 맥락, 선택지, 결정과 영향을 기록합니다. 이전 결정을 대체하면 두 ADR을 서로 연결합니다. 결정의 이력은 이곳에 모읍니다. 현재 동작과 검증 기준은 [사양](../specs/README.md)과 [검증 가이드](../testing.md), 진행 상태는 [현재 사양](../specs/README.md)에 둡니다.

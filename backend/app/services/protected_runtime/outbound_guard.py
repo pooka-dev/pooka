@@ -82,6 +82,7 @@ class MaskedField:
     entities: list[tuple[int, int, str]]
     location: dict[str, str]
     replacements: list[tuple[int, int, str]] = field(default_factory=list, repr=False)
+    value_start: int = 0
 
     def record_replacement(self, start: int, end: int, token: str) -> None:
         self.replacements.append((start, end, token))
@@ -171,7 +172,11 @@ def _verify_comparison(
             else ""
         )
         if letters < _MIN_DISTINCTIVE:
-            whole_field = left_edge == 0 and right_edge == len(offsets)
+            starts_value = source.value_start > 0 and (
+                offsets[left_edge][0] >= source.value_start
+                and (left_edge == 0 or offsets[left_edge - 1][1] <= source.value_start)
+            )
+            whole_field = (left_edge == 0 or starts_value) and right_edge == len(offsets)
             bounded_pair = letters == 2 and not (left.isalnum() or right.isalnum())
             if not (spellings and (exact or whole_field or bounded_pair)):
                 continue
