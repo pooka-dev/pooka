@@ -84,10 +84,9 @@ import {
   Notice,
   orderedRuntimes,
   safeLink,
-  useWorkbenchData,
-  type Doctor,
   type RuntimeInfo,
 } from "./shared";
+import { runtimeDoctorChecking, useRuntimeDoctor } from "@/domain/runtime/use-runtime-doctor";
 
 /** The typed message followed by its attachment blocks, or the blocks alone. */
 // A request to use a browser, in Korean or English, without a page address to read.
@@ -186,7 +185,7 @@ export function CliThread({
   const ui = useWorkspaceText();
   const [openedRoom] = useState(initialRoom);
   const [errorFilePanelOpen, setErrorFilePanelOpen] = useState(false);
-  const doctor = useWorkbenchData<Doctor>("runtime/doctor");
+  const doctor = useRuntimeDoctor();
   const userId = useAuthStore((state) => state.user?.id);
   const history = useQuery({
     queryKey: ["cli-transcript", userId, openedRoom],
@@ -240,7 +239,7 @@ export function CliThread({
       history={history.data?.messages ?? EMPTY_HISTORY}
       initialPreference={history.data?.preferences ?? null}
       engines={candidates}
-      checking={doctor.isPending || doctor.isFetching}
+      checking={runtimeDoctorChecking(doctor)}
       doctorError={doctor.error}
       refresh={() => doctor.refetch()}
       widgets={widgets}

@@ -31,11 +31,11 @@ import {
   sectionClass,
   selectClass,
   useWorkbenchAction,
-  useWorkbenchData,
   type Doctor,
   type RuntimeInfo,
   type TaskType,
 } from "./shared";
+import { useRuntimeDoctor } from "@/domain/runtime/use-runtime-doctor";
 
 const taskNames = { document: "문서 검토", web: "웹 조사", chat: "채팅" };
 const authNames = {
@@ -180,7 +180,7 @@ export function RuntimeAccountRow({ runtime }: { runtime: RuntimeInfo }) {
 
 export function RuntimePanel({ roomId }: { roomId?: string }) {
   const ui = useWorkspaceText();
-  const query = useWorkbenchData<Doctor>("runtime/doctor");
+  const query = useRuntimeDoctor();
   const runActive = useCliRunGuardStore((state) => state.busy);
   return (
     <div className="space-y-4">
