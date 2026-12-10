@@ -54,6 +54,7 @@ export function CommandPalette() {
   const [search, setSearch] = useState("");
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const opener = useRef<HTMLElement | null>(null);
+  const restoreFocus = useRef(true);
   const field = useRef<HTMLInputElement>(null);
 
   // Global ⌘K / Ctrl+K shortcut + a custom event so UI buttons can open it.
@@ -62,6 +63,7 @@ export function CommandPalette() {
       if (open) return;
       const element = event instanceof CustomEvent ? event.detail : document.activeElement;
       opener.current = element instanceof HTMLElement ? element : null;
+      restoreFocus.current = true;
       setOpen(true);
     };
     const handler = (event: KeyboardEvent) => {
@@ -72,6 +74,8 @@ export function CommandPalette() {
         event.key.toLowerCase() === "k"
       ) {
         event.preventDefault();
+        // Another modal (a run guard confirm, a share dialog) keeps the keyboard; do not stack on it.
+        if (!open && document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"]')) return;
         if (open) {
           setOpen(false);
           requestAnimationFrame(() => opener.current?.focus({ preventScroll: true }));
@@ -97,6 +101,8 @@ export function CommandPalette() {
   }, [open, conversations.length]);
 
   const closeAnd = (action: () => void) => {
+    // The action moves focus itself (or a confirm dialog takes it), so closing must not pull it back.
+    restoreFocus.current = false;
     setOpen(false);
     const guard = useCliRunGuardStore.getState();
     if (guard.busy || useFilePreviewStore.getState().dirty) requestAnimationFrame(() => guard.guard(action));
@@ -137,7 +143,7 @@ export function CommandPalette() {
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          opener.current?.focus({ preventScroll: true });
+          if (restoreFocus.current) opener.current?.focus({ preventScroll: true });
         }}
       >
         <DialogTitle className="sr-only">{paletteText("title")}</DialogTitle>

@@ -5,7 +5,6 @@ import { apiClient } from "@/lib/api-client";
 import { WorkspaceCopyProvider } from "@/lib/workspace-copy";
 import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
 import messages from "../../../messages/en.json";
-import { AppearanceSettingsButton } from "../settings/appearance-settings-button";
 import { CommandPalette } from "./command-palette";
 
 const { push } = vi.hoisted(() => ({ push: vi.fn() }));
@@ -71,17 +70,26 @@ it("closes on Escape and ⌘K", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });
 
-it("opens display settings as the full settings page", () => {
-  show(<AppearanceSettingsButton />);
-  fireEvent.click(screen.getByRole("button", { name: messages.appearance.title }));
-  expect(push).toHaveBeenCalledWith("/settings/appearance");
+it("does not stack on another open modal from the keyboard", () => {
+  show(
+    <div role="alertdialog" aria-label="Stop the run?">
+      <CommandPalette />
+    </div>,
+  );
+  fireEvent.keyDown(document, { key: "k", metaKey: true });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
-it("asks before leaving a running chat for display settings", () => {
+it("leaves focus to a run guard instead of pulling it back on close", async () => {
   useCliRunGuardStore.setState({ busy: true });
-  show(<AppearanceSettingsButton />);
-  fireEvent.click(screen.getByRole("button", { name: messages.appearance.title }));
+  const opener = document.createElement("button");
+  document.body.append(opener);
+  show(<CommandPalette />);
+  act(() => window.dispatchEvent(new CustomEvent("command-palette:open", { detail: opener })));
+  fireEvent.click(await screen.findByRole("option", { name: messages.nav.notifications }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(opener).not.toHaveFocus();
   expect(push).not.toHaveBeenCalled();
-  useCliRunGuardStore.getState().take()?.();
-  expect(push).toHaveBeenCalledWith("/settings/appearance");
+  opener.remove();
 });
