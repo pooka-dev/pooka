@@ -61,7 +61,8 @@ def _help_options(help_text: str) -> dict[str, str]:
 
 
 def _claude_live_input_protocol(version: str, help_text: str) -> bool:
-    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?: \(Claude Code\))?", version.strip())
+    # _probe merges stderr, so a warning line may sit beside the version line.
+    match = re.search(r"^(\d+)\.(\d+)\.(\d+)(?: \(Claude Code\))?$", version, re.MULTILINE)
     if not match or tuple(map(int, match.groups())) < _CLAUDE_LIVE_INPUT_MINIMUM:
         return False
     options = _help_options(help_text)
@@ -70,8 +71,9 @@ def _claude_live_input_protocol(version: str, help_text: str) -> bool:
     if '"manual"' not in options["--permission-mode"]:
         return False
     # Newer releases route prompts with --permission-prompts; the host must stay the default.
+    # 2.1.339 lists --permission-prompt-tool only inside this description, as the host's route.
     if prompts := options.get("--permission-prompts"):
-        return 'default: "host"' in prompts
+        return 'default: "host"' in prompts and "--permission-prompt-tool" in prompts
     return "--permission-prompt-tool" in options
 
 

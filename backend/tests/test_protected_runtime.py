@@ -781,7 +781,13 @@ async def test_cli_doctor_requires_subscriber_login_and_current_claude(monkeypat
     assert not (await doctor._cli("codex")).available
 
 
-def _claude_help(*, drop: str = "", described_only: str = "", prompts: str | None = "host") -> str:
+def _claude_help(
+    *,
+    drop: str = "",
+    described_only: str = "",
+    prompts: str | None = "host",
+    route: str = "--permission-prompt-tool",
+) -> str:
     options = [
         "--effort <level>",
         "--model <model>",
@@ -799,7 +805,7 @@ def _claude_help(*, drop: str = "", described_only: str = "", prompts: str | Non
     ]
     if prompts is not None:
         options.append(
-            '--permission-prompts <target>   "host" (the SDK host or --permission-prompt-tool)\n'
+            f'--permission-prompts <target>   "host" (the SDK host or {route})\n'
             f'                                (choices: "host", "none", default: "{prompts}")'
         )
     lines = [f"  {option}" for option in options if not drop or not option.startswith(drop)]
@@ -825,6 +831,9 @@ def _claude_help(*, drop: str = "", described_only: str = "", prompts: str | Non
             False,
         ),
         ("2.1.339", _claude_help(prompts="none"), "Darwin", False),
+        # The live path still sends --permission-prompt-tool, so a release that drops it is out.
+        ("2.1.339", _claude_help(route="--permission-prompt-bridge"), "Darwin", False),
+        ("Update available\n2.1.339 (Claude Code)", _claude_help(), "Darwin", True),
         # Before --permission-prompts existed the tool flag itself had to be listed.
         ("2.1.332", _claude_help(prompts=None), "Darwin", False),
         (
@@ -861,7 +870,7 @@ async def test_claude_page_tool_follows_the_live_input_protocol_not_one_release(
 
 
 @pytest.mark.anyio
-async def test_claude_live_argv_only_uses_options_the_doctor_checks(monkeypatch):
+async def test_claude_live_argv_only_uses_checked_or_base_print_options(monkeypatch):
     sent: list[str] = []
 
     def capture(binary, opts, cwd, **kwargs):
@@ -880,6 +889,8 @@ async def test_claude_live_argv_only_uses_options_the_doctor_checks(monkeypatch)
             continuation=continuation,
         ):
             pass
+    # Live options, the base protocol flags the Doctor requires for every run, the prompt route
+    # it reads from --permission-prompts, and print-mode options older than any supported release.
     checked = set(doctor._CLAUDE_LIVE_INPUT_OPTIONS) | {
         "--effort",
         "--model",
@@ -888,7 +899,6 @@ async def test_claude_live_argv_only_uses_options_the_doctor_checks(monkeypatch)
         "--no-session-persistence",
         "--setting-sources",
         "--permission-prompt-tool",
-        # Older print-mode options every supported release has.
         "--print",
         "--verbose",
         "--output-format",
@@ -2053,3 +2063,61 @@ def test_codex_home_matches_how_the_cli_resolves_it(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(doctor.os, "name", "posix")
     assert doctor.codex_home() == tmp_path / ".codex"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "frames",
+    [
+        [{"type": "system", "subtype": "init", "model": "claude-opus-5-5", "tools": ["Bash"]}],
+        [{"type": "system", "subtype": "init", "model": "claude-opus-5-5"}],
+        [
+            {
+                "type": "system",
+                "subtype": "init",
+                "model": "claude-opus-5-5",
+                "tools": [{"name": "x"}],
+            }
+        ],
+        [
+            {
+                "type": "stream_event",
+                "event": {"type": "message_start", "message": {"model": "claude-opus-5-5"}},
+            },
+            {
+                "type": "stream_event",
+                "event": {
+                    "type": "content_block_delta",
+                    "delta": {"type": "text_delta", "text": "early"},
+                },
+            },
+        ],
+        [
+            {"type": "assistant", "message": {"model": "claude-opus-5-5"}},
+            {"type": "result", "subtype": "success", "result": "early"},
+        ],
+    ],
+    ids=["extra-tool", "no-tools", "tool-object", "text-before-init", "result-before-init"],
+)
+async def test_claude_stops_on_tools_it_did_not_offer_or_text_before_init(tmp_path, frames):
+    import sys
+
+    binary = tmp_path / "claude"
+    binary.write_text(
+        "#!"
+        + sys.executable
+        + "\nimport sys\nsys.stdin.read()\nprint("
+        + repr("\n".join(json.dumps(frame) for frame in frames))
+        + ")"
+    )
+    binary.chmod(0o700)
+    with pytest.raises(runtime_cli.LocalCliError):
+        async for part in runtime_cli.stream_local_cli(
+            "claude",
+            str(binary),
+            str(tmp_path),
+            approved_text="x",
+            model="claude-opus-5-5",
+            effort="high",
+        ):
+            assert part != "early"

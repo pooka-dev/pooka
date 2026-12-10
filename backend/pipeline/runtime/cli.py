@@ -1282,7 +1282,11 @@ async def _claude(
                 if kind == "system" and frame.get("subtype") == "init":
                     verify(frame.get("model"))
                     tools = frame.get("tools")
-                    if not isinstance(tools, list) or not set(tools) <= _claude_tools(continuation):
+                    if (
+                        not isinstance(tools, list)
+                        or not all(isinstance(tool, str) for tool in tools)
+                        or not set(tools) <= _claude_tools(continuation)
+                    ):
                         raise LocalCliError(
                             "Claude Code가 허용하지 않은 도구를 켜 실행을 중단했습니다."
                         )
