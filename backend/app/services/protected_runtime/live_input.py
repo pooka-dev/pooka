@@ -1,4 +1,4 @@
-"""Authenticated continuation of a live Claude run, and page approvals for Claude Code and Codex.
+"""Authenticated continuation of a live Claude run, and page approvals for every CLI runner.
 
 Both go through the run's RAM vault.
 """
@@ -26,7 +26,13 @@ from app.services.protected_runtime.input_plan import (
 from app.services.protected_runtime.ner import ner_spans, worker_cold
 from app.services.protected_runtime.preview import revoke_previews
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
-from pipeline.runtime import ClaudeContinuation, CodexPageChannel, LocalCliError, PageRequest
+from pipeline.runtime import (
+    AgyPageChannel,
+    ClaudeContinuation,
+    CodexPageChannel,
+    LocalCliError,
+    PageRequest,
+)
 
 
 class FollowupInput(BaseModel):
@@ -88,7 +94,7 @@ class PageLogin(BaseModel):
 _PAGE_MASK_SECONDS = 10.0
 
 
-PageMode = Literal["claude", "codex"]
+PageMode = Literal["claude", "codex", "agy"]
 
 
 class LiveInput:
@@ -96,8 +102,12 @@ class LiveInput:
         self.vault = vault
         self.scope = scope
         self.generation = 0
-        self.channel: ClaudeContinuation | CodexPageChannel = (
-            ClaudeContinuation(page_tool=True) if mode == "claude" else CodexPageChannel()
+        self.channel: ClaudeContinuation | CodexPageChannel | AgyPageChannel = (
+            ClaudeContinuation(page_tool=True)
+            if mode == "claude"
+            else AgyPageChannel()
+            if mode == "agy"
+            else CodexPageChannel()
         )
         self.page_browsers: dict[str, MonitorBrowser] = {}
         self._logins: dict[str, asyncio.Future[bool]] = {}
@@ -318,7 +328,7 @@ _active: dict[tuple[UUID, UUID, UUID], LiveInput] = {}
 def register_input(
     owner: UUID | None, room: UUID, run: UUID, vault: DocumentVault, mode: PageMode | None
 ) -> Iterator[LiveInput | None]:
-    """Claude live input with its page tool, Codex's page tool alone, or nothing."""
+    """Claude live input with its page tool, the Codex or Antigravity page tool alone, or nothing."""
     if mode is None or owner is None:
         yield None
         return
