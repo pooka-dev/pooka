@@ -59,7 +59,7 @@ def acting_claude(tmp_path: Path, calls: list[tuple[str, list[dict]]]) -> tuple[
             prompt = take()["message"]["content"][0]["text"]
             found = re.search(r"\\[[A-Z]+[0-9]+#[0-9a-f]+\\]", prompt)
             token = found[0] if found else "none"
-            emit("system", subtype="init", model={model!r})
+            emit("system", subtype="init", model={model!r}, tools=["AskUserQuestion", "mcp__pooka__read_web_page"])
             mcp(0, "initialize", protocolVersion="2025-06-18")
             schema = mcp(1, "tools/list")["result"]["tools"][0]["inputSchema"]
             assert "actions" in schema["properties"]
