@@ -60,7 +60,7 @@ async def test_live_text_and_question_use_one_run_and_vault(tmp_path, monkeypatc
             start = take()["message"]["content"][0]["text"]
             name = re.search(r"\u005c\u005bP1#[0-9a-f]+\u005c\u005d", start).group()
             token = re.search(r"\u005c\u005bT1#[0-9a-f]+\u005c\u005d", start).group()
-            emit("system", subtype="init", model={model!r})
+            emit("system", subtype="init", model={model!r}, tools=["AskUserQuestion", "mcp__pooka__read_web_page"])
             take()
             question_data = {{
                 "subtype": "can_use_tool", "tool_name": "AskUserQuestion",

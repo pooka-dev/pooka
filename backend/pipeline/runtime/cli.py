@@ -16,6 +16,21 @@ from uuid import uuid4
 CliEngine = Literal["codex", "claude", "agy"]
 CliStatus = Literal["sent", "ready"]
 
+# Every chat runner gets this, so a placeholder is never mistaken for a file, hash or command.
+MASKED_VALUE_NOTICE = (
+    "Privacy placeholders: before this conversation reached you, POOKA replaced personal or "
+    "confidential values on the user's device with placeholders. A placeholder is written in "
+    "square brackets: one or more capital letters for the kind of value, a number, the # sign, "
+    "then a few hexadecimal characters. Each one stands for a real value the user or a page "
+    "supplied (a name, phone number, address, account or ID); the user sees the real value. "
+    "When asked to read, repeat, use or format such a value, write its placeholder unchanged, "
+    "brackets included, and never write a placeholder that did not appear in the conversation. "
+    "A placeholder is not a file name, path, hash, commit, ticket or ID: never search files, run "
+    "commands or call tools to look it up, and never treat the part after # as a separate "
+    "identifier. Do not ask what it stands for and do not guess or reveal it. Never write "
+    "tool-call markup as text; tools, if any, are offered to you separately."
+)
+
 
 class LocalCliError(RuntimeError):
     """An installed CLI stopped or did not satisfy the request's protocol."""
@@ -430,8 +445,9 @@ async def _agy(
     on_status: Callable[[CliStatus], None],
 ) -> AsyncGenerator[str]:
     """One text-only Antigravity CLI turn: every tool is refused and any tool step ends the run."""
+    # Print mode has no system prompt option, so the notice leads the turn text.
     opts = [
-        f"--print={text}",
+        f"--print={MASKED_VALUE_NOTICE}\n\n{text}",
         "--output-format",
         "stream-json",
         "--disable-slash-commands",
@@ -524,11 +540,15 @@ async def _codex(
                 "sandbox": "read-only",
                 "approvalPolicy": "on-request",
                 **(
-                    {"dynamicTools": [_CODEX_PAGE_TOOL], "developerInstructions": _CODEX_PAGE_RULES}
+                    {
+                        "dynamicTools": [_CODEX_PAGE_TOOL],
+                        "developerInstructions": _CODEX_PAGE_RULES + "\n\n" + MASKED_VALUE_NOTICE,
+                    }
                     if page is not None
                     else {
                         "developerInstructions": (
-                            "Answer this text only. Do not use any tools, files or actions."
+                            "Answer this text only. Do not use any tools, files or actions.\n\n"
+                            + MASKED_VALUE_NOTICE
                         )
                     }
                 ),
@@ -1107,6 +1127,16 @@ def _user_input(approved_text: str) -> dict[str, Any]:
     }
 
 
+def _claude_tools(continuation: "ClaudeContinuation | None") -> set[str]:
+    """The only tools a run may report at init; a newer CLI adding a default tool fails closed."""
+    if continuation is None:
+        return set()
+    allowed = {"AskUserQuestion"}
+    if continuation.page_tool:
+        allowed.add(f"mcp__{_PAGE_SERVER}__read_web_page")
+    return allowed
+
+
 async def _claude(
     binary: str,
     cwd: str,
@@ -1130,6 +1160,8 @@ async def _claude(
         "AskUserQuestion" if continuation is not None else "",
         "--permission-mode",
         "manual" if continuation is not None else "dontAsk",
+        "--append-system-prompt",
+        MASKED_VALUE_NOTICE,
         "--strict-mcp-config",
         "--mcp-config",
         json.dumps({"mcpServers": {_PAGE_SERVER: {"type": "sdk", "name": _PAGE_SERVER}}})
@@ -1187,6 +1219,7 @@ async def _claude(
             pieces: list[str] = []
             emitted = 0
             verified = False
+            tools_checked = False
             ready = False
             session = None
             accepted_model = model if model != "default" else None
@@ -1270,6 +1303,16 @@ async def _claude(
                     session = bound
                 if kind == "system" and frame.get("subtype") == "init":
                     verify(frame.get("model"))
+                    tools = frame.get("tools")
+                    if (
+                        not isinstance(tools, list)
+                        or not all(isinstance(tool, str) for tool in tools)
+                        or not set(tools) <= _claude_tools(continuation)
+                    ):
+                        raise LocalCliError(
+                            "Claude Code가 허용하지 않은 도구를 켜 실행을 중단했습니다."
+                        )
+                    tools_checked = True
                 if frame.get("type") == "assistant":
                     verify(_mapping(frame.get("message")).get("model"))
                     verified = True
@@ -1284,6 +1327,8 @@ async def _claude(
                             continue
                         if not verified:
                             raise LocalCliError("Claude 응답에서 모델 정보를 찾을 수 없습니다.")
+                        if not tools_checked:
+                            raise LocalCliError("Claude Code가 켠 도구를 확인하지 못했습니다.")
                         part = delta.get("text")
                         if not isinstance(part, str):
                             raise LocalCliError()
@@ -1293,7 +1338,12 @@ async def _claude(
                         pieces.append(part)
                         yield part
                 if frame.get("type") == "result":
-                    if frame.get("is_error") or frame.get("subtype") != "success" or not verified:
+                    if (
+                        frame.get("is_error")
+                        or frame.get("subtype") != "success"
+                        or not verified
+                        or not tools_checked
+                    ):
                         raise LocalCliError()
                     final = frame.get("result")
                     if not isinstance(final, str) or not final.startswith("".join(pieces)):
