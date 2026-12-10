@@ -75,7 +75,7 @@ export function CommandPalette() {
       ) {
         event.preventDefault();
         // Another modal (a run guard confirm, a share dialog) keeps the keyboard; do not stack on it.
-        if (!open && document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"]')) return;
+        if (!open && document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"]')) return;
         if (open) {
           setOpen(false);
           requestAnimationFrame(() => opener.current?.focus({ preventScroll: true }));

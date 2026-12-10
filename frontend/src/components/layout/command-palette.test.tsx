@@ -70,14 +70,18 @@ it("closes on Escape and ⌘K", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });
 
-it("does not stack on another open modal from the keyboard", () => {
+it.each([
+  <div key="guard" role="alertdialog" aria-label="Stop the run?" />,
+  <div key="share" role="dialog" data-state="open" aria-label="Share" />,
+])("does not stack on another open modal from the keyboard", (modal) => {
   show(
-    <div role="alertdialog" aria-label="Stop the run?">
+    <>
+      {modal}
       <CommandPalette />
-    </div>,
+    </>,
   );
   fireEvent.keyDown(document, { key: "k", metaKey: true });
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.queryByRole("dialog", { name: messages.commandPalette.title })).not.toBeInTheDocument();
 });
 
 it("leaves focus to a run guard instead of pulling it back on close", async () => {
