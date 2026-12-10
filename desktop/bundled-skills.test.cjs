@@ -29,9 +29,11 @@ function fixture(t) {
 
   const win = process.platform === "win32";
   const office = `backend/.bin/${win ? "officecli.exe" : "officecli"}`;
-  t.mock.method(childProcess, "execFileSync", (command, args) => {
+  t.mock.method(childProcess, "execFileSync", (command, args, options) => {
     assert.equal(command, fs.realpathSync(path.join(root, office)));
     assert.deepEqual(args, ["--version"]);
+    assert.equal(options.env.OFFICECLI_SKIP_UPDATE, "1");
+    assert.equal(options.env.OFFICECLI_NO_AUTO_INSTALL, "1");
     return "1.0.163\n";
   });
 

@@ -129,7 +129,14 @@ function bundledSkills(root, { bundleArchify = true } = {}) {
     .execFileSync(bundledFile(office), ["--version"], {
       cwd: bundleRoot,
       encoding: "utf8",
-      env: win ? { SystemRoot: process.env.SystemRoot } : {},
+      // OfficeCLI replaces its own binary with an unverified download unless updates are off.
+      env: {
+        OFFICECLI_SKIP_UPDATE: "1",
+        OFFICECLI_NO_AUTO_INSTALL: "1",
+        OFFICECLI_NO_AUTO_RESIDENT: "1",
+        DOTNET_CLI_TELEMETRY_OPTOUT: "1",
+        ...(win ? { SystemRoot: process.env.SystemRoot } : {}),
+      },
       timeout: 5000,
     })
     .trim();
