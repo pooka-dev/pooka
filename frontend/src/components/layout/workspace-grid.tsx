@@ -1,8 +1,19 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { useWorkspaceViewStore } from "@/stores/workspace-view-store";
+import {
+  arrangePaneNodes,
+  fitGridPanes,
+  paneKindOf,
+  paneRange,
+  paneWidthChange,
+  reorderPanes,
+  WORKSPACE_MAIN_MIN,
+  type WorkspacePaneKind,
+} from "./workspace-panes";
 
 export const WorkspaceGridHost = createContext<HTMLElement | null>(null);
 
@@ -32,6 +43,53 @@ const WorkspaceLayoutContext = createContext<WorkspaceLayout>({
   showWork: () => {},
   claimChatSlot: () => {},
 });
+
+export interface PaneDividerProps {
+  geometry: string;
+  value: number;
+  min: number;
+  max: number;
+  scale: number;
+  defaultWidth: number;
+  growsRight: boolean;
+  disabled: boolean;
+  resize: (value: number, commit: boolean) => void;
+}
+
+interface WorkspacePanes {
+  /** Width of a side-by-side grid pane; undefined when the grid is stacked and panes take the full row. */
+  width: (kind: WorkspacePaneKind) => number | undefined;
+  divider: (kind: WorkspacePaneKind) => PaneDividerProps | null;
+  /** Puts newly opened grid panes in the saved order. */
+  arrange: () => void;
+  /** Saves a pane's new position among `visible` and announces it. */
+  move: (kind: WorkspacePaneKind, visible: WorkspacePaneKind[], target: number, title: string) => void;
+  canMove: boolean;
+  /** The last keyboard or pointer move, for the frame's live region. */
+  announcement: PaneMove | null;
+}
+
+export interface PaneMove {
+  title: string;
+  position: number;
+  total: number;
+  key: number;
+}
+
+const WorkspacePanesContext = createContext<WorkspacePanes>({
+  width: () => undefined,
+  divider: () => null,
+  arrange: () => {},
+  move: () => {},
+  canMove: false,
+  announcement: null,
+});
+export const WorkspacePanesProvider = WorkspacePanesContext.Provider;
+
+export function useWorkspacePanes() {
+  return useContext(WorkspacePanesContext);
+}
+
 const ChatSlotScope = createContext(true);
 /** False while the chat column is hidden, such as on the schedule view, so the work grid stays visible. */
 export const WorkspaceChatSlotScope = ChatSlotScope.Provider;
@@ -89,12 +147,28 @@ function useFrameSize(frame: HTMLElement | null) {
  * Side by side, the work grid sits in the frame's slot. Stacked on the chat page it moves
  * between the messages and the composer, so the composer stays at the bottom of the window.
  */
-export function useWorkspaceGrid(frame: HTMLElement | null, frameSlot: HTMLElement | null, toolsClassName: string) {
+export function useWorkspaceGrid(
+  frame: HTMLElement | null,
+  frameSlot: HTMLElement | null,
+  toolsClassName: string,
+  mainMin = WORKSPACE_MAIN_MIN,
+) {
   const scale = useWorkspaceViewStore((state) => state.uiScale) / 100;
+  const view = useWorkspaceViewStore(useShallow((state) => ({
+    paneOrder: state.paneOrder,
+    paneWidths: state.paneWidths,
+    previewWidth: state.previewWidth,
+    filesWidth: state.filesWidth,
+    ready: state.ready,
+    save: state.setView,
+  })));
   const { width, height } = useFrameSize(frame);
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const [chatSlot, setChatSlot] = useState<HTMLElement | null>(null);
-  const [tools, setTools] = useState(0);
+  const [kinds, setKinds] = useState<WorkspacePaneKind[]>([]);
+  const [override, setOverride] = useState<{ kind: WorkspacePaneKind; width: number } | null>(null);
+  const [announcement, setAnnouncement] = useState<PaneMove | null>(null);
+  const tools = kinds.length;
   const [front, setFront] = useState<WorkspaceFront>("chat");
   const arrangement = workspaceArrangement(width, height, scale, !!chatSlot);
   const latest = useRef({ host, frameSlot });
@@ -122,16 +196,89 @@ export function useWorkspaceGrid(frame: HTMLElement | null, frameSlot: HTMLEleme
     if (host && destination) moveHost(host, destination);
   }, [host, arrangement, chatSlot, frameSlot]);
 
+  useLayoutEffect(() => {
+    if (host) host.dataset.arrangement = arrangement;
+  }, [host, arrangement]);
+
   useEffect(() => {
     if (!host || typeof MutationObserver === "undefined") return;
-    setTools(host.childElementCount);
+    const read = () => setKinds((current) => {
+      const next = Array.from(host.children).map((child, index) => paneKindOf(child) ?? (`pane-${index}` as WorkspacePaneKind));
+      return next.length === current.length && next.every((kind, index) => kind === current[index]) ? current : next;
+    });
+    read();
     const observer = new MutationObserver(() => {
-      setTools(host.childElementCount);
+      read();
       if (host.childElementCount === 0) setFront("chat");
     });
     observer.observe(host, { childList: true });
     return () => observer.disconnect();
   }, [host]);
+
+  const arrange = useCallback(() => {
+    if (host) arrangePaneNodes(host, useWorkspaceViewStore.getState().paneOrder);
+  }, [host]);
+  useLayoutEffect(() => arrange(), [arrange, view.paneOrder, kinds]);
+
+  const side = arrangement === "side";
+  const available = Math.max(0, width - mainMin * scale);
+  // A drag in progress fits like a saved width, so later panes give way as the pane grows.
+  const preferences = useMemo(() => override
+    ? { ...view, ...paneWidthChange(view, override.kind, override.width / scale) }
+    : view, [view, override, scale]);
+  const fit = useMemo(() => fitGridPanes(available, scale, kinds, preferences), [available, scale, kinds, preferences]);
+  const toolsWidth = Math.min(fit.total, available);
+  useLayoutEffect(() => {
+    if (!frame) return;
+    if (side && tools > 0) frame.style.setProperty("--workspace-tools-width", toolsWidth + "px");
+    else frame.style.removeProperty("--workspace-tools-width");
+  }, [frame, side, tools, toolsWidth]);
+
+  const panes = useMemo<WorkspacePanes>(() => {
+    const geometry = [available, scale, side, ...kinds].join(":");
+    const paneWidth = (kind: WorkspacePaneKind) => {
+      if (!side || !fit.widths.has(kind)) return undefined;
+      return fit.widths.get(kind);
+    };
+    return {
+      width: paneWidth,
+      divider(kind) {
+        const value = paneWidth(kind);
+        if (value === undefined) return null;
+        const range = paneRange(kind);
+        const min = range.min * scale;
+        // Growing takes free space first, then later panes down to their minimum.
+        const later = kinds.slice(kinds.indexOf(kind) + 1)
+          .reduce((sum, other) => sum + fit.widths.get(other)! - fit.minimum.get(other)!, 0);
+        const max = Math.max(min, Math.min(range.max * scale, value + fit.slack + later));
+        return {
+          geometry,
+          value, min, max, scale,
+          defaultWidth: range.default * scale,
+          growsRight: false,
+          disabled: !view.ready || max <= min,
+          resize(next, commit) {
+            if (!commit) {
+              setOverride({ kind, width: next });
+              return;
+            }
+            setOverride(null);
+            view.save(paneWidthChange(view, kind, next / scale));
+          },
+        };
+      },
+      arrange,
+      move(kind, visible, target, title) {
+        const from = visible.indexOf(kind);
+        const position = Math.max(0, Math.min(visible.length - 1, target));
+        if (!view.ready || from < 0 || from === position) return;
+        view.save({ paneOrder: reorderPanes(view.paneOrder, visible, kind, position) });
+        setAnnouncement((current) => ({ title, position: position + 1, total: visible.length, key: (current?.key ?? 0) + 1 }));
+      },
+      canMove: view.ready,
+      announcement,
+    };
+  }, [available, scale, side, kinds, fit, view, arrange, announcement]);
 
   const layout = useMemo<WorkspaceLayout>(() => ({
     arrangement,
@@ -142,7 +289,7 @@ export function useWorkspaceGrid(frame: HTMLElement | null, frameSlot: HTMLEleme
     claimChatSlot,
   }), [arrangement, tools, front, showWork, claimChatSlot]);
 
-  return { host, layout };
+  return { host, layout, panes };
 }
 
 export const WorkspaceLayoutProvider = WorkspaceLayoutContext.Provider;

@@ -66,6 +66,7 @@ async def test_plan_masks_across_boundary_and_only_runs_confirmed_fragment(tmp_p
             prompt = sys.stdin.read()
             with Path({str(sent)!r}).open("a") as out:
                 out.write(prompt + "\\n")
+            print(json.dumps({{"type": "system", "subtype": "init", "model": {cli.CLI_MODELS["claude"]!r}, "tools": []}}))
             print(json.dumps({{"type": "assistant", "message": {{"model": {cli.CLI_MODELS["claude"]!r}}}}}))
             print(json.dumps({{"type": "result", "subtype": "success", "result": "확인"}}))
             """

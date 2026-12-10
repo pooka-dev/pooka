@@ -45,7 +45,7 @@ export function AppearanceSettingsButton({ compact = false }: { compact?: boolea
           </DropdownMenuContent>
         </DropdownMenu>
       ) : trigger}
-      {open && <ChatDetailPanel title={t("title")} closeLabel={t("close")} panelId={panelId}
+      {open && <ChatDetailPanel pane="displaySettings" title={t("title")} closeLabel={t("close")} panelId={panelId}
         invoker={opener.current} onClose={() => setOpen(false)}>
           <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-4">
             <AppearanceSettings />

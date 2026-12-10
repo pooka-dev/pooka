@@ -193,8 +193,8 @@ export function RatingButtons({
         </button>
       </div>
 
-      {showCommentDialog && <ChatDetailPanel title={t("whatWentWrong")} closeLabel={tc("cancel")}
-        onClose={handleCloseDialog}>
+      {showCommentDialog && <ChatDetailPanel pane="rating" title={t("whatWentWrong")} closeLabel={tc("cancel")}
+        onClose={handleCloseDialog} onReplace={() => setShowCommentDialog(false)}>
         <div className="min-h-0 space-y-3 overflow-y-auto p-3">
           <p className="text-body">{t("feedbackHelp")}</p>
           <textarea

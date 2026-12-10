@@ -109,7 +109,7 @@ export function ShareDialog({
 
   if (!open) return null;
   return (
-    <ChatDetailPanel title={t("shareConversation")} closeLabel={ui("Close")} onClose={() => {
+    <ChatDetailPanel pane="share" title={t("shareConversation")} closeLabel={ui("Close")} onClose={() => {
       onOpenChange(false);
       onRestoreFocus?.();
       if (onRestoreFocus) return false;

@@ -173,7 +173,7 @@ export function MissedSchedules({
   );
 
   return (
-    <ChatDetailPanel title={ui("놓친 예약")} closeLabel={ui("닫기")} focusOnOpen={false}
+    <ChatDetailPanel pane="missedSchedules" title={ui("놓친 예약")} closeLabel={ui("닫기")} focusOnOpen={false}
       onClose={() => {
         if (action.isPending) return false;
         dismiss();

@@ -322,8 +322,13 @@
     cursor: col-resize;
     user-select: none;
   }
-  html[data-workspace-resizing] [data-app-frame] iframe {
+  html[data-workspace-resizing] [data-app-frame] iframe,
+  html[data-workspace-moving] [data-app-frame] iframe {
     pointer-events: none;
+  }
+  html[data-workspace-moving] [data-app-frame] {
+    cursor: grabbing;
+    user-select: none;
   }
   .a2ui-host a2ui-basic-row:has(> a2ui-basic-button) {
     flex-wrap: wrap;
