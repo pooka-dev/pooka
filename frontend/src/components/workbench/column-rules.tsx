@@ -1,7 +1,7 @@
 "use client";
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ApiError, apiClient } from "@/lib/api-client";
@@ -182,7 +182,19 @@ export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rul
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const removalOpener = useRef<HTMLButtonElement>(null);
   const restoreColumnFocus = useRef(false);
-  useEffect(() => {
+  const pendingOpenFocus = useRef<"open" | "close" | null>(null);
+  useLayoutEffect(() => {
+    const target = pendingOpenFocus.current;
+    if (!target) return;
+    pendingOpenFocus.current = null;
+    (target === "open"
+      ? reviewHeading.current
+      : removalOpener.current?.isConnected
+        ? removalOpener.current
+        : columnPicker.current
+    )?.focus({ preventScroll: true });
+  }, [open]);
+  useLayoutEffect(() => {
     if (open || controls.pending || !restoreColumnFocus.current) return;
     restoreColumnFocus.current = false;
     columnPicker.current?.focus({ preventScroll: true });
@@ -208,9 +220,8 @@ export function ColumnRules({ run, controls }: { run: DocumentRun; controls: Rul
       inspection.reset();
       inspection.mutate({ target: rule.target_ref, revision: rule.revision });
     }
+    pendingOpenFocus.current = next ? "open" : "close";
     setOpen(next);
-    requestAnimationFrame(() => (next ? reviewHeading.current :
-      removalOpener.current?.isConnected ? removalOpener.current : columnPicker.current)?.focus({ preventScroll: true }));
   };
   const confirm = async () => {
     if (!choice || !impact || !impactToken || stale) return;
