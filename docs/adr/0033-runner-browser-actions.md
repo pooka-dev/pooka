@@ -52,3 +52,5 @@
 - 결과 카드에는 "동작 n/m"이 함께 보인다. 실행 스트림의 `page_request`에 `actions`, `page_read`에 `actions: {done, total}`이 추가된다.
 
 [채팅방의 실행기](../specs/protected-runtime.md#채팅방의-실행기)
+
+2026-12-11: Antigravity CLI(`agy acp`, [ADR 0034](0034-antigravity-page-tool.md))는 승인 카드에 동작 목록을 만드는 경로가 없어 읽기만 한다. agy에는 `actions` 없는 도구 설명을 주고, 동작이 붙은 호출은 묻지 않고 거부한다.
