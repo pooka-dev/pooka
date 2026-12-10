@@ -57,7 +57,7 @@ def synthetic_claude(tmp_path: Path, urls: list[str]) -> tuple[Path, Path]:
             init = take()
             emit("control_response", response={{"subtype": "success", "request_id": init["request_id"]}})
             take()  # the user's message
-            emit("system", subtype="init", model={model!r})
+            emit("system", subtype="init", model={model!r}, tools=["AskUserQuestion", "mcp__pooka__read_web_page"])
             assert mcp(0, "initialize", protocolVersion="2025-06-18")["result"]["serverInfo"]["name"] == "pooka"
             tools = mcp(1, "tools/list")["result"]["tools"]
             assert [tool["name"] for tool in tools] == ["read_web_page"]
