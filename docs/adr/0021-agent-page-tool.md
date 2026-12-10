@@ -56,7 +56,7 @@
 
 ## 영향
 
-- **지원 범위:** 실시간 입력은 Claude Code 2.1.332 macOS arm64에서만 켜진다. 다른 버전과 Codex에는 도구가 없다. 이 경우 "브라우저"·"ego browser" 요청에 주소를 붙여 넣으라는 안내를 보인다.
+- **지원 범위:** 실시간 입력은 macOS arm64의 Claude Code 2.1.332 이상에서, 그 경로가 쓰는 플래그를 `--help`가 모두 보고할 때 켜진다. 처음에는 실측한 2.1.332에서만 켰지만, CLI 자동 업데이트로 도구가 사라지는 문제가 있어 2026-12-10 하한으로 바꿨다(2.1.339에서 승인·읽기·응답 왕복을 확인). 조건에 맞지 않는 버전과 Codex 0.172 미만에는 도구가 없다. 이 경우 "브라우저"·"ego browser" 요청에 주소를 붙여 넣으라는 안내를 보인다.
 - **Codex:** App Server의 `dynamicTools`는 실험 API 선택과 서버 요청 처리가 필요해 별도 결정으로 남긴다.
 - **API:** 새 엔드포인트는 `POST /runtime/rooms/{room}/cli-runs/{run}/page-requests`(`{request, allow}`)이다. 실행 스트림에는 `page_request`, `page_request_closed`, `page_read` 이벤트가 추가된다.
 

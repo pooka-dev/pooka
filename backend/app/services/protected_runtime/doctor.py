@@ -32,6 +32,19 @@ from app.services.protected_runtime.privacy import ProtectionError
 from pipeline.runtime import LocalCliError, cli_environment
 from pipeline.runtime.cli import codex_efforts, codex_supports_fast, discover_cli_models
 
+# Live input and the page tool need the stream-json control protocol measured on 2.1.332.
+# Later releases qualify while they still advertise every flag that path sends.
+_CLAUDE_LIVE_INPUT_MINIMUM = (2, 1, 332)
+_CLAUDE_LIVE_INPUT_FLAGS = (
+    "--input-format",
+    "--permission-prompt-tool",
+    "--disallowedTools",
+    "--mcp-config",
+    "--strict-mcp-config",
+    "--no-chrome",
+    "--include-partial-messages",
+)
+
 _CATALOG = {
     "claude": ("Claude Code", "claude", "https://code.claude.com/docs/en/setup"),
     "codex": ("Codex CLI", "codex", "https://developers.openai.com/codex/cli/"),
@@ -421,10 +434,10 @@ async def _cli(
                 return base
             base.protocol = "ready"
             base.live_input = (
-                tuple(map(int, match.groups())) == (2, 1, 332)
+                tuple(map(int, match.groups())) >= _CLAUDE_LIVE_INPUT_MINIMUM
                 and platform.system() == "Darwin"
                 and platform.machine() == "arm64"
-                and "--input-format" in help_text
+                and all(flag in help_text for flag in _CLAUDE_LIVE_INPUT_FLAGS)
             )
             base.page_tool = base.live_input
             _, msg = await _probe(path, "auth", "status", engine=engine)

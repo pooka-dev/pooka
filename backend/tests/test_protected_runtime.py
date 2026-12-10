@@ -779,6 +779,57 @@ async def test_cli_doctor_requires_subscriber_login_and_current_claude(monkeypat
     assert not (await doctor._cli("codex")).available
 
 
+_CLAUDE_BASE_FLAGS = (
+    "--effort --model --tools --strict-mcp-config --no-session-persistence --setting-sources"
+)
+_CLAUDE_LIVE_FLAGS = (
+    " --input-format --permission-prompt-tool --disallowedTools --mcp-config --no-chrome"
+    " --include-partial-messages"
+)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("version", "help_text", "system", "machine", "enabled"),
+    [
+        ("2.1.332", _CLAUDE_BASE_FLAGS + _CLAUDE_LIVE_FLAGS, "Darwin", "arm64", True),
+        ("2.1.339", _CLAUDE_BASE_FLAGS + _CLAUDE_LIVE_FLAGS, "Darwin", "arm64", True),
+        ("2.2.0", _CLAUDE_BASE_FLAGS + _CLAUDE_LIVE_FLAGS, "Darwin", "arm64", True),
+        ("2.1.331", _CLAUDE_BASE_FLAGS + _CLAUDE_LIVE_FLAGS, "Darwin", "arm64", False),
+        (
+            "2.1.339",
+            _CLAUDE_BASE_FLAGS + _CLAUDE_LIVE_FLAGS.replace(" --permission-prompt-tool", ""),
+            "Darwin",
+            "arm64",
+            False,
+        ),
+        ("2.1.339", _CLAUDE_BASE_FLAGS + _CLAUDE_LIVE_FLAGS, "Linux", "x86_64", False),
+    ],
+)
+async def test_claude_page_tool_follows_the_live_input_protocol_not_one_release(
+    monkeypatch, version, help_text, system, machine, enabled
+):
+    monkeypatch.setattr(doctor, "resolve_cli", lambda command: "/tmp/" + command)
+    monkeypatch.setattr(doctor.platform, "system", lambda: system)
+    monkeypatch.setattr(doctor.platform, "machine", lambda: machine)
+    monkeypatch.setattr(
+        doctor,
+        "discover_cli_models",
+        AsyncMock(
+            return_value=[
+                {"value": "default", "displayName": "Default", "supportedEffortLevels": ["high"]}
+            ]
+        ),
+    )
+    status = json.dumps({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty"})
+    monkeypatch.setattr(
+        doctor, "_probe", AsyncMock(side_effect=[(0, version), (0, help_text), (0, status)])
+    )
+    state = await doctor._cli("claude")
+    assert state.available
+    assert (state.live_input, state.page_tool) == (enabled, enabled)
+
+
 def test_cli_environment_keeps_keychain_account_and_drops_app_secrets(monkeypatch):
     monkeypatch.setenv("HOME", "/Users/fixture")
     monkeypatch.setenv("USER", "fixture")
