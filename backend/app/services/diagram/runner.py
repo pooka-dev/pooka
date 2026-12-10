@@ -45,6 +45,15 @@ def resolve_archify(configured_dir: str, node_bin: str) -> tuple[str, Path] | No
     return None
 
 
+def archify_version(package_dir: Path) -> str | None:
+    """The installed package's own version, read from its package.json without running Node."""
+    try:
+        version = json.loads((package_dir / "package.json").read_text("utf-8")).get("version")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return version[:40] if isinstance(version, str) and version else None
+
+
 @dataclass
 class ArchifyResult:
     """Outcome of one Archify invocation."""

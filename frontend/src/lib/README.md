@@ -6,4 +6,6 @@
 
 기존 기능의 개별 API 함수 중 일부가 여기에 있다. 신규 또는 이전하는 개별 엔드포인트 함수의 위치는 [API 레이어](../api/README.md)다.
 
+[`settings-sections.ts`](settings-sections.ts)는 설정 항목 ID, 순서, 각 `/settings/*` 경로와 `?settings=` 매개변수 이름을 정한다. [`workbench-routes.ts`](workbench-routes.ts)는 `/api/workbench/*`가 FastAPI로 넘길 수 있는 메서드와 경로의 허용 목록이다.
+
 웹 검색 카드와 출처 목록은 공용 `displayHostname`으로 URL의 호스트명을 표시한다. 앞의 `www.`는 생략하고 URL을 읽을 수 없으면 받은 문자열을 표시한다. [공용 URL 함수](utils.ts)

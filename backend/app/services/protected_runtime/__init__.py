@@ -28,6 +28,7 @@ if TYPE_CHECKING:
         preview_protected_document,
         run_protected_document,
     )
+    from app.services.protected_runtime.masking_preview import preview_masking
     from app.services.protected_runtime.outbound_guard import KnownValueError
     from app.services.protected_runtime.persistence import token_usage_totals
     from app.services.protected_runtime.preferences import (
@@ -79,6 +80,7 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "TargetField": ("engines", "TargetField"),
     "preview_protected_document": ("engines", "preview_protected_document"),
     "run_protected_document": ("engines", "run_protected_document"),
+    "preview_masking": ("masking_preview", "preview_masking"),
     "KnownValueError": ("outbound_guard", "KnownValueError"),
     "token_usage_totals": ("persistence", "token_usage_totals"),
     "AliasChoice": ("preferences", "AliasChoice"),

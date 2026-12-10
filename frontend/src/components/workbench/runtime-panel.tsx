@@ -2,7 +2,6 @@
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useState } from "react";
-import Link from "next/link";
 import { ArrowUp, ArrowDown } from "lucide-react";
 import { isApiRunner } from "@/api/api-keys";
 import { ApiKeyConnect } from "./api-key-connect";
@@ -17,11 +16,9 @@ import { LocalModelPanel } from "./local-model-panel";
 import { AliasPanel } from "./alias-panel";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/api-client";
-import { ROUTES } from "@/lib/constants";
-import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
+import { useSettingsViewStore } from "@/stores/settings-view-store";
 import { UsageGuidance } from "./usage-guidance";
 import { UsageStatisticsSettings } from "@/components/settings/usage-statistics";
-import { BrowserProfileSettings } from "./browser-profiles";
 import {
   Notice,
   WorkbenchStatus,
@@ -159,6 +156,9 @@ function Routing({ doctor, refresh }: { doctor: Doctor; refresh: () => Promise<u
   );
 }
 
+// Browsers have their own settings section.
+const BROWSER_RUNTIMES = new Set(["ego-lite", "chrome"]);
+
 const isAccountEngine = (id: string): id is "claude" | "codex" => id === "claude" || id === "codex";
 
 export function RuntimeAccountRow({ runtime }: { runtime: RuntimeInfo }) {
@@ -178,13 +178,10 @@ export function RuntimeAccountRow({ runtime }: { runtime: RuntimeInfo }) {
   );
 }
 
-export function RuntimePanel({ roomId }: { roomId?: string }) {
+function RunnerStatusList({ roomId }: { roomId?: string }) {
   const ui = useWorkspaceText();
   const query = useRuntimeDoctor({ fresh: true });
-  const runActive = useCliRunGuardStore((state) => state.busy);
   return (
-    <div className="space-y-4">
-      {!roomId && <DesktopSetupGuide />}
       <section className={sectionClass}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-body font-semibold">{ui("실행 환경 점검")}</h3>
@@ -201,7 +198,7 @@ export function RuntimePanel({ roomId }: { roomId?: string }) {
           <p role="status" className={hintClass}>{ui("로컬 환경을 확인하고 있습니다…")}
           </p>
         )}
-        {query.data?.runtimes.map((r) => (
+        {query.data?.runtimes.filter((r) => !roomId ? !BROWSER_RUNTIMES.has(r.id) : true).map((r) => (
           <div key={r.id} className="text-body min-w-0 space-y-2 border-t pt-2">
             <p className="font-medium wrap-anywhere">
               {r.label}{r.version ? ` · ${r.version}` : ""} {r.model && <span className="text-muted-foreground">{r.model}</span>}
@@ -239,28 +236,47 @@ export function RuntimePanel({ roomId }: { roomId?: string }) {
           </div>
         ))}
       </section>
-      {roomId ? (
-        <>
-          <AliasPanel roomId={roomId} />
-          {runActive ? (
-            <p role="status" className={hintClass}>{ui("실행이 끝나면 기기 실행 환경 설정을 열 수 있습니다.")}</p>
-          ) : (
-            <Button variant="outline" asChild>
-              <Link href={ROUTES.SETTINGS_RUNTIME}>{ui("기기 실행 환경 설정 열기")}</Link>
-            </Button>
-          )}
-        </>
-      ) : (
-        <>
-          {query.data && <DesktopInformation doctor={query.data} />}
-          <BrowserProfileSettings />
-          <section className={sectionClass}><UsageGuidance /></section>
-          <UsageStatisticsSettings />
-          <LocalModelPanel refreshDoctor={query.refetch} />
-          {query.data && <Routing doctor={query.data} refresh={query.refetch} />}
-          <StoragePanel />
-        </>
-      )}
+  );
+}
+
+/** Settings → Runners: connection, accounts and default models of each runner, and routing. */
+export function RunnerSettings() {
+  const query = useRuntimeDoctor();
+  return (
+    <div className="space-y-4">
+      <DesktopSetupGuide />
+      <RunnerStatusList />
+      <section className={sectionClass}><UsageGuidance /></section>
+      <LocalModelPanel refreshDoctor={query.refetch} />
+      {query.data && <Routing doctor={query.data} refresh={query.refetch} />}
+    </div>
+  );
+}
+
+/** Settings → App and storage: app information, usage guidance and statistics, storage. */
+export function AppSettings() {
+  const query = useRuntimeDoctor();
+  return (
+    <div className="space-y-4">
+      {query.data && <DesktopInformation doctor={query.data} />}
+      <UsageStatisticsSettings />
+      <StoragePanel />
+    </div>
+  );
+}
+
+/** The room's runtime tab: runner status and room aliases. Device settings open over the chat. */
+export function RuntimePanel({ roomId }: { roomId?: string }) {
+  const ui = useWorkspaceText();
+  const openSettings = useSettingsViewStore((state) => state.open);
+  if (!roomId) return <RunnerSettings />;
+  return (
+    <div className="space-y-4">
+      <RunnerStatusList roomId={roomId} />
+      <AliasPanel roomId={roomId} />
+      <Button variant="outline" onClick={(event) => openSettings("runners", event.currentTarget)}>
+        {ui("기기 실행 환경 설정 열기")}
+      </Button>
     </div>
   );
 }

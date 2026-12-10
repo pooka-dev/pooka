@@ -32,3 +32,8 @@ export function chooseBrowserProfile(profile: string | null) {
 export function importBrowserProfile(browser: string, profile: string) {
   return apiClient.post<BrowserProfiles>("/workbench/runtime/browser-profiles/import", { browser, profile });
 }
+
+/** Opens the POOKA-only Chrome work profile so the user can sign in to sites ahead of reads. */
+export function openChromeProfile() {
+  return apiClient.post<{ status: string }>("/workbench/runtime/chrome-profile");
+}

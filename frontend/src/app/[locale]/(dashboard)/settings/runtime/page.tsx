@@ -1,5 +1,5 @@
-import { RuntimePanel } from "@/components/workbench/runtime-panel";
+import { SettingsSectionBody } from "@/components/settings/settings-section-body";
 
-export default function RuntimeSettingsPage() {
-  return <RuntimePanel />;
+export default function SettingsSectionPage() {
+  return <SettingsSectionBody section="runners" />;
 }

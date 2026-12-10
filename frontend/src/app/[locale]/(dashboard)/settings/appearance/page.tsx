@@ -1,5 +1,5 @@
-import { AppearanceSettings } from "@/components/settings/appearance-settings";
+import { SettingsSectionBody } from "@/components/settings/settings-section-body";
 
-export default function AppearanceSettingsPage() {
-  return <AppearanceSettings />;
+export default function SettingsSectionPage() {
+  return <SettingsSectionBody section="appearance" />;
 }

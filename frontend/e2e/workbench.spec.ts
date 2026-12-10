@@ -383,7 +383,7 @@ test("a room saves an explicitly selected alias independently from sending a mod
     if (req.method() === "POST" && req.url().endsWith("/execute")) transmitted.push(req.url());
   });
   await page.getByRole("tab", { name: "실행 환경" }).click();
-  await expect(page.getByRole("link", { name: "기기 실행 환경 설정 열기" })).toHaveAttribute("href", "/settings/runtime");
+  await expect(page.getByRole("button", { name: "기기 실행 환경 설정 열기" })).toBeVisible();
   await expect(page.getByLabel("로컬 서버 주소")).toHaveCount(0);
   await page.getByLabel("별칭", { exact: true }).fill("한빛테크놀로지");
   await page.getByText("유사한 기준 표기 찾기", { exact: true }).click();
@@ -406,11 +406,16 @@ test("a room saves an explicitly selected alias independently from sending a mod
     0,
   );
   expect(transmitted).toEqual([]);
-  await page.getByRole("link", { name: "기기 실행 환경 설정 열기" }).click();
-  await expect(page).toHaveURL(/\/settings\/runtime$/);
+  const roomUrl = page.url();
+  await page.getByRole("button", { name: "기기 실행 환경 설정 열기" }).click();
+  await expect(page.getByRole("dialog", { name: "설정" })).toBeVisible();
+  await expect(page).toHaveURL(/[?&]settings=runners/);
   await expect(page.getByRole("heading", { name: "실행 환경 점검" })).toBeVisible();
   await expect(page.getByLabel("로컬 서버 주소")).toBeVisible();
   await expect(page.getByText("사용량 확인", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "설정" })).toHaveCount(0);
+  await expect(page).toHaveURL(roomUrl);
 });
 
 test("a long CLI draft shows protected ranges and sends only the confirmed selection", async ({
