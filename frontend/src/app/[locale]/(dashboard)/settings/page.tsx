@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 
-import { ROUTES } from "@/lib/constants";
+import { DEFAULT_SETTINGS_SECTION, SETTINGS_ROUTES } from "@/lib/settings-sections";
 
 export default function SettingsIndex() {
-  redirect(ROUTES.SETTINGS_APPEARANCE);
+  redirect(SETTINGS_ROUTES[DEFAULT_SETTINGS_SECTION]);
 }
