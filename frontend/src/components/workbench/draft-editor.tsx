@@ -21,10 +21,9 @@ import {
   hintClass,
   selectClass,
   useWorkbenchAction,
-  useWorkbenchData,
-  type Doctor,
   type DocumentRun,
 } from "./shared";
+import { useRuntimeDoctor } from "@/domain/runtime/use-runtime-doctor";
 
 export function DraftEditor({
   run,
@@ -61,7 +60,7 @@ export function DraftEditor({
         .filter(Boolean),
     ),
   );
-  const doctor = useWorkbenchData<Doctor>("runtime/doctor");
+  const doctor = useRuntimeDoctor();
   const localAction = useWorkbenchAction(refresh);
   const externalAction = useWorkbenchAction(refresh);
   const refreshAfterExecutionError = () => {
