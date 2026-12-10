@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRef } from "react";
 import { BrandMark } from "./brand-mark";
 import { GuardedLink, useNavigationOnClose } from "./guarded-link";
 import {
@@ -41,6 +42,7 @@ import { cn, isAppAdmin } from "@/lib/utils";
 import { useAuthStore } from "@/stores";
 import { useFilePreviewStore } from "@/stores/file-preview-store";
 import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
+import { useSettingsViewStore } from "@/stores/settings-view-store";
 
 type NavLeaf = { labelKey: string; href: string; icon: LucideIcon };
 type NavEntry =
@@ -120,6 +122,8 @@ export function AccountMenu({ workspace = false }: { workspace?: boolean }) {
   const avatarVersion = useAuthStore((state) => state.avatarVersion);
   const t = useTranslations("nav");
   const navigationOnClose = useNavigationOnClose();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const openSettings = useSettingsViewStore((state) => state.open);
   if (!isAuthenticated) {
     return (
       <>
@@ -136,7 +140,7 @@ export function AccountMenu({ workspace = false }: { workspace?: boolean }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" size={workspace ? "icon-sm" : "icon"}
+        <Button ref={trigger} type="button" variant="ghost" size={workspace ? "icon-sm" : "icon"}
           className={cn(
             "size-auto p-0.5",
             workspace ? "min-h-control-compact min-w-control-compact pointer-coarse:min-h-11 pointer-coarse:min-w-11" : "min-h-control min-w-control",
@@ -154,7 +158,7 @@ export function AccountMenu({ workspace = false }: { workspace?: boolean }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent side={workspace ? "top" : undefined} align={workspace ? "start" : "end"}
         className="w-56" onCloseAutoFocus={(event) => {
-        if (navigationOnClose.complete()) event.preventDefault();
+        if (navigationOnClose.complete() || useSettingsViewStore.getState().section) event.preventDefault();
       }}>
         <DropdownMenuLabel className="flex flex-col">
           <span className="text-body font-semibold wrap-anywhere">
@@ -187,11 +191,9 @@ export function AccountMenu({ workspace = false }: { workspace?: boolean }) {
             {t("profile")}
           </GuardedLink>
         </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <GuardedLink href={ROUTES.SETTINGS} deferWhileRunning={navigationOnClose.defer}>
-            <Settings aria-hidden="true" />
-            {t("settings")}
-          </GuardedLink>
+        <DropdownMenuItem onSelect={() => openSettings("runners", trigger.current)}>
+          <Settings aria-hidden="true" />
+          {t("settings")}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem

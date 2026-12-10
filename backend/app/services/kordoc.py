@@ -1,6 +1,7 @@
 """Extract Markdown from uploaded Hancom documents using the local kordoc runner."""
 
 import asyncio
+import json
 import os
 import re
 import shutil
@@ -20,14 +21,33 @@ _MAX_MARKDOWN_BYTES = 256 * 1024
 _PARSERS = asyncio.Semaphore(2)
 
 
-def _resolve_parser() -> tuple[Path, Path]:
+def _locate_parser() -> tuple[Path, Path, Path] | None:
     node = shutil.which(os.path.expanduser(settings.NODE_BIN))
     directory = Path(settings.KORDOC_DIR).expanduser() if settings.KORDOC_DIR else _LOCAL_DIR
     entry = directory / "extract.mjs"
     package = directory / "node_modules/kordoc/package.json"
     if node is None or not entry.is_file() or not package.is_file():
+        return None
+    return Path(node).absolute(), entry.resolve(), package
+
+
+def _resolve_parser() -> tuple[Path, Path]:
+    located = _locate_parser()
+    if located is None:
         raise ExternalServiceError(message="Hancom document parsing requires kordoc on the server.")
-    return Path(node).absolute(), entry.resolve()
+    return located[0], located[1]
+
+
+def kordoc_status() -> tuple[bool, str | None]:
+    """Whether the parser and Node are found, and the installed kordoc version."""
+    located = _locate_parser()
+    if located is None:
+        return False, None
+    try:
+        version = json.loads(located[2].read_text("utf-8")).get("version")
+    except (OSError, ValueError, AttributeError):
+        version = None
+    return True, version[:40] if isinstance(version, str) and version else None
 
 
 async def _read_output(proc: asyncio.subprocess.Process, limit: int) -> bytes:

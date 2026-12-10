@@ -7,13 +7,18 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useWorkspaceGridHost, useWorkspaceLayout } from "@/components/layout/workspace-grid";
+import { useWorkspaceGridHost, useWorkspaceLayout, useWorkspacePanes } from "@/components/layout/workspace-grid";
+import type { WorkspacePaneKind } from "@/components/layout/workspace-panes";
+import { useWorkspaceText } from "@/lib/workspace-copy";
 import styles from "./conversation-layout.module.css";
+import { PaneDivider } from "./pane-divider";
+import { PaneGrip } from "./pane-grip";
 
 /** Focuses the control that opened a panel or replaced it, else the room or schedule heading, else main. */
 export function returnPanelFocus(
@@ -32,7 +37,12 @@ export function returnPanelFocus(
   }
 }
 
+/** One open panel per kind, so saved order and widths name a single pane. */
+const openPanes = new Map<WorkspacePaneKind, { replace: () => void | boolean }>();
+
 interface ChatDetailPanelProps {
+  /** Kind whose order and grid width are saved, such as `document` or `preview`. */
+  pane: WorkspacePaneKind;
   title: string;
   subtitle?: string;
   width?: number;
@@ -44,11 +54,17 @@ interface ChatDetailPanelProps {
   /** Control that takes focus on close when the opener has left the page, such as a button that replaced it. */
   returnFocus?: () => HTMLElement | null | undefined;
   onClose: () => void | boolean;
+  /**
+   * Called instead of `onClose` when a newer panel of the same kind replaces this one, so the
+   * owner can keep a draft. Return false, like `onClose`, to keep this panel open.
+   */
+  onReplace?: () => void | boolean;
   actions?: ReactNode;
   children: ReactNode;
 }
 
 export function ChatDetailPanel({
+  pane,
   title,
   subtitle,
   width = 360,
@@ -59,16 +75,22 @@ export function ChatDetailPanel({
   invoker,
   returnFocus,
   onClose,
+  onReplace,
   actions,
   children,
 }: ChatDetailPanelProps) {
   const titleId = useId();
+  const surfaceId = useId();
+  const ui = useWorkspaceText();
   const heading = useRef<HTMLHeadingElement>(null);
   const sidebar = useRef<HTMLElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const openerCaptured = useRef(false);
   const grid = useWorkspaceGridHost();
-  const { showWork } = useWorkspaceLayout();
+  const { showWork, arrangement } = useWorkspaceLayout();
+  const panes = useWorkspacePanes();
+  const inGrid = !docked && !!grid;
+  const { arrange } = panes;
   const { host, parking, attachBody, bodyFocus } = useReadingBody();
 
   const focusReader = useCallback(() => {
@@ -101,16 +123,42 @@ export function ChatDetailPanel({
     } else bodyFocus.current = null;
   }, [bodyFocus, docked, focusOnOpen, focusReader, grid, host, invoker, showWork]);
 
+  useLayoutEffect(() => {
+    if (inGrid) arrange();
+  }, [inGrid, arrange]);
+
   const close = useCallback(() => {
     if (onClose() === false) return;
     requestAnimationFrame(() => returnPanelFocus(opener.current, returnFocus));
   }, [onClose, returnFocus]);
+
+  const latest = useRef({ close, replace: onReplace ?? onClose });
+  useLayoutEffect(() => {
+    latest.current = { close, replace: onReplace ?? onClose };
+  });
+  // A newer panel of the same kind replaces this one, through the same guard as closing it.
+  // If the earlier panel keeps unsaved work open, the newer one closes instead, so one pane per
+  // kind stays open and its saved width and order stay unambiguous.
+  useLayoutEffect(() => {
+    if (openPanes.get(pane)?.replace() === false) {
+      latest.current.close();
+      return;
+    }
+    const entry = { replace: () => latest.current.replace() };
+    openPanes.set(pane, entry);
+    return () => {
+      if (openPanes.get(pane) === entry) openPanes.delete(pane);
+    };
+  }, [pane]);
 
   useEffect(() => {
     const region = sidebar.current;
     if (!region) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      // Escape during a pane move cancels the move, not the panel.
+      if (document.documentElement.hasAttribute("data-workspace-moving") ||
+        (event.target instanceof Element && event.target.closest("[data-pane-grip][data-pressed]"))) return;
       event.preventDefault();
       close();
     };
@@ -118,12 +166,17 @@ export function ChatDetailPanel({
     return () => region.removeEventListener("keydown", onKey);
   }, [close, docked, grid]);
 
-  const surface = (
-    <aside ref={sidebar} id={panelId} aria-labelledby={titleId}
-      className="bg-background relative flex min-h-0 min-w-0 shrink-0 flex-col overflow-clip"
+  const id = panelId ?? surfaceId;
+  const gridWidth = inGrid ? panes.width(pane) : undefined;
+  const divider = inGrid ? panes.divider(pane) : null;
+  const aside = (
+    <aside ref={sidebar} id={id} aria-labelledby={titleId}
+      data-workspace-pane={inGrid ? undefined : pane}
+      className={`${inGrid ? "flex-1" : `${styles.pane} shrink-0`} bg-background relative flex min-h-0 min-w-0 flex-col overflow-clip`}
       style={docked ? { width } : undefined}>
       <header data-workspace-toolbar="panel"
-        className={`${styles.toolbar} flex shrink-0 items-center gap-2 px-3`}>
+        className={`${styles.toolbar} flex shrink-0 items-center gap-2 ps-1 pe-3`}>
+        <PaneGrip kind={pane} title={title} axis={inGrid && arrangement !== "side" ? "y" : "x"} />
         <div className="flex min-w-0 flex-1 items-baseline gap-2">
           <h2 ref={heading} id={titleId} tabIndex={-1} title={title}
             className="min-w-0 truncate text-heading outline-none">{title}</h2>
@@ -145,6 +198,13 @@ export function ChatDetailPanel({
       <div ref={attachBody} className="flex min-h-0 min-w-0 flex-1 flex-col" />
     </aside>
   );
+  const surface = inGrid ? (
+    <div data-workspace-pane={pane} className={`${styles.pane} flex min-h-0 min-w-0`}
+      style={gridWidth === undefined ? undefined : { "--workspace-pane-width": `${gridWidth + 1}px` } as CSSProperties}>
+      {divider && <PaneDivider label={ui("{0} 너비 조절", [title])} controls={id} {...divider} />}
+      {aside}
+    </div>
+  ) : aside;
 
   return (
     <>

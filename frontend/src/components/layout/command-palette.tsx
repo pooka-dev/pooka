@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
-import { ChatDetailPanel } from "@/components/chat/chat-detail-panel";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useAuth, useConversations } from "@/hooks";
 import { useCliRunGuardStore } from "@/stores/cli-run-guard-store";
 import { useChatSidebarStore } from "@/stores/chat-sidebar-store";
@@ -31,6 +31,7 @@ import { apiClient } from "@/lib/api-client";
 import { ROUTES } from "@/lib/constants";
 import { useActiveRoute } from "@/lib/active-route";
 import { isAppAdmin } from "@/lib/utils";
+import { useSettingsViewStore } from "@/stores/settings-view-store";
 
 interface ConversationItem {
   id: string;
@@ -54,15 +55,17 @@ export function CommandPalette() {
   const [search, setSearch] = useState("");
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const opener = useRef<HTMLElement | null>(null);
+  const restoreFocus = useRef(true);
   const field = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (open) field.current?.focus(); }, [open]);
 
   // Global ⌘K / Ctrl+K shortcut + a custom event so UI buttons can open it.
   useEffect(() => {
     const openHandler = (event?: Event) => {
-      if (open) return;
+      // The settings layer makes the frame inert; the palette would open unreachable behind it.
+      if (open || useSettingsViewStore.getState().section) return;
       const element = event instanceof CustomEvent ? event.detail : document.activeElement;
       opener.current = element instanceof HTMLElement ? element : null;
+      restoreFocus.current = true;
       setOpen(true);
     };
     const handler = (event: KeyboardEvent) => {
@@ -73,6 +76,8 @@ export function CommandPalette() {
         event.key.toLowerCase() === "k"
       ) {
         event.preventDefault();
+        // Another modal (a run guard confirm, a share dialog) keeps the keyboard; do not stack on it.
+        if (!open && document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"]')) return;
         if (open) {
           setOpen(false);
           requestAnimationFrame(() => opener.current?.focus({ preventScroll: true }));
@@ -98,6 +103,8 @@ export function CommandPalette() {
   }, [open, conversations.length]);
 
   const closeAnd = (action: () => void) => {
+    // The action moves focus itself (or a confirm dialog takes it), so closing must not pull it back.
+    restoreFocus.current = false;
     setOpen(false);
     const guard = useCliRunGuardStore.getState();
     if (guard.busy || useFilePreviewStore.getState().dirty) requestAnimationFrame(() => guard.guard(action));
@@ -126,12 +133,24 @@ export function CommandPalette() {
     });
   };
 
-  if (!open) return null;
+  // A centered dialog above the workspace: searching and moving happen here, and the grid stays as it was.
   return (
-    <ChatDetailPanel title={paletteText("title")} closeLabel={t("close")} onClose={() => setOpen(false)}
-      invoker={opener.current} focusOnOpen={false}>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent
+        className="top-[15vh] flex max-h-[70vh] max-w-xl translate-y-0 flex-col gap-0 overflow-hidden p-0"
+        aria-describedby={undefined}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          field.current?.focus();
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (restoreFocus.current) opener.current?.focus({ preventScroll: true });
+        }}
+      >
+        <DialogTitle className="sr-only">{paletteText("title")}</DialogTitle>
           <Command label={paletteText("search")} className="flex min-h-0 flex-1 flex-col">
-            <div className="flex shrink-0 items-center gap-2 border-b p-3">
+            <div className="flex shrink-0 items-center gap-2 border-b p-3 pr-12">
               <Search className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
               <Command.Input
                 ref={field}
@@ -213,7 +232,11 @@ export function CommandPalette() {
                 <PaletteItem
                   icon={Palette}
                   label={t("appearance")}
-                  onSelect={() => go(ROUTES.SETTINGS_APPEARANCE)}
+                  onSelect={() => {
+                    restoreFocus.current = false;
+                    setOpen(false);
+                    useSettingsViewStore.getState().open("appearance", opener.current);
+                  }}
                 />
                 <PaletteItem
                   icon={Bell}
@@ -250,7 +273,8 @@ export function CommandPalette() {
               </Group>
             </Command.List>
           </Command>
-    </ChatDetailPanel>
+      </DialogContent>
+    </Dialog>
   );
 }
 

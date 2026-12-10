@@ -11,6 +11,7 @@ from app.services.diagram.facade import (
     DiagramService,
     get_diagram_service,
 )
+from app.services.diagram.runner import archify_version, resolve_archify
 from app.services.diagram.spec import DIAGRAM_TYPES, DiagramType
 
 __all__ = [
@@ -21,5 +22,7 @@ __all__ = [
     "DiagramSpecError",
     "DiagramType",
     "DiagramUnavailableError",
+    "archify_version",
     "get_diagram_service",
+    "resolve_archify",
 ]

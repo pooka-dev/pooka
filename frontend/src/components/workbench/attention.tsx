@@ -70,7 +70,7 @@ export function Attention({
         <span className="min-w-0 flex-1 truncate text-left">{ui("확인 필요")}</span>
         {!!count && <span id="workspace-attention-count" className="bg-status-warning/15 text-status-warning rounded-full px-1.5 text-meta tabular-nums">{count}</span>}
       </Button>
-      {open && <ChatDetailPanel title={ui("확인 필요")} closeLabel={ui("닫기")} invoker={trigger.current}
+      {open && <ChatDetailPanel pane="attention" title={ui("확인 필요")} closeLabel={ui("닫기")} invoker={trigger.current}
         onClose={() => { if (selecting) return false; setOpen(false); }}>
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3">
         <Notice error={query.error} />

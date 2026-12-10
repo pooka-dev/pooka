@@ -206,7 +206,7 @@ test("the language preference updates chat and settings without remounting the r
   await page.getByRole("menuitem", { name: "화면 표시 설정", exact: true }).click();
   await page.getByRole("combobox", { name: "언어", exact: true }).selectOption("en");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  await expect(page.getByRole("complementary", { name: "Appearance settings" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "More chat actions", exact: true })).toBeFocused();
   await expect(page.getByRole("textbox", { name: "CLI input" })).toHaveValue(draft);

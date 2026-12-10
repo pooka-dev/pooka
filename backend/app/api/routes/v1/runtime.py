@@ -10,11 +10,20 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.types import Receive, Scope, Send
 
-from app.api.deps import ConversationSvc, CurrentUser, DBSession, DBWriteSession, ValidAPIKey
+from app.api.deps import (
+    ConversationSvc,
+    CurrentUser,
+    DBSession,
+    DBWriteSession,
+    DocumentToolSvc,
+    ValidAPIKey,
+)
 from app.core.exceptions import NotFoundError, ValidationError
 from app.db.models.conversation import Conversation
 from app.db.session import get_db_context
 from app.schemas.browser_profile import BrowserProfiles, ProfileChoice, ProfileImport
+from app.schemas.document_tools import DocumentToolList
+from app.schemas.masking_preview import MaskingPreviewRead, MaskingPreviewRequest
 from app.schemas.runtime import (
     ApiEngine,
     ApiKeyInput,
@@ -49,6 +58,7 @@ from app.services.protected_runtime import (
     discover,
     forget_alias,
     open_installer,
+    preview_masking,
     probe_models,
     read_aliases,
     read_cli_preferences,
@@ -129,6 +139,18 @@ async def doctor(user: CurrentUser, db: DBSession) -> Any:
         priorities=await read_priorities(db, user.id),
         desktop=await desktop_release(db),
     )
+
+
+@router.get("/document-tools", response_model=DocumentToolList)
+async def document_tools(service: DocumentToolSvc, user: CurrentUser) -> Any:
+    items = await service.statuses()
+    return DocumentToolList(items=items, total=len(items))
+
+
+@router.post("/masking-preview", response_model=MaskingPreviewRead)
+async def masking_preview(body: MaskingPreviewRequest, user: CurrentUser) -> Any:
+    """Mask sample text with the CLI chat rules on this device. Nothing is stored or logged."""
+    return await preview_masking(body.text)
 
 
 @router.put("/default-models/{engine}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)

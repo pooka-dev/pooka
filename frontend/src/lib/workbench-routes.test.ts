@@ -14,6 +14,12 @@ describe("authenticated workbench forwarding", () => {
       `/api/v1/runtime/rooms/${id}/cli-runs/${id}/events`,
     );
   });
+  it("reads document tool status and masks a settings sample with one method each", () => {
+    expect(workbenchBackendPath("GET", ["runtime", "document-tools"])).toBe("/api/v1/runtime/document-tools");
+    expect(workbenchBackendPath("POST", ["runtime", "document-tools"])).toBeUndefined();
+    expect(workbenchBackendPath("POST", ["runtime", "masking-preview"])).toBe("/api/v1/runtime/masking-preview");
+    expect(workbenchBackendPath("GET", ["runtime", "masking-preview"])).toBeUndefined();
+  });
   it("allows room CLI preference updates without opening another operation", () => {
     const path = ["runtime", "rooms", id, "cli-preferences"];
     expect(workbenchBackendPath("PUT", path)).toBe(`/api/v1/runtime/rooms/${id}/cli-preferences`);

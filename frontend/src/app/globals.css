@@ -308,13 +308,6 @@
     --native-titlebar-height: max(40px, var(--spacing-bar));
     --native-titlebar-leading: 80px;
   }
-  [data-native-titlebar] [data-workspace-toolbar="rooms"] [data-app-brand-link] {
-    display: none;
-  }
-  [data-native-titlebar] [data-room-titlebar-actions] {
-    flex: 1;
-    justify-content: space-between;
-  }
   .native-window-strip {
     block-size: var(--native-titlebar-height);
     flex-shrink: 0;
@@ -329,8 +322,13 @@
     cursor: col-resize;
     user-select: none;
   }
-  html[data-workspace-resizing] [data-app-frame] iframe {
+  html[data-workspace-resizing] [data-app-frame] iframe,
+  html[data-workspace-moving] [data-app-frame] iframe {
     pointer-events: none;
+  }
+  html[data-workspace-moving] [data-app-frame] {
+    cursor: grabbing;
+    user-select: none;
   }
   .a2ui-host a2ui-basic-row:has(> a2ui-basic-button) {
     flex-wrap: wrap;

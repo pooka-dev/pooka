@@ -14,7 +14,9 @@
     "uiScale": 100,
     "uiFont": "app",
     "baseSize": 12,
-    "chatLineHeight": 145
+    "chatLineHeight": 145,
+    "paneOrder": [],
+    "paneWidths": {}
   },
   "ranges": {
     "density": { "min": 24, "max": 64, "step": 1 },
@@ -33,5 +35,19 @@
   },
   "previousDefaults": {
     "baseSize": 13
-  }
+  },
+  "panes": {
+    "document": { "min": 360, "max": 960, "default": 560 },
+    "sources": { "min": 360, "max": 720, "default": 440 },
+    "outboundReview": { "min": 360, "max": 720, "default": 440 },
+    "cliOutput": { "min": 360, "max": 960, "default": 560 },
+    "attention": { "min": 360, "max": 720, "default": 440 },
+    "search": { "min": 360, "max": 720, "default": 440 },
+    "displaySettings": { "min": 360, "max": 720, "default": 440 },
+    "missedSchedules": { "min": 360, "max": 720, "default": 440 },
+    "setupGuide": { "min": 360, "max": 720, "default": 440 },
+    "share": { "min": 360, "max": 720, "default": 440 },
+    "rating": { "min": 360, "max": 720, "default": 440 }
+  },
+  "dockPanes": { "preview": "previewWidth", "files": "filesWidth" }
 }

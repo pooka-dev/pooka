@@ -70,7 +70,7 @@ test("appearance settings keep the chat open and restore each group independentl
   const draft = page.getByRole("textbox", { name: "CLI input" });
   await draft.fill("확인할 납기를 작성 중입니다.");
   const button = page.getByRole("button", { name: "More chat actions" });
-  const panel = page.getByRole("complementary", { name: "Appearance settings" });
+  const panel = page.getByRole("dialog", { name: "Settings" });
   const reading = page.locator('[data-reading-column="composer"]');
   const messages = page.locator('[data-reading-column="messages"]');
   const header = page.getByRole("region", { name: "Agent conversation" }).locator("header").first();
@@ -169,7 +169,8 @@ test("appearance settings keep the chat open and restore each group independentl
   await expectNoHorizontalOverflow(page.locator("html"));
 
   await page.goto("/settings");
-  await expect(page).toHaveURL(/\/settings\/appearance$/);
+  await expect(page).toHaveURL(/\/settings\/runtime$/);
+  await page.goto("/settings/appearance");
   await expect(slider("Base text size")).toHaveValue("16");
   await expect(slider("Chat line spacing")).toHaveValue("160");
   await expect(page.locator("html")).toHaveCSS("--pooka-action", "#174a63");
@@ -263,11 +264,9 @@ test("a short stacked window keeps the composer last and switches between chat a
   const more = page.getByRole("button", { name: "More chat actions" });
   await more.click();
   await page.getByRole("menuitem", { name: "Appearance settings" }).click();
-  const panel = page.getByRole("complementary", { name: "Appearance settings" });
+  // Settings cover the window and leave the stacked chat and work grid as it was underneath.
+  const panel = page.getByRole("dialog", { name: "Settings" });
   await setValue(panel.getByRole("slider", { name: "Interface size" }), "125");
-  const view = page.getByRole("group", { name: "Chat and work view" });
-  await expect(view.getByRole("button", { name: "Work" })).toHaveAttribute("aria-pressed", "true");
-  await expect(footer).toBeHidden();
   await panel.getByRole("button", { name: "Easier to read" }).click();
   await expect(panel.getByRole("slider", { name: "Base text size" })).toHaveValue("14");
   await expect(panel.getByRole("button", { name: "Easier to read" })).toHaveAttribute("aria-pressed", "true");
@@ -275,13 +274,21 @@ test("a short stacked window keeps the composer last and switches between chat a
   await expect(panel.getByRole("slider", { name: "Base text size" })).toHaveValue("13");
   await panel.getByRole("button", { name: "Compact" }).click();
   await expect(panel.getByRole("slider", { name: "Base text size" })).toHaveValue("12");
+  await page.keyboard.press("Escape");
+  await expect(more).toBeFocused();
 
+  const view = page.getByRole("group", { name: "Chat and work view" });
+  await expect(view.getByRole("button", { name: "Work" })).toHaveAttribute("aria-pressed", "true");
+  await expect(footer).toBeHidden();
   await view.getByRole("button", { name: "Chat" }).click();
   await expect(footer).toBeVisible();
   await expect(grid).toBeHidden();
   await expect(input).toHaveValue("전환 중에도 남는 초안");
   await view.getByRole("button", { name: "Work" }).click();
+  await more.click();
+  await page.getByRole("menuitem", { name: "Appearance settings" }).click();
   await panel.getByRole("button", { name: "Restore interface defaults" }).click();
+  await page.keyboard.press("Escape");
   await expect(view).toBeHidden();
   await expect(footer).toBeVisible();
   await expectNoHorizontalOverflow(page.locator("html"));
@@ -346,7 +353,7 @@ test("the narrow workspace keeps search and settings reachable and applies keybo
   const drawer = page.getByRole("complementary", { name: "Conversations" });
   await menu.click();
   await drawer.getByRole("button", { name: "Search" }).click();
-  const palette = page.getByRole("complementary", { name: "Command palette" });
+  const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("option", { name: roomTitle }).click();
   await expect(drawer).toBeHidden();
   await expect(page.getByRole("heading", { name: roomTitle })).toBeVisible();
@@ -354,8 +361,12 @@ test("the narrow workspace keeps search and settings reachable and applies keybo
   await menu.click();
   await drawer.getByRole("button", { name: "Account" }).click();
   await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
-  await expect(page).toHaveURL(/\/settings\/appearance$/);
-  const themes = page.getByRole("radiogroup", { name: "Color scheme" });
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings).toBeVisible();
+  await expect(page).toHaveURL(/[?&]settings=runners/);
+  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Display" }).click();
+  await expect(page).toHaveURL(/[?&]settings=appearance/);
+  const themes = settings.getByRole("radiogroup", { name: "Color scheme" });
   const system = themes.getByRole("radio", { name: "System" });
   await expect(system).toBeChecked();
   await system.focus();
@@ -373,7 +384,11 @@ test("the narrow workspace keeps search and settings reachable and applies keybo
     "hidden",
   );
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
-  await page.getByRole("navigation", { name: "Quick navigation" }).getByRole("link", { name: "Chat" }).click();
+  await settings.getByRole("button", { name: "Close settings" }).click();
+  await expect(settings).toBeHidden();
+  // The chat underneath is as it was: the drawer that opened settings is still open.
+  await expect(drawer.getByRole("button", { name: "Account" })).toBeFocused();
+  await page.keyboard.press("Escape");
   await expect(menu).toBeVisible();
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   await expectNoHorizontalOverflow(page.locator("html"));
@@ -416,7 +431,7 @@ test("local storage settings save range and memory limits through the actual API
   await openChat(page, "light");
   const before = await (await page.request.get("/api/workbench/storage")).json();
   try {
-    await page.goto("/settings/runtime");
+    await page.goto("/settings/app");
     await page.getByRole("spinbutton", { name: "Temporary Output Memory Limit (MiB)" }).fill("16");
     await page.getByRole("spinbutton", { name: "Target Cache Size per SQLite Connection (KiB)" }).fill("3072");
     const threshold = page.getByRole("slider", { name: "Storage Warning and Temporary Output Cleanup Criteria" });
@@ -450,7 +465,7 @@ test("dark palettes preview in light, follow System, and restore from the saved 
   const opener = page.getByRole("button", { name: "More chat actions" });
   await opener.click();
   await page.getByRole("menuitem", { name: "Appearance settings" }).click();
-  const dialog = page.getByRole("complementary", { name: "Appearance settings" });
+  const dialog = page.getByRole("dialog", { name: "Settings" });
   const picker = dialog.getByRole("combobox", { name: "Dark theme" });
   await expect(picker.locator("option")).toHaveCount(8);
   await picker.focus();
