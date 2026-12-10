@@ -69,10 +69,32 @@ try {
     ? await runActions({
         click: (selector, timeout) => page.click("loc=css:" + selector, { timeout }),
         clickText: (text, timeout) => page.click('text="' + text + '"', { timeout }),
-        // The field must be in the top document; ego lite would otherwise look in frames.
+        // The field must be in the top document; ego lite's own fill would also look in frames.
         resolve: (selector, timeout) =>
           page.waitForFunction((css) => document.querySelector(css) !== null, selector, { timeout }),
-        fill: (selector, text, timeout) => page.fill("loc=css:" + selector, text, { clearFirst: true, timeout }),
+        // Focus and select the top-document field and report its document's address in one call,
+        // then insert the text into that focused field.
+        fill: async (selector, text, _timeout, allowed) => {
+          const target = await page.evaluate((css) => {
+            const field = document.querySelector(css);
+            if (!field?.isConnected || field.ownerDocument !== document) return null;
+            field.focus();
+            if (document.activeElement !== field) return null;
+            if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.select();
+            else if (field.isContentEditable) {
+              const range = document.createRange();
+              range.selectNodeContents(field);
+              const selection = getSelection();
+              selection.removeAllRanges();
+              selection.addRange(range);
+            } else return null;
+            return location.href;
+          }, selector);
+          if (target === null) throw new Error("Field not found in the page");
+          allowed(target);
+          allowed(await page.url());
+          await page.keyboard.insertText(text);
+        },
         press: (key) => page.keyboard.press(key),
         wait: (ms) => page.waitForTimeout(ms),
         settle: (timeout) => page.waitForLoadState("load", { timeout }),

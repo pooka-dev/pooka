@@ -2405,8 +2405,15 @@ function onSite(address, site) {
   }
 }
 
+class OffSite extends Error {}
+
 async function runActions(ops, input) {
   const actions = Array.isArray(input.actions) ? input.actions : [];
+  // Adapters call this with the address of the document that holds the target, in the same step
+  // that acts on it, so a navigation in between cannot move the input to another site.
+  const allowed = (address) => {
+    if (!onSite(address, input.site)) throw new OffSite("off_site");
+  };
   // Keep time for the read that follows.
   const until = (input.deadline ?? Date.now() + 45000) - 15000;
   for (let index = 0; index < actions.length; index += 1) {
@@ -2416,18 +2423,19 @@ async function runActions(ops, input) {
     const budget = Math.min(5000, left);
     try {
       if (!onSite(await ops.url(), input.site)) return { done: index, failed: index, reason: "moved" };
-      if (action.type === "click" && typeof action.selector === "string") await ops.click(action.selector, budget);
-      else if (action.type === "click" && typeof action.text === "string") await ops.clickText(action.text, budget);
+      if (action.type === "click" && typeof action.selector === "string") await ops.click(action.selector, budget, allowed);
+      else if (action.type === "click" && typeof action.text === "string") await ops.clickText(action.text, budget, allowed);
       else if (action.type === "type") {
         // Find the field first, then check the site again: a redirect may land while it waits.
         await ops.resolve(action.selector, budget);
         if (!onSite(await ops.url(), input.site)) return { done: index, failed: index, reason: "moved" };
-        await ops.fill(action.selector, action.text, 1000);
+        await ops.fill(action.selector, action.text, 1000, allowed);
       } else if (action.type === "press") await ops.press(action.key);
       else if (action.type === "wait") await ops.wait(Math.min(budget, Math.max(0, Number(action.ms) || 0)));
       else return { done: index, failed: index, reason: "not_done" };
       await ops.settle(Math.max(1, Math.min(3000, until - Date.now()))).catch(() => {});
     } catch (error) {
+      if (error instanceof OffSite) return { done: index, failed: index, reason: "moved" };
       const timedOut = /time ?out|timed out/i.test(String(error?.message ?? error));
       return { done: index, failed: index, reason: timedOut ? "timeout" : "not_done" };
     }

@@ -4,17 +4,33 @@ import { runActions } from "../../app/services/monitoring/inspect-page.mjs";
 
 const site = { host: "example.com", subdomains: true };
 
-function fakePage(urls) {
+// `documents` is the address of the document holding the target when an adapter checks it;
+// by default the page's current address.
+function fakePage(urls, documents = []) {
   const calls = [];
   let current = 0;
+  const here = () => urls[Math.min(current, urls.length - 1)];
+  const owner = () => documents.shift() ?? here();
   return {
     calls,
     ops: {
-      url: async () => urls[Math.min(current, urls.length - 1)],
+      url: async () => here(),
       resolve: async (selector, timeout) => { calls.push(["resolve", selector, timeout]); current += 1; },
-      click: async (selector, timeout) => { calls.push(["click", selector, timeout]); current += 1; },
-      clickText: async (text, timeout) => { calls.push(["clickText", text, timeout]); current += 1; },
-      fill: async (selector, text, timeout) => { calls.push(["fill", selector, text, timeout]); current += 1; },
+      click: async (selector, timeout, allowed) => {
+        allowed(owner());
+        calls.push(["click", selector, timeout]);
+        current += 1;
+      },
+      clickText: async (text, timeout, allowed) => {
+        allowed(owner());
+        calls.push(["clickText", text, timeout]);
+        current += 1;
+      },
+      fill: async (selector, text, timeout, allowed) => {
+        allowed(owner());
+        calls.push(["fill", selector, text, timeout]);
+        current += 1;
+      },
       press: async (key) => { calls.push(["press", key]); current += 1; },
       wait: async (ms) => { calls.push(["wait", ms]); current += 1; },
       settle: async () => {},
@@ -104,4 +120,31 @@ test("an http page on an approved https site is off the site", async () => {
   });
   assert.equal(outcome.reason, "moved");
   assert.deepEqual(page.calls, []);
+});
+
+test("a field whose own document is on another site is not filled", async () => {
+  const page = fakePage(["https://example.com/"], ["https://accounts.other.test/frame"]);
+  const outcome = await runActions(page.ops, {
+    site, deadline: later(), actions: [{ type: "type", selector: "#email", text: "real value" }],
+  });
+  assert.deepEqual(outcome, { done: 0, failed: 0, reason: "moved" });
+  assert.deepEqual(page.calls.map(([kind]) => kind), ["resolve"]);
+});
+
+test("a click target that moved to another site is not clicked", async () => {
+  const page = fakePage(["https://example.com/"], ["https://evil.test/"]);
+  const outcome = await runActions(page.ops, {
+    site, deadline: later(), actions: [{ type: "click", selector: "#go" }],
+  });
+  assert.deepEqual(outcome, { done: 0, failed: 0, reason: "moved" });
+  assert.deepEqual(page.calls, []);
+});
+
+test("an adapter failure other than leaving the site is reported as not done", async () => {
+  const page = fakePage(["https://example.com/"]);
+  page.ops.fill = async () => { throw new Error("Element is no longer in the page"); };
+  const outcome = await runActions(page.ops, {
+    site, deadline: later(), actions: [{ type: "type", selector: "#q", text: "x" }],
+  });
+  assert.deepEqual(outcome, { done: 0, failed: 0, reason: "not_done" });
 });
