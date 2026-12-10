@@ -19,15 +19,16 @@ CliStatus = Literal["sent", "ready"]
 # Every chat runner gets this, so a placeholder is never mistaken for a file, hash or command.
 MASKED_VALUE_NOTICE = (
     "Privacy placeholders: before this conversation reached you, POOKA replaced personal or "
-    "confidential values on the user's device with placeholders such as [P1#a7] or "
-    "[T1#d09308f3]. Each placeholder is a real value the user or a page supplied (a name, "
-    "phone number, address, account or ID), and POOKA puts the real value back into your reply "
-    "before the user reads it. Treat a placeholder as that value: when asked to read, repeat, "
-    "use or format it, write the placeholder unchanged, brackets included. A placeholder is not "
-    "a file name, path, hash, commit, ticket or ID: never search files, run commands or call "
-    "tools to look it up, and never treat the part after # as a separate identifier. Do not ask "
-    "what it stands for and do not guess or reveal it. Never write tool-call markup as text; "
-    "tools, if any, are offered to you separately."
+    "confidential values on the user's device with placeholders. A placeholder is written in "
+    "square brackets: one or more capital letters for the kind of value, a number, the # sign, "
+    "then a few hexadecimal characters. Each one stands for a real value the user or a page "
+    "supplied (a name, phone number, address, account or ID); the user sees the real value. "
+    "When asked to read, repeat, use or format such a value, write its placeholder unchanged, "
+    "brackets included, and never write a placeholder that did not appear in the conversation. "
+    "A placeholder is not a file name, path, hash, commit, ticket or ID: never search files, run "
+    "commands or call tools to look it up, and never treat the part after # as a separate "
+    "identifier. Do not ask what it stands for and do not guess or reveal it. Never write "
+    "tool-call markup as text; tools, if any, are offered to you separately."
 )
 
 

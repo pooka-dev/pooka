@@ -5,14 +5,15 @@ from contextlib import asynccontextmanager
 import pytest
 
 from app.services.protected_runtime import api_runners
-from pipeline.privacy.document import TOKEN
+from pipeline.privacy.document import TOKEN, token_shaped
 from pipeline.runtime import cli
 from pipeline.runtime.cli import MASKED_VALUE_NOTICE
 
 
-def test_the_notice_names_the_real_placeholder_shape() -> None:
-    examples = [part for part in MASKED_VALUE_NOTICE.split() if part.startswith("[")]
-    assert examples and all(TOKEN.fullmatch(part.rstrip(".,")) for part in examples)
+def test_the_notice_describes_placeholders_without_writing_one() -> None:
+    # A quoted example token would fail restoration as one this run never issued.
+    assert TOKEN.search(MASKED_VALUE_NOTICE) is None
+    assert not token_shaped(MASKED_VALUE_NOTICE)
     for rule in ("not a file name", "never search files", "after #", "tool-call markup"):
         assert rule in MASKED_VALUE_NOTICE
 
@@ -75,3 +76,15 @@ async def test_codex_gets_the_notice_in_developer_instructions(monkeypatch, page
             pass
     assert started["developerInstructions"].endswith(MASKED_VALUE_NOTICE)
     assert ("dynamicTools" in started) is page
+
+
+@pytest.mark.anyio
+async def test_a_scheduled_agy_prompt_counts_the_notice_against_the_argument_limit() -> None:
+    from types import SimpleNamespace
+
+    from app.services.monitoring import prompt_runner
+
+    room = prompt_runner.AGY_MAX_UTF16_UNITS - len(prompt_runner._CLI_PREAMBLE) - 2
+    job = SimpleNamespace(engine="agy")
+    with pytest.raises(cli.LocalCliError, match="command-line limit"):
+        await prompt_runner._execute_cli(job, "/tmp/agy", "a" * room, model="m", effort="high")
