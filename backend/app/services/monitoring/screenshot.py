@@ -22,8 +22,12 @@ _PAD_PX = 3
 _MASK_COLOR = (17, 17, 17)
 
 
+_ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\u00ad\ufeff]+")
+
+
 def _collapse(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip().casefold()
+    cleaned = _ZERO_WIDTH_RE.sub("", text)
+    return re.sub(r"\s+", " ", cleaned).strip().casefold()
 
 
 def _valid_rect(item: Any) -> tuple[float, float, float, float] | None:
@@ -97,11 +101,12 @@ def redact_visit_screenshot(
             raise ProtectionError(message="방문 화면 텍스트 항목이 올바르지 않습니다.")
         text = item.get("text")
         raw_rects = item.get("rects")
+        offscreen = item.get("offscreen") is True
         gap = item.get("gap", "" if index == 0 else " ")
         if (
             not isinstance(text, str)
             or not isinstance(raw_rects, list)
-            or not raw_rects
+            or (not raw_rects and not offscreen)
             or gap not in ("", " ", "\n")
         ):
             raise ProtectionError(message="방문 화면 텍스트 좌표가 올바르지 않습니다.")

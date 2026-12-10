@@ -159,6 +159,28 @@ def test_redact_visit_screenshot_fails_closed_on_missing_ner_scale_mismatch_and_
         redact_visit_screenshot(raw, "담당자 김철수 공지", nan_rects_meta, terms={}, aliases={})
 
 
+def test_redact_visit_screenshot_handles_zero_width_and_offscreen_segments(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(screenshot_mod, "active_profile", lambda: (object(), "verified"))
+    raw = _sample_png(200, 100)
+    meta = {
+        "width": 200,
+        "height": 100,
+        "clipped": False,
+        "visibleText": "공지\ufeff사항\n\u200b\n본문 BlindText",
+        "segments": [
+            {"text": "공지\ufeff사항", "gap": "", "rects": [[10, 10, 60, 16]]},
+            {"text": "본문", "gap": "\n", "rects": [[10, 30, 30, 16]]},
+            {"text": "BlindText", "gap": " ", "rects": [], "offscreen": True},
+        ],
+        "opaqueRects": [],
+    }
+    redacted = redact_visit_screenshot(raw, meta["visibleText"], meta, terms={}, aliases={})
+    with Image.open(io.BytesIO(redacted)) as out:
+        assert out.format == "PNG"
+
+
 def test_redact_visit_screenshot_fails_closed_on_missing_visible_text() -> None:
     raw = _sample_png(200, 100)
     # Simulates CSS ::before or closed shadow DOM text omitted from TreeWalker segments.
@@ -490,6 +512,24 @@ async def test_read_canvas_ner_gate_and_screenshot_cannot_link_to_message(
     assert cap.screenshot is None
     assert cap.screenshot_error is True
     assert cap.pre_redacted is False
+
+    # R3-L2: Even with active NER, read_canvas drops PNG if ner_spans or patterns survive in visible OCR text.
+    monkeypatch.setattr(service, "active_profile", lambda: (Path("/tmp/m.json"), "digest"))
+    monkeypatch.setattr(
+        service,
+        "ner_spans",
+        lambda text: [(4, 7, "PER")] if "김철수" in text else [],
+    )
+    cap_ner = await service.read_canvas(raw, {}, {}, redactor=fake_redactor)
+    assert cap_ner.screenshot is None
+    assert cap_ner.screenshot_error is True
+
+    async def fake_phone_redactor(image, terms, aliases):
+        return SimpleNamespace(text="연락처 010-1234-5678", png=raw)
+
+    cap_pat = await service.read_canvas(raw, {}, {}, redactor=fake_phone_redactor)
+    assert cap_pat.screenshot is None
+    assert cap_pat.screenshot_error is True
 
     # R2-M4: link_to_message refuses to pin a monitor_screenshot ChatFile to a chat message.
     now = datetime.now(UTC)
