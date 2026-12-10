@@ -88,3 +88,23 @@ async def test_a_scheduled_agy_prompt_counts_the_notice_against_the_argument_lim
     job = SimpleNamespace(engine="agy")
     with pytest.raises(cli.LocalCliError, match="command-line limit"):
         await prompt_runner._execute_cli(job, "/tmp/agy", "a" * room, model="m", effort="high")
+
+
+@pytest.mark.anyio
+async def test_a_scheduled_agy_prompt_that_fits_with_the_notice_still_runs(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from app.services.monitoring import prompt_runner
+
+    room = (
+        prompt_runner.AGY_MAX_UTF16_UNITS
+        - len(prompt_runner._CLI_PREAMBLE)
+        - len(MASKED_VALUE_NOTICE)
+        - 4
+    )
+    monkeypatch.setattr(
+        prompt_runner, "room_workdir", lambda room_id: (_ for _ in ()).throw(RuntimeError("past"))
+    )
+    job = SimpleNamespace(engine="agy", room_id=None)
+    with pytest.raises(RuntimeError, match="past"):
+        await prompt_runner._execute_cli(job, "/tmp/agy", "a" * room, model="m", effort="high")
