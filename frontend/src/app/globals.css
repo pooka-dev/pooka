@@ -308,13 +308,6 @@
     --native-titlebar-height: max(40px, var(--spacing-bar));
     --native-titlebar-leading: 80px;
   }
-  [data-native-titlebar] [data-workspace-toolbar="rooms"] [data-app-brand-link] {
-    display: none;
-  }
-  [data-native-titlebar] [data-room-titlebar-actions] {
-    flex: 1;
-    justify-content: space-between;
-  }
   .native-window-strip {
     block-size: var(--native-titlebar-height);
     flex-shrink: 0;
