@@ -16,6 +16,20 @@ from uuid import uuid4
 CliEngine = Literal["codex", "claude", "agy"]
 CliStatus = Literal["sent", "ready"]
 
+# Every chat runner gets this, so a placeholder is never mistaken for a file, hash or command.
+MASKED_VALUE_NOTICE = (
+    "Privacy placeholders: before this conversation reached you, POOKA replaced personal or "
+    "confidential values on the user's device with placeholders such as [P1#a7] or "
+    "[T1#d09308f3]. Each placeholder is a real value the user or a page supplied (a name, "
+    "phone number, address, account or ID), and POOKA puts the real value back into your reply "
+    "before the user reads it. Treat a placeholder as that value: when asked to read, repeat, "
+    "use or format it, write the placeholder unchanged, brackets included. A placeholder is not "
+    "a file name, path, hash, commit, ticket or ID: never search files, run commands or call "
+    "tools to look it up, and never treat the part after # as a separate identifier. Do not ask "
+    "what it stands for and do not guess or reveal it. Never write tool-call markup as text; "
+    "tools, if any, are offered to you separately."
+)
+
 
 class LocalCliError(RuntimeError):
     """An installed CLI stopped or did not satisfy the request's protocol."""
@@ -430,8 +444,9 @@ async def _agy(
     on_status: Callable[[CliStatus], None],
 ) -> AsyncGenerator[str]:
     """One text-only Antigravity CLI turn: every tool is refused and any tool step ends the run."""
+    # Print mode has no system prompt option, so the notice leads the turn text.
     opts = [
-        f"--print={text}",
+        f"--print={MASKED_VALUE_NOTICE}\n\n{text}",
         "--output-format",
         "stream-json",
         "--disable-slash-commands",
@@ -524,11 +539,15 @@ async def _codex(
                 "sandbox": "read-only",
                 "approvalPolicy": "on-request",
                 **(
-                    {"dynamicTools": [_CODEX_PAGE_TOOL], "developerInstructions": _CODEX_PAGE_RULES}
+                    {
+                        "dynamicTools": [_CODEX_PAGE_TOOL],
+                        "developerInstructions": _CODEX_PAGE_RULES + "\n\n" + MASKED_VALUE_NOTICE,
+                    }
                     if page is not None
                     else {
                         "developerInstructions": (
-                            "Answer this text only. Do not use any tools, files or actions."
+                            "Answer this text only. Do not use any tools, files or actions.\n\n"
+                            + MASKED_VALUE_NOTICE
                         )
                     }
                 ),
@@ -1130,6 +1149,8 @@ async def _claude(
         "AskUserQuestion" if continuation is not None else "",
         "--permission-mode",
         "manual" if continuation is not None else "dontAsk",
+        "--append-system-prompt",
+        MASKED_VALUE_NOTICE,
         "--strict-mcp-config",
         "--mcp-config",
         json.dumps({"mcpServers": {_PAGE_SERVER: {"type": "sdk", "name": _PAGE_SERVER}}})

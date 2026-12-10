@@ -412,6 +412,7 @@ async def _cli(
                     "--strict-mcp-config",
                     "--no-session-persistence",
                     "--setting-sources",
+                    "--append-system-prompt",
                 )
             ):
                 base.protocol = "unsupported"

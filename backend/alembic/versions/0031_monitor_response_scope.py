@@ -1,4 +1,5 @@
 """Optional same-origin response field scope for room monitors."""
+
 import sqlalchemy as sa
 from alembic import op
 

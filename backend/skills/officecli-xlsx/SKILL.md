@@ -164,16 +164,16 @@ officecli import "$FILE" /Sheet1 --stdin --start-cell B2 < data.csv
 ```python
 # gen_batch.py — produces batch chunks of 80 value-set ops each
 import csv, json
+
 ops = []
 with open("data.csv") as f:
     reader = csv.reader(f)
     for r, row in enumerate(reader, start=1):
         for c, val in enumerate(row):
-            col = chr(ord('A') + c)
-            ops.append({"command":"set","path":f"/Data/{col}{r}",
-                        "props":{"value": val}})
+            col = chr(ord("A") + c)
+            ops.append({"command": "set", "path": f"/Data/{col}{r}", "props": {"value": val}})
 for i in range(0, len(ops), 80):
-    print(json.dumps(ops[i:i+80]))
+    print(json.dumps(ops[i : i + 80]))
 ```
 
 ```bash

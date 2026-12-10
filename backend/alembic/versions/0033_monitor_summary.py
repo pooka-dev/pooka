@@ -1,4 +1,5 @@
 """Persist the user-selected engine and outbound permission for each recurring job."""
+
 import sqlalchemy as sa
 from alembic import op
 
@@ -9,8 +10,14 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("monitor_rules", sa.Column("summary_engine", sa.String(), nullable=False, server_default="diff"))
-    op.add_column("monitor_rules", sa.Column("allow_external", sa.Boolean(), nullable=False, server_default=sa.false()))
+    op.add_column(
+        "monitor_rules",
+        sa.Column("summary_engine", sa.String(), nullable=False, server_default="diff"),
+    )
+    op.add_column(
+        "monitor_rules",
+        sa.Column("allow_external", sa.Boolean(), nullable=False, server_default=sa.false()),
+    )
 
 
 def downgrade() -> None:
