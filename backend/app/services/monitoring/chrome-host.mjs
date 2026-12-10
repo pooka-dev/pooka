@@ -278,6 +278,7 @@ async function captureOnce(input) {
       ? await runActions({
           click: (selector, timeout) => page.locator("css=" + selector).click({ timeout }),
           clickText: (text, timeout) => page.getByText(text, { exact: true }).click({ timeout }),
+          resolve: (selector, timeout) => page.locator("css=" + selector).waitFor({ state: "visible", timeout }),
           fill: (selector, text, timeout) => page.locator("css=" + selector).fill(text, { timeout }),
           press: (key) => page.keyboard.press(key),
           wait: (ms) => page.waitForTimeout(ms),

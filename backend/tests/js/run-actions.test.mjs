@@ -11,6 +11,7 @@ function fakePage(urls) {
     calls,
     ops: {
       url: async () => urls[Math.min(current, urls.length - 1)],
+      resolve: async (selector, timeout) => { calls.push(["resolve", selector, timeout]); current += 1; },
       click: async (selector, timeout) => { calls.push(["click", selector, timeout]); current += 1; },
       clickText: async (text, timeout) => { calls.push(["clickText", text, timeout]); current += 1; },
       fill: async (selector, text, timeout) => { calls.push(["fill", selector, text, timeout]); current += 1; },
@@ -76,4 +77,31 @@ test("a missing site refuses every step", async () => {
   const page = fakePage(["https://example.com/"]);
   const outcome = await runActions(page.ops, { deadline: later(), actions: [{ type: "press", key: "Tab" }] });
   assert.equal(outcome.reason, "moved");
+});
+
+test("a redirect that lands while the field is found gets nothing typed", async () => {
+  const page = fakePage(["https://example.com/", "https://accounts.other.test/signin"]);
+  const outcome = await runActions(page.ops, {
+    site, deadline: later(), actions: [{ type: "type", selector: "#email", text: "real value" }],
+  });
+  assert.deepEqual(outcome, { done: 0, failed: 0, reason: "moved" });
+  assert.deepEqual(page.calls.map(([kind]) => kind), ["resolve"]);
+});
+
+test("a field found on the site is filled with a short timeout", async () => {
+  const page = fakePage(["https://example.com/"]);
+  const outcome = await runActions(page.ops, {
+    site, deadline: later(), actions: [{ type: "type", selector: "#q", text: "value" }],
+  });
+  assert.deepEqual(outcome, { done: 1 });
+  assert.deepEqual(page.calls.at(-1), ["fill", "#q", "value", 1000]);
+});
+
+test("an http page on an approved https site is off the site", async () => {
+  const page = fakePage(["http://example.com/"]);
+  const outcome = await runActions(page.ops, {
+    site: { ...site, secure: true }, deadline: later(), actions: [{ type: "press", key: "Enter" }],
+  });
+  assert.equal(outcome.reason, "moved");
+  assert.deepEqual(page.calls, []);
 });

@@ -2396,7 +2396,7 @@ async function captureScopedScreenshot(page, input) {
 function onSite(address, site) {
   try {
     const url = new URL(address);
-    if (url.protocol !== "https:" && url.protocol !== "http:") return false;
+    if (url.protocol !== "https:" && (url.protocol !== "http:" || site?.secure === true)) return false;
     const host = url.hostname.toLowerCase().replace(/\.$/, "").replace(/^www\./, "");
     return typeof site?.host === "string" && site.host.length > 0 &&
       (host === site.host || (site.subdomains === true && host.endsWith("." + site.host)));
@@ -2418,8 +2418,12 @@ async function runActions(ops, input) {
       if (!onSite(await ops.url(), input.site)) return { done: index, failed: index, reason: "moved" };
       if (action.type === "click" && typeof action.selector === "string") await ops.click(action.selector, budget);
       else if (action.type === "click" && typeof action.text === "string") await ops.clickText(action.text, budget);
-      else if (action.type === "type") await ops.fill(action.selector, action.text, budget);
-      else if (action.type === "press") await ops.press(action.key);
+      else if (action.type === "type") {
+        // Find the field first, then check the site again: a redirect may land while it waits.
+        await ops.resolve(action.selector, budget);
+        if (!onSite(await ops.url(), input.site)) return { done: index, failed: index, reason: "moved" };
+        await ops.fill(action.selector, action.text, 1000);
+      } else if (action.type === "press") await ops.press(action.key);
       else if (action.type === "wait") await ops.wait(Math.min(budget, Math.max(0, Number(action.ms) || 0)));
       else return { done: index, failed: index, reason: "not_done" };
       await ops.settle(Math.max(1, Math.min(3000, until - Date.now()))).catch(() => {});

@@ -69,6 +69,9 @@ try {
     ? await runActions({
         click: (selector, timeout) => page.click("loc=css:" + selector, { timeout }),
         clickText: (text, timeout) => page.click('text="' + text + '"', { timeout }),
+        // The field must be in the top document; ego lite would otherwise look in frames.
+        resolve: (selector, timeout) =>
+          page.waitForFunction((css) => document.querySelector(css) !== null, selector, { timeout }),
         fill: (selector, text, timeout) => page.fill("loc=css:" + selector, text, { clearFirst: true, timeout }),
         press: (key) => page.keyboard.press(key),
         wait: (ms) => page.waitForTimeout(ms),

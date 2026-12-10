@@ -779,9 +779,14 @@ def _bounded(value: object, limit: int, *, typed: bool = False) -> str | None:
     return None if _CONTROL.search(checked) or invisible(value) else value
 
 
+# Fillers and the blank braille cell render as empty space but are not format characters.
+_BLANK = frozenset("\u115f\u1160\u2800\u3164\uffa0")
+
+
 def invisible(text: str) -> bool:
-    """Format characters (bidi overrides, zero-width marks, BOM) make the card differ from the input."""
-    return any(unicodedata.category(char) == "Cf" for char in text)
+    """Format and blank characters (bidi overrides, zero-width marks, BOM, Hangul fillers) make the
+    card differ from the input."""
+    return any(unicodedata.category(char) == "Cf" or char in _BLANK for char in text)
 
 
 def _selector(value: object) -> str | None:

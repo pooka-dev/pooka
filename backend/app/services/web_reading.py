@@ -154,7 +154,11 @@ class WebReadingService:
         """
         target = await _checked_public(url)
         host = checked_url(target)[1]
-        site = {"host": _site(host), "subdomains": _site(host) not in _SHARED_HOSTS}
+        site = {
+            "host": _site(host),
+            "subdomains": _site(host) not in _SHARED_HOSTS,
+            "secure": target.lower().startswith("https:"),
+        }
         if owner in _READING:
             raise ValidationError(message="다른 페이지를 읽는 중입니다. 잠시 후 다시 시도하세요.")
         _READING.add(owner)

@@ -148,7 +148,11 @@ async def test_the_card_shows_real_typed_values_and_the_browser_gets_them_after_
         ]
     ]
     assert browser.await_args.kwargs["actions"] == cards[0]
-    assert browser.await_args.kwargs["site"] == {"host": "example.com", "subdomains": True}
+    assert browser.await_args.kwargs["site"] == {
+        "host": "example.com",
+        "subdomains": True,
+        "secure": True,
+    }
     assert "read: Text of https://example.com/ after 2 of 2 requested actions" in answer(seen)
     assert NAME not in wire.read_text()
     read = [item["page"] for item in seen if item["type"] == "page_read"][-1]
@@ -376,7 +380,9 @@ def test_plain_css_selectors_and_exact_text_are_accepted() -> None:
         assert isinstance(page_actions([{"type": "click", "text": text}]), str)
 
 
-@pytest.mark.parametrize("mark", ["‮", "⁦", "​", "‏", "﻿", "­"])
+@pytest.mark.parametrize(
+    "mark", ["\u202e", "\u2066", "\u200b", "\u200f", "\ufeff", "\u00ad", "\u3164", "\u2800"]
+)
 def test_invisible_characters_are_refused(mark: str) -> None:
     assert isinstance(page_actions([{"type": "type", "selector": "#q", "text": f"a{mark}b"}]), str)
     assert isinstance(page_actions([{"type": "click", "text": f"저장{mark}"}]), str)
