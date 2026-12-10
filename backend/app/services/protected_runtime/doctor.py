@@ -286,16 +286,20 @@ async def _probe(
                 await proc.wait()
 
 
-_agy_acp: dict[tuple[str, str | None], bool] = {}
+_agy_acp: set[tuple[str, str | None]] = set()
 
 
 async def _agy_page_tool(path: str, version: str | None) -> bool:
     """The page tool needs `agy acp` with the measured flags and `initialize` capabilities."""
     key = path, version
-    if key not in _agy_acp:
-        _, help_text = await _probe(path, "acp", "--help", engine="agy")
-        _agy_acp[key] = all(flag in help_text for flag in ACP_FLAGS) and await agy_acp_ready(path)
-    return _agy_acp[key]
+    if key in _agy_acp:
+        return True
+    _, help_text = await _probe(path, "acp", "--help", engine="agy")
+    # Only a confirmed check is kept; a failed one (a slow start, say) is tried again next time.
+    if all(flag in help_text for flag in ACP_FLAGS) and await agy_acp_ready(path):
+        _agy_acp.add(key)
+        return True
+    return False
 
 
 async def _cli(

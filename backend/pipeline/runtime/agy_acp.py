@@ -54,9 +54,13 @@ Answer the user in text.
 """
 _RULES = (
     "Answer in text. Do not use files, commands, a browser, web search or any other action. When "
-    "the user asks about a specific web page, you may call the read_web_page tool of the pooka MCP "
-    "server with its full address; the user approves each read."
+    "the user asks about a specific web page, you may call the read_web_page tool of the {server} "
+    "MCP server with its full address; the user approves each read."
 )
+# Workspace customizations (agents, MCP servers, skills) that `agy` loads from its working folder,
+# and from every folder up to the repository root when that folder is inside one. A workspace
+# agent outranks the one in `--gemini-dir`.
+_WORKSPACE_FOLDERS = (".agents", ".agent", "_agents", "_agent")
 # The same refusals as print mode, kept in case a later release gives the agent tools again.
 _SETTINGS = {
     "permissions": {
@@ -76,6 +80,9 @@ _RELAY = Path(__file__).with_name("agy_mcp_relay.py")
 TOOL_SECONDS = 165.0
 _HANDSHAKE_SECONDS = 30.0
 _HANDSHAKE_FRAMES = 256
+_CONNECTION_LIMIT = 8
+# A read with less time left than this would only be cut off by Antigravity CLI.
+_READ_MIN_SECONDS = 5.0
 _EVENT_LIMIT = 32768
 _STALE_SECONDS = 24 * 3600
 _HELLO = {
@@ -95,6 +102,7 @@ _IGNORED_UPDATES = {
 }
 _OTHER_TOOL = "Antigravity CLI가 POOKA 밖의 도구를 쓰려 해 실행을 중단했습니다."
 _MODEL_CHANGED = "Antigravity CLI가 선택한 모델을 확인할 수 없습니다."
+_MODE_CHANGED = "Antigravity CLI가 실행 모드를 바꿔 실행을 중단했습니다."
 
 
 def acp_supported(result: object) -> bool:
@@ -127,6 +135,33 @@ async def agy_acp_ready(binary: str) -> bool:
         except (LocalCliError, OSError, TimeoutError, ValueError):
             return False
     return False
+
+
+def workspace_customizations(folder: Path) -> list[Path]:
+    """Customization folders `agy` would load for a session in `folder`."""
+    chain = [folder, *folder.parents]
+    root = next((index for index, item in enumerate(chain) if (item / ".git").exists()), 0)
+    return [
+        item / name
+        for item in chain[: root + 1]
+        for name in _WORKSPACE_FOLDERS
+        if (item / name).exists()
+    ]
+
+
+@contextmanager
+def _workspace() -> Generator[str]:
+    """An empty working folder outside the room and repositories, checked before `agy` starts."""
+    folder = Path(tempfile.mkdtemp(prefix="pooka-agy-work-")).resolve()
+    try:
+        if workspace_customizations(folder):
+            raise LocalCliError(
+                "Antigravity CLI 작업 폴더 경로에 사용자 설정 폴더(.agents 등)가 있어 "
+                "페이지 읽기 실행을 시작하지 않았습니다."
+            )
+        yield str(folder)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _remove_stale(root: Path) -> None:
@@ -183,14 +218,16 @@ class _Listener:
         self.inbox = inbox
         self.writer: asyncio.StreamWriter | None = None
         self._server: asyncio.Server | None = None
+        self._attempts = 0
 
     async def start(self) -> int:
         self._server = await asyncio.start_server(self._accept, "127.0.0.1", 0, limit=MAX_OUTPUT)
         return int(self._server.sockets[0].getsockname()[1])
 
     async def _accept(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self._attempts += 1
         try:
-            if self.writer is not None:
+            if self.writer is not None or self._attempts > _CONNECTION_LIMIT:
                 return
             try:
                 async with asyncio.timeout(10):
@@ -202,6 +239,9 @@ class _Listener:
             ):
                 return
             self.writer = writer
+            # The relay is connected; nothing else may connect for the rest of the run.
+            if self._server is not None:
+                self._server.close()
             await _pump("mcp", reader, self.inbox)
         finally:
             if self.writer is not writer:
@@ -232,6 +272,7 @@ class _Listener:
 class _Granted:
     """A permission this run answered; the matching MCP call is read or refused with `refusal`."""
 
+    call: str
     tool: object
     url: object
     request: PageRequest | None
@@ -259,6 +300,7 @@ class AgyPageChannel:
         self.page_requests = 0
         self._decision: asyncio.Future[tuple[bool, str]] | None = None
         self._option = ""
+        self._call = ""
         self._granted: list[_Granted] = []
         self._timer: asyncio.Task[None] | None = None
         self._expired: PageRead | None = None
@@ -270,6 +312,15 @@ class AgyPageChannel:
     def attach(self, proc: asyncio.subprocess.Process, listener: _Listener) -> None:
         self._acp = proc
         self._listener = listener
+
+    def settle(self, call: str | None = None) -> None:
+        """Drop grants Antigravity CLI ended (`call`) or can no longer use, so they hold no slot."""
+        now = asyncio.get_running_loop().time()
+        self._granted = [
+            item
+            for item in self._granted
+            if item.call != call and now - item.at < TOOL_SECONDS + _READ_MIN_SECONDS
+        ]
 
     async def _answer(self, message: dict[str, Any]) -> None:
         proc = self._acp
@@ -288,9 +339,10 @@ class AgyPageChannel:
         )
 
     async def ask(
-        self, rpc_id: int | str, option: str, tool: object, arguments: dict[str, Any]
+        self, rpc_id: int | str, option: str, call: str, tool: object, arguments: dict[str, Any]
     ) -> PageRequest | None:
         """Start one approval, or permit the call to be refused by POOKA's server and return None."""
+        self.settle()
         url = arguments.get("url")
         refusal = None
         if tool != PAGE_TOOL:
@@ -303,10 +355,11 @@ class AgyPageChannel:
             refusal = f"이 실행의 페이지 읽기 요청 한도({PAGE_REQUEST_LIMIT}회)를 넘었습니다."
         now = asyncio.get_running_loop().time()
         if refusal is not None or not isinstance(url, str):
-            await self._grant(rpc_id, option, _Granted(tool, url, None, refusal or "", now))
+            await self._grant(rpc_id, option, _Granted(call, tool, url, None, refusal or "", now))
             return None
         self.page_requests += 1
         self._option = option
+        self._call = call
         self._decision = asyncio.get_running_loop().create_future()
         self.page_request = PageRequest(str(uuid4()), rpc_id, url)
         return self.page_request
@@ -329,6 +382,7 @@ class AgyPageChannel:
         if self._acp is None:
             return
         granted = _Granted(
+            self._call,
             PAGE_TOOL,
             request.url,
             request if allow else None,
@@ -364,6 +418,11 @@ class AgyPageChannel:
             await self.reply(rpc_id, granted.refusal or "이 도구는 사용할 수 없습니다.", error=True)
             return None
         left = TOOL_SECONDS - (asyncio.get_running_loop().time() - granted.at)
+        if left < _READ_MIN_SECONDS:
+            await self.reply(
+                rpc_id, "페이지 읽기가 실행기의 도구 시간 제한 안에 끝나지 않았습니다.", error=True
+            )
+            return None
         read = PageRead(granted.request.identifier, rpc_id, rpc_id, url, seconds=left)
         self.page_reading = read
         self._timer = asyncio.create_task(self._expire(read, left))
@@ -408,6 +467,11 @@ class AgyPageChannel:
             self._decision.set_result((False, ""))
 
 
+def _call_id(tool: dict[str, Any]) -> str | None:
+    call = tool.get("toolCallId")
+    return call if isinstance(call, str) and 1 <= len(call) <= 200 else None
+
+
 def _options(values: object) -> dict[str, object]:
     return {
         row["id"]: row.get("currentValue")
@@ -436,7 +500,9 @@ class _Turn:
         self.settings: dict[str, object] = {}
         self.confirmed = False
         self.prompted = False
-        self.calls: set[object] = set()
+        self.calls: set[str] = set()
+        # A per-run name, so a server named `pooka` from any other source is not taken for POOKA's.
+        self.server = f"{_PAGE_SERVER}-{secrets.token_hex(6)}"
 
     async def send(self, frame: dict[str, Any]) -> None:
         await _send(self.proc, {"jsonrpc": "2.0", **frame})
@@ -534,13 +600,15 @@ class _Turn:
         if not inputs or any(value != inputs[0] for value in inputs):
             return None
         call = inputs[0]
-        if not isinstance(call, dict) or call.get("ServerName") != _PAGE_SERVER:
+        if not isinstance(call, dict) or call.get("ServerName") != self.server:
             return None
         arguments = call.get("Arguments")
         return call.get("ToolName"), arguments if isinstance(arguments, dict) else {}
 
     def configure(self, options: object) -> None:
         self.settings.update(_options(options))
+        if self.settings.get("mode", "default") != "default":
+            raise LocalCliError(_MODE_CHANGED)
         if self.settings.get("model") == self.model and self.settings.get("thought_level") == (
             self.effort
         ):
@@ -562,17 +630,19 @@ class _Turn:
             return None
         if kind == "current_mode_update":
             if update.get("currentModeId") != "default":
-                raise await self.stop(
-                    frame, "Antigravity CLI가 실행 모드를 바꿔 실행을 중단했습니다."
-                )
+                raise await self.stop(frame, _MODE_CHANGED)
             return None
         if kind in {"tool_call", "tool_call_update"}:
             # Built-in tools may run without asking, so anything but POOKA's call ends the run.
-            if self._pooka(update) is None and not (
-                kind == "tool_call_update" and update.get("toolCallId") in self.calls
+            call = _call_id(update)
+            if call is None or (
+                self._pooka(update) is None
+                and not (kind == "tool_call_update" and call in self.calls)
             ):
                 raise await self.stop(frame, _OTHER_TOOL)
-            self.calls.add(update.get("toolCallId"))
+            self.calls.add(call)
+            if kind == "tool_call_update" and update.get("status") in {"completed", "failed"}:
+                self.channel.settle(call)
             return None
         if kind == "agent_message_chunk" and self.confirmed:
             content = _mapping(update.get("content"))
@@ -611,7 +681,7 @@ class _Turn:
                 "CLI 프로토콜이 호환되지 않습니다. 공식 CLI를 최신 버전으로 업데이트하세요."
             )
         relay = {
-            "name": _PAGE_SERVER,
+            "name": self.server,
             "command": sys.executable,
             "args": ["-I", "-B", str(_RELAY)],
             "env": [
@@ -625,13 +695,19 @@ class _Turn:
             {
                 "cwd": cwd,
                 "mcpServers": [relay],
-                "_meta": {"antigravity": {"systemPrompt": {"append": _RULES}}},
+                "_meta": {
+                    "antigravity": {"systemPrompt": {"append": _RULES.format(server=self.server)}}
+                },
             },
         )
         identifier = session.get("sessionId")
         if not isinstance(identifier, str) or not 1 <= len(identifier) <= 200:
             raise LocalCliError()
         self.session = identifier
+        if _mapping(session.get("modes")).get("currentModeId") != "default":
+            raise LocalCliError(_MODE_CHANGED)
+        self.configure(session.get("configOptions") or [])
+        self.confirmed = False
         target = f"{self.model}-{self.effort}"
         listed = {
             _mapping(row).get("modelId")
@@ -671,16 +747,18 @@ class _Turn:
             None,
         )
         rpc_id = frame.get("id")
+        call = _call_id(tool)
         if (
             pooka is None
+            or call is None
             or option is None
             or isinstance(rpc_id, bool)
             or not isinstance(rpc_id, int | str)
             or len(str(rpc_id)) > 100
         ):
             raise await self.stop(frame, _OTHER_TOOL)
-        self.calls.add(tool.get("toolCallId"))
-        return await self.channel.ask(rpc_id, option, *pooka)
+        self.calls.add(call)
+        return await self.channel.ask(rpc_id, option, call, *pooka)
 
     async def turn(self, text: str) -> AsyncGenerator[CodexEvent]:
         assert self.session is not None
@@ -736,7 +814,6 @@ class _Turn:
 
 async def _agy_pages(
     binary: str,
-    cwd: str,
     text: str,
     effort: str,
     model: str,
@@ -746,7 +823,7 @@ async def _agy_pages(
 ) -> AsyncGenerator[CodexEvent]:
     inbox: Inbox = asyncio.Queue()
     listener = _Listener(inbox)
-    with _state_folder(state_root) as folder:
+    with _state_folder(state_root) as folder, _workspace() as cwd:
         try:
             port = await listener.start()
             args = [
@@ -781,7 +858,6 @@ async def _agy_pages(
 
 def stream_agy_pages(
     binary: str,
-    cwd: str,
     *,
     approved_text: str,
     model: str,
@@ -793,5 +869,6 @@ def stream_agy_pages(
     """An Antigravity CLI turn with POOKA's approval-gated page tool; built-in tools stay off.
 
     `state_root` holds the per-run `--gemini-dir` folders; each is removed when its run ends.
+    The run works in an empty temporary folder, not the room folder: the page tool needs no files.
     """
-    return _agy_pages(binary, cwd, approved_text, effort, model, on_status, channel, state_root)
+    return _agy_pages(binary, approved_text, effort, model, on_status, channel, state_root)

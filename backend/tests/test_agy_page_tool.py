@@ -93,6 +93,7 @@ def synthetic_agy(
             models = [{{"modelId": f"{MODEL}-{{effort}}"}} for effort in ("low", "medium", "high")]
             send({{"id": new["id"], "result": {{"sessionId": "s",
                   "models": {{"availableModels": models, "currentModelId": "{MODEL}-high"}},
+                  "modes": {{"currentModeId": "default"}},
                   "configOptions": config({MODEL!r}, "high")}}}})
             chosen = read()
             model, _, effort = chosen["params"]["modelId"].rpartition("-")
@@ -114,10 +115,11 @@ def synthetic_agy(
                     send({{"id": prompt["id"], "result": {{"stopReason": "cancelled"}}}})
                     break
                 name = call.get("name", "call_mcp_tool")
-                args = {{"ServerName": call.get("server", "pooka"),
+                args = {{"ServerName": call.get("server", server["name"]),
                          "ToolName": call.get("tool", "read_web_page"),
                          "Arguments": call.get("arguments", {{}})}}
-                tool = {{"toolCallId": f"c{{index}}", "name": name, "args": args, "rawInput": args}}
+                tool = {{"toolCallId": call.get("id", f"c{{index}}"), "name": name, "args": args,
+                         "rawInput": args}}
                 if not call.get("silent"):
                     update("tool_call", status="in_progress", **tool)
                 send({{"id": 100 + index, "method": "session/request_permission", "params": {{
@@ -131,6 +133,10 @@ def synthetic_agy(
                     assert read()["method"] == "session/cancel"
                     send({{"id": prompt["id"], "result": {{"stopReason": "cancelled"}}}})
                     break
+                if call.get("abandon"):
+                    update("tool_call_update", toolCallId=f"c{{index}}", status="failed")
+                    outcomes.append("abandoned")
+                    continue
                 result = mcp({{"id": 10 + index, "method": "tools/call", "params": {{
                     "_meta": {{"antigravity.google/conversation_id": "s"}},
                     "name": call.get("tool", "read_web_page"),
@@ -276,6 +282,10 @@ async def test_reads_stop_at_the_run_limit(tmp_path, chat_db, browser, state_roo
         {"name": "run_command", "arguments": {"CommandLine": "ls"}},
         {"name": "run_command", "arguments": {"CommandLine": "ls"}, "silent": True},
         {"server": "chrome-devtools", "tool": "navigate_page", "silent": True},
+        # A server named plainly `pooka` (from a workspace config, say) is not POOKA's.
+        {"server": "pooka", "arguments": {"url": "https://example.com"}, "silent": True},
+        {"id": None, "arguments": {"url": "https://example.com"}},
+        {"id": "", "arguments": {"url": "https://example.com"}, "silent": True},
     ],
 )
 async def test_any_other_tool_cancels_the_turn_and_fails_the_run(
@@ -401,7 +411,7 @@ async def test_the_doctor_turns_on_the_agy_page_tool_from_the_acp_check(
 
     monkeypatch.setattr(doctor, "resolve_cli", lambda command: "/tmp/" + command)
     monkeypatch.setattr(doctor, "_probe", probe)
-    monkeypatch.setattr(doctor, "_agy_acp", {})
+    monkeypatch.setattr(doctor, "_agy_acp", set())
     monkeypatch.setattr(doctor, "agy_acp_ready", AsyncMock(return_value=ready))
     monkeypatch.setattr(doctor, "_model_catalog", AsyncMock(return_value=[]))
 
@@ -428,3 +438,90 @@ async def test_the_acp_check_runs_initialize_only(tmp_path) -> None:
     assert await agy_acp.agy_acp_ready(str(binary))
     binary.write_text("#!/bin/sh\nexit 1\n")
     assert not await agy_acp.agy_acp_ready(str(binary))
+
+
+@pytest.mark.anyio
+async def test_a_grant_agy_ends_without_calling_frees_the_slot(
+    tmp_path, chat_db, browser, state_root
+) -> None:
+    calls = [
+        {"arguments": {"url": "https://example.com/a"}, "abandon": True},
+        {"arguments": {"url": "https://example.com/b"}},
+    ]
+    binary, _ = synthetic_agy(tmp_path, calls)
+
+    seen = await run_agy(binary, chat_db, allow)
+
+    assert browser.await_count == 1
+    assert (
+        answer(seen)
+        .split("\n\n", 1)[1]
+        .startswith("abandoned | read: Text of https://example.com/b")
+    )
+
+
+@pytest.mark.anyio
+async def test_a_grant_past_the_tool_limit_no_longer_counts_as_busy() -> None:
+    channel = agy_acp.AgyPageChannel()
+    now = asyncio.get_running_loop().time()
+    channel._granted.append(
+        agy_acp._Granted(
+            "c0", "read_web_page", "https://a", None, "", now - agy_acp.TOOL_SECONDS - 10
+        )
+    )
+    channel.settle()
+    assert not channel._granted
+
+
+@pytest.mark.anyio
+async def test_no_browser_read_when_too_little_tool_time_is_left(
+    tmp_path, chat_db, browser, state_root, monkeypatch
+) -> None:
+    monkeypatch.setattr(agy_acp, "TOOL_SECONDS", 3.0)
+    binary, _ = synthetic_agy(tmp_path, [{"arguments": {"url": "https://example.com/events"}}])
+
+    seen = await run_agy(binary, chat_db, allow)
+
+    browser.assert_not_awaited()
+    assert "도구 시간 제한" in answer(seen) and seen[-1]["type"] == "done"
+
+
+@pytest.mark.anyio
+async def test_workspace_customizations_up_to_the_repository_stop_the_run(
+    tmp_path, chat_db, browser, state_root
+) -> None:
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".agents" / "agents").mkdir(parents=True)
+    binary, wire = synthetic_agy(tmp_path, [{"arguments": {"url": "https://example.com/events"}}])
+
+    seen = await run_agy(binary, chat_db, allow)
+
+    assert seen[-1]["type"] == "error" and ".agents" in seen[-1]["text"]
+    assert not wire.exists()
+    browser.assert_not_awaited()
+
+
+def test_workspace_customizations_follow_agy_discovery(tmp_path) -> None:
+    work = tmp_path / "repo" / "work"
+    work.mkdir(parents=True)
+    (tmp_path / "repo" / "_agent").mkdir()
+    # Outside a repository only the working folder itself is searched.
+    assert agy_acp.workspace_customizations(work) == []
+    (work / ".agent").mkdir()
+    assert agy_acp.workspace_customizations(work) == [work / ".agent"]
+    (tmp_path / "repo" / ".git").write_text("gitdir: elsewhere")
+    assert agy_acp.workspace_customizations(work) == [work / ".agent", tmp_path / "repo" / "_agent"]
+
+
+@pytest.mark.anyio
+async def test_the_doctor_keeps_only_a_confirmed_acp_check(monkeypatch) -> None:
+    help_text = "--gemini-dir --agent --disable-telemetry --sandbox"
+    monkeypatch.setattr(doctor, "_probe", AsyncMock(return_value=(0, help_text)))
+    monkeypatch.setattr(doctor, "_agy_acp", set())
+    ready = AsyncMock(side_effect=[False, True])
+    monkeypatch.setattr(doctor, "agy_acp_ready", ready)
+
+    assert await doctor._agy_page_tool("/tmp/agy", "1.5.28") is False
+    assert await doctor._agy_page_tool("/tmp/agy", "1.5.28") is True
+    assert await doctor._agy_page_tool("/tmp/agy", "1.5.28") is True
+    assert ready.await_count == 2

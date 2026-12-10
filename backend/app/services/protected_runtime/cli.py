@@ -384,7 +384,6 @@ async def stream_cli(
                             if isinstance(live.channel, ClaudeContinuation)
                             else stream_agy_pages(
                                 binary,
-                                cwd,
                                 approved_text=prompt,
                                 model=request.model or CLI_MODELS["agy"],
                                 effort=request.effort,
