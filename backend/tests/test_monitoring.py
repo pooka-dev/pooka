@@ -609,3 +609,30 @@ async def test_saved_pages_owner_order_and_url_validation(database):
         assert (await saved(db, owner))[1].url == revised.url
         await remove(first.id, db, owner)
         assert [item.name for item in await saved(db, owner)] == ["가격표"]
+
+
+@pytest.mark.anyio
+async def test_schedule_loop_wakes_before_a_due_occurrence_counts_as_missed(database):
+    from pipeline.schedule import plan_occurrence
+
+    factory, _room, rule = database
+    async with factory.begin() as db:
+        now = datetime.now(UTC)
+        far = await service._next_schedule_delay(db, now)
+        (await db.get(type(rule), rule.id)).next_due = now + timedelta(seconds=1)
+    async with factory.begin() as db:
+        near = await service._next_schedule_delay(db, now)
+    assert near == 1.0
+    # An unannounced next_due change is noticed after at most `far` seconds; that occurrence
+    # must still run instead of being folded into the missed-schedule review.
+    late = now + timedelta(seconds=1 + far)
+    plan = plan_occurrence(
+        now + timedelta(seconds=1),
+        late,
+        rule.interval_minutes,
+        rule.timezone,
+        rule.at_time,
+        rule.weekday,
+        recovered_at=now,
+    )
+    assert plan is not None and plan.occurrence is not None and plan.missed_count == 0

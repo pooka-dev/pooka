@@ -74,6 +74,9 @@ _SCHEDULE_EVENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Event] = 
 _CAPTURE_EVENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Event] = WeakKeyDictionary()
 _IDLE_POLL_SECONDS = 60.0
 _ACTIVE_POLL_SECONDS = 3.0
+# Below the 20 s due grace of plan_occurrence: a wake later than that turns an on-time occurrence
+# into a missed one, and a clock jump or an out-of-process next_due change sends no wake event.
+_SCHEDULE_IDLE_POLL_SECONDS = 15.0
 
 
 def _loop_event(
@@ -891,9 +894,9 @@ async def _next_schedule_delay(db: AsyncSession, now: datetime) -> float:
         select(func.min(MonitorRule.next_due)).where(MonitorRule.enabled.is_(True))
     )
     if earliest is None:
-        return _IDLE_POLL_SECONDS
+        return _SCHEDULE_IDLE_POLL_SECONDS
     remaining = (earliest - now).total_seconds()
-    return max(1.0, min(_IDLE_POLL_SECONDS, remaining))
+    return max(1.0, min(_SCHEDULE_IDLE_POLL_SECONDS, remaining))
 
 
 async def schedule_loop(recovered_at: datetime) -> None:
