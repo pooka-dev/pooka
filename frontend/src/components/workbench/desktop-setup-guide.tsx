@@ -111,7 +111,7 @@ function SetupGuideSteps({ user, initialStep = "runner", focusOnStart = false, s
   const ui = useWorkspaceText();
   const [browserStep, setBrowserStep] = useState(initialStep === "browser");
   const title = useRef<HTMLHeadingElement>(null);
-  const doctor = useRuntimeDoctor();
+  const doctor = useRuntimeDoctor({ fresh: true });
   const [choice, setChoice] = useState<MonitorBrowser>();
   const browser = choice ?? user.monitor_browser ?? "ego-lite";
   const openChrome = useMutation({ mutationFn: () => apiClient.post("/workbench/runtime/chrome-profile") });

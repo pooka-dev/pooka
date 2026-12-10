@@ -86,7 +86,7 @@ import {
   safeLink,
   type RuntimeInfo,
 } from "./shared";
-import { runtimeDoctorChecking, useRuntimeDoctor } from "@/domain/runtime/use-runtime-doctor";
+import { runtimeDoctorChecking, runtimeDoctorError, useRuntimeDoctor } from "@/domain/runtime/use-runtime-doctor";
 
 /** The typed message followed by its attachment blocks, or the blocks alone. */
 // A request to use a browser, in Korean or English, without a page address to read.
@@ -240,7 +240,7 @@ export function CliThread({
       initialPreference={history.data?.preferences ?? null}
       engines={candidates}
       checking={runtimeDoctorChecking(doctor)}
-      doctorError={doctor.error}
+      doctorError={runtimeDoctorError(doctor)}
       refresh={() => doctor.refetch()}
       widgets={widgets}
     >
@@ -525,6 +525,8 @@ function InteractiveThread({
                   : "CLI 연결에 실패했습니다.";
             const deliveryUnknown = res.ok || res.status === 502 || res.status === 504;
             update((run) => ({ ...run, phase: "failed", recovery: recover(deliveryUnknown, message) }));
+            // A refused send may mean the runner changed outside the app (update, sign-out); reread it.
+            if (res.status !== 429) refresh();
             if (runKey.current === attempt) draft.current(pick.original || last.content, pick.remainder);
             throw new Error(message);
           }

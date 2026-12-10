@@ -4,7 +4,7 @@
 
 현재 [대시보드의 `useDashboardData`](dashboard/use-dashboard-data.ts)는 상태와 대화 수를 독립적으로 조회한다. 상태 조회의 유효 기간은 60초다. 대화 수는 `limit=1` 응답의 `total`을 쓰고, 집계 값이 없는 응답은 `items` 길이 또는 0으로 표시한다. 캐시 키는 `['health']`와 `['conversations', 'count']`다.
 
-[실행 환경 점검 훅](runtime/use-runtime-doctor.ts)은 `['workbench', 사용자 ID, 'runtime/doctor']`를 5분 동안 새 값으로 보고, 앱이 실행되는 동안 1시간까지 메모리에 둔다. 점검은 요청마다 모든 CLI를 실행하므로 방을 다시 열거나 창으로 돌아와도 바로 다시 점검하지 않는다. 계정·키·기본 모델·ego lite 설치가 바뀌면 무효화로 즉시 다시 읽는다. 다시 읽는 동안에는 이전 결과를 그대로 보이고, 결과가 없거나 직전 점검이 실패했을 때만 `runtimeDoctorChecking`이 점검 중으로 본다. 결과는 디스크에 저장하지 않는다(계정 이메일이 들어 있다).
+[실행 환경 점검 훅](runtime/use-runtime-doctor.ts)은 `['workbench', 사용자 ID, 'runtime/doctor']`를 5분 동안 새 값으로 보고, 앱이 실행되는 동안 1시간까지 메모리에 둔다. 점검은 요청마다 모든 CLI를 실행하므로 방을 다시 열거나 창으로 돌아와도 바로 다시 점검하지 않는다. 계정·키·기본 모델·ego lite 설치가 바뀌면 무효화로 즉시 다시 읽는다. 다시 읽는 동안에는 이전 결과를 그대로 보이고, 결과가 없을 때만 `runtimeDoctorChecking`이 점검 중으로 본다. 이전 결과가 있으면 다시 읽기 실패(`runtimeDoctorError`)로 작성란을 막지 않는다. 설치 안내와 실행 환경 설정은 `fresh`로 열 때마다 다시 점검한다(앱 밖 설치·로그아웃 확인용). 실행기가 전송을 거절하면 채팅이 바로 다시 점검한다. 로그인 사용자가 바뀌거나 로그아웃하면 쿼리 캐시 전체를 비운다. 결과는 디스크에 저장하지 않는다(계정 이메일이 들어 있다).
 
 [CLI 계정 훅](runtime/use-cli-account.ts)은 실행기별 로그인 상태를 `['cli-account', 사용자 ID, 실행기]`로 조회하고 대기 중에는 1.5초마다 다시 읽는다. 대기에서 연결로 바뀌거나 연결을 해제하면 실행 환경 점검(`['workbench', 사용자 ID, 'runtime/doctor']`)을 무효화한다.
 

@@ -180,7 +180,7 @@ export function RuntimeAccountRow({ runtime }: { runtime: RuntimeInfo }) {
 
 export function RuntimePanel({ roomId }: { roomId?: string }) {
   const ui = useWorkspaceText();
-  const query = useRuntimeDoctor();
+  const query = useRuntimeDoctor({ fresh: true });
   const runActive = useCliRunGuardStore((state) => state.busy);
   return (
     <div className="space-y-4">
