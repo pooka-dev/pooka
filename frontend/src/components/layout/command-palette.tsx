@@ -31,6 +31,7 @@ import { apiClient } from "@/lib/api-client";
 import { ROUTES } from "@/lib/constants";
 import { useActiveRoute } from "@/lib/active-route";
 import { isAppAdmin } from "@/lib/utils";
+import { useSettingsViewStore } from "@/stores/settings-view-store";
 
 interface ConversationItem {
   id: string;
@@ -60,7 +61,8 @@ export function CommandPalette() {
   // Global ⌘K / Ctrl+K shortcut + a custom event so UI buttons can open it.
   useEffect(() => {
     const openHandler = (event?: Event) => {
-      if (open) return;
+      // The settings layer makes the frame inert; the palette would open unreachable behind it.
+      if (open || useSettingsViewStore.getState().section) return;
       const element = event instanceof CustomEvent ? event.detail : document.activeElement;
       opener.current = element instanceof HTMLElement ? element : null;
       setOpen(true);
@@ -213,7 +215,10 @@ export function CommandPalette() {
                 <PaletteItem
                   icon={Palette}
                   label={t("appearance")}
-                  onSelect={() => go(ROUTES.SETTINGS_APPEARANCE)}
+                  onSelect={() => {
+                    setOpen(false);
+                    useSettingsViewStore.getState().open("appearance", opener.current);
+                  }}
                 />
                 <PaletteItem
                   icon={Bell}

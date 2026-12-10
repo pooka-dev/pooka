@@ -11,6 +11,8 @@ from app.services.protected_runtime.engines import _prepare_projection
 from app.services.protected_runtime.ner import active_profile, ner_spans
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError, token_parts
 
+_BUSY = "다른 개인정보 검사가 진행 중입니다."
+
 
 def _project(
     text: str,
@@ -33,9 +35,13 @@ async def preview_masking(text: str) -> MaskingPreviewRead:
     except UnicodeEncodeError as exc:
         raise ProtectionError(message="입력에 지원하지 않는 문자가 있습니다.") from exc
     # No room dictionary: the sample is checked with the rules and NER only.
-    vault, (masked, found) = await _prepare_projection(
-        _project(text), {}, {}, timeout=10.0, wait_for_slot=True
-    )
+    # Never wait for a worker slot: a settings sample must not delay a chat turn's masking.
+    try:
+        vault, (masked, found) = await _prepare_projection(_project(text), {}, {})
+    except ProtectionError as exc:
+        if exc.message == _BUSY:
+            raise ProtectionError(message=f"{_BUSY} 잠시 후 다시 확인하세요.") from None
+        raise
     with vault:
         replacements = [
             MaskingReplacement(

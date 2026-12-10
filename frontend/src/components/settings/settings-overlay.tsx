@@ -43,7 +43,13 @@ export function SettingsOverlay() {
     syncUrl(section);
   }, [section]);
 
-  // Leaving the screen (a link inside settings, the command palette) closes the layer.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete(SETTINGS_PARAM);
+    useSettingsViewStore.setState({ returnTo: url.pathname + url.search });
+  }, [pathname]);
+
+  // A route change (a link inside settings, a deep link elsewhere) closes the layer.
   useEffect(() => {
     if (lastPath.current === pathname) return;
     lastPath.current = pathname;
@@ -55,18 +61,18 @@ export function SettingsOverlay() {
     const layer = root.current;
     const frame = layer?.parentElement;
     if (!open || !layer || !frame) return;
-    const hidden: HTMLElement[] = [];
+    // Remember which attributes the layer added, so closing keeps ones the frame set itself.
+    const added: [HTMLElement, string][] = [];
     for (const child of Array.from(frame.children)) {
-      if (child === layer || !(child instanceof HTMLElement) || child.hasAttribute("inert")) continue;
-      child.setAttribute("inert", "");
-      child.setAttribute("aria-hidden", "true");
-      hidden.push(child);
+      if (child === layer || !(child instanceof HTMLElement)) continue;
+      for (const [name, value] of [["inert", ""], ["aria-hidden", "true"]] as const) {
+        if (child.hasAttribute(name)) continue;
+        child.setAttribute(name, value);
+        added.push([child, name]);
+      }
     }
     return () => {
-      for (const child of hidden) {
-        child.removeAttribute("inert");
-        child.removeAttribute("aria-hidden");
-      }
+      for (const [child, name] of added) child.removeAttribute(name);
     };
   }, [open]);
 

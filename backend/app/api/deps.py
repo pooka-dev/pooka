@@ -26,6 +26,7 @@ from app.db.session import get_db_context
 from app.services.user import UserService
 from app.services.conversation import ConversationService
 from app.services.conversation_share import ConversationShareService
+from app.services.document_tools import DocumentToolService
 
 
 def get_user_service(db: DBSession) -> UserService:
@@ -324,7 +325,6 @@ def get_admin_service(db: DBSession) -> AdminService:
 
 
 AdminSvc = Annotated[AdminService, Depends(get_admin_service)]
-from app.services.document_tools import DocumentToolService
 
 
 def get_document_tool_service() -> DocumentToolService:

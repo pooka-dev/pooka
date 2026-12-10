@@ -12,7 +12,7 @@ vi.mock("./settings-section-body", () => ({
 beforeEach(() => {
   navigation.pathname = "/chat/room";
   window.history.replaceState(null, "", "/chat/room");
-  useSettingsViewStore.setState({ section: null, invoker: null });
+  useSettingsViewStore.setState({ section: null, invoker: null, returnTo: null });
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -90,4 +90,28 @@ it("closes when the screen changes underneath", () => {
   );
 
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("keeps attributes the frame set itself when settings close", () => {
+  render(
+    <div data-app-frame>
+      <div data-testid="strip" aria-hidden="true" />
+      <div data-testid="workspace" />
+      <SettingsOverlay />
+    </div>,
+  );
+  act(() => useSettingsViewStore.getState().open("runners", null));
+  expect(screen.getByTestId("strip")).toHaveAttribute("inert");
+
+  fireEvent.click(screen.getByRole("button", { name: "설정 닫기" }));
+
+  expect(screen.getByTestId("strip")).toHaveAttribute("aria-hidden", "true");
+  expect(screen.getByTestId("strip")).not.toHaveAttribute("inert");
+  expect(screen.getByTestId("workspace")).not.toHaveAttribute("aria-hidden");
+});
+
+it("remembers the screen outside settings for the settings routes to return to", () => {
+  window.history.replaceState(null, "", "/chat?id=room-1");
+  renderFrame();
+  expect(useSettingsViewStore.getState().returnTo).toBe("/chat?id=room-1");
 });

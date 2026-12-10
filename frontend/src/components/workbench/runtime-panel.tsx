@@ -246,6 +246,7 @@ export function RunnerSettings() {
     <div className="space-y-4">
       <DesktopSetupGuide />
       <RunnerStatusList />
+      <section className={sectionClass}><UsageGuidance /></section>
       <LocalModelPanel refreshDoctor={query.refetch} />
       {query.data && <Routing doctor={query.data} refresh={query.refetch} />}
     </div>
@@ -258,7 +259,6 @@ export function AppSettings() {
   return (
     <div className="space-y-4">
       {query.data && <DesktopInformation doctor={query.data} />}
-      <section className={sectionClass}><UsageGuidance /></section>
       <UsageStatisticsSettings />
       <StoragePanel />
     </div>

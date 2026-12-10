@@ -47,6 +47,18 @@ _EVENTS: dict[str, dict[str, frozenset[str] | type]] = {
     },
 }
 _UUID = r"[0-9a-fA-F-]{36}"
+_SETTINGS_PAGES = (
+    "runtime",
+    "browser",
+    "documents",
+    "masking",
+    "app",
+    "account",
+    "profile",
+    "appearance",
+    "notifications",
+    "slash-commands",
+)
 # Only these app pages are counted, as templates. Any other path is not sent.
 _PAGES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
     (re.compile(pattern), template)
@@ -55,12 +67,11 @@ _PAGES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (rf"/chat/{_UUID}/?", "/chat/:room"),
         (r"/dashboard/?", "/dashboard"),
         (r"/settings/?", "/settings"),
-        (r"/settings/(runtime|account|profile|appearance|notifications|slash-commands)/?", ""),
+        (rf"/settings/({'|'.join(_SETTINGS_PAGES)})/?", ""),
     )
 )
 
 
-_SETTINGS_PAGES = ("runtime", "account", "profile", "appearance", "notifications", "slash-commands")
 _PAGE_TEMPLATES = frozenset(
     {
         "/chat",

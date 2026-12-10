@@ -132,3 +132,42 @@ async def test_document_tools_reports_enabled_found_and_disabled(
     assert tools["kordoc"]["state"] == "missing"
     assert tools["archify"]["state"] == "disabled"
     assert tools["archify"]["setting"] == "ARCHIFY_ENABLED"
+
+
+@pytest.mark.anyio
+async def test_masking_preview_does_not_wait_for_a_busy_worker(
+    client: AsyncClient, signed_in, rules_only, monkeypatch
+) -> None:
+    from app.services.protected_runtime import engines
+
+    busy = MagicMock()
+    busy.acquire = MagicMock(return_value=False)
+    monkeypatch.setattr(engines, "_WORKERS", busy)
+
+    response = await client.post(PREVIEW, json={"text": SAMPLE})
+
+    assert response.status_code == 422
+    assert "잠시 후 다시 확인하세요" in response.text
+    busy.acquire.assert_called_once_with(blocking=False)
+
+
+@pytest.mark.anyio
+async def test_office_version_retries_a_failed_read_but_keeps_a_success(
+    monkeypatch, tmp_path: Path
+) -> None:
+    binary = tmp_path / "officecli"
+    binary.write_text("")
+    monkeypatch.setattr(document_tools, "_OFFICE_VERSIONS", {})
+    monkeypatch.setattr(document_tools, "_OFFICE_FAILURES", {})
+    read = AsyncMock(side_effect=[None, "1.0.163"])
+    monkeypatch.setattr(document_tools, "officecli_version", read)
+    clock = iter([100.0, 110.0, 200.0])
+    monkeypatch.setattr(document_tools, "_now", lambda: next(clock))
+    service = document_tools.DocumentToolService()
+
+    assert await service._office_version(str(binary)) is None
+    assert await service._office_version(str(binary)) is None
+    assert read.await_count == 1
+    assert await service._office_version(str(binary)) == "1.0.163"
+    assert await service._office_version(str(binary)) == "1.0.163"
+    assert read.await_count == 2

@@ -50,7 +50,7 @@ export function MaskingPlayground({ samples = MASKING_SAMPLES, className }: {
   const stale = result !== undefined && preview.variables !== text;
 
   const check = () => {
-    if (text.trim()) preview.mutate(text);
+    if (text.trim() && !preview.isPending) preview.mutate(text);
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
