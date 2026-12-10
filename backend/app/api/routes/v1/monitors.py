@@ -319,8 +319,7 @@ async def get_run_screenshot(room: UUID, run_id: UUID, db: DBSession, user: Curr
 async def delete_run_screenshot(
     room: UUID, run_id: UUID, db: DBWriteSession, user: CurrentUser
 ) -> Response:
-    await service.check_room(db, room, user.id)
-    await service.delete_run_screenshot(db, room, run_id)
+    await service.delete_run_screenshot(db, room, run_id, owner_id=user.id)
     return Response(status_code=204)
 
 

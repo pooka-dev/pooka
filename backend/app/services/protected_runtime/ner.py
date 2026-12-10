@@ -246,7 +246,11 @@ def worker_cold() -> bool:
     if path is None or _load is not _DEFAULT_LOAD:
         return False
     profile = (path, digest)
-    with _LOCK:
+    # Never block the caller (often the asyncio event loop) while another thread holds _LOCK
+    # across cold startup or inference; treat contention conservatively as cold.
+    if not _LOCK.acquire(blocking=False):
+        return True
+    try:
         if _STATE is None or _STATE[0] != profile:
             return True
         handle = _STATE[1]
@@ -254,6 +258,8 @@ def worker_cold() -> bool:
             return True
         _touch_timer()
         return False
+    finally:
+        _LOCK.release()
 
 
 def active_profile() -> tuple[Path | None, str]:

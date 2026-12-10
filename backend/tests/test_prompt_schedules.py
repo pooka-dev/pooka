@@ -1276,3 +1276,40 @@ async def test_round2_prompt_hardening_bypass_consent_cascade_pause_run_and_list
         await db.flush()
         reclaimed_after = await doc_repo.remove_unused_files(db, {pinned_file.id})
         assert reclaimed_after == ["proposal-pinned.txt"]
+
+        # R3-M3: Expired ScheduleProposal rows must NOT pin files from GC or cross-room checks.
+        expired_file = ChatFile(
+            user_id=owner.id,
+            filename="expired-proposal.txt",
+            mime_type="text/plain",
+            size=10,
+            storage_path="expired-proposal.txt",
+            file_type="text",
+        )
+        db.add(expired_file)
+        await db.flush()
+        expired_proposal = ScheduleProposal(
+            conversation_id=room.id,
+            owner_id=owner.id,
+            deadline=datetime.now(UTC) - timedelta(minutes=1),
+            data={
+                "name": "만료된 제안",
+                "task": {
+                    "kind": "prompt",
+                    "instruction": "요약",
+                    "source_file_ids": [str(expired_file.id)],
+                },
+            },
+        )
+        db.add(expired_proposal)
+        await db.flush()
+        assert await doc_repo.file_owned_by_other_room(db, uuid4(), expired_file.id) is False
+        assert await doc_repo.remove_unused_files(db, {expired_file.id}) == ["expired-proposal.txt"]
+
+    # R3-H6: FollowupInput & FollowupPlanRequest accept explicit allow_schedule_text=True.
+    from app.services.protected_runtime.live_input import FollowupInput, FollowupPlanRequest
+
+    fu = FollowupInput(attempt=uuid4(), text="매일 오전 9시에 요약해줘", allow_schedule_text=True)
+    assert fu.allow_schedule_text is True
+    fup = FollowupPlanRequest(text="가" * 12001, allow_schedule_text=True)
+    assert fup.allow_schedule_text is True

@@ -471,7 +471,8 @@ async def cli_chat(
     room: UUID, body: CliRequest, user: CurrentUser, db: DBSession, conversations: ConversationSvc
 ) -> StreamingResponse:
     await _owner(room, user, conversations)
-    _check_schedule_request(body.text, allow_schedule_text=body.allow_schedule_text)
+    if body.selection is None:
+        _check_schedule_request(body.text, allow_schedule_text=body.allow_schedule_text)
     binary = await check_cli(body)
     terms, aliases = await room_dictionary(db, room)
     history = (
@@ -511,7 +512,8 @@ async def cli_followup(
     conversations: ConversationSvc,
 ) -> Any:
     await _owner(room, user, conversations)
-    _check_schedule_request(body.text)
+    if body.selection is None:
+        _check_schedule_request(body.text, allow_schedule_text=body.allow_schedule_text)
     return await find_input(user.id, room, run).append(body)
 
 
@@ -524,7 +526,7 @@ async def cli_followup_plan(
     conversations: ConversationSvc,
 ) -> Any:
     await _owner(room, user, conversations)
-    _check_schedule_request(body.text)
+    _check_schedule_request(body.text, allow_schedule_text=body.allow_schedule_text)
     return await find_input(user.id, room, run).plan(body)
 
 

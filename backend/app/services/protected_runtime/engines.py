@@ -631,7 +631,10 @@ async def preview_protected_document(
             try:
                 projection = draft.project(text_review, review_policy)
                 residual = _verify_free_text(
-                    vault, projection, [instruction, *targets.values(), *evidence.values()]
+                    vault,
+                    projection,
+                    [instruction, *targets.values(), *evidence.values()],
+                    sources=[fr.source for fr in draft.fields],
                 )
                 data = _document_data(model, projection, proposal_schema)
                 return (*_checked_document_body(data), residual)

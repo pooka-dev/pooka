@@ -1,7 +1,6 @@
 """Resolve chat context, room sources, and supported runners for a prompt schedule draft."""
 
 import asyncio
-import re
 from typing import cast
 from uuid import UUID
 
@@ -36,22 +35,32 @@ from pipeline.schedule_intent import _REFERENTIAL_CORE, extract_prompt_body
 PROMPT_FILE_TYPES = frozenset(
     {"text", "hwp", "hwpx", "docx", "xlsx", "pptx", "csv", "pdf", "markdown"}
 )
-_TRAILING_ATTACHMENT_BLOCK = re.compile(
-    r'(?:\r?\n)*<첨부 이름="[^"\r\n]*">\r?\n(?:(?!<첨부 이름=).)*?\r?\n</첨부>\s*$',
-    re.S,
-)
+_ATTACHMENT_OPEN = '<첨부 이름="'
+_ATTACHMENT_CLOSE = "</첨부>"
 _PROMPT_CLI_ENGINES: tuple[PromptEngine, ...] = ("claude", "codex", "agy")
 
 
 def strip_attachment_blocks(text: str) -> str:
     """Remove composer-inlined attachment XML blocks to recover the plain chat prompt."""
-    # Strip trailing attachment blocks emitted by composer (withAttachments appends them at the end).
-    cleaned = text
-    while True:
-        match = _TRAILING_ATTACHMENT_BLOCK.search(cleaned)
-        if match is None:
+    # Strip trailing attachment blocks emitted by composer in O(N) time without regex backtracking.
+    cleaned = text.rstrip()
+    while cleaned.endswith(_ATTACHMENT_CLOSE):
+        close_start = len(cleaned) - len(_ATTACHMENT_CLOSE)
+        if close_start == 0 or cleaned[close_start - 1] != "\n":
             break
-        cleaned = cleaned[: match.start()]
+        open_idx = cleaned.rfind(_ATTACHMENT_OPEN, 0, close_start)
+        if open_idx < 0 or (open_idx > 0 and cleaned[open_idx - 1] != "\n"):
+            break
+        header_end = cleaned.find("\n", open_idx, close_start)
+        if header_end < 0:
+            break
+        header = cleaned[open_idx:header_end].rstrip("\r")
+        if len(header) < len(_ATTACHMENT_OPEN) + 2 or not header.endswith('">'):
+            break
+        name_part = header[len(_ATTACHMENT_OPEN) : -2]
+        if '"' in name_part or "\r" in name_part:
+            break
+        cleaned = cleaned[:open_idx].rstrip()
     return cleaned.strip()
 
 

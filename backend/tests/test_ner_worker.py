@@ -194,3 +194,34 @@ def test_sidecar_head_migration_revision_handles_multiline_tuples_and_fails_clos
     # Unparseable migration file returns None (forcing Alembic upgrade) instead of skipping.
     (tmp_path / "0005.py").write_text("revision = dynamic_call()\n", encoding="utf-8")
     assert head_fn(tmp_path) is None
+
+
+def test_worker_cold_never_blocks_when_lock_is_contended(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import threading
+    import time
+
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(ner, "active_profile", lambda: (manifest, "digest-1"))
+    monkeypatch.setattr(ner, "_load", ner._DEFAULT_LOAD)
+
+    acquired = threading.Event()
+    release = threading.Event()
+
+    def hold_lock() -> None:
+        with ner._LOCK:
+            acquired.set()
+            release.wait(timeout=2.0)
+
+    holder = threading.Thread(target=hold_lock, daemon=True)
+    holder.start()
+    assert acquired.wait(timeout=1.0)
+    try:
+        t0 = time.perf_counter()
+        assert ner.worker_cold() is True
+        assert time.perf_counter() - t0 < 0.1
+    finally:
+        release.set()
+        holder.join(timeout=1.0)

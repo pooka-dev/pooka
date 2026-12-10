@@ -30,7 +30,7 @@ from app.db.models.conversation import Conversation
 from app.db.models.monitor import MonitorRule, MonitorRun
 from app.db.models.user import User
 from app.db.session import get_worker_db_context
-from app.repositories.document import open_head, remove_unused_files
+from app.repositories.document import lock_owned_room, open_head, remove_unused_files
 from app.schemas.monitor import (
     MissedSchedule,
     MissedScheduleBatch,
@@ -62,7 +62,7 @@ from app.services.monitoring.summary import (
 )
 from app.services.monitoring.tasks import process as process_local_task
 from app.services.monitoring.tasks import validate_task
-from app.services.protected_runtime.ner import active_profile
+from app.services.protected_runtime.ner import active_profile, ner_spans
 from app.services.protected_runtime.outbound_guard import MaskedField, verify_masked_fields
 from app.services.protected_runtime.preferences import room_dictionary
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
@@ -938,8 +938,16 @@ async def read_canvas(
         visible_unredacted = redacted.text.replace("[가림]", "").strip()
         if visible_unredacted:
             try:
+                profile = active_profile()[0]
+                ner_found = (
+                    await asyncio.to_thread(ner_spans, visible_unredacted)
+                    if profile is not None
+                    else []
+                )
                 with DocumentVault(terms, aliases) as vault:
-                    if active_profile()[0] is None and vault.free_text(visible_unredacted):
+                    if profile is None and vault.free_text(visible_unredacted):
+                        raise ProtectionError()
+                    if ner_found or vault.mask(visible_unredacted) != visible_unredacted:
                         raise ProtectionError()
                     verify_masked_fields(
                         vault,
@@ -1285,9 +1293,13 @@ async def get_run_screenshot_path(db: AsyncSession, room: UUID, run_id: UUID) ->
     return str(full)
 
 
-async def delete_run_screenshot(db: AsyncSession, room: UUID, run_id: UUID) -> None:
+async def delete_run_screenshot(
+    db: AsyncSession, room: UUID, run_id: UUID, *, owner_id: UUID | None = None
+) -> None:
     """Manually delete one visit screenshot before its 7-day retention expires."""
-    # Acquire SQLite's writer lock up front so concurrent publish() cannot trigger SQLITE_BUSY.
+    # Acquire SQLite's writer lock as the first statement so concurrent publish() cannot trigger SQLITE_BUSY.
+    if owner_id is not None:
+        await lock_owned_room(db, room, owner_id)
     locked_rule = await db.scalar(
         update(MonitorRule)
         .where(

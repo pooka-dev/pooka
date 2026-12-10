@@ -2,7 +2,7 @@
 
 import re
 from datetime import date, datetime
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 from urllib.parse import urlsplit
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -19,6 +19,7 @@ from pydantic import (
 
 from app.schemas.documents import CellAddress, Scalar
 from app.schemas.runtime import CliEffort
+from pipeline.schedule_intent import _JS_WS_CHARS
 
 MonitorBrowser = Literal["ego-lite", "chrome"]
 PromptEngine = Literal["claude", "codex", "agy", "local"]
@@ -94,9 +95,19 @@ Timezone = Annotated[str, Field(max_length=255), AfterValidator(_timezone_name)]
 
 
 class ScheduleIntentInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    text: Annotated[str, Field(min_length=1, max_length=8000)]
+    model_config = ConfigDict(extra="forbid")
+    text: Annotated[str, Field(min_length=1, max_length=32000)]
     timezone: Timezone = "UTC"
+
+    @field_validator("text", mode="before")
+    @classmethod
+    def strip_js_whitespace(cls, value: Any) -> Any:
+        return value.strip(_JS_WS_CHARS) if isinstance(value, str) else value
+
+    @field_validator("timezone", mode="before")
+    @classmethod
+    def strip_timezone(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
 
 
 class ScheduleIntentRead(BaseModel):
@@ -390,9 +401,14 @@ class ScheduleSource(BaseModel):
 
 
 class ScheduleDraftContextInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    text: Annotated[str, Field(max_length=8000)] = ""
+    model_config = ConfigDict(extra="forbid")
+    text: Annotated[str, Field(max_length=32000)] = ""
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=5)
+
+    @field_validator("text", mode="before")
+    @classmethod
+    def strip_js_whitespace(cls, value: Any) -> Any:
+        return value.strip(_JS_WS_CHARS) if isinstance(value, str) else value
 
 
 class PromptSourceCandidate(BaseModel):

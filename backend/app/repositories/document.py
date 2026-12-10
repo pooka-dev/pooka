@@ -1,6 +1,7 @@
 """Room-scoped runs and compare-and-swap updates for immutable workbook heads."""
 
 from contextlib import suppress
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -225,11 +226,13 @@ async def file_owned_by_other_room(db: AsyncSession, room: UUID, file: UUID) -> 
     for task in other_run_tasks:
         if file in _extract_task_file_ids(task):
             return True
+    now = datetime.now(UTC)
     other_proposals = await db.scalars(
         select(ScheduleProposal.data).where(
             ScheduleProposal.conversation_id != room,
             ~ScheduleProposal.cancelled,
             ~ScheduleProposal.confirmed,
+            ScheduleProposal.deadline > now,
         )
     )
     return any(file in _extract_task_file_ids(data) for data in other_proposals)
@@ -443,9 +446,12 @@ async def remove_unused_files(db: AsyncSession, candidates: set[UUID]) -> list[s
         )
     ):
         referenced_in_tasks.update(_extract_task_file_ids(task))
+    now = datetime.now(UTC)
     for data in await db.scalars(
         select(ScheduleProposal.data).where(
-            ~ScheduleProposal.cancelled, ~ScheduleProposal.confirmed
+            ~ScheduleProposal.cancelled,
+            ~ScheduleProposal.confirmed,
+            ScheduleProposal.deadline > now,
         )
     ):
         referenced_in_tasks.update(_extract_task_file_ids(data))

@@ -34,11 +34,13 @@ class FollowupInput(BaseModel):
     attempt: UUID
     text: StrictStr = Field(min_length=1, max_length=CLI_TEXT_LIMIT)
     selection: CliInputSelection | None = None
+    allow_schedule_text: bool = False
 
 
 class FollowupPlanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: StrictStr = Field(min_length=CLI_TEXT_LIMIT + 1, max_length=FULL_DRAFT_LIMIT)
+    allow_schedule_text: bool = False
 
 
 class FollowupReceipt(BaseModel):

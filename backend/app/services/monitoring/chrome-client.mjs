@@ -96,7 +96,8 @@ try {
   console.log("POOKA_RESULT " + JSON.stringify(await main()));
 } catch (error) {
   // Details go to the host's local log only; the result carries a fixed code.
-  console.error(error?.stack ?? String(error));
+  // Keep stderr under POSIX PIPE_BUF so it cannot interleave with stdout's POOKA_RESULT line.
+  console.error(String(error?.stack ?? error).slice(0, 2048));
   const reason = error?.reason ?? (/expired/i.test(String(error?.message)) ? "timeout" : "chrome_request");
-  console.log("POOKA_RESULT " + JSON.stringify({ status: "BROWSER_ERROR", reason }));
+  console.log("\nPOOKA_RESULT " + JSON.stringify({ status: "BROWSER_ERROR", reason }));
 }
