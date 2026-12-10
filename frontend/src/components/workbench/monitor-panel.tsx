@@ -43,6 +43,7 @@ import {
   useWorkbenchAction,
   useWorkbenchData,
 } from "./shared";
+import { useRuntimeDoctor } from "@/domain/runtime/use-runtime-doctor";
 
 interface RuleForm {
   name: string;
@@ -131,7 +132,7 @@ function MonitorForm({
 }) {
   const ui = useWorkspaceText();
   const formId = useId();
-  const doctor = useWorkbenchData<import("./shared").Doctor>("runtime/doctor");
+  const doctor = useRuntimeDoctor();
 
   const preferred = useAuthStore(state => state.user?.monitor_browser ?? "ego-lite");
   const [form, setForm] = useState<RuleForm>(() => ({

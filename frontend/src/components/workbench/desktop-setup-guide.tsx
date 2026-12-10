@@ -18,7 +18,8 @@ import { useAuthStore } from "@/stores";
 import type { User } from "@/types";
 import { useSetupGuideStore, type SetupGuideStep } from "@/stores/setup-guide-store";
 import { ChatDetailPanel, returnPanelFocus } from "@/components/chat/chat-detail-panel";
-import { Notice, hintClass, safeLink, useWorkbenchData, type Doctor, type RuntimeInfo } from "./shared";
+import { Notice, hintClass, safeLink, type RuntimeInfo } from "./shared";
+import { useRuntimeDoctor } from "@/domain/runtime/use-runtime-doctor";
 
 function browserStatus(row: RuntimeInfo) {
   return row.installed ? "감지됨" : "미감지";
@@ -110,7 +111,7 @@ function SetupGuideSteps({ user, initialStep = "runner", focusOnStart = false, s
   const ui = useWorkspaceText();
   const [browserStep, setBrowserStep] = useState(initialStep === "browser");
   const title = useRef<HTMLHeadingElement>(null);
-  const doctor = useWorkbenchData<Doctor>("runtime/doctor", false, true);
+  const doctor = useRuntimeDoctor({ fresh: true });
   const [choice, setChoice] = useState<MonitorBrowser>();
   const browser = choice ?? user.monitor_browser ?? "ego-lite";
   const openChrome = useMutation({ mutationFn: () => apiClient.post("/workbench/runtime/chrome-profile") });
