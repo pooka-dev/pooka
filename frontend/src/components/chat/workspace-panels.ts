@@ -3,12 +3,24 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useWorkspaceGridHost } from "@/components/layout/workspace-grid";
-import { useWorkspaceViewStore, workspaceViewDefaults, workspaceViewRanges } from "@/stores/workspace-view-store";
+import {
+  useWorkspaceViewStore,
+  workspaceViewDefaults,
+  workspaceViewRanges,
+  type WorkspacePaneKind,
+} from "@/stores/workspace-view-store";
 
 const CHAT_MIN = 480;
 const COMPACT_WIDTH = 768;
 export type WorkspacePane = "roomWidth" | "previewWidth" | "filesWidth";
 type Widths = Record<WorkspacePane, number>;
+
+/** Preview and files dock in the user's saved order; preview comes first by default. */
+export function dockPaneOrder(order: readonly WorkspacePaneKind[]): ["previewWidth", "filesWidth"] | ["filesWidth", "previewWidth"] {
+  const files = order.indexOf("files");
+  const preview = order.indexOf("preview");
+  return files >= 0 && (preview < 0 || files < preview) ? ["filesWidth", "previewWidth"] : ["previewWidth", "filesWidth"];
+}
 
 export function fitWorkspacePanels(
   available: number,
@@ -58,6 +70,7 @@ export function useWorkspacePanels(
     scale: state.uiScale / 100,
     ready: state.ready,
     collapsed: state.sidebarCollapsed,
+    paneOrder: state.paneOrder,
     save: state.setView,
   })));
   const [{ mainWidth, dockWidth }, setWidth] = useState({ mainWidth: 0, dockWidth: 0 });
@@ -71,9 +84,10 @@ export function useWorkspacePanels(
     }).agentKitDesktop?.nativeTitlebar === true);
     const frame = element.closest<HTMLElement>("[data-workspace-grid-frame]");
     const measure = () => {
-      const hasOtherTools = grid && Array.from(grid.children).some(
-        (panel) => panel.id !== "workspace-file-preview" && panel.id !== "workspace-files",
-      );
+      const hasOtherTools = grid && Array.from(grid.children).some((panel) => {
+        const kind = (panel as HTMLElement).dataset.workspacePane;
+        return kind !== "preview" && kind !== "files";
+      });
       // A file in the grid must be able to reclaim its dock when the full frame grows.
       const mainWidth = element.clientWidth;
       const dockWidth = (hasOtherTools ? element : frame ?? element).clientWidth;
@@ -106,10 +120,14 @@ export function useWorkspacePanels(
   const [override, setOverride] = useState<{ key: string; widths: Widths }>();
   const widths = override?.key === key ? override.widths : layout.fitted;
 
+  const dockOrder = dockPaneOrder(view.paneOrder);
+
   function divider(pane: WorkspacePane) {
     const value = widths[pane];
     const range = workspaceViewRanges[pane];
-    const neighbor = pane === "filesWidth" && layout.preview ? "previewWidth" : null;
+    // The second docked pane trades width with the first; the first trades with chat.
+    const [first, second] = dockOrder;
+    const neighbor = pane === second && layout[first === "previewWidth" ? "preview" : "files"] ? first : null;
     const chatWidth = layout.contentWidth - widths.roomWidth - widths.previewWidth - widths.filesWidth;
     const min = Math.max(layout.minimum[pane], neighbor
       ? value + widths[neighbor] - workspaceViewRanges[neighbor].max * scale
@@ -139,5 +157,5 @@ export function useWorkspacePanels(
     };
   }
 
-  return { ...layout, widths, divider };
+  return { ...layout, widths, divider, dockOrder };
 }

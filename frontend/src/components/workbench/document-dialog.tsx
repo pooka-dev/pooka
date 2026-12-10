@@ -104,7 +104,7 @@ export function DocumentDialog({
   if (!open) return null;
   return (
     <NoticeNavigation.Provider value={dirty ? undefined : onOpenNotice}>
-      <ChatDetailPanel panelId="workspace-document" title={ui("문서 작업")} closeLabel={ui("닫기")} invoker={invoker}
+      <ChatDetailPanel pane="document" panelId="workspace-document" title={ui("문서 작업")} closeLabel={ui("닫기")} invoker={invoker}
         returnFocus={returnFocus} onClose={close}>
         {currentConversationId ? (
           <RoomContent key={[currentConversationId, target?.runId, target?.source?.id, generation].join(":")}

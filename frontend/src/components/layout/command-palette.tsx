@@ -128,7 +128,7 @@ export function CommandPalette() {
 
   if (!open) return null;
   return (
-    <ChatDetailPanel title={paletteText("title")} closeLabel={t("close")} onClose={() => setOpen(false)}
+    <ChatDetailPanel pane="search" title={paletteText("title")} closeLabel={t("close")} onClose={() => setOpen(false)}
       invoker={opener.current} focusOnOpen={false}>
           <Command label={paletteText("search")} className="flex min-h-0 flex-1 flex-col">
             <div className="flex shrink-0 items-center gap-2 border-b p-3">

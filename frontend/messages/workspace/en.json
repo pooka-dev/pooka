@@ -1866,5 +1866,9 @@
   "Claude Opus 5.5를 사용하려면 Claude Code 2.1.280 이상으로 업데이트하세요.": "Update Claude Code to 2.1.280 or later to use Claude Opus 5.5.",
   "CLI 계정과 모델 목록을 읽을 수 없습니다. 실행기를 업데이트하고 다시 확인하세요.": "Could not read the CLI account and model list. Update the runner and check again.",
   "CLI 상태를 확인할 수 없습니다. 설치 버전과 계정 연결을 점검하세요.": "Could not verify the CLI status. Check the installed version and account connection.",
-  "설치된 실행기에서 사용할 수 있는 모델을 확인하지 못했습니다.": "Could not confirm available models on the installed runner."
+  "설치된 실행기에서 사용할 수 있는 모델을 확인하지 못했습니다.": "Could not confirm available models on the installed runner.",
+  "{0} 패널 위치 이동": "Move {0} panel",
+  "드래그하거나 화살표 키로 패널 위치를 바꿉니다": "Drag, or use the arrow keys, to move the panel",
+  "{0} 너비 조절": "Resize {0}",
+  "{0} 패널을 {1}/{2}번째로 옮겼습니다": "Moved {0} panel to position {1} of {2}"
 }

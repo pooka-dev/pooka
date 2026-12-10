@@ -77,7 +77,7 @@ export function SetupGuidePanel() {
   // The chat hides its opener while the guide is open, so focus returns to it once it is back.
   const opener = () => document.querySelector<HTMLElement>("[data-setup-guide-opener]");
   return (
-    <ChatDetailPanel
+    <ChatDetailPanel pane="setupGuide"
       title={ui("시작 가이드")}
       closeLabel={ui("시작 가이드 닫기")}
       focusOnOpen={!automatic}
