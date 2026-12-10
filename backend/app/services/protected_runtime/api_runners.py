@@ -20,6 +20,7 @@ import httpx2
 
 from app.core.exceptions import ExternalServiceError, ValidationError
 from app.schemas.runtime import ApiEngine, ApiKeyStatus, CliEffort
+from pipeline.runtime.cli import MASKED_VALUE_NOTICE
 
 if TYPE_CHECKING:
     from pydantic_ai.models import Model
@@ -37,9 +38,8 @@ _RUN_TIMEOUT = 120.0
 # A failed model listing is not retried on every Runtime Doctor poll.
 _LIST_RETRY_SECONDS = 60.0
 _INSTRUCTIONS = (
-    "You are the chat assistant in POOKA, a desktop workspace. Names, numbers and other private "
-    "values in the conversation may be replaced with placeholder tokens. Keep every placeholder "
-    "token exactly as written, and do not ask what it stands for. Answer in the user's language."
+    "You are the chat assistant in POOKA, a desktop workspace. Answer in the user's language.\n\n"
+    + MASKED_VALUE_NOTICE
 )
 
 

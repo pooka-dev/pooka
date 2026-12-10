@@ -738,6 +738,7 @@ async def test_cli_doctor_requires_subscriber_login_and_current_claude(monkeypat
     assert not stale.available and "2.1.280" in stale.detail
     flags = (
         "--effort --model --tools --strict-mcp-config --no-session-persistence --setting-sources"
+        " --append-system-prompt"
     )
     monkeypatch.setattr(
         doctor,
@@ -1866,6 +1867,7 @@ async def test_cli_doctor_reports_the_signed_in_account(monkeypatch, tmp_path):
     monkeypatch.setattr(doctor, "discover_cli_models", AsyncMock(return_value=[]))
     flags = (
         "--effort --model --tools --strict-mcp-config --no-session-persistence --setting-sources"
+        " --append-system-prompt"
     )
     status = json.dumps(
         {
