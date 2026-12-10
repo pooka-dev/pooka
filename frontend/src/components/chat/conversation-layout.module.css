@@ -33,6 +33,52 @@
   -webkit-app-region: no-drag;
 }
 
+/* Pane moves: the dragged pane dims and a ring marks where it lands. */
+.pane {
+  position: relative;
+}
+
+.pane[data-pane-dragging] {
+  opacity: 0.6;
+}
+
+.pane[data-pane-drop]::after {
+  content: "";
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  background: var(--color-ring);
+}
+
+:global([data-arrangement="side"]) > .pane[data-pane-drop]::after,
+:not([data-workspace-grid]) > .pane[data-pane-drop]::after {
+  inset-block: 0;
+  inline-size: 2px;
+}
+
+:global([data-arrangement="side"]) > .pane[data-pane-drop="before"]::after,
+:not([data-workspace-grid]) > .pane[data-pane-drop="before"]::after {
+  inset-inline-start: 0;
+}
+
+:global([data-arrangement="side"]) > .pane[data-pane-drop="after"]::after,
+:not([data-workspace-grid]) > .pane[data-pane-drop="after"]::after {
+  inset-inline-end: 0;
+}
+
+:global([data-workspace-grid]:not([data-arrangement="side"])) > .pane[data-pane-drop]::after {
+  inset-inline: 0;
+  block-size: 2px;
+}
+
+:global([data-workspace-grid]:not([data-arrangement="side"])) > .pane[data-pane-drop="before"]::after {
+  inset-block-start: 0;
+}
+
+:global([data-workspace-grid]:not([data-arrangement="side"])) > .pane[data-pane-drop="after"]::after {
+  inset-block-end: 0;
+}
+
 .divider[aria-disabled] > span {
   cursor: default;
 }

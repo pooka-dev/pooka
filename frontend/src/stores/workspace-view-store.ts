@@ -22,7 +22,14 @@ export type WorkspaceView = {
   uiFont: string;
   baseSize: number;
   chatLineHeight: number;
+  /** Work grid and dock pane kinds in the user's order; panes not listed follow in opening order. */
+  paneOrder: WorkspacePaneKind[];
+  /** Saved widths of work grid panes at 100% interface size; preview and files use their dock widths. */
+  paneWidths: Partial<Record<WorkspaceGridPaneKind, number>>;
 };
+
+export type WorkspaceGridPaneKind = keyof typeof schema.panes;
+export type WorkspacePaneKind = WorkspaceGridPaneKind | keyof typeof schema.dockPanes;
 
 type WorkspaceViewState = WorkspaceView & {
   ready: boolean;
@@ -39,8 +46,12 @@ interface DesktopPreferences {
 
 export const workspaceViewDefaults = schema.defaults as WorkspaceView;
 export const workspaceViewRanges = schema.ranges;
+export const workspacePaneRanges = schema.panes;
+export const workspaceDockPanes = schema.dockPanes;
 export const isWorkspaceFont = (value: string) => isValue("uiFont", value);
-const key = "pooka.workspace-view.v2";
+// v3 adds pane order and widths; an older build that saves v2 cannot drop them.
+const key = "pooka.workspace-view.v3";
+const previousKey = "pooka.workspace-view.v2";
 const legacyPrefix = "pooka.workspace-view.v1.";
 const legacyThemeKey = "theme-storage";
 
@@ -73,7 +84,7 @@ let loading = false;
 
 function readBrowserView(initialLocale?: Locale) {
   const locale = readLocaleCookie() ?? initialLocale;
-  const current = localStorage.getItem(key);
+  const current = localStorage.getItem(key) ?? localStorage.getItem(previousKey);
   if (current !== null) {
     const stored = JSON.parse(current);
     if (!stored || typeof stored !== "object" || Array.isArray(stored)) {

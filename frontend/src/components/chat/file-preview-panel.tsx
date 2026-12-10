@@ -109,7 +109,7 @@ function Artifact({ roomId, file, workspace, invoker, onShowFiles, ...placement 
 
   return (
     <>
-      <ChatDetailPanel
+      <ChatDetailPanel pane="preview"
         invoker={invoker}
         title={workspace?.title || filename}
         subtitle={workspace?.title ? filename : undefined}
