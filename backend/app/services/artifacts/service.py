@@ -16,19 +16,24 @@ from sqlalchemy.orm import selectinload
 from app.core.exceptions import BadRequestError, NotFoundError
 from app.db.models.artifacts import Artifact, ArtifactVersion
 
-ArtifactKind = Literal["html", "markdown", "mermaid", "svg", "docx", "xlsx", "pptx", "text"]
+ArtifactKind = Literal[
+    "html", "markdown", "mermaid", "svg", "react", "docx", "xlsx", "pptx", "text"
+]
 
 _KIND_EXT: dict[str, str] = {
     "html": ".html",
     "markdown": ".md",
     "mermaid": ".mmd",
     "svg": ".svg",
+    "react": ".jsx",
     "docx": ".docx",
     "xlsx": ".xlsx",
     "pptx": ".pptx",
     "text": ".txt",
 }
-_TEXT_KINDS = frozenset({"html", "markdown", "mermaid", "svg", "text"})
+_TEXT_KINDS = frozenset({"html", "markdown", "mermaid", "svg", "react", "text"})
+# A React artifact exported as HTML is built by the app with its bundled runtime (PD-65).
+_RENDERED_MAX_BYTES = 16 * 1024 * 1024
 _PREVIEW_MAX_BYTES = 2 * 1024 * 1024
 _SAFE_STEM = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
 
@@ -80,7 +85,10 @@ async def save_artifact_version(
     art: Artifact | None = None
     if artifact_id is not None:
         art = await get_room_artifact(db, room=room, artifact_id=artifact_id)
-    else:
+        if art.kind != kind:
+            # A version in another kind belongs to that kind's artifact; the old one is kept.
+            art = None
+    if art is None:
         stmt = (
             select(Artifact)
             .options(selectinload(Artifact.versions))
@@ -180,6 +188,8 @@ def export_formats_for_kind(kind: str) -> list[str]:
         return ["md", "html"]
     if kind == "mermaid":
         return ["mmd", "svg"]
+    if kind == "react":
+        return ["html", "jsx"]
     return [_KIND_EXT.get(kind, ".txt").lstrip(".")]
 
 
@@ -190,6 +200,7 @@ async def export_artifact_to_downloads(
     artifact: Artifact,
     version_num: int,
     fmt: str | None = None,
+    rendered: bytes | None = None,
 ) -> tuple[Path, str]:
     """Export an artifact version into ``{workspace}/downloads/`` (F2).
 
@@ -208,7 +219,15 @@ async def export_artifact_to_downloads(
         raise BadRequestError(message=f"지원하지 않는 내보내기 형식입니다: {chosen}")
 
     raw_bytes = src.read_bytes()
-    if artifact.kind == "markdown" and chosen == "html":
+    if artifact.kind == "react" and chosen == "html":
+        if rendered is None:
+            raise BadRequestError(message="결과물 실행 도구를 불러오지 못했습니다")
+        if len(rendered) > _RENDERED_MAX_BYTES or not rendered.lstrip().lower().startswith(
+            b"<!doctype html"
+        ):
+            raise BadRequestError(message="내보낼 HTML이 올바르지 않습니다.")
+        out_bytes = rendered
+    elif artifact.kind == "markdown" and chosen == "html":
         escaped = html.escape(raw_bytes.decode("utf-8", errors="replace"))
         out_bytes = (
             "<!doctype html><meta charset='utf-8'><title>"

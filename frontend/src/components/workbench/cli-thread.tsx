@@ -753,6 +753,17 @@ function InteractiveThread({
   const [preparing, setPreparing] = useState(false);
   const preparingNow = useRef(false);
 
+  const pendingFixPrompt = useArtifactPanelStore((state) => state.pendingFixPrompt);
+  useEffect(() => {
+    if (!pendingFixPrompt) return;
+    const prompt = useArtifactPanelStore.getState().consumeFixPrompt();
+    if (prompt) {
+      const existing = runtime.thread.composer.getState().text;
+      runtime.thread.composer.setText(existing ? `${existing}\n${prompt}` : prompt);
+      document.getElementById("cli-message-input")?.focus({ preventScroll: true });
+    }
+  }, [pendingFixPrompt, runtime]);
+
   useEffect(() => {
     if (!pendingRevertPrompt) return;
     const prompt = useArtifactPanelStore.getState().consumeRevertPrompt();

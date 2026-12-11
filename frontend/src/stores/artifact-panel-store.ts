@@ -20,6 +20,8 @@ interface ArtifactPanelState {
   pendingSwitch: PendingArtifactSwitch | null;
   permissionLevel: PermissionLevel;
   pendingRevertPrompt: string | null;
+  /** A fix request for a failing artifact; added after any text already in the composer. */
+  pendingFixPrompt: string | null;
   openArtifact: (
     roomId: string,
     artifactId: string,
@@ -37,6 +39,8 @@ interface ArtifactPanelState {
   setDirty: (dirty: boolean) => void;
   setPermissionLevel: (level: PermissionLevel) => void;
   requestRevert: (prompt: string) => void;
+  requestFix: (prompt: string) => void;
+  consumeFixPrompt: () => string | null;
   consumeRevertPrompt: () => string | null;
 }
 
@@ -50,6 +54,7 @@ export const useArtifactPanelStore = create<ArtifactPanelState>((set, get) => ({
   pendingSwitch: null,
   permissionLevel: 3,
   pendingRevertPrompt: null,
+  pendingFixPrompt: null,
   openArtifact: (roomId, artifactId, options) => {
     if (options?.auto) {
       // F2: Never auto-steal the right panel while the user has unsaved edits.
@@ -123,6 +128,12 @@ export const useArtifactPanelStore = create<ArtifactPanelState>((set, get) => ({
   setDirty: (dirty) => set({ dirty }),
   setPermissionLevel: (permissionLevel) => set({ permissionLevel }),
   requestRevert: (pendingRevertPrompt) => set({ pendingRevertPrompt }),
+  requestFix: (pendingFixPrompt) => set({ pendingFixPrompt }),
+  consumeFixPrompt: () => {
+    const current = get().pendingFixPrompt;
+    if (current) set({ pendingFixPrompt: null });
+    return current;
+  },
   consumeRevertPrompt: () => {
     const current = get().pendingRevertPrompt;
     if (current) set({ pendingRevertPrompt: null });

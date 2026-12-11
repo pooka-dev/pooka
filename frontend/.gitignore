@@ -43,3 +43,6 @@ next-env.d.ts
 
 # Bun
 bun.lockb
+
+# Built by scripts/build-artifact-runtime.mjs
+/public/artifact-runtime/

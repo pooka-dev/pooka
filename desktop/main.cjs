@@ -9,6 +9,9 @@ const {
   shell,
   safeStorage,
 } = require("electron");
+// Each sandboxed (opaque-origin) frame gets its own process, so a script artifact that never
+// stops cannot stall the app screen or another artifact (P04).
+app.commandLine.appendSwitch("enable-features", "IsolateSandboxedIframes:grouping/per-document");
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -27,6 +30,7 @@ const {
 
 const { readWorkspaceView, registerWorkspaceView } = require("./workspace-view.cjs");
 const { registerApprovedExport } = require("./approved-export.cjs");
+const { isArtifactRequest, registerArtifactFrames } = require("./artifact-frames.cjs");
 const { createApiKeys, registerApiKeys } = require("./api-keys.cjs");
 const { createExtensionSecrets, registerExtensionSecrets } = require("./extension-secrets.cjs");
 const { registerWorkspaceFolders } = require("./workspace-folder.cjs");
@@ -187,6 +191,7 @@ async function start() {
   );
   work.setPermissionCheckHandler(() => false);
   work.webRequest.onBeforeRequest((details, cb) => {
+    if (isArtifactRequest(details)) return cb({ cancel: true });
     const u = new URL(details.url);
     const active = foreground?.active;
     const allowed =
@@ -199,7 +204,9 @@ async function start() {
   work.webRequest.onBeforeSendHeaders((details, cb) => {
     const headers = details.requestHeaders;
     const active = foreground?.active;
-    if (!active) return cb({ cancel: true });
+    // Opaque-origin documents (script artifacts and anything inside them) never get credentials.
+    if (!active || isArtifactRequest(details) || details.initiatorOrigin === "null")
+      return cb({ cancel: true });
     if (new URL(details.url).origin === active.origin)
       headers["x-agent-kit-session"] = active.token;
     else if (details.url === `ws://127.0.0.1:${api.port}/api/v1/ws/agent`)
@@ -375,6 +382,7 @@ async function start() {
       registerApiKeys(view.webContents, ui, apiKeys);
       registerExtensionSecrets(view.webContents, ui, extensionSecrets);
       registerWorkspaceFolders(view, { origin: ui, dialog, shell });
+      registerArtifactFrames(view, { origin: ui });
       view.webContents.on("will-navigate", (event, url) => {
         if (new URL(url).origin !== ui) event.preventDefault();
       });

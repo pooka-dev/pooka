@@ -73,6 +73,8 @@ class ArtifactExportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: int | None = Field(default=None, ge=1)
     format: str | None = Field(default=None, max_length=16)
+    # The single-file HTML the app built for a React artifact (PD-65); ignored for other kinds.
+    rendered_html: str | None = Field(default=None, max_length=16 * 1024 * 1024)
 
 
 class ArtifactExportRead(BaseModel):
@@ -233,7 +235,12 @@ async def export_artifact(
     art = await get_room_artifact(db, room=room, artifact_id=artifact_id)
     ver_num = body.version or art.current_version
     dest, filename = await export_artifact_to_downloads(
-        db, workspace=ws, artifact=art, version_num=ver_num, fmt=body.format
+        db,
+        workspace=ws,
+        artifact=art,
+        version_num=ver_num,
+        fmt=body.format,
+        rendered=body.rendered_html.encode("utf-8") if body.rendered_html is not None else None,
     )
     return ArtifactExportRead(
         filename=filename,

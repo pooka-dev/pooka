@@ -206,6 +206,16 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Artifact runtime — MIT, ISC, BSD 3-Clause
+
+React artifacts run offline in a sandboxed frame with a bundle the app builds from its own
+dependencies: React and React DOM (MIT), Recharts (MIT) and its d3 and Redux packages (ISC, MIT,
+BSD 3-Clause through `victory-vendor`), lucide-react (ISC), and Tailwind CSS (MIT) for the
+utility styles. The app converts artifact JSX with [Sucrase](https://github.com/alangpierce/sucrase)
+(MIT). `frontend/scripts/build-artifact-runtime.mjs` refuses any non-permissive license, writes
+every bundled package's license text to `public/artifact-runtime/licenses.txt`, and a React artifact
+exported as HTML carries those notices inside the file.
+
 ## Brand icons — CC BY 4.0 and CC0
 
 `frontend/src/components/marketing/brand-icon.tsx` draws the AWS, Microsoft and Slack marks from [Font Awesome Free](https://fontawesome.com/) 6 through [react-icons](https://github.com/react-icons/react-icons) 5.7.0. Font Awesome Free icons are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) by Fonticons, Inc. The other marks come from [Simple Icons](https://simpleicons.org/) (CC0 1.0). The marks remain trademarks of their owners and identify the services pooka connects to.
