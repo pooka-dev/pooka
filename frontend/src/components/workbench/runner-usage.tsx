@@ -15,6 +15,9 @@ const storageKey = (engine: UsageEngine) => `pooka.runner-usage.${engine}`;
 const windowNames: Record<string, string> = {
   session: "현재 세션",
   "week-all-models": "이번 주 (전체 모델)",
+  "primary-5h": "5시간 한도",
+  "secondary-weekly": "이번 주 한도",
+  "primary-30d": "30일 한도",
 };
 
 function readEnabled(engine: UsageEngine): boolean {

@@ -1,6 +1,6 @@
 import { apiClient } from "@/lib/api-client";
 
-export type UsageEngine = "claude" | "agy";
+export type UsageEngine = "claude" | "codex" | "agy";
 
 export interface UsageWindow {
   id: string;

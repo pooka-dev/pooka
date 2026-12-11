@@ -67,3 +67,49 @@ it("a failed manual check shows its error", async () => {
   expect(await screen.findByText(/network down/)).toBeInTheDocument();
   expect(get).toHaveBeenCalledTimes(2);
 });
+
+it("renders Codex usage windows from App Server rate limits and refetches on account switch", async () => {
+  const codexReport: RunnerUsage = {
+    engine: "codex",
+    available: true,
+    checked_at: "2026-12-11T00:00:00+00:00",
+    detail: null,
+    windows: [
+      { id: "primary-5h", label: "5h", used_percent: 20, resets_at: "2026-12-31T09:56:56+00:00", resets_text: null },
+      { id: "secondary-weekly", label: "weekly", used_percent: 45.5, resets_at: null, resets_text: null },
+      { id: "primary-30d", label: "30d", used_percent: 10, resets_at: null, resets_text: null },
+    ],
+  };
+  const switchedReport: RunnerUsage = {
+    ...codexReport,
+    windows: [
+      { id: "primary-30d", label: "30d", used_percent: 75, resets_at: null, resets_text: null },
+    ],
+  };
+  const get = vi
+    .spyOn(apiClient, "get")
+    .mockResolvedValueOnce(codexReport)
+    .mockResolvedValueOnce(switchedReport);
+  const client = new QueryClient();
+  const { rerender } = render(
+    <QueryClientProvider client={client}>
+      <RunnerUsagePanel engine="codex" label="Codex" account={null} />
+    </QueryClientProvider>,
+  );
+  const primary = await screen.findByTestId("runner-usage-codex-primary-5h");
+  expect(primary).toHaveTextContent("5시간 한도");
+  expect(primary).toHaveTextContent("20% 사용");
+  expect(screen.getByTestId("runner-usage-codex-secondary-weekly")).toHaveTextContent("이번 주 한도");
+  expect(screen.getByTestId("runner-usage-codex-primary-30d")).toHaveTextContent("30일 한도");
+  expect(get).toHaveBeenCalledWith("/workbench/runtime/runner-usage/codex", expect.objectContaining({ params: undefined }));
+
+  rerender(
+    <QueryClientProvider client={client}>
+      <RunnerUsagePanel engine="codex" label="Codex" account="acct-2" />
+    </QueryClientProvider>,
+  );
+  await waitFor(() =>
+    expect(screen.getByTestId("runner-usage-codex-primary-30d")).toHaveTextContent("75% 사용"),
+  );
+  expect(get).toHaveBeenCalledTimes(2);
+});

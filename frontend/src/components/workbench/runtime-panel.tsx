@@ -220,7 +220,7 @@ function RunnerStatusList({ roomId }: { roomId?: string }) {
               <ApiKeyConnect runtime={{ ...r, id: r.id }} />
             ) : <p className={hintClass}>{r.detail && ui(r.detail)}</p>}
             {!roomId && (isCliAccount(r.id) || isApiRunner(r.id)) && <DefaultModelSelect runtime={r} />}
-            {!roomId && (r.id === "claude" || r.id === "agy") && r.available && (
+            {!roomId && (r.id === "claude" || r.id === "codex" || r.id === "agy") && r.available && (
               <RunnerUsagePanel engine={r.id} label={r.label}
                 account={r.account?.source === "added" ? r.account.id : null} />
             )}

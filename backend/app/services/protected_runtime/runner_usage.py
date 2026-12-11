@@ -1,10 +1,11 @@
 """Read a CLI runner's plan usage through the CLI's own command, without a model request.
 
-Claude Code answers ``/usage`` in print mode as a local command (no turns, no cost) and Antigravity
-CLI has ``agy usage --json``. POOKA never reads their tokens. A Claude Code reply that is not that
-local command means the version changed its behaviour: usage checks stop for that version for good,
-so a renamed command can never turn polling into billed model requests. Results are cached briefly,
-and only the usage windows are kept; the rest of the CLI's report is discarded.
+Claude Code answers ``/usage`` in print mode as a local command (no turns, no cost), Codex answers
+``account/rateLimits/read`` over App Server JSON-RPC, and Antigravity CLI has ``agy usage --json``.
+POOKA never reads their tokens. A Claude Code reply that is not that local command means the
+version changed its behaviour: usage checks stop for that version for good, so a renamed command
+can never turn polling into billed model requests. Results are cached briefly, and only the usage
+windows are kept; the rest of the CLI's report is discarded.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import math
 import os
 import re
 import tempfile
@@ -26,7 +28,7 @@ from app.core.config import settings
 from app.services.protected_runtime.executables import resolve_cli
 from pipeline.runtime import ACCOUNT_VARIABLES, LocalCliError, cli_environment, open_cli_process
 
-UsageEngine = Literal["claude", "agy"]
+UsageEngine = Literal["claude", "codex", "agy"]
 CACHE_SECONDS = 60.0
 TIMEOUT_SECONDS = 30.0
 OUTPUT_LIMIT = 256 * 1024
@@ -42,6 +44,31 @@ _CLAUDE_ARGS = [
     "--setting-sources",
     "",
 ]
+_CODEX_DISABLED_FEATURES = (
+    "shell_tool",
+    "apps",
+    "hooks",
+    "plugins",
+    "computer_use",
+    "in_app_browser",
+    "multi_agent",
+    "multi_agent_v2",
+)
+_CODEX_ARGS = [
+    "app-server",
+    "--listen",
+    "stdio://",
+    "-c",
+    'model_provider="openai"',
+    "-c",
+    'forced_login_method="chatgpt"',
+    "-c",
+    'web_search="disabled"',
+    "-c",
+    "mcp_servers={}",
+    *[arg for name in _CODEX_DISABLED_FEATURES for arg in ("--disable", name)],
+]
+_CODEX_FRAME_LIMIT = 128
 _AGY_ARGS = ["usage", "--json"]
 _CLAUDE_LINE = re.compile(
     r"^(Current [^:]{1,80}):\s*(\d{1,3}(?:\.\d+)?)% used(?:\s*·\s*resets (.{1,80}))?$"
@@ -113,6 +140,87 @@ def parse_claude(output: str) -> list[UsageWindow]:
 
 def _dict(value: object) -> dict:
     return value if isinstance(value, dict) else {}
+
+
+def _codex_duration_label(mins: object, fallback: str) -> str:
+    if not isinstance(mins, (int, float)) or isinstance(mins, bool) or not math.isfinite(mins):
+        return fallback
+    total = int(mins)
+    if total <= 0:
+        return fallback
+    if total == 10080:
+        return "weekly"
+    if total % 1440 == 0:
+        return f"{total // 1440}d"
+    if total % 60 == 0:
+        return f"{total // 60}h"
+    return f"{total}m"
+
+
+def parse_codex(result: object) -> list[UsageWindow]:
+    """Parse Codex App Server ``account/rateLimits/read`` result into usage windows only."""
+    data = _dict(result)
+    by_id = data.get("rateLimitsByLimitId")
+    entries: list[tuple[str, dict]] = []
+    if isinstance(by_id, dict):
+        for limit_id, raw in by_id.items():
+            if isinstance(limit_id, str) and limit_id.strip() and isinstance(raw, dict):
+                entries.append((limit_id.strip(), raw))
+    if not entries:
+        single = data.get("rateLimits")
+        if isinstance(single, dict):
+            raw_id = single.get("limitId")
+            limit_id = raw_id.strip() if isinstance(raw_id, str) and raw_id.strip() else "codex"
+            entries.append((limit_id, single))
+    if not entries:
+        raise ValueError("unexpected codex usage report")
+
+    multi = len(entries) > 1
+    windows: list[UsageWindow] = []
+    seen_ids: set[str] = set()
+    for limit_id, entry in entries:
+        raw_name = entry.get("limitName")
+        limit_name = raw_name.strip() if isinstance(raw_name, str) else ""
+        prefix = limit_name or (limit_id if multi and limit_id != "codex" else "")
+        for slot in ("primary", "secondary"):
+            bucket = entry.get(slot)
+            if not isinstance(bucket, dict):
+                continue
+            used = bucket.get("usedPercent")
+            if (
+                not isinstance(used, (int, float))
+                or isinstance(used, bool)
+                or not math.isfinite(used)
+            ):
+                continue
+            resets_at = None
+            raw_reset = bucket.get("resetsAt")
+            if (
+                isinstance(raw_reset, (int, float))
+                and not isinstance(raw_reset, bool)
+                and math.isfinite(raw_reset)
+            ):
+                try:
+                    moment = datetime.fromtimestamp(float(raw_reset), tz=UTC)
+                except (OSError, OverflowError, ValueError):
+                    moment = None
+                if moment is not None and moment.year > 2000:
+                    resets_at = moment.isoformat()
+            dur = _codex_duration_label(bucket.get("windowDurationMins"), slot)
+            win_id = _slug(f"{limit_id}-{slot}" if multi or prefix else f"{slot}-{dur}")
+            if win_id in seen_ids:
+                continue
+            seen_ids.add(win_id)
+            label = " · ".join(part for part in (prefix, dur) if part)[:120] or slot
+            windows.append(
+                UsageWindow(
+                    id=win_id,
+                    label=label,
+                    used_percent=round(min(max(float(used), 0.0), 100.0), 1),
+                    resets_at=resets_at,
+                )
+            )
+    return windows
 
 
 def parse_agy(output: str) -> list[UsageWindow]:
@@ -219,6 +327,75 @@ async def _claude_version(binary: str) -> str | None:
     return ".".join(match.groups()) if match else None
 
 
+async def _codex_send(proc: asyncio.subprocess.Process, payload: dict[str, object]) -> None:
+    assert proc.stdin is not None
+    proc.stdin.write((json.dumps(payload) + "\n").encode("utf8"))
+    await proc.stdin.drain()
+
+
+async def _codex_rpc(
+    proc: asyncio.subprocess.Process,
+    request_id: int,
+    method: str,
+    params: dict[str, object],
+    budget: list[int],
+) -> dict:
+    assert proc.stdin is not None and proc.stdout is not None
+    await _codex_send(
+        proc, {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+    )
+    for _ in range(_CODEX_FRAME_LIMIT):
+        raw_line = await proc.stdout.readline()
+        if not raw_line:
+            raise ValueError("codex app-server closed before replying")
+        budget[0] += len(raw_line)
+        if budget[0] > OUTPUT_LIMIT:
+            raise ValueError("usage report too large")
+        text = raw_line.decode("utf8", errors="replace").strip()
+        if not text:
+            continue
+        try:
+            msg = json.loads(text)
+        except ValueError:
+            continue
+        if not isinstance(msg, dict):
+            continue
+        if "method" in msg:
+            if "id" in msg:
+                raise ValueError("unexpected codex server request")
+            continue
+        msg_id = msg.get("id")
+        if type(msg_id) is not int or msg_id != request_id:
+            continue
+        if msg.get("error") is not None:
+            raise ValueError("codex usage rpc error")
+        result = msg.get("result")
+        if not isinstance(result, dict):
+            raise ValueError("unexpected codex rpc result")
+        return result
+    raise ValueError("too many codex rpc frames")
+
+
+async def _read_codex(binary: str) -> list[UsageWindow]:
+    """Read Codex plan rate limits via App Server JSON-RPC without starting a model thread."""
+    with tempfile.TemporaryDirectory(prefix="pooka-usage-") as cwd:
+        async with open_cli_process(binary, _CODEX_ARGS, cwd, engine="codex") as proc:
+            assert proc.stdin is not None and proc.stdout is not None
+            budget = [0]
+            async with asyncio.timeout(TIMEOUT_SECONDS):
+                await _codex_rpc(
+                    proc,
+                    1,
+                    "initialize",
+                    {"clientInfo": {"name": "pooka", "version": "1"}},
+                    budget,
+                )
+                await _codex_send(proc, {"jsonrpc": "2.0", "method": "initialized"})
+                result = await _codex_rpc(proc, 2, "account/rateLimits/read", {}, budget)
+                proc.stdin.close()
+        return parse_codex(result)
+
+
 async def _read(engine: UsageEngine, binary: str) -> list[UsageWindow] | str:
     """Windows, or the reason usage is not shown."""
     if engine == "agy":
@@ -226,6 +403,8 @@ async def _read(engine: UsageEngine, binary: str) -> list[UsageWindow] | str:
         if code != 0:
             raise ValueError("usage command failed")
         return parse_agy(text)
+    if engine == "codex":
+        return await _read_codex(binary)
     version = await _claude_version(binary)
     if version is None or tuple(map(int, version.split("."))) < CLAUDE_MINIMUM:
         return "이 Claude Code 버전에서는 사용량을 조회하지 않습니다. Claude Code를 업데이트하세요."
@@ -249,9 +428,9 @@ async def _read(engine: UsageEngine, binary: str) -> list[UsageWindow] | str:
 
 
 async def read_usage(engine: UsageEngine, *, refresh: bool = False) -> RunnerUsage:
-    env = cli_environment(engine)
-    key = (engine, env.get(ACCOUNT_VARIABLES.get(engine, ""), ""))
     async with _locks.setdefault(engine, asyncio.Lock()):
+        env = cli_environment(engine)
+        key = (engine, env.get(ACCOUNT_VARIABLES.get(engine, ""), ""))
         cached = _cache.get(key)
         if cached and not refresh and time.monotonic() - cached[0] < CACHE_SECONDS:
             return cached[1]
@@ -274,5 +453,7 @@ async def read_usage(engine: UsageEngine, *, refresh: bool = False) -> RunnerUsa
             )
         else:
             usage = RunnerUsage(engine=engine, available=True, windows=result, checked_at=now)
-        _cache[key] = (time.monotonic(), usage)
+        after = cli_environment(engine)
+        if (engine, after.get(ACCOUNT_VARIABLES.get(engine, ""), "")) == key:
+            _cache[key] = (time.monotonic(), usage)
         return usage
