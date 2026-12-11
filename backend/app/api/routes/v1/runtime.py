@@ -692,7 +692,8 @@ async def cli_chat(
     if use_gateway:
         if conv.workspace_path or body.skill_ids or enabled_skills:
             def_root = default_workspace_root(ext.default_workspace_path)
-            ws_dir, fell_back = ensure_chat_workspace(
+            ws_dir, fell_back = await asyncio.to_thread(
+                ensure_chat_workspace,
                 room=room,
                 title=conv.title,
                 configured_workspace=conv.workspace_path,
