@@ -18,9 +18,7 @@ def upgrade() -> None:
     with op.batch_alter_table("installed_extensions") as batch:
         batch.add_column(sa.Column("server_name", sa.String(length=255), nullable=True))
         batch.add_column(
-            sa.Column(
-                "name_from_server", sa.Boolean(), nullable=False, server_default=sa.false()
-            )
+            sa.Column("name_from_server", sa.Boolean(), nullable=False, server_default=sa.false())
         )
     with op.batch_alter_table("user_extension_settings") as batch:
         batch.add_column(
