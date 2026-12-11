@@ -29,6 +29,7 @@ def device(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(analytics, "_post", post)
     monkeypatch.setattr(analytics, "_FLUSH_SECONDS", 0.05)
     monkeypatch.setattr(analytics, "_sender", analytics._Sender())
+    monkeypatch.setattr(analytics, "_sent_once", set())
     return sent
 
 
@@ -41,7 +42,11 @@ async def flushed(sent: list[dict], count: int) -> None:
 @pytest.mark.anyio
 async def test_nothing_is_sent_before_the_device_opts_in(device: list[dict]) -> None:
     service = AnalyticsService()
-    assert service.status().model_dump() == {"available": True, "consent": None}
+    assert service.status().model_dump() == {
+        "available": True,
+        "consent": None,
+        "scope_notice": False,
+    }
     analytics.track("document_approved")
     service.page_view("/ko/chat")
     await asyncio.sleep(0.2)
@@ -101,6 +106,7 @@ def test_builds_without_ids_hide_analytics(monkeypatch: pytest.MonkeyPatch, tmp_
         ("/settings/slash-commands?x=1", "/settings/slash-commands"),
         ("/en/settings/masking", "/settings/masking"),
         ("/settings/documents", "/settings/documents"),
+        ("/ko/settings/extensions", "/settings/extensions"),
         ("/chat?settings=masking", "/chat"),
         ("/ko/admin/users", None),
         ("/chat/not-a-room", None),
@@ -120,6 +126,7 @@ async def test_analytics_routes_store_the_device_choice(
         assert (await client.get("/api/v1/analytics")).json() == {
             "available": True,
             "consent": None,
+            "scope_notice": False,
         }
         updated = await client.put("/api/v1/analytics", json={"granted": True})
         assert updated.json()["consent"] == "granted"
@@ -140,3 +147,167 @@ def test_schedule_kind_comes_from_the_rule_task() -> None:
     assert _schedule_kind({"task": {"kind": "checklist"}}) == "checklist"
     assert _schedule_kind(SimpleNamespace(task={"kind": "secret"})) == "other"
     assert _schedule_kind(SimpleNamespace(task=None)) == "other"
+
+
+def _names(sent: list[dict]) -> list[tuple[str, dict]]:
+    return [
+        (
+            event["name"],
+            {
+                k: v
+                for k, v in event["params"].items()
+                if k not in ("session_id", "engagement_time_msec")
+            },
+        )
+        for batch in sent
+        for event in batch["body"]["events"]
+    ]
+
+
+@pytest.mark.anyio
+async def test_extension_events_wait_for_the_notice_on_an_earlier_consent(
+    device: list[dict], tmp_path: Path
+) -> None:
+    (tmp_path / "analytics.json").write_text(
+        json.dumps({"consent": "granted", "client_id": "1.2", "decided_at": "2026-12-01"})
+    )
+    service = AnalyticsService()
+    assert service.status().scope_notice is True
+
+    analytics.track("extension_used", kind="skill", engine="claude")
+    analytics.track("document_approved")
+    await flushed(device, 1)
+    assert [name for name, _ in _names(device)] == ["document_approved"]
+
+    assert service.acknowledge_scope_notice().scope_notice is False
+    analytics.track("extension_used", kind="skill", engine="claude")
+    await flushed(device, 2)
+    assert _names(device)[-1] == ("extension_used", {"kind": "skill", "engine": "claude"})
+    assert json.loads((tmp_path / "analytics.json").read_text())["scope"] == 2
+
+
+@pytest.mark.anyio
+async def test_a_new_consent_covers_the_extension_events_at_once(device: list[dict]) -> None:
+    service = AnalyticsService()
+    assert service.set_consent(True).scope_notice is False
+
+    analytics.track("artifact_exported", format="jsx")
+    await flushed(device, 2)
+    assert ("artifact_exported", {"format": "jsx"}) in _names(device)
+
+
+@pytest.mark.anyio
+async def test_use_events_go_once_per_run_and_settings_each_time(device: list[dict]) -> None:
+    AnalyticsService().set_consent(True)
+    for _ in range(3):
+        analytics.track("extension_used", kind="local_connector", engine="claude")
+    analytics.track("extension_used", kind="local_connector", engine="codex")
+    analytics.track("extension_added", kind="skill", via="discovered")
+    analytics.track("extension_added", kind="skill", via="discovered")
+    analytics.track("workspace_folder_chosen", target="chat_custom")
+    analytics.track("workspace_folder_chosen", target="chat_custom")
+    analytics.track("permission_level_set", level="2", scope="chat")
+    analytics.track("permission_level_set", level="2", scope="chat")
+    await flushed(device, 7)
+    await asyncio.sleep(0.2)
+
+    events = [e for e in _names(device) if e[0] != "app_open"]
+    assert events == [
+        ("extension_used", {"kind": "local_connector", "engine": "claude"}),
+        ("extension_used", {"kind": "local_connector", "engine": "codex"}),
+        ("extension_added", {"kind": "skill", "via": "discovered"}),
+        ("workspace_folder_chosen", {"target": "chat_custom"}),
+        ("permission_level_set", {"level": "2", "scope": "chat"}),
+        ("permission_level_set", {"level": "2", "scope": "chat"}),
+    ]
+
+
+@pytest.mark.anyio
+async def test_opting_out_resets_the_once_per_run_record(device: list[dict]) -> None:
+    service = AnalyticsService()
+    service.set_consent(True)
+    analytics.track("extension_used", kind="skill", engine="agy")
+    await flushed(device, 2)
+    service.set_consent(False)
+    service.set_consent(True)
+    analytics.track("extension_used", kind="skill", engine="agy")
+    await flushed(device, 4)
+
+    assert [e for e in _names(device) if e[0] == "extension_used"] == [
+        ("extension_used", {"kind": "skill", "engine": "agy"}),
+        ("extension_used", {"kind": "skill", "engine": "agy"}),
+    ]
+
+
+@pytest.mark.anyio
+async def test_extension_events_refuse_names_and_unknown_values(device: list[dict]) -> None:
+    AnalyticsService().set_consent(True)
+    analytics.track("extension_used", kind="mcp", engine="claude")
+    analytics.track("extension_used", kind="skill", engine="claude", connector="crm")
+    analytics.track("extension_added", kind="skill", via="discovered", count="21+")
+    analytics.track("artifact_exported", format="exe")
+    analytics.track("permission_level_set", level=3, scope="default")
+    analytics.track("workspace_folder_chosen", target="chat_custom", synced="yes")
+    await flushed(device, 1)
+    await asyncio.sleep(0.2)
+
+    assert [name for name, _ in _names(device)] == ["app_open"]
+
+
+@pytest.mark.anyio
+async def test_the_scope_notice_route_records_the_acknowledgement(
+    client: AsyncClient, device: list[dict], tmp_path: Path
+) -> None:
+    (tmp_path / "analytics.json").write_text(json.dumps({"consent": "granted", "client_id": "1.2"}))
+    app.dependency_overrides[get_current_user] = lambda: MagicMock(id=uuid4())
+    try:
+        assert (await client.get("/api/v1/analytics")).json()["scope_notice"] is True
+        response = await client.post("/api/v1/analytics/scope-notice")
+        assert response.json()["scope_notice"] is False
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+def test_tool_kinds_map_to_usage_kinds() -> None:
+    from app.services.tool_gateway.gateway import _usage_kind
+    from app.services.tool_gateway.types import ToolDefinition
+
+    def tool(name: str, kind: str, remote_host: str | None = None) -> ToolDefinition:
+        return ToolDefinition(
+            name=name, description="", input_schema={}, kind=kind, remote_host=remote_host
+        )
+
+    assert _usage_kind(tool("load_skill", "local_read")) == "skill"
+    assert _usage_kind(tool("create_artifact", "local_write")) == "artifact"
+    assert _usage_kind(tool("read_web_page", "browser")) == "browser"
+    assert _usage_kind(tool("crm__find", "external_mcp")) == "local_connector"
+    assert _usage_kind(tool("crm__find", "external_mcp", "mcp.example.com")) == "remote_connector"
+    assert _usage_kind(tool("workspace_write", "local_write")) == "bundled_tool"
+
+
+def test_added_extensions_map_to_usage_kinds() -> None:
+    from types import SimpleNamespace
+
+    from app.api.routes.v1 import extensions
+
+    assert extensions._added_kind("connector", "http") == "remote_connector"
+    assert extensions._added_kind("connector", "stdio") == "local_connector"
+    assert extensions._added_kind("skill", None) == "skill"
+    assert extensions._added_kind("plugin", None) == "plugin"
+
+    calls: list[dict] = []
+    original = extensions.track
+    extensions.track = lambda name, **params: calls.append({"name": name, **params})
+    try:
+        extensions._track_plugin_import(
+            SimpleNamespace(format="standalone_skill", skills=[object()], connectors=[])
+        )
+        extensions._track_plugin_import(
+            SimpleNamespace(format="claude_plugin", skills=[object(), object()], connectors=[1])
+        )
+    finally:
+        extensions.track = original
+    assert calls == [
+        {"name": "extension_added", "kind": "skill", "via": "plugin_import"},
+        {"name": "extension_added", "kind": "plugin", "via": "plugin_import"},
+    ]

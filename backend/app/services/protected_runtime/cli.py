@@ -849,6 +849,7 @@ async def stream_cli(
                     request_approval=_request_tool_approval,
                     on_activity=_on_activity,
                     on_trust_connector=_on_trust,
+                    usage_engine=request.engine,
                 )
                 for tool_def in extra_tools or ():
                     gateway.register(tool_def)
@@ -1235,6 +1236,7 @@ async def stream_cli(
                                         deadline_box[0] - now + 30, limit=RUN_VAULT_LIMIT
                                     )
                                     track("agent_page_read", result=outcome.event["status"])
+                                    track("extension_used", kind="browser", engine=request.engine)
                                     yield event("page_read", page=outcome.event)
                                     continue
                                 if isinstance(chunk, ClaudeQuestion):

@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.deps import ConversationSvc, CurrentUser, DBSession, DBWriteSession
 from app.core.exceptions import NotFoundError
+from app.services.analytics import track
 from app.services.artifacts import (
     diff_artifact_versions,
     export_artifact_to_downloads,
@@ -237,6 +238,7 @@ async def export_artifact(
     dest, filename = await export_artifact_to_downloads(
         db, workspace=ws, artifact=art, version_num=ver_num, fmt=body.format
     )
+    track("artifact_exported", format=dest.suffix.lstrip(".").lower())
     return ArtifactExportRead(
         filename=filename,
         path=str(dest),

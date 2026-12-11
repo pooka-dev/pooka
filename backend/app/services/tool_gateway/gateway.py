@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import uuid4
 
+from app.services.analytics import track
 from app.services.protected_runtime.ner import ner_spans
 from app.services.protected_runtime.privacy import TOKEN, DocumentVault
 from app.services.tool_gateway.policy import evaluate_tool_call, filter_allowed_tools
@@ -47,8 +48,10 @@ class ToolGateway:
         on_activity: ActivityCallback | None = None,
         on_trust_connector: TrustCallback | None = None,
         use_ner: bool = True,
+        usage_engine: str | None = None,
     ) -> None:
         self._vault = vault
+        self._usage_engine = usage_engine
         self.permission_level = permission_level
         self._trusted: set[str] = set(trusted_connectors or ())
         self._request_approval = request_approval
@@ -326,6 +329,8 @@ class ToolGateway:
         if tool.handler is None:
             return False, f"도구 실행기가 연결되지 않았습니다: {tool.name}"
 
+        if self._usage_engine is not None:
+            track("extension_used", kind=_usage_kind(tool), engine=self._usage_engine)
         try:
             raw_output = await tool.handler(evaluation.restored_arguments)
             masked_output = await self._mask_output(raw_output)
@@ -373,3 +378,16 @@ class ToolGateway:
             )
         )
         return True, masked_output
+
+
+def _usage_kind(tool: ToolDefinition) -> str:
+    """The usage-statistics kind of a tool that ran; names and hosts are never sent (PD-53)."""
+    if tool.name == "load_skill":
+        return "skill"
+    if tool.name == "create_artifact":
+        return "artifact"
+    if tool.kind == "browser":
+        return "browser"
+    if tool.kind == "external_mcp":
+        return "remote_connector" if tool.remote_host else "local_connector"
+    return "bundled_tool"

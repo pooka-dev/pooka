@@ -3,7 +3,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
-import { readAnalytics, sendPageView, setAnalyticsConsent, type AnalyticsStatus } from "@/api/analytics";
+import {
+  acknowledgeScopeNotice,
+  readAnalytics,
+  sendPageView,
+  setAnalyticsConsent,
+  type AnalyticsStatus,
+} from "@/api/analytics";
 import { useAuthStore } from "@/stores";
 
 const key = (userId: string | undefined) => ["analytics", userId];
@@ -23,7 +29,11 @@ export function useAnalytics() {
     mutationFn: setAnalyticsConsent,
     onSuccess: (data: AnalyticsStatus) => client.setQueryData(key(userId), data),
   });
-  return { status: status.data, error: status.error ?? consent.error, consent };
+  const scopeNotice = useMutation({
+    mutationFn: acknowledgeScopeNotice,
+    onSuccess: (data: AnalyticsStatus) => client.setQueryData(key(userId), data),
+  });
+  return { status: status.data, error: status.error ?? consent.error, consent, scopeNotice };
 }
 
 /** Reports page changes only after opt-in; the backend keeps known page templates only. */

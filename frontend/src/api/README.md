@@ -7,7 +7,7 @@
 | [`getHealth`](health.ts) | `GET /api/health` | `HealthResponse` |
 | [`listConversations`](conversations.ts) | `GET /api/conversations?limit=<limit>` | `ConversationListResponse` 전체 (`items`, `total`) |
 | [시작 가이드 완료](desktop-setup.ts) | `PATCH /api/users/me` | 완료 시각을 저장한 사용자 프로필 |
-| [사용 통계](analytics.ts) | `GET`·`PUT /api/workbench/analytics`, `POST /api/workbench/analytics/page-views` | 이 설치의 사용 가능 여부와 동의 상태 |
+| [사용 통계](analytics.ts) | `GET`·`PUT /api/workbench/analytics`, `POST /api/workbench/analytics/scope-notice`, `POST /api/workbench/analytics/page-views` | 이 설치의 사용 가능 여부, 동의 상태, 늘어난 항목 알림을 볼 차례인지(`scope_notice`)와 그 기록 |
 | [CLI 계정 연결](cli-accounts.ts) | `/api/workbench/runtime/cli-accounts/{codex\|claude}/login`의 `GET`·`POST`·`DELETE`, Claude 코드 `POST …/login/code`, 연결 해제 `DELETE …/{engine}` | 로그인 상태(`idle`·`waiting`·`connected`·`failed`), 로그인 페이지 주소와 실패 이유 |
 | [실행 환경 점검](runtime-doctor.ts) | `GET /api/workbench/runtime/doctor` | `Doctor` 전체 (`runtimes`, `priorities`, `desktop`) |
 | [실행기 기본 모델](default-models.ts) | `PUT /api/workbench/runtime/default-models/{engine}` (`{ model }`, `null`이면 자동) | 본문 없음(204) |

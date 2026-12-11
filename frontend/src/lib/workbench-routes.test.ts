@@ -86,6 +86,7 @@ describe("authenticated workbench forwarding", () => {
     expect(workbenchBackendPath("GET", ["analytics"])).toBe("/api/v1/analytics");
     expect(workbenchBackendPath("PUT", ["analytics"])).toBe("/api/v1/analytics");
     expect(workbenchBackendPath("POST", ["analytics", "page-views"])).toBe("/api/v1/analytics/page-views");
+    expect(workbenchBackendPath("POST", ["analytics", "scope-notice"])).toBe("/api/v1/analytics/scope-notice");
     expect(workbenchBackendPath("DELETE", ["analytics"])).toBeUndefined();
   });
   it("exposes room schedule posts read-only", () => {
