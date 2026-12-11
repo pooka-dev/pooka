@@ -1,16 +1,22 @@
 """Follow-ups to the extensions rework: shared-folder marker lock, Antigravity print-mode meta
 request and backup restore to the original location."""
 
+import asyncio
 import json
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
 from app.core.exceptions import BadRequestError, NotFoundError
 from app.services.chat_workspace import (
+    apply_turn_meta,
+    cleanup_chat_workspace_on_delete,
     ensure_chat_workspace,
     list_workspace_sections,
     manager,
@@ -18,6 +24,7 @@ from app.services.chat_workspace import (
     rename_legacy_entries,
     restore_backup_file,
     room_lock,
+    switch_chat_workspace,
 )
 from app.services.skills.builtin_tools import build_builtin_tools
 
@@ -219,3 +226,252 @@ async def test_a_linked_backup_folder_is_never_written_listed_or_restored_from(t
     assert (ws / "user-note.txt").read_text(encoding="utf-8") == "v1"
     assert list_workspace_sections(ws)["backups"] == []
     assert sorted(p.name for p in outside.iterdir()) == ["note-20261211-010000.txt"]
+
+
+def _hold_folder_lock(folder: Path) -> tuple[threading.Event, threading.Thread]:
+    """Hold the folder lock from another thread until the returned event is set."""
+    held, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with manager._folder_lock(folder):
+            held.set()
+            release.wait(10)
+
+    worker = threading.Thread(target=hold)
+    worker.start()
+    assert held.wait(5)
+    return release, worker
+
+
+async def _max_loop_gap(seconds: float) -> float:
+    gap, last = 0.0, time.monotonic()
+    end = last + seconds
+    while time.monotonic() < end:
+        await asyncio.sleep(0.02)
+        now = time.monotonic()
+        gap, last = max(gap, now - last), now
+    return gap
+
+
+@pytest.mark.anyio
+async def test_a_write_waiting_for_a_shared_folder_keeps_the_server_responsive(tmp_path):
+    room = uuid4()
+    folder = _shared_folder(tmp_path, room)
+    write = {
+        t.name: t for t in build_builtin_tools(workspace_dir=folder, enabled_skills=[], room=room)
+    }["workspace_write"].handler
+    assert write is not None
+    release, worker = _hold_folder_lock(folder)
+
+    task = asyncio.create_task(write({"path": "files/note.md", "content": "v1"}))
+    gap = await _max_loop_gap(0.6)
+    waiting = not task.done()
+    release.set()
+    await asyncio.wait_for(task, 10)
+    worker.join(5)
+
+    assert waiting
+    assert gap < 0.5
+    assert "note.md" in _marker(folder)["chats"][str(room)]["files"]
+
+
+@pytest.mark.anyio
+async def test_opening_a_chat_folder_while_another_chat_holds_it_keeps_the_server_responsive(
+    tmp_path, monkeypatch
+):
+    from app.api.routes.v1 import workspaces as workspace_routes
+
+    room = uuid4()
+    folder = _shared_folder(tmp_path, room)
+    conv = SimpleNamespace(
+        workspace_path=str(folder), workspace_is_custom=True, title=None, created_at=STARTED
+    )
+    monkeypatch.setattr(workspace_routes, "_load_owned_conversation", AsyncMock(return_value=conv))
+    monkeypatch.setattr(
+        workspace_routes,
+        "read_extension_settings",
+        AsyncMock(return_value=SimpleNamespace(default_workspace_path=str(tmp_path / "pooka"))),
+    )
+    monkeypatch.setattr(workspace_routes, "_count_shared", AsyncMock(return_value=1))
+    release, worker = _hold_folder_lock(folder)
+
+    task = asyncio.create_task(
+        workspace_routes.get_chat_workspace(
+            room=room, user=SimpleNamespace(id=uuid4()), db=AsyncMock(), conversations=AsyncMock()
+        )
+    )
+    gap = await _max_loop_gap(0.6)
+    waiting = not task.done()
+    release.set()
+    result = await asyncio.wait_for(task, 10)
+    worker.join(5)
+
+    assert waiting
+    assert gap < 0.5
+    assert Path(result.path) == folder.resolve()
+
+
+def _race(*jobs) -> None:
+    workers = [threading.Thread(target=job) for job in jobs]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(30)
+    assert not any(worker.is_alive() for worker in workers)
+
+
+def _record_many(folder: Path, room, prefix: str, count: int = 40):
+    return lambda: [record_chat_owned_file(folder, room, f"{prefix}-{i}.md") for i in range(count)]
+
+
+def test_a_reply_summary_and_another_chats_files_both_survive(tmp_path):
+    first, second = uuid4(), uuid4()
+    folder = _shared_folder(tmp_path, first, second)
+
+    def replies() -> None:
+        for i in range(40):
+            apply_turn_meta(
+                folder,
+                room=first,
+                topic="분기 예산 검토",
+                summary=f"요약 {i}",
+                is_custom=True,
+                default_root=tmp_path / "pooka",
+            )
+
+    _race(replies, _record_many(folder, second, "b"))
+
+    chats = _marker(folder)["chats"]
+    assert chats[str(first)].get("topic_set") is True
+    assert len(chats[str(second)]["files"]) == 40
+
+
+def test_moving_a_chat_into_a_shared_folder_keeps_the_other_chats_files(tmp_path):
+    staying, moving = uuid4(), uuid4()
+    folder = _shared_folder(tmp_path, staying)
+    others = [uuid4() for _ in range(6)]
+    for room in [moving, *others]:
+        ensure_chat_workspace(
+            room=room,
+            title=None,
+            configured_workspace=None,
+            is_custom=False,
+            default_root=tmp_path / "pooka",
+            started_at=STARTED,
+        )
+
+    def moves() -> None:
+        for room in [moving, *others]:
+            old, _ = ensure_chat_workspace(
+                room=room,
+                title=None,
+                configured_workspace=None,
+                is_custom=False,
+                default_root=tmp_path / "pooka",
+                started_at=STARTED,
+            )
+            switch_chat_workspace(
+                room=room,
+                title=None,
+                old_workspace=old,
+                old_is_custom=False,
+                new_workspace=folder,
+                new_is_custom=True,
+                started_at=STARTED,
+            )
+
+    _race(moves, _record_many(folder, staying, "s"))
+
+    chats = _marker(folder)["chats"]
+    assert {str(r) for r in [moving, *others]} <= set(chats)
+    assert len(chats[str(staying)]["files"]) == 40
+
+
+def test_deleting_a_chat_keeps_the_other_chats_files_in_a_shared_folder(tmp_path):
+    staying = uuid4()
+    leaving = [uuid4() for _ in range(8)]
+    folder = _shared_folder(tmp_path, staying, *leaving)
+
+    def deletes() -> None:
+        for room in leaving:
+            cleanup_chat_workspace_on_delete(folder, room=room, is_custom=True)
+
+    _race(deletes, _record_many(folder, staying, "s"))
+
+    chats = _marker(folder)["chats"]
+    assert not {str(r) for r in leaving} & set(chats)
+    assert len(chats[str(staying)]["files"]) == 40
+
+
+def test_a_late_file_record_does_not_bring_back_a_deleted_chat(tmp_path):
+    staying, deleted = uuid4(), uuid4()
+    folder = _shared_folder(tmp_path, staying, deleted)
+    cleanup_chat_workspace_on_delete(folder, room=deleted, is_custom=True)
+
+    record_chat_owned_file(folder, deleted, "late.md")
+
+    assert str(deleted) not in _marker(folder)["chats"]
+
+
+def test_a_late_file_record_does_not_recreate_a_removed_folder(tmp_path):
+    room = uuid4()
+    gone = tmp_path / "gone"
+
+    record_chat_owned_file(gone, room, "late.md")
+
+    assert not gone.exists()
+
+
+@pytest.mark.anyio
+async def test_two_writes_to_one_file_keep_a_backup_of_each_replaced_version(tmp_path):
+    room = uuid4()
+    folder = _shared_folder(tmp_path, room)
+    (folder / "note.md").write_text("v0", encoding="utf-8")
+    write = {
+        t.name: t for t in build_builtin_tools(workspace_dir=folder, enabled_skills=[], room=room)
+    }["workspace_write"].handler
+    assert write is not None
+
+    await asyncio.gather(*(write({"path": "note.md", "content": f"v{i}"}) for i in (1, 2, 3)))
+
+    backups = sorted(
+        p.read_text(encoding="utf-8")
+        for p in (folder / "files" / "backups").iterdir()
+        if not p.name.startswith(".")
+    )
+    final = (folder / "note.md").read_text(encoding="utf-8")
+    assert len(backups) == 3
+    assert sorted([*backups, final]) == ["v0", "v1", "v2", "v3"]
+
+
+def test_delete_cleanup_runs_inline_without_an_event_loop():
+    from app.services.documents import cleanup
+
+    seen: list[str] = []
+    cleanup._run_off_loop(lambda name: seen.append(name), "done")
+
+    assert seen == ["done"]
+
+
+@pytest.mark.anyio
+async def test_delete_cleanup_leaves_the_event_loop_while_a_folder_is_busy(tmp_path):
+    from app.services.documents import cleanup
+
+    staying, deleted = uuid4(), uuid4()
+    folder = _shared_folder(tmp_path, staying, deleted)
+    release, worker = _hold_folder_lock(folder)
+
+    cleanup._run_off_loop(cleanup_chat_workspace_on_delete, folder, room=deleted, is_custom=True)
+    gap = await _max_loop_gap(0.4)
+    still_there = str(deleted) in _marker(folder)["chats"]
+    release.set()
+    worker.join(5)
+    for _ in range(50):
+        if str(deleted) not in _marker(folder)["chats"]:
+            break
+        await asyncio.sleep(0.05)
+
+    assert gap < 0.5
+    assert still_there
+    assert str(deleted) not in _marker(folder)["chats"]
+    assert str(staying) in _marker(folder)["chats"]

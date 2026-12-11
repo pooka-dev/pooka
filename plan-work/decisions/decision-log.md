@@ -308,6 +308,60 @@
   - 결정: 2026-12-11, 사용자
   - 관련: plan-work/2612-agent-extensions-claude/brief.md
 
+- PD-70 [확정] 이전 작업(261211_003)의 low 후속 3건을 모두 진행한다: ① 공유 폴더 잠금을 기다리는 동안 다른 대화 요청이 멈추지 않게 대화 폴더 작업을 이벤트 루프 밖으로 옮김 ② `apply_turn_meta`·`switch_chat_workspace`·`cleanup_chat_workspace_on_delete`의 다른 대화와의 동시성 테스트 ③ Antigravity 단일 출력 모드에서 주제·요약을 실제 실행으로 확인. 개발 작업 261211_006으로 한다.
+  - 이유: 사용자 결정("모두 진행하도록").
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/261211_pre-implementation-choices.md
+
+- PD-71 [확정] 개발 순서는 005 선행 확인 2건 → 006(이전 low 후속 3건) → 004(사용 지표 이벤트) → 005(React·스크립트 결과물)이다.
+  - 이유: 사용자 결정(추천안 채택, "7. 문구 확정 8. 추천대로 나머지 추천대로").
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/261211_pre-implementation-choices.md
+- PD-72 [확정] 개발 작업마다 브랜치 하나·PR 하나로 `develop`에 보낸다.
+  - 이유: 사용자 결정(추천안 채택, "7. 문구 확정 8. 추천대로 나머지 추천대로").
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/261211_pre-implementation-choices.md
+- PD-73 [확정] E2E는 스크립트 실행기로 주 시나리오를 돌리고, React 결과물 생성 확인에만 실제 Claude Code를 몇 번 쓴다. 004의 GA 전송은 가짜 수집 서버로 확인한다.
+  - 이유: 사용자 결정(추천안 채택, "7. 문구 확정 8. 추천대로 나머지 추천대로").
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/261211_pre-implementation-choices.md
+- PD-74 [확정] 005 선행 확인에서 JSX 변환기·Tailwind 실행용이 `eval`·`blob:` 없이 돌지 않으면, 결과물 밖(앱 쪽)에서 JSX를 미리 변환하고 원문의 Tailwind 클래스로 CSS를 미리 만들어 넣는다. 결과물 프레임 CSP는 바꾸지 않는다.
+  - 이유: 사용자 결정(추천안 채택, "7. 문구 확정 8. 추천대로 나머지 추천대로").
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/261211_pre-implementation-choices.md
+- PD-75 [확정] 설치본에서 결과물 프레임을 별도 프로세스로 띄울 방법이 없으면, 결과물 영역에 별도 화면 뷰(자체 프로세스)를 겹쳐 띄운다.
+  - 이유: 사용자 결정(추천안 채택, "7. 문구 확정 8. 추천대로 나머지 추천대로").
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/261211_pre-implementation-choices.md
+- PD-76 [확정] 라이브러리 묶음으로 설치본이 10 MB 넘게 늘면 아이콘은 자주 쓰는 수백 개만 묶는다(목록 밖은 지원하지 않는 라이브러리 오류).
+  - 이유: 사용자 결정(추천안 채택, "7. 문구 확정 8. 추천대로 나머지 추천대로").
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/261211_pre-implementation-choices.md
+- PD-77 [확정] P04 새 문구의 영어를 선택 문서의 표대로 확정한다(Preparing the artifact…, Artifact error: {message}, Unsupported library: {name}, The artifact needs exactly one default-exported component, The artifact stopped responding and was halted, Couldn't load the artifact runtime, Ask to fix, View source / Preview, Run again, Fix artifact '{title}' v{version}: {reason}).
+  - 이유: 사용자 결정(사용자 확정, "7. 문구 확정 8. 추천대로 나머지 추천대로").
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/261211_pre-implementation-choices.md
+- PD-78 [확정] 결과물 초점 탈출 키 F6과 5초 무응답 멈춤 기준을 그대로 둔다.
+  - 이유: 사용자 결정(추천안 채택, "7. 문구 확정 8. 추천대로 나머지 추천대로").
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/261211_pre-implementation-choices.md
+- PD-79 [확정] GA4 맞춤 측정기준 등록과 수신 확인(M01)은 004 출시 전에 GA4 관리자가 한다.
+  - 이유: 사용자 결정(추천안 채택, "7. 문구 확정 8. 추천대로 나머지 추천대로").
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/261211_pre-implementation-choices.md
+- PD-80 [확정] 늘어난 항목 알림과 예전 폴더 정리 알림이 같이 뜨면 오른쪽 아래에 쌓아 보이고 각각 닫는다.
+  - 이유: 사용자 결정(추천안 채택, "7. 문구 확정 8. 추천대로 나머지 추천대로").
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/261211_pre-implementation-choices.md
+- PD-81 [확정] 004·005는 각각 develop에 병합하고, 둘 다 끝난 뒤 한 번에 출시한다.
+  - 이유: 사용자 결정(추천안 채택, "7. 문구 확정 8. 추천대로 나머지 추천대로").
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/261211_pre-implementation-choices.md
+- PD-82 [확정] 기여자 기록에서 Claude를 지우는 이력 재작성은 하지 않는다. 새 커밋과 PR에만 Claude 문구 없음·작성자 `ldy9212@gmail.com` 규칙을 적용한다(보류 해제).
+  - 이유: 사용자 결정(추천안 채택, "7. 문구 확정 8. 추천대로 나머지 추천대로").
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/261211_pre-implementation-choices.md
+
 ## 미정
 
 <!--

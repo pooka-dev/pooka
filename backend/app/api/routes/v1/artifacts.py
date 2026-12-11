@@ -1,5 +1,6 @@
 """Conversation artifacts API routes (Phase 2, F2)."""
 
+import asyncio
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -108,7 +109,8 @@ async def _room_ws(room: UUID, user: CurrentUser, db: Any, conversations: Conver
         raise NotFoundError(message="Conversation not found")
     ext = await read_extension_settings(db, user.id)
     def_root = default_workspace_root(ext.default_workspace_path)
-    ws, fell_back = ensure_chat_workspace(
+    ws, fell_back = await asyncio.to_thread(
+        ensure_chat_workspace,
         room=room,
         title=conv.title,
         configured_workspace=conv.workspace_path,

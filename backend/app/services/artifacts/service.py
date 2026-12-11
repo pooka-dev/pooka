@@ -1,5 +1,6 @@
 """Artifact version storage, diffing, user edits, and downloads/ export (Phase 2, F2)."""
 
+import asyncio
 import difflib
 import hashlib
 import html
@@ -109,14 +110,17 @@ async def save_artifact_version(
     ext = _KIND_EXT[kind]
     rel = Path("files") / "artifacts" / str(art.id) / f"v{next_ver}{ext}"
     dest = workspace / rel
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(data)
 
     from app.services.chat_workspace import record_chat_owned_file
 
-    record_chat_owned_file(
-        workspace, room, str(Path("artifacts") / str(art.id) / f"v{next_ver}{ext}")
-    )
+    owned_rel = str(Path("artifacts") / str(art.id) / f"v{next_ver}{ext}")
+
+    def _write_version() -> None:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+        record_chat_owned_file(workspace, room, owned_rel)
+
+    await asyncio.to_thread(_write_version)
 
     ver = ArtifactVersion(
         artifact_id=art.id,
