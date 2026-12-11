@@ -20,8 +20,11 @@ export async function GET(
     return new NextResponse("Not authenticated", { status: 401 });
   }
   try {
+    const section = request.nextUrl.searchParams.get("section");
+    const sectionQuery =
+      section === "files" || section === "downloads" ? `?section=${section}` : "";
     const response = await desktopBackendFetch(
-      `${BACKEND_URL}/api/v1/conversations/${encodeURIComponent(id)}/workspace/${encodeURIComponent(name)}/preview`,
+      `${BACKEND_URL}/api/v1/conversations/${encodeURIComponent(id)}/workspace/${encodeURIComponent(name)}/preview${sectionQuery}`,
       { headers: { Authorization: `Bearer ${accessToken}` }, cache: "no-store" },
     );
     if (!response.ok) {

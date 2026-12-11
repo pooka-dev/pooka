@@ -2,6 +2,7 @@ import { ROUTES } from "./constants";
 
 export const SETTINGS_SECTIONS = [
   "runners",
+  "extensions",
   "browser",
   "documents",
   "masking",
@@ -22,6 +23,7 @@ export const DEFAULT_SETTINGS_SECTION: SettingsSection = "runners";
 /** Each section also has a page route, kept for links and the command palette. */
 export const SETTINGS_ROUTES: Record<SettingsSection, string> = {
   runners: ROUTES.SETTINGS_RUNTIME,
+  extensions: ROUTES.SETTINGS_EXTENSIONS,
   browser: ROUTES.SETTINGS_BROWSER,
   documents: ROUTES.SETTINGS_DOCUMENTS,
   masking: ROUTES.SETTINGS_MASKING,

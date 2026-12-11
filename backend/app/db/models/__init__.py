@@ -11,6 +11,9 @@ from app.db.models.user_slash_command import UserSlashCommand
 from app.db.models.document import DocumentRun, WorkbookHead
 from app.db.models.monitor import MonitorRule, MonitorRun
 from app.db.models.file_pseudonym import FilePseudonymVault
+from app.db.models.artifacts import Artifact, ArtifactVersion
+from app.db.models.extensions import RoomChatPseudonymVault, UserExtensionSettings
+from app.db.models.installed_extensions import InstalledExtension
 from app.db.models.protected_runtime import (
     ApiTurnUsage,
     CliTurn,
@@ -35,6 +38,11 @@ __all__ = [
     "MonitorRule",
     "MonitorRun",
     "FilePseudonymVault",
+    "Artifact",
+    "ArtifactVersion",
+    "RoomChatPseudonymVault",
+    "UserExtensionSettings",
+    "InstalledExtension",
     "ApiTurnUsage",
     "CliTurn",
     "RoomAlias",

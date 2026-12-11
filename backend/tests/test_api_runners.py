@@ -162,14 +162,15 @@ def _request(**extra):
 
 
 @pytest.mark.anyio
-async def test_api_runner_checks_are_text_only(monkeypatch):
+async def test_api_runner_checks_allow_tools_and_reject_fast_and_live_input(monkeypatch):
     with pytest.raises(ExternalServiceError, match="먼저 연결"):
         await doctor.check_cli(_request())
     _listing(monkeypatch, ["claude-opus-5-5"])
     await api_runners.connect("anthropic", KEY, verify=True)
     assert await doctor.check_cli(_request()) == "anthropic"
-    for extra in ({"fast": True}, {"page_tool": True}, {"live_input": True}):
-        with pytest.raises(ExternalServiceError, match="텍스트 대화"):
+    assert await doctor.check_cli(_request(page_tool=True)) == "anthropic"
+    for extra in ({"fast": True}, {"live_input": True}):
+        with pytest.raises(ExternalServiceError, match="Fast 속도"):
             await doctor.check_cli(_request(**extra))
     for extra in ({"effort": "xhigh"}, {"model": "claude-unknown"}):
         with pytest.raises(ExternalServiceError, match="다시 선택"):

@@ -1,15 +1,22 @@
 "use client";
 
 import { useRef } from "react";
-import { Ellipsis, Settings, SlidersHorizontal } from "lucide-react";
+import { Ellipsis, FolderOpen, Settings, SlidersHorizontal } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { hasDesktopFolderBridge, openDesktopFolder } from "@/lib/desktop-folders";
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useSettingsViewStore } from "@/stores/settings-view-store";
 
 /** Opens display settings in the full-window settings layer; the chat stays as it was. */
-export function AppearanceSettingsButton({ compact = false }: { compact?: boolean }) {
+export function AppearanceSettingsButton({
+  compact = false,
+  workspacePath,
+}: {
+  compact?: boolean;
+  workspacePath?: string | null;
+}) {
   const t = useTranslations("appearance");
   const ui = useWorkspaceText();
   const open = useSettingsViewStore((state) => state.open);
@@ -33,6 +40,11 @@ export function AppearanceSettingsButton({ compact = false }: { compact?: boolea
       <DropdownMenuContent align="end" onCloseAutoFocus={(event) => {
         if (useSettingsViewStore.getState().section) event.preventDefault();
       }}>
+        {workspacePath && hasDesktopFolderBridge() && (
+          <DropdownMenuItem onSelect={() => void openDesktopFolder(workspacePath)}>
+            <FolderOpen aria-hidden="true" /> {ui("대화 폴더 열기")}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onSelect={() => open("appearance", opener.current)}>
           <SlidersHorizontal aria-hidden="true" /> {t("title")}
         </DropdownMenuItem>

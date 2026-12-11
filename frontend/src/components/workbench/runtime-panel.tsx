@@ -12,6 +12,7 @@ import { RunnerUsagePanel } from "./runner-usage";
 import { TokenUsageSummary } from "./token-usage";
 import { DesktopSetupGuide } from "./desktop-setup-guide";
 import { StoragePanel } from "./storage-panel";
+import { DefaultWorkspaceSection } from "./default-workspace-section";
 import { LocalModelPanel } from "./local-model-panel";
 import { AliasPanel } from "./alias-panel";
 import { Button } from "@/components/ui/button";
@@ -260,6 +261,7 @@ export function AppSettings() {
     <div className="space-y-4">
       {query.data && <DesktopInformation doctor={query.data} />}
       <UsageStatisticsSettings />
+      <DefaultWorkspaceSection />
       <StoragePanel />
     </div>
   );

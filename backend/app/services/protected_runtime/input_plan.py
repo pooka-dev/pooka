@@ -95,7 +95,7 @@ def chat_prompt(
     detect: Callable[[str], Iterable[tuple[int, int, str]]] = ner_spans,
 ) -> str:
     messages = _history(vault, history, detect)
-    return _with_history(vault.mask(text, entities=detect(text)), messages)
+    return _with_history(vault.mask(text, entities=detect(text), include_known=True), messages)
 
 
 def _history(
@@ -104,7 +104,7 @@ def _history(
     detect: Callable[[str], Iterable[tuple[int, int, str]]],
 ) -> list[dict[str, str]]:
     return [
-        {"role": role, "content": vault.mask(value, entities=detect(value))}
+        {"role": role, "content": vault.mask(value, entities=detect(value), include_known=True)}
         for turn in history
         for role, value in zip(("user", "assistant"), turn, strict=True)
     ]

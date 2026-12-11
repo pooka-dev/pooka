@@ -25,15 +25,87 @@ class WorkspaceService:
     async def list_files(self, conversation_id: UUID, user_id: UUID) -> list[WorkspaceFile]:
         return self.office.list_files(await self._workspace(conversation_id, user_id))
 
-    async def get_file(self, conversation_id: UUID, user_id: UUID, name: str) -> tuple[Path, str]:
-        """Path and media type of one workspace file."""
-        workspace = await self._workspace(conversation_id, user_id)
-        path = self.office.resolve_file(workspace, name)
-        files = {f.name: f for f in self.office.list_files(workspace)}
-        media_type = files[name].media_type if name in files else "application/octet-stream"
-        return path, media_type
+    async def _chat_workspace_file(
+        self,
+        conversation_id: UUID,
+        user_id: UUID,
+        name: str,
+        *,
+        section: str | None = None,
+    ) -> tuple[Path, str] | None:
+        import mimetypes
 
-    async def preview(self, conversation_id: UUID, user_id: UUID, name: str) -> str:
-        """Standalone HTML rendering of a workspace document."""
+        conv = await self.conversations.get_conversation(conversation_id, user_id=user_id)
+        ws_path_str = getattr(conv, "workspace_path", None)
+        if not ws_path_str:
+            return None
+        ws_root = Path(ws_path_str).resolve()
+        safe_name = Path(name).name
+        if safe_name != name or not safe_name or safe_name.startswith("."):
+            return None
+        subdirs = (section,) if section in ("files", "downloads") else ("files", "downloads")
+        for sub in subdirs:
+            candidate = (ws_root / sub / safe_name).resolve()
+            if (
+                (ws_root / sub).resolve() in candidate.parents
+                and candidate.is_file()
+                and not candidate.is_symlink()
+            ):
+                guessed, _ = mimetypes.guess_type(candidate.name)
+                return candidate, guessed or "application/octet-stream"
+        return None
+
+    async def get_file(
+        self,
+        conversation_id: UUID,
+        user_id: UUID,
+        name: str,
+        *,
+        section: str | None = None,
+    ) -> tuple[Path, str]:
+        """Path and media type of one workspace file (supports legacy Office + chat workspace)."""
+        from app.core.exceptions import NotFoundError
+
+        if section in ("files", "downloads"):
+            found = await self._chat_workspace_file(conversation_id, user_id, name, section=section)
+            if found is not None:
+                return found
+            raise NotFoundError(message="Workspace file not found")
+
         workspace = await self._workspace(conversation_id, user_id)
-        return await self.office.render_preview(workspace, name)
+        try:
+            path = self.office.resolve_file(workspace, name)
+            files = {f.name: f for f in self.office.list_files(workspace)}
+            media_type = files[name].media_type if name in files else "application/octet-stream"
+            return path, media_type
+        except NotFoundError:
+            found = await self._chat_workspace_file(conversation_id, user_id, name)
+            if found is not None:
+                return found
+            raise
+
+    async def preview(
+        self,
+        conversation_id: UUID,
+        user_id: UUID,
+        name: str,
+        *,
+        section: str | None = None,
+    ) -> str:
+        """Standalone HTML rendering of a workspace document."""
+        from app.core.exceptions import NotFoundError
+
+        if section in ("files", "downloads"):
+            found = await self._chat_workspace_file(conversation_id, user_id, name, section=section)
+            if found is not None:
+                return await self.office.render_preview(found[0].parent, found[0].name)
+            raise NotFoundError(message="Workspace file not found")
+
+        workspace = await self._workspace(conversation_id, user_id)
+        try:
+            return await self.office.render_preview(workspace, name)
+        except NotFoundError:
+            found = await self._chat_workspace_file(conversation_id, user_id, name)
+            if found is not None:
+                return await self.office.render_preview(found[0].parent, found[0].name)
+            raise

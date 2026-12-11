@@ -507,6 +507,30 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+def _bind_gateway_tools(gateway: Any) -> list[Any]:
+    """Wrap allowed ToolGateway definitions as PydanticAI Tool callables."""
+    from pydantic_ai import Tool
+
+    def _make_handler(name: str) -> Any:
+        async def _invoke(**kwargs: Any) -> str:
+            ok, output = await gateway.execute(name, kwargs)
+            return output if ok else f"[ERROR] {output}"
+
+        _invoke.__name__ = name
+        return _invoke
+
+    return [
+        Tool.from_schema(
+            function=_make_handler(definition.name),
+            name=definition.name,
+            description=definition.description,
+            json_schema=definition.input_schema,
+            takes_ctx=False,
+        )
+        for definition in gateway.allowed_tools()
+    ]
+
+
 async def stream_api(
     engine: ApiEngine,
     _binary: str,
@@ -516,9 +540,11 @@ async def stream_api(
     *,
     model: str | None = None,
     fast: bool = False,
+    gateway: Any | None = None,
+    extra_instructions: str | None = None,
 ) -> AsyncGenerator[str | TurnUsage]:
-    """Stream one pseudonymized turn as text deltas, then the turn's token usage when the
-    provider reported it. The caller restores placeholders."""
+    """Stream one pseudonymized turn (with optional multi-turn gateway tool loop) as text deltas,
+    then yield total token usage across all turns when the run completes cleanly."""
     connection = _connections.get(engine)
     if connection is None:
         raise ExternalServiceError(message=f"{PROVIDERS[engine].label} 키를 먼저 연결하세요.")
@@ -526,13 +552,20 @@ async def stream_api(
     try:
         from pydantic_ai.settings import ModelSettings
 
+        instructions = (
+            f"{_INSTRUCTIONS}\n\n{extra_instructions}" if extra_instructions else _INSTRUCTIONS
+        )
+        tools = _bind_gateway_tools(gateway) if gateway is not None else []
+        agent_kwargs: dict[str, Any] = {
+            "instructions": instructions,
+            "model_settings": ModelSettings(thinking=_EFFORTS.get(effort, "medium")),
+        }
+        if tools:
+            agent_kwargs["tools"] = tools
+
         async with _client(engine, connection.key, _RUN_TIMEOUT) as client:
             # No max_tokens: PydanticAI sizes it above the thinking budget each model needs.
-            agent: Any = _agent_class()(
-                _model(engine, model_id, client),
-                instructions=_INSTRUCTIONS,
-                model_settings=ModelSettings(thinking=_EFFORTS.get(effort, "medium")),
-            )
+            agent: Any = _agent_class()(_model(engine, model_id, client), **agent_kwargs)
             async with agent.run_stream(text) as result:
                 async for delta in result.stream_text(delta=True, debounce_by=None):
                     if delta:

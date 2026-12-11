@@ -13,6 +13,7 @@ export interface Conversation {
     engine: "claude" | "codex" | "agy" | "anthropic" | "openai" | "google" | null;
     attention: "login" | "captcha" | "consent" | "notice" | "document" | null;
     changed_cells: number;
+    shared_workspace_name?: string | null;
   } | null;
 }
 

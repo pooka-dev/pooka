@@ -137,6 +137,7 @@ class RoomActivity(BaseSchema):
     engine: Literal["claude", "codex", "agy", "anthropic", "openai", "google"] | None = None
     attention: Literal["login", "captcha", "consent", "notice", "document"] | None = None
     changed_cells: int = 0
+    shared_workspace_name: str | None = None
 
 
 class RecentApprovedWorkbook(BaseSchema):

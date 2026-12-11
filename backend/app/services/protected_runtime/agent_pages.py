@@ -30,7 +30,30 @@ RUN_VAULT_LIMIT = 600.0
 # Pseudonym tokens such as `[P1#4f2a]`. Restoring them into an address could send a real value
 # to a site chosen by page content, so such addresses are refused instead.
 _TOKEN = re.compile(r"\[[A-Z]{1,13}[1-9][0-9]{0,5}#[0-9a-f]{2,12}\]")
+_BARE_INNER = re.compile(r"(?<![A-Za-z0-9_])[A-Z]{1,13}[1-9][0-9]{0,5}#[0-9a-fA-F]{2,12}\b")
 _LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def _text_variants(value: str) -> list[str]:
+    import unicodedata
+
+    variants = [value]
+    cur = value
+    for _ in range(5):
+        nxt = unquote(cur)
+        if nxt == cur:
+            break
+        variants.append(nxt)
+        cur = nxt
+    for item in list(variants):
+        norm = unicodedata.normalize("NFKC", item)
+        if norm not in variants:
+            variants.append(norm)
+    return variants
+
+
+def _contains_token_or_bare(value: str, issued: Callable[[str], bool]) -> bool:
+    return any(_TOKEN.search(candidate) or issued(candidate) for candidate in _text_variants(value))
 
 
 @dataclass
@@ -58,8 +81,7 @@ def address_problem(url: str, issued: Callable[[str], bool] = lambda _: False) -
     # that import this runtime package.
     from app.services.web_reading import checked_url
 
-    decoded = unquote(url)
-    if _TOKEN.search(url) or _TOKEN.search(decoded) or issued(url) or issued(decoded):
+    if _contains_token_or_bare(url, issued):
         return "주소에 가명처리된 값이 있어 읽을 수 없습니다. 사용자에게 실제 주소를 확인하세요."
     try:
         checked_url(url)
@@ -79,7 +101,7 @@ def real_actions(
     steps: list[PageAction] = []
     for step in actions:
         selector = step.get("selector")
-        if isinstance(selector, str) and (_TOKEN.search(selector) or issued(selector)):
+        if isinstance(selector, str) and _contains_token_or_bare(selector, issued):
             return "브라우저 동작의 선택자에 가명처리된 값이 있어 실행할 수 없습니다."
         text = step.get("text")
         if isinstance(text, str):
@@ -130,16 +152,23 @@ def _failure(identifier: str, url: str, status: str, message: str) -> PageOutcom
     )
 
 
-async def page_browsers(room: UUID) -> tuple[MonitorBrowser, list[MonitorBrowser]]:
-    """The room owner's chosen browser and the installed ones a read can use instead."""
+def installed_page_browsers() -> list[MonitorBrowser]:
+    """Return locally installed browsers usable by page reads without hitting the database."""
     from app.services.monitoring import chrome
-    from app.services.monitoring.service import default_browser
 
     installed: list[MonitorBrowser] = []
     if shutil.which("ego-browser"):
         installed.append("ego-lite")
     if chrome.executable():
         installed.append("chrome")
+    return installed
+
+
+async def page_browsers(room: UUID) -> tuple[MonitorBrowser, list[MonitorBrowser]]:
+    """The room owner's chosen browser and the installed ones a read can use instead."""
+    from app.services.monitoring.service import default_browser
+
+    installed = installed_page_browsers()
     try:
         async with get_db_context() as db:
             chosen = await default_browser(db, room)

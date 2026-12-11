@@ -229,14 +229,26 @@ class ConversationService:
             self.db, room_ids=[row.id for row in items]
         )
         approved = await conversation_repo.recent_approved_workbook(self.db, owner=owner)
+        from collections import Counter
+        from pathlib import Path
+
+        ws_counts = Counter(row.workspace_path for row in items if row.workspace_path)
         rows = []
         for row in items:
             item = selected.get(row.id)
             engine = engines.get(row.id)
+            shared_name = (
+                Path(row.workspace_path).name
+                if row.workspace_path and ws_counts[row.workspace_path] >= 2
+                else None
+            )
             activity = RoomActivity(
-                engine=engine if engine in ("claude", "codex", "agy") else None,
+                engine=engine
+                if engine in ("claude", "codex", "agy", "anthropic", "openai", "google")
+                else None,
                 attention=item.kind if item else None,
                 changed_cells=item.changed_cells if item else 0,
+                shared_workspace_name=shared_name,
             )
             rows.append(
                 ConversationRead.model_validate(row).model_copy(update={"activity": activity})
@@ -380,6 +392,29 @@ class ConversationService:
             update_data["active_knowledge_base_ids"] = [
                 str(kb_id) for kb_id in update_data["active_knowledge_base_ids"]
             ]
+        ws_path = getattr(conversation, "workspace_path", None)
+        ws_custom = bool(getattr(conversation, "workspace_is_custom", False))
+        if "title" in update_data and isinstance(update_data["title"], str) and ws_path:
+            from pathlib import Path
+
+            from app.services.chat_workspace import default_workspace_root, rename_chat_workspace
+            from app.services.protected_runtime.preferences import read_extension_settings
+
+            conv_owner = getattr(conversation, "user_id", None)
+            ext = (
+                await read_extension_settings(self.db, conv_owner)
+                if conv_owner is not None
+                else None
+            )
+            def_root = default_workspace_root(ext.default_workspace_path if ext else None)
+            new_path = rename_chat_workspace(
+                Path(ws_path),
+                room=conversation_id,
+                new_title=update_data["title"],
+                is_custom=ws_custom,
+                default_root=def_root,
+            )
+            update_data["workspace_path"] = str(new_path)
         return await conversation_repo.update_conversation(
             self.db, db_conversation=conversation, update_data=update_data
         )
@@ -400,8 +435,14 @@ class ConversationService:
         conversation = await self._get_for_write(conversation_id, user_id, owner_only=True)
         from app.services.documents.cleanup import after_room_deleted
 
+        ws_path = getattr(conversation, "workspace_path", None)
+        ws_custom = bool(getattr(conversation, "workspace_is_custom", False))
+        ws_info = (ws_path, ws_custom) if ws_path else None
         paths = await conversation_repo.delete_conversation(self.db, db_conversation=conversation)
-        after_room_deleted(self.db, conversation_id, paths)
+        if ws_info is not None:
+            after_room_deleted(self.db, conversation_id, paths, workspace_info=ws_info)
+        else:
+            after_room_deleted(self.db, conversation_id, paths)
         return True
 
     async def get_conversation_with_messages(

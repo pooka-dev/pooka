@@ -1,9 +1,9 @@
 """Conversation document workspace: files the agent created or edited with OfficeCLI."""
 
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from fastapi.responses import FileResponse, HTMLResponse
 
 from app.api.deps import CurrentUser, WorkspaceSvc
@@ -41,9 +41,10 @@ async def download_workspace_file(
     name: str,
     service: WorkspaceSvc,
     user: CurrentUser,
+    section: Literal["files", "downloads"] | None = Query(default=None),
 ) -> Any:
     """Download one workspace file (always as an attachment)."""
-    path, media_type = await service.get_file(conversation_id, user.id, name)
+    path, media_type = await service.get_file(conversation_id, user.id, name, section=section)
     return FileResponse(path=path, media_type=media_type, filename=name)
 
 
@@ -53,6 +54,7 @@ async def preview_workspace_file(
     name: str,
     service: WorkspaceSvc,
     user: CurrentUser,
+    section: Literal["files", "downloads"] | None = Query(default=None),
 ) -> Any:
     """Rendered HTML preview of a .docx/.xlsx/.pptx (OfficeCLI's renderer), or a
     workspace .html such as an Archify diagram viewer, served as is.
@@ -60,7 +62,7 @@ async def preview_workspace_file(
     Served with a sandboxing CSP: the page runs in an opaque origin, cannot
     call the API and may only be framed by the app itself.
     """
-    html = await service.preview(conversation_id, user.id, name)
+    html = await service.preview(conversation_id, user.id, name, section=section)
     return HTMLResponse(
         content=html,
         headers={

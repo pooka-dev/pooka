@@ -32,6 +32,7 @@ interface Props {
   onEngineChange: (engine: string) => void;
   onEffortChange: (effort: Effort) => void;
   disabled: boolean;
+  extensionCount?: number;
   recent?: {
     turns: number;
     included: boolean;
@@ -52,6 +53,7 @@ export function ChatControls({
   onFastChange,
   onModelChange,
   disabled,
+  extensionCount = 0,
   onEngineChange,
   onEffortChange,
   recent,
@@ -118,10 +120,33 @@ export function ChatControls({
               <option key={item.id} value={item.id}>
                 {item.label}
                 {item.version && " · " + item.version}
+                {item.multi_tool !== false && extensionCount > 0
+                  ? " · " + ui("확장 {0}개", [extensionCount])
+                  : item.multi_tool === false
+                    ? " · " +
+                      ui("글자만") +
+                      " · " +
+                      (item.protocol === "unsupported"
+                        ? ui("지원 안 함")
+                        : ui("확장을 쓰려면 업데이트"))
+                    : ""}
               </option>
             ))}
           </select>
         </label>
+        {runner && (
+          <p className="text-meta text-muted-foreground px-1">
+            {runner.multi_tool !== false
+              ? extensionCount > 0
+                ? ui("확장 {0}개", [extensionCount])
+                : null
+              : `${ui("글자만")} · ${
+                  runner.protocol === "unsupported"
+                    ? ui("지원 안 함")
+                    : ui("확장을 쓰려면 업데이트")
+                }`}
+          </p>
+        )}
         {connectable.length > 0 && (
           <div role="group" aria-label={ui("다른 실행기 연결")} className="border-workspace-divider grid gap-1 border-b pb-2">
             {connectable.map((item) => (

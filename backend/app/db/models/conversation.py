@@ -37,6 +37,8 @@ class Conversation(Base, TimestampMixin):
     title: Mapped[str | None] = mapped_column(String(255), nullable=True)
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    workspace_path: Mapped[str | None] = mapped_column(String(1024), nullable=True, index=True)
+    workspace_is_custom: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     # Populated for list/detail reads according to the viewer's access.
     message_count: Mapped[int | None] = query_expression()

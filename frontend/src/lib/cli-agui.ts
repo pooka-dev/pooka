@@ -55,7 +55,36 @@ export type CliPageReadData = {
   actions?: { done: number; total: number };
 };
 
+export type CliToolRequestData = {
+  id: string;
+  tool: string;
+  kind: "local_read" | "local_write" | "browser" | "external_mcp";
+  connector_id: string;
+  connector_name: string;
+  remote_host?: string | null;
+  arguments: Record<string, unknown>;
+  real_value_count: number;
+  seconds: number;
+  queue_index: number;
+  queue_total: number;
+  can_trust: boolean;
+  already_trusted: boolean;
+};
+
+export type CliToolActivityData = {
+  tool: string;
+  kind: "local_read" | "local_write" | "browser" | "external_mcp";
+  connector_id: string;
+  connector_name: string;
+  status: "running" | "done" | "denied" | "timeout" | "stopped" | "blocked" | "error";
+  summary: string;
+  pseudonymized?: boolean;
+  detail?: Record<string, unknown> | string;
+};
+
 const PAGE_STATUSES = new Set(["reading", "read", "login", "error", "refused"]);
+const TOOL_KINDS = new Set(["local_read", "local_write", "browser", "external_mcp"]);
+const TOOL_STATUSES = new Set(["running", "done", "denied", "timeout", "stopped", "blocked", "error"]);
 
 class ReportedFailure extends Error {}
 
@@ -64,6 +93,8 @@ export type CliStatus =
       type: "start";
       run: string | null;
       engine: string | null;
+      permissionLevel?: number;
+      fallbackLevel?: number;
       followup?: boolean;
       preparedInput?: string;
       inputDisplayLimited?: boolean;
@@ -74,6 +105,9 @@ export type CliStatus =
   | { type: "page_request"; request: CliPageRequestData }
   | { type: "page_request_closed"; id: string }
   | { type: "page_read"; page: CliPageReadData }
+  | { type: "tool_request"; request: CliToolRequestData }
+  | { type: "tool_request_closed"; id: string }
+  | { type: "tool_activity"; activity: CliToolActivityData }
   | { type: "saving" }
   /** `usage` comes with API key runner replies whose provider reported token counts. */
   | { type: "done"; messageId?: string; usage?: TokenUsage }
@@ -105,6 +139,8 @@ export function cliEventStream(
             type: "start",
             run: typeof item.run === "string" ? item.run : null,
             engine: typeof item.engine === "string" ? item.engine : null,
+            ...(typeof item.permission_level === "number" ? { permissionLevel: item.permission_level } : {}),
+            ...(typeof item.fallback_level === "number" ? { fallbackLevel: item.fallback_level } : {}),
             ...(item.followup === "queued" ? { followup: true } : {}),
             ...(typeof item.prepared_input === "string" ? { preparedInput: item.prepared_input } : {}),
             ...(item.input_display_limited === true ? { inputDisplayLimited: true } : {}),
@@ -184,6 +220,70 @@ export function cliEventStream(
                 : {}),
             },
           });
+          return;
+        }
+        if (item.type === "tool_request") {
+          const req = item.request;
+          if (
+            typeof req?.id !== "string" ||
+            typeof req.tool !== "string" ||
+            !TOOL_KINDS.has(req.kind) ||
+            typeof req.connector_id !== "string" ||
+            typeof req.connector_name !== "string"
+          ) {
+            throw new Error("도구 승인 요청을 확인하지 못했습니다.");
+          }
+          onStatus?.({
+            type: "tool_request",
+            request: {
+              id: req.id,
+              tool: req.tool,
+              kind: req.kind,
+              connector_id: req.connector_id,
+              connector_name: req.connector_name,
+              remote_host: typeof req.remote_host === "string" ? req.remote_host : null,
+              arguments: typeof req.arguments === "object" && req.arguments !== null ? req.arguments : {},
+              real_value_count: typeof req.real_value_count === "number" ? req.real_value_count : 0,
+              seconds: typeof req.seconds === "number" ? req.seconds : 60,
+              queue_index: typeof req.queue_index === "number" ? req.queue_index : 1,
+              queue_total: typeof req.queue_total === "number" ? req.queue_total : 1,
+              can_trust: req.can_trust === true,
+              already_trusted: req.already_trusted === true,
+            },
+          });
+          return;
+        }
+        if (item.type === "tool_request_closed" && typeof item.id === "string") {
+          onStatus?.({ type: "tool_request_closed", id: item.id });
+          return;
+        }
+        if (item.type === "tool_activity") {
+          const act = item.activity;
+          if (
+            typeof act?.tool === "string" &&
+            TOOL_KINDS.has(act.kind) &&
+            TOOL_STATUSES.has(act.status) &&
+            typeof act.summary === "string"
+          ) {
+            onStatus?.({
+              type: "tool_activity",
+              activity: {
+                tool: act.tool,
+                kind: act.kind,
+                connector_id: typeof act.connector_id === "string" ? act.connector_id : "pooka",
+                connector_name: typeof act.connector_name === "string" ? act.connector_name : "POOKA",
+                status: act.status,
+                summary: act.summary,
+                pseudonymized: act.pseudonymized === true,
+                detail:
+                  typeof act.detail === "object" && act.detail !== null
+                    ? (act.detail as Record<string, unknown>)
+                    : typeof act.detail === "string"
+                      ? act.detail
+                      : "",
+              },
+            });
+          }
           return;
         }
         if (item.type === "saving") {

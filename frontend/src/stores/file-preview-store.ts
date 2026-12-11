@@ -3,7 +3,12 @@
 import { create } from "zustand";
 import type { ChatMessageFile } from "@/types";
 
-export type WorkspacePreview = { roomId: string; filename: string; title?: string };
+export type WorkspacePreview = {
+  roomId: string;
+  filename: string;
+  section?: "files" | "downloads";
+  title?: string;
+};
 type EditorScope = "preview" | "workbench";
 
 interface FilePreviewState {

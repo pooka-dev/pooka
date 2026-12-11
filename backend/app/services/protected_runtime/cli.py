@@ -1,6 +1,7 @@
 """Opt-in single-turn CLI chat. Protected document runs are never routed here."""
 
 import asyncio
+import contextvars
 import json
 import os
 import re
@@ -46,7 +47,7 @@ from app.services.protected_runtime.input_plan import (
     chat_prompt,
     consume_input_plan,
 )
-from app.services.protected_runtime.live_input import register_input
+from app.services.protected_runtime.live_input import LiveInput, PageMode, register_input
 from app.services.protected_runtime.ner import ner_spans
 from app.services.protected_runtime.persistence import (
     cli_history as cli_history,
@@ -57,15 +58,34 @@ from app.services.protected_runtime.persistence import (
 from app.services.protected_runtime.persistence import (
     save_cli_turn,
 )
+from app.services.protected_runtime.preferences import (
+    read_cli_preferences,
+    read_extension_settings,
+    update_extension_settings,
+)
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError, RestoredStream
+from app.services.protected_runtime.room_vault import (
+    load_room_chat_vault,
+    save_room_chat_vault,
+)
 from app.services.protected_runtime.session_view import bind_signal, open_feed, run_signal
 from app.services.storage_budget import StorageFull
+from app.services.tool_gateway import (
+    PermissionLevel,
+    ToolActivityRecord,
+    ToolApprovalPrompt,
+    ToolApprovalResponse,
+    ToolDefinition,
+    ToolGateway,
+    resolve_cli_permission_mode,
+)
 from pipeline.runtime import (
     MAX_OUTPUT,
     AgyPageChannel,
     ClaudeContinuation,
     ClaudeQuestion,
     ClaudeQuestionCancelled,
+    GatewayToolCall,
     LocalCliError,
     PageAction,
     PageRead,
@@ -86,6 +106,10 @@ class CliRequest(CliDestination):
     live_input: bool = False
     # The approval-gated page tool of Codex and Antigravity CLI; Claude Code gets it through live input.
     page_tool: bool = False
+    # Optional POOKA 5-level permission override for this turn (PD-19).
+    permission_level: int | None = Field(default=None, ge=1, le=5)
+    # Explicit `/` skill chip IDs selected in the composer (F8).
+    skill_ids: list[str] = Field(default_factory=list, max_length=12)
     # True only when the user explicitly chose "send as ordinary message" on a schedule candidate.
     allow_schedule_text: bool = False
     allow_external: Literal[True]
@@ -96,6 +120,9 @@ _RUN_SECONDS = 120
 _MAX_INPUT_DISPLAY_BYTES = 128 * 1024
 _child = open_cli_process
 _END = object()
+_tool_approval_wait: contextvars.ContextVar[list[float] | None] = contextvars.ContextVar(
+    "_tool_approval_wait", default=None
+)
 
 
 async def _stream_local_cli(
@@ -107,6 +134,7 @@ async def _stream_local_cli(
     *,
     model: str | None = None,
     fast: bool = False,
+    permission_mode: str | None = None,
 ) -> AsyncGenerator[str]:
     try:
         output = stream_local_cli(
@@ -118,6 +146,7 @@ async def _stream_local_cli(
             effort=effort,
             on_status=run_signal,
             fast=fast,
+            permission_mode=permission_mode,
         )
         async with aclosing(output):
             async for chunk in output:
@@ -287,21 +316,129 @@ async def _input_projection(
     history: list[tuple[str, str]],
     terms: dict[str, str],
     aliases: dict[str, str],
-) -> AsyncGenerator[tuple[DocumentVault, str]]:
+) -> AsyncGenerator[tuple[DocumentVault, str, int]]:
+    vault_revision = 0
     if request.selection is None:
+        resuming: DocumentVault | None = None
+        if owner is not None:
+            candidate = DocumentVault(terms, aliases)
+            try:
+                async with get_db_context() as db:
+                    vault_revision = await load_room_chat_vault(db, room=room, vault=candidate)
+                resuming = candidate
+            except SQLAlchemyError:
+                candidate.close()
+                vault_revision = 0
+            except BaseException:
+                candidate.close()
+                raise
         async with protected_projection(
-            chat_projection(request, history), terms, aliases
-        ) as prepared:
-            yield prepared
+            chat_projection(request, history), terms, aliases, resuming=resuming
+        ) as (vault, prompt):
+            yield vault, prompt, vault_revision
         return
     if owner is None:
         raise ProtectionError()
+    # Preserve existing room vault revision so input-plan turns merge instead of clobbering (A6).
+    existing_rev = 0
+    prior_entries: list[dict[str, str]] = []
+    prior_counts: dict[str, int] = {}
+    prior_scope: str | None = None
+    probe = DocumentVault(terms, aliases)
+    try:
+        async with get_db_context() as db:
+            existing_rev = await load_room_chat_vault(db, room=room, vault=probe)
+        if existing_rev > 0:
+            prior_state = probe.export_room_state()
+            prior_scope = str(prior_state.get("scope") or "")
+            prior_entries = list(prior_state.get("entries", []))
+            prior_counts = dict(prior_state.get("counts", {}))
+    except SQLAlchemyError:
+        existing_rev = 0
+    finally:
+        probe.close()
     vault, prompt = consume_input_plan(
         owner, room, request, request.selection, request.text, terms, aliases
     )
     with vault:
+        if prior_entries and prior_scope:
+            cur_state = vault.export_room_state()
+            merged_entries = list(prior_entries)
+            seen = {str(e["token"]) for e in merged_entries}
+            for e in cur_state.get("entries", []):
+                if str(e["token"]) not in seen:
+                    merged_entries.append(e)
+            merged_counts = dict(prior_counts)
+            for k, v in cur_state.get("counts", {}).items():
+                merged_counts[k] = max(int(merged_counts.get(k, 0)), int(v))
+            vault.load_room_state(
+                scope=prior_scope,
+                entries=merged_entries,
+                counts=merged_counts,
+            )
         vault.retain_input_tokens(prompt)
-        yield vault, prompt
+        yield vault, prompt, existing_rev
+
+
+async def _persist_room_vault(
+    owner: UUID | None, room: UUID, vault: DocumentVault, revision: int
+) -> int:
+    if owner is None:
+        return revision
+    try:
+        async with get_db_context() as db:
+            return await save_room_chat_vault(db, room=room, vault=vault, current_revision=revision)
+    except SQLAlchemyError:
+        return revision
+
+
+async def _resolve_turn_policy(
+    owner: UUID | None, room: UUID, request: CliRequest
+) -> tuple[PermissionLevel, set[str]]:
+    requested = request.permission_level
+    trusted: set[str] = set()
+    if owner is not None:
+        with suppress(SQLAlchemyError):
+            async with get_db_context() as db:
+                ext_settings = await read_extension_settings(db, owner)
+                trusted = set(ext_settings.trusted_connectors)
+                if requested is None:
+                    prefs = await read_cli_preferences(db, room)
+                    requested = (
+                        prefs.permission_level if prefs is not None else None
+                    ) or ext_settings.default_permission_level
+    return PermissionLevel.coerce(requested, default=3), trusted
+
+
+def _serialize_tool_prompt(prompt: ToolApprovalPrompt) -> dict[str, Any]:
+    return {
+        "id": prompt.request_id,
+        "tool": prompt.tool_name,
+        "kind": prompt.tool_kind,
+        "connector_id": prompt.connector_id,
+        "connector_name": prompt.connector_name,
+        "remote_host": prompt.remote_host,
+        "arguments": prompt.arguments_preview,
+        "real_value_count": prompt.real_value_count,
+        "seconds": prompt.seconds,
+        "queue_index": prompt.queue_index,
+        "queue_total": prompt.queue_total,
+        "can_trust": prompt.can_trust,
+        "already_trusted": prompt.already_trusted,
+    }
+
+
+def _serialize_tool_activity(record: ToolActivityRecord) -> dict[str, Any]:
+    return {
+        "tool": record.tool_name,
+        "kind": record.tool_kind,
+        "connector_id": record.connector_id,
+        "connector_name": record.connector_name,
+        "status": record.status,
+        "summary": record.summary,
+        "pseudonymized": record.pseudonymized,
+        "detail": record.detail,
+    }
 
 
 async def stream_cli(
@@ -313,6 +450,9 @@ async def stream_cli(
     history: list[tuple[str, str]],
     *,
     owner: UUID | None = None,
+    extra_tools: list[ToolDefinition] | None = None,
+    extra_instructions: str | None = None,
+    reported_permission_modes: list[str] | None = None,
 ) -> AsyncGenerator[bytes]:
     """Chat NDJSON: `start` (accepted, with the run id), `text`, `saving`, then `done` or `error`.
 
@@ -328,10 +468,40 @@ async def stream_cli(
     local_prompt = request.text
     started_at = datetime.now(UTC)
     try:
+        effective_level, trusted_connectors = await _resolve_turn_policy(owner, room, request)
+        cli_mode: str | None = None
+        fallback_level: int | None = None
+        from app.services.protected_runtime.doctor import cached_reported_permission_modes
+
+        observed_modes = (
+            reported_permission_modes
+            if reported_permission_modes is not None
+            else cached_reported_permission_modes(request.engine, binary)
+        )
+        has_cli_tools = bool(extra_tools) or request.page_tool
+        if request.engine in {"claude", "codex", "agy"} and observed_modes is not None:
+            # Plain text-only Antigravity (no ACP, no tools) has no tool execution to gate.
+            skip_text_only_agy = (
+                request.engine == "agy" and not observed_modes and not has_cli_tools
+            )
+            if not skip_text_only_agy:
+                resolution = resolve_cli_permission_mode(
+                    request.engine, effective_level, observed_modes
+                )
+                if resolution.blocked:
+                    raise ExternalServiceError(
+                        message=resolution.reason
+                        or "이 실행기에서 선택한 권한 단계를 사용할 수 없습니다."
+                    )
+                effective_level = resolution.effective_level
+                cli_mode = resolution.cli_mode
+                fallback_level = resolution.fallback_level
         async with _input_projection(owner, room, request, history, terms, aliases) as (
             vault,
             prompt,
+            vault_revision,
         ):
+            vault_revision = await _persist_room_vault(owner, room, vault, vault_revision)
             stream = RestoredStream(vault)
             with room_workdir(room) as cwd:
                 runner = _runner(request.engine)
@@ -346,37 +516,161 @@ async def stream_cli(
                     terms=[*terms, *aliases, *aliases.values()],
                 )
                 bind_signal(feed)
-                page_mode: Literal["claude", "codex", "agy"] | None = (
+
+                side_events: asyncio.Queue[bytes] = asyncio.Queue()
+                live_ref: list[LiveInput | None] = [None]
+                deadline_box: list[float] = [asyncio.get_running_loop().time() + _RUN_SECONDS]
+
+                async def _on_activity(record: ToolActivityRecord) -> None:
+                    await side_events.put(
+                        event("tool_activity", activity=_serialize_tool_activity(record))
+                    )
+
+                async def _on_trust(connector_id: str) -> None:
+                    if owner is None:
+                        return
+                    with suppress(SQLAlchemyError):
+                        async with get_db_context() as db:
+                            current = await read_extension_settings(db, owner)
+                            if connector_id not in current.trusted_connectors:
+                                from app.schemas.runtime import ExtensionSettingsUpdate
+
+                                await update_extension_settings(
+                                    db,
+                                    owner,
+                                    ExtensionSettingsUpdate(
+                                        trusted_connectors=[
+                                            *current.trusted_connectors,
+                                            connector_id,
+                                        ]
+                                    ),
+                                )
+
+                async def _request_tool_approval(
+                    prompt_obj: ToolApprovalPrompt,
+                ) -> ToolApprovalResponse:
+                    active_live = live_ref[0]
+                    if active_live is None:
+                        return ToolApprovalResponse(allow=False, reason="승인 채널이 없습니다.")
+                    began = asyncio.get_running_loop().time()
+                    deadline_box[0] += prompt_obj.seconds + 5
+                    vault.keep_alive(deadline_box[0] - began + 30, limit=RUN_VAULT_LIMIT)
+
+                    def _on_timeout(req_id: str) -> None:
+                        side_events.put_nowait(event("tool_request_closed", id=req_id))
+
+                    future = active_live.open_tool_approval(prompt_obj, on_timeout=_on_timeout)
+                    await side_events.put(
+                        event("tool_request", request=_serialize_tool_prompt(prompt_obj))
+                    )
+                    try:
+                        return await future
+                    finally:
+                        spent = asyncio.get_running_loop().time() - began
+                        per_call_wait = _tool_approval_wait.get()
+                        if per_call_wait is not None:
+                            per_call_wait[0] += spent
+                        deadline_box[0] -= max(0.0, prompt_obj.seconds + 5 - spent)
+                        await side_events.put(
+                            event("tool_request_closed", id=prompt_obj.request_id)
+                        )
+
+                gateway = ToolGateway(
+                    vault=vault,
+                    permission_level=effective_level,
+                    trusted_connectors=trusted_connectors,
+                    request_approval=_request_tool_approval,
+                    on_activity=_on_activity,
+                    on_trust_connector=_on_trust,
+                )
+                for tool_def in extra_tools or ():
+                    gateway.register(tool_def)
+
+                include_page_tool = (
+                    request.page_tool and effective_level != PermissionLevel.READ_ONLY
+                )
+                extra_tool_specs = gateway.tool_specs()
+                is_api_engine = request.engine in {"anthropic", "openai", "google"}
+
+                page_mode: PageMode | None = (
                     "claude"
-                    if request.engine == "claude" and request.live_input
-                    else request.engine
-                    if request.engine in {"codex", "agy"} and request.page_tool
+                    if request.engine == "claude" and (request.live_input or extra_tool_specs)
+                    else request.engine  # type: ignore[assignment]
+                    if request.engine in {"codex", "agy"}
+                    and (include_page_tool or extra_tool_specs)
+                    else "api"
+                    if is_api_engine and extra_tool_specs
                     else None
                 )
-                with register_input(owner, room, feed.id, vault, page_mode) as live:
-                    start: dict[str, Any] = {"run": str(feed.id), "engine": request.engine}
+                with register_input(
+                    owner,
+                    room,
+                    feed.id,
+                    vault,
+                    page_mode,
+                    include_page_tool=include_page_tool
+                    or (
+                        request.engine == "claude"
+                        and request.live_input
+                        and effective_level != PermissionLevel.READ_ONLY
+                    ),
+                    extra_tools=extra_tool_specs or None,
+                ) as live:
+                    live_ref[0] = live
+                    start: dict[str, Any] = {
+                        "run": str(feed.id),
+                        "engine": request.engine,
+                        "permission_level": int(effective_level),
+                    }
+                    if fallback_level is not None:
+                        start["fallback_level"] = fallback_level
                     if live is not None and page_mode == "claude":
                         start["followup"] = "queued"
                     if len(prompt.encode()) <= _MAX_INPUT_DISPLAY_BYTES:
                         yield event("start", **start, prepared_input=prompt)
                     else:
                         yield event("start", **start, input_display_limited=True)
-                    deadline = asyncio.get_running_loop().time() + _RUN_SECONDS
+                    deadline_box[0] = asyncio.get_running_loop().time() + _RUN_SECONDS
                     waiting: float | None = None
                     # Approved steps with real values, kept on this device until the call runs.
                     page_steps: dict[str, list[PageAction]] = {}
                     try:
-                        output = (
-                            runner(
+                        if is_api_engine and extra_tool_specs:
+                            output: AsyncGenerator[Any] = stream_api(
+                                request.engine,  # type: ignore[arg-type]
+                                binary,
+                                cwd,
+                                prompt,
+                                request.effort,
+                                model=request.model,
+                                fast=request.fast,
+                                gateway=gateway,
+                                extra_instructions=extra_instructions,
+                            )
+                        elif live is None or live.channel is None:
+                            output = runner(
                                 binary,
                                 cwd,
                                 prompt,
                                 request.effort,
                                 **({"model": request.model} if request.model else {}),
                                 **({"fast": True} if request.fast else {}),
+                                **(
+                                    {"permission_mode": cli_mode}
+                                    if cli_mode is not None
+                                    and request.engine in {"claude", "codex"}
+                                    else {}
+                                ),
                             )
-                            if live is None
-                            else stream_claude_live(
+                        elif isinstance(live.channel, ClaudeContinuation):
+                            # Live Claude uses host-mediated `can_use_tool` ("manual") at levels 2..5
+                            # and keeps read-only ("plan") at level 1 (R2-A #4b).
+                            claude_live_mode = (
+                                cli_mode
+                                if effective_level == PermissionLevel.READ_ONLY
+                                else "manual"
+                            )
+                            output = stream_claude_live(
                                 binary,
                                 cwd,
                                 approved_text=prompt,
@@ -384,9 +678,11 @@ async def stream_cli(
                                 effort=request.effort,
                                 on_status=run_signal,
                                 continuation=live.channel,
+                                permission_mode=claude_live_mode,
+                                extra_system_prompt=extra_instructions,
                             )
-                            if isinstance(live.channel, ClaudeContinuation)
-                            else stream_agy_pages(
+                        elif isinstance(live.channel, AgyPageChannel):
+                            output = stream_agy_pages(
                                 binary,
                                 approved_text=prompt,
                                 model=request.model or CLI_MODELS["agy"],
@@ -394,9 +690,10 @@ async def stream_cli(
                                 channel=live.channel,
                                 state_root=str(settings.sqlite_db_path.parent / "agy-runs"),
                                 on_status=run_signal,
+                                extra_rules=extra_instructions,
                             )
-                            if isinstance(live.channel, AgyPageChannel)
-                            else stream_codex_pages(
+                        else:
+                            output = stream_codex_pages(
                                 binary,
                                 cwd,
                                 approved_text=prompt,
@@ -405,24 +702,121 @@ async def stream_cli(
                                 channel=live.channel,
                                 on_status=run_signal,
                                 fast=request.fast,
+                                permission_mode=cli_mode,
+                                extra_instructions=extra_instructions,
                             )
-                        )
-                        async with aclosing(output) as output:
+
+                        # Use direct generator iteration when no gateway tools are registered so
+                        # client disconnects deliver GeneratorExit directly to the runner stream.
+                        use_merged_pump = bool(extra_tool_specs)
+                        merged: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+                        producer: asyncio.Task[None] | None = None
+                        side_pump: asyncio.Task[None] | None = None
+                        direct_gen: AsyncGenerator[Any] | None = None
+
+                        if use_merged_pump:
+
+                            async def _pump_output() -> None:
+                                try:
+                                    async with aclosing(output) as gen:
+                                        async for item in gen:
+                                            await merged.put(("chunk", item))
+                                except BaseException as exc:
+                                    await merged.put(("exc", exc))
+                                finally:
+                                    await merged.put(("end", None))
+
+                            async def _pump_side() -> None:
+                                while True:
+                                    payload = await side_events.get()
+                                    await merged.put(("raw", payload))
+
+                            producer = asyncio.create_task(_pump_output())
+                            side_pump = asyncio.create_task(_pump_side())
+                        else:
+                            direct_gen = output
+                        tool_tasks: set[asyncio.Task[None]] = set()
+                        try:
                             while True:
-                                # Arm the deadline only while awaiting CLI output.
-                                async with asyncio.timeout_at(deadline):
-                                    chunk = await anext(output, _END)
-                                if chunk is _END:
-                                    break
+                                if use_merged_pump:
+                                    async with asyncio.timeout_at(deadline_box[0]):
+                                        kind_tag, payload = await merged.get()
+                                    if kind_tag == "raw":
+                                        yield payload
+                                        continue
+                                    if kind_tag == "exc":
+                                        raise payload
+                                    if kind_tag == "end":
+                                        while not side_events.empty():
+                                            yield side_events.get_nowait()
+                                        break
+                                    chunk = payload
+                                else:
+                                    assert direct_gen is not None
+                                    async with asyncio.timeout_at(deadline_box[0]):
+                                        try:
+                                            chunk = await direct_gen.__anext__()
+                                        except StopAsyncIteration:
+                                            break
                                 if live is not None:
                                     for closed in live.take_closed_pages():
                                         yield event("page_request_closed", id=closed)
-                                    if waiting is not None and live.channel.page_request is None:
+                                    if (
+                                        waiting is not None
+                                        and live.channel is not None
+                                        and live.channel.page_request is None
+                                    ):
                                         # Give back the part of the approval allowance not used.
                                         now = asyncio.get_running_loop().time()
                                         spent = (live.page_decided_at or now) - waiting
-                                        deadline -= max(0.0, PAGE_APPROVAL_SECONDS + 5 - spent)
+                                        deadline_box[0] -= max(
+                                            0.0, PAGE_APPROVAL_SECONDS + 5 - spent
+                                        )
                                         waiting = None
+                                if (
+                                    isinstance(chunk, GatewayToolCall)
+                                    and live is not None
+                                    and live.channel is not None
+                                ):
+                                    channel_ref = live.channel
+                                    # Pre-allocate tool budget synchronously BEFORE creating the task so the
+                                    # next loop iteration's `timeout_at(deadline_box[0])` immediately sees it.
+                                    began_tool = asyncio.get_running_loop().time()
+                                    budget = float(chunk.seconds or _RUN_SECONDS)
+                                    deadline_box[0] += budget
+                                    vault.keep_alive(
+                                        deadline_box[0] - began_tool + 30,
+                                        limit=RUN_VAULT_LIMIT,
+                                    )
+
+                                    async def _run_gateway_call(
+                                        gw_call: GatewayToolCall = chunk,
+                                        ch: Any = channel_ref,
+                                        started_at: float = began_tool,
+                                        allocated: float = budget,
+                                    ) -> None:
+                                        wait_box = [0.0]
+                                        token = _tool_approval_wait.set(wait_box)
+                                        try:
+                                            ok, text_out = await gateway.execute(
+                                                gw_call.name,
+                                                gw_call.arguments,
+                                                timeout_seconds=gw_call.seconds,
+                                            )
+                                        finally:
+                                            _tool_approval_wait.reset(token)
+                                            now_tool = asyncio.get_running_loop().time()
+                                            pure_exec = max(
+                                                0.0, (now_tool - started_at) - wait_box[0]
+                                            )
+                                            deadline_box[0] -= max(0.0, allocated - pure_exec)
+                                        async with live.lock:
+                                            await ch.tool_result(gw_call, text_out, error=not ok)
+
+                                    task = asyncio.create_task(_run_gateway_call())
+                                    tool_tasks.add(task)
+                                    task.add_done_callback(tool_tasks.discard)
+                                    continue
                                 if isinstance(chunk, ClaudeQuestionCancelled):
                                     yield event("question_cancelled", id=chunk.identifier)
                                     continue
@@ -431,7 +825,11 @@ async def stream_cli(
                                         live.close_page()
                                     yield event("page_request_closed", id=chunk.identifier)
                                     continue
-                                if isinstance(chunk, PageRequest) and live is not None:
+                                if (
+                                    isinstance(chunk, PageRequest)
+                                    and live is not None
+                                    and live.channel is not None
+                                ):
                                     steps = real_actions(
                                         chunk.actions, vault.restore, vault.mentions_token
                                     )
@@ -453,11 +851,25 @@ async def stream_cli(
                                         )
                                         continue
                                     page_steps[chunk.identifier] = steps
+                                    # PD-19: auto-approve token-free, action-free reads at level 5
+                                    # or level 4 when pooka-browser is trusted.
+                                    if not steps and (
+                                        effective_level == PermissionLevel.AUTO_ALL
+                                        or (
+                                            effective_level == PermissionLevel.AUTO_TRUSTED
+                                            and "pooka-browser" in gateway.trusted_connectors
+                                        )
+                                    ):
+                                        async with live.lock:
+                                            await live.channel.decide(chunk, True)
+                                        continue
                                     # The user's decision and the read do not count against the
                                     # run limit; the vault lives as long, within its cap.
-                                    deadline += PAGE_APPROVAL_SECONDS + 5
+                                    deadline_box[0] += PAGE_APPROVAL_SECONDS + 5
                                     waiting = asyncio.get_running_loop().time()
-                                    vault.keep_alive(deadline - waiting + 30, limit=RUN_VAULT_LIMIT)
+                                    vault.keep_alive(
+                                        deadline_box[0] - waiting + 30, limit=RUN_VAULT_LIMIT
+                                    )
                                     live.open_page(chunk, PAGE_APPROVAL_SECONDS)
                                     chosen, installed = await page_browsers(room)
                                     yield event(
@@ -475,6 +887,7 @@ async def stream_cli(
                                 if (
                                     isinstance(chunk, PageRead)
                                     and live is not None
+                                    and live.channel is not None
                                     and owner is not None
                                 ):
                                     began = asyncio.get_running_loop().time()
@@ -499,9 +912,6 @@ async def stream_cli(
                                     )
                                     already: int | None = 0
                                     for _ in range(PAGE_LOGIN_ATTEMPTS):
-                                        # The runner's tool call waits while the user signs in,
-                                        # only as long as the run's vault can still restore output
-                                        # and the runner keeps the call open.
                                         wait = min(
                                             PAGE_LOGIN_SECONDS,
                                             vault.time_left(limit=RUN_VAULT_LIMIT) - 60,
@@ -531,8 +941,6 @@ async def stream_cli(
                                                 "status": "reading",
                                             },
                                         )
-                                        # Steps that already ran are not done twice; the
-                                        # page is read as it is now.
                                         if already == 0:
                                             already = outcome.actions_done
                                         repeat = approved_steps if already == 0 else []
@@ -554,8 +962,10 @@ async def stream_cli(
                                             chunk, outcome.text, error=outcome.error
                                         )
                                     now = asyncio.get_running_loop().time()
-                                    deadline += now - began
-                                    vault.keep_alive(deadline - now + 30, limit=RUN_VAULT_LIMIT)
+                                    deadline_box[0] += now - began
+                                    vault.keep_alive(
+                                        deadline_box[0] - now + 30, limit=RUN_VAULT_LIMIT
+                                    )
                                     track("agent_page_read", result=outcome.event["status"])
                                     yield event("page_read", page=outcome.event)
                                     continue
@@ -594,8 +1004,30 @@ async def stream_cli(
                             if tail:
                                 chunks.append(tail)
                                 yield event("text", tail)
+                        finally:
+                            for task in list(tool_tasks):
+                                task.cancel()
+                            if direct_gen is not None:
+                                with suppress(Exception):
+                                    await direct_gen.aclose()
+                            if side_pump is not None:
+                                side_pump.cancel()
+                            if producer is not None and not producer.done():
+                                producer.cancel()
+                            if producer is not None:
+                                with suppress(asyncio.CancelledError, Exception):
+                                    await producer
+                            if side_pump is not None:
+                                with suppress(asyncio.CancelledError):
+                                    await side_pump
+                            for task in list(tool_tasks):
+                                with suppress(asyncio.CancelledError, Exception):
+                                    await task
                         if live is not None and live.history:
                             local_prompt = "\n\n".join([request.text, *live.history])
+                        vault_revision = await _persist_room_vault(
+                            owner, room, vault, vault_revision
+                        )
                     except LocalCliError as exc:
                         raise ExternalServiceError(message=str(exc) or None) from exc
                     except (GeneratorExit, asyncio.CancelledError):

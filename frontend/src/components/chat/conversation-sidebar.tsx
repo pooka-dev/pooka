@@ -167,6 +167,11 @@ function ConversationItem({
           <span id={descriptionId} className="text-meta text-muted-foreground flex min-w-0 items-center gap-1.5 font-normal empty:hidden">
             {engine && <span className={status ? "sr-only" : "min-w-0 truncate"}>{engine}</span>}
             {status && <span className={cn("min-w-0 truncate", pending && "text-status-warning")}>{status}</span>}
+            {activity?.shared_workspace_name && (
+              <span className="text-muted-foreground/80 ml-auto min-w-0 truncate">
+                · {activity.shared_workspace_name}
+              </span>
+            )}
           </span>
         </button>
       )}

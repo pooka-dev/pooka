@@ -4,7 +4,8 @@ import { useId, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Eraser, Plus } from "lucide-react";
 import { MASKING_PREVIEW_LIMIT } from "@/api/masking-preview";
 import { Button } from "@/components/ui/button";
-import { Notice, fieldClass, hintClass, sectionClass } from "@/components/workbench/shared";
+import { Notice, checkboxClass, fieldClass, hintClass, sectionClass } from "@/components/workbench/shared";
+import { useExtensionSettings, useUpdateExtensionSettings } from "@/domain/runtime/use-extension-settings";
 import { useMaskingPreview } from "@/domain/runtime/use-masking-preview";
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { cn } from "@/lib/utils";
@@ -46,6 +47,9 @@ export function MaskingPlayground({ samples = MASKING_SAMPLES, className }: {
   const id = useId();
   const [text, setText] = useState("");
   const preview = useMaskingPreview();
+  const extSettings = useExtensionSettings();
+  const updateExt = useUpdateExtensionSettings();
+  const pseudonymPreviewEnabled = extSettings.data?.pseudonym_preview_enabled ?? true;
   const result = preview.data;
   const stale = result !== undefined && preview.variables !== text;
 
@@ -75,6 +79,26 @@ export function MaskingPlayground({ samples = MASKING_SAMPLES, className }: {
       <p className={hintClass}>
         {ui("CLI 실행기에 보내기 전 바뀌는 모습을 미리 봅니다. 입력은 이 기기에서만 처리하고 저장하거나 보내지 않습니다.")}
       </p>
+      <div className="border-workspace-divider flex items-start justify-between gap-3 rounded-md border p-3">
+        <div className="grid gap-0.5">
+          <label htmlFor={`${id}-pseudonym-preview`} className="text-body font-medium">
+            {ui("가명 미리보기")}
+          </label>
+          <p className={hintClass}>
+            {ui("실제 값에 마우스를 올리면 AI에게 보낸 가명을 보입니다")}
+          </p>
+        </div>
+        <input
+          id={`${id}-pseudonym-preview`}
+          type="checkbox"
+          className={checkboxClass}
+          checked={pseudonymPreviewEnabled}
+          disabled={updateExt.isPending}
+          onChange={(e) =>
+            updateExt.mutate({ pseudonym_preview_enabled: e.currentTarget.checked })
+          }
+        />
+      </div>
       <form className="space-y-2" onSubmit={submit}>
         <div role="group" aria-label={ui("예시 넣기")} className="flex flex-wrap gap-1">
           {samples.map((sample) => (
@@ -102,7 +126,7 @@ export function MaskingPlayground({ samples = MASKING_SAMPLES, className }: {
           </Button>
         </div>
       </form>
-      <Notice error={preview.error} />
+      <Notice error={preview.error ?? updateExt.error} />
       {result && (
         <div className="space-y-2" aria-live="polite">
           {stale && <p role="status" className={hintClass}>{ui("입력이 바뀌었습니다. 다시 확인하면 결과를 새로 고칩니다.")}</p>}

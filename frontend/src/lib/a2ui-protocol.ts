@@ -120,10 +120,20 @@ export function sanitizeA2uiMessages(messages: A2uiWireMessage[]): A2uiWireMessa
   });
 }
 
-export function workspaceFileUrl(conversationId: string, file: string): string {
-  return `/api/conversations/${encodeURIComponent(conversationId)}/workspace/${encodeURIComponent(file)}`;
+export function workspaceFileUrl(
+  conversationId: string,
+  file: string,
+  section?: "files" | "downloads",
+): string {
+  const base = `/api/conversations/${encodeURIComponent(conversationId)}/workspace/${encodeURIComponent(file)}`;
+  return section ? `${base}?section=${section}` : base;
 }
 
-export function workspacePreviewUrl(conversationId: string, file: string): string {
-  return `${workspaceFileUrl(conversationId, file)}/preview`;
+export function workspacePreviewUrl(
+  conversationId: string,
+  file: string,
+  section?: "files" | "downloads",
+): string {
+  const base = `/api/conversations/${encodeURIComponent(conversationId)}/workspace/${encodeURIComponent(file)}/preview`;
+  return section ? `${base}?section=${section}` : base;
 }

@@ -20,6 +20,7 @@ from app.api.deps import (
 )
 from app.core.exceptions import NotFoundError, ValidationError
 from app.db.models.conversation import Conversation
+from app.db.models.installed_extensions import InstalledExtension
 from app.db.session import get_db_context
 from app.schemas.browser_profile import BrowserProfiles, ProfileChoice, ProfileImport
 from app.schemas.document_tools import DocumentToolList
@@ -36,11 +37,19 @@ from app.schemas.runtime import (
     CliPreferencesUpdate,
     CliTranscriptRead,
     DefaultModelChoice,
+    ExtensionSettingsRead,
+    ExtensionSettingsUpdate,
+    PseudonymEntryRead,
+    RoomPseudonymMapRead,
     TokenUsageList,
     WebSourceRead,
     WebSourceRequest,
 )
 from app.services.analytics import track
+from app.services.artifacts import build_artifact_tools
+from app.services.chat_workspace import default_workspace_root, ensure_chat_workspace
+from app.services.extensions import get_connector_secrets
+from app.services.mcp import build_mcp_gateway_tools
 from app.services.monitoring.browser import open_chrome_profile
 from app.services.monitoring.profiles import BrowserProfileService
 from app.services.protected_runtime import (
@@ -57,12 +66,14 @@ from app.services.protected_runtime import (
     disconnect_api_key,
     discover,
     forget_alias,
+    list_room_pseudonym_entries,
     open_installer,
     preview_masking,
     probe_models,
     read_aliases,
     read_cli_preferences,
     read_default_models,
+    read_extension_settings,
     read_local_model,
     read_priorities,
     recent_cli_turns,
@@ -76,6 +87,7 @@ from app.services.protected_runtime import (
     stream_cli,
     token_usage_totals,
     until_disconnect,
+    update_extension_settings,
     update_priority,
 )
 from app.services.protected_runtime.doctor import RuntimeAccount, account_identity, desktop_release
@@ -93,10 +105,18 @@ from app.services.protected_runtime.live_input import (
     PageDecision,
     PageDecisionReceipt,
     PageLogin,
+    ToolDecision,
+    ToolDecisionReceipt,
     find_input,
 )
 from app.services.protected_runtime.runner_accounts import ACCOUNT_ID, AccountEngine
 from app.services.protected_runtime.runner_usage import RunnerUsage, UsageEngine, read_usage
+from app.services.skills import (
+    SkillInfo,
+    build_builtin_tools,
+    build_skill_catalog_instructions,
+    list_bundled_skills,
+)
 from app.services.web_reading import WebReadingService
 from pipeline.runtime import block_folder, unblock_folder
 from pipeline.schedule_intent import is_one_time_reminder, looks_like_schedule
@@ -438,6 +458,107 @@ async def room_token_usage(
     return TokenUsageList(items=items, total=len(items))
 
 
+class SkillItemRead(BaseModel):
+    id: str
+    name: str
+    description: str
+    source: str
+    source_path: str | None = None
+    enabled: bool
+    status: str
+    toggle_readonly: bool
+    requires_tool: str | None = None
+
+
+class SkillListRead(BaseModel):
+    items: list[SkillItemRead]
+    enabled_count: int
+
+
+@router.get("/skills", response_model=SkillListRead)
+async def list_skills(user: CurrentUser, db: DBSession) -> Any:
+    from pathlib import Path as _Path
+
+    from sqlalchemy import select
+
+    from app.services.protected_runtime.agent_pages import installed_page_browsers
+
+    ext = await read_extension_settings(db, user.id)
+    browser_installed = bool(installed_page_browsers())
+    skills = list_bundled_skills(
+        disabled_extensions=set(ext.disabled_extensions),
+        browser_installed=browser_installed,
+    )
+    user_rows = (
+        (
+            await db.execute(
+                select(InstalledExtension).where(
+                    InstalledExtension.user_id == user.id,
+                    InstalledExtension.kind == "skill",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for row in user_rows:
+        if row.source_path and _Path(row.source_path).is_file():
+            skills.append(
+                SkillInfo(
+                    id=row.slug,
+                    name=row.name,
+                    description=row.description,
+                    source="imported" if row.source != "discovered" else "discovered",
+                    source_path=row.source_path,
+                    enabled=row.enabled,
+                    status="available" if row.enabled else "disabled",
+                    toggle_readonly=False,
+                    requires_tool=None,
+                    body_path=_Path(row.source_path),
+                )
+            )
+    items = [
+        SkillItemRead(
+            id=s.id,
+            name=s.name,
+            description=s.description,
+            source=s.source,
+            source_path=s.source_path,
+            enabled=s.enabled,
+            status=s.status,
+            toggle_readonly=s.toggle_readonly,
+            requires_tool=s.requires_tool,
+        )
+        for s in skills
+    ]
+    return SkillListRead(items=items, enabled_count=sum(1 for i in items if i.enabled))
+
+
+@router.get("/extension-settings", response_model=ExtensionSettingsRead)
+async def extension_settings(user: CurrentUser, db: DBSession) -> Any:
+    return await read_extension_settings(db, user.id)
+
+
+@router.put("/extension-settings", response_model=ExtensionSettingsRead)
+async def edit_extension_settings(
+    body: ExtensionSettingsUpdate, user: CurrentUser, db: DBWriteSession
+) -> Any:
+    return await update_extension_settings(db, user.id, body)
+
+
+@router.get("/rooms/{room}/pseudonym-map", response_model=RoomPseudonymMapRead)
+async def room_pseudonym_map(
+    room: UUID, user: CurrentUser, db: DBSession, conversations: ConversationSvc
+) -> Any:
+    await _owner(room, user, conversations)
+    ext_settings = await read_extension_settings(db, user.id)
+    raw_entries = await list_room_pseudonym_entries(db, room=room)
+    return RoomPseudonymMapRead(
+        enabled=ext_settings.pseudonym_preview_enabled,
+        entries=[PseudonymEntryRead(**item) for item in raw_entries],
+    )
+
+
 @router.put("/rooms/{room}/cli-preferences", response_model=CliPreferencesRead)
 async def edit_cli_preferences(
     room: UUID,
@@ -492,7 +613,9 @@ async def cli_input_plan(
 async def cli_chat(
     room: UUID, body: CliRequest, user: CurrentUser, db: DBSession, conversations: ConversationSvc
 ) -> StreamingResponse:
-    await _owner(room, user, conversations)
+    conv = await conversations.get_conversation(room, user_id=user.id)
+    if conv.user_id != user.id:
+        raise NotFoundError(message="Conversation not found")
     if body.selection is None:
         _check_schedule_request(body.text, allow_schedule_text=body.allow_schedule_text)
     binary = await check_cli(body)
@@ -502,8 +625,215 @@ async def cli_chat(
         if body.include_recent and body.selection is None
         else []
     )
+    ext = await read_extension_settings(db, user.id)
+    disabled = set(ext.disabled_extensions)
+    # Spec Review Rule 2: omit read_web_page if bundled browser is missing or disabled.
+    from app.services.protected_runtime.agent_pages import (
+        address_problem,
+        installed_page_browsers,
+        read_for_agent,
+        real_actions,
+    )
+    from app.services.protected_runtime.doctor import cached_reported_permission_modes
+    from app.services.tool_gateway import PermissionLevel, ToolDefinition
+    from pipeline.runtime.cli import page_actions
+
+    installed_browsers = installed_page_browsers()
+    browser_installed = bool(installed_browsers)
+    if (not browser_installed or "pooka-browser" in disabled) and body.page_tool:
+        body = body.model_copy(update={"page_tool": False})
+
+    is_api_engine = body.engine in {"anthropic", "openai", "google"}
+    # Only attach multi-tool gateway on CLI runners when the caller opted into live/page/skills
+    # (prevents forcing stream-json live protocol on plain single-shot CLI callers).
+    use_gateway = is_api_engine or body.live_input or body.page_tool or bool(body.skill_ids)
+
+    from pathlib import Path as _Path
+
+    from sqlalchemy import select
+
+    skills = list_bundled_skills(disabled_extensions=disabled, browser_installed=browser_installed)
+    user_ext_rows = (
+        (
+            await db.execute(
+                select(InstalledExtension).where(
+                    InstalledExtension.user_id == user.id,
+                    InstalledExtension.enabled.is_(True),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for row in user_ext_rows:
+        if row.kind == "skill" and row.source_path and _Path(row.source_path).is_file():
+            skills.append(
+                SkillInfo(
+                    id=row.slug,
+                    name=row.name,
+                    description=row.description,
+                    source="imported",
+                    source_path=row.source_path,
+                    enabled=True,
+                    status="available",
+                    toggle_readonly=False,
+                    requires_tool=None,
+                    body_path=_Path(row.source_path),
+                )
+            )
+    enabled_skills = [s for s in skills if s.enabled]
+
+    ws_dir = None
+    extra_tools: list[ToolDefinition] = []
+    if use_gateway:
+        if conv.workspace_path or body.skill_ids or enabled_skills:
+            def_root = default_workspace_root(ext.default_workspace_path)
+            ws_dir, _ = ensure_chat_workspace(
+                room=room,
+                title=conv.title,
+                configured_workspace=conv.workspace_path,
+                is_custom=conv.workspace_is_custom,
+                default_root=def_root,
+            )
+            # Persist workspace_path on first creation so artifact LRU protection & delete cleanup see it (R2-A #8).
+            if conv.workspace_path != str(ws_dir):
+                from app.db.session import get_db_context
+
+                try:
+                    async with get_db_context() as wdb:
+                        wconv = await wdb.get(Conversation, room)
+                        if wconv is not None and not wconv.workspace_path:
+                            wconv.workspace_path = str(ws_dir)
+                except Exception:
+                    pass
+        extra_tools = build_builtin_tools(
+            workspace_dir=ws_dir, enabled_skills=enabled_skills, room=room
+        )
+        extra_tools.extend(build_artifact_tools(room=room, workspace_dir=ws_dir))
+        # PD-08 / A11 / R2-A #3: expose read_web_page on API-key runners with full URL + action validation.
+        if is_api_engine and browser_installed and "pooka-browser" not in disabled:
+
+            async def _api_read_web_page(args: dict[str, Any]) -> str:
+                url = str(args.get("url") or "").strip()
+                if not url:
+                    raise ValueError("읽을 웹 주소(url)가 필요합니다.")
+                url_err = address_problem(url)
+                if url_err is not None:
+                    raise ValueError(url_err)
+                raw_actions = args.get("actions")
+                validated_steps = None
+                if raw_actions is not None:
+                    parsed_actions = page_actions(raw_actions)
+                    if isinstance(parsed_actions, str):
+                        raise ValueError(parsed_actions)
+                    checked = real_actions(parsed_actions, lambda s: s, lambda _: False)
+                    if isinstance(checked, str):
+                        raise ValueError(checked)
+                    validated_steps = checked
+
+                async def _identity_mask(text: str) -> str:
+                    return text
+
+                outcome = await read_for_agent(
+                    f"api-page-{room.hex[:8]}",
+                    user.id,
+                    room,
+                    url,
+                    _identity_mask,
+                    actions=validated_steps,
+                )
+                if outcome.error:
+                    raise ValueError(outcome.text)
+                return outcome.text
+
+            extra_tools.append(
+                ToolDefinition(
+                    name="read_web_page",
+                    description="사용자의 로컬 브라우저로 웹 페이지를 열어 텍스트를 읽습니다.",
+                    input_schema={
+                        "type": "object",
+                        "properties": {
+                            "url": {"type": "string", "description": "읽을 HTTPS 웹 주소"},
+                            "actions": {"type": "array", "items": {"type": "object"}},
+                        },
+                        "required": ["url"],
+                    },
+                    kind="browser",
+                    connector_id="pooka-browser",
+                    connector_name="POOKA 브라우저",
+                    handler=_api_read_web_page,
+                )
+            )
+        prefs_for_level = await read_cli_preferences(db, room)
+        turn_level = PermissionLevel.coerce(
+            body.permission_level
+            or (prefs_for_level.permission_level if prefs_for_level is not None else None)
+            or ext.default_permission_level,
+            default=3,
+        )
+        for row in user_ext_rows:
+            if row.kind != "connector" or not row.transport:
+                continue
+            tools_meta = json.loads(row.tools_json or "[]")
+            cmd = json.loads(row.command_json) if row.command_json else None
+            secrets_map = get_connector_secrets(row.slug, user_id=user.id)
+            if not tools_meta and turn_level != PermissionLevel.READ_ONLY:
+                # Lazy tools/list probe (never spawns stdio at Level 1 READ_ONLY, forwards Bearer auth; R2-A #7).
+                from app.services.mcp import probe_http_mcp, probe_stdio_mcp
+
+                required_env = json.loads(row.env_keys_json or "[]")
+                if not any(not secrets_map.get(k) for k in required_env):
+                    try:
+                        if row.transport == "stdio" and cmd:
+                            probe_res = await probe_stdio_mcp(cmd, extra_secrets=secrets_map)
+                        elif row.endpoint_url:
+                            bearer = secrets_map.get("BEARER_TOKEN") or secrets_map.get("API_KEY")
+                            auth_h = {"Authorization": f"Bearer {bearer}"} if bearer else None
+                            probe_res = await probe_http_mcp(row.endpoint_url, auth_headers=auth_h)
+                        else:
+                            probe_res = None
+                        if (
+                            probe_res is not None
+                            and probe_res.auth_state == "ready"
+                            and probe_res.tools
+                        ):
+                            tools_meta = list(probe_res.tools)
+                            row.tools_json = json.dumps(tools_meta, ensure_ascii=False)
+                            row.auth_state = "ready"
+                    except Exception:
+                        continue
+            if not tools_meta:
+                continue
+            extra_tools.extend(
+                build_mcp_gateway_tools(
+                    connector_slug=row.slug,
+                    connector_name=row.name,
+                    transport=row.transport,
+                    endpoint_url=row.endpoint_url,
+                    command=cmd,
+                    tools_meta=tools_meta,
+                    secrets=secrets_map,
+                )
+            )
+    extra_instructions = (
+        build_skill_catalog_instructions(enabled_skills, pinned_skill_ids=body.skill_ids)
+        if use_gateway
+        else None
+    )
+    reported_modes = cached_reported_permission_modes(body.engine, binary)
     return _CliStream(
-        stream_cli(room, body, binary, terms, aliases, history, owner=user.id),
+        stream_cli(
+            room,
+            body,
+            binary,
+            terms,
+            aliases,
+            history,
+            owner=user.id,
+            extra_tools=extra_tools or None,
+            extra_instructions=extra_instructions or None,
+            reported_permission_modes=reported_modes,
+        ),
         media_type="application/x-ndjson",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )
@@ -562,6 +892,18 @@ async def cli_page_decision(
 ) -> Any:
     await _owner(room, user, conversations)
     return await find_input(user.id, room, run).decide_page(body)
+
+
+@router.post("/rooms/{room}/cli-runs/{run}/tool-requests", response_model=ToolDecisionReceipt)
+async def cli_tool_decision(
+    room: UUID,
+    run: UUID,
+    body: ToolDecision,
+    user: CurrentUser,
+    conversations: ConversationSvc,
+) -> Any:
+    await _owner(room, user, conversations)
+    return find_input(user.id, room, run).decide_tool(body)
 
 
 @router.post("/rooms/{room}/cli-runs/{run}/page-logins", response_model=PageDecisionReceipt)
