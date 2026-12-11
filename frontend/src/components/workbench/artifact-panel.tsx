@@ -3,8 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Code2,
   Download,
   ExternalLink,
+  Play,
   GitCompare,
   Pencil,
   RotateCcw,
@@ -27,6 +29,9 @@ import type { PermissionLevel } from "@/lib/cli-chat-preferences";
 import { hasDesktopFolderBridge, openDesktopFolder } from "@/lib/desktop-folders";
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useAuthStore } from "@/stores";
+import { useArtifactPanelStore } from "@/stores/artifact-panel-store";
+import { prepareReactArtifact } from "@/lib/artifact-runtime";
+import { ScriptArtifactView } from "./script-artifact-view";
 
 const STRICT_OFFLINE_CSP =
   '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:;">';
@@ -87,6 +92,8 @@ export function ArtifactPanel({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
+  const [showSource, setShowSource] = useState(false);
+  const runsScripts = artifact.kind === "html" || artifact.kind === "react";
   const [exportToast, setExportToast] = useState<{ filename: string; folder: string } | null>(
     null,
   );
@@ -94,6 +101,10 @@ export function ArtifactPanel({
   useEffect(() => {
     setSelectedVersion(artifact.current_version);
   }, [artifact.id, artifact.current_version]);
+
+  useEffect(() => {
+    setShowSource(false);
+  }, [artifact.id, selectedVersion]);
 
   const versionQuery = useQuery({
     queryKey: ["workbench", userId, "artifact-version", room, artifact.id, selectedVersion],
@@ -109,7 +120,8 @@ export function ArtifactPanel({
     return earlier[0]?.version ?? null;
   }, [artifact.versions, selectedVersion]);
 
-  const isRenderedCompare = artifact.kind === "html" || artifact.kind === "svg";
+  const isRenderedCompare =
+    artifact.kind === "html" || artifact.kind === "svg" || artifact.kind === "react";
 
   const prevVersionQuery = useQuery({
     queryKey: ["workbench", userId, "artifact-version", room, artifact.id, previousVersion],
@@ -153,8 +165,19 @@ export function ArtifactPanel({
   });
 
   const exportMut = useMutation({
-    mutationFn: (format?: string) =>
-      exportArtifact(room, artifact.id, { version: selectedVersion, format }),
+    mutationFn: async (format?: string) => {
+      if (artifact.kind === "react" && (format ?? artifact.export_formats[0]) === "html") {
+        // The app builds the offline single file with the bundled runtime (PD-65).
+        const prepared = content === null ? null : await prepareReactArtifact(content, true);
+        if (!prepared?.ok) throw new Error(ui("결과물 실행 도구를 불러오지 못했습니다"));
+        return exportArtifact(room, artifact.id, {
+          version: selectedVersion,
+          format: "html",
+          rendered_html: prepared.document,
+        });
+      }
+      return exportArtifact(room, artifact.id, { version: selectedVersion, format });
+    },
     onSuccess: (res) => {
       setExportToast({ filename: res.filename, folder: res.folder });
       void queryClient.invalidateQueries({
@@ -203,7 +226,7 @@ export function ArtifactPanel({
     !evicted &&
     !tooLarge &&
     content !== null &&
-    ["markdown", "html", "mermaid", "svg", "text"].includes(artifact.kind);
+    ["markdown", "html", "mermaid", "svg", "react", "text"].includes(artifact.kind);
 
   const canCompare = previousVersion !== null && !evicted;
   const activeError =
@@ -211,6 +234,7 @@ export function ArtifactPanel({
 
   return (
     <aside
+      data-artifact-panel
       aria-label={`${ui("결과물")}: ${artifact.title}`}
       className="border-workspace-divider bg-card flex h-full min-h-0 flex-col border-l"
     >
@@ -274,6 +298,23 @@ export function ArtifactPanel({
             >
               <Pencil aria-hidden="true" className="size-3.5" />
               {ui("편집")}
+            </Button>
+          )}
+
+          {runsScripts && !editing && !comparing && content !== null && (
+            <Button
+              type="button"
+              size="compact"
+              variant="ghost"
+              aria-pressed={showSource}
+              onClick={() => setShowSource((on) => !on)}
+            >
+              {showSource ? (
+                <Play aria-hidden="true" className="size-3.5" />
+              ) : (
+                <Code2 aria-hidden="true" className="size-3.5" />
+              )}
+              {showSource ? ui("실행 화면") : ui("원문 보기")}
             </Button>
           )}
 
@@ -411,29 +452,45 @@ export function ArtifactPanel({
           <div className="grid h-full min-h-72 grid-cols-1 gap-3 md:grid-cols-2">
             <div className="flex min-h-0 flex-col gap-1">
               <span className="text-meta text-muted-foreground">v{previousVersion}</span>
-              <iframe
-                title={`${artifact.title} v${previousVersion}`}
-                sandbox=""
-                srcDoc={
-                  artifact.kind === "svg"
-                    ? buildSandboxedSvgSrcDoc(prevVersionQuery.data?.content ?? "")
-                    : buildSandboxedHtmlSrcDoc(prevVersionQuery.data?.content ?? "")
-                }
-                className="min-h-64 w-full flex-1 rounded-md border bg-white"
-              />
+              {artifact.kind === "svg" ? (
+                <iframe
+                  title={`${artifact.title} v${previousVersion}`}
+                  sandbox=""
+                  srcDoc={buildSandboxedSvgSrcDoc(prevVersionQuery.data?.content ?? "")}
+                  className="min-h-64 w-full flex-1 rounded-md border bg-white"
+                />
+              ) : (
+                <ScriptArtifactView
+                  kind={artifact.kind === "react" ? "react" : "html"}
+                  source={prevVersionQuery.data?.content ?? ""}
+                  title={`${artifact.title} v${previousVersion}`}
+                  canFix={false}
+                  onFix={() => undefined}
+                  onViewSource={() => setComparing(false)}
+                  className="min-h-64 w-full flex-1 rounded-md border bg-white"
+                />
+              )}
             </div>
             <div className="flex min-h-0 flex-col gap-1">
               <span className="text-meta text-muted-foreground">v{selectedVersion}</span>
-              <iframe
-                title={`${artifact.title} v${selectedVersion}`}
-                sandbox=""
-                srcDoc={
-                  artifact.kind === "svg"
-                    ? buildSandboxedSvgSrcDoc(content ?? "")
-                    : buildSandboxedHtmlSrcDoc(content ?? "")
-                }
-                className="min-h-64 w-full flex-1 rounded-md border bg-white"
-              />
+              {artifact.kind === "svg" ? (
+                <iframe
+                  title={`${artifact.title} v${selectedVersion}`}
+                  sandbox=""
+                  srcDoc={buildSandboxedSvgSrcDoc(content ?? "")}
+                  className="min-h-64 w-full flex-1 rounded-md border bg-white"
+                />
+              ) : (
+                <ScriptArtifactView
+                  kind={artifact.kind === "react" ? "react" : "html"}
+                  source={content ?? ""}
+                  title={`${artifact.title} v${selectedVersion}`}
+                  canFix={false}
+                  onFix={() => undefined}
+                  onViewSource={() => setComparing(false)}
+                  className="min-h-64 w-full flex-1 rounded-md border bg-white"
+                />
+              )}
             </div>
           </div>
         ) : comparing && diffQuery.data ? (
@@ -460,12 +517,20 @@ export function ArtifactPanel({
             onChange={(e) => setDraft(e.target.value)}
             className="border-input bg-background text-body h-full min-h-64 w-full resize-none rounded-md border p-3 font-mono"
           />
-        ) : artifact.kind === "html" && content !== null ? (
-          <iframe
+        ) : runsScripts && content !== null && !showSource ? (
+          <ScriptArtifactView
+            kind={artifact.kind === "react" ? "react" : "html"}
+            source={content}
             title={artifact.title}
-            sandbox=""
-            srcDoc={buildSandboxedHtmlSrcDoc(content)}
-            className="h-full min-h-72 w-full rounded-md border bg-white"
+            canFix={permissionLevel !== 1}
+            onFix={(reason) =>
+              useArtifactPanelStore
+                .getState()
+                .requestFix(
+                  ui("결과물 '{0}' v{1}을 고쳐 줘: {2}", [artifact.title, selectedVersion, reason]),
+                )
+            }
+            onViewSource={() => setShowSource(true)}
           />
         ) : artifact.kind === "svg" && content !== null ? (
           <iframe

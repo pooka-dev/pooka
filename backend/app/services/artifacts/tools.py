@@ -110,14 +110,24 @@ def build_artifact_tools(*, room: UUID, workspace_dir: Path | None) -> list[Tool
         tools.append(
             ToolDefinition(
                 name="create_artifact",
-                description="Create or update a versioned artifact (html, markdown, mermaid, svg, text) shown in the right panel.",
+                description=(
+                    "Create or update a versioned artifact (html, markdown, mermaid, svg, react, text) "
+                    "shown in the right panel. html and react artifacts run their scripts in an "
+                    "isolated offline frame: no network requests, no external scripts or libraries, "
+                    "no browser storage, alert/confirm/prompt, pop-ups, form submission or navigation. "
+                    "A react artifact is one JSX file whose default export is a single component; it "
+                    "may import only from 'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', "
+                    "'recharts' (charts) and 'lucide-react' (icons), and may use Tailwind CSS utility "
+                    "classes in className without importing anything. A new version in another kind "
+                    "becomes a new artifact."
+                ),
                 input_schema={
                     "type": "object",
                     "properties": {
                         "title": {"type": "string", "description": "Artifact display title"},
                         "kind": {
                             "type": "string",
-                            "enum": ["html", "markdown", "mermaid", "svg", "text"],
+                            "enum": ["html", "markdown", "mermaid", "svg", "react", "text"],
                         },
                         "content": {"type": "string", "description": "Full artifact source text"},
                         "artifact_id": {

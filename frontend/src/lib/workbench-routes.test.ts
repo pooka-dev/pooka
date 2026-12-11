@@ -71,10 +71,10 @@ describe("authenticated workbench forwarding", () => {
       expect(workbenchBackendPath("DELETE", [...base.split("/"), "0123456789ABCDEF"])).toBeUndefined();
     }
     expect(workbenchBackendPath("GET", ["runtime", "runner-accounts", "agy"])).toBeUndefined();
-    for (const engine of ["claude", "agy"]) {
+    for (const engine of ["claude", "codex", "agy"]) {
       expect(workbenchBackendPath("GET", ["runtime", "runner-usage", engine])).toBe(api("runtime/runner-usage/" + engine));
     }
-    expect(workbenchBackendPath("GET", ["runtime", "runner-usage", "codex"])).toBeUndefined();
+    expect(workbenchBackendPath("GET", ["runtime", "runner-usage", "openai"])).toBeUndefined();
     expect(workbenchBackendPath("POST", ["runtime", "cli-accounts", "codex", "install"])).toBe(
       api("runtime/cli-accounts/codex/install"),
     );
@@ -86,6 +86,7 @@ describe("authenticated workbench forwarding", () => {
     expect(workbenchBackendPath("GET", ["analytics"])).toBe("/api/v1/analytics");
     expect(workbenchBackendPath("PUT", ["analytics"])).toBe("/api/v1/analytics");
     expect(workbenchBackendPath("POST", ["analytics", "page-views"])).toBe("/api/v1/analytics/page-views");
+    expect(workbenchBackendPath("POST", ["analytics", "scope-notice"])).toBe("/api/v1/analytics/scope-notice");
     expect(workbenchBackendPath("DELETE", ["analytics"])).toBeUndefined();
   });
   it("exposes room schedule posts read-only", () => {
@@ -124,7 +125,10 @@ describe("authenticated workbench forwarding", () => {
     expect(workbenchBackendPath("GET", ["runtime", "runner-usage", "claude"])).toBe(
       "/api/v1/runtime/runner-usage/claude",
     );
-    expect(workbenchBackendPath("GET", ["runtime", "runner-usage", "codex"])).toBeUndefined();
+    expect(workbenchBackendPath("GET", ["runtime", "runner-usage", "codex"])).toBe(
+      "/api/v1/runtime/runner-usage/codex",
+    );
+    expect(workbenchBackendPath("GET", ["runtime", "runner-usage", "openai"])).toBeUndefined();
     expect(workbenchBackendPath("PUT", ["runtime", "default-models", "anthropic"])).toBe(
       "/api/v1/runtime/default-models/anthropic",
     );

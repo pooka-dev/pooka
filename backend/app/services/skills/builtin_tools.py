@@ -1,5 +1,6 @@
 """Built-in POOKA local gateway tools (Phase 1: load_skill, workspace_*, office, kordoc)."""
 
+import asyncio
 import json
 import shutil
 from datetime import UTC, datetime
@@ -9,6 +10,7 @@ from uuid import UUID
 
 from app.core.config import settings
 from app.services.chat_workspace import (
+    folder_lock,
     record_backup_origin,
     record_chat_owned_file,
     unique_backup_path,
@@ -144,6 +146,10 @@ def build_builtin_tools(
             return data.decode("utf-8", errors="replace")
 
         async def _workspace_write(args: dict[str, Any]) -> str:
+            # File and marker writes wait on the shared-folder lock; keep them off the event loop.
+            return await asyncio.to_thread(_workspace_write_sync, args)
+
+        def _workspace_write_sync(args: dict[str, Any]) -> str:
             rel = str(args.get("path") or "").strip()
             content = args.get("content")
             if not isinstance(content, str):
@@ -155,20 +161,26 @@ def build_builtin_tools(
             safe_workspace_name(target.name)
             replaced = False
             backup_rel = None
-            if target.exists():
-                if target.is_dir() or target.is_symlink():
-                    raise ValueError("폴더나 심볼릭 링크는 덮어쓸 수 없습니다.")
-                backup = _backup_existing_file(workspace_dir, target)
-                backup_rel = str(backup.relative_to(workspace_dir))
-                record_backup_origin(
-                    workspace_dir, backup, target.relative_to(workspace_dir.resolve()).as_posix()
-                )
-                replaced = True
-            target.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                target.write_bytes(encoded)
-            except PermissionError:
-                raise ValueError("파일이 다른 프로그램에서 열려 있어 바꿀 수 없습니다") from None
+            # Back up and replace as one step so two writers cannot share a backup name.
+            with folder_lock(workspace_dir):
+                if target.exists():
+                    if target.is_dir() or target.is_symlink():
+                        raise ValueError("폴더나 심볼릭 링크는 덮어쓸 수 없습니다.")
+                    backup = _backup_existing_file(workspace_dir, target)
+                    backup_rel = str(backup.relative_to(workspace_dir))
+                    record_backup_origin(
+                        workspace_dir,
+                        backup,
+                        target.relative_to(workspace_dir.resolve()).as_posix(),
+                    )
+                    replaced = True
+                target.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    target.write_bytes(encoded)
+                except PermissionError:
+                    raise ValueError(
+                        "파일이 다른 프로그램에서 열려 있어 바꿀 수 없습니다"
+                    ) from None
             rel_written = target.relative_to(workspace_dir.resolve())
             if room is not None and rel_written.parts and rel_written.parts[0] == "files":
                 sub_rel = "/".join(rel_written.parts[1:])

@@ -1,5 +1,6 @@
 """Chat workspace management API routes (Phase 1: F10, F11, PD-22, PD-28)."""
 
+import asyncio
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -13,6 +14,7 @@ from app.core.exceptions import BadRequestError, NotFoundError
 from app.db.models.artifacts import Artifact, ArtifactVersion
 from app.db.models.conversation import Conversation
 from app.schemas.runtime import ALLOWED_FILES_LIMIT_BYTES, ExtensionSettingsUpdate
+from app.services.analytics import track
 from app.services.chat_workspace import (
     default_workspace_root,
     enforce_files_lru_limit,
@@ -230,6 +232,9 @@ async def update_default_workspace(
                 rel = conv_path.relative_to(old_resolved)
                 conv.workspace_path = str(candidate / rel)
         new_path_str = str(candidate)
+        root_changed = candidate.resolve() != old_root.resolve()
+    else:
+        root_changed = False
 
     updated_ext = await update_extension_settings(
         db,
@@ -239,6 +244,8 @@ async def update_default_workspace(
             files_limit_bytes=body.files_limit_bytes,
         ),
     )
+    if root_changed:
+        track("workspace_folder_chosen", target="default_root")
     new_root = default_workspace_root(updated_ext.default_workspace_path)
     roots = await _user_workspace_paths(db, user.id, new_root)
     protected = await _protected_artifact_paths(db, user.id)
@@ -317,7 +324,8 @@ async def get_chat_workspace(
     conv = await _load_owned_conversation(room, user, conversations)
     ext = await read_extension_settings(db, user.id)
     def_root = default_workspace_root(ext.default_workspace_path)
-    ws_path, fell_back = ensure_chat_workspace(
+    ws_path, fell_back = await asyncio.to_thread(
+        ensure_chat_workspace,
         room=room,
         title=conv.title,
         configured_workspace=conv.workspace_path,
@@ -364,7 +372,8 @@ async def change_chat_workspace(
     old_ws = Path(previous_path) if previous_path else None
 
     if body.use_default or not body.path:
-        target, _ = ensure_chat_workspace(
+        target, _ = await asyncio.to_thread(
+            ensure_chat_workspace,
             room=room,
             title=conv.title,
             configured_workspace=None,
@@ -382,7 +391,8 @@ async def change_chat_workspace(
             )
         new_is_custom = True
 
-    resolved, was_shared = switch_chat_workspace(
+    resolved, was_shared = await asyncio.to_thread(
+        switch_chat_workspace,
         room=room,
         title=conv.title,
         old_workspace=old_ws,
@@ -394,6 +404,11 @@ async def change_chat_workspace(
     conv.workspace_path = str(resolved)
     conv.workspace_is_custom = new_is_custom
     await db.flush()
+    if previous_path is None or Path(previous_path).resolve() != Path(resolved).resolve():
+        track(
+            "workspace_folder_chosen",
+            target="chat_custom" if new_is_custom else "chat_default",
+        )
 
     shared_count = await _count_shared(db, user.id, str(resolved))
     sections = list_workspace_sections(resolved)
@@ -428,5 +443,7 @@ async def restore_workspace_backup(
     conv = await _load_owned_conversation(room, user, conversations)
     if not conv.workspace_path:
         raise NotFoundError(message="워크스페이스를 찾을 수 없습니다.")
-    restored = restore_backup_file(Path(conv.workspace_path), body.backup_name, body.target_path)
+    restored = await asyncio.to_thread(
+        restore_backup_file, Path(conv.workspace_path), body.backup_name, body.target_path
+    )
     return {"restored": str(restored)}

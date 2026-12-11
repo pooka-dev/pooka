@@ -1,5 +1,6 @@
 """Conversation artifacts API routes (Phase 2, F2)."""
 
+import asyncio
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -9,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.deps import ConversationSvc, CurrentUser, DBSession, DBWriteSession
 from app.core.exceptions import NotFoundError
+from app.services.analytics import track
 from app.services.artifacts import (
     diff_artifact_versions,
     export_artifact_to_downloads,
@@ -73,6 +75,8 @@ class ArtifactExportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: int | None = Field(default=None, ge=1)
     format: str | None = Field(default=None, max_length=16)
+    # The single-file HTML the app built for a React artifact (PD-65); ignored for other kinds.
+    rendered_html: str | None = Field(default=None, max_length=16 * 1024 * 1024)
 
 
 class ArtifactExportRead(BaseModel):
@@ -108,7 +112,8 @@ async def _room_ws(room: UUID, user: CurrentUser, db: Any, conversations: Conver
         raise NotFoundError(message="Conversation not found")
     ext = await read_extension_settings(db, user.id)
     def_root = default_workspace_root(ext.default_workspace_path)
-    ws, fell_back = ensure_chat_workspace(
+    ws, fell_back = await asyncio.to_thread(
+        ensure_chat_workspace,
         room=room,
         title=conv.title,
         configured_workspace=conv.workspace_path,
@@ -233,8 +238,14 @@ async def export_artifact(
     art = await get_room_artifact(db, room=room, artifact_id=artifact_id)
     ver_num = body.version or art.current_version
     dest, filename = await export_artifact_to_downloads(
-        db, workspace=ws, artifact=art, version_num=ver_num, fmt=body.format
+        db,
+        workspace=ws,
+        artifact=art,
+        version_num=ver_num,
+        fmt=body.format,
+        rendered=body.rendered_html.encode("utf-8") if body.rendered_html is not None else None,
     )
+    track("artifact_exported", format=dest.suffix.lstrip(".").lower())
     return ArtifactExportRead(
         filename=filename,
         path=str(dest),

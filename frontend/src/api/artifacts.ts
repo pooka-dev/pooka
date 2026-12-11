@@ -84,7 +84,7 @@ export function saveArtifactEdit(room: string, artifactId: string, content: stri
 export function exportArtifact(
   room: string,
   artifactId: string,
-  body: { version?: number; format?: string } = {},
+  body: { version?: number; format?: string; rendered_html?: string } = {},
 ) {
   return apiClient.post<ArtifactExportResult>(
     `/workbench/conversations/${encodeURIComponent(room)}/artifacts/${encodeURIComponent(artifactId)}/export`,

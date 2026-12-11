@@ -33,7 +33,6 @@ from app.services.chat_workspace import (
     default_workspace_root,
     ensure_chat_workspace,
     read_chat_context_summary,
-    room_lock,
 )
 from app.services.protected_runtime import runner_accounts
 from app.services.protected_runtime.agent_pages import (
@@ -460,6 +459,8 @@ def _serialize_tool_activity(record: ToolActivityRecord) -> dict[str, Any]:
 
 # Rooms with a reply in progress; a chat rename waits for the reply to finish (PD-45).
 _RUNNING_ROOMS: Counter[UUID] = Counter()
+# Separate from the chat lock: file work holds that lock while it waits for a shared folder.
+_RUNNING_LOCK = threading.Lock()
 
 
 def room_running(room: UUID) -> bool:
@@ -467,7 +468,7 @@ def room_running(room: UUID) -> bool:
 
 
 def _release_room(room: UUID) -> None:
-    with room_lock(room):
+    with _RUNNING_LOCK:
         if _RUNNING_ROOMS[room] > 0:
             _RUNNING_ROOMS[room] -= 1
         if _RUNNING_ROOMS[room] <= 0:
@@ -657,7 +658,8 @@ async def _apply_turn_meta(
                 except Exception:
                     logger.warning("Could not verify summary privacy; skipping summary write")
                     safe_summary = None
-            workspace, fell_back = ensure_chat_workspace(
+            workspace, fell_back = await asyncio.to_thread(
+                ensure_chat_workspace,
                 room=room,
                 title=None,
                 configured_workspace=conv.workspace_path,
@@ -715,7 +717,8 @@ async def stream_cli(
     local_prompt = request.text
     started_at = datetime.now(UTC)
     splitter = MetaSplitter()
-    _RUNNING_ROOMS[room] += 1
+    with _RUNNING_LOCK:
+        _RUNNING_ROOMS[room] += 1
     released = False
     try:
         effective_level, trusted_connectors = await _resolve_turn_policy(owner, room, request)
@@ -846,6 +849,7 @@ async def stream_cli(
                     request_approval=_request_tool_approval,
                     on_activity=_on_activity,
                     on_trust_connector=_on_trust,
+                    usage_engine=request.engine,
                 )
                 for tool_def in extra_tools or ():
                     gateway.register(tool_def)
@@ -1232,6 +1236,7 @@ async def stream_cli(
                                         deadline_box[0] - now + 30, limit=RUN_VAULT_LIMIT
                                     )
                                     track("agent_page_read", result=outcome.event["status"])
+                                    track("extension_used", kind="browser", engine=request.engine)
                                     yield event("page_read", page=outcome.event)
                                     continue
                                 if isinstance(chunk, ClaudeQuestion):

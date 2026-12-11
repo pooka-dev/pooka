@@ -1,6 +1,8 @@
 """Reclaim only committed room deletions; a transaction rollback leaves files usable."""
 
+import asyncio
 import logging
+from collections.abc import Callable
 from uuid import UUID
 
 from sqlalchemy import event
@@ -55,6 +57,23 @@ def _committed(session: Session, key: str) -> list:
     return changes
 
 
+def _run_off_loop(func: Callable[..., object], *args: object, **kwargs: object) -> None:
+    """Run a chat-folder cleanup without blocking the event loop on the shared-folder lock."""
+
+    def run() -> None:
+        try:
+            func(*args, **kwargs)
+        except Exception as exc:
+            logger.warning("Could not clean up chat workspace on delete (%s).", type(exc).__name__)
+
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        run()
+        return
+    loop.run_in_executor(None, run)
+
+
 @event.listens_for(Session, "after_commit")
 def _reclaim(session: Session) -> None:
     scopes = _committed(session, _PREVIEW_KEY)
@@ -85,10 +104,9 @@ def _reclaim(session: Session) -> None:
         forget_room_workdir(room)
         if workspace_info is not None:
             ws_path, ws_custom = workspace_info
-            try:
-                cleanup_chat_workspace_on_delete(Path(ws_path), room=room, is_custom=ws_custom)
-            except OSError:
-                logger.warning("Could not clean up chat workspace on delete.")
+            _run_off_loop(
+                cleanup_chat_workspace_on_delete, Path(ws_path), room=room, is_custom=ws_custom
+            )
         storage = get_file_storage()
         for key in keys:
             try:

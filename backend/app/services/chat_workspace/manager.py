@@ -239,8 +239,13 @@ _ROOM_LOCKS: dict[UUID, threading.Lock] = {}
 _ROOM_LOCKS_GUARD = threading.Lock()
 
 
+def folder_lock(folder: Path) -> threading.RLock:
+    """The lock guarding one folder's `.pooka-chat`; take it after any chat lock."""
+    return _folder_lock(folder)
+
+
 def room_lock(room: UUID) -> threading.Lock:
-    """The per-chat lock guarding its folder marker and running-reply count."""
+    """The per-chat lock for its folder entry; take it before any folder lock."""
     return _room_lock(room)
 
 
@@ -448,12 +453,14 @@ def record_chat_owned_file(workspace: Path, room: UUID, rel_under_files: str) ->
     if not clean:
         return
     with _room_lock(room), _folder_lock(workspace):
+        if not workspace.is_dir():
+            return
         marker = _read_marker(workspace)
         chats = marker["chats"]
         entry = chats.get(str(room))
         if not isinstance(entry, dict):
-            entry = _new_entry(_allocate_base(room, None, _other_names(marker, room)))
-            chats[str(room)] = entry
+            # The chat was deleted (or never opened here); a late write must not bring it back.
+            return
         owned = entry.get("files")
         if not isinstance(owned, list):
             owned = []
@@ -1222,15 +1229,17 @@ def restore_backup_file(workspace: Path, backup_name: str, target_rel: str) -> P
     ws_res = workspace.resolve()
     if ws_res not in target.parents:
         raise BadRequestError(message="워크스페이스 바깥 경로에는 복원할 수 없습니다.")
-    if target.is_file():
-        ts = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
-        current_backup = unique_backup_path(
-            backups_dir, f"{target.stem}-before-restore-{ts}", target.suffix
-        )
-        shutil.copy2(target, current_backup)
-        record_backup_origin(workspace, current_backup, target.relative_to(ws_res).as_posix())
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(backup_path, target)
+    # Same lock as the runner's workspace_write, so a write cannot slip between backup and copy.
+    with _folder_lock(workspace):
+        if target.is_file():
+            ts = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+            current_backup = unique_backup_path(
+                backups_dir, f"{target.stem}-before-restore-{ts}", target.suffix
+            )
+            shutil.copy2(target, current_backup)
+            record_backup_origin(workspace, current_backup, target.relative_to(ws_res).as_posix())
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(backup_path, target)
     return target
 
 
