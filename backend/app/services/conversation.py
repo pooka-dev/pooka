@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from datetime import UTC, datetime
@@ -398,7 +399,10 @@ class ConversationService:
             from pathlib import Path
 
             from app.services.chat_workspace import default_workspace_root, rename_chat_workspace
+            from app.services.protected_runtime.cli import room_running
+            from app.services.protected_runtime.ner import ner_spans
             from app.services.protected_runtime.preferences import read_extension_settings
+            from app.services.protected_runtime.room_vault import room_known_values
 
             conv_owner = getattr(conversation, "user_id", None)
             ext = (
@@ -407,12 +411,16 @@ class ConversationService:
                 else None
             )
             def_root = default_workspace_root(ext.default_workspace_path if ext else None)
-            new_path = rename_chat_workspace(
+            new_path = await asyncio.to_thread(
+                rename_chat_workspace,
                 Path(ws_path),
                 room=conversation_id,
                 new_title=update_data["title"],
                 is_custom=ws_custom,
                 default_root=def_root,
+                running=lambda: room_running(conversation_id),
+                known_values=await room_known_values(self.db, room=conversation_id),
+                find_names=ner_spans,
             )
             update_data["workspace_path"] = str(new_path)
         return await conversation_repo.update_conversation(

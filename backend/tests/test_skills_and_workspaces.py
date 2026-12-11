@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -112,30 +113,42 @@ def test_forbidden_workspace_validation_and_cloud_sync_detection(tmp_path):
     assert is_cloud_synced_folder(project) is False
 
 
+def _entry(folder: Path, room) -> dict:
+    import json
+
+    return json.loads((folder / ".pooka-chat").read_text(encoding="utf-8"))["chats"][str(room)]
+
+
 def test_workspace_rename_switch_move_rollback_and_pd30_cleanup(tmp_path):
     default_root = tmp_path / "pooka"
+    started = datetime(2026, 12, 11, 3, 0, tzinfo=UTC)
+    date = started.astimezone().strftime("%y%m%d")
     room_a = uuid4()
     room_b = uuid4()
 
-    # Standalone default chat creation & rename
+    # Standalone default chat: `YYMMDD-hash`, the title is never written to disk
     ws_a, fell_back = ensure_chat_workspace(
         room=room_a,
-        title="새 대화",
+        title="김하늘 회의",
         configured_workspace=None,
         is_custom=False,
         default_root=default_root,
+        started_at=started,
     )
     assert not fell_back
+    assert ws_a.name == f"{date}-{room_a.hex[:4]}"
+    assert "김하늘" not in (ws_a / ".pooka-chat").read_text(encoding="utf-8")
     write_chat_context_summary(
-        ws_a, room=room_a, title="새 대화", pseudonymized_summary="담당자 [P1#a1b2]"
+        ws_a, room=room_a, title=None, pseudonymized_summary="담당자 [P1#a1b2]"
     )
     (ws_a / "downloads" / "final.docx").write_text("exported", encoding="utf-8")
 
     renamed = rename_chat_workspace(
         ws_a, room=room_a, new_title="임대차 계약", is_custom=False, default_root=default_root
     )
-    assert renamed.name == "임대차 계약"
-    assert (renamed / "context" / "임대차 계약.md").is_file()
+    base_a = f"{date}-{room_a.hex[:4]}"
+    assert renamed.name == f"{base_a}_임대차-계약"
+    assert (renamed / "context" / f"{base_a}_임대차-계약.md").is_file()
     assert (renamed / "downloads" / "final.docx").is_file()
 
     # Shared custom workspace for room_a and room_b
@@ -154,6 +167,7 @@ def test_workspace_rename_switch_move_rollback_and_pd30_cleanup(tmp_path):
     assert ws_a_shared == shared.resolve()
     assert was_shared is False
     assert (shared / "downloads" / "final.docx").is_file()
+    assert (shared / "context" / f"{base_a}_임대차-계약.md").is_file()
 
     ensure_chat_workspace(
         room=room_b,
@@ -161,22 +175,24 @@ def test_workspace_rename_switch_move_rollback_and_pd30_cleanup(tmp_path):
         configured_workspace=str(shared),
         is_custom=True,
         default_root=default_root,
+        started_at=started,
     )
     write_chat_context_summary(
-        shared, room=room_b, title="공유 초안", pseudonymized_summary="초안 [P2#cc11]"
+        shared, room=room_b, title=None, pseudonymized_summary="초안 [P2#cc11]"
     )
 
-    # Renaming a shared chat keeps the project folder name and renames only context/{name}.md
+    # Renaming a shared chat keeps the project folder name and renames only its summary file
+    base_b = _entry(shared, room_b)["base"]
     still_shared = rename_chat_workspace(
         shared, room=room_b, new_title="임대차 검토", is_custom=True, default_root=default_root
     )
     assert still_shared == shared
-    assert (shared / "context" / "임대차 검토.md").is_file()
+    assert (shared / "context" / f"{base_b}_임대차-검토.md").is_file()
 
     # PD-30: Delete room_a -> removes only room_a's context, preserves room_b, user file, downloads
     cleanup_chat_workspace_on_delete(shared, room=room_a, is_custom=True)
-    assert not (shared / "context" / "임대차 계약.md").exists()
-    assert (shared / "context" / "임대차 검토.md").is_file()
+    assert not (shared / "context" / f"{base_a}_임대차-계약.md").exists()
+    assert (shared / "context" / f"{base_b}_임대차-검토.md").is_file()
     assert (shared / "user-original.txt").is_file()
     assert (shared / "downloads" / "final.docx").is_file()
 
@@ -190,16 +206,16 @@ def test_workspace_rename_switch_move_rollback_and_pd30_cleanup(tmp_path):
     # Default workspace move rollback on collision
     root1 = tmp_path / "root1"
     root2 = tmp_path / "root2"
-    ensure_chat_workspace(
+    one, _ = ensure_chat_workspace(
         room=uuid4(), title="one", configured_workspace=None, is_custom=False, default_root=root1
     )
-    ensure_chat_workspace(
+    two, _ = ensure_chat_workspace(
         room=uuid4(), title="two", configured_workspace=None, is_custom=False, default_root=root1
     )
-    (root2 / "two").mkdir(parents=True)  # collision!
+    (root2 / two.name).mkdir(parents=True)  # collision!
     with pytest.raises(BadRequestError, match="원래 위치"):
         move_default_workspace_root(root1, root2)
-    assert (root1 / "one").is_dir() and (root1 / "two").is_dir()
+    assert one.is_dir() and two.is_dir()
 
 
 def test_files_lru_eviction_never_touches_downloads_and_protects_active(tmp_path):

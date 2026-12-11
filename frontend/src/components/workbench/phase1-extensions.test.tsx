@@ -83,17 +83,24 @@ describe("Phase 1 skills & pseudonym preview", () => {
     expect(onRemove).toHaveBeenCalledWith("officecli-pptx");
   });
 
-  it("shows pseudonym tooltip when enabled and renders plain text when disabled", () => {
+  it("shows pseudonym tooltip when enabled and renders plain text when disabled", async () => {
+    const user = userEvent.setup();
     const entries = [{ token: "[P1#a7c2]", original: "김민지", kind: "PER" }];
     const { rerender } = render(
       <PseudonymPreviewText text="담당자 김민지 확인" entries={entries} enabled={true} />,
     );
-    const hit = screen.getByTitle("AI에게는 [P1#a7c2]로 보냈습니다");
+    const hit = screen.getByRole("button", { name: /AI에게는 \[P1#a7c2\]로 보냈습니다/ });
     expect(hit).toHaveTextContent("김민지");
+    expect(hit).not.toHaveAttribute("title");
+    expect(hit.className).toContain("decoration-dotted");
+    await user.hover(hit);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("AI에게는 [P1#a7c2]로 보냈습니다");
 
     rerender(
       <PseudonymPreviewText text="담당자 김민지 확인" entries={entries} enabled={false} />,
     );
-    expect(screen.queryByTitle("AI에게는 [P1#a7c2]로 보냈습니다")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /AI에게는/ })).not.toBeInTheDocument();
+    expect(screen.getByText("담당자 김민지 확인").querySelector(".decoration-dotted")).toBeNull();
   });
+
 });

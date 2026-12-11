@@ -17,27 +17,21 @@ const PseudonymContext = createContext<{ enabled: boolean; entries: PseudonymEnt
 });
 
 function AssistantText({ text }: { text: string }) {
-  const { enabled, entries } = useContext(PseudonymContext);
-  const hasMatches =
-    enabled && entries.length > 0 && entries.some((entry) => entry.original && text.includes(entry.original));
-  if (hasMatches) {
-    return (
-      <div className="space-y-1">
-        <MarkdownContent content={text} />
-        <div className="border-workspace-divider bg-muted/30 text-meta rounded-md border px-2 py-1">
-          <PseudonymPreviewText text={text} entries={entries} enabled={enabled} />
-        </div>
-      </div>
-    );
-  }
-  return <MarkdownContent content={text} />;
+  const pseudonyms = useContext(PseudonymContext);
+  return <MarkdownContent content={text} pseudonyms={pseudonyms} />;
 }
 
 const markdownParts = { Text: AssistantText };
 
 function UserText({ text }: { text: string }) {
+  const { enabled, entries } = useContext(PseudonymContext);
   const { text: typed, files } = splitAttachments(text);
-  return <>{typed}<SentAttachments files={files} /></>;
+  return (
+    <>
+      <PseudonymPreviewText text={typed} entries={entries} enabled={enabled} />
+      <SentAttachments files={files} />
+    </>
+  );
 }
 const userParts = { Text: UserText };
 

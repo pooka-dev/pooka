@@ -76,10 +76,18 @@ export function SettingsOverlay() {
     };
   }, [open]);
 
-  useEffect(() => {
+  // Read before the section's own effects run: a pending focus target belongs to the section.
+  useLayoutEffect(() => {
     if (!open) return;
-    const frame = requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }));
-    return () => cancelAnimationFrame(frame);
+    const focusTitle = () => heading.current?.focus({ preventScroll: true });
+    if (!useSettingsViewStore.getState().focusTarget) {
+      const frame = requestAnimationFrame(focusTitle);
+      return () => cancelAnimationFrame(frame);
+    }
+    const timer = window.setTimeout(() => {
+      if (useSettingsViewStore.getState().takeFocusTarget()) focusTitle();
+    }, 1500);
+    return () => window.clearTimeout(timer);
   }, [open]);
 
   useEffect(() => {

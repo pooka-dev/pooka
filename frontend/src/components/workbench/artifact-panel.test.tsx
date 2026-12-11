@@ -104,7 +104,10 @@ describe("Phase 2 ArtifactCard & ArtifactPanel", () => {
       </QueryClientProvider>,
     );
 
-    await waitFor(() => expect(screen.getByTitle("AI에게는 [P1#a7c2]로 보냈습니다")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /AI에게는 \[P1#a7c2\]로 보냈습니다/ })).toBeInTheDocument(),
+    );
+    expect(screen.getByRole("heading", { name: "v2" })).toBeInTheDocument();
 
     // Multi-format export buttons for markdown
     await user.click(screen.getByRole("button", { name: /MD으로 내보내기/ }));

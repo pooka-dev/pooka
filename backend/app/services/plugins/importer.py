@@ -11,6 +11,7 @@ Strictly enforces 50 MB / 500 files limits and strips hooks & `bin/` executables
 
 import io
 import json
+import os
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,7 +28,9 @@ from app.services.mcp.validator import (
 MAX_PLUGIN_BYTES = 50 * 1024 * 1024
 MAX_PLUGIN_FILES = 500
 
-PluginFormat = Literal["claude", "agent", "antigravity", "mcpb", "standalone_skill"]
+PluginFormat = Literal["claude", "codex", "agent", "antigravity", "mcpb", "standalone_skill"]
+# Build and dependency folders POOKA never uses: it takes only skills and connector configs.
+_SKIPPED_FOLDERS = frozenset({"node_modules", ".git", "__pycache__", ".venv"})
 
 
 @dataclass(frozen=True)
@@ -137,6 +140,9 @@ def _inspect_virtual_files(
     elif ".claude-plugin/plugin.json" in files:
         plugin_format = "claude"
         manifest = _parse_manifest(files[".claude-plugin/plugin.json"])
+    elif ".codex-plugin/plugin.json" in files:
+        plugin_format = "codex"
+        manifest = _parse_manifest(files[".codex-plugin/plugin.json"])
     elif ".antigravity-plugin/plugin.json" in files:
         plugin_format = "antigravity"
         manifest = _parse_manifest(files[".antigravity-plugin/plugin.json"])
@@ -264,17 +270,25 @@ def inspect_plugin_folder(folder: Path) -> PluginImportPreview:
         raise BadRequestError(message="폴더를 찾을 수 없습니다.")
     files: dict[str, bytes] = {}
     total = 0
-    for item in sorted(root.rglob("*")):
-        if not item.is_file() or item.is_symlink():
-            continue
-        rel = item.relative_to(root).as_posix()
-        if len(files) >= MAX_PLUGIN_FILES:
-            raise BadRequestError(
-                message=f"플러그인 파일 개수 한도({MAX_PLUGIN_FILES}개)를 넘었습니다."
-            )
-        size = item.stat().st_size
-        total += size
-        if total > MAX_PLUGIN_BYTES:
-            raise BadRequestError(message="플러그인 크기 한도(50 MB)를 넘었습니다.")
-        files[rel] = item.read_bytes()
+
+    def _raise_walk_error(exc: OSError) -> None:
+        raise exc
+
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=_raise_walk_error):
+        dirnames[:] = sorted(d for d in dirnames if d not in _SKIPPED_FOLDERS)
+        current = Path(dirpath)
+        for fname in sorted(filenames):
+            item = current / fname
+            if item.is_symlink() or not item.is_file():
+                continue
+            rel = item.relative_to(root).as_posix()
+            if len(files) >= MAX_PLUGIN_FILES:
+                raise BadRequestError(
+                    message=f"플러그인 파일 개수 한도({MAX_PLUGIN_FILES}개)를 넘었습니다."
+                )
+            size = item.stat().st_size
+            total += size
+            if total > MAX_PLUGIN_BYTES:
+                raise BadRequestError(message="플러그인 크기 한도(50 MB)를 넘었습니다.")
+            files[rel] = item.read_bytes()
     return _inspect_virtual_files(files, source_label=str(root), filename_hint=root.name)

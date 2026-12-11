@@ -40,6 +40,10 @@ class UserExtensionSettings(Base, TimestampMixin):
     files_limit_bytes: Mapped[int] = mapped_column(
         BigInteger, default=10_000_000_000, nullable=False
     )
+    # JSON object: discovered slug -> failure reason (folder_missing | unreadable | import_failed).
+    discovery_failures: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    # JSON object {"cleaned": n, "failed": m} shown once after the legacy folder cleanup (PD-42).
+    workspace_notice: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     def __repr__(self) -> str:
         return (

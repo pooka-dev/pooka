@@ -1,7 +1,8 @@
 import asyncio
 import json
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from pathlib import Path as FsPath
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -536,6 +537,9 @@ async def list_skills(user: CurrentUser, db: DBSession) -> Any:
 
 @router.get("/extension-settings", response_model=ExtensionSettingsRead)
 async def extension_settings(user: CurrentUser, db: DBSession) -> Any:
+    from app.services.chat_workspace.legacy import wait_legacy_cleanup
+
+    await wait_legacy_cleanup()
     return await read_extension_settings(db, user.id)
 
 
@@ -688,22 +692,25 @@ async def cli_chat(
     if use_gateway:
         if conv.workspace_path or body.skill_ids or enabled_skills:
             def_root = default_workspace_root(ext.default_workspace_path)
-            ws_dir, _ = ensure_chat_workspace(
+            ws_dir, fell_back = ensure_chat_workspace(
                 room=room,
                 title=conv.title,
                 configured_workspace=conv.workspace_path,
                 is_custom=conv.workspace_is_custom,
                 default_root=def_root,
+                started_at=conv.created_at,
             )
             # Persist workspace_path on first creation so artifact LRU protection & delete cleanup see it (R2-A #8).
-            if conv.workspace_path != str(ws_dir):
+            if conv.workspace_path != str(ws_dir) or fell_back:
                 from app.db.session import get_db_context
 
                 try:
                     async with get_db_context() as wdb:
                         wconv = await wdb.get(Conversation, room)
-                        if wconv is not None and not wconv.workspace_path:
+                        if wconv is not None:
                             wconv.workspace_path = str(ws_dir)
+                            if fell_back:
+                                wconv.workspace_is_custom = False
                 except Exception:
                     pass
         extra_tools = build_builtin_tools(
@@ -777,29 +784,41 @@ async def cli_chat(
             tools_meta = json.loads(row.tools_json or "[]")
             cmd = json.loads(row.command_json) if row.command_json else None
             secrets_map = get_connector_secrets(row.slug, user_id=user.id)
-            if not tools_meta and turn_level != PermissionLevel.READ_ONLY:
-                # Lazy tools/list probe (never spawns stdio at Level 1 READ_ONLY, forwards Bearer auth; R2-A #7).
-                from app.services.mcp import probe_http_mcp, probe_stdio_mcp
+            required_env = json.loads(row.env_keys_json or "[]")
+            missing_env = any(not secrets_map.get(k) for k in required_env)
+            if not tools_meta and turn_level != PermissionLevel.READ_ONLY and not missing_env:
+                if row.transport == "stdio" and cmd:
+                    # Never spawn a local stdio connector before first user approval (PD-47).
+                    from app.services.mcp import build_unprobed_stdio_gateway_tool
 
-                required_env = json.loads(row.env_keys_json or "[]")
-                if not any(not secrets_map.get(k) for k in required_env):
+                    extra_tools.append(
+                        build_unprobed_stdio_gateway_tool(
+                            connector_slug=row.slug,
+                            connector_name=row.name,
+                            command=cmd,
+                            secrets=secrets_map,
+                            on_discovered=_record_stdio_discovery(user.id, row.id),
+                        )
+                    )
+                    continue
+                if row.endpoint_url:
+                    from app.services.extensions import record_connector_probe
+                    from app.services.mcp import probe_http_mcp
+
                     try:
-                        if row.transport == "stdio" and cmd:
-                            probe_res = await probe_stdio_mcp(cmd, extra_secrets=secrets_map)
-                        elif row.endpoint_url:
-                            bearer = secrets_map.get("BEARER_TOKEN") or secrets_map.get("API_KEY")
-                            auth_h = {"Authorization": f"Bearer {bearer}"} if bearer else None
-                            probe_res = await probe_http_mcp(row.endpoint_url, auth_headers=auth_h)
-                        else:
-                            probe_res = None
-                        if (
-                            probe_res is not None
-                            and probe_res.auth_state == "ready"
-                            and probe_res.tools
-                        ):
+                        bearer = secrets_map.get("BEARER_TOKEN") or secrets_map.get("API_KEY")
+                        auth_h = {"Authorization": f"Bearer {bearer}"} if bearer else None
+                        probe_res = await probe_http_mcp(row.endpoint_url, auth_headers=auth_h)
+                        if probe_res.auth_state == "ready" and probe_res.tools:
                             tools_meta = list(probe_res.tools)
-                            row.tools_json = json.dumps(tools_meta, ensure_ascii=False)
-                            row.auth_state = "ready"
+                            async with get_db_context() as wdb:
+                                await record_connector_probe(
+                                    wdb,
+                                    owner=user.id,
+                                    extension_id=row.id,
+                                    tools_meta=tools_meta,
+                                    server_name=probe_res.server_name,
+                                )
                     except Exception:
                         continue
             if not tools_meta:
@@ -813,6 +832,9 @@ async def cli_chat(
                     command=cmd,
                     tools_meta=tools_meta,
                     secrets=secrets_map,
+                    on_first_success=None
+                    if row.name_from_server
+                    else _record_server_name(user.id, row.id),
                 )
             )
     extra_instructions = (
@@ -833,10 +855,55 @@ async def cli_chat(
             extra_tools=extra_tools or None,
             extra_instructions=extra_instructions or None,
             reported_permission_modes=reported_modes,
+            workspace_dir=ws_dir or _existing_workspace(conv.workspace_path),
         ),
         media_type="application/x-ndjson",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )
+
+
+def _record_server_name(
+    owner: UUID, extension_id: UUID
+) -> Callable[[str | None], Awaitable[str | None]]:
+    """After a connector's first successful call, show the name its server reported (PD-47)."""
+
+    async def _record(reported: str | None) -> str | None:
+        from app.services.extensions import record_connector_server_name
+
+        async with get_db_context() as wdb:
+            return await record_connector_server_name(
+                wdb, owner=owner, extension_id=extension_id, reported=reported
+            )
+
+    return _record
+
+
+def _record_stdio_discovery(
+    owner: UUID, extension_id: UUID
+) -> Callable[[list[dict[str, Any]], str | None], Awaitable[str | None]]:
+    """After a local connector's first approved run, save its tools and server name (PD-47)."""
+
+    async def _record(tools_meta: list[dict[str, Any]], reported: str | None) -> str | None:
+        from app.services.extensions import record_connector_probe
+
+        async with get_db_context() as wdb:
+            return await record_connector_probe(
+                wdb,
+                owner=owner,
+                extension_id=extension_id,
+                tools_meta=tools_meta,
+                server_name=reported,
+                apply_server_name=True,
+            )
+
+    return _record
+
+
+def _existing_workspace(path: str | None) -> FsPath | None:
+    if not path:
+        return None
+    candidate = FsPath(path)
+    return candidate if candidate.is_dir() else None
 
 
 @router.post("/rooms/{room}/web-sources", response_model=WebSourceRead)

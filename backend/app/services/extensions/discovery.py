@@ -25,12 +25,101 @@ class DiscoveredItem:
     command: tuple[str, ...] = ()
     env_keys: tuple[str, ...] = ()
     body_path: Path | None = None
+    # Set when the item cannot be enabled as found; such items are not counted (PD-41).
+    failure_reason: Literal["folder_missing"] | None = None
+
+
+def _plugin_description(folder: Path) -> str:
+    for rel in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json", "plugin.json"):
+        manifest = folder / rel
+        if manifest.is_file() and not manifest.is_symlink():
+            try:
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return ""
+            return str(data.get("description") or "") if isinstance(data, dict) else ""
+    return ""
+
+
+def _plugin_item(key: str, folder: Path | None, fallback_source: Path) -> DiscoveredItem:
+    usable = folder is not None and folder.is_dir() and not folder.is_symlink()
+    return DiscoveredItem(
+        slug=make_slug(key, "plugin"),
+        kind="plugin",
+        name=key,
+        description=_plugin_description(folder) if usable and folder is not None else "",
+        source_path=str(folder if usable else fallback_source),
+        failure_reason=None if usable else "folder_missing",
+    )
+
+
+def _scan_claude_plugins(root: Path, found: dict[str, "DiscoveredItem"]) -> None:
+    """Installed Claude Code plugins, one per `installed_plugins.json` entry (not cache folders)."""
+    listing = root / ".claude" / "plugins" / "installed_plugins.json"
+    if not listing.is_file() or listing.is_symlink():
+        return
+    try:
+        data = json.loads(listing.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    plugins = data.get("plugins") if isinstance(data, dict) else None
+    if not isinstance(plugins, dict):
+        return
+    for key, installs in plugins.items():
+        records = installs if isinstance(installs, list) else [installs]
+        paths = [
+            (str(r.get("lastUpdated") or r.get("installedAt") or ""), r.get("installPath"))
+            for r in records
+            if isinstance(r, dict) and isinstance(r.get("installPath"), str)
+        ]
+        folder = Path(max(paths)[1]).expanduser() if paths else None
+        item = _plugin_item(str(key), folder, listing)
+        found.setdefault(item.slug, item)
+
+
+def _codex_plugin_folder(root: Path, key: str) -> Path | None:
+    name, _, market = key.partition("@")
+    if (
+        not name
+        or not market
+        or "/" in key
+        or "\\" in key
+        or "\x00" in key
+        or ".." in key
+        or name in (".", "..")
+        or market in (".", "..")
+    ):
+        return None
+    base = root / ".codex" / "plugins" / "cache" / market / name
+    if not base.is_dir() or base.is_symlink():
+        return None
+    try:
+        candidates = [
+            child
+            for child in base.iterdir()
+            if child.is_dir() and not child.is_symlink() and not child.name.startswith(".")
+        ]
+    except OSError:
+        return None
+    scored: list[tuple[float, Path]] = []
+    for child in candidates:
+        try:
+            scored.append((child.stat().st_mtime, child))
+        except OSError:
+            continue
+    if not scored:
+        return None
+    return max(scored, key=lambda pair: pair[0])[1]
 
 
 def _scan_skills_dir(base: Path, found: dict[str, DiscoveredItem]) -> None:
     if not base.is_dir():
         return
-    for child in sorted(base.iterdir(), key=lambda p: p.name):
+    try:
+        entries = sorted(base.iterdir(), key=lambda p: p.name)
+    except OSError:
+        return
+    for child in entries:
         if not child.is_dir() or child.is_symlink():
             continue
         skill_file = child / "SKILL.md"
@@ -145,36 +234,15 @@ def discover_cli_extensions(
             plugins = tdata.get("plugins")
             if isinstance(plugins, dict):
                 for raw_name, pcfg in plugins.items():
-                    if not isinstance(pcfg, dict):
+                    if not isinstance(pcfg, dict) or pcfg.get("enabled") is False:
                         continue
-                    slug = make_slug(str(raw_name), "plugin")
-                    if slug in found:
-                        continue
-                    found[slug] = DiscoveredItem(
-                        slug=slug,
-                        kind="plugin",
-                        name=str(raw_name),
-                        description=str(pcfg.get("description") or ""),
-                        source_path=str(codex_toml),
-                    )
+                    key = str(raw_name)
+                    item = _plugin_item(key, _codex_plugin_folder(root, key), codex_toml)
+                    found.setdefault(item.slug, item)
         except (OSError, tomllib.TOMLDecodeError):
             pass
 
-    claude_plugins = root / ".claude" / "plugins"
-    if claude_plugins.is_dir() and not claude_plugins.is_symlink():
-        for entry in sorted(claude_plugins.iterdir(), key=lambda p: p.name):
-            if not entry.is_dir() or entry.is_symlink() or entry.name.startswith("."):
-                continue
-            slug = make_slug(entry.name, "plugin")
-            if slug in found:
-                continue
-            found[slug] = DiscoveredItem(
-                slug=slug,
-                kind="plugin",
-                name=entry.name,
-                description="",
-                source_path=str(entry),
-            )
+    _scan_claude_plugins(root, found)
 
     return [
         item

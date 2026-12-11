@@ -1,5 +1,6 @@
 import { desktopBackendFetch } from "@/lib/desktop-backend-fetch";
 import { NextRequest, NextResponse } from "next/server";
+import { backendWorkspaceQuery } from "@/lib/workspace-query";
 
 const BACKEND_URL = process.env.BACKEND_URL || "http://127.0.0.1:8000";
 
@@ -20,9 +21,10 @@ export async function GET(
     return new NextResponse("Not authenticated", { status: 401 });
   }
   try {
-    const section = request.nextUrl.searchParams.get("section");
-    const sectionQuery =
-      section === "files" || section === "downloads" ? `?section=${section}` : "";
+    const sectionQuery = backendWorkspaceQuery(request.nextUrl.searchParams);
+    if (sectionQuery === null) {
+      return new NextResponse("Invalid folder", { status: 400 });
+    }
     const response = await desktopBackendFetch(
       `${BACKEND_URL}/api/v1/conversations/${encodeURIComponent(id)}/workspace/${encodeURIComponent(name)}/preview${sectionQuery}`,
       { headers: { Authorization: `Bearer ${accessToken}` }, cache: "no-store" },

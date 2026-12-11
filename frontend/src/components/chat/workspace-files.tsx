@@ -17,6 +17,7 @@ export function WorkspaceFiles({
   onClose,
   selected,
   selectedSection,
+  selectedDir = "",
   docked,
   width,
 }: {
@@ -26,10 +27,13 @@ export function WorkspaceFiles({
     filename: string,
     invoker: HTMLElement,
     section?: "files" | "downloads",
+    dir?: string,
   ) => void;
   onClose: () => void;
   selected?: string;
   selectedSection?: "files" | "downloads";
+  /** Folder under `files/` of the selected file ("" at the top level). */
+  selectedDir?: string;
   docked: boolean;
   width: number;
 }) {
@@ -40,6 +44,7 @@ export function WorkspaceFiles({
     queryKey: ["workbench", userId, "chat-workspace", room],
     queryFn: ({ signal }) => fetchChatWorkspace(room, signal),
     staleTime: 10_000,
+    refetchOnMount: "always",
     retry: false,
   });
 
@@ -83,31 +88,30 @@ export function WorkspaceFiles({
                 <p className="text-meta text-muted-foreground px-2 py-1">{ui("없음")}</p>
               ) : (
                 <ul>
-                  {wsFiles.map((file) => (
-                    <li key={`f:${file.name}`}>
-                      <Button
-                        type="button"
-                        variant={
-                          selected === file.name &&
-                          (selectedSection === undefined || selectedSection === "files")
-                            ? "secondary"
-                            : "ghost"
-                        }
-                        size="sm"
-                        className="w-full min-w-0 justify-start gap-2"
-                        aria-current={
-                          (selected === file.name &&
-                            (selectedSection === undefined || selectedSection === "files")) ||
-                          undefined
-                        }
-                        title={file.name}
-                        onClick={(event) => onSelect(file.name, event.currentTarget, "files")}
-                      >
-                        <FileText aria-hidden="true" />
-                        <span className="truncate">{file.name}</span>
-                      </Button>
-                    </li>
-                  ))}
+                  {wsFiles.map((file) => {
+                    const dir = file.dir ?? "";
+                    const path = dir ? `${dir}/${file.name}` : file.name;
+                    const current =
+                      selected === file.name &&
+                      (selectedSection === undefined || selectedSection === "files") &&
+                      selectedDir === dir;
+                    return (
+                      <li key={`f:${path}`}>
+                        <Button
+                          type="button"
+                          variant={current ? "secondary" : "ghost"}
+                          size="sm"
+                          className="w-full min-w-0 justify-start gap-2"
+                          aria-current={current || undefined}
+                          title={path}
+                          onClick={(event) => onSelect(file.name, event.currentTarget, "files", dir)}
+                        >
+                          <FileText aria-hidden="true" />
+                          <span className="truncate">{path}</span>
+                        </Button>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </section>

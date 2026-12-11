@@ -9,22 +9,62 @@ import {
   fetchExtensionsCatalog,
 } from "@/api/extensions-catalog";
 import { Button } from "@/components/ui/button";
+import { DiscoveryResultLine } from "@/components/workbench/discovery-result-line";
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useAuthStore } from "@/stores";
 import { useSettingsViewStore } from "@/stores/settings-view-store";
+import { toast } from "sonner";
+import type { ExtensionItem } from "@/api/extensions-catalog";
+import type { WorkspaceText } from "@/lib/workspace-copy";
 
 interface DiscoveryBannerProps {
   /** Only shown on a new empty chat when at least one runner is connected and setup guide is closed. */
   eligible: boolean;
-  /** True while the user is typing in the composer or an overlay makes the background inert. */
+  /** True while the composer holds text (an empty, focused composer does not pause). */
   paused: boolean;
-  /** Incrementing signal from the thread to defer/dismiss the banner on send or room navigation (F3.4). */
+  /** Incrementing signal from the thread when the user sends; the thread defers the shown items (F3.4). */
   dismissSignal?: number;
+  /** Reports whether the card is on screen, so the thread only defers items the user actually saw. */
+  onShownChange?: (shown: boolean) => void;
 }
 
 const COUNTDOWN_SECONDS = 10;
 
-export function DiscoveryBanner({ eligible, paused, dismissSignal = 0 }: DiscoveryBannerProps) {
+const KIND_COUNT: Record<string, [one: string, many: string]> = {
+  skill: ["1 skill", "{0} skills"],
+  connector: ["1 connector", "{0} connectors"],
+  plugin: ["1 plugin", "{0} plugins"],
+};
+
+function kindCount(ui: WorkspaceText, kind: string, n: number) {
+  const [one, many] = KIND_COUNT[kind]!;
+  return n === 1 ? ui(one) : ui(many, [n]);
+}
+
+/** Names each kind found, with singular and plural forms picked here because ui() has no ICU. */
+export function discoveryTitle(ui: WorkspaceText, items: readonly ExtensionItem[]) {
+  const counts = (["skill", "connector", "plugin"] as const)
+    .map((kind) => [kind, items.filter((item) => item.kind === kind).length] as const)
+    .filter(([, n]) => n > 0);
+  if (counts.length === 1) {
+    const [kind, n] = counts[0]!;
+    const one = { skill: "내 CLI에서 스킬 1개를 찾았습니다", connector: "내 CLI에서 연결 1개를 찾았습니다", plugin: "내 CLI에서 플러그인 1개를 찾았습니다" }[kind];
+    const many = { skill: "내 CLI에서 스킬 {0}개를 찾았습니다", connector: "내 CLI에서 연결 {0}개를 찾았습니다", plugin: "내 CLI에서 플러그인 {0}개를 찾았습니다" }[kind];
+    return n === 1 ? ui(one) : ui(many, [n]);
+  }
+  if (counts.length === 2 && !counts.some(([kind]) => kind === "plugin")) {
+    return ui("내 CLI에서 {0}와 {1}를 찾았습니다", [kindCount(ui, "skill", counts[0]![1]), kindCount(ui, "connector", counts[1]![1])]);
+  }
+  const summary = counts.map(([kind, n]) => kindCount(ui, kind, n)).join(" · ");
+  return ui("내 CLI에서 확장 {0}개를 찾았습니다 ({1})", [items.length, summary]);
+}
+
+export function DiscoveryBanner({
+  eligible,
+  paused,
+  dismissSignal = 0,
+  onShownChange,
+}: DiscoveryBannerProps) {
   const ui = useWorkspaceText();
   const userId = useAuthStore((state) => state.user?.id);
   const openSettings = useSettingsViewStore((state) => state.open);
@@ -32,9 +72,12 @@ export function DiscoveryBanner({ eligible, paused, dismissSignal = 0 }: Discove
   const queryClient = useQueryClient();
 
   const [seconds, setSeconds] = useState(COUNTDOWN_SECONDS);
-  const [hoveredOrFocused, setHoveredOrFocused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [autoOff, setAutoOff] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [closed, setClosed] = useState(false);
+  const [result, setResult] = useState<{ added: number; failed: number } | null>(null);
   const firedRef = useRef(false);
   const containerRef = useRef<HTMLElement>(null);
 
@@ -55,16 +98,24 @@ export function DiscoveryBanner({ eligible, paused, dismissSignal = 0 }: Discove
     retry: false,
   });
 
-  const discovered = catalog.data?.discovered ?? [];
+  const discovered = (catalog.data?.discovered ?? []).filter((item) => !item.failure_reason);
   const visible = eligible && !closed && discovered.length > 0;
-  const isPaused = paused || hoveredOrFocused || settingsOpen || dialogOpen;
+  const isPaused = paused || hovered || focused || settingsOpen || dialogOpen || autoOff;
 
   const enableAllMut = useMutation({
     mutationFn: enableAllDiscovered,
-    onSuccess: () => {
+    onSuccess: (res) => {
       setClosed(true);
+      if ((res.failed ?? 0) > 0) setResult({ added: res.added, failed: res.failed ?? 0 });
       void queryClient.invalidateQueries({ queryKey: ["workbench", userId, "extensions"] });
       void queryClient.invalidateQueries({ queryKey: ["workbench", userId, "runtime/skills"] });
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? ui(err.message) : ui("가져오지 못함"));
+      // Back to the card's first state, without retrying on its own.
+      setSeconds(COUNTDOWN_SECONDS);
+      setAutoOff(true);
+      firedRef.current = false;
     },
   });
 
@@ -78,17 +129,13 @@ export function DiscoveryBanner({ eligible, paused, dismissSignal = 0 }: Discove
 
   const enableMutateRef = useRef(enableAllMut.mutate);
   enableMutateRef.current = enableAllMut.mutate;
-  const dismissMutateRef = useRef(dismissMut.mutate);
-  dismissMutateRef.current = dismissMut.mutate;
-  const discoveredSlugsRef = useRef<string[]>([]);
-  discoveredSlugsRef.current = discovered.map((d) => d.slug);
 
   // Attach hover pause listeners cleanly via DOM ref (avoids jsx-a11y warning on <section>).
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const onEnter = () => setHoveredOrFocused(true);
-    const onLeave = () => setHoveredOrFocused(false);
+    const onEnter = () => setHovered(true);
+    const onLeave = () => setHovered(false);
     el.addEventListener("pointerenter", onEnter);
     el.addEventListener("pointerleave", onLeave);
     return () => {
@@ -97,25 +144,24 @@ export function DiscoveryBanner({ eligible, paused, dismissSignal = 0 }: Discove
     };
   }, [visible]);
 
-  // F3.4: defer discovered items if user sends a message or leaves while banner is active.
+  useEffect(() => {
+    onShownChange?.(visible);
+    return () => onShownChange?.(false);
+  }, [visible, onShownChange]);
+
+  // F3.4: the thread defers the shown items on send; the card only steps aside here.
   const prevSignalRef = useRef(dismissSignal);
   useEffect(() => {
-    if (dismissSignal !== prevSignalRef.current) {
-      prevSignalRef.current = dismissSignal;
-      if (visible && !firedRef.current && discoveredSlugsRef.current.length > 0) {
-        firedRef.current = true;
-        dismissMutateRef.current(discoveredSlugsRef.current);
-      }
-    }
-  }, [dismissSignal, visible]);
+    if (dismissSignal === prevSignalRef.current) return;
+    prevSignalRef.current = dismissSignal;
+    setResult(null);
+    firedRef.current = true;
+    setClosed(true);
+  }, [dismissSignal]);
 
-  // Pause & reset to 10s whenever hover/focus/typing/inert changes; interval created once (B8).
+  // Pausing keeps the remaining seconds; the countdown resumes from there (PD-33).
   useEffect(() => {
-    if (!visible) return;
-    if (isPaused) {
-      setSeconds(COUNTDOWN_SECONDS);
-      return;
-    }
+    if (!visible || isPaused) return;
     const id = window.setInterval(() => {
       setSeconds((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
@@ -130,29 +176,31 @@ export function DiscoveryBanner({ eligible, paused, dismissSignal = 0 }: Discove
     }
   }, [visible, isPaused, seconds]);
 
-  if (!visible) return null;
+  if (!visible) {
+    if (!result) return null;
+    return (
+      <DiscoveryResultLine
+        added={result.added}
+        failed={result.failed}
+        onDetails={(invoker) => {
+          setResult(null);
+          openSettings("extensions", invoker, "discovered");
+        }}
+        onClose={() => setResult(null)}
+      />
+    );
+  }
 
-  const skillCount = discovered.filter((d) => d.kind === "skill").length;
-  const connCount = discovered.filter((d) => d.kind === "connector").length;
-  const pluginCount = discovered.filter((d) => d.kind === "plugin").length;
-  const otherCount = connCount + pluginCount;
-  const title =
-    skillCount > 0 && otherCount > 0
-      ? ui("내 CLI에서 스킬 {0}개와 연결 {1}개를 찾았습니다", [skillCount, otherCount])
-      : skillCount > 0
-        ? ui("내 CLI에서 스킬 {0}개를 찾았습니다", [skillCount])
-        : pluginCount > 0 && connCount === 0
-          ? ui("내 CLI에서 플러그인 {0}개를 찾았습니다", [pluginCount])
-          : ui("내 CLI에서 연결 {0}개를 찾았습니다", [otherCount]);
+  const title = discoveryTitle(ui, discovered);
 
   return (
     <section
       ref={containerRef}
       aria-label={title}
-      onFocusCapture={() => setHoveredOrFocused(true)}
+      onFocusCapture={() => setFocused(true)}
       onBlurCapture={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-          setHoveredOrFocused(false);
+          setFocused(false);
         }
       }}
       className="border-workspace-divider bg-card rounded-card grid gap-2 border p-3"
@@ -171,7 +219,7 @@ export function DiscoveryBanner({ eligible, paused, dismissSignal = 0 }: Discove
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-meta text-muted-foreground tabular-nums">
-          {ui("{0}초 후 모두 연동합니다", [seconds])}
+          {autoOff ? "" : ui("{0}초 후 모두 연동합니다", [seconds])}
         </span>
         <div className="flex flex-wrap items-center gap-1.5">
           <Button

@@ -40,3 +40,6 @@ class InstalledExtension(Base, TimestampMixin):
     env_keys_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     tools_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     auth_state: Mapped[str] = mapped_column(String(24), nullable=False, default="ready")
+    # Name the server reported in `initialize`; shown once a tool call has succeeded (PD-47).
+    server_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    name_from_server: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

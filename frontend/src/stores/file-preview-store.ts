@@ -7,6 +7,8 @@ export type WorkspacePreview = {
   roomId: string;
   filename: string;
   section?: "files" | "downloads";
+  /** Sub-folder under the section, e.g. `artifacts/<id>`. */
+  dir?: string;
   title?: string;
 };
 type EditorScope = "preview" | "workbench";

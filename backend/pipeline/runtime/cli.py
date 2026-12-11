@@ -543,19 +543,20 @@ async def _codex(
                         "inputSchema": spec["inputSchema"],
                     }
                 )
-        dev_instructions = (
-            _CODEX_PAGE_RULES + "\n\n" + MASKED_VALUE_NOTICE
-            if page is not None
-            else (
+        if page is not None and page.extra_tools:
+            dev_instructions = _CODEX_GATEWAY_RULES + "\n\n" + MASKED_VALUE_NOTICE
+        elif page is not None:
+            dev_instructions = _CODEX_PAGE_RULES + "\n\n" + MASKED_VALUE_NOTICE
+        else:
+            dev_instructions = (
                 "Answer this text only. Do not use any tools, files or actions.\n\n"
                 + MASKED_VALUE_NOTICE
             )
-        )
         if extra_instructions:
             dev_instructions = dev_instructions + "\n\n" + extra_instructions
-        approval_policy = (
-            "on-failure" if permission_mode in ("auto", "on-failure") else "on-request"
-        )
+        # Codex app-server removed `on-failure`; keep `on-request` (with read-only sandbox)
+        # while POOKA's ToolGateway enforces all 5 permission levels (PD-19, PD-24).
+        approval_policy = "untrusted" if permission_mode == "untrusted" else "on-request"
         session = await _rpc(
             proc,
             30,
@@ -1244,6 +1245,13 @@ _CODEX_PAGE_RULES = (
     "read; the user approves each call."
 )
 
+_CODEX_GATEWAY_RULES = (
+    "Do not use the shell or direct host filesystem commands. You may call the POOKA tools "
+    "registered in this session (such as workspace, artifact, skill, read_web_page, and "
+    "connected external tools) when needed to fulfill the user's request; POOKA gates and "
+    "asks the user to approve external or sensitive calls."
+)
+
 
 class CodexPageChannel:
     """Approval-gated page reads for one Codex turn, answered through `item/tool/call`.
@@ -1718,8 +1726,12 @@ async def stream_local_cli(
     on_status: Callable[[CliStatus], None] = _ignore_status,
     fast: bool = False,
     permission_mode: str | None = None,
+    extra_instructions: str | None = None,
 ) -> AsyncGenerator[str]:
     """Send caller-approved text and yield validated text deltas via the local process.
+
+    ``extra_instructions`` go to the runner's instruction channel (Claude system prompt, Codex
+    developer instructions); Antigravity print mode has none and ignores them.
 
     The caller owns prompt preparation, authorization, time limits and result storage.
     Close the stream on an interrupted consumer to end the child process.
@@ -1735,6 +1747,7 @@ async def stream_local_cli(
             on_status,
             fast,
             permission_mode=permission_mode,
+            extra_instructions=extra_instructions,
         )
     elif engine == "agy" and not fast:
         output = _agy(binary, cwd, approved_text, effort, model, on_status)
@@ -1748,6 +1761,7 @@ async def stream_local_cli(
             on_status,
             None,
             permission_mode=permission_mode,
+            extra_system_prompt=extra_instructions,
         )
     else:
         raise LocalCliError("지원하지 않는 로컬 CLI입니다.")

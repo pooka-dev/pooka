@@ -21,6 +21,7 @@ from app.schemas.runtime import (
     DefaultModelChoice,
     ExtensionSettingsRead,
     ExtensionSettingsUpdate,
+    WorkspaceNoticeRead,
 )
 from app.services.protected_runtime.connection import LocalModelConfig, loopback
 from app.services.protected_runtime.engines import read_json
@@ -122,6 +123,32 @@ def _parse_str_list(raw: str | None) -> list[str]:
         return []
 
 
+def _parse_str_dict(raw: str | None) -> dict[str, str]:
+    try:
+        parsed = json.loads(raw or "{}")
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    return {str(k): str(v) for k, v in parsed.items() if isinstance(v, str)}
+
+
+def _parse_notice(raw: str | None) -> WorkspaceNoticeRead | None:
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    notice = WorkspaceNoticeRead(
+        cleaned=max(0, int(parsed.get("cleaned") or 0)),
+        failed=max(0, int(parsed.get("failed") or 0)),
+    )
+    return notice if notice.cleaned or notice.failed else None
+
+
 async def read_extension_settings(db: AsyncSession, user_id: UUID) -> ExtensionSettingsRead:
     row = await ext_repo.get_user_extension_settings(db, user_id=user_id)
     if row is None:
@@ -134,6 +161,34 @@ async def read_extension_settings(db: AsyncSession, user_id: UUID) -> ExtensionS
         dismissed_discoveries=_parse_str_list(row.dismissed_discoveries),
         default_workspace_path=row.default_workspace_path,
         files_limit_bytes=row.files_limit_bytes,
+        discovery_failures=_parse_str_dict(row.discovery_failures),
+        workspace_notice=_parse_notice(row.workspace_notice),
+    )
+
+
+async def save_discovery_failures(
+    db: AsyncSession, user_id: UUID, failures: dict[str, str]
+) -> None:
+    """Replace the per-slug discovery failure reasons shown in Settings → Extensions (PD-41)."""
+    await ext_repo.upsert_user_extension_settings(
+        db, user_id=user_id, discovery_failures=json.dumps(failures, ensure_ascii=False)
+    )
+
+
+async def add_workspace_notice(
+    db: AsyncSession, user_id: UUID, *, cleaned: int, failed: int
+) -> None:
+    """Accumulate the one-time legacy folder cleanup notice until the app acknowledges it."""
+    if not cleaned and not failed:
+        return
+    current = await read_extension_settings(db, user_id)
+    prior = current.workspace_notice or WorkspaceNoticeRead()
+    await ext_repo.upsert_user_extension_settings(
+        db,
+        user_id=user_id,
+        workspace_notice=json.dumps(
+            {"cleaned": prior.cleaned + cleaned, "failed": failed}, ensure_ascii=False
+        ),
     )
 
 
@@ -165,6 +220,7 @@ async def update_extension_settings(
         default_workspace_path=change.default_workspace_path,
         clear_default_workspace_path=change.reset_default_workspace_path,
         files_limit_bytes=change.files_limit_bytes,
+        clear_workspace_notice=change.ack_workspace_notice,
     )
     return await read_extension_settings(db, user_id)
 

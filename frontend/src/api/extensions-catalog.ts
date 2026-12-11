@@ -31,6 +31,24 @@ export interface ExtensionItem {
   env_keys: string[];
   tool_names: string[];
   children: ExtensionChild[];
+  /** Set on discovered items that cannot be enabled; such items are not counted by the banner. */
+  failure_reason?: DiscoveryFailureReason | null;
+}
+
+export type DiscoveryFailureReason = "folder_missing" | "unreadable" | "import_failed";
+
+export interface DiscoveryFailure {
+  slug: string;
+  name: string;
+  reason: DiscoveryFailureReason | string;
+}
+
+export interface DiscoveryEnableResult {
+  added: number;
+  skipped: number;
+  items: string[];
+  failed?: number;
+  failures?: DiscoveryFailure[];
 }
 
 export interface RunnerSupport {
@@ -54,6 +72,7 @@ export interface PreviewCandidate {
   slug: string;
   kind: string;
   name: string;
+  description?: string;
   transport?: string | null;
   remote_host?: string | null;
   command_preview?: string | null;
@@ -75,7 +94,7 @@ export interface PluginImportSummary {
   name: string;
   description: string;
   format: string;
-  skills: { slug: string; name: string }[];
+  skills: { slug: string; name: string; description?: string }[];
   connectors: {
     slug: string;
     name: string;
@@ -120,14 +139,14 @@ export async function uploadPluginArchive(file: File, commit: boolean): Promise<
 }
 
 export function enableAllDiscovered() {
-  return apiClient.post<{ added: number; skipped: number; items: string[] }>(
+  return apiClient.post<DiscoveryEnableResult>(
     "/workbench/extensions/discovery/enable-all",
     {},
   );
 }
 
 export function enableDiscoveredExtension(slug: string) {
-  return apiClient.post<{ added: number; skipped: number; items: string[] }>(
+  return apiClient.post<DiscoveryEnableResult>(
     `/workbench/extensions/discovery/enable/${encodeURIComponent(slug)}`,
     {},
   );

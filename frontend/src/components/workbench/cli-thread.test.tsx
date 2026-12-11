@@ -1237,3 +1237,89 @@ it("does not submit edited text when clicking bypass on a stale schedule proposa
   await waitFor(() => expect(screen.queryByRole("region", { name: "예약 제안" })).toBeNull());
   expect(sent).toHaveLength(0);
 });
+
+const discoveredSkill = {
+  slug: "disc-skill-alpha", kind: "skill", name: "Alpha", description: "", source: "discovered",
+  enabled: false, status: "available", toggle_readonly: false, can_delete: false, trusted: false,
+  env_keys: [], tool_names: [], children: [],
+};
+const failedPlugin = { ...discoveredSkill, slug: "disc-plugin-gone", kind: "plugin", name: "Gone",
+  failure_reason: "folder_missing" };
+
+function withCatalog(discovered: object[]) {
+  vi.mocked(apiClient.get).mockImplementation(async (path: string) =>
+    path.includes("doctor") ? doctor
+      : path === "/workbench/extensions"
+        ? { default_permission_level: 3, discovered, enabled: [], disabled: [], runners: [],
+            enabled_top_level_count: 0 }
+        : { messages: [] });
+}
+
+function newChat(createRoom = vi.fn(async () => room)) {
+  return render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TooltipProvider>
+        <CliThread initialRoom={null} createRoom={createRoom}>{null}</CliThread>
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+}
+
+const dismissCalls = () =>
+  vi.mocked(apiClient.post).mock.calls.filter(([path]) => path === "/workbench/extensions/discovery/dismiss");
+
+it("keeps the discovery countdown running while the empty composer only has focus", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    withCatalog([discoveredSkill, failedPlugin]);
+    vi.mocked(apiClient.post).mockResolvedValue({ dismissed: 0 });
+    newChat();
+    expect(await screen.findByText("10초 후 모두 연동합니다")).toBeVisible();
+    expect(screen.getByText("내 CLI에서 스킬 1개를 찾았습니다")).toBeVisible();
+    const input = screen.getByLabelText("CLI 입력");
+    act(() => input.focus());
+    act(() => vi.advanceTimersByTime(3000));
+    expect(screen.getByText("7초 후 모두 연동합니다")).toBeVisible();
+    fireEvent.change(input, { target: { value: "작성 중" } });
+    act(() => vi.advanceTimersByTime(3000));
+    expect(screen.getByText("7초 후 모두 연동합니다")).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+    vi.mocked(apiClient.get).mockImplementation(async (path: string) =>
+      path.includes("doctor") ? doctor : { messages: [] });
+  }
+});
+
+it("defers only the shown, enable-able discovered items when the user sends", async () => {
+  try {
+    withCatalog([discoveredSkill, failedPlugin]);
+    vi.mocked(apiClient.post).mockResolvedValue({ dismissed: 1 });
+    newChat();
+    expect(await screen.findByText("내 CLI에서 스킬 1개를 찾았습니다")).toBeVisible();
+    fireEvent.change(screen.getByLabelText("CLI 입력"), { target: { value: "보낼 메시지" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Claude Code로 보내기" }));
+    await waitFor(() => expect(dismissCalls()).toHaveLength(1));
+    expect(dismissCalls()[0]![1]).toEqual({ slugs: ["disc-skill-alpha"] });
+  } finally {
+    vi.mocked(apiClient.get).mockImplementation(async (path: string) =>
+      path.includes("doctor") ? doctor : { messages: [] });
+  }
+});
+
+it("defers nothing when the discovery card was never shown", async () => {
+  try {
+    withCatalog([failedPlugin]);
+    vi.mocked(apiClient.post).mockResolvedValue({ dismissed: 0 });
+    newChat();
+    const input = await screen.findByLabelText("CLI 입력");
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith("/workbench/extensions", expect.anything()));
+    expect(screen.queryByText(/초 후 모두 연동합니다/)).toBeNull();
+    fireEvent.change(input, { target: { value: "보낼 메시지" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Claude Code로 보내기" }));
+    await waitFor(() => expect(posts).toBe(1));
+    expect(dismissCalls()).toHaveLength(0);
+  } finally {
+    vi.mocked(apiClient.get).mockImplementation(async (path: string) =>
+      path.includes("doctor") ? doctor : { messages: [] });
+  }
+});

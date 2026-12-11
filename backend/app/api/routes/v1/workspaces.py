@@ -64,6 +64,7 @@ class RecentWorkspacesRead(BaseModel):
 
 class WorkspaceFileEntry(BaseModel):
     name: str
+    dir: str = ""
     size: int
     modified_at: str
 
@@ -321,6 +322,7 @@ async def get_chat_workspace(
         configured_workspace=conv.workspace_path,
         is_custom=conv.workspace_is_custom,
         default_root=def_root,
+        started_at=conv.created_at,
     )
     if conv.workspace_path != str(ws_path) or (fell_back and conv.workspace_is_custom):
         conv.workspace_path = str(ws_path)
@@ -367,6 +369,7 @@ async def change_chat_workspace(
             configured_workspace=None,
             is_custom=False,
             default_root=def_root,
+            started_at=conv.created_at,
         )
         new_is_custom = False
     else:
@@ -385,6 +388,7 @@ async def change_chat_workspace(
         old_is_custom=previous_is_custom,
         new_workspace=target,
         new_is_custom=new_is_custom,
+        started_at=conv.created_at,
     )
     conv.workspace_path = str(resolved)
     conv.workspace_is_custom = new_is_custom

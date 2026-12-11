@@ -21,6 +21,8 @@ export interface RecentWorkspaceItem {
 
 export interface WorkspaceFileEntry {
   name: string;
+  /** Folder under the section ("" at its top level). */
+  dir?: string;
   size: number;
   modified_at: string;
 }

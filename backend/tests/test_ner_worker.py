@@ -179,7 +179,7 @@ def test_sidecar_head_migration_revision_handles_multiline_tuples_and_fails_clos
 
     # Real alembic versions directory resolves cleanly to the single head.
     real_versions = Path(__file__).resolve().parents[1] / "alembic" / "versions"
-    assert head_fn(real_versions) == "0063_extensions_catalog"
+    assert head_fn(real_versions) == "0064_extensions_rework"
 
     # Multiline tuple merge revision is parsed accurately.
     (tmp_path / "0001.py").write_text('revision = "r1"\ndown_revision = None\n', encoding="utf-8")

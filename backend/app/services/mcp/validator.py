@@ -179,13 +179,12 @@ def parse_single_box_input(raw_text: str) -> SingleBoxPreview:
     # 1. URL (https:// or http://)
     if text.startswith(("https://", "http://")) and "\n" not in text and " " not in text:
         clean_url, host = validate_remote_mcp_url(text)
-        name = host.split(".")[0].capitalize() or host
         return SingleBoxPreview(
             input_kind="url",
             connectors=(
                 ParsedConnectorCandidate(
                     slug=make_slug(host, "remote"),
-                    name=name,
+                    name=host,
                     transport="http",
                     endpoint_url=clean_url,
                     remote_host=host,
@@ -261,7 +260,9 @@ def parse_single_box_input(raw_text: str) -> SingleBoxPreview:
             or tokens[0].startswith("/")
             or tokens[0].endswith((".py", ".js", ".mjs", ".cjs"))
         ):
-            label = tokens[-1].split("/")[-1].lstrip("@") if len(tokens) > 1 else tokens[0]
+            from app.services.mcp.client import command_label
+
+            label = command_label(tokens) or tokens[0]
             return SingleBoxPreview(
                 input_kind="command",
                 connectors=(

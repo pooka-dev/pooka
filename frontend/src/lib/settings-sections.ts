@@ -5,13 +5,13 @@ export const SETTINGS_SECTIONS = [
   "extensions",
   "browser",
   "documents",
-  "masking",
   "appearance",
   "app",
   "profile",
   "account",
   "slash-commands",
   "notifications",
+  "masking",
 ] as const;
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];

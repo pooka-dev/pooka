@@ -21,6 +21,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Notice, WorkbenchStatus } from "@/components/workbench/shared";
+import { MarkdownContent } from "@/components/chat/markdown-content";
 import { PseudonymPreviewText, useRoomPseudonymMap } from "@/components/workbench/pseudonym-hover";
 import type { PermissionLevel } from "@/lib/cli-chat-preferences";
 import { hasDesktopFolderBridge, openDesktopFolder } from "@/lib/desktop-folders";
@@ -145,6 +146,9 @@ export function ArtifactPanel({
       void queryClient.invalidateQueries({
         queryKey: ["workbench", userId, "room-artifacts", room],
       });
+      void queryClient.invalidateQueries({
+        queryKey: ["workbench", userId, "chat-workspace", room],
+      });
     },
   });
 
@@ -153,6 +157,9 @@ export function ArtifactPanel({
       exportArtifact(room, artifact.id, { version: selectedVersion, format }),
     onSuccess: (res) => {
       setExportToast({ filename: res.filename, folder: res.folder });
+      void queryClient.invalidateQueries({
+        queryKey: ["workbench", userId, "chat-workspace", room],
+      });
     },
   });
 
@@ -467,6 +474,16 @@ export function ArtifactPanel({
             srcDoc={buildSandboxedSvgSrcDoc(content)}
             className="h-full min-h-72 w-full rounded-md border bg-white"
           />
+        ) : artifact.kind === "markdown" && content !== null ? (
+          <div className="text-body min-w-0 break-words">
+            <MarkdownContent
+              content={content}
+              pseudonyms={{
+                entries: pseudonymMap.data?.entries ?? [],
+                enabled: pseudonymMap.data?.enabled ?? false,
+              }}
+            />
+          </div>
         ) : content !== null ? (
           <pre className="text-body font-sans whitespace-pre-wrap break-words">
             <PseudonymPreviewText

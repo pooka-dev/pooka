@@ -9,6 +9,8 @@ export interface ExtensionSettings {
   trusted_connectors: string[];
   disabled_extensions: string[];
   dismissed_discoveries: string[];
+  /** Result of removing old-format chat folders after an update, until acknowledged (PD-42, PD-49). */
+  workspace_notice?: { cleaned: number; failed: number } | null;
 }
 
 export interface ExtensionSettingsUpdate {
@@ -19,6 +21,7 @@ export interface ExtensionSettingsUpdate {
   trusted_connectors?: string[];
   disabled_extensions?: string[];
   dismissed_discoveries?: string[];
+  ack_workspace_notice?: boolean;
 }
 
 export interface PseudonymEntry {

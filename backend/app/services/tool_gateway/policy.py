@@ -291,6 +291,9 @@ def evaluate_tool_call(
             restored_arguments=inspection.restored_arguments,
             issued_tokens=inspection.issued_tokens,
         )
+    # Unprobed local stdio connectors always require explicit user approval before first spawn (PD-47).
+    if tool.require_first_approval is not None and tool.require_first_approval():
+        return ToolCallEvaluation(decision="ask", restored_arguments=dict(arguments))
     if level == PermissionLevel.AUTO_ALL or (
         level == PermissionLevel.AUTO_TRUSTED and tool.connector_id in trusted_connectors
     ):

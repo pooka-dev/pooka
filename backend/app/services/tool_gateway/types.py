@@ -50,7 +50,16 @@ class ToolDefinition:
     connector_id: str = "pooka"
     connector_name: str = "POOKA"
     remote_host: str | None = None
+    # Command file a local connector runs, shown on its approval card (PD-46).
+    source_detail: str | None = None
+    # Current shown connector name; it can change after the first call in the same run (PD-47).
+    shown_name: Callable[[], str] | None = None
+    # True while an unprobed local command still requires explicit user approval before first spawn (PD-47).
+    require_first_approval: Callable[[], bool] | None = None
     handler: Callable[[dict[str, Any]], Awaitable[str]] | None = None
+
+    def display_name(self) -> str:
+        return self.shown_name() if self.shown_name is not None else self.connector_name
 
     def mcp_spec(self) -> dict[str, Any]:
         return {
@@ -111,6 +120,7 @@ class ToolApprovalPrompt:
     queue_total: int = 1
     can_trust: bool = False
     already_trusted: bool = False
+    source_detail: str | None = None
 
 
 @dataclass(frozen=True)

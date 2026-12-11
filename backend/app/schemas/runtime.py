@@ -34,6 +34,11 @@ ALLOWED_FILES_LIMIT_BYTES: tuple[int, ...] = (
 )
 
 
+class WorkspaceNoticeRead(BaseModel):
+    cleaned: int = 0
+    failed: int = 0
+
+
 class ExtensionSettingsRead(BaseModel):
     default_permission_level: int = Field(default=3, ge=1, le=5)
     pseudonym_preview_enabled: bool = True
@@ -42,6 +47,8 @@ class ExtensionSettingsRead(BaseModel):
     dismissed_discoveries: list[str] = Field(default_factory=list)
     default_workspace_path: str | None = None
     files_limit_bytes: int = 10_000_000_000
+    discovery_failures: dict[str, str] = Field(default_factory=dict)
+    workspace_notice: WorkspaceNoticeRead | None = None
 
 
 class ExtensionSettingsUpdate(BaseModel):
@@ -54,6 +61,7 @@ class ExtensionSettingsUpdate(BaseModel):
     default_workspace_path: str | None = Field(default=None, max_length=1024)
     reset_default_workspace_path: bool = False
     files_limit_bytes: int | None = None
+    ack_workspace_notice: bool = False
 
 
 class PseudonymEntryRead(BaseModel):

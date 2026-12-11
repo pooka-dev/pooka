@@ -108,13 +108,19 @@ async def _room_ws(room: UUID, user: CurrentUser, db: Any, conversations: Conver
         raise NotFoundError(message="Conversation not found")
     ext = await read_extension_settings(db, user.id)
     def_root = default_workspace_root(ext.default_workspace_path)
-    ws, _ = ensure_chat_workspace(
+    ws, fell_back = ensure_chat_workspace(
         room=room,
         title=conv.title,
         configured_workspace=conv.workspace_path,
         is_custom=conv.workspace_is_custom,
         default_root=def_root,
+        started_at=conv.created_at,
     )
+    if conv.workspace_path != str(ws) or fell_back:
+        conv.workspace_path = str(ws)
+        if fell_back:
+            conv.workspace_is_custom = False
+        await db.flush()
     return ws
 
 

@@ -62,6 +62,8 @@ export type CliToolRequestData = {
   connector_id: string;
   connector_name: string;
   remote_host?: string | null;
+  /** Command file name of a local connector, for the approval card's source line. */
+  source_detail?: string | null;
   arguments: Record<string, unknown>;
   real_value_count: number;
   seconds: number;
@@ -242,6 +244,7 @@ export function cliEventStream(
               connector_id: req.connector_id,
               connector_name: req.connector_name,
               remote_host: typeof req.remote_host === "string" ? req.remote_host : null,
+              source_detail: typeof req.source_detail === "string" ? req.source_detail : null,
               arguments: typeof req.arguments === "object" && req.arguments !== null ? req.arguments : {},
               real_value_count: typeof req.real_value_count === "number" ? req.real_value_count : 0,
               seconds: typeof req.seconds === "number" ? req.seconds : 60,

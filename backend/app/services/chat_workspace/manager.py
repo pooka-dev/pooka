@@ -6,6 +6,9 @@ import logging
 import os
 import re
 import shutil
+import tempfile
+import threading
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,12 +17,21 @@ from uuid import UUID
 
 from app.core.config import settings
 from app.core.exceptions import BadRequestError, NotFoundError
+from pipeline.privacy.document import token_shaped
+from pipeline.privacy.normalization import strip_ignorable_with_offsets
+from pipeline.privacy.rules import detect
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_FILES_LIMIT_BYTES = 10_000_000_000  # 10 GB decimal (PD-28)
 _MARKER = ".pooka-chat"
-_INVALID_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
+# Folders and entries named by `YYMMDD-hash_topic` record this version; older managed folders
+# are removed after the update (PD-37, PD-42).
+NAME_FORMAT_VERSION = 2
+_TOPIC_MAX = 20
+_INVALID_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f\x7f]+')
+_TOKEN_SHAPE = re.compile(r"\[[^\[\]\n]{0,40}#[^\[\]\n]{0,16}\]")
+_RESERVED_NAMES = frozenset({".", "..", "context", "files", "downloads"})
 _SYSTEM_DIRS_POSIX = frozenset(
     {
         "/",
@@ -184,18 +196,30 @@ def _read_marker(folder: Path) -> dict[str, Any]:
         data = json.loads(marker.read_text(encoding="utf-8"))
         if isinstance(data, dict):
             chats = data.get("chats")
-            return {
+            read: dict[str, Any] = {
                 "chats": chats if isinstance(chats, dict) else {},
                 "managed": bool(data.get("managed", False)),
             }
+            if data.get("format") == NAME_FORMAT_VERSION:
+                read["format"] = NAME_FORMAT_VERSION
+            return read
     except (OSError, ValueError):
         pass
     return {"chats": {}, "managed": False}
 
 
 def _write_marker(folder: Path, data: dict[str, Any]) -> None:
+    """Replace `.pooka-chat` atomically so a reader never sees a half-written marker."""
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / _MARKER).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    fd, tmp = tempfile.mkstemp(prefix=".pooka-chat.", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(data, ensure_ascii=False, indent=2))
+        os.replace(tmp, folder / _MARKER)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 def _unique_dest(dst_dir: Path, name: str) -> Path:
@@ -210,29 +234,209 @@ def _unique_dest(dst_dir: Path, name: str) -> Path:
     return dst_dir / f"{stem} ({idx}){suffix}"
 
 
+# One lock per chat: a rename from the API and the post-reply update run on different threads.
+_ROOM_LOCKS: dict[UUID, threading.Lock] = {}
+_ROOM_LOCKS_GUARD = threading.Lock()
+
+
+def _room_lock(room: UUID) -> threading.Lock:
+    with _ROOM_LOCKS_GUARD:
+        return _ROOM_LOCKS.setdefault(room, threading.Lock())
+
+
+def _remove_known(text: str, known_values: Iterable[str]) -> str:
+    cleaned_values: set[str] = set()
+    for raw in known_values:
+        if not raw:
+            continue
+        stripped, _ = strip_ignorable_with_offsets(raw)
+        if len(stripped.strip()) >= 2:
+            cleaned_values.add(stripped)
+    for value in sorted(cleaned_values, key=len, reverse=True):
+        text = re.sub(re.escape(value), " ", text, flags=re.IGNORECASE)
+    return text
+
+
+def _merge_spans(spans: Iterable[tuple[int, int, str]]) -> list[tuple[int, int]]:
+    ordered = sorted((s, e) for s, e, _kind in spans if e > s)
+    merged: list[tuple[int, int]] = []
+    for start, stop in ordered:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], stop))
+        else:
+            merged.append((start, stop))
+    return merged
+
+
+def _context_stems(folder: Path, *, exclude: str | None = None) -> list[str]:
+    ctx = folder / "context"
+    if not ctx.is_dir() or ctx.is_symlink():
+        return []
+    stems: list[str] = []
+    try:
+        for child in ctx.iterdir():
+            if child.suffix.lower() == ".md" and child.stem and child.stem != exclude:
+                stems.append(child.stem)
+    except OSError:
+        return []
+    return stems
+
+
+def topic_suffix(
+    text: str | None,
+    *,
+    known_values: Iterable[str] | None = (),
+    find_names: Callable[[str], list[tuple[int, int, str]]] | None = None,
+) -> str | None:
+    """Shorten a topic or chat title into the folder suffix, or None when it cannot be used.
+
+    ``known_values=None`` means the chat's masked values could not be read: no suffix.
+
+    Values already masked in this chat (``known_values``: the room vault and aliases), names the
+    local detector finds, tokens, digits and characters not allowed in file names are removed;
+    the rest is checked again and dropped entirely when anything is still detected (PD-39, PD-43).
+    """
+    if not text or known_values is None:
+        return None
+    stripped, _ = strip_ignorable_with_offsets(text)
+    cleaned = _remove_known(stripped, known_values)
+    try:
+        if find_names is not None:
+            for start, stop in reversed(_merge_spans(find_names(cleaned))):
+                cleaned = cleaned[:start] + " " + cleaned[stop:]
+    except Exception:
+        # A detector that cannot answer never lets a possible name reach the disk.
+        return None
+    cleaned = _TOKEN_SHAPE.sub(" ", cleaned)
+    cleaned = re.sub(r"\d", "", cleaned)
+    cleaned = _INVALID_NAME.sub(" ", cleaned)
+    cleaned = re.sub(r"\.{2,}|…", " ", cleaned)
+    cleaned = re.sub(r"\s+", "-", cleaned.strip())
+    cleaned = re.sub(r"-{2,}", "-", cleaned).strip("-. ")
+    cleaned = cleaned[:_TOPIC_MAX].strip("-. ")
+    if not cleaned or cleaned.lower() in _RESERVED_NAMES:
+        return None
+    probe = cleaned.replace("-", " ")
+    try:
+        found_name = find_names is not None and bool(find_names(probe))
+    except Exception:
+        return None
+    if token_shaped(cleaned) or detect(probe) or found_name:
+        return None
+    return cleaned
+
+
+def _safe_name(name: Any) -> bool:
+    return (
+        isinstance(name, str)
+        and 0 < len(name) <= 200
+        and not name.startswith(".")
+        and "/" not in name
+        and "\\" not in name
+        and ".." not in name
+        and not _INVALID_NAME.search(name)
+    )
+
+
+def _date_part(started_at: datetime | None) -> str:
+    moment = started_at or datetime.now(UTC)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone().strftime("%y%m%d")
+
+
+def _base_taken(names: list[str], base: str) -> bool:
+    return any(name == base or name.startswith(base + "_") for name in names)
+
+
+def _allocate_base(room: UUID, started_at: datetime | None, taken: list[str]) -> str:
+    """`YYMMDD-hash` with the room id's first 4 hex digits, lengthened while another name uses it."""
+    date = _date_part(started_at)
+    hex_id = room.hex
+    for width in range(4, len(hex_id) + 1):
+        base = f"{date}-{hex_id[:width]}"
+        if not _base_taken(taken, base):
+            return base
+    return f"{date}-{hex_id}"
+
+
+def _named_for(room: UUID, name: str) -> bool:
+    """Whether a folder name is this room's `YYMMDD-hash[_topic]` name."""
+    return re.match(rf"^\d{{6}}-{room.hex[:4]}[0-9a-f]*(?:_|$)", name) is not None
+
+
+def _entry_name(entry: dict[str, Any]) -> str:
+    base = str(entry.get("base") or "")
+    suffix = entry.get("suffix")
+    return f"{base}_{suffix}" if base and isinstance(suffix, str) and suffix else base
+
+
+def _new_entry(base: str) -> dict[str, Any]:
+    return {
+        "name": base,
+        "base": base,
+        "suffix": None,
+        "topic_set": False,
+        "format": NAME_FORMAT_VERSION,
+        "files": [],
+        "created_at": datetime.now(UTC).isoformat(),
+    }
+
+
+def _is_current_entry(entry: Any) -> bool:
+    return (
+        isinstance(entry, dict)
+        and entry.get("format") == NAME_FORMAT_VERSION
+        and _safe_name(entry.get("base"))
+        and _safe_name(entry.get("name"))
+    )
+
+
+def _other_names(marker: dict[str, Any], room: UUID) -> list[str]:
+    return [
+        str(e.get("name"))
+        for key, e in marker["chats"].items()
+        if key != str(room) and isinstance(e, dict) and e.get("name")
+    ]
+
+
+def _context_file(workspace: Path, name: str) -> Path | None:
+    return workspace / "context" / f"{name}.md" if _safe_name(name) else None
+
+
+def _legacy_context_file(workspace: Path, name: Any) -> Path | None:
+    """Summary file of a pre-PD-37 entry: any single file name inside ``context/``."""
+    if _safe_name(name):
+        return workspace / "context" / f"{name}.md"
+    if not isinstance(name, str) or not name or "/" in name or "\\" in name:
+        return None
+    if name in (".", "..") or "\x00" in name:
+        return None
+    context = (workspace / "context").resolve()
+    candidate = workspace / "context" / f"{name}.md"
+    return candidate if candidate.resolve().parent == context else None
+
+
 def record_chat_owned_file(workspace: Path, room: UUID, rel_under_files: str) -> None:
     """Record a file created under ``files/`` as owned by ``room`` for PD-30 cleanup."""
     clean = rel_under_files.strip().replace("\\", "/").lstrip("/")
     if not clean:
         return
-    marker = _read_marker(workspace)
-    chats = marker["chats"]
-    entry = chats.get(str(room))
-    if not isinstance(entry, dict):
-        entry = {
-            "name": sanitize_chat_folder_name(None, room),
-            "files": [],
-            "updated_at": datetime.now(UTC).isoformat(),
-        }
-        chats[str(room)] = entry
-    owned = entry.get("files")
-    if not isinstance(owned, list):
-        owned = []
-    if clean not in owned:
-        owned.append(clean)
-        entry["files"] = owned
-        entry["updated_at"] = datetime.now(UTC).isoformat()
-        _write_marker(workspace, marker)
+    with _room_lock(room):
+        marker = _read_marker(workspace)
+        chats = marker["chats"]
+        entry = chats.get(str(room))
+        if not isinstance(entry, dict):
+            entry = _new_entry(_allocate_base(room, None, _other_names(marker, room)))
+            chats[str(room)] = entry
+        owned = entry.get("files")
+        if not isinstance(owned, list):
+            owned = []
+        if clean not in owned:
+            owned.append(clean)
+            entry["files"] = owned
+            entry["updated_at"] = datetime.now(UTC).isoformat()
+            _write_marker(workspace, marker)
 
 
 def ensure_chat_workspace(
@@ -242,77 +446,203 @@ def ensure_chat_workspace(
     configured_workspace: str | None,
     is_custom: bool,
     default_root: Path,
+    started_at: datetime | None = None,
 ) -> tuple[Path, bool]:
     """Ensure the chat's workspace structure exists.
 
-    Returns ``(workspace_path, fell_back_to_default)``.
+    Default-workspace chats get a POOKA folder named `YYMMDD-hash` (PD-37). A stored folder is
+    kept when it is this room's current folder (by marker or by name); one that no longer exists
+    or predates that format is replaced by a new folder. Returns
+    ``(workspace_path, fell_back_to_default)``.
     """
+    del title  # Chat titles are never written to disk (PD-37).
     fell_back = False
+    target: Path | None = None
+    managed = True
     if configured_workspace:
         candidate = Path(configured_workspace).expanduser()
-        if is_custom and not candidate.exists():
-            # F11: inaccessible custom workspace falls back to default workspace
-            fell_back = True
-            target = _allocate_default_chat_dir(default_root, room, title)
-            managed = True
-        else:
-            target = candidate.resolve()
-            managed = not is_custom
-    else:
-        target = _allocate_default_chat_dir(default_root, room, title)
+        if is_custom:
+            if candidate.exists():
+                target = candidate.resolve()
+                managed = False
+            else:
+                # F11: inaccessible custom workspace falls back to default workspace
+                fell_back = True
+        elif candidate.is_dir():
+            current = _read_marker(candidate)
+            if (
+                current.get("format") == NAME_FORMAT_VERSION and str(room) in current["chats"]
+            ) or _named_for(room, candidate.name):
+                target = candidate.resolve()
+    if target is None:
+        target = _allocate_default_chat_dir(default_root, room, started_at)
         managed = True
 
     (target / "context").mkdir(parents=True, exist_ok=True)
     (target / "files").mkdir(parents=True, exist_ok=True)
     (target / "downloads").mkdir(parents=True, exist_ok=True)
 
-    safe_name = sanitize_chat_folder_name(title, room)
-    marker = _read_marker(target)
-    if managed:
-        marker["managed"] = True
-    chats = marker["chats"]
-    if str(room) not in chats:
-        chats[str(room)] = {
-            "name": safe_name,
-            "files": [],
-            "created_at": datetime.now(UTC).isoformat(),
-        }
-        _write_marker(target, marker)
+    with _room_lock(room):
+        marker = _read_marker(target)
+        changed = False
+        if managed and (not marker.get("managed") or marker.get("format") != NAME_FORMAT_VERSION):
+            marker["managed"] = True
+            marker["format"] = NAME_FORMAT_VERSION
+            changed = True
+        entry = marker["chats"].get(str(room))
+        if not _is_current_entry(entry):
+            if managed:
+                base = (
+                    target.name.split("_", 1)[0] if _named_for(room, target.name) else target.name
+                )
+                fresh = _new_entry(base)
+                if target.name != base:
+                    fresh["suffix"] = target.name.split("_", 1)[1]
+                    fresh["name"] = target.name
+                    fresh["topic_set"] = True
+            else:
+                old_name = entry.get("name") if isinstance(entry, dict) else None
+                taken = [
+                    *_other_names(marker, room),
+                    *_context_stems(
+                        target, exclude=old_name if isinstance(old_name, str) else None
+                    ),
+                ]
+                fresh = _new_entry(_allocate_base(room, started_at, taken))
+                old_ctx = _legacy_context_file(target, old_name)
+                new_ctx = _context_file(target, fresh["name"])
+                if (
+                    old_ctx is not None
+                    and new_ctx is not None
+                    and old_ctx.is_file()
+                    and not old_ctx.is_symlink()
+                ):
+                    with contextlib.suppress(OSError):
+                        if not new_ctx.exists():
+                            old_ctx.rename(new_ctx)
+            if isinstance(entry, dict) and isinstance(entry.get("files"), list):
+                fresh["files"] = list(entry["files"])
+            marker["chats"][str(room)] = fresh
+            changed = True
+        if changed:
+            _write_marker(target, marker)
     return target, fell_back
 
 
-def _allocate_default_chat_dir(default_root: Path, room: UUID, title: str | None) -> Path:
+def _allocate_default_chat_dir(default_root: Path, room: UUID, started_at: datetime | None) -> Path:
     default_root.mkdir(parents=True, exist_ok=True)
-    base = sanitize_chat_folder_name(title, room)
-    candidate = default_root / base
-    if candidate.exists():
-        marker = _read_marker(candidate)
-        if str(room) in marker["chats"]:
-            return candidate
-        idx = 2
-        while (default_root / f"{base} ({idx})").exists():
-            m = _read_marker(default_root / f"{base} ({idx})")
-            if str(room) in m["chats"]:
-                return default_root / f"{base} ({idx})"
-            idx += 1
-        candidate = default_root / f"{base} ({idx})"
-    return candidate
+    taken: list[str] = []
+    for child in default_root.iterdir():
+        if not child.is_dir():
+            continue
+        if _named_for(room, child.name) and not _read_marker(child)["chats"].keys() - {str(room)}:
+            return child
+        taken.append(child.name)
+    return default_root / _allocate_base(room, started_at, taken)
 
 
 def write_chat_context_summary(
     workspace: Path, *, room: UUID, title: str | None, pseudonymized_summary: str
 ) -> Path:
     """Persist compact pseudonymized context summary into ``context/{chat_name}.md``."""
-    safe_name = sanitize_chat_folder_name(title, room)
+    del title
     marker = _read_marker(workspace)
     entry = marker["chats"].get(str(room))
-    if isinstance(entry, dict) and isinstance(entry.get("name"), str) and entry["name"]:
-        safe_name = entry["name"]
-    ctx_dir = workspace / "context"
-    ctx_dir.mkdir(parents=True, exist_ok=True)
-    ctx_file = ctx_dir / f"{safe_name}.md"
+    name = entry.get("name") if isinstance(entry, dict) else None
+    ctx_file = _context_file(workspace, name) if isinstance(name, str) else None
+    if ctx_file is None:
+        taken = [*_other_names(marker, room), *_context_stems(workspace)]
+        ctx_file = workspace / "context" / f"{_allocate_base(room, None, taken)}.md"
+    ctx_file.parent.mkdir(parents=True, exist_ok=True)
     ctx_file.write_text(pseudonymized_summary.strip() + "\n", encoding="utf-8")
     return ctx_file
+
+
+def read_chat_context_summary(workspace: Path, *, room: UUID) -> str | None:
+    """This chat's stored pseudonymized summary, or None."""
+    entry = _read_marker(workspace)["chats"].get(str(room))
+    name = entry.get("name") if isinstance(entry, dict) else None
+    ctx_file = _context_file(workspace, name) if isinstance(name, str) else None
+    if ctx_file is None or not ctx_file.is_file() or ctx_file.is_symlink():
+        return None
+    text = ctx_file.read_text(encoding="utf-8", errors="replace").strip()
+    return text or None
+
+
+def _apply_suffix(
+    workspace: Path,
+    *,
+    room: UUID,
+    suffix: str | None,
+    is_custom: bool,
+    default_root: Path,
+    set_topic: bool = False,
+) -> Path:
+    """Rename this chat's folder (standalone default only), then its summary file and entry.
+
+    Nothing is renamed when the new name is taken or the folder/summary file cannot be moved: the
+    previous name stays everywhere (PD-43).
+    """
+    if not workspace.is_dir():
+        return workspace
+    marker = _read_marker(workspace)
+    entry = marker["chats"].get(str(room))
+    if not _is_current_entry(entry):
+        return workspace
+    assert isinstance(entry, dict)
+    old_name = str(entry["name"])
+    new_name = f"{entry['base']}_{suffix}" if suffix else str(entry["base"])
+    if not _safe_name(new_name):
+        suffix, new_name = None, str(entry["base"])
+    if new_name == old_name:
+        if set_topic and not entry.get("topic_set"):
+            entry["topic_set"] = True
+            _write_marker(workspace, marker)
+        return workspace
+    if _base_taken(_other_names(marker, room), new_name):
+        return workspace
+
+    standalone = (
+        not is_custom
+        and marker.get("managed")
+        and len(marker["chats"]) <= 1
+        and workspace.parent.resolve() == default_root.resolve()
+    )
+    target = workspace
+    if standalone and workspace.name != new_name:
+        desired = default_root / new_name
+        if desired.exists():
+            return workspace
+        try:
+            workspace.rename(desired)
+        except OSError:
+            logger.warning("Could not rename the chat folder; keeping the previous name")
+            return workspace
+        target = desired
+
+    old_ctx = _context_file(target, old_name)
+    new_ctx = _context_file(target, new_name)
+    if old_ctx is not None and old_ctx.is_file():
+        if new_ctx is None or new_ctx.exists() or old_ctx.is_symlink():
+            if target != workspace:
+                with contextlib.suppress(OSError):
+                    target.rename(workspace)
+            return workspace
+        try:
+            old_ctx.rename(new_ctx)
+        except OSError:
+            logger.warning("Could not rename the chat summary file; keeping the previous name")
+            if target != workspace:
+                with contextlib.suppress(OSError):
+                    target.rename(workspace)
+            return workspace
+    entry["suffix"] = suffix
+    entry["name"] = new_name
+    if set_topic:
+        entry["topic_set"] = True
+    entry["updated_at"] = datetime.now(UTC).isoformat()
+    _write_marker(target, marker)
+    return target
 
 
 def rename_chat_workspace(
@@ -322,35 +652,103 @@ def rename_chat_workspace(
     new_title: str,
     is_custom: bool,
     default_root: Path,
+    running: bool | Callable[[], bool] = False,
+    known_values: Iterable[str] | None = (),
+    find_names: Callable[[str], list[tuple[int, int, str]]] | None = None,
 ) -> Path:
-    """Rename standalone default chat folder, or rename only `context/{name}.md` when shared/custom."""
+    """Apply a user-chosen chat title to the folder suffix (PD-43), or defer it while a reply runs (PD-45).
+
+    Only the shortened suffix is kept, never the title itself.
+    """
     if not workspace.is_dir():
         return workspace
-    marker = _read_marker(workspace)
-    chats = marker["chats"]
-    old_entry = chats.get(str(room), {})
-    old_name = old_entry.get("name") if isinstance(old_entry, dict) else None
-    new_name = sanitize_chat_folder_name(new_title, room)
+    suffix = topic_suffix(new_title, known_values=known_values, find_names=find_names)
+    with _room_lock(room):
+        if not workspace.is_dir():
+            return workspace
+        marker = _read_marker(workspace)
+        entry = marker["chats"].get(str(room))
+        if not _is_current_entry(entry):
+            return workspace
+        assert isinstance(entry, dict)
+        is_active = running() if callable(running) else running
+        if is_active:
+            entry["topic_set"] = True
+            entry["pending_rename"] = True
+            entry["pending_suffix"] = suffix
+            _write_marker(workspace, marker)
+            return workspace
+        entry.pop("pending_rename", None)
+        entry.pop("pending_suffix", None)
+        entry["topic_set"] = True
+        _write_marker(workspace, marker)
+        return _apply_suffix(
+            workspace,
+            room=room,
+            suffix=suffix,
+            is_custom=is_custom,
+            default_root=default_root,
+            set_topic=True,
+        )
 
-    if old_name and old_name != new_name:
-        old_ctx = workspace / "context" / f"{old_name}.md"
-        new_ctx = workspace / "context" / f"{new_name}.md"
-        if old_ctx.is_file() and not new_ctx.exists():
-            old_ctx.rename(new_ctx)
 
-    if isinstance(old_entry, dict):
-        old_entry["name"] = new_name
-        chats[str(room)] = old_entry
-    else:
-        chats[str(room)] = {"name": new_name, "files": []}
-    _write_marker(workspace, marker)
+def apply_turn_meta(
+    workspace: Path,
+    *,
+    room: UUID,
+    topic: str | None,
+    summary: str | None,
+    is_custom: bool,
+    default_root: Path,
+    rename: bool = True,
+    known_values: Iterable[str] | None = (),
+    find_names: Callable[[str], list[tuple[int, int, str]]] | None = None,
+) -> Path:
+    """After a reply: apply a deferred rename, the first usable topic, then the summary.
 
-    # Standalone default-workspace chat renames its folder too
-    if not is_custom and len(chats) <= 1 and workspace.parent.resolve() == default_root.resolve():
-        desired = default_root / new_name
-        if desired != workspace and not desired.exists():
-            workspace.rename(desired)
-            return desired
+    The topic is attached once, on the first reply whose topic survives `topic_suffix`; replies
+    that end without a usable topic leave it for the next one. With ``rename=False`` (another
+    reply of the chat is still running) only the summary is written (PD-39, PD-44, PD-45).
+    """
+    if not workspace.is_dir():
+        return workspace
+    with _room_lock(room):
+        marker = _read_marker(workspace)
+        entry = marker["chats"].get(str(room))
+        if not _is_current_entry(entry):
+            return workspace
+        assert isinstance(entry, dict)
+        if rename and entry.get("pending_rename"):
+            pending = entry.get("pending_suffix")
+            entry.pop("pending_rename", None)
+            entry.pop("pending_suffix", None)
+            _write_marker(workspace, marker)
+            workspace = _apply_suffix(
+                workspace,
+                room=room,
+                suffix=pending if isinstance(pending, str) and _safe_name(pending) else None,
+                is_custom=is_custom,
+                default_root=default_root,
+                set_topic=True,
+            )
+        elif rename and not entry.get("topic_set"):
+            suffix = topic_suffix(topic, known_values=known_values, find_names=find_names)
+            if suffix:
+                workspace = _apply_suffix(
+                    workspace,
+                    room=room,
+                    suffix=suffix,
+                    is_custom=is_custom,
+                    default_root=default_root,
+                    set_topic=True,
+                )
+        if summary and summary.strip() and known_values is not None:
+            try:
+                write_chat_context_summary(
+                    workspace, room=room, title=None, pseudonymized_summary=summary
+                )
+            except OSError:
+                logger.warning("Could not write the chat summary; retrying after the next reply")
     return workspace
 
 
@@ -362,18 +760,21 @@ def switch_chat_workspace(
     old_is_custom: bool,
     new_workspace: Path,
     new_is_custom: bool,
+    started_at: datetime | None = None,
 ) -> tuple[Path, bool]:
     """Move a chat's working files to ``new_workspace`` (F11).
 
     Returns ``(resolved_new_workspace, was_shared)``.
     """
+    del title
     target = new_workspace.expanduser().resolve()
     (target / "context").mkdir(parents=True, exist_ok=True)
     (target / "files").mkdir(parents=True, exist_ok=True)
     (target / "downloads").mkdir(parents=True, exist_ok=True)
 
-    safe_name = sanitize_chat_folder_name(title, room)
-    final_name = safe_name
+    new_marker = _read_marker(target)
+    target_names = _other_names(new_marker, room)
+    carried: dict[str, Any] | None = None
     was_shared = False
     transferred_files: list[str] = []
     same_folder = old_workspace is not None and old_workspace.resolve() == target
@@ -383,18 +784,29 @@ def switch_chat_workspace(
         old_chats = old_marker["chats"]
         was_shared = old_is_custom or len(old_chats) > 1
         old_entry = old_chats.pop(str(room), None)
+        if _is_current_entry(old_entry):
+            assert isinstance(old_entry, dict)
+            carried = dict(old_entry)
         old_name = (
-            old_entry.get("name")
+            str(old_entry.get("name"))
             if isinstance(old_entry, dict) and isinstance(old_entry.get("name"), str)
-            else safe_name
+            else None
         )
+        if carried is None or _base_taken(target_names, _entry_name(carried)):
+            fresh = _new_entry(_allocate_base(room, started_at, target_names))
+            if carried is not None:
+                fresh["topic_set"] = bool(carried.get("topic_set"))
+            carried = fresh
 
-        # Move this chat's context file safely without clobbering another chat's same-named context
-        old_ctx = old_workspace / "context" / f"{old_name}.md"
-        if old_ctx.is_file():
-            dst_ctx = _unique_dest(target / "context", f"{safe_name}.md")
+        old_ctx = _context_file(old_workspace, old_name) if old_name else None
+        dst_ctx = _context_file(target, _entry_name(carried))
+        if (
+            old_ctx is not None
+            and dst_ctx is not None
+            and old_ctx.is_file()
+            and not dst_ctx.exists()
+        ):
             shutil.move(str(old_ctx), str(dst_ctx))
-            final_name = dst_ctx.stem
 
         def _move_tree_preserving_subdirs(src_file: Path, src_root: Path, dst_root: Path) -> str:
             rel_path = src_file.relative_to(src_root)
@@ -442,32 +854,19 @@ def switch_chat_workspace(
             else:
                 (old_workspace / _MARKER).unlink(missing_ok=True)
 
-    new_marker = _read_marker(target)
     if not new_is_custom:
         new_marker["managed"] = True
+        new_marker["format"] = NAME_FORMAT_VERSION
     existing_entry = new_marker["chats"].get(str(room))
-    if same_folder and isinstance(existing_entry, dict):
-        preserved_name = (
-            existing_entry.get("name")
-            if isinstance(existing_entry.get("name"), str)
-            else final_name
-        )
-        preserved_files = (
-            list(existing_entry.get("files", []))
-            if isinstance(existing_entry.get("files"), list)
-            else []
-        )
-        new_marker["chats"][str(room)] = {
-            "name": preserved_name,
-            "files": preserved_files,
-            "updated_at": datetime.now(UTC).isoformat(),
-        }
+    if same_folder and _is_current_entry(existing_entry):
+        assert isinstance(existing_entry, dict)
+        existing_entry["updated_at"] = datetime.now(UTC).isoformat()
     else:
-        new_marker["chats"][str(room)] = {
-            "name": final_name,
-            "files": transferred_files,
-            "updated_at": datetime.now(UTC).isoformat(),
-        }
+        entry = carried or _new_entry(_allocate_base(room, started_at, target_names))
+        entry["name"] = _entry_name(entry)
+        entry["files"] = transferred_files
+        entry["updated_at"] = datetime.now(UTC).isoformat()
+        new_marker["chats"][str(room)] = entry
     _write_marker(target, new_marker)
     return target, was_shared
 
@@ -524,8 +923,9 @@ def cleanup_chat_workspace_on_delete(
     )
 
     # Remove this chat's context file
-    ctx_file = workspace / "context" / f"{chat_name}.md"
-    ctx_file.unlink(missing_ok=True)
+    ctx_file = _legacy_context_file(workspace, chat_name)
+    if ctx_file is not None:
+        ctx_file.unlink(missing_ok=True)
 
     remaining = len(chats)
     if not is_custom and remaining == 0:
@@ -697,25 +1097,197 @@ def restore_backup_file(workspace: Path, backup_name: str, target_rel: str) -> P
     return target
 
 
-def list_workspace_sections(workspace: Path) -> dict[str, list[dict[str, Any]]]:
-    """List ``files`` and ``downloads`` sections for the chat workspace panel."""
-    sections: dict[str, list[dict[str, Any]]] = {"files": [], "downloads": [], "backups": []}
-    for key, rel in (("files", "files"), ("downloads", "downloads"), ("backups", "files/backups")):
-        folder = workspace / rel
-        if not folder.is_dir():
+def _section_items(
+    folder: Path, *, recursive: bool, skip: frozenset[str] = frozenset()
+) -> list[dict[str, Any]]:
+    if not folder.is_dir():
+        return []
+    items: list[dict[str, Any]] = []
+    entries = folder.rglob("*") if recursive else folder.iterdir()
+    for entry in entries:
+        rel = entry.relative_to(folder)
+        if any(part.startswith(".") for part in rel.parts) or (rel.parts and rel.parts[0] in skip):
             continue
-        items: list[dict[str, Any]] = []
-        for entry in folder.iterdir():
-            if entry.name.startswith(".") or not entry.is_file() or entry.is_symlink():
-                continue
+        if not entry.is_file() or entry.is_symlink():
+            continue
+        try:
             st = entry.stat()
-            items.append(
-                {
-                    "name": entry.name,
-                    "size": st.st_size,
-                    "modified_at": datetime.fromtimestamp(st.st_mtime, tz=UTC).isoformat(),
-                }
-            )
-        items.sort(key=lambda x: x["modified_at"], reverse=True)
-        sections[key] = items
-    return sections
+        except OSError:
+            continue
+        items.append(
+            {
+                "name": entry.name,
+                "dir": rel.parent.as_posix() if rel.parent.as_posix() != "." else "",
+                "size": st.st_size,
+                "modified_at": datetime.fromtimestamp(st.st_mtime, tz=UTC).isoformat(),
+            }
+        )
+    items.sort(key=lambda x: x["modified_at"], reverse=True)
+    return items
+
+
+def list_workspace_sections(workspace: Path) -> dict[str, list[dict[str, Any]]]:
+    """List ``files`` (recursive, without backups), ``downloads`` and ``files/backups``."""
+    return {
+        "files": _section_items(workspace / "files", recursive=True, skip=frozenset({"backups"})),
+        "downloads": _section_items(workspace / "downloads", recursive=False),
+        "backups": _section_items(workspace / "files" / "backups", recursive=False),
+    }
+
+
+def resolve_section_file(
+    workspace: Path, section: str, directory: str | None, name: str
+) -> Path | None:
+    """A regular file under ``files/`` or ``downloads/`` (optionally in a subdirectory), or None."""
+    if section not in ("files", "downloads"):
+        return None
+    if "\x00" in name or (directory is not None and "\x00" in directory):
+        return None
+    if not name or Path(name).name != name or name.startswith("."):
+        return None
+    rel_dir = (directory or "").strip().replace("\\", "/").strip("/")
+    parts = [p for p in rel_dir.split("/") if p] if rel_dir else []
+    if any(p in (".", "..") or p.startswith(".") or ":" in p for p in parts):
+        return None
+    root = (workspace / section).resolve()
+    cur = workspace / section
+    for part in parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return None
+    candidate = cur / name
+    if candidate.is_symlink():
+        return None
+    resolved = candidate.resolve()
+    if root not in resolved.parents or not resolved.is_file():
+        return None
+    return resolved
+
+
+@dataclass(frozen=True)
+class LegacyCleanup:
+    removed: tuple[Path, ...]
+    failed: tuple[Path, ...]
+
+
+def _is_legacy_managed(folder: Path, known_rooms: set[str] | frozenset[str]) -> bool:
+    marker_path = folder / _MARKER
+    if (
+        not folder.is_dir()
+        or folder.is_symlink()
+        or not marker_path.is_file()
+        or marker_path.is_symlink()
+    ):
+        return False
+    marker = _read_marker(folder)
+    if marker.get("format") == NAME_FORMAT_VERSION or any(
+        _is_current_entry(entry) for entry in marker["chats"].values()
+    ):
+        return False
+    return bool(marker.get("managed")) and any(key in known_rooms for key in marker["chats"])
+
+
+def _remove_keeping_marker(folder: Path) -> bool:
+    """Delete a folder's contents first and its `.pooka-chat` last, so a folder that could not
+    be fully removed is still recognized and retried on the next start."""
+    complete = True
+    for child in folder.iterdir():
+        if child.name == _MARKER:
+            continue
+        try:
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+        except OSError:
+            complete = False
+    if not complete:
+        return False
+    try:
+        (folder / _MARKER).unlink(missing_ok=True)
+        folder.rmdir()
+    except OSError:
+        return False
+    return True
+
+
+def remove_legacy_chat_folders(
+    default_root: Path, known_rooms: set[str] | frozenset[str]
+) -> LegacyCleanup:
+    """Delete POOKA-managed chat folders created before `YYMMDD-hash` naming (PD-42).
+
+    The whole folder goes, ``downloads/`` included. Only folders whose `.pooka-chat` names a
+    chat of this app's database are touched, so another install's folders and user-chosen
+    folders stay. Folders that cannot be removed are reported and retried on the next start.
+    """
+    root = default_root.expanduser()
+    if not root.is_dir() or root.is_symlink():
+        return LegacyCleanup(removed=(), failed=())
+    removed: list[Path] = []
+    failed: list[Path] = []
+    for child in sorted(root.iterdir(), key=lambda p: p.name):
+        if not _is_legacy_managed(child, known_rooms):
+            continue
+        if _remove_keeping_marker(child):
+            removed.append(child)
+        else:
+            logger.warning("Could not remove a legacy chat folder; will retry on next start")
+            failed.append(child)
+    return LegacyCleanup(removed=tuple(removed), failed=tuple(failed))
+
+
+def rename_legacy_entries(folder: Path, *, started_at: dict[str, datetime]) -> tuple[int, int]:
+    """Give pre-PD-37 chat entries in a user-chosen folder a `YYMMDD-hash` name (PD-48).
+
+    Renames only POOKA's summary file and the `.pooka-chat` entry name; folder, user files and
+    summary contents stay as they are. Returns ``(renamed, failed)``.
+    """
+    marker_path = folder / _MARKER
+    if (
+        not folder.is_dir()
+        or folder.is_symlink()
+        or not marker_path.is_file()
+        or marker_path.is_symlink()
+    ):
+        return 0, 0
+    marker = _read_marker(folder)
+    if marker.get("managed"):
+        return 0, 0
+    renamed = failed = 0
+    changed = False
+    for key, entry in list(marker["chats"].items()):
+        if _is_current_entry(entry) or key not in started_at:
+            continue
+        try:
+            room = UUID(key)
+        except ValueError:
+            continue
+        with _room_lock(room):
+            old_name = entry.get("name") if isinstance(entry, dict) else None
+            taken = [
+                *_other_names(marker, room),
+                *_context_stems(folder, exclude=old_name if isinstance(old_name, str) else None),
+            ]
+            base = _allocate_base(room, started_at[key], taken)
+            fresh = _new_entry(base)
+            if isinstance(entry, dict) and isinstance(entry.get("files"), list):
+                fresh["files"] = list(entry["files"])
+            old_ctx = _legacy_context_file(folder, old_name)
+            new_ctx = _context_file(folder, base)
+            if old_ctx is not None and old_ctx.is_file():
+                try:
+                    if old_ctx.is_symlink() or new_ctx is None or new_ctx.exists():
+                        raise OSError("summary file name is taken")
+                    old_ctx.rename(new_ctx)
+                except OSError:
+                    failed += 1
+                    continue
+            marker["chats"][key] = fresh
+            renamed += 1
+            changed = True
+    if changed:
+        try:
+            _write_marker(folder, marker)
+        except OSError:
+            return 0, renamed + failed
+    return renamed, failed

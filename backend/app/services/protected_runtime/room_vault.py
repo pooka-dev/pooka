@@ -156,3 +156,31 @@ async def list_room_pseudonym_entries(db: AsyncSession, *, room: UUID) -> list[d
         }
         for entry in state["entries"]
     ]
+
+
+async def room_known_values(db: AsyncSession, *, room: UUID) -> list[str] | None:
+    """Real values this chat already masks: vault originals and registered aliases.
+
+    Used to keep them out of anything POOKA writes to disk, such as the folder name (PD-37).
+    Returns None when the vault cannot be read, so callers write no name from text.
+    """
+    from app.services.protected_runtime.preferences import room_dictionary
+
+    values: list[str] = []
+    row = await ext_repo.get_room_vault(db, conversation_id=room)
+    if row is not None:
+        try:
+            entries: Any = open_room_vault_state(
+                row.ciphertext, room=room, revision=row.revision
+            ).get("entries")
+        except (BadRequestError, ValueError):
+            return None
+        values.extend(
+            str(entry["original"])
+            for entry in (entries if isinstance(entries, list) else [])
+            if isinstance(entry, dict) and entry.get("original")
+        )
+    terms, aliases = await room_dictionary(db, room)
+    values.extend(terms)
+    values.extend(aliases.values())
+    return values

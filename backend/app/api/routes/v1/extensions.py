@@ -1,7 +1,9 @@
 """Unified Extensions catalog, single-box add, plugin import, discovery, and secrets API (Phase 3-4)."""
 
 import json
+import os
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -17,11 +19,13 @@ from app.core.exceptions import BadRequestError, NotFoundError
 from app.db.models.installed_extensions import InstalledExtension
 from app.schemas.runtime import ExtensionSettingsUpdate
 from app.services.extensions import (
+    connector_names,
     delete_connector_secrets,
     discover_cli_extensions,
     get_connector_secrets,
     has_connector_secrets,
     set_connector_secrets,
+    unique_connector_name,
 )
 from app.services.mcp import (
     parse_single_box_input,
@@ -34,6 +38,7 @@ from app.services.protected_runtime.preferences import (
     read_default_models,
     read_extension_settings,
     read_local_model,
+    save_discovery_failures,
     update_extension_settings,
 )
 from app.services.skills import list_bundled_skills
@@ -72,6 +77,7 @@ class ExtensionItemRead(BaseModel):
     env_keys: list[str] = Field(default_factory=list)
     tool_names: list[str] = Field(default_factory=list)
     children: list[ExtensionChildRead] = Field(default_factory=list)
+    failure_reason: str | None = None  # folder_missing | unreadable | import_failed
 
 
 class RunnerSupportRead(BaseModel):
@@ -106,6 +112,7 @@ class PreviewCandidateRead(BaseModel):
     env_keys: list[str] = Field(default_factory=list)
     auth_state: str = "ready"
     tools: list[str] = Field(default_factory=list)
+    description: str = ""
 
 
 class SingleBoxPreviewRead(BaseModel):
@@ -119,13 +126,21 @@ class SingleBoxPreviewRead(BaseModel):
 class SingleBoxAddRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(min_length=1, max_length=100_000)
-    probe_local: bool = True
+    probe_local: bool = False
+
+
+class DiscoveryFailureRead(BaseModel):
+    slug: str
+    name: str
+    reason: str  # folder_missing | unreadable | import_failed
 
 
 class SingleBoxAddResult(BaseModel):
     added: int
     skipped: int
     items: list[str]
+    failed: int = 0
+    failures: list[DiscoveryFailureRead] = Field(default_factory=list)
 
 
 class ExtensionToggleBody(BaseModel):
@@ -334,6 +349,7 @@ async def get_extensions_catalog(user: CurrentUser, db: DBSession) -> Any:
         (enabled_items if row.enabled else disabled_items).append(item)
 
     # 4. Read-only CLI auto-discovery (never spawns stdio commands)
+    failures = ext_settings.discovery_failures
     discovered = [
         ExtensionItemRead(
             slug=d.slug,
@@ -348,6 +364,7 @@ async def get_extensions_catalog(user: CurrentUser, db: DBSession) -> Any:
             transport=d.transport,
             remote_host=urlparse(d.endpoint_url).hostname if d.endpoint_url else None,
             env_keys=list(d.env_keys),
+            failure_reason=d.failure_reason or failures.get(d.slug),
         )
         for d in discover_cli_extensions(
             installed_slugs=installed_slugs, dismissed_slugs=dismissed_set
@@ -403,7 +420,8 @@ async def preview_single_box(body: SingleBoxPreviewRequest, user: CurrentUser) -
             )
         )
     skills_out = [
-        PreviewCandidateRead(slug=s.slug, kind="skill", name=s.name) for s in parsed.skills
+        PreviewCandidateRead(slug=s.slug, kind="skill", name=s.name, description=s.description)
+        for s in parsed.skills
     ]
     return SingleBoxPreviewRead(
         input_kind=parsed.input_kind,
@@ -456,20 +474,20 @@ async def add_from_single_box(
             continue
         auth_state = "config_needed" if c.env_keys else "ready"
         tools_meta: list[dict[str, Any]] = []
+        server_name: str | None = None
         if c.transport == "http" and c.endpoint_url:
             probe = await probe_http_mcp(c.endpoint_url)
             auth_state = probe.auth_state
             tools_meta = probe.tools
-        elif c.transport == "stdio" and c.command and body.probe_local and not c.env_keys:
-            probe = await probe_stdio_mcp(list(c.command))
-            auth_state = probe.auth_state
-            tools_meta = probe.tools
+            server_name = probe.server_name
+        # Local stdio connectors are never spawned before first user approval (PD-47).
         db.add(
             InstalledExtension(
                 user_id=user.id,
                 slug=c.slug,
                 kind="connector",
-                name=c.name,
+                name=unique_connector_name(c.name, await connector_names(db, user_id=user.id)),
+                server_name=server_name,
                 description=c.endpoint_url or " ".join(c.command),
                 source="manual",
                 enabled=True,
@@ -496,7 +514,9 @@ def _plugin_preview_summary(preview: Any, *, committed: bool = False) -> dict[st
         "name": preview.name,
         "description": preview.description,
         "format": preview.format,
-        "skills": [{"slug": s.slug, "name": s.name} for s in preview.skills],
+        "skills": [
+            {"slug": s.slug, "name": s.name, "description": s.description} for s in preview.skills
+        ],
         "connectors": [
             {
                 "slug": c.slug,
@@ -513,7 +533,9 @@ def _plugin_preview_summary(preview: Any, *, committed: bool = False) -> dict[st
     }
 
 
-async def _commit_plugin_preview(db: Any, user_id: UUID, preview: Any) -> None:
+async def _commit_plugin_preview(
+    db: Any, user_id: UUID, preview: Any, *, source: str = "imported"
+) -> None:
     if preview.format == "standalone_skill" and len(preview.skills) == 1 and not preview.connectors:
         sk = preview.skills[0]
         existing = (
@@ -533,7 +555,7 @@ async def _commit_plugin_preview(db: Any, user_id: UUID, preview: Any) -> None:
                 kind="skill",
                 name=sk.name,
                 description=sk.description,
-                source="imported",
+                source=source,
                 source_path=str(copied),
                 enabled=True,
             )
@@ -557,7 +579,7 @@ async def _commit_plugin_preview(db: Any, user_id: UUID, preview: Any) -> None:
         kind="plugin",
         name=preview.name,
         description=preview.description,
-        source="imported",
+        source=source,
         source_path=preview.source_label,
         enabled=True,
     )
@@ -593,7 +615,7 @@ async def _commit_plugin_preview(db: Any, user_id: UUID, preview: Any) -> None:
                 kind="skill",
                 name=sk.name,
                 description=sk.description,
-                source="imported",
+                source=source,
                 source_path=str(copied),
                 enabled=True,
                 parent_plugin_id=parent.id,
@@ -607,9 +629,9 @@ async def _commit_plugin_preview(db: Any, user_id: UUID, preview: Any) -> None:
                 user_id=user_id,
                 slug=child_slug,
                 kind="connector",
-                name=c.name,
+                name=unique_connector_name(c.name, await connector_names(db, user_id=user_id)),
                 description=c.endpoint_url or " ".join(c.command),
-                source="imported",
+                source=source,
                 enabled=True,
                 parent_plugin_id=parent.id,
                 transport=c.transport,
@@ -650,140 +672,153 @@ async def import_plugin(
     return _plugin_preview_summary(preview, committed=True)
 
 
-@router.post("/discovery/enable-all", response_model=SingleBoxAddResult)
-async def enable_all_discovered(user: CurrentUser, db: DBWriteSession) -> Any:
-    """Enable all discovered CLI skills & connectors without spawning local stdio commands (PD-13)."""
-    ext_settings = await read_extension_settings(db, user.id)
-    installed = set(
+async def _enable_discovered(db: Any, user_id: UUID, item: Any) -> str | None:
+    """Enable one discovered item; returns a failure reason, or None when it was added.
+
+    Local stdio commands are stored, never spawned here (PD-13). Plugins keep the discovered
+    slug so discovery recognizes them as installed.
+    """
+    if item.failure_reason:
+        return item.failure_reason
+    if item.kind == "skill":
+        if not item.body_path or not item.body_path.is_file():
+            return "folder_missing"
+        try:
+            body = item.body_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return "unreadable"
+        copied = _store_skill_copy(user_id, item.slug, body)
+        db.add(
+            InstalledExtension(
+                user_id=user_id,
+                slug=item.slug,
+                kind="skill",
+                name=item.name,
+                description=item.description,
+                source="discovered",
+                source_path=str(copied),
+                enabled=True,
+            )
+        )
+        return None
+    if item.kind == "connector":
+        db.add(
+            InstalledExtension(
+                user_id=user_id,
+                slug=item.slug,
+                kind="connector",
+                name=unique_connector_name(item.name, await connector_names(db, user_id=user_id)),
+                description=item.description,
+                source="discovered",
+                source_path=item.source_path,
+                enabled=True,
+                transport=item.transport,
+                endpoint_url=item.endpoint_url,
+                command_json=json.dumps(list(item.command)) if item.command else None,
+                env_keys_json=json.dumps(list(item.env_keys)),
+                auth_state="login_needed"
+                if item.transport == "http"
+                else ("config_needed" if item.env_keys else "ready"),
+            )
+        )
+        return None
+    folder = Path(item.source_path) if item.source_path else None
+    if folder is None or not folder.is_dir():
+        return "folder_missing"
+    try:
+        # rglob skips folders it cannot open, so check the plugin folder itself first.
+        with os.scandir(folder):
+            pass
+        if not os.access(folder, os.R_OK | os.X_OK):
+            return "unreadable"
+        preview = inspect_plugin_folder(folder)
+    except OSError:
+        return "unreadable"
+    except BadRequestError:
+        return "import_failed"
+    try:
+        async with db.begin_nested():
+            await _commit_plugin_preview(
+                db,
+                user_id,
+                replace(
+                    preview,
+                    slug=item.slug,
+                    # A discovered plugin stays one plugin row even when it holds a single skill.
+                    format="agent" if preview.format == "standalone_skill" else preview.format,
+                ),
+                source="discovered",
+            )
+    except BadRequestError:
+        return "import_failed"
+    except OSError:
+        return "unreadable"
+    return None
+
+
+async def _enable_items(
+    db: Any, user_id: UUID, items: list[Any], failures: dict[str, str]
+) -> SingleBoxAddResult:
+    added: list[str] = []
+    failed: list[DiscoveryFailureRead] = []
+    for item in items:
+        reason = await _enable_discovered(db, user_id, item)
+        if reason is None:
+            added.append(item.slug)
+            failures.pop(item.slug, None)
+        else:
+            failed.append(DiscoveryFailureRead(slug=item.slug, name=item.name, reason=reason))
+            failures[item.slug] = reason
+    await save_discovery_failures(db, user_id, failures)
+    await db.flush()
+    return SingleBoxAddResult(
+        added=len(added), skipped=0, items=added, failed=len(failed), failures=failed
+    )
+
+
+async def _installed_slugs(db: Any, user_id: UUID) -> set[str]:
+    return set(
         (
             await db.execute(
-                select(InstalledExtension.slug).where(InstalledExtension.user_id == user.id)
+                select(InstalledExtension.slug).where(InstalledExtension.user_id == user_id)
             )
         )
         .scalars()
         .all()
     )
-    items = discover_cli_extensions(
-        installed_slugs=installed, dismissed_slugs=set(ext_settings.dismissed_discoveries)
-    )
-    added: list[str] = []
-    for d in items:
-        if d.kind == "skill" and d.body_path and d.body_path.is_file():
-            body = d.body_path.read_text(encoding="utf-8", errors="replace")
-            copied = _store_skill_copy(user.id, d.slug, body)
-            db.add(
-                InstalledExtension(
-                    user_id=user.id,
-                    slug=d.slug,
-                    kind="skill",
-                    name=d.name,
-                    description=d.description,
-                    source="discovered",
-                    source_path=str(copied),
-                    enabled=True,
-                )
-            )
-            added.append(d.slug)
-        elif d.kind == "connector":
-            # Never spawn stdio command during auto-enable; remote connectors wait for sign-in
-            db.add(
-                InstalledExtension(
-                    user_id=user.id,
-                    slug=d.slug,
-                    kind="connector",
-                    name=d.name,
-                    description=d.description,
-                    source="discovered",
-                    source_path=d.source_path,
-                    enabled=True,
-                    transport=d.transport,
-                    endpoint_url=d.endpoint_url,
-                    command_json=json.dumps(list(d.command)) if d.command else None,
-                    env_keys_json=json.dumps(list(d.env_keys)),
-                    auth_state="login_needed"
-                    if d.transport == "http"
-                    else ("config_needed" if d.env_keys else "ready"),
-                )
-            )
-            added.append(d.slug)
-        elif d.kind == "plugin" and d.source_path and Path(d.source_path).is_dir():
-            try:
-                p_preview = inspect_plugin_folder(Path(d.source_path))
-                await _commit_plugin_preview(db, user.id, p_preview)
-                added.append(d.slug)
-            except BadRequestError:
-                continue
-    await db.flush()
-    return SingleBoxAddResult(added=len(added), skipped=0, items=added)
+
+
+@router.post("/discovery/enable-all", response_model=SingleBoxAddResult)
+async def enable_all_discovered(user: CurrentUser, db: DBWriteSession) -> Any:
+    """Enable every countable discovered item; report the ones that could not be enabled (PD-41)."""
+    ext_settings = await read_extension_settings(db, user.id)
+    failures = dict(ext_settings.discovery_failures)
+    items = [
+        d
+        for d in discover_cli_extensions(
+            installed_slugs=await _installed_slugs(db, user.id),
+            dismissed_slugs=set(ext_settings.dismissed_discoveries),
+        )
+        if d.failure_reason is None and d.slug not in failures
+    ]
+    return await _enable_items(db, user.id, items, failures)
 
 
 @router.post("/discovery/enable/{slug}", response_model=SingleBoxAddResult)
 async def enable_single_discovered(slug: str, user: CurrentUser, db: DBWriteSession) -> Any:
     """Enable a single discovered skill, connector, or plugin without enabling others (B9)."""
     ext_settings = await read_extension_settings(db, user.id)
-    installed = set(
-        (
-            await db.execute(
-                select(InstalledExtension.slug).where(InstalledExtension.user_id == user.id)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    items = discover_cli_extensions(installed_slugs=installed)
+    items = discover_cli_extensions(installed_slugs=await _installed_slugs(db, user.id))
     target = next((d for d in items if d.slug == slug), None)
     if target is None:
         raise NotFoundError(message="발견된 확장을 찾을 수 없습니다.")
-    added: list[str] = []
-    if target.kind == "skill" and target.body_path and target.body_path.is_file():
-        body = target.body_path.read_text(encoding="utf-8", errors="replace")
-        copied = _store_skill_copy(user.id, target.slug, body)
-        db.add(
-            InstalledExtension(
-                user_id=user.id,
-                slug=target.slug,
-                kind="skill",
-                name=target.name,
-                description=target.description,
-                source="discovered",
-                source_path=str(copied),
-                enabled=True,
-            )
-        )
-        added.append(target.slug)
-    elif target.kind == "connector":
-        db.add(
-            InstalledExtension(
-                user_id=user.id,
-                slug=target.slug,
-                kind="connector",
-                name=target.name,
-                description=target.description,
-                source="discovered",
-                source_path=target.source_path,
-                enabled=True,
-                transport=target.transport,
-                endpoint_url=target.endpoint_url,
-                command_json=json.dumps(list(target.command)) if target.command else None,
-                env_keys_json=json.dumps(list(target.env_keys)),
-                auth_state="login_needed"
-                if target.transport == "http"
-                else ("config_needed" if target.env_keys else "ready"),
-            )
-        )
-        added.append(target.slug)
-    elif target.kind == "plugin" and target.source_path and Path(target.source_path).is_dir():
-        p_preview = inspect_plugin_folder(Path(target.source_path))
-        await _commit_plugin_preview(db, user.id, p_preview)
-        added.append(target.slug)
-    # Remove from dismissed list if previously dismissed
-    if slug in ext_settings.dismissed_discoveries:
+    result = await _enable_items(db, user.id, [target], dict(ext_settings.discovery_failures))
+    if result.added and slug in ext_settings.dismissed_discoveries:
         remaining = [s for s in ext_settings.dismissed_discoveries if s != slug]
         await update_extension_settings(
             db, user.id, ExtensionSettingsUpdate(dismissed_discoveries=remaining)
         )
-    await db.flush()
-    return SingleBoxAddResult(added=len(added), skipped=0, items=added)
+    return result
 
 
 @router.post("/discovery/dismiss")
@@ -801,15 +836,13 @@ async def dismiss_discovered(
         .scalars()
         .all()
     )
-    target_slugs = set(body.slugs)
-    if not target_slugs:
-        target_slugs = {
-            d.slug
-            for d in discover_cli_extensions(
-                installed_slugs=installed,
-                dismissed_slugs=set(ext_settings.dismissed_discoveries),
-            )
-        }
+    found = discover_cli_extensions(
+        installed_slugs=installed,
+        dismissed_slugs=set(ext_settings.dismissed_discoveries),
+    )
+    # Items that could not be enabled stay listed with their reason (PD-41, PD-49).
+    failed = {d.slug for d in found if d.failure_reason} | set(ext_settings.discovery_failures)
+    target_slugs = (set(body.slugs) or {d.slug for d in found}) - failed
     merged = sorted(set(ext_settings.dismissed_discoveries) | target_slugs)
     await update_extension_settings(
         db, user.id, ExtensionSettingsUpdate(dismissed_discoveries=merged)
@@ -1034,6 +1067,8 @@ async def probe_connector(slug: str, user: CurrentUser, db: DBWriteSession) -> d
     if res.auth_state == "ready":
         row.tools_json = json.dumps(res.tools, ensure_ascii=False)
         row.auth_state = "ready"
+        if res.server_name and not row.server_name:
+            row.server_name = res.server_name
         await db.flush()
         return {"slug": slug, "auth_state": "ready", "tools": res.tools}
     row.auth_state = res.auth_state
@@ -1067,6 +1102,8 @@ async def relogin_connector(slug: str, user: CurrentUser, db: DBWriteSession) ->
     if res.auth_state == "ready":
         row.tools_json = json.dumps(res.tools, ensure_ascii=False)
         row.auth_state = "ready"
+        if res.server_name and not row.server_name:
+            row.server_name = res.server_name
     else:
         row.auth_state = res.auth_state
     await db.flush()

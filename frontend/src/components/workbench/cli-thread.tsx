@@ -57,7 +57,7 @@ import {
   type PermissionLevel,
 } from "@/lib/cli-chat-preferences";
 import { fetchRoomArtifacts } from "@/api/artifacts";
-import { dismissDiscovered, fetchExtensionsCatalog } from "@/api/extensions-catalog";
+import { fetchExtensionsCatalog } from "@/api/extensions-catalog";
 import { fetchSkills, type SkillItem } from "@/api/skills";
 import { switchChatWorkspace } from "@/api/workspaces";
 import { A2uiSurfaces } from "@/components/a2ui";
@@ -75,6 +75,7 @@ import {
   type SelectedSkillChip,
 } from "./slash-skill-palette";
 import { WorkspaceChip } from "./workspace-chip";
+import { useDiscoveryDismissal } from "./use-discovery-dismissal";
 import { DiscoveryBanner } from "./discovery-banner";
 import { PHASE_LABEL, settledPhase, type CliPhase } from "@/lib/cli-session";
 import { useAuthStore, useFilePreviewStore } from "@/stores";
@@ -353,18 +354,7 @@ function InteractiveThread({
   pendingWorkspaceRef.current = pendingWorkspacePath;
   const [composerPaused, setComposerPaused] = useState(false);
   const [discoveryDismissSignal, setDiscoveryDismissSignal] = useState(0);
-  const discoveredSlugsRef = useRef<string[]>([]);
-  const discoveryHandledRef = useRef(false);
-  const discoveredBannerEligibleRef = useRef(false);
-  discoveredSlugsRef.current = (extCatalogQuery.data?.discovered ?? []).map((d) => d.slug);
-  const dismissDiscoveredDirect = useCallback(() => {
-    if (discoveryHandledRef.current || !discoveredBannerEligibleRef.current) return;
-    const slugs = discoveredSlugsRef.current;
-    if (!slugs.length) return;
-    discoveryHandledRef.current = true;
-    void dismissDiscovered(slugs).catch(() => {});
-  }, []);
-  useEffect(() => () => dismissDiscoveredDirect(), [dismissDiscoveredDirect]);
+  const discovery = useDiscoveryDismissal(extCatalogQuery.data?.discovered);
   const defaultPermissionLevel: PermissionLevel = extSettings?.default_permission_level ?? 3;
   const permissionLevel: PermissionLevel = preference?.permission_level ?? defaultPermissionLevel;
   const artifactPanelId = useArtifactPanelStore((state) => state.artifactId);
@@ -445,6 +435,7 @@ function InteractiveThread({
   refreshRef.current = refresh;
   const onArtifactToolDoneRef = useRef<(roomId: string) => void>(() => {});
   onArtifactToolDoneRef.current = (roomId: string) => {
+    void queryClient.invalidateQueries({ queryKey: ["workbench", userId, "chat-workspace", roomId] });
     void fetchRoomArtifacts(roomId)
       .then((res) => {
         queryClient.setQueryData(["workbench", userId, "room-artifacts", roomId], res);
@@ -461,6 +452,8 @@ function InteractiveThread({
   const onTurnDoneRef = useRef<(roomId: string) => void>(() => {});
   onTurnDoneRef.current = (roomId: string) => {
     void queryClient.invalidateQueries({ queryKey: ["workbench", userId, "pseudonym-map", roomId] });
+    void queryClient.invalidateQueries({ queryKey: ["workbench", userId, "chat-workspace", roomId] });
+    void queryClient.invalidateQueries({ queryKey: ["workbench", userId, "extensions"] });
   };
   const runKey = useRef<string | null>(null);
   const stoppingForQueue = useRef<string | null>(null);
@@ -781,7 +774,7 @@ function InteractiveThread({
   ) {
     const composer = runtime.thread.composer;
     if (!fromQueue) {
-      dismissDiscoveredDirect();
+      discovery.dismissShown();
       setDiscoveryDismissSignal((n) => n + 1);
     }
     submitted.current = {
@@ -1204,12 +1197,12 @@ function InteractiveThread({
             {schedule.card}
             {(() => {
               const bannerEligible = empty && ready && !guideOpen && !busy;
-              discoveredBannerEligibleRef.current = bannerEligible;
               return bannerEligible ? (
                 <DiscoveryBanner
                   eligible={true}
                   paused={composerPaused}
                   dismissSignal={discoveryDismissSignal}
+                  onShownChange={discovery.setCardShown}
                 />
               ) : null;
             })()}
@@ -1538,10 +1531,9 @@ function Composer({
   const hasBlockedSkillChip = selectedSkills.some(
     (chip) => !supportsSkills || !enabledSkillIds.has(chip.id),
   );
-  const [composerFocused, setComposerFocused] = useState(false);
   useEffect(() => {
-    onComposerPauseChange(composerFocused || text.trim().length > 0);
-  }, [composerFocused, text, onComposerPauseChange]);
+    onComposerPauseChange(text.trim().length > 0);
+  }, [text, onComposerPauseChange]);
   const slashCommands = useMemo(
     () => [
       { id: "settings", name: "settings", description: ui("확장 및 설정 열기"), template: "" },
@@ -1783,8 +1775,6 @@ function Composer({
           aria-label={ui("CLI 입력")}
           aria-describedby={[protection ? "cli-composer-protection" : "", scope ? "cli-composer-scope" : ""].filter(Boolean).join(" ") || undefined}
           cancelOnEscape={false}
-          onFocus={() => setComposerFocused(true)}
-          onBlur={() => setComposerFocused(false)}
           onPaste={(event) => {
             const files = Array.from(event.clipboardData?.files ?? []);
             if (!files.length) return;

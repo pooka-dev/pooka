@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.extensions import RoomChatPseudonymVault, UserExtensionSettings
+from app.db.models.installed_extensions import InstalledExtension
 
 
 async def get_room_vault(
@@ -68,6 +69,9 @@ async def upsert_user_extension_settings(
     default_workspace_path: str | None = None,
     clear_default_workspace_path: bool = False,
     files_limit_bytes: int | None = None,
+    discovery_failures: str | None = None,
+    workspace_notice: str | None = None,
+    clear_workspace_notice: bool = False,
 ) -> UserExtensionSettings:
     existing = await get_user_extension_settings(db, user_id=user_id)
     if existing is None:
@@ -90,6 +94,8 @@ async def upsert_user_extension_settings(
             files_limit_bytes=(
                 files_limit_bytes if files_limit_bytes is not None else 10_000_000_000
             ),
+            discovery_failures=discovery_failures if discovery_failures is not None else "{}",
+            workspace_notice=None if clear_workspace_notice else workspace_notice,
         )
         db.add(existing)
         await db.flush()
@@ -112,6 +118,36 @@ async def upsert_user_extension_settings(
         existing.default_workspace_path = default_workspace_path
     if files_limit_bytes is not None:
         existing.files_limit_bytes = files_limit_bytes
+    if discovery_failures is not None:
+        existing.discovery_failures = discovery_failures
+    if clear_workspace_notice:
+        existing.workspace_notice = None
+    elif workspace_notice is not None:
+        existing.workspace_notice = workspace_notice
     await db.flush()
     await db.refresh(existing)
     return existing
+
+
+async def get_installed_extension(
+    db: AsyncSession, *, extension_id: UUID
+) -> InstalledExtension | None:
+    return await db.get(InstalledExtension, extension_id)
+
+
+async def list_connector_names(
+    db: AsyncSession, *, user_id: UUID, exclude_id: UUID | None = None
+) -> list[str]:
+    query = select(InstalledExtension.name).where(
+        InstalledExtension.user_id == user_id, InstalledExtension.kind == "connector"
+    )
+    if exclude_id is not None:
+        query = query.where(InstalledExtension.id != exclude_id)
+    return list((await db.execute(query)).scalars().all())
+
+
+async def list_default_workspace_paths(db: AsyncSession) -> dict[UUID, str | None]:
+    rows = await db.execute(
+        select(UserExtensionSettings.user_id, UserExtensionSettings.default_workspace_path)
+    )
+    return {row[0]: row[1] for row in rows.all()}

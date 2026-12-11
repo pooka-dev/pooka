@@ -2,29 +2,40 @@
 
 import asyncio
 import contextvars
+import inspect
 import json
+import logging
 import os
 import re
 import shutil
 import tempfile
 import threading
+import unicodedata
 from collections import Counter
-from collections.abc import AsyncGenerator, Callable, Iterator
+from collections.abc import AsyncGenerator, Callable, Iterable, Iterator
 from contextlib import aclosing, asynccontextmanager, contextmanager, suppress
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import Field
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import settings
 from app.core.exceptions import AppException, ExternalServiceError
+from app.db.models.conversation import Conversation
 from app.db.session import get_db_context
 from app.schemas.runtime import CliEffort, CliEngine
 from app.services.analytics import track
+from app.services.chat_workspace import (
+    apply_turn_meta,
+    default_workspace_root,
+    ensure_chat_workspace,
+    read_chat_context_summary,
+)
+from app.services.chat_workspace.manager import _room_lock as _workspace_room_lock
 from app.services.protected_runtime import runner_accounts
 from app.services.protected_runtime.agent_pages import (
     PAGE_APPROVAL_SECONDS,
@@ -66,9 +77,11 @@ from app.services.protected_runtime.preferences import (
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError, RestoredStream
 from app.services.protected_runtime.room_vault import (
     load_room_chat_vault,
+    room_known_values,
     save_room_chat_vault,
 )
 from app.services.protected_runtime.session_view import bind_signal, open_feed, run_signal
+from app.services.protected_runtime.turn_meta import MetaSplitter, meta_instruction, parse_meta
 from app.services.storage_budget import StorageFull
 from app.services.tool_gateway import (
     PermissionLevel,
@@ -79,6 +92,7 @@ from app.services.tool_gateway import (
     ToolGateway,
     resolve_cli_permission_mode,
 )
+from pipeline.privacy.rules import detect
 from pipeline.runtime import (
     MAX_OUTPUT,
     AgyPageChannel,
@@ -116,6 +130,7 @@ class CliRequest(CliDestination):
     protected: Literal[False]
 
 
+logger = logging.getLogger(__name__)
 _RUN_SECONDS = 120
 _MAX_INPUT_DISPLAY_BYTES = 128 * 1024
 _child = open_cli_process
@@ -135,6 +150,7 @@ async def _stream_local_cli(
     model: str | None = None,
     fast: bool = False,
     permission_mode: str | None = None,
+    extra_instructions: str | None = None,
 ) -> AsyncGenerator[str]:
     try:
         output = stream_local_cli(
@@ -147,6 +163,7 @@ async def _stream_local_cli(
             on_status=run_signal,
             fast=fast,
             permission_mode=permission_mode,
+            extra_instructions=extra_instructions,
         )
         async with aclosing(output):
             async for chunk in output:
@@ -158,6 +175,16 @@ async def _stream_local_cli(
 _codex = partial(_stream_local_cli, "codex")
 _claude = partial(_stream_local_cli, "claude")
 _agy = partial(_stream_local_cli, "agy")
+
+
+def _accepts_extra_instructions(fn: Callable[..., Any]) -> bool:
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return "extra_instructions" in params or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+    )
 
 
 def _runner(engine: str) -> Callable[..., AsyncGenerator[str | TurnUsage]]:
@@ -425,6 +452,7 @@ def _serialize_tool_prompt(prompt: ToolApprovalPrompt) -> dict[str, Any]:
         "queue_total": prompt.queue_total,
         "can_trust": prompt.can_trust,
         "already_trusted": prompt.already_trusted,
+        "source_detail": prompt.source_detail,
     }
 
 
@@ -441,6 +469,235 @@ def _serialize_tool_activity(record: ToolActivityRecord) -> dict[str, Any]:
     }
 
 
+# Rooms with a reply in progress; a chat rename waits for the reply to finish (PD-45).
+_RUNNING_ROOMS: Counter[UUID] = Counter()
+
+
+def room_running(room: UUID) -> bool:
+    return _RUNNING_ROOMS[room] > 0
+
+
+def _release_room(room: UUID) -> None:
+    with _workspace_room_lock(room):
+        if _RUNNING_ROOMS[room] > 0:
+            _RUNNING_ROOMS[room] -= 1
+        if _RUNNING_ROOMS[room] <= 0:
+            _RUNNING_ROOMS.pop(room, None)
+
+
+_TOKEN_TEXT = re.compile(r"\[[A-Z]{1,13}[1-9][0-9]{0,5}#[0-9a-f]{2,12}\]")
+
+
+def _norm_probe(text: str) -> str:
+    from pipeline.privacy.normalization import strip_ignorable_with_offsets
+
+    stripped, _ = strip_ignorable_with_offsets(text)
+    return unicodedata.normalize("NFKC", stripped)
+
+
+def _vault_originals(vault: DocumentVault) -> list[str]:
+    entries = vault.export_room_state().get("entries")
+    return [
+        str(entry["original"])
+        for entry in (entries if isinstance(entries, list) else [])
+        if isinstance(entry, dict) and entry.get("original")
+    ]
+
+
+def _summary_is_clean(summary: str, vault: DocumentVault, extra_values: Iterable[str]) -> bool:
+    """True only when every token belongs to ``vault`` and no real value appears outside tokens."""
+    vault.restore(summary)
+    plain = _TOKEN_TEXT.sub(" ", summary)
+    norm_plain = _norm_probe(plain)
+    folded = norm_plain.casefold()
+    if detect(plain) or detect(norm_plain) or ner_spans(norm_plain):
+        return False
+    values = [*_vault_originals(vault), *extra_values]
+    for value in values:
+        if not value:
+            continue
+        norm_val = _norm_probe(value).strip()
+        if len(norm_val) >= 2 and norm_val.casefold() in folded:
+            return False
+    return True
+
+
+def _mask_summary_for_disk(
+    raw_summary: str, vault: DocumentVault, known_values: Iterable[str]
+) -> str | None:
+    """Ensure a model-generated summary contains only pseudonymized text before writing to disk.
+
+    Preserves room-issued tokens, masks any detected PII/NER/known originals or aliases via the
+    room vault, and fails closed (returns None) if cleanliness cannot be verified.
+    """
+    from pipeline.privacy.document import _MAX_FIELD as VAULT_MAX_FIELD
+    from pipeline.privacy.document import _RESERVED as VAULT_RESERVED
+    from pipeline.privacy.normalization import strip_ignorable_with_offsets
+
+    text = raw_summary.strip()
+    if not text:
+        return None
+    try:
+        _, issued_values = vault.protection_snapshot()
+        nonce = uuid4().hex[:10]
+        preserved: dict[str, str] = {}
+
+        def _preserve_or_neutralize(match: re.Match[str]) -> str:
+            token = match.group(0)
+            if token in issued_values:
+                marker = f"POOKASUM{nonce}X{len(preserved)}X"
+                preserved[marker] = token
+                return marker
+            return token.replace("[", "(").replace("]", ")").replace("#", ":")
+
+        sanitized = _TOKEN_TEXT.sub(_preserve_or_neutralize, text[:VAULT_MAX_FIELD])
+        sanitized, _ = strip_ignorable_with_offsets(sanitized)
+        sanitized = unicodedata.normalize("NFKC", sanitized)
+        sanitized = sanitized.translate(
+            str.maketrans(
+                {"\uff3b": "[", "\uff3d": "]", "\u3010": "[", "\u3011": "]", "\uff03": "#"}
+            )
+        )
+        sanitized = VAULT_RESERVED.sub(
+            lambda m: re.sub(
+                r"(?i)pii",
+                "P-I-I",
+                m.group(0).replace("[", "(").replace("]", ")").replace("#", ":"),
+            ),
+            sanitized,
+        )
+        sanitized = re.sub(
+            r"\[\s*([A-Za-z0-9_\s]+?)\s*#\s*([A-Za-z0-9_\s]*)\s*\]",
+            lambda m: f"({m.group(1).strip()}:{m.group(2).strip()})",
+            sanitized,
+        )
+        sanitized = re.sub(r"(?i)\[\s*PII\b", "(P-I-I", sanitized)
+        sanitized = re.sub(r"(?i)\bPII(\s*[:_])", r"P-I-I\1", sanitized)
+        if len(sanitized) > VAULT_MAX_FIELD:
+            sanitized = sanitized[:VAULT_MAX_FIELD]
+            cut = sanitized.rfind(f"POOKASUM{nonce}")
+            if cut != -1 and not sanitized[cut:].endswith("X"):
+                sanitized = sanitized[:cut]
+        spans = ner_spans(sanitized)
+        masked = vault.mask(sanitized, entities=spans or (), include_known=True)
+        for marker, orig_token in preserved.items():
+            masked = masked.replace(marker, orig_token)
+        if not _summary_is_clean(masked, vault, known_values):
+            return None
+        return masked
+    except Exception:
+        return None
+
+
+def _previous_summary(
+    workspace_dir: Path | None, room: UUID, vault: DocumentVault, room_terms: list[str]
+) -> str | None:
+    """This chat's stored summary, only when it still holds nothing but pseudonymized text.
+
+    The file lives in a folder the user can edit, so it is sent back to the runner only if every
+    token belongs to this room's vault and no real value is found outside the tokens.
+    """
+    if workspace_dir is None:
+        return None
+    try:
+        summary = read_chat_context_summary(workspace_dir, room=room)
+        if summary is None:
+            return None
+        if not _summary_is_clean(summary, vault, room_terms):
+            return None
+    except (OSError, ValueError, ProtectionError):
+        return None
+    return summary
+
+
+# Post-reply folder updates scheduled from `finally`, kept referenced until they finish.
+_PENDING_UPDATES: set[asyncio.Task[None]] = set()
+
+
+def _schedule_turn_meta(owner: UUID | None, room: UUID) -> None:
+    """Apply a rename deferred during a reply that failed or was stopped (PD-45)."""
+    if owner is None or room_running(room):
+        return
+    task = asyncio.get_running_loop().create_task(_apply_turn_meta(owner, room, None, None))
+    _PENDING_UPDATES.add(task)
+    task.add_done_callback(_PENDING_UPDATES.discard)
+
+
+async def _apply_turn_meta(
+    owner: UUID | None,
+    room: UUID,
+    topic: str | None,
+    summary: str | None,
+    *,
+    terms: dict[str, str] | None = None,
+    aliases: dict[str, str] | None = None,
+) -> None:
+    """Name the chat folder and store the summary after a reply; never fails the turn.
+
+    While another reply of the same chat still runs, only the summary is written and any rename
+    waits for the last reply to finish (PD-45).
+    """
+    if owner is None:
+        return
+    try:
+        async with get_db_context() as db:
+            conv = await db.get(Conversation, room)
+            if conv is None or conv.user_id != owner:
+                return
+            if not (topic or summary) and not conv.workspace_path:
+                return
+            ext = await read_extension_settings(db, owner)
+            def_root = default_workspace_root(ext.default_workspace_path)
+            known = await room_known_values(db, room=room)
+            safe_summary: str | None = None
+            if summary and summary.strip() and known is not None:
+                try:
+                    with DocumentVault(terms or {}, aliases or {}) as summary_vault:
+                        rev = await load_room_chat_vault(db, room=room, vault=summary_vault)
+                        before_count = len(_vault_originals(summary_vault))
+                        safe_summary = await asyncio.to_thread(
+                            _mask_summary_for_disk, summary, summary_vault, known
+                        )
+                        if (
+                            safe_summary is not None
+                            and len(_vault_originals(summary_vault)) > before_count
+                        ):
+                            await save_room_chat_vault(
+                                db, room=room, vault=summary_vault, current_revision=rev
+                            )
+                except Exception:
+                    logger.warning("Could not verify summary privacy; skipping summary write")
+                    safe_summary = None
+            workspace, fell_back = ensure_chat_workspace(
+                room=room,
+                title=None,
+                configured_workspace=conv.workspace_path,
+                is_custom=conv.workspace_is_custom,
+                default_root=def_root,
+                started_at=conv.created_at,
+            )
+            is_custom = conv.workspace_is_custom and not fell_back
+            renamed = await asyncio.to_thread(
+                apply_turn_meta,
+                workspace,
+                room=room,
+                topic=topic,
+                summary=safe_summary,
+                is_custom=is_custom,
+                default_root=def_root,
+                rename=not room_running(room),
+                known_values=known,
+                find_names=ner_spans,
+            )
+            if conv.workspace_path != str(renamed) or fell_back:
+                conv.workspace_path = str(renamed)
+                conv.workspace_is_custom = is_custom
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.warning("Could not update the chat folder after a reply")
+
+
 async def stream_cli(
     room: UUID,
     request: CliRequest,
@@ -453,6 +710,7 @@ async def stream_cli(
     extra_tools: list[ToolDefinition] | None = None,
     extra_instructions: str | None = None,
     reported_permission_modes: list[str] | None = None,
+    workspace_dir: Path | None = None,
 ) -> AsyncGenerator[bytes]:
     """Chat NDJSON: `start` (accepted, with the run id), `text`, `saving`, then `done` or `error`.
 
@@ -467,6 +725,9 @@ async def stream_cli(
     feed = None
     local_prompt = request.text
     started_at = datetime.now(UTC)
+    splitter = MetaSplitter()
+    _RUNNING_ROOMS[room] += 1
+    released = False
     try:
         effective_level, trusted_connectors = await _resolve_turn_policy(owner, room, request)
         cli_mode: str | None = None
@@ -502,6 +763,13 @@ async def stream_cli(
             vault_revision,
         ):
             vault_revision = await _persist_room_vault(owner, room, vault, vault_revision)
+            previous_summary = await asyncio.to_thread(
+                _previous_summary,
+                workspace_dir,
+                room,
+                vault,
+                [*terms, *aliases, *aliases.values()],
+            )
             stream = RestoredStream(vault)
             with room_workdir(room) as cwd:
                 runner = _runner(request.engine)
@@ -516,6 +784,13 @@ async def stream_cli(
                     terms=[*terms, *aliases, *aliases.values()],
                 )
                 bind_signal(feed)
+                # Topic and summary are requested through the runner's instruction channel, so
+                # the user message stays exactly what was previewed and approved (PD-44).
+                instructions = "\n\n".join(
+                    part
+                    for part in (extra_instructions, meta_instruction(previous_summary))
+                    if part
+                )
 
                 side_events: asyncio.Queue[bytes] = asyncio.Queue()
                 live_ref: list[LiveInput | None] = [None]
@@ -645,7 +920,7 @@ async def stream_cli(
                                 model=request.model,
                                 fast=request.fast,
                                 gateway=gateway,
-                                extra_instructions=extra_instructions,
+                                extra_instructions=instructions,
                             )
                         elif live is None or live.channel is None:
                             output = runner(
@@ -659,6 +934,11 @@ async def stream_cli(
                                     {"permission_mode": cli_mode}
                                     if cli_mode is not None
                                     and request.engine in {"claude", "codex"}
+                                    else {}
+                                ),
+                                **(
+                                    {"extra_instructions": instructions}
+                                    if _accepts_extra_instructions(runner)
                                     else {}
                                 ),
                             )
@@ -679,7 +959,7 @@ async def stream_cli(
                                 on_status=run_signal,
                                 continuation=live.channel,
                                 permission_mode=claude_live_mode,
-                                extra_system_prompt=extra_instructions,
+                                extra_system_prompt=instructions,
                             )
                         elif isinstance(live.channel, AgyPageChannel):
                             output = stream_agy_pages(
@@ -690,7 +970,7 @@ async def stream_cli(
                                 channel=live.channel,
                                 state_root=str(settings.sqlite_db_path.parent / "agy-runs"),
                                 on_status=run_signal,
-                                extra_rules=extra_instructions,
+                                extra_rules=instructions,
                             )
                         else:
                             output = stream_codex_pages(
@@ -703,7 +983,7 @@ async def stream_cli(
                                 on_status=run_signal,
                                 fast=request.fast,
                                 permission_mode=cli_mode,
-                                extra_instructions=extra_instructions,
+                                extra_instructions=instructions,
                             )
 
                         # Use direct generator iteration when no gateway tools are registered so
@@ -995,12 +1275,18 @@ async def stream_cli(
                                 total += len(chunk)
                                 if total > MAX_OUTPUT:
                                     raise ExternalServiceError()
-                                feed.output(chunk)
-                                part = stream.feed(chunk)
+                                visible = splitter.feed(chunk)
+                                if visible:
+                                    feed.output(visible)
+                                part = stream.feed(visible) if visible else ""
                                 if part:
                                     chunks.append(part)
                                     yield event("text", part)
-                            tail = stream.finish()
+                            held = splitter.finish()
+                            if held:
+                                feed.output(held)
+                            part = stream.feed(held) if held else ""
+                            tail = part + stream.finish()
                             if tail:
                                 chunks.append(tail)
                                 yield event("text", tail)
@@ -1064,6 +1350,10 @@ async def stream_cli(
             feed.stopping("중단됨 · 답변 저장 여부를 확인하지 못했습니다")
             raise
         feed.close("saved", "채팅 답변 저장 완료")
+        _release_room(room)
+        released = True
+        topic, summary = parse_meta(splitter.meta)
+        await _apply_turn_meta(owner, room, topic, summary, terms=terms, aliases=aliases)
         yield event("done") if usage is None else event("done", usage=usage.as_dict())
     except ExternalServiceError as exc:
         message = (
@@ -1084,5 +1374,8 @@ async def stream_cli(
             feed.fail(message)
         yield event("error", message)
     finally:
+        if not released:
+            _release_room(room)
+            _schedule_turn_meta(owner, room)
         if feed is not None:
             feed.settle()

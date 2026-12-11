@@ -481,3 +481,26 @@ async def complete_tool_call(
     await db.flush()
     await db.refresh(db_tool_call)
     return db_tool_call
+
+
+async def list_workspace_rows(db: AsyncSession) -> list[Any]:
+    """Every conversation's id, owner, start time and workspace folder (for folder upkeep)."""
+    result = await db.execute(
+        select(
+            Conversation.id,
+            Conversation.user_id,
+            Conversation.created_at,
+            Conversation.workspace_path,
+            Conversation.workspace_is_custom,
+        )
+    )
+    return list(result.all())
+
+
+async def clear_workspace_path(db: AsyncSession, *, conversation_id: UUID, path: str) -> None:
+    """Forget a removed folder, unless the chat already moved to another one."""
+    await db.execute(
+        sql_update(Conversation)
+        .where(Conversation.id == conversation_id, Conversation.workspace_path == path)
+        .values(workspace_path=None, workspace_is_custom=False)
+    )

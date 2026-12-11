@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from app.agents.a2ui import BASIC_CATALOG_ID, PROTOCOL_VERSION
 from app.core.config import settings
 from app.db.session import get_db_context
 from app.services.artifacts.service import ArtifactKind, save_artifact_version
@@ -15,6 +14,9 @@ from app.services.tool_gateway.types import ToolDefinition
 
 def _build_show_ui_messages(title: str, blocks: list[Any]) -> list[dict[str, Any]]:
     """Compile structured ``show_ui`` blocks into A2UI v1.0 wire messages."""
+    # The A2UI runtime loads only when a card is built, keeping desktop startup lean.
+    from app.agents.a2ui import BASIC_CATALOG_ID, PROTOCOL_VERSION
+
     surface_id = f"ui_{uuid.uuid4().hex[:10]}"
     child_ids: list[str] = ["title"]
     components: list[dict[str, Any]] = [

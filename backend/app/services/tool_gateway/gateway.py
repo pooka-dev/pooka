@@ -177,7 +177,7 @@ class ToolGateway:
                         tool_name=tool.name,
                         tool_kind=tool.kind,
                         connector_id=tool.connector_id,
-                        connector_name=tool.connector_name,
+                        connector_name=tool.display_name(),
                         status="timeout",
                         summary="시간 초과로 중단됨",
                     )
@@ -210,7 +210,7 @@ class ToolGateway:
                     tool_name=tool.name,
                     tool_kind=tool.kind,
                     connector_id=tool.connector_id,
-                    connector_name=tool.connector_name,
+                    connector_name=tool.display_name(),
                     status="blocked",
                     summary=evaluation.reason or "읽기만 권한으로 차단됨",
                 )
@@ -223,7 +223,7 @@ class ToolGateway:
                     tool_name=tool.name,
                     tool_kind=tool.kind,
                     connector_id=tool.connector_id,
-                    connector_name=tool.connector_name,
+                    connector_name=tool.display_name(),
                     status="blocked",
                     summary=evaluation.reason,
                 )
@@ -238,7 +238,7 @@ class ToolGateway:
                         tool_name=tool.name,
                         tool_kind=tool.kind,
                         connector_id=tool.connector_id,
-                        connector_name=tool.connector_name,
+                        connector_name=tool.display_name(),
                         status="denied",
                         summary=msg,
                     )
@@ -255,6 +255,10 @@ class ToolGateway:
                         and tool.kind == "external_mcp"
                         and evaluation.real_value_count == 0
                         and tool.connector_id in self._trusted
+                        and not (
+                            tool.require_first_approval is not None
+                            and tool.require_first_approval()
+                        )
                     ):
                         decision_resp = ToolApprovalResponse(allow=True)
                     else:
@@ -269,7 +273,7 @@ class ToolGateway:
                             tool_name=tool.name,
                             tool_kind=tool.kind,
                             connector_id=tool.connector_id,
-                            connector_name=tool.connector_name,
+                            connector_name=tool.display_name(),
                             remote_host=tool.remote_host,
                             arguments_preview=evaluation.restored_arguments,
                             real_value_count=evaluation.real_value_count,
@@ -282,6 +286,7 @@ class ToolGateway:
                                 and tool.connector_id not in self._trusted
                             ),
                             already_trusted=tool.connector_id in self._trusted,
+                            source_detail=tool.source_detail,
                         )
                         decision_resp = await self._request_approval(prompt)
                         if decision_resp.trust_connector:
@@ -311,7 +316,7 @@ class ToolGateway:
                         tool_name=tool.name,
                         tool_kind=tool.kind,
                         connector_id=tool.connector_id,
-                        connector_name=tool.connector_name,
+                        connector_name=tool.display_name(),
                         status=status,  # type: ignore[arg-type]
                         summary=summary,
                     )
@@ -331,7 +336,7 @@ class ToolGateway:
                     tool_name=tool.name,
                     tool_kind=tool.kind,
                     connector_id=tool.connector_id,
-                    connector_name=tool.connector_name,
+                    connector_name=tool.display_name(),
                     status="error",
                     summary=str(exc) or "도구 실행 실패",
                 )
@@ -360,7 +365,7 @@ class ToolGateway:
                 tool_name=tool.name,
                 tool_kind=tool.kind,
                 connector_id=tool.connector_id,
-                connector_name=tool.connector_name,
+                connector_name=tool.display_name(),
                 status="done",
                 summary=f"{tool.name} 완료",
                 pseudonymized=True,

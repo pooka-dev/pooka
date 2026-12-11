@@ -96,8 +96,10 @@ export function CliToolRequest({
             {isLocal
               ? request.tool
               : request.remote_host
-                ? ui("원격 {0}", [request.remote_host])
-                : ui("기기 안 연결")}
+                ? ui("원격 · {0}", [request.remote_host])
+                : request.source_detail
+                  ? ui("기기 안 연결 · {0}", [request.source_detail])
+                  : ui("기기 안 연결")}
           </WorkbenchStatus>
         </div>
       </div>

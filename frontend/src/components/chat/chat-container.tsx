@@ -1,5 +1,6 @@
 "use client";
 
+import { WorkspaceNotice } from "@/components/workbench/workspace-notice";
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent } from "react";
@@ -259,6 +260,7 @@ export function ChatContainer({
   );
   const selectedFile = selectedWorkspace?.filename;
   const selectedFileSection = selectedWorkspace?.section;
+  const selectedFileDir = selectedWorkspace?.dir ?? "";
   const artifactRoomId = useArtifactPanelStore((state) => state.roomId);
   const artifactId = useArtifactPanelStore((state) => state.artifactId);
   const artifactAutoOpened = useArtifactPanelStore((state) => state.autoOpened);
@@ -534,22 +536,26 @@ export function ChatContainer({
                 {panels.files && edge("filesWidth", "작업 파일 너비 조절", "workspace-files")}
                 {workspaceFilesOpen && currentConversationId && <WorkspaceFiles room={currentConversationId}
                   docked={panels.files} width={panels.widths.filesWidth}
-                  selected={selectedFile} selectedSection={selectedFileSection}
+                  selected={selectedFile} selectedSection={selectedFileSection} selectedDir={selectedFileDir}
                   invoker={workspaceFilesButton.current}
                   onClose={() => setWorkspaceFilesRoom(null)}
-                  onSelect={(filename, invoker, section) => {
-                    if (filename === selectedFile && section === selectedFileSection) {
+                  onSelect={(filename, invoker, section, dir = "") => {
+                    if (filename === selectedFile && section === selectedFileSection && dir === selectedFileDir) {
                       document.querySelector<HTMLElement>("#workspace-file-preview h2")
                         ?.focus({ preventScroll: true });
                       return;
                     }
                     useFilePreviewStore
                       .getState()
-                      .openWorkspace({ roomId: currentConversationId, filename, section }, invoker);
+                      .openWorkspace(
+                        { roomId: currentConversationId, filename, section, ...(dir ? { dir } : {}) },
+                        invoker,
+                      );
                   }} />}
               </Fragment>
             ))}
             <SourcesPanel />
+            <WorkspaceNotice />
             {activeArtifact && currentConversationId && !scheduleOpen && (
               <ChatDetailPanel
                 pane="preview"
