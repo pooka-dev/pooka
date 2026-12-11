@@ -402,11 +402,12 @@ async def protected_projection(
     terms: dict[str, str] | None = None,
     aliases: dict[str, str] | None = None,
     *,
+    resuming: DocumentVault | None = None,
     timeout: float = 1.5,
     wait_for_slot: bool = False,
 ) -> AsyncGenerator[tuple[DocumentVault, Any]]:
     vault, projection = await _prepare_projection(
-        project, terms, aliases, timeout=timeout, wait_for_slot=wait_for_slot
+        project, terms, aliases, resuming=resuming, timeout=timeout, wait_for_slot=wait_for_slot
     )
     with vault:
         yield vault, projection

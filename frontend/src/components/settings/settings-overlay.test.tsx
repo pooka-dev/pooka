@@ -115,3 +115,29 @@ it("remembers the screen outside settings for the settings routes to return to",
   renderFrame();
   expect(useSettingsViewStore.getState().returnTo).toBe("/chat?id=room-1");
 });
+
+it("falls back to the title for an unclaimed focus target only when focus is not already inside", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    renderFrame();
+    act(() => useSettingsViewStore.getState().open("extensions", null, "discovered"));
+    const close = screen.getByRole("button", { name: "설정 닫기" });
+    act(() => close.focus());
+    act(() => vi.advanceTimersByTime(1500));
+    expect(close).toHaveFocus();
+    expect(useSettingsViewStore.getState().focusTarget).toBeNull();
+
+    act(() => {
+      useSettingsViewStore.getState().close();
+    });
+    act(() => useSettingsViewStore.getState().open("extensions", null, "discovered"));
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    act(() => vi.advanceTimersByTime(1500));
+    expect(screen.getByRole("heading", { level: 2, name: "확장" })).toHaveFocus();
+  } finally {
+    vi.useRealTimers();
+    act(() => {
+      useSettingsViewStore.getState().close();
+    });
+  }
+});

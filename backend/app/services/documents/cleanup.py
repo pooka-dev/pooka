@@ -16,8 +16,14 @@ _FILES_KEY = "deleted_local_files"
 _PREVIEW_KEY = "changed_protected_columns"
 
 
-def after_room_deleted(db: AsyncSession, room: UUID, storage_paths: list[str]) -> None:
-    _queue(db, _KEY, [(room, storage_paths)])
+def after_room_deleted(
+    db: AsyncSession,
+    room: UUID,
+    storage_paths: list[str],
+    *,
+    workspace_info: tuple[str, bool] | None = None,
+) -> None:
+    _queue(db, _KEY, [(room, storage_paths, workspace_info)])
 
 
 def after_files_deleted(db: AsyncSession, storage_paths: list[str]) -> None:
@@ -67,12 +73,22 @@ def _reclaim(session: Session) -> None:
                     path.unlink(missing_ok=True)
             except OSError:
                 logger.warning("Could not remove an unused local file.")
-    for room, keys in _committed(session, _KEY):
+    for item in _committed(session, _KEY):
+        room, keys, workspace_info = item if len(item) == 3 else (item[0], item[1], None)
+        from pathlib import Path
+
+        from app.services.chat_workspace import cleanup_chat_workspace_on_delete
         from app.services.protected_runtime.cli import forget_room_workdir
         from app.services.protected_runtime.session_view import forget_room
 
         forget_room(room)
         forget_room_workdir(room)
+        if workspace_info is not None:
+            ws_path, ws_custom = workspace_info
+            try:
+                cleanup_chat_workspace_on_delete(Path(ws_path), room=room, is_custom=ws_custom)
+            except OSError:
+                logger.warning("Could not clean up chat workspace on delete.")
         storage = get_file_storage()
         for key in keys:
             try:

@@ -4,7 +4,7 @@ import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { HttpAgent, type Message } from "@ag-ui/client";
-import { skipToken, useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUp, LoaderCircle, ShieldCheck, Square } from "lucide-react";
 import {
   AssistantRuntimeProvider,
@@ -45,6 +45,8 @@ import {
   type CliPageRequestData,
   type CliQuestionData,
   type CliStatus,
+  type CliToolActivityData,
+  type CliToolRequestData,
 } from "@/lib/cli-agui";
 import {
   DEFAULT_CLI_MODEL_PREFERENCE,
@@ -52,7 +54,29 @@ import {
   saveCliChatPreference,
   type CliChatPreference,
   type Effort,
+  type PermissionLevel,
 } from "@/lib/cli-chat-preferences";
+import { fetchRoomArtifacts } from "@/api/artifacts";
+import { fetchExtensionsCatalog } from "@/api/extensions-catalog";
+import { fetchSkills, type SkillItem } from "@/api/skills";
+import { switchChatWorkspace } from "@/api/workspaces";
+import { A2uiSurfaces } from "@/components/a2ui";
+import { useExtensionSettings } from "@/domain/runtime/use-extension-settings";
+import { useArtifactPanelStore } from "@/stores/artifact-panel-store";
+import { useSettingsViewStore } from "@/stores/settings-view-store";
+import { ArtifactCard } from "./artifact-card";
+import { PermissionChip } from "./permission-chip";
+import { CliToolActivityList, CliToolRequest } from "./cli-tool-request";
+import {
+  extractSlashQuery,
+  SkillChipBar,
+  SlashSkillPalette,
+  stripTrailingSlashToken,
+  type SelectedSkillChip,
+} from "./slash-skill-palette";
+import { WorkspaceChip } from "./workspace-chip";
+import { useDiscoveryDismissal } from "./use-discovery-dismissal";
+import { DiscoveryBanner } from "./discovery-banner";
 import { PHASE_LABEL, settledPhase, type CliPhase } from "@/lib/cli-session";
 import { useAuthStore, useFilePreviewStore } from "@/stores";
 import { useSourcesPanelStore } from "@/stores/sources-panel-store";
@@ -103,6 +127,10 @@ type Submission = InputDestination & {
   text: string;
   savePreference: boolean;
   preferenceModel?: string;
+  permissionLevel: PermissionLevel;
+  explicitPermissionLevel?: PermissionLevel;
+  skillIds?: string[];
+  fromQueue?: boolean;
   selection?: { id: string; fragment: number };
   liveInput: boolean;
   pageTool?: boolean;
@@ -149,6 +177,9 @@ interface CurrentRun {
   question?: CliQuestionData;
   pageRequest?: CliPageRequestData;
   pages?: CliPageReadData[];
+  toolRequest?: CliToolRequestData;
+  toolActivities?: CliToolActivityData[];
+  fallbackLevel?: PermissionLevel;
   comparison?: CliInputComparison;
   inputDisplayLimited?: boolean;
   startedAt?: number;
@@ -292,6 +323,56 @@ function InteractiveThread({
     return room;
   }, []);
   const [preference, setPreference] = useState(initialPreference);
+  const { data: extSettings } = useExtensionSettings();
+  const userId = useAuthStore((state) => state.user?.id);
+  const queryClient = useQueryClient();
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
+  const queryClientRef = useRef(queryClient);
+  queryClientRef.current = queryClient;
+  const uiRef = useRef(ui);
+  uiRef.current = ui;
+  const openSettings = useSettingsViewStore((state) => state.open);
+  const skillsQuery = useQuery({
+    queryKey: ["workbench", userId, "runtime/skills"],
+    queryFn: ({ signal }) => fetchSkills(signal),
+    staleTime: 30_000,
+    retry: false,
+  });
+  const extCatalogQuery = useQuery({
+    queryKey: ["workbench", userId, "extensions"],
+    queryFn: ({ signal }) => fetchExtensionsCatalog(signal),
+    staleTime: 30_000,
+    retry: false,
+  });
+  const skills = skillsQuery.data?.items ?? [];
+  const enabledExtensionCount =
+    extCatalogQuery.data?.enabled_top_level_count ?? skillsQuery.data?.enabled_count ?? 0;
+  const [selectedSkills, setSelectedSkills] = useState<SelectedSkillChip[]>([]);
+  const [pendingWorkspacePath, setPendingWorkspacePath] = useState<string | null>(null);
+  const pendingWorkspaceRef = useRef<string | null>(null);
+  pendingWorkspaceRef.current = pendingWorkspacePath;
+  const [composerPaused, setComposerPaused] = useState(false);
+  const [discoveryDismissSignal, setDiscoveryDismissSignal] = useState(0);
+  const discovery = useDiscoveryDismissal(extCatalogQuery.data?.discovered);
+  const defaultPermissionLevel: PermissionLevel = extSettings?.default_permission_level ?? 3;
+  const permissionLevel: PermissionLevel = preference?.permission_level ?? defaultPermissionLevel;
+  const artifactPanelId = useArtifactPanelStore((state) => state.artifactId);
+  const artifactPanelRoom = useArtifactPanelStore((state) => state.roomId);
+  const pendingRevertPrompt = useArtifactPanelStore((state) => state.pendingRevertPrompt);
+  useEffect(() => {
+    useArtifactPanelStore.getState().setPermissionLevel(permissionLevel);
+  }, [permissionLevel]);
+  const roomForArtifacts = activeRoom.current ?? initialRoom;
+  const roomArtifactsQuery = useQuery({
+    queryKey: ["workbench", userId, "room-artifacts", roomForArtifacts],
+    enabled: Boolean(roomForArtifacts),
+    queryFn: ({ signal }) => fetchRoomArtifacts(roomForArtifacts!, signal),
+    staleTime: 10_000,
+    retry: false,
+  });
+  const roomArtifacts = roomArtifactsQuery.data?.items ?? [];
+  const [justUpdatedArtifactId, setJustUpdatedArtifactId] = useState<string | null>(null);
   const [includeRecent, setIncludeRecent] = useState(true);
   const [preferFast, setPreferFast] = useState(false);
   const historyTurns = Math.min(
@@ -350,6 +431,30 @@ function InteractiveThread({
     void refreshTokenUsage();
   };
   const draft = useRef<(text: string, remainder?: string) => boolean>(() => false);
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  const onArtifactToolDoneRef = useRef<(roomId: string) => void>(() => {});
+  onArtifactToolDoneRef.current = (roomId: string) => {
+    void queryClient.invalidateQueries({ queryKey: ["workbench", userId, "chat-workspace", roomId] });
+    void fetchRoomArtifacts(roomId)
+      .then((res) => {
+        queryClient.setQueryData(["workbench", userId, "room-artifacts", roomId], res);
+        const latest = res.items[0];
+        if (latest) {
+          setJustUpdatedArtifactId(latest.id);
+          useArtifactPanelStore.getState().openArtifact(roomId, latest.id, { auto: true });
+        }
+      })
+      .catch(() => {});
+  };
+  const clearSelectedSkillsRef = useRef<() => void>(() => {});
+  clearSelectedSkillsRef.current = () => setSelectedSkills([]);
+  const onTurnDoneRef = useRef<(roomId: string) => void>(() => {});
+  onTurnDoneRef.current = (roomId: string) => {
+    void queryClient.invalidateQueries({ queryKey: ["workbench", userId, "pseudonym-map", roomId] });
+    void queryClient.invalidateQueries({ queryKey: ["workbench", userId, "chat-workspace", roomId] });
+    void queryClient.invalidateQueries({ queryKey: ["workbench", userId, "extensions"] });
+  };
   const runKey = useRef<string | null>(null);
   const stoppingForQueue = useRef<string | null>(null);
   const agent = useMemo(
@@ -370,13 +475,47 @@ function InteractiveThread({
           let room: string;
           try {
             room = await ensureRoom(last.content.trim(), init.signal);
+            const chosenFolder = pendingWorkspaceRef.current;
+            if (chosenFolder) {
+              pendingWorkspaceRef.current = null;
+              setPendingWorkspacePath(null);
+              try {
+                const switched = await switchChatWorkspace(room, {
+                  path: chosenFolder,
+                  confirm_cloud_sync: true,
+                });
+                queryClientRef.current.setQueryData(
+                  ["workbench", userIdRef.current, "chat-workspace", room],
+                  switched.workspace,
+                );
+                void queryClientRef.current.invalidateQueries({
+                  queryKey: ["workbench", userIdRef.current, "workspaces/recent"],
+                });
+                void queryClientRef.current.invalidateQueries({ queryKey: ["conversations"] });
+              } catch (wsErr) {
+                setError(
+                  new Error(
+                    wsErr instanceof Error
+                      ? uiRef.current(wsErr.message)
+                      : uiRef.current("이 폴더는 워크스페이스로 선택할 수 없습니다"),
+                  ),
+                );
+              }
+            }
           } catch (reason) {
             if (!init.signal?.aborted) draft.current(pick.original || last.content, pick.remainder);
             throw reason;
           }
           init.signal?.throwIfAborted();
           if (pick.savePreference) {
-            const next = { engine: pick.engine, effort: pick.effort, model: pick.preferenceModel };
+            const next: CliChatPreference = {
+              engine: pick.engine,
+              effort: pick.effort,
+              model: pick.preferenceModel,
+              ...(pick.explicitPermissionLevel
+                ? { permission_level: pick.explicitPermissionLevel }
+                : {}),
+            };
             setPreference(next);
             persistPreference(room, next);
           }
@@ -453,6 +592,9 @@ function InteractiveThread({
                     run: status.run,
                     phase: "connecting",
                     followup: status.followup,
+                    ...(status.fallbackLevel
+                      ? { fallbackLevel: status.fallbackLevel as PermissionLevel }
+                      : {}),
                     comparison: status.preparedInput === undefined ? undefined : {
                       id: attempt,
                       original: pick.text,
@@ -479,10 +621,30 @@ function InteractiveThread({
                   return { ...run, phase: "running", question: status.question };
                 case "question_cancelled":
                   return run.question?.id === status.id ? { ...run, question: undefined } : run;
+                case "tool_request":
+                  return { ...run, phase: "running", toolRequest: status.request };
+                case "tool_request_closed":
+                  return run.toolRequest?.id === status.id ? { ...run, toolRequest: undefined } : run;
+                case "tool_activity":
+                  if (status.activity.tool === "create_artifact" && status.activity.status === "done") {
+                    onArtifactToolDoneRef.current(room);
+                  }
+                  return {
+                    ...run,
+                    toolActivities: [...(run.toolActivities ?? []), status.activity],
+                  };
                 case "saving":
                   return { ...run, phase: "saving" };
                 case "done":
-                  return { ...run, phase: "saved", question: undefined, pageRequest: undefined, usage: status.usage };
+                  onTurnDoneRef.current(room);
+                  return {
+                    ...run,
+                    phase: "saved",
+                    question: undefined,
+                    pageRequest: undefined,
+                    toolRequest: undefined,
+                    usage: status.usage,
+                  };
                 case "error":
                   return {
                     ...run,
@@ -504,6 +666,8 @@ function InteractiveThread({
                 ...(pick.selection ? { selection: pick.selection } : {}),
                 ...(pick.liveInput ? { live_input: true } : {}),
                 ...(pick.pageTool && (pick.engine === "codex" || pick.engine === "agy") ? { page_tool: true } : {}),
+                permission_level: pick.permissionLevel,
+                ...(pick.skillIds?.length ? { skill_ids: pick.skillIds } : {}),
                 allow_external: true,
                 protected: false,
               }),
@@ -526,10 +690,11 @@ function InteractiveThread({
             const deliveryUnknown = res.ok || res.status === 502 || res.status === 504;
             update((run) => ({ ...run, phase: "failed", recovery: recover(deliveryUnknown, message) }));
             // 503 is the runner check refusing: it may have changed outside the app (update, sign-out).
-            if (res.status === 503) refresh();
+            if (res.status === 503) refreshRef.current();
             if (runKey.current === attempt) draft.current(pick.original || last.content, pick.remainder);
             throw new Error(message);
           }
+          if (!pick.fromQueue) clearSelectedSkillsRef.current();
           return new Response(cliEventStream(res.body, run.threadId, run.runId, onStatus), {
             headers: { "Content-Type": "text/event-stream" },
           });
@@ -588,6 +753,16 @@ function InteractiveThread({
   const [preparing, setPreparing] = useState(false);
   const preparingNow = useRef(false);
 
+  useEffect(() => {
+    if (!pendingRevertPrompt) return;
+    const prompt = useArtifactPanelStore.getState().consumeRevertPrompt();
+    if (prompt) {
+      const existing = runtime.thread.composer.getState().text;
+      runtime.thread.composer.setText(existing ? `${prompt}\n${existing}` : prompt);
+      document.getElementById("cli-message-input")?.focus({ preventScroll: true });
+    }
+  }, [pendingRevertPrompt, runtime]);
+
   function send(
     text: string,
     destination: InputDestination,
@@ -595,8 +770,13 @@ function InteractiveThread({
     original?: string,
     remainder?: string,
     fromQueue = false,
+    queuedSkillIds?: string[],
   ) {
     const composer = runtime.thread.composer;
+    if (!fromQueue) {
+      discovery.dismissShown();
+      setDiscoveryDismissSignal((n) => n + 1);
+    }
     submitted.current = {
       ...destination,
       text,
@@ -612,6 +792,10 @@ function InteractiveThread({
       savePreference: !activeRoom.current || !preference || preferenceError,
       preferenceModel: defaultSelected && destination.engine === engine && destination.model === model
         ? DEFAULT_CLI_MODEL_PREFERENCE : destination.model ?? undefined,
+      permissionLevel,
+      explicitPermissionLevel: preference?.permission_level ?? undefined,
+      skillIds: fromQueue ? (queuedSkillIds ?? []) : selectedSkills.map((s) => s.id),
+      fromQueue,
     };
     if (fromQueue) runtime.thread.append(text);
     else {
@@ -631,7 +815,7 @@ function InteractiveThread({
 
   function sendQueued(item: QueuedCliMessage, text: string, selection?: Submission["selection"]) {
     if (!canStartQueued(item.destination)) return false;
-    send(text, item.destination, selection, text, undefined, true);
+    send(text, item.destination, selection, text, undefined, true, item.skillIds);
     return true;
   }
 
@@ -829,8 +1013,57 @@ function InteractiveThread({
           <div data-reading-column="messages" className={`${layout.readingColumn} space-y-4`}>
             {!empty && children}
             <ReplyUsageContext.Provider value={replyUsage}>
-              <RoomTimeline saved={savedMessages} historyTimes={historyTimes} activity={activity} />
+              <RoomTimeline room={roomForArtifacts} saved={savedMessages} historyTimes={historyTimes} activity={activity} />
             </ReplyUsageContext.Provider>
+            {roomArtifacts.length > 0 && roomForArtifacts && (
+              <div className="grid gap-2">
+                {roomArtifacts.map((art) => {
+                  const isOpen = artifactPanelRoom === roomForArtifacts && artifactPanelId === art.id;
+                  return (
+                    <ArtifactCard
+                      key={art.id}
+                      artifact={art}
+                      justUpdated={justUpdatedArtifactId === art.id}
+                      panelOpen={isOpen}
+                      onTogglePanel={() => {
+                        if (isOpen) {
+                          useArtifactPanelStore.getState().requestClose();
+                        } else {
+                          const invoker =
+                            document.activeElement instanceof HTMLElement
+                              ? document.activeElement
+                              : null;
+                          useFilePreviewStore.getState().guard(() => {
+                            useArtifactPanelStore
+                              .getState()
+                              .requestOpen(roomForArtifacts, art.id, { invoker });
+                          }, undefined, "preview");
+                        }
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            )}
+            {(() => {
+              const showUiMessages = (current?.toolActivities ?? [])
+                .filter((a) => a.tool === "show_ui" && a.status === "done")
+                .flatMap((a) => {
+                  if (typeof a.detail !== "object" || a.detail === null) return [];
+                  const detail = a.detail as { messages?: unknown; surface?: unknown };
+                  if (Array.isArray(detail.messages)) return detail.messages;
+                  if (detail.surface) return [detail.surface];
+                  return [];
+                })
+                .filter(
+                  (s): s is Record<string, unknown> & { version: string } =>
+                    typeof s === "object" &&
+                    s !== null &&
+                    typeof (s as { version?: unknown }).version === "string",
+                );
+              if (!showUiMessages.length) return null;
+              return <A2uiSurfaces messages={showUiMessages} />;
+            })()}
             {widgets}
           </div>
         </ThreadPrimitive.Viewport>
@@ -962,6 +1195,37 @@ function InteractiveThread({
               </p>
             )}
             {schedule.card}
+            {(() => {
+              const bannerEligible = empty && ready && !guideOpen && !busy;
+              return bannerEligible ? (
+                <DiscoveryBanner
+                  eligible={true}
+                  paused={composerPaused}
+                  dismissSignal={discoveryDismissSignal}
+                  onShownChange={discovery.setCardShown}
+                />
+              ) : null;
+            })()}
+            {current?.toolActivities?.length ? (
+              <CliToolActivityList activities={current.toolActivities} room={current.room} />
+            ) : null}
+            {current?.run && current.toolRequest && busy && (
+              <CliToolRequest
+                key={current.toolRequest.id}
+                request={current.toolRequest}
+                runner={runnerLabel(current.engine)}
+                room={current.room}
+                run={current.run}
+                disabled={!live || current.phase === "stopping"}
+                onDecided={() =>
+                  setCurrent((value) =>
+                    value?.run === current.run && value.toolRequest?.id === current.toolRequest?.id
+                      ? { ...value, toolRequest: undefined }
+                      : value,
+                  )
+                }
+              />
+            )}
             {current?.pages?.length ? (
               <CliPageReads pages={current.pages} disabled={!live || current.phase === "stopping"}
                 loginEndpoint={current.run
@@ -1007,6 +1271,55 @@ function InteractiveThread({
               model={model}
               defaultSelected={defaultSelected}
               effort={effort}
+              permissionLevel={permissionLevel}
+              defaultPermissionLevel={defaultPermissionLevel}
+              fallbackLevel={
+                current?.fallbackLevel ??
+                (() => {
+                  const modes = runtimeChoice?.reported_permission_modes;
+                  if (!modes || !modes.length || !["claude", "codex", "agy"].includes(engine)) {
+                    return null;
+                  }
+                  const lowered = new Set(modes.map((m) => m.toLowerCase()));
+                  const hasAuto = ["dontask", "auto", "acceptedits", "on-failure"].some((m) =>
+                    lowered.has(m),
+                  );
+                  const hasAsk = ["manual", "on-request", "default", "untrusted"].some((m) =>
+                    lowered.has(m),
+                  );
+                  const hasRead = ["plan", "read-only", "readonly"].some((m) => lowered.has(m));
+                  if (permissionLevel >= 3 && !hasAuto) {
+                    if (hasAsk) return 2 as PermissionLevel;
+                    if (hasRead) return 1 as PermissionLevel;
+                  }
+                  if (permissionLevel === 2 && !hasAsk && hasRead) return 1 as PermissionLevel;
+                  return null;
+                })()
+              }
+              onPermissionLevel={(nextLevel) =>
+                choosePreference({
+                  engine,
+                  model: defaultSelected ? DEFAULT_CLI_MODEL_PREFERENCE : model,
+                  effort,
+                  permission_level: nextLevel,
+                })
+              }
+              skills={skills}
+              extensionCount={enabledExtensionCount}
+              selectedSkills={selectedSkills}
+              onSelectSkill={(skill) =>
+                setSelectedSkills((prev) =>
+                  prev.some((item) => item.id === skill.id)
+                    ? prev
+                    : [...prev, { id: skill.id, name: skill.name }],
+                )
+              }
+              onRemoveSkill={(id) =>
+                setSelectedSkills((prev) => prev.filter((item) => item.id !== id))
+              }
+              onClearSkills={() => setSelectedSkills([])}
+              onComposerPauseChange={setComposerPaused}
+              onOpenSettings={() => openSettings("extensions", null)}
               fast={fast}
               onFast={setPreferFast}
               ready={ready}
@@ -1014,6 +1327,8 @@ function InteractiveThread({
               busy={busy}
               current={current}
               room={activeRoom.current}
+              pendingWorkspacePath={pendingWorkspacePath}
+              onPendingWorkspacePathChange={setPendingWorkspacePath}
               resolveFileRoom={() => ensureRoom(ui("파일 가명 사본과 복원"))}
               resolveWebRoom={() => ensureRoom(runtime.thread.composer.getState().text.slice(0, 80) || ui("웹 페이지 확인"))}
               queueMemory={queueMemory}
@@ -1029,14 +1344,28 @@ function InteractiveThread({
               onEngine={(id) => {
                 const next = available.find((item) => item.id === id);
                 const item = next?.models?.find((entry) => entry.id === next.model);
-                choosePreference({ engine: id, model: DEFAULT_CLI_MODEL_PREFERENCE, effort: item?.default_effort ?? item?.efforts[0] ?? effort });
+                choosePreference({
+                  engine: id,
+                  model: DEFAULT_CLI_MODEL_PREFERENCE,
+                  effort: item?.default_effort ?? item?.efforts[0] ?? effort,
+                  ...(preference?.permission_level ? { permission_level: preference.permission_level } : {}),
+                });
               }}
               onModel={(id) => {
                 const item = id ? catalog?.find((entry) => entry.id === id) : defaultModel;
-                if (item) choosePreference({ engine, model: id || DEFAULT_CLI_MODEL_PREFERENCE,
-                  effort: item.efforts.includes(effort) ? effort : item.default_effort ?? item.efforts[0] ?? effort });
+                if (item) choosePreference({
+                  engine,
+                  model: id || DEFAULT_CLI_MODEL_PREFERENCE,
+                  effort: item.efforts.includes(effort) ? effort : item.default_effort ?? item.efforts[0] ?? effort,
+                  ...(preference?.permission_level ? { permission_level: preference.permission_level } : {}),
+                });
               }}
-              onEffort={(value) => choosePreference({ engine, model: defaultSelected ? DEFAULT_CLI_MODEL_PREFERENCE : model, effort: value })}
+              onEffort={(value) => choosePreference({
+                engine,
+                model: defaultSelected ? DEFAULT_CLI_MODEL_PREFERENCE : model,
+                effort: value,
+                ...(preference?.permission_level ? { permission_level: preference.permission_level } : {}),
+              })}
               preparing={preparing}
               plan={plan}
               onClosePlan={() => setPlan(null)}
@@ -1060,6 +1389,18 @@ function Composer({
   model,
   defaultSelected,
   effort,
+  permissionLevel,
+  defaultPermissionLevel,
+  fallbackLevel,
+  onPermissionLevel,
+  skills,
+  extensionCount,
+  selectedSkills,
+  onSelectSkill,
+  onRemoveSkill,
+  onClearSkills,
+  onComposerPauseChange,
+  onOpenSettings,
   fast,
   onFast,
   ready,
@@ -1067,6 +1408,8 @@ function Composer({
   busy,
   current,
   room,
+  pendingWorkspacePath,
+  onPendingWorkspacePathChange,
   resolveFileRoom,
   resolveWebRoom,
   queueMemory,
@@ -1093,6 +1436,18 @@ function Composer({
   model?: string;
   defaultSelected: boolean;
   effort: Effort;
+  permissionLevel: PermissionLevel;
+  defaultPermissionLevel: PermissionLevel;
+  fallbackLevel?: PermissionLevel | null;
+  onPermissionLevel: (level: PermissionLevel) => void;
+  skills: SkillItem[];
+  extensionCount: number;
+  selectedSkills: SelectedSkillChip[];
+  onSelectSkill: (skill: SkillItem) => void;
+  onRemoveSkill: (id: string) => void;
+  onClearSkills: () => void;
+  onComposerPauseChange: (paused: boolean) => void;
+  onOpenSettings: () => void;
   fast: boolean;
   onFast: (enabled: boolean) => void;
   ready: boolean;
@@ -1100,6 +1455,8 @@ function Composer({
   busy: boolean;
   current: CurrentRun | null;
   room: string | null;
+  pendingWorkspacePath: string | null;
+  onPendingWorkspacePathChange: (path: string | null) => void;
   resolveFileRoom: () => Promise<string>;
   resolveWebRoom: () => Promise<string>;
   queueMemory?: CliQueueMemory;
@@ -1166,6 +1523,64 @@ function Composer({
   const readyToSend = active ? canEnqueue : (composerCanSend || attachments.ready) && (ready || localSchedule);
   const pending = preparing || queue.sendingId !== null;
   const selectedEngine = engines.find((item) => item.id === engine);
+  const supportsSkills = selectedEngine?.multi_tool !== false;
+  const enabledSkillIds = useMemo(
+    () => new Set(skills.filter((s) => s.enabled).map((s) => s.id)),
+    [skills],
+  );
+  const hasBlockedSkillChip = selectedSkills.some(
+    (chip) => !supportsSkills || !enabledSkillIds.has(chip.id),
+  );
+  useEffect(() => {
+    onComposerPauseChange(text.trim().length > 0);
+  }, [text, onComposerPauseChange]);
+  const slashCommands = useMemo(
+    () => [
+      { id: "settings", name: "settings", description: ui("확장 및 설정 열기"), template: "" },
+      { id: "clear", name: "clear", description: ui("입력 지우기"), template: "" },
+    ],
+    [ui],
+  );
+  const slashQuery = !active && !pending ? extractSlashQuery(text) : null;
+  const [slashIndex, setSlashIndex] = useState(0);
+  const matchedSlashSkills = useMemo(() => {
+    if (slashQuery === null || !supportsSkills) return [];
+    const q = slashQuery.trim().toLowerCase();
+    return skills.filter(
+      (s) =>
+        s.enabled &&
+        (!q ||
+          s.id.toLowerCase().includes(q) ||
+          s.name.toLowerCase().includes(q) ||
+          s.description.toLowerCase().includes(q)),
+    );
+  }, [slashQuery, supportsSkills, skills]);
+  const matchedSlashCommands = useMemo(() => {
+    if (slashQuery === null) return [];
+    const q = slashQuery.trim().toLowerCase();
+    return slashCommands.filter(
+      (c) =>
+        !q || c.name.toLowerCase().includes(q) || c.description.toLowerCase().includes(q),
+    );
+  }, [slashQuery, slashCommands]);
+  const totalSlashItems = matchedSlashSkills.length + matchedSlashCommands.length;
+  useEffect(() => {
+    setSlashIndex((idx) => (totalSlashItems === 0 ? 0 : Math.min(idx, totalSlashItems - 1)));
+  }, [totalSlashItems]);
+  const pickSlashSkill = (skill: SkillItem) => {
+    onSelectSkill(skill);
+    aui.composer.setText(stripTrailingSlashToken(text));
+    setSlashIndex(0);
+  };
+  const pickSlashCommand = (cmd: { name: string; description: string; template: string }) => {
+    aui.composer.setText(stripTrailingSlashToken(text));
+    setSlashIndex(0);
+    if (cmd.name === "settings") onOpenSettings();
+    if (cmd.name === "clear") {
+      aui.composer.setText("");
+      onClearSkills();
+    }
+  };
   const review =
     plan?.source === text &&
     plan.engine === engine &&
@@ -1180,7 +1595,7 @@ function Composer({
   const label = runnerLabel(active && current ? current.engine : engine);
   const inputReview = queue.review?.plan ?? review;
   const canSubmit = Boolean((text.trim() || attachments.ready) && !attachments.blocked &&
-    readyToSend && !pending && !inputReview);
+    !hasBlockedSkillChip && readyToSend && !pending && !inputReview);
   const unreadUrls = draftUrls(text).filter((url) => !attachments.items.some((item) => item.url === url));
   const pageTool = !!engines.find((item) => item.id === engine)?.page_tool;
   const asksBrowser = !pageTool && !draftUrls(text).length && BROWSER_REQUEST.test(text);
@@ -1226,14 +1641,19 @@ function Composer({
     if (canEnqueue && !isScheduleFlow) {
       const source = aui.composer.getState().text;
       if (source !== text || (explicitMessage !== undefined && explicitMessage !== source)) return;
-      const added = queue.add(withAttachments(source, attachments.text), {
-        engine, model, effort, fast,
-        recentLimit: includeRecent ? Math.min(RECENT_LIMIT, recentTurns + 1) : 0,
-        ...(bypassSchedule ? { allowScheduleText: true } : {}),
-      });
+      const added = queue.add(
+        withAttachments(source, attachments.text),
+        {
+          engine, model, effort, fast,
+          recentLimit: includeRecent ? Math.min(RECENT_LIMIT, recentTurns + 1) : 0,
+          ...(bypassSchedule ? { allowScheduleText: true } : {}),
+        },
+        selectedSkills.map((s) => s.id),
+      );
       if (added) {
         aui.composer.setText("");
         attachments.removeMany(attachments.ids);
+        if (selectedSkills.length) onClearSkills();
       }
       return;
     }
@@ -1334,6 +1754,21 @@ function Composer({
           {ui("이 실행기는 브라우저를 직접 열 수 없습니다. 주소를 붙여 넣으면 이 기기에서 읽어 첨부합니다.")}
         </p>}
         <AttachmentChips attachments={attachments} />
+        <SkillChipBar
+          chips={selectedSkills}
+          enabledSkillIds={enabledSkillIds}
+          supportsSkills={supportsSkills}
+          onRemove={onRemoveSkill}
+        />
+        <SlashSkillPalette
+          query={slashQuery}
+          skills={skills}
+          commands={slashCommands}
+          supportsSkills={supportsSkills}
+          activeIndex={slashIndex}
+          onSelectSkill={pickSlashSkill}
+          onSelectCommand={pickSlashCommand}
+        />
         <ComposerPrimitive.Input
           id="cli-message-input"
           className="text-composer-content placeholder:text-muted-foreground min-h-10 max-h-36 w-full min-w-0 resize-none rounded-md bg-transparent px-2 py-2 focus-visible:outline-none"
@@ -1347,8 +1782,47 @@ function Composer({
             attachments.add(files);
           }}
           placeholder={ui("에이전트에게 보낼 메시지")}
-          submitMode={!active && !fallback.detectedOrdinary && canSubmit ? "enter" : "none"}
+          submitMode={!active && !fallback.detectedOrdinary && canSubmit && slashQuery === null ? "enter" : "none"}
           onKeyDown={(event) => {
+            if (
+              event.key === "Backspace" &&
+              selectedSkills.length > 0 &&
+              !event.nativeEvent.isComposing &&
+              event.currentTarget.selectionStart === 0 &&
+              event.currentTarget.selectionEnd === 0
+            ) {
+              event.preventDefault();
+              onRemoveSkill(selectedSkills[selectedSkills.length - 1]!.id);
+              return;
+            }
+            if (slashQuery !== null && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+              if (event.key === "ArrowDown" && totalSlashItems > 0) {
+                event.preventDefault();
+                setSlashIndex((idx) => (idx + 1) % totalSlashItems);
+                return;
+              }
+              if (event.key === "ArrowUp" && totalSlashItems > 0) {
+                event.preventDefault();
+                setSlashIndex((idx) => (idx - 1 + totalSlashItems) % totalSlashItems);
+                return;
+              }
+              if ((event.key === "Enter" || event.key === "Tab") && totalSlashItems > 0) {
+                event.preventDefault();
+                if (slashIndex < matchedSlashSkills.length) {
+                  const chosen = matchedSlashSkills[slashIndex];
+                  if (chosen) pickSlashSkill(chosen);
+                } else {
+                  const cmd = matchedSlashCommands[slashIndex - matchedSlashSkills.length];
+                  if (cmd) pickSlashCommand(cmd);
+                }
+                return;
+              }
+              if (event.key === "Escape") {
+                event.preventDefault();
+                aui.composer.setText(stripTrailingSlashToken(text));
+                return;
+              }
+            }
             if (!active || !canSubmit || fallback.detectedOrdinary || event.key !== "Enter" ||
               event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
             event.preventDefault();
@@ -1378,11 +1852,25 @@ function Composer({
               fast={fast}
               onFastChange={onFast}
               disabled={active || checking || pending}
+              extensionCount={extensionCount}
               onEngineChange={onEngine}
               onEffortChange={onEffort}
               recent={recentTurns > 0 ? {
                 turns: recentTurns, included: includeRecent, disabled: active || pending, onChange: onRecent,
               } : undefined}
+            />
+            <PermissionChip
+              level={permissionLevel}
+              defaultLevel={defaultPermissionLevel}
+              fallbackLevel={fallbackLevel}
+              disabled={active || checking || pending}
+              onChange={onPermissionLevel}
+            />
+            <WorkspaceChip
+              room={room}
+              disabled={active || checking || pending}
+              pendingPath={pendingWorkspacePath}
+              onPendingPathChange={onPendingWorkspacePathChange}
             />
             {protection && <p id="cli-composer-protection" className="text-status-success text-meta flex min-w-0 items-center gap-1">
               <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />{ui("탐지한 개인정보를 기기에서 가명처리")}

@@ -4,9 +4,9 @@ Both go through the run's RAM vault.
 """
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
@@ -26,6 +26,7 @@ from app.services.protected_runtime.input_plan import (
 from app.services.protected_runtime.ner import ner_spans, worker_cold
 from app.services.protected_runtime.preview import revoke_previews
 from app.services.protected_runtime.privacy import DocumentVault, ProtectionError
+from app.services.tool_gateway.types import ToolApprovalPrompt, ToolApprovalResponse
 from pipeline.runtime import (
     AgyPageChannel,
     ClaudeContinuation,
@@ -90,27 +91,52 @@ class PageLogin(BaseModel):
     retry: bool
 
 
+class ToolDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    request: str = Field(min_length=1, max_length=100)
+    allow: bool
+    trust_connector: bool = False
+    stop: bool = False
+    reason: str = Field(default="", max_length=300)
+
+
+class ToolDecisionReceipt(BaseModel):
+    decided: bool
+
+
 # Page text can be long; the masking check gets more time than typed input but still ends.
 _PAGE_MASK_SECONDS = 10.0
 
 
-PageMode = Literal["claude", "codex", "agy"]
+PageMode = Literal["claude", "codex", "agy", "api"]
 
 
 class LiveInput:
-    def __init__(self, vault: DocumentVault, scope: str, mode: PageMode = "claude") -> None:
+    def __init__(
+        self,
+        vault: DocumentVault,
+        scope: str,
+        mode: PageMode = "claude",
+        *,
+        include_page_tool: bool = True,
+        extra_tools: list[dict[str, Any]] | None = None,
+    ) -> None:
         self.vault = vault
         self.scope = scope
         self.generation = 0
-        self.channel: ClaudeContinuation | CodexPageChannel | AgyPageChannel = (
-            ClaudeContinuation(page_tool=True)
+        self.channel: ClaudeContinuation | CodexPageChannel | AgyPageChannel | None = (
+            ClaudeContinuation(page_tool=include_page_tool, extra_tools=extra_tools)
             if mode == "claude"
-            else AgyPageChannel()
+            else AgyPageChannel(include_page_tool=include_page_tool, extra_tools=extra_tools)
             if mode == "agy"
-            else CodexPageChannel()
+            else CodexPageChannel(include_page_tool=include_page_tool, extra_tools=extra_tools)
+            if mode == "codex"
+            else None
         )
         self.page_browsers: dict[str, MonitorBrowser] = {}
         self._logins: dict[str, asyncio.Future[bool]] = {}
+        self._tool_approvals: dict[str, asyncio.Future[ToolApprovalResponse]] = {}
+        self._tool_timers: dict[str, asyncio.Task[None]] = {}
         self.lock = asyncio.Lock()
         self._page_timer: asyncio.Task[None] | None = None
         self._closed_pages: list[str] = []
@@ -148,7 +174,7 @@ class LiveInput:
         async def expire() -> None:
             await asyncio.sleep(seconds)
             async with self.lock:
-                if self.channel.page_request is request:
+                if self.channel is not None and self.channel.page_request is request:
                     with suppress(LocalCliError):
                         await self.channel.decide(
                             request, False, "사용자가 시간 안에 응답하지 않아 읽지 않았습니다."
@@ -171,6 +197,8 @@ class LiveInput:
 
     async def decide_page(self, body: PageDecision) -> PageDecisionReceipt:
         async with self.lock:
+            if self.channel is None:
+                raise BadRequestError(message="이미 끝난 페이지 읽기 요청입니다.")
             request = self.channel.page_request
             if request is None or request.identifier != body.request:
                 raise BadRequestError(message="이미 끝난 페이지 읽기 요청입니다.")
@@ -185,6 +213,57 @@ class LiveInput:
             if not body.allow:
                 track("agent_page_read", result="denied")
             return PageDecisionReceipt(decided=True)
+
+    def open_tool_approval(
+        self,
+        prompt: ToolApprovalPrompt,
+        on_timeout: Callable[[str], None] | None = None,
+    ) -> asyncio.Future[ToolApprovalResponse]:
+        """Register a pending ToolGateway approval card with an expiry timer."""
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[ToolApprovalResponse] = loop.create_future()
+        self._tool_approvals[prompt.request_id] = future
+
+        async def _expire() -> None:
+            await asyncio.sleep(prompt.seconds)
+            pending = self._tool_approvals.pop(prompt.request_id, None)
+            self._tool_timers.pop(prompt.request_id, None)
+            if pending is not None and not pending.done():
+                pending.set_result(ToolApprovalResponse(allow=False, timed_out=True))
+                if on_timeout is not None:
+                    on_timeout(prompt.request_id)
+
+        self._tool_timers[prompt.request_id] = asyncio.create_task(_expire())
+        return future
+
+    def decide_tool(self, body: ToolDecision) -> ToolDecisionReceipt:
+        """Resolve an active ToolGateway approval prompt from the user's UI action."""
+        future = self._tool_approvals.pop(body.request, None)
+        timer = self._tool_timers.pop(body.request, None)
+        if timer is not None:
+            timer.cancel()
+        if future is None or future.done():
+            raise BadRequestError(message="이미 끝난 도구 승인 요청입니다.")
+        # Rule 3 from spec review: clicking "이 연결 신뢰" immediately approves this call too.
+        effective_allow = True if body.trust_connector and not body.stop else body.allow
+        future.set_result(
+            ToolApprovalResponse(
+                allow=effective_allow and not body.stop,
+                reason=body.reason,
+                trust_connector=body.trust_connector and not body.stop,
+                stopped=body.stop,
+            )
+        )
+        return ToolDecisionReceipt(decided=True)
+
+    def cancel_tool_approvals(self) -> None:
+        for timer in self._tool_timers.values():
+            timer.cancel()
+        self._tool_timers.clear()
+        for future in self._tool_approvals.values():
+            if not future.done():
+                future.set_result(ToolApprovalResponse(allow=False, stopped=True))
+        self._tool_approvals.clear()
 
     def expect_login(self, identifier: str) -> None:
         """Opened before the card is shown, so an immediate answer is not lost."""
@@ -238,12 +317,12 @@ class LiveInput:
         return self.channel
 
     async def plan(self, body: FollowupPlanRequest) -> CliInputPlanRead:
-        self._claude()
+        channel = self._claude()
         async with self.lock:
-            if not self.channel.available:
+            if not channel.available:
                 raise BadRequestError(message="실행 연결 또는 추가 입력 한도를 확인하세요.")
             entities = await self.locate(body.text)
-            if not self.channel.available:
+            if not channel.available:
                 raise BadRequestError(message="이 실행은 이미 끝났습니다.")
             branch = self.vault.fork()
             try:
@@ -256,18 +335,19 @@ class LiveInput:
                 raise
 
     async def append(self, body: FollowupInput) -> FollowupReceipt:
+        channel = self._claude()
         async with self.lock:
             if replay := self.sent.get(body.attempt):
                 if replay[0] != body.text:
                     raise BadRequestError(message="이미 전송을 요청한 입력입니다.")
                 return FollowupReceipt(
-                    queued=True, preview=replay[1], available=self.channel.has_capacity
+                    queued=True, preview=replay[1], available=channel.has_capacity
                 )
-            if not self.channel.available:
+            if not channel.available:
                 raise BadRequestError(
                     message="실행 연결 또는 추가 입력 한도를 확인하세요.",
                     code="CLI_FOLLOWUP_NOT_ACCEPTED",
-                    details={"available": self.channel.has_capacity},
+                    details={"available": channel.has_capacity},
                 )
             if not body.text.strip():
                 raise BadRequestError(message="추가 입력을 작성하세요.")
@@ -280,13 +360,13 @@ class LiveInput:
                 with branch:
                     self.vault.merge_selected(branch, masked)
             try:
-                await self._claude().append(masked)
+                await channel.append(masked)
             except LocalCliError as exc:
                 raise BadRequestError(message=str(exc)) from exc
             self.sent[body.attempt] = (body.text, masked)
             self.history.append(body.text)
             self.advance()
-            return FollowupReceipt(queued=True, preview=masked, available=self.channel.has_capacity)
+            return FollowupReceipt(queued=True, preview=masked, available=channel.has_capacity)
 
     async def answer(self, body: AnswerInput) -> FollowupReceipt:
         channel = self._claude()
@@ -326,19 +406,34 @@ _active: dict[tuple[UUID, UUID, UUID], LiveInput] = {}
 
 @contextmanager
 def register_input(
-    owner: UUID | None, room: UUID, run: UUID, vault: DocumentVault, mode: PageMode | None
+    owner: UUID | None,
+    room: UUID,
+    run: UUID,
+    vault: DocumentVault,
+    mode: PageMode | None,
+    *,
+    include_page_tool: bool = True,
+    extra_tools: list[dict[str, Any]] | None = None,
 ) -> Iterator[LiveInput | None]:
-    """Claude live input with its page tool, the Codex or Antigravity page tool alone, or nothing."""
+    """Claude live input with gateway tools, Codex/Antigravity/API tool channels, or nothing."""
     if mode is None or owner is None:
         yield None
         return
     key = owner, room, run
-    live = _active[key] = LiveInput(vault, f"{owner}:{room}:cli-live:{run}", mode)
+    live = _active[key] = LiveInput(
+        vault,
+        f"{owner}:{room}:cli-live:{run}",
+        mode,
+        include_page_tool=include_page_tool,
+        extra_tools=extra_tools,
+    )
     try:
         yield live
     finally:
         live.close_page()
-        live.channel.detach()
+        live.cancel_tool_approvals()
+        if live.channel is not None:
+            live.channel.detach()
         _active.pop(key, None)
         revoke_previews(live.scope)
 
@@ -348,3 +443,8 @@ def find_input(owner: UUID, room: UUID, run: UUID) -> LiveInput:
     if live is None:
         raise NotFoundError(message="추가 입력을 받을 실행을 찾지 못했습니다.")
     return live
+
+
+def has_active_runs(owner: UUID) -> bool:
+    """Return True if ``owner`` currently has any live CLI/API chat run active."""
+    return any(key[0] == owner for key in _active)

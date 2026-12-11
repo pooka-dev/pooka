@@ -1,4 +1,5 @@
 import asyncio
+import json
 from typing import Literal
 from uuid import UUID
 
@@ -10,12 +11,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.exceptions import ExternalServiceError, ValidationError
+from app.repositories import extensions as ext_repo
 from app.schemas.runtime import (
+    ALLOWED_FILES_LIMIT_BYTES,
     AliasChoice,
     ChatEngine,
     CliPreferencesRead,
     CliPreferencesUpdate,
     DefaultModelChoice,
+    ExtensionSettingsRead,
+    ExtensionSettingsUpdate,
+    WorkspaceNoticeRead,
 )
 from app.services.protected_runtime.connection import LocalModelConfig, loopback
 from app.services.protected_runtime.engines import read_json
@@ -99,10 +105,124 @@ async def read_cli_preferences(db: AsyncSession, room: UUID) -> CliPreferencesRe
 async def save_cli_preferences(
     db: AsyncSession, room: UUID, choice: CliPreferencesUpdate
 ) -> CliPreferencesRead:
-    values = {**choice.model_dump(), "model": choice.model}
+    values = {
+        **choice.model_dump(exclude_none=False),
+        "model": choice.model,
+        "permission_level": choice.permission_level,
+    }
     stmt = insert(RoomCliPreferences).values(conversation_id=room, **values)
     await db.execute(stmt.on_conflict_do_update(index_elements=["conversation_id"], set_=values))
     return CliPreferencesRead.model_validate(values)
+
+
+def _parse_str_list(raw: str | None) -> list[str]:
+    try:
+        parsed = json.loads(raw or "[]")
+        return [str(item) for item in parsed if isinstance(item, str)]
+    except (ValueError, TypeError):
+        return []
+
+
+def _parse_str_dict(raw: str | None) -> dict[str, str]:
+    try:
+        parsed = json.loads(raw or "{}")
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    return {str(k): str(v) for k, v in parsed.items() if isinstance(v, str)}
+
+
+def _parse_notice(raw: str | None) -> WorkspaceNoticeRead | None:
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    notice = WorkspaceNoticeRead(
+        cleaned=max(0, int(parsed.get("cleaned") or 0)),
+        failed=max(0, int(parsed.get("failed") or 0)),
+    )
+    return notice if notice.cleaned or notice.failed else None
+
+
+async def read_extension_settings(db: AsyncSession, user_id: UUID) -> ExtensionSettingsRead:
+    row = await ext_repo.get_user_extension_settings(db, user_id=user_id)
+    if row is None:
+        return ExtensionSettingsRead()
+    return ExtensionSettingsRead(
+        default_permission_level=row.default_permission_level,
+        pseudonym_preview_enabled=row.pseudonym_preview_enabled,
+        trusted_connectors=_parse_str_list(row.trusted_connectors),
+        disabled_extensions=_parse_str_list(row.disabled_extensions),
+        dismissed_discoveries=_parse_str_list(row.dismissed_discoveries),
+        default_workspace_path=row.default_workspace_path,
+        files_limit_bytes=row.files_limit_bytes,
+        discovery_failures=_parse_str_dict(row.discovery_failures),
+        workspace_notice=_parse_notice(row.workspace_notice),
+    )
+
+
+async def save_discovery_failures(
+    db: AsyncSession, user_id: UUID, failures: dict[str, str]
+) -> None:
+    """Replace the per-slug discovery failure reasons shown in Settings → Extensions (PD-41)."""
+    await ext_repo.upsert_user_extension_settings(
+        db, user_id=user_id, discovery_failures=json.dumps(failures, ensure_ascii=False)
+    )
+
+
+async def add_workspace_notice(
+    db: AsyncSession, user_id: UUID, *, cleaned: int, failed: int
+) -> None:
+    """Accumulate the one-time legacy folder cleanup notice until the app acknowledges it."""
+    if not cleaned and not failed:
+        return
+    current = await read_extension_settings(db, user_id)
+    prior = current.workspace_notice or WorkspaceNoticeRead()
+    await ext_repo.upsert_user_extension_settings(
+        db,
+        user_id=user_id,
+        workspace_notice=json.dumps(
+            {"cleaned": prior.cleaned + cleaned, "failed": failed}, ensure_ascii=False
+        ),
+    )
+
+
+async def update_extension_settings(
+    db: AsyncSession, user_id: UUID, change: ExtensionSettingsUpdate
+) -> ExtensionSettingsRead:
+    if (
+        change.files_limit_bytes is not None
+        and change.files_limit_bytes not in ALLOWED_FILES_LIMIT_BYTES
+    ):
+        raise ValidationError(
+            message="files 저장 상한은 2 GB, 5 GB, 10 GB, 20 GB, 50 GB 중에서 선택하세요."
+        )
+
+    def _encode_list(items: list[str] | None) -> str | None:
+        if items is None:
+            return None
+        cleaned = sorted({item.strip() for item in items if item.strip()})
+        return json.dumps(cleaned, ensure_ascii=False)
+
+    await ext_repo.upsert_user_extension_settings(
+        db,
+        user_id=user_id,
+        default_permission_level=change.default_permission_level,
+        pseudonym_preview_enabled=change.pseudonym_preview_enabled,
+        trusted_connectors=_encode_list(change.trusted_connectors),
+        disabled_extensions=_encode_list(change.disabled_extensions),
+        dismissed_discoveries=_encode_list(change.dismissed_discoveries),
+        default_workspace_path=change.default_workspace_path,
+        clear_default_workspace_path=change.reset_default_workspace_path,
+        files_limit_bytes=change.files_limit_bytes,
+        clear_workspace_notice=change.ack_workspace_notice,
+    )
+    return await read_extension_settings(db, user_id)
 
 
 async def read_default_models(db: AsyncSession, user_id: UUID) -> dict[str, str]:

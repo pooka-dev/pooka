@@ -51,7 +51,7 @@ class DocumentToolService:
         office_enabled = settings.OFFICE_TOOLS_ENABLED
         kordoc_found, kordoc_version = await asyncio.to_thread(kordoc_status)
         located = await asyncio.to_thread(resolve_archify, settings.ARCHIFY_DIR, settings.NODE_BIN)
-        return [
+        items = [
             DocumentToolRead(
                 id="officecli",
                 label="OfficeCLI",
@@ -72,14 +72,22 @@ class DocumentToolService:
                 setting="KORDOC_ENABLED",
                 install_target="make kordoc",
             ),
-            DocumentToolRead(
-                id="archify",
-                label="Archify",
-                state=_state(settings.ARCHIFY_ENABLED, located is not None),
-                enabled=settings.ARCHIFY_ENABLED,
-                installed=located is not None,
-                version=archify_version(Path(located[1])) if located else None,
-                setting="ARCHIFY_ENABLED",
-                install_target="make archify",
-            ),
         ]
+        # PD-12: Exclude Archify from release builds in Settings -> Document Tools.
+        is_release = (
+            os.environ.get("POOKA_RELEASE_BUILD") == "1" or settings.ENVIRONMENT == "production"
+        )
+        if not is_release:
+            items.append(
+                DocumentToolRead(
+                    id="archify",
+                    label="Archify",
+                    state=_state(settings.ARCHIFY_ENABLED, located is not None),
+                    enabled=settings.ARCHIFY_ENABLED,
+                    installed=located is not None,
+                    version=archify_version(Path(located[1])) if located else None,
+                    setting="ARCHIFY_ENABLED",
+                    install_target="make archify",
+                )
+            )
+        return items

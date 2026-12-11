@@ -10,6 +10,7 @@ export type QueuedCliMessage = {
   id: string;
   text: string;
   destination: InputDestination;
+  skillIds?: string[];
   needsConfirmation: boolean;
   uncertain?: LiveAttempt;
 };
@@ -101,12 +102,21 @@ export function useCliMessageQueue(options: Options) {
     replace(queue.current.flatMap((entry) => entry.id === item.id ? next ? [next] : [] : [entry]));
   }
 
-  function add(text: string, destination: InputDestination) {
+  function add(text: string, destination: InputDestination, skillIds?: string[]) {
     if (Array.from(text).length > FULL_DRAFT_LIMIT) {
       setError("초안은 최대 32,000자까지 검사할 수 있습니다.");
       return false;
     }
-    replace([...queue.current, { id: crypto.randomUUID(), text, destination, needsConfirmation: false }]);
+    replace([
+      ...queue.current,
+      {
+        id: crypto.randomUUID(),
+        text,
+        destination,
+        ...(skillIds?.length ? { skillIds } : {}),
+        needsConfirmation: false,
+      },
+    ]);
     setError(undefined);
     return true;
   }

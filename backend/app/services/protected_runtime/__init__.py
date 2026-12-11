@@ -39,6 +39,7 @@ if TYPE_CHECKING:
         read_aliases,
         read_cli_preferences,
         read_default_models,
+        read_extension_settings,
         read_local_model,
         read_priorities,
         room_dictionary,
@@ -46,6 +47,7 @@ if TYPE_CHECKING:
         save_cli_preferences,
         save_default_model,
         save_local_model,
+        update_extension_settings,
         update_priority,
     )
     from app.services.protected_runtime.preview import (
@@ -57,6 +59,11 @@ if TYPE_CHECKING:
         DocumentVault,
         ProtectionError,
         alias_candidates,
+    )
+    from app.services.protected_runtime.room_vault import (
+        list_room_pseudonym_entries,
+        load_room_chat_vault,
+        save_room_chat_vault,
     )
     from app.services.protected_runtime.session_view import forget_room, run_feed
 
@@ -90,6 +97,7 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "read_aliases": ("preferences", "read_aliases"),
     "read_cli_preferences": ("preferences", "read_cli_preferences"),
     "read_default_models": ("preferences", "read_default_models"),
+    "read_extension_settings": ("preferences", "read_extension_settings"),
     "read_local_model": ("preferences", "read_local_model"),
     "read_priorities": ("preferences", "read_priorities"),
     "room_dictionary": ("preferences", "room_dictionary"),
@@ -97,7 +105,11 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "save_cli_preferences": ("preferences", "save_cli_preferences"),
     "save_default_model": ("preferences", "save_default_model"),
     "save_local_model": ("preferences", "save_local_model"),
+    "update_extension_settings": ("preferences", "update_extension_settings"),
     "update_priority": ("preferences", "update_priority"),
+    "list_room_pseudonym_entries": ("room_vault", "list_room_pseudonym_entries"),
+    "load_room_chat_vault": ("room_vault", "load_room_chat_vault"),
+    "save_room_chat_vault": ("room_vault", "save_room_chat_vault"),
     "PreviewExpiredError": ("preview", "PreviewExpiredError"),
     "ReviewConfirmation": ("preview", "ReviewConfirmation"),
     "ReviewConfirmationError": ("preview", "ReviewConfirmationError"),

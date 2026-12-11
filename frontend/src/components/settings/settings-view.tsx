@@ -2,7 +2,7 @@
 
 import { forwardRef, type ReactNode } from "react";
 import {
-  Bell, Cpu, FileText, Globe, HardDrive, Palette, Shield, ShieldCheck, Slash, UserCircle, X, type LucideIcon,
+  Bell, Cpu, FileText, Globe, HardDrive, Palette, Puzzle, Shield, ShieldCheck, Slash, UserCircle, X, type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SETTINGS_SECTIONS, type SettingsSection } from "@/lib/settings-sections";
@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 
 export const SETTINGS_SECTION_META: Record<SettingsSection, { label: string; Icon: LucideIcon }> = {
   runners: { label: "실행기", Icon: Cpu },
+  extensions: { label: "확장", Icon: Puzzle },
   browser: { label: "브라우저", Icon: Globe },
   documents: { label: "문서 도구", Icon: FileText },
   masking: { label: "가명처리 확인", Icon: ShieldCheck },

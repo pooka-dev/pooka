@@ -444,11 +444,17 @@ async def _agy(
     effort: str,
     model: str,
     on_status: Callable[[CliStatus], None],
+    extra_instructions: str | None = None,
 ) -> AsyncGenerator[str]:
     """One text-only Antigravity CLI turn: every tool is refused and any tool step ends the run."""
-    # Print mode has no system prompt option, so the notice leads the turn text.
+    # Print mode has no system prompt option, so the notice and instructions lead the turn text.
+    lead = (
+        f"{MASKED_VALUE_NOTICE}\n\n{extra_instructions}"
+        if extra_instructions
+        else MASKED_VALUE_NOTICE
+    )
     opts = [
-        f"--print={MASKED_VALUE_NOTICE}\n\n{text}",
+        f"--print={lead}\n\n{text}",
         "--output-format",
         "stream-json",
         "--disable-slash-commands",
@@ -522,12 +528,41 @@ async def _codex(
     on_status: Callable[[CliStatus], None],
     fast: bool = False,
     page: "CodexPageChannel | None" = None,
+    permission_mode: str | None = None,
+    extra_instructions: str | None = None,
 ) -> AsyncGenerator["CodexEvent"]:
     async with codex_session(
         binary, cwd, model=model, fast=fast, experimental=page is not None
     ) as (proc, efforts):
         if effort not in efforts:
             raise LocalCliError("선택한 노력 수준을 이 Codex 모델에서 지원하지 않습니다.")
+        dynamic_tools: list[dict[str, Any]] = []
+        if page is not None:
+            if page.include_page_tool:
+                dynamic_tools.append(_CODEX_PAGE_TOOL)
+            for spec in page.extra_tools:
+                dynamic_tools.append(
+                    {
+                        "type": "function",
+                        "name": spec["name"],
+                        "description": spec["description"],
+                        "inputSchema": spec["inputSchema"],
+                    }
+                )
+        if page is not None and page.extra_tools:
+            dev_instructions = _CODEX_GATEWAY_RULES + "\n\n" + MASKED_VALUE_NOTICE
+        elif page is not None:
+            dev_instructions = _CODEX_PAGE_RULES + "\n\n" + MASKED_VALUE_NOTICE
+        else:
+            dev_instructions = (
+                "Answer this text only. Do not use any tools, files or actions.\n\n"
+                + MASKED_VALUE_NOTICE
+            )
+        if extra_instructions:
+            dev_instructions = dev_instructions + "\n\n" + extra_instructions
+        # Codex app-server removed `on-failure`; keep `on-request` (with read-only sandbox)
+        # while POOKA's ToolGateway enforces all 5 permission levels (PD-19, PD-24).
+        approval_policy = "untrusted" if permission_mode == "untrusted" else "on-request"
         session = await _rpc(
             proc,
             30,
@@ -539,20 +574,9 @@ async def _codex(
                 **({"serviceTier": "priority"} if fast else {}),
                 "ephemeral": True,
                 "sandbox": "read-only",
-                "approvalPolicy": "on-request",
-                **(
-                    {
-                        "dynamicTools": [_CODEX_PAGE_TOOL],
-                        "developerInstructions": _CODEX_PAGE_RULES + "\n\n" + MASKED_VALUE_NOTICE,
-                    }
-                    if page is not None
-                    else {
-                        "developerInstructions": (
-                            "Answer this text only. Do not use any tools, files or actions.\n\n"
-                            + MASKED_VALUE_NOTICE
-                        )
-                    }
-                ),
+                "approvalPolicy": approval_policy,
+                **({"dynamicTools": dynamic_tools} if dynamic_tools else {}),
+                "developerInstructions": dev_instructions,
             },
         )
         if session.get("model") != model or session.get("modelProvider") != "openai":
@@ -608,6 +632,15 @@ async def _codex_turn(
         if "method" in frame and "id" in frame:
             if page is None or frame.get("method") != "item/tool/call":
                 raise LocalCliError("이 채팅은 도구와 권한 요청을 지원하지 않습니다.")
+            gateway_call = await page.ask_tool(frame, thread, turn)
+            if gateway_call is not None:
+                if message is not None:
+                    yield "\n\n"
+                    message = None
+                yield gateway_call
+                continue
+            if page.handled_tool(frame.get("id")):
+                continue
             asked = await page.ask(frame, thread, turn)
             if asked is None:
                 continue
@@ -891,24 +924,68 @@ class PageRead:
     seconds: float | None = None
 
 
+@dataclass(frozen=True)
+class GatewayToolCall:
+    """A registered POOKA gateway tool invocation awaiting policy evaluation & execution."""
+
+    identifier: str
+    provider_id: int | str
+    rpc_id: int | str
+    name: str
+    arguments: dict[str, Any]
+    seconds: float | None = None
+
+
 ClaudeEvent = (
-    str | ClaudeQuestion | ClaudeQuestionCancelled | PageRequest | PageRequestCancelled | PageRead
+    str
+    | ClaudeQuestion
+    | ClaudeQuestionCancelled
+    | PageRequest
+    | PageRequestCancelled
+    | PageRead
+    | GatewayToolCall
 )
 
 
 class ClaudeContinuation:
     """Optional guarded writer for one Claude stdio session."""
 
-    def __init__(self, *, page_tool: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        page_tool: bool = False,
+        extra_tools: list[dict[str, Any]] | None = None,
+    ) -> None:
         self._proc: asyncio.subprocess.Process | None = None
         self._pending = 1
         self._sent = 0
         self.question: ClaudeQuestion | None = None
         self.page_tool = page_tool
+        self.extra_tools: tuple[dict[str, Any], ...] = tuple(extra_tools or ())
+        self._extra_tool_names: frozenset[str] = frozenset(
+            str(spec["name"]) for spec in self.extra_tools if isinstance(spec.get("name"), str)
+        )
+        self.extra_tool_ids: frozenset[str] = frozenset(
+            f"mcp__{_PAGE_SERVER}__{name}" for name in self._extra_tool_names
+        )
         self.page_request: PageRequest | None = None
         self.page_reading: PageRead | None = None
         self._approved: PageRequest | None = None
         self.page_requests = 0
+        self._approved_tools: dict[str, dict[str, Any]] = {}
+        self._active_tools: dict[str, GatewayToolCall] = {}
+
+    @property
+    def has_mcp_tools(self) -> bool:
+        return self.page_tool or bool(self.extra_tools)
+
+    @property
+    def tool_specs(self) -> list[dict[str, Any]]:
+        specs: list[dict[str, Any]] = []
+        if self.page_tool:
+            specs.append(_PAGE_TOOL_SPEC)
+        specs.extend(self.extra_tools)
+        return specs
 
     @property
     def has_capacity(self) -> bool:
@@ -992,8 +1069,8 @@ class ClaudeContinuation:
     async def _mcp_reply(self, request_id: str, message: dict[str, Any]) -> None:
         await self._respond(request_id, {"mcp_response": {"jsonrpc": "2.0", **message}})
 
-    async def mcp(self, frame: dict[str, Any]) -> PageRead | None:
-        """Answer the in-process MCP server: list the one page tool and hand over approved calls."""
+    async def mcp(self, frame: dict[str, Any]) -> PageRead | GatewayToolCall | None:
+        """Answer the in-process MCP server: list registered tools and hand over approved calls."""
         request_id = frame.get("request_id")
         request = _mapping(frame.get("request"))
         message = _mapping(request.get("message"))
@@ -1020,18 +1097,28 @@ class ClaudeContinuation:
             )
             return None
         if method == "tools/list":
-            await self._mcp_reply(
-                request_id, {"id": rpc_id, "result": {"tools": [_PAGE_TOOL_SPEC]}}
-            )
+            await self._mcp_reply(request_id, {"id": rpc_id, "result": {"tools": self.tool_specs}})
             return None
         if method == "tools/call" and isinstance(rpc_id, int | str):
             params = _mapping(message.get("params"))
+            name = params.get("name")
             arguments = _mapping(params.get("arguments") or {})
+            if isinstance(name, str) and name in self._extra_tool_names:
+                call = GatewayToolCall(
+                    identifier=str(uuid4()),
+                    provider_id=request_id,
+                    rpc_id=rpc_id,
+                    name=name,
+                    arguments=dict(arguments),
+                )
+                self._active_tools[call.identifier] = call
+                return call
             url = arguments.get("url")
             approved = self._approved
             self._approved = None
             if (
-                params.get("name") != PAGE_TOOL
+                not self.page_tool
+                or name != PAGE_TOOL
                 or approved is None
                 or not isinstance(url, str)
                 or url != approved.url
@@ -1051,6 +1138,20 @@ class ClaudeContinuation:
             request_id, {"id": rpc_id, "error": {"code": -32601, "message": "Method not found"}}
         )
         return None
+
+    async def allow_gateway_tool(self, frame: dict[str, Any]) -> None:
+        """Let a registered POOKA gateway tool reach MCP tools/call where ToolGateway enforces policy."""
+        identifier = frame.get("request_id")
+        request = _mapping(frame.get("request"))
+        tool_input = _mapping(request.get("input") or {})
+        if not isinstance(identifier, str) or not 1 <= len(identifier) <= 100:
+            raise LocalCliError("도구 요청을 확인할 수 없습니다.")
+        await self._respond(identifier, {"behavior": "allow", "updatedInput": tool_input})
+
+    async def tool_result(self, call: GatewayToolCall, text: str, *, error: bool) -> None:
+        if self._active_tools.pop(call.identifier, None) is None:
+            return
+        await self.page_answer(str(call.provider_id), call.rpc_id, text, error=error)
 
     def ask_page(self, frame: dict[str, Any]) -> PageRequest | str:
         """Start one approval, or return why this request is refused without asking the user."""
@@ -1132,9 +1233,11 @@ class ClaudeContinuation:
         self.page_request = None
         self.page_reading = None
         self._approved = None
+        self._approved_tools.clear()
+        self._active_tools.clear()
 
 
-CodexEvent = str | PageRequest | PageRead
+CodexEvent = str | PageRequest | PageRead | GatewayToolCall
 _CODEX_PAGE_TOOL = {
     "type": "function",
     "name": PAGE_TOOL,
@@ -1146,6 +1249,13 @@ _CODEX_PAGE_RULES = (
     "specific web page or asks you to do something on a site, you may call read_web_page with its "
     "full address and, if needed, actions (click, type, press, wait) done before the page is "
     "read; the user approves each call."
+)
+
+_CODEX_GATEWAY_RULES = (
+    "Do not use the shell or direct host filesystem commands. You may call the POOKA tools "
+    "registered in this session (such as workspace, artifact, skill, read_web_page, and "
+    "connected external tools) when needed to fulfill the user's request; POOKA gates and "
+    "asks the user to approve external or sensitive calls."
 )
 
 
@@ -1160,12 +1270,65 @@ class CodexPageChannel:
     has_capacity = False
     question = None
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        include_page_tool: bool = True,
+        extra_tools: list[dict[str, Any]] | None = None,
+    ) -> None:
         self._proc: asyncio.subprocess.Process | None = None
+        self.include_page_tool = include_page_tool
+        self.extra_tools: tuple[dict[str, Any], ...] = tuple(extra_tools or ())
+        self._extra_tool_names: frozenset[str] = frozenset(
+            str(spec["name"]) for spec in self.extra_tools if isinstance(spec.get("name"), str)
+        )
         self.page_request: PageRequest | None = None
         self.page_reading: PageRead | None = None
         self.page_requests = 0
         self._decision: asyncio.Future[bool] | None = None
+        self._active_tools: dict[str, GatewayToolCall] = {}
+        self._handled_rpc_ids: set[int | str] = set()
+
+    def handled_tool(self, rpc_id: object) -> bool:
+        if isinstance(rpc_id, int | str) and rpc_id in self._handled_rpc_ids:
+            self._handled_rpc_ids.discard(rpc_id)
+            return True
+        return False
+
+    async def ask_tool(
+        self, frame: dict[str, Any], thread: str, turn: str
+    ) -> GatewayToolCall | None:
+        """If this `item/tool/call` invokes a registered extra tool, return a GatewayToolCall."""
+        params = _mapping(frame.get("params"))
+        name = params.get("tool")
+        if not isinstance(name, str) or name not in self._extra_tool_names:
+            return None
+        rpc_id = frame.get("id")
+        if isinstance(rpc_id, bool) or not isinstance(rpc_id, int | str) or len(str(rpc_id)) > 100:
+            raise LocalCliError("도구 요청을 확인할 수 없습니다.")
+        if (
+            params.get("threadId") != thread
+            or params.get("turnId") != turn
+            or params.get("namespace") is not None
+        ):
+            self._handled_rpc_ids.add(rpc_id)
+            await self._reply(rpc_id, "이 도구는 사용할 수 없습니다.", success=False)
+            return None
+        arguments = _mapping(params.get("arguments") or {})
+        call = GatewayToolCall(
+            identifier=str(uuid4()),
+            provider_id=rpc_id,
+            rpc_id=rpc_id,
+            name=name,
+            arguments=dict(arguments),
+        )
+        self._active_tools[call.identifier] = call
+        return call
+
+    async def tool_result(self, call: GatewayToolCall, text: str, *, error: bool) -> None:
+        if self._active_tools.pop(call.identifier, None) is None:
+            return
+        await self._reply(call.rpc_id, text, success=not error)
 
     @property
     def page_busy(self) -> bool:
@@ -1204,7 +1367,8 @@ class CodexPageChannel:
         actions = page_actions(arguments.get("actions"))
         refusal = None
         if (
-            params.get("threadId") != thread
+            not self.include_page_tool
+            or params.get("threadId") != thread
             or params.get("turnId") != turn
             or params.get("tool") != PAGE_TOOL
             or params.get("namespace") is not None
@@ -1271,6 +1435,8 @@ class CodexPageChannel:
         self._proc = None
         self.page_request = None
         self.page_reading = None
+        self._active_tools.clear()
+        self._handled_rpc_ids.clear()
         if self._decision is not None and not self._decision.done():
             self._decision.set_result(False)
 
@@ -1287,8 +1453,10 @@ def _claude_tools(continuation: "ClaudeContinuation | None") -> set[str]:
     if continuation is None:
         return set()
     allowed = {"AskUserQuestion"}
-    if continuation.page_tool:
-        allowed.add(f"mcp__{_PAGE_SERVER}__read_web_page")
+    for spec in continuation.tool_specs:
+        name = spec.get("name")
+        if isinstance(name, str):
+            allowed.add(f"mcp__{_PAGE_SERVER}__{name}")
     return allowed
 
 
@@ -1300,7 +1468,21 @@ async def _claude(
     model: str,
     on_status: Callable[[CliStatus], None],
     continuation: ClaudeContinuation | None,
+    *,
+    permission_mode: str | None = None,
+    extra_system_prompt: str | None = None,
 ) -> AsyncGenerator[ClaudeEvent]:
+    system_prompt = (
+        f"{MASKED_VALUE_NOTICE}\n\n{extra_system_prompt}"
+        if extra_system_prompt
+        else MASKED_VALUE_NOTICE
+    )
+    resolved_mode = (
+        permission_mode
+        if permission_mode is not None
+        else ("manual" if continuation is not None else "dontAsk")
+    )
+    has_mcp = continuation is not None and continuation.has_mcp_tools
     opts = [
         "--print",
         "--model",
@@ -1314,13 +1496,13 @@ async def _claude(
         "--tools",
         "AskUserQuestion" if continuation is not None else "",
         "--permission-mode",
-        "manual" if continuation is not None else "dontAsk",
+        resolved_mode,
         "--append-system-prompt",
-        MASKED_VALUE_NOTICE,
+        system_prompt,
         "--strict-mcp-config",
         "--mcp-config",
         json.dumps({"mcpServers": {_PAGE_SERVER: {"type": "sdk", "name": _PAGE_SERVER}}})
-        if continuation is not None and continuation.page_tool
+        if has_mcp
         else '{"mcpServers":{}}',
         "--no-chrome",
         "--disable-slash-commands",
@@ -1354,7 +1536,7 @@ async def _claude(
         assert proc.stdin is not None
         on_status("sent")
         if continuation is not None:
-            if continuation.page_tool:
+            if continuation.has_mcp_tools:
                 # The SDK MCP server is named in initialize; its handshake arrives before the turn.
                 await _send(
                     proc,
@@ -1401,10 +1583,23 @@ async def _claude(
                 if continuation is not None and kind == "control_request":
                     request = _mapping(frame.get("request"))
                     subtype = request.get("subtype")
-                    if subtype == "mcp_message" and continuation.page_tool:
+                    if subtype == "mcp_message" and continuation.has_mcp_tools:
                         read = await continuation.mcp(frame)
                         if read is not None:
                             yield read
+                        continue
+                    if (
+                        subtype == "can_use_tool"
+                        and request.get("tool_name") in continuation.extra_tool_ids
+                    ):
+                        if not ready:
+                            raise LocalCliError("실행과 도구 요청을 연결할 수 없습니다.")
+                        if pieces:
+                            yield "\n\n"
+                        pieces.clear()
+                        emitted = 0
+                        verified = False
+                        await continuation.allow_gateway_tool(frame)
                         continue
                     if (
                         subtype == "can_use_tool"
@@ -1536,19 +1731,53 @@ async def stream_local_cli(
     effort: str,
     on_status: Callable[[CliStatus], None] = _ignore_status,
     fast: bool = False,
+    permission_mode: str | None = None,
+    extra_instructions: str | None = None,
 ) -> AsyncGenerator[str]:
     """Send caller-approved text and yield validated text deltas via the local process.
+
+    ``extra_instructions`` go to the runner's instruction channel (Claude system prompt, Codex
+    developer instructions); Antigravity print mode has none, so they lead the turn text after
+    the masked-value notice.
 
     The caller owns prompt preparation, authorization, time limits and result storage.
     Close the stream on an interrupted consumer to end the child process.
     """
     output: AsyncGenerator[ClaudeEvent]
     if engine == "codex":
-        output = _codex(binary, cwd, approved_text, effort, model, on_status, fast)
+        output = _codex(
+            binary,
+            cwd,
+            approved_text,
+            effort,
+            model,
+            on_status,
+            fast,
+            permission_mode=permission_mode,
+            extra_instructions=extra_instructions,
+        )
     elif engine == "agy" and not fast:
-        output = _agy(binary, cwd, approved_text, effort, model, on_status)
+        output = _agy(
+            binary,
+            cwd,
+            approved_text,
+            effort,
+            model,
+            on_status,
+            extra_instructions=extra_instructions,
+        )
     elif engine == "claude" and not fast:
-        output = _claude(binary, cwd, approved_text, effort, model, on_status, None)
+        output = _claude(
+            binary,
+            cwd,
+            approved_text,
+            effort,
+            model,
+            on_status,
+            None,
+            permission_mode=permission_mode,
+            extra_system_prompt=extra_instructions,
+        )
     else:
         raise LocalCliError("지원하지 않는 로컬 CLI입니다.")
     async with aclosing(output):
@@ -1568,9 +1797,22 @@ def stream_codex_pages(
     channel: CodexPageChannel,
     on_status: Callable[[CliStatus], None] = _ignore_status,
     fast: bool = False,
+    permission_mode: str | None = None,
+    extra_instructions: str | None = None,
 ) -> AsyncGenerator[CodexEvent]:
-    """A Codex turn with POOKA's approval-gated page tool; other tools stay off."""
-    return _codex(binary, cwd, approved_text, effort, model, on_status, fast, page=channel)
+    """A Codex turn with POOKA's gateway tools; built-in CLI tools stay off."""
+    return _codex(
+        binary,
+        cwd,
+        approved_text,
+        effort,
+        model,
+        on_status,
+        fast,
+        page=channel,
+        permission_mode=permission_mode,
+        extra_instructions=extra_instructions,
+    )
 
 
 def stream_claude_live(
@@ -1582,6 +1824,18 @@ def stream_claude_live(
     effort: str,
     continuation: ClaudeContinuation,
     on_status: Callable[[CliStatus], None] = _ignore_status,
+    permission_mode: str | None = None,
+    extra_system_prompt: str | None = None,
 ) -> AsyncGenerator[ClaudeEvent]:
-    """Stream the verified Claude text and question protocol with a run-bound writer."""
-    return _claude(binary, cwd, approved_text, effort, model, on_status, continuation)
+    """Stream the verified Claude text, question, and gateway tool protocol with a run-bound writer."""
+    return _claude(
+        binary,
+        cwd,
+        approved_text,
+        effort,
+        model,
+        on_status,
+        continuation,
+        permission_mode=permission_mode,
+        extra_system_prompt=extra_system_prompt,
+    )

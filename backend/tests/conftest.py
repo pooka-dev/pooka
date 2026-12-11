@@ -150,6 +150,14 @@ def _isolated_office_workspaces(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_home(tmp_path_factory, monkeypatch):
+    """Keep chat workspaces (`~/pooka`) and CLI config discovery off the developer's home."""
+    # Only Path.home(): runtime lookups that read $HOME directly (browsers, tools) stay intact.
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+
+
+@pytest.fixture(autouse=True)
 def _fixed_cli_search_path(monkeypatch):
     """A missing CLI must not make tests read the developer's login shell or change PATH."""
     from pipeline.runtime import executables

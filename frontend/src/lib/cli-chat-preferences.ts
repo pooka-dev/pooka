@@ -3,10 +3,13 @@ import { apiClient } from "@/lib/api-client";
 export type Effort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 export const DEFAULT_CLI_MODEL_PREFERENCE = "default";
 
+export type PermissionLevel = 1 | 2 | 3 | 4 | 5;
+
 export interface CliChatPreference {
   engine: string;
   effort: Effort;
   model?: string | null;
+  permission_level?: PermissionLevel | null;
 }
 
 const pendingSaves = new Map<string, Promise<unknown>>();

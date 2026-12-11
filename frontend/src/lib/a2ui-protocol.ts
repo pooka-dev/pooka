@@ -1,3 +1,5 @@
+import { workspaceFileQuery } from "./workspace-query";
+
 // Keep these catalog IDs in sync with the backend.
 export const BASIC_CATALOG_ID = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 export const OFFICE_CATALOG_ID = "https://agent-kit.local/catalogs/office/v1/catalog.json";
@@ -120,10 +122,22 @@ export function sanitizeA2uiMessages(messages: A2uiWireMessage[]): A2uiWireMessa
   });
 }
 
-export function workspaceFileUrl(conversationId: string, file: string): string {
-  return `/api/conversations/${encodeURIComponent(conversationId)}/workspace/${encodeURIComponent(file)}`;
+export function workspaceFileUrl(
+  conversationId: string,
+  file: string,
+  section?: "files" | "downloads",
+  dir?: string,
+): string {
+  const base = `/api/conversations/${encodeURIComponent(conversationId)}/workspace/${encodeURIComponent(file)}`;
+  return base + workspaceFileQuery(section, dir);
 }
 
-export function workspacePreviewUrl(conversationId: string, file: string): string {
-  return `${workspaceFileUrl(conversationId, file)}/preview`;
+export function workspacePreviewUrl(
+  conversationId: string,
+  file: string,
+  section?: "files" | "downloads",
+  dir?: string,
+): string {
+  const base = `/api/conversations/${encodeURIComponent(conversationId)}/workspace/${encodeURIComponent(file)}/preview`;
+  return base + workspaceFileQuery(section, dir);
 }

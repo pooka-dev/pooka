@@ -4,9 +4,12 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { ExternalLink } from "lucide-react";
+import { useMemo } from "react";
 
+import { buildPseudonymMatcher, PseudonymToken } from "@/components/workbench/pseudonym-hover";
 import { CopyButton } from "./copy-button";
 import type { MarkdownContentProps } from "./markdown-content";
+import { rehypePseudonyms } from "./rehype-pseudonyms";
 
 /** Parse `language-xyz` from a `<code>` className that rehype-highlight emits. */
 function languageLabel(className: string | undefined): string | null {
@@ -28,13 +31,26 @@ function preprocessCitations(content: string): string {
   return content.replace(/\[(\d{1,3})\](?![\(:])/g, (_, n) => `[[${n}]](#cite-${n})`);
 }
 
-export function MarkdownContent({ content, onCiteClick }: MarkdownContentProps) {
+export function MarkdownContent({ content, onCiteClick, pseudonyms }: MarkdownContentProps) {
   const processed = onCiteClick ? preprocessCitations(content) : content;
+  const entries = pseudonyms?.entries;
+  const enabled = pseudonyms?.enabled ?? false;
+  const rehypePlugins = useMemo(() => {
+    const matcher = entries ? buildPseudonymMatcher(entries, enabled) : null;
+    return matcher ? [rehypeHighlight, rehypePseudonyms(matcher)] : [rehypeHighlight];
+  }, [entries, enabled]);
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
-      rehypePlugins={[rehypeHighlight]}
+      rehypePlugins={rehypePlugins}
       components={{
+        span({ node: _node, children, ...props }) {
+          const token = (props as Record<string, unknown>)["data-pseudonym-token"];
+          if (typeof token === "string" && typeof children === "string") {
+            return <PseudonymToken original={children} token={token} />;
+          }
+          return <span {...props}>{children}</span>;
+        },
         pre({ children, ...props }) {
           const codeElement = children as React.ReactElement<{
             children?: string;

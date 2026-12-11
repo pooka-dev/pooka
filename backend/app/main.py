@@ -24,6 +24,16 @@ from app.core.middleware import RequestIDMiddleware
 logger = logging.getLogger(__name__)
 
 
+async def _clean_legacy_workspaces() -> None:
+    # Imported here so desktop startup does not load the chat runtime eagerly.
+    from app.services.chat_workspace.legacy import clean_legacy_workspaces, track_legacy_cleanup
+
+    task = asyncio.current_task()
+    if task is not None:
+        track_legacy_cleanup(task)
+    await clean_legacy_workspaces()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Application lifespan - startup and shutdown events.
@@ -33,10 +43,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """
     runner_accounts.apply_active()
     worker = asyncio.create_task(monitor_loop(), name="room-monitors")
+    cleanup = asyncio.create_task(_clean_legacy_workspaces(), name="legacy-chat-folders")
     await start_analytics()
     try:
         yield
     finally:
+        cleanup.cancel()
+        with suppress(asyncio.CancelledError):
+            await cleanup
         worker.cancel()
         with suppress(asyncio.CancelledError):
             await worker

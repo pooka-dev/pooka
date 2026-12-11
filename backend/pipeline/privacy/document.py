@@ -308,6 +308,7 @@ class DocumentVault:
         self._counts: Counter[str] = Counter()
         self._tokens: dict[tuple[str, str], str] = {}
         self._values: dict[str, str] = {}
+        self._persisted_tokens: set[str] = set()
         self._terms = dict(terms or {})
         self._aliases = dict(aliases or {})
         if len(self._terms) > 512 or len(self._aliases) > 512:
@@ -510,6 +511,7 @@ class DocumentVault:
         branch._counts = self._counts.copy()
         branch._tokens = self._tokens.copy()
         branch._values = self._values.copy()
+        branch._persisted_tokens = self._persisted_tokens.copy()
         branch._terms = self._terms.copy()
         branch._aliases = self._aliases.copy()
         branch._bare = None
@@ -533,10 +535,51 @@ class DocumentVault:
         self._bare = None
         self._bare_count = 0
 
+    def load_room_state(
+        self,
+        *,
+        scope: str,
+        entries: list[dict[str, str]],
+        counts: dict[str, int],
+    ) -> None:
+        """Seed a room's persisted pseudonym mappings for multi-turn consistency."""
+        self._check()
+        if not re.fullmatch(r"[0-9a-f]{12}", scope):
+            raise self._protection_error(message="방 가명 금고 형식이 유효하지 않습니다.")
+        self._scope = scope
+        self._counts = Counter({k: int(v) for k, v in counts.items() if int(v) >= 0})
+        self._tokens.clear()
+        self._values.clear()
+        self._persisted_tokens.clear()
+        for entry in entries:
+            kind = entry.get("kind", "")
+            original = entry.get("original", "")
+            token = entry.get("token", "")
+            if not kind or not original or not TOKEN.fullmatch(token):
+                raise self._protection_error(message="방 가명 금고 항목이 손상되었습니다.")
+            self._tokens[(kind, original)] = token
+            self._values[token] = original
+            self._persisted_tokens.add(token)
+        self._bare = None
+        self._bare_count = 0
+
+    def export_room_state(self) -> dict[str, object]:
+        """Export current mappings for encrypted per-room storage."""
+        self._check()
+        entries = [
+            {"kind": kind, "original": original, "token": token}
+            for (kind, original), token in self._tokens.items()
+        ]
+        return {
+            "scope": self._scope,
+            "entries": entries,
+            "counts": dict(self._counts),
+        }
+
     def retain_input_tokens(self, prompt: str) -> None:
         """After a local preview, discard mappings for input that was not sent."""
         self._check()
-        keep = set(TOKEN.findall(prompt))
+        keep = set(TOKEN.findall(prompt)) | self._persisted_tokens
         self._values = {token: value for token, value in self._values.items() if token in keep}
         self._tokens = {key: token for key, token in self._tokens.items() if token in keep}
         self._bare = None

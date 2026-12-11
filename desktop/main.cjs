@@ -28,6 +28,8 @@ const {
 const { readWorkspaceView, registerWorkspaceView } = require("./workspace-view.cjs");
 const { registerApprovedExport } = require("./approved-export.cjs");
 const { createApiKeys, registerApiKeys } = require("./api-keys.cjs");
+const { createExtensionSecrets, registerExtensionSecrets } = require("./extension-secrets.cjs");
+const { registerWorkspaceFolders } = require("./workspace-folder.cjs");
 const { isLocalDocument, openDocument } = require("./preview.cjs");
 const { installers, isStableTag, checkDesktopUpdate } = require("./release-channel.cjs");
 const nativeMessages = require("./native-messages.json");
@@ -121,6 +123,7 @@ async function start() {
     PYTHONUTF8: "1",
     NEXT_TELEMETRY_DISABLED: "1",
     COOKIE_SECURE: "false",
+    POOKA_RELEASE_BUILD: app.isPackaged ? "1" : "0",
     ...analyticsEnv(root),
   };
   if (app.isPackaged) env.NODE_BIN = p.node;
@@ -138,6 +141,30 @@ async function start() {
   const apiURL = "http://127.0.0.1:" + api.port;
   const apiKeys = createApiKeys({ profile: data, apiURL, appKey: env.API_KEY, safeStorage });
   await apiKeys.load();
+  const extensionSecrets = createExtensionSecrets({
+    profile: data,
+    safeStorage,
+    send: async (slug, init) => {
+      const response = await fetch(
+        `${apiURL}/api/v1/extensions/${encodeURIComponent(slug)}/secrets`,
+        {
+          ...init,
+          redirect: "error",
+          headers: {
+            "Content-Type": "application/json",
+            "X-API-Key": env.API_KEY,
+            "X-Agent-Kit-Session": secret,
+          },
+        },
+      );
+      if (!response.ok) {
+        const text = await response.text().catch(() => "");
+        throw new Error(text || `Extension secret sync failed (${response.status})`);
+      }
+      return response.json();
+    },
+  });
+  await extensionSecrets.load();
   const webEnv = {
     AGENT_KIT_SESSION: secret,
     BACKEND_URL: apiURL,
@@ -346,6 +373,8 @@ async function start() {
       });
       registerApprovedExport(view, { origin: ui, token, profile: data, dialog, copy });
       registerApiKeys(view.webContents, ui, apiKeys);
+      registerExtensionSecrets(view.webContents, ui, extensionSecrets);
+      registerWorkspaceFolders(view, { origin: ui, dialog, shell });
       view.webContents.on("will-navigate", (event, url) => {
         if (new URL(url).origin !== ui) event.preventDefault();
       });

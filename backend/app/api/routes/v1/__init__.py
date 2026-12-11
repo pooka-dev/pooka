@@ -16,12 +16,15 @@ from app.api.routes.v1 import admin_stats
 
 from app.api.routes.v1 import (
     analytics,
+    artifacts,
     documents,
+    extensions,
     file_pseudonyms,
     monitors,
     pages,
     runtime,
     storage,
+    workspaces,
 )
 
 v1_router = APIRouter()
@@ -57,6 +60,9 @@ v1_router.include_router(file_pseudonyms.router)
 v1_router.include_router(monitors.router)
 
 v1_router.include_router(storage.router)
+v1_router.include_router(workspaces.router)
+v1_router.include_router(artifacts.router)
+v1_router.include_router(extensions.router)
 
 v1_router.include_router(runtime.router)
 

@@ -32,7 +32,11 @@ export function FilePreviewPanel({ roomId, ...placement }: { roomId: string | nu
   const invoker = useFilePreviewStore((state) => state.invoker);
   if (!file && (!workspace || roomId !== workspace.roomId)) return null;
   return (
-    <Artifact key={file?.id ?? [workspace?.roomId, workspace?.filename].join("/")}
+    <Artifact
+      key={
+        file?.id ??
+        [workspace?.roomId, workspace?.section ?? "", workspace?.dir ?? "", workspace?.filename].join("/")
+      }
       roomId={roomId} file={file} workspace={workspace} invoker={invoker} {...placement}
     />
   );
@@ -55,18 +59,20 @@ function Artifact({ roomId, file, workspace, invoker, onShowFiles, ...placement 
   const ext = extOf(filename);
   const kind = previewKind(file?.mime_type, ext);
   const original = workspace
-    ? workspaceFileUrl(workspace.roomId, filename)
+    ? workspaceFileUrl(workspace.roomId, filename, workspace.section, workspace.dir)
     : getFileUrl(file!.id) + "?disposition=attachment";
   const renderedWorkspace = workspace && ["docx", "pptx", "xlsx", "html"].includes(ext ?? "");
   const textPreview = ["text", "markdown", "code", "csv", "json"].includes(kind);
+  const queryJoin = original.includes("?") ? "&" : "?";
   const url = workspace
-    ? renderedWorkspace ? workspacePreviewUrl(workspace.roomId, filename)
-      : kind === "pdf" ? original + "?inline=pdf"
-        : textPreview ? original + "?preview=text" : original
+    ? renderedWorkspace ? workspacePreviewUrl(workspace.roomId, filename, workspace.section, workspace.dir)
+      : kind === "pdf" ? `${original}${queryJoin}inline=pdf`
+        : textPreview ? `${original}${queryJoin}preview=text` : original
     : getFileUrl(file!.id);
   const download = draft && roomId ? draftDownload(roomId, draft) : original;
   const workbook = file?.id ?? localWorkbook;
-  const canEdit = !!roomId && ext === "xlsx";
+  // The workbook import reads a file by name only, so files inside a sub-folder cannot be edited here.
+  const canEdit = !!roomId && ext === "xlsx" && !workspace?.dir;
   const importWorkbook = useWorkspaceWorkbook((id) => {
     setLocalWorkbook(id);
     setEditing(true);

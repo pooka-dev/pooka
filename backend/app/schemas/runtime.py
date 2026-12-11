@@ -16,10 +16,63 @@ class CliPreferencesRead(BaseModel):
     engine: ChatEngine
     effort: CliEffort
     model: CliModelId | None = Field(default=None, exclude_if=lambda value: value is None)
+    permission_level: int | None = Field(
+        default=None, ge=1, le=5, exclude_if=lambda value: value is None
+    )
 
 
 class CliPreferencesUpdate(CliPreferencesRead):
     model_config = ConfigDict(extra="forbid", strict=True)
+
+
+ALLOWED_FILES_LIMIT_BYTES: tuple[int, ...] = (
+    2_000_000_000,
+    5_000_000_000,
+    10_000_000_000,
+    20_000_000_000,
+    50_000_000_000,
+)
+
+
+class WorkspaceNoticeRead(BaseModel):
+    cleaned: int = 0
+    failed: int = 0
+
+
+class ExtensionSettingsRead(BaseModel):
+    default_permission_level: int = Field(default=3, ge=1, le=5)
+    pseudonym_preview_enabled: bool = True
+    trusted_connectors: list[str] = Field(default_factory=list)
+    disabled_extensions: list[str] = Field(default_factory=list)
+    dismissed_discoveries: list[str] = Field(default_factory=list)
+    default_workspace_path: str | None = None
+    files_limit_bytes: int = 10_000_000_000
+    discovery_failures: dict[str, str] = Field(default_factory=dict)
+    workspace_notice: WorkspaceNoticeRead | None = None
+
+
+class ExtensionSettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    default_permission_level: int | None = Field(default=None, ge=1, le=5)
+    pseudonym_preview_enabled: bool | None = None
+    trusted_connectors: list[str] | None = None
+    disabled_extensions: list[str] | None = None
+    dismissed_discoveries: list[str] | None = None
+    default_workspace_path: str | None = Field(default=None, max_length=1024)
+    reset_default_workspace_path: bool = False
+    files_limit_bytes: int | None = None
+    ack_workspace_notice: bool = False
+
+
+class PseudonymEntryRead(BaseModel):
+    token: str
+    original: str
+    kind: str
+
+
+class RoomPseudonymMapRead(BaseModel):
+    enabled: bool
+    entries: list[PseudonymEntryRead] = Field(default_factory=list)
 
 
 class DefaultModelChoice(BaseModel):

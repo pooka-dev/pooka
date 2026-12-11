@@ -61,6 +61,32 @@ def _help_options(help_text: str) -> dict[str, str]:
     return options
 
 
+_REPORTED_MODES_CACHE: dict[tuple[str, str], list[str]] = {}
+
+
+def cached_reported_permission_modes(engine: str, binary: str) -> list[str] | None:
+    """Return cached non-bypass CLI permission modes observed during doctor/check_cli."""
+    key = (engine, str(Path(binary).resolve())) if binary else (engine, "")
+    modes = _REPORTED_MODES_CACHE.get(key)
+    if modes is not None:
+        return list(modes)
+    modes = _REPORTED_MODES_CACHE.get((engine, binary))
+    return list(modes) if modes is not None else None
+
+
+def _claude_permission_modes(help_text: str) -> list[str]:
+    """Extract non-bypass permission modes Claude Code reports in `--permission-mode` help."""
+    options = _help_options(help_text)
+    block = options.get("--permission-mode", "")
+    if not block:
+        return []
+    reported: list[str] = []
+    for candidate in ("plan", "manual", "dontAsk", "auto", "acceptEdits", "default"):
+        if f'"{candidate}"' in block or f"'{candidate}'" in block or f" {candidate}" in block:
+            reported.append(candidate)
+    return reported
+
+
 def _claude_live_input_protocol(version: str, help_text: str) -> bool:
     # _probe merges stderr, so a warning line may sit beside the version line.
     match = re.search(r"^(\d+)\.(\d+)\.(\d+)(?: \(Claude Code\))?$", version, re.MULTILINE)
@@ -259,6 +285,10 @@ class RuntimeInfo(BaseModel):
     live_input: bool = False
     # POOKA's approval-gated page tool for this runner.
     page_tool: bool = False
+    # Whether this runner supports POOKA's multi-tool extension gateway (PD-08, PD-14).
+    multi_tool: bool = False
+    # Safe (non-bypass) CLI permission modes reported by this runner (PD-24).
+    reported_permission_modes: list[str] = Field(default_factory=list)
     version: str | None = None
     models: list[RuntimeModel] = Field(default_factory=list)
     legacy_model: str | None = None
@@ -420,6 +450,8 @@ async def _cli(
             # Dynamic tools were measured on 0.172.0; older app servers run without the page tool.
             release = re.match(r"(\d+)\.(\d+)\.(\d+)", base.version or "")
             base.page_tool = bool(release) and tuple(map(int, release.groups())) >= (0, 172, 0)
+            base.multi_tool = base.page_tool
+            base.reported_permission_modes = ["read-only", "on-request", "auto"]
             code, msg = await _probe(path, "login", "status", engine=engine)
             if code or "logged in using chatgpt" not in msg.lower():
                 base.auth = "not_configured"
@@ -450,6 +482,8 @@ async def _cli(
                 return base
             base.protocol = "ready"
             base.page_tool = await _agy_page_tool(path, base.version)
+            base.multi_tool = base.page_tool
+            base.reported_permission_modes = ["default"] if base.page_tool else []
             # `agy models` is the only sign-in check; it also lists the models.
             try:
                 base.models = await _model_catalog("agy", path)
@@ -486,12 +520,14 @@ async def _cli(
                 )
                 return base
             base.protocol = "ready"
-            base.live_input = (
-                platform.system() == "Darwin"
-                and platform.machine() == "arm64"
-                and _claude_live_input_protocol(version, help_text)
-            )
+            # PD-14: enable Claude Code multi-tool path on supported desktop OSes (macOS & Windows).
+            base.live_input = platform.system() in (
+                "Darwin",
+                "Windows",
+            ) and _claude_live_input_protocol(version, help_text)
             base.page_tool = base.live_input
+            base.multi_tool = base.live_input
+            base.reported_permission_modes = _claude_permission_modes(help_text)
             _, msg = await _probe(path, "auth", "status", engine=engine)
             status = json.loads(msg)
             if (
@@ -505,6 +541,10 @@ async def _cli(
                 base.auth = "not_configured"
                 base.account = _with_active("claude", None)
                 base.detail = "Claude Code 계정 연결이 필요합니다. 연결을 눌러 Claude 구독 계정으로 로그인하세요."
+        if base.protocol == "ready" and path:
+            resolved_path = str(Path(path).resolve())
+            _REPORTED_MODES_CACHE[(engine, resolved_path)] = list(base.reported_permission_modes)
+            _REPORTED_MODES_CACHE[(engine, path)] = list(base.reported_permission_modes)
         if probe_catalog and base.auth == "configured" and engine in {"codex", "claude"}:
             base.models = await _model_catalog(engine, path)
             base.model = next((model.id for model in base.models if model.default), None)
@@ -586,6 +626,8 @@ async def _api(engine: ApiEngine) -> RuntimeInfo:
         location="external",
         install_url=provider.console_url,
         protocol="ready" if ready else "unknown",
+        page_tool=ready,
+        multi_tool=ready,
         # Without a saved choice the newest listed model is the default.
         model=models[0] if ready else None,
         models=[
@@ -684,9 +726,11 @@ async def _check_api(engine: ApiEngine, request: CliRequest) -> str:
         raise ExternalServiceError(
             message=f"{api_runners.PROVIDERS[engine].label} 키를 먼저 연결하세요."
         )
-    # Text chat only for now (ADR 0028): no page tool, live input or fast mode.
-    if request.fast or request.page_tool or request.live_input:
-        raise ExternalServiceError(message="API 키 실행기는 텍스트 대화만 지원합니다.")
+    # PD-08 opens tools/extensions on API-key runners; live input and Fast remain unsupported (ADR 0028).
+    if request.fast or request.live_input:
+        raise ExternalServiceError(
+            message="API 키 실행기는 Fast 속도와 실행 중 추가 입력을 지원하지 않습니다."
+        )
     models = await api_runners.available_models(engine)
     # Without a chosen model the runner uses the first listed one, so that one is checked.
     if request.effort not in api_runners.API_EFFORTS or (request.model or models[0]) not in models:

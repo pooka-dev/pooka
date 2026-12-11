@@ -1,19 +1,37 @@
 "use client";
 
 import { useWorkspaceText } from "@/lib/workspace-copy";
-import { Fragment, useMemo, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useMemo, type ReactNode } from "react";
 import { MessagePrimitive, ThreadPrimitive, useAuiState } from "@assistant-ui/react";
 import { MarkdownContent } from "@/components/chat/markdown-content";
 import { MessageList } from "@/components/chat/message-list";
+import { PseudonymPreviewText, useRoomPseudonymMap } from "@/components/workbench/pseudonym-hover";
+import type { PseudonymEntry } from "@/api/extensions";
 import { SentAttachments, splitAttachments } from "./cli-attachments";
 import { ReplyTokenUsage, useReplyUsage } from "./token-usage";
 import type { ChatMessage } from "@/types";
 
-const markdownParts = { Text: ({ text }: { text: string }) => <MarkdownContent content={text} /> };
+const PseudonymContext = createContext<{ enabled: boolean; entries: PseudonymEntry[] }>({
+  enabled: false,
+  entries: [],
+});
+
+function AssistantText({ text }: { text: string }) {
+  const pseudonyms = useContext(PseudonymContext);
+  return <MarkdownContent content={text} pseudonyms={pseudonyms} />;
+}
+
+const markdownParts = { Text: AssistantText };
 
 function UserText({ text }: { text: string }) {
+  const { enabled, entries } = useContext(PseudonymContext);
   const { text: typed, files } = splitAttachments(text);
-  return <>{typed}<SentAttachments files={files} /></>;
+  return (
+    <>
+      <PseudonymPreviewText text={typed} entries={entries} enabled={enabled} />
+      <SentAttachments files={files} />
+    </>
+  );
 }
 const userParts = { Text: UserText };
 
@@ -49,16 +67,26 @@ type Row = { key: string; time: number } & (
 
 /** Only CLI turns belong to the agent runtime. Merge the two sources at display time. */
 export function RoomTimeline({
+  room,
   saved,
   historyTimes,
   activity,
 }: {
+  room?: string | null;
   saved: ChatMessage[];
   historyTimes: ReadonlyMap<string, number | null>;
   /** The current run's card, placed where its reply starts (or last while no reply exists yet). */
   activity?: ReactNode;
 }) {
   const messages = useAuiState((state) => state.thread.messages);
+  const pseudonymMap = useRoomPseudonymMap(room ?? null);
+  const pseudoCtx = useMemo(
+    () => ({
+      enabled: Boolean(pseudonymMap.data?.enabled),
+      entries: pseudonymMap.data?.entries ?? [],
+    }),
+    [pseudonymMap.data],
+  );
   const rows = useMemo(() => {
     let turnStart = Number.NEGATIVE_INFINITY;
     const ordered: Row[] = messages.map((message, index) => {
@@ -90,5 +118,5 @@ export function RoomTimeline({
     const at = rows.findIndex((row) => row.kind === "cli" && row.index === reply);
     items.splice(at >= 0 ? at : items.length, 0, <Fragment key="run-activity">{activity}</Fragment>);
   }
-  return items;
+  return <PseudonymContext.Provider value={pseudoCtx}>{items}</PseudonymContext.Provider>;
 }

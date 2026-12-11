@@ -21,6 +21,8 @@
       "runtime.cjs",
       "preload.cjs",
       "api-keys.cjs",
+      "extension-secrets.cjs",
+      "workspace-folder.cjs",
       "preview.cjs",
       "workspace-view.cjs",
       "native-messages.json",

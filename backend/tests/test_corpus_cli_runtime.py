@@ -257,9 +257,9 @@ async def test_subscription_cli(case, sessions, monkeypatch, tmp_path):
     runner_name = "_" + request.engine
     runner = getattr(cli, runner_name)
 
-    async def observe_runner(*args):
+    async def observe_runner(*args, **kwargs):
         try:
-            async with aclosing(runner(*args)) as stream:
+            async with aclosing(runner(*args, **kwargs)) as stream:
                 async for chunk in stream:
                     yield chunk
         except GeneratorExit:

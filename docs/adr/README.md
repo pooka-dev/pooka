@@ -38,5 +38,6 @@
 | 0032 | [채팅 자유 프롬프트 반복 예약 실행 경계](0032-scheduled-prompt-runs.md) | 채택 · 구현 |
 | 0033 | [실행기의 브라우저 조작](0033-runner-browser-actions.md) | 채택 · 0021·0024의 읽기만 제한 대체 |
 | 0034 | [Antigravity CLI 페이지 읽기 도구(`agy acp`)](0034-antigravity-page-tool.md) | 채택 · 0023 개정, 0021 범위 확장 |
+| 0035 | [가명 경계 도구 게이트웨이, 확장, 대화 워크스페이스와 결과물](0035-privacy-aware-tool-gateway-and-extensions.md) | 채택 · 구현 (0002·0004·0016·0021·0024·0028·0033·0034 확장) |
 
 새 결정은 다음 번호의 `NNNN-<slug>.md`에 날짜, 상태, 맥락, 선택지, 결정과 영향을 기록합니다. 이전 결정을 대체하면 두 ADR을 서로 연결합니다. 결정의 이력은 이곳에 모읍니다. 현재 동작과 검증 기준은 [사양](../specs/README.md)과 [검증 가이드](../testing.md), 진행 상태는 [현재 사양](../specs/README.md)에 둡니다.

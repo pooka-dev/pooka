@@ -1,10 +1,13 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import type { PseudonymEntry } from "@/api/extensions";
 
 export interface MarkdownContentProps {
   content: string;
   onCiteClick?: (index: number, invoker: HTMLButtonElement) => void;
+  /** Restored original values to mark with the pseudonym sent to the AI (PD-20). */
+  pseudonyms?: { entries: readonly PseudonymEntry[]; enabled: boolean };
 }
 
 /**
@@ -27,6 +30,6 @@ const MarkdownContentImpl = dynamic(
   },
 );
 
-export function MarkdownContent({ content, onCiteClick }: MarkdownContentProps) {
-  return <MarkdownContentImpl content={content} onCiteClick={onCiteClick} />;
+export function MarkdownContent({ content, onCiteClick, pseudonyms }: MarkdownContentProps) {
+  return <MarkdownContentImpl content={content} onCiteClick={onCiteClick} pseudonyms={pseudonyms} />;
 }

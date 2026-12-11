@@ -1,11 +1,15 @@
 "use client";
 
+import { WorkspaceNotice } from "@/components/workbench/workspace-notice";
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import dynamic from "next/dynamic";
+import { useQuery } from "@tanstack/react-query";
 import { FileSpreadsheet, PanelRight, SquarePen } from "lucide-react";
 import { toast } from "sonner";
+import { fetchRoomArtifacts } from "@/api/artifacts";
+import { fetchChatWorkspace } from "@/api/workspaces";
 import { Button } from "@/components/ui/button";
 import { ControlTooltip } from "@/components/ui/tooltip";
 import { useConversations } from "@/hooks";
@@ -18,12 +22,15 @@ import {
   useConversationStore,
   useFilePreviewStore,
 } from "@/stores";
+import { useArtifactPanelStore } from "@/stores/artifact-panel-store";
 import { useSourcesPanelStore } from "@/stores/sources-panel-store";
 import { A2uiHostProvider } from "@/components/a2ui";
+import { ArtifactPanel } from "@/components/workbench/artifact-panel";
 import { CliThread } from "@/components/workbench/cli-thread";
 import { createCliQueueMemory } from "@/components/workbench/cli-message-queue";
 import { MissedSchedules, useMissedSchedules } from "@/components/workbench/missed-schedules";
 import { FilePreviewPanel, WorkspaceDiscardDialog } from "./file-preview-panel";
+import { ChatDetailPanel } from "./chat-detail-panel";
 import { WorkspaceFiles } from "./workspace-files";
 import { SourcesPanel } from "./sources-panel";
 import { SetupGuidePanel } from "@/components/workbench/desktop-setup-guide";
@@ -248,12 +255,41 @@ export function ChatContainer({
     </>
   );
 
-  const selectedFile = useFilePreviewStore((state) => state.workspace?.roomId === currentConversationId
-    ? state.workspace?.filename : undefined);
+  const selectedWorkspace = useFilePreviewStore((state) =>
+    state.workspace?.roomId === currentConversationId ? state.workspace : undefined,
+  );
+  const selectedFile = selectedWorkspace?.filename;
+  const selectedFileSection = selectedWorkspace?.section;
+  const selectedFileDir = selectedWorkspace?.dir ?? "";
+  const artifactRoomId = useArtifactPanelStore((state) => state.roomId);
+  const artifactId = useArtifactPanelStore((state) => state.artifactId);
+  const artifactAutoOpened = useArtifactPanelStore((state) => state.autoOpened);
+  const artifactInvoker = useArtifactPanelStore((state) => state.invoker);
+  const artifactCloseRequestedAt = useArtifactPanelStore((state) => state.closeRequestedAt);
+  const artifactPermissionLevel = useArtifactPanelStore((state) => state.permissionLevel);
+  const artifactOpen = Boolean(currentConversationId && artifactRoomId === currentConversationId && artifactId);
+  const chatWorkspaceQuery = useQuery({
+    queryKey: ["workbench", owner, "chat-workspace", currentConversationId],
+    enabled: Boolean(currentConversationId),
+    queryFn: ({ signal }) => fetchChatWorkspace(currentConversationId!, signal),
+    staleTime: 30_000,
+    retry: false,
+  });
+  const roomArtifactsQuery = useQuery({
+    queryKey: ["workbench", owner, "room-artifacts", currentConversationId],
+    enabled: artifactOpen,
+    queryFn: ({ signal }) => fetchRoomArtifacts(currentConversationId!, signal),
+    staleTime: 10_000,
+    retry: false,
+  });
+  const activeArtifact = artifactOpen
+    ? (roomArtifactsQuery.data?.items.find((item) => item.id === artifactId) ?? null)
+    : null;
   const detailOpen = useFilePreviewStore((state) => !!state.file) || !!selectedFile;
   const workspaceFilesOpen = Boolean(currentConversationId && workspaceFilesRoom === currentConversationId);
   useLayoutEffect(() => {
     useFilePreviewStore.getState().reset();
+    useArtifactPanelStore.getState().closeArtifact();
     useSourcesPanelStore.getState().close();
     setWorkspaceFilesRoom(null);
   }, [key]);
@@ -430,7 +466,7 @@ export function ChatContainer({
                     </ControlTooltip>
                   )}
                   {!scriptedDemo && <div ref={setCliToolbar} className={`${styles.toolbarPortal} contents`} />}
-                  <AppearanceSettingsButton compact />
+                  <AppearanceSettingsButton compact workspacePath={chatWorkspaceQuery.data?.path ?? null} />
                   {currentConversationId && (
                     <ControlTooltip label={ui("작업 파일")}>
                       <Button type="button" size="icon-sm" variant="ghost"
@@ -500,19 +536,54 @@ export function ChatContainer({
                 {panels.files && edge("filesWidth", "작업 파일 너비 조절", "workspace-files")}
                 {workspaceFilesOpen && currentConversationId && <WorkspaceFiles room={currentConversationId}
                   docked={panels.files} width={panels.widths.filesWidth}
-                  selected={selectedFile} invoker={workspaceFilesButton.current}
+                  selected={selectedFile} selectedSection={selectedFileSection} selectedDir={selectedFileDir}
+                  invoker={workspaceFilesButton.current}
                   onClose={() => setWorkspaceFilesRoom(null)}
-                  onSelect={(filename, invoker) => {
-                    if (filename === selectedFile) {
+                  onSelect={(filename, invoker, section, dir = "") => {
+                    if (filename === selectedFile && section === selectedFileSection && dir === selectedFileDir) {
                       document.querySelector<HTMLElement>("#workspace-file-preview h2")
                         ?.focus({ preventScroll: true });
                       return;
                     }
-                    useFilePreviewStore.getState().openWorkspace({ roomId: currentConversationId, filename }, invoker);
+                    useFilePreviewStore
+                      .getState()
+                      .openWorkspace(
+                        { roomId: currentConversationId, filename, section, ...(dir ? { dir } : {}) },
+                        invoker,
+                      );
                   }} />}
               </Fragment>
             ))}
             <SourcesPanel />
+            <WorkspaceNotice />
+            {activeArtifact && currentConversationId && !scheduleOpen && (
+              <ChatDetailPanel
+                pane="preview"
+                panelId="workspace-artifact"
+                title={activeArtifact.title}
+                subtitle={`v${activeArtifact.current_version}`}
+                closeLabel={ui("패널 접기")}
+                focusOnOpen={!artifactAutoOpened}
+                invoker={artifactInvoker}
+                onClose={() => useArtifactPanelStore.getState().requestClose()}
+              >
+                <ArtifactPanel
+                  key={activeArtifact.id}
+                  room={currentConversationId}
+                  artifact={activeArtifact}
+                  permissionLevel={artifactPermissionLevel}
+                  externalCloseRequest={artifactCloseRequestedAt}
+                  embedded
+                  onClose={() => useArtifactPanelStore.getState().completeCloseOrSwitch()}
+                  onCancelClose={() => useArtifactPanelStore.getState().cancelPendingCloseOrSwitch()}
+                  onDirtyChange={(dirty) => useArtifactPanelStore.getState().setDirty(dirty)}
+                  onRequestRevert={(promptText) =>
+                    useArtifactPanelStore.getState().requestRevert(promptText)
+                  }
+                  onOpenWorkbook={() => setWorkbenchOpen(true)}
+                />
+              </ChatDetailPanel>
+            )}
             <SetupGuidePanel />
             <WorkspaceDiscardDialog />
           </div>

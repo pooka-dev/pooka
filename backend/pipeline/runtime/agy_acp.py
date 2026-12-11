@@ -26,6 +26,7 @@ from pipeline.runtime.cli import (
     PAGE_TOOL,
     CliStatus,
     CodexEvent,
+    GatewayToolCall,
     LocalCliError,
     PageRead,
     PageRequest,
@@ -289,9 +290,19 @@ class AgyPageChannel:
     has_capacity = False
     question = None
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        include_page_tool: bool = True,
+        extra_tools: list[dict[str, Any]] | None = None,
+    ) -> None:
         self._acp: asyncio.subprocess.Process | None = None
         self._listener: _Listener | None = None
+        self.include_page_tool = include_page_tool
+        self.extra_tools: tuple[dict[str, Any], ...] = tuple(extra_tools or ())
+        self._extra_tool_names: frozenset[str] = frozenset(
+            str(spec["name"]) for spec in self.extra_tools if isinstance(spec.get("name"), str)
+        )
         self.page_request: PageRequest | None = None
         self.page_reading: PageRead | None = None
         self.page_requests = 0
@@ -301,6 +312,17 @@ class AgyPageChannel:
         self._granted: list[_Granted] = []
         self._timer: asyncio.Task[None] | None = None
         self._expired: PageRead | None = None
+        self._active_tools: dict[str, GatewayToolCall] = {}
+        self._tool_timers: dict[str, asyncio.Task[None]] = {}
+        self._expired_tools: set[str] = set()
+
+    @property
+    def tool_specs(self) -> list[dict[str, Any]]:
+        specs: list[dict[str, Any]] = []
+        if self.include_page_tool:
+            specs.append(_AGY_PAGE_TOOL_SPEC)
+        specs.extend(self.extra_tools)
+        return specs
 
     @property
     def page_busy(self) -> bool:
@@ -338,11 +360,16 @@ class AgyPageChannel:
     async def ask(
         self, rpc_id: int | str, option: str, call: str, tool: object, arguments: dict[str, Any]
     ) -> PageRequest | None:
-        """Start one approval, or permit the call to be refused by POOKA's server and return None."""
+        """Start one approval, or permit the call to be refused/handled by POOKA's server and return None."""
         self.settle()
+        now = asyncio.get_running_loop().time()
+        if isinstance(tool, str) and tool in self._extra_tool_names:
+            # POOKA's ToolGateway enforces approval policy when the relayed tools/call arrives.
+            await self._grant(rpc_id, option, _Granted(call, tool, None, None, "", now))
+            return None
         url = arguments.get("url")
         refusal = None
-        if tool != PAGE_TOOL:
+        if not self.include_page_tool or tool != PAGE_TOOL:
             refusal = "이 도구는 사용할 수 없습니다."
         elif not isinstance(url, str) or not 1 <= len(url) <= 2048:
             refusal = "읽을 주소를 확인할 수 없습니다."
@@ -352,7 +379,6 @@ class AgyPageChannel:
             refusal = "한 번에 한 페이지만 읽을 수 있습니다. 앞의 읽기가 끝난 뒤 다시 요청하세요."
         elif self.page_requests >= PAGE_REQUEST_LIMIT:
             refusal = f"이 실행의 페이지 읽기 요청 한도({PAGE_REQUEST_LIMIT}회)를 넘었습니다."
-        now = asyncio.get_running_loop().time()
         if refusal is not None or not isinstance(url, str):
             await self._grant(rpc_id, option, _Granted(call, tool, url, None, refusal or "", now))
             return None
@@ -403,8 +429,36 @@ class AgyPageChannel:
 
     async def call(
         self, rpc_id: int | str, name: object, arguments: dict[str, Any]
-    ) -> PageRead | None:
-        """An MCP `tools/call`: only a call whose permission this run granted reaches the browser."""
+    ) -> PageRead | GatewayToolCall | None:
+        """An MCP `tools/call`: only a call whose permission this run granted reaches the host."""
+        if isinstance(name, str) and name in self._extra_tool_names:
+            granted = next(
+                (item for item in self._granted if item.tool == name and item.request is None),
+                None,
+            )
+            if granted is None:
+                await self.reply(rpc_id, "승인되지 않은 도구 호출입니다.", error=True)
+                return None
+            self._granted.remove(granted)
+            left = TOOL_SECONDS - (asyncio.get_running_loop().time() - granted.at)
+            if left < _READ_MIN_SECONDS:
+                await self.reply(
+                    rpc_id, "도구 호출이 실행기의 시간 제한 안에 끝나지 않았습니다.", error=True
+                )
+                return None
+            gw_call = GatewayToolCall(
+                identifier=str(uuid4()),
+                provider_id=rpc_id,
+                rpc_id=rpc_id,
+                name=name,
+                arguments=dict(arguments),
+                seconds=left,
+            )
+            self._active_tools[gw_call.identifier] = gw_call
+            self._tool_timers[gw_call.identifier] = asyncio.create_task(
+                self._expire_tool(gw_call, left)
+            )
+            return gw_call
         url = arguments.get("url")
         granted = next(
             (item for item in self._granted if item.tool == name and item.url == url), None
@@ -429,6 +483,29 @@ class AgyPageChannel:
         self.page_reading = read
         self._timer = asyncio.create_task(self._expire(read, left))
         return read
+
+    async def _expire_tool(self, call: GatewayToolCall, seconds: float) -> None:
+        await asyncio.sleep(max(0.0, seconds))
+        if self._active_tools.pop(call.identifier, None) is call:
+            self._expired_tools.add(call.identifier)
+            self._tool_timers.pop(call.identifier, None)
+            with suppress(LocalCliError):
+                await self.reply(
+                    call.rpc_id,
+                    "도구 호출이 실행기의 시간 제한 안에 끝나지 않았습니다.",
+                    error=True,
+                )
+
+    async def tool_result(self, call: GatewayToolCall, text: str, *, error: bool) -> None:
+        if self._active_tools.pop(call.identifier, None) is not call:
+            if call.identifier in self._expired_tools:
+                self._expired_tools.discard(call.identifier)
+                return
+            return
+        timer = self._tool_timers.pop(call.identifier, None)
+        if timer is not None:
+            timer.cancel()
+        await self.reply(call.rpc_id, text, error=error)
 
     async def _expire(self, read: PageRead, seconds: float) -> None:
         await asyncio.sleep(max(0.0, seconds))
@@ -462,6 +539,10 @@ class AgyPageChannel:
         self.page_request = None
         self.page_reading = None
         self._granted.clear()
+        self._active_tools.clear()
+        for timer in self._tool_timers.values():
+            timer.cancel()
+        self._tool_timers.clear()
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
@@ -514,6 +595,7 @@ class _Turn:
         channel: AgyPageChannel,
         model: str,
         effort: str,
+        extra_rules: str | None = None,
     ) -> None:
         self.proc = proc
         self.inbox = inbox
@@ -521,6 +603,7 @@ class _Turn:
         self.channel = channel
         self.model = model
         self.effort = effort
+        self.extra_rules = extra_rules
         self.session: str | None = None
         self.settings: dict[str, object] = {}
         self.confirmed = False
@@ -559,8 +642,8 @@ class _Turn:
                             break
         return LocalCliError(message)
 
-    async def mcp(self, message: dict[str, Any]) -> PageRead | None:
-        """Answer the relayed MCP server: one tool, and calls only after a granted permission."""
+    async def mcp(self, message: dict[str, Any]) -> PageRead | GatewayToolCall | None:
+        """Answer the relayed MCP server: list registered tools and handle granted calls."""
         method, rpc_id = message.get("method"), message.get("id")
         if not isinstance(method, str):
             return None
@@ -578,7 +661,7 @@ class _Turn:
             await self.listener.send({"id": rpc_id, "result": result})
             return None
         if method == "tools/list":
-            await self.listener.send({"id": rpc_id, "result": {"tools": [_AGY_PAGE_TOOL_SPEC]}})
+            await self.listener.send({"id": rpc_id, "result": {"tools": self.channel.tool_specs}})
             return None
         if method == "ping":
             await self.listener.send({"id": rpc_id, "result": {}})
@@ -601,7 +684,7 @@ class _Turn:
         )
         return None
 
-    async def next(self) -> dict[str, Any] | PageRead:
+    async def next(self) -> dict[str, Any] | PageRead | GatewayToolCall:
         """The next Antigravity CLI frame, answering relayed MCP messages on the way."""
         while True:
             source, frame = await self.inbox.get()
@@ -683,7 +766,9 @@ class _Turn:
         await self.send({"id": number, "method": method, "params": params})
         for _ in range(_HANDSHAKE_FRAMES):
             frame = await self.next()
-            if isinstance(frame, PageRead) or ("method" in frame and "id" in frame):
+            if isinstance(frame, (PageRead, GatewayToolCall)) or (
+                "method" in frame and "id" in frame
+            ):
                 raise await self.stop(
                     frame if isinstance(frame, dict) else {},
                     "실행과 도구 요청을 연결할 수 없습니다.",
@@ -714,15 +799,16 @@ class _Turn:
                 {"name": "POOKA_AGY_RELAY_SECRET", "value": self.listener.secret},
             ],
         }
+        rules = _RULES.format(server=self.server)
+        if self.extra_rules:
+            rules = f"{rules}\n\n{self.extra_rules}"
         session = await self.request(
             2,
             "session/new",
             {
                 "cwd": cwd,
                 "mcpServers": [relay],
-                "_meta": {
-                    "antigravity": {"systemPrompt": {"append": _RULES.format(server=self.server)}}
-                },
+                "_meta": {"antigravity": {"systemPrompt": {"append": rules}}},
             },
         )
         identifier = session.get("sessionId")
@@ -746,7 +832,10 @@ class _Turn:
             if self.confirmed:
                 return
             frame = await self.next()
-            if isinstance(frame, PageRead) or frame.get("method") != "session/update":
+            if (
+                isinstance(frame, (PageRead, GatewayToolCall))
+                or frame.get("method") != "session/update"
+            ):
                 raise LocalCliError(_MODEL_CHANGED)
             if await self.update(frame) is not None:
                 raise LocalCliError(_MODEL_CHANGED)
@@ -799,7 +888,7 @@ class _Turn:
         emitted = 0
         for _ in range(_EVENT_LIMIT):
             frame = await self.next()
-            if isinstance(frame, PageRead):
+            if isinstance(frame, (PageRead, GatewayToolCall)):
                 yield frame
                 continue
             if "method" in frame and "id" in frame:
@@ -845,6 +934,7 @@ async def _agy_pages(
     on_status: Callable[[CliStatus], None],
     channel: AgyPageChannel,
     state_root: str,
+    extra_rules: str | None = None,
 ) -> AsyncGenerator[CodexEvent]:
     inbox: Inbox = asyncio.Queue()
     listener = _Listener(inbox)
@@ -863,7 +953,7 @@ async def _agy_pages(
             async with open_cli_process(binary, args, cwd, engine="agy") as proc:
                 assert proc.stdout is not None
                 reader = asyncio.create_task(_pump("acp", proc.stdout, inbox))
-                turn = _Turn(proc, inbox, listener, channel, model, effort)
+                turn = _Turn(proc, inbox, listener, channel, model, effort, extra_rules=extra_rules)
                 channel.attach(proc, listener)
                 try:
                     async with asyncio.timeout(_HANDSHAKE_SECONDS):
@@ -890,10 +980,20 @@ def stream_agy_pages(
     channel: AgyPageChannel,
     state_root: str,
     on_status: Callable[[CliStatus], None] = lambda _status: None,
+    extra_rules: str | None = None,
 ) -> AsyncGenerator[CodexEvent]:
-    """An Antigravity CLI turn with POOKA's approval-gated page tool; built-in tools stay off.
+    """An Antigravity CLI turn with POOKA's gateway tools; built-in tools stay off.
 
     `state_root` holds the per-run `--gemini-dir` folders; each is removed when its run ends.
-    The run works in an empty temporary folder, not the room folder: the page tool needs no files.
+    The run works in an empty temporary folder, not the room folder: the gateway owns file access.
     """
-    return _agy_pages(binary, approved_text, effort, model, on_status, channel, state_root)
+    return _agy_pages(
+        binary,
+        approved_text,
+        effort,
+        model,
+        on_status,
+        channel,
+        state_root,
+        extra_rules=extra_rules,
+    )
