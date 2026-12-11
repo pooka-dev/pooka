@@ -19,7 +19,7 @@
   - 이유: ADR 0002가 끈 실행 범위를 최소한으로만 넓힌다.
   - 결정: 2026-12-11, 사용자 (Claude 안 질문에 대한 답)
   - 관련: plan-work/2612-agent-extensions-claude/brief.md
-- PD-04 [확정] 아티팩트는 기본적으로 기기 안의 격리된 화면에 그리고 작업 파일로 저장한다. 사용자가 고르면 claude.ai 등에 게시할 수 있다. 게시 전에 보내는 내용이 가명처리된 상태인지 확인하는 단계를 둔다.
+- PD-04 [확정] (게시 부분은 PD-61로 대체) 아티팩트는 기본적으로 기기 안의 격리된 화면에 그리고 작업 파일로 저장한다. 사용자가 고르면 claude.ai 등에 게시할 수 있다. 게시 전에 보내는 내용이 가명처리된 상태인지 확인하는 단계를 둔다.
   - 이유: 데이터를 기기에 두는 원칙을 기본으로 하되 공유 요구를 열어 둔다. (inputs/261211_research_agent-extensions_claude.md 사실 4)
   - 결정: 2026-12-11, 사용자 (Claude 안 질문에 대한 답)
   - 관련: plan-work/2612-agent-extensions-claude/brief.md
@@ -45,7 +45,7 @@
   - 결정: 2026-12-11, 사용자
   - 관련: plan-work/2612-agent-extensions-claude/brief.md
 
-- PD-09 [확정] 다음 버전 순서를 0 공통 도구 게이트웨이 → 1 동봉 스킬·동봉 도구 → 2 아티팩트·파일 내보내기 → 3 커넥터(MCP) → 4 플러그인 가져오기·게시·React 아티팩트로 정한다. PD-05를 대체한다.
+- PD-09 [확정] (4단계 게시는 PD-61로 대체) 다음 버전 순서를 0 공통 도구 게이트웨이 → 1 동봉 스킬·동봉 도구 → 2 아티팩트·파일 내보내기 → 3 커넥터(MCP) → 4 플러그인 가져오기·게시·React 아티팩트로 정한다. PD-05를 대체한다.
   - 이유: 첫 번째 가치는 최소 기능, 서버는 최대 자동화(사용자 기준). 아티팩트는 네트워크 없이 끝까지 자동 검증되고, 커넥터는 외부 인증 때문에 사람 확인이 남는다.
   - 결정: 2026-12-11, 사용자 (Claude 안 open-questions의 추천안 채택)
   - 관련: plan-work/2612-agent-extensions-claude/open-questions.md
@@ -73,7 +73,7 @@
   - 이유: 최소 기능 기준. 카탈로그는 사람이 계속 관리해야 한다.
   - 결정: 2026-12-11, 사용자 (Claude 안 open-questions의 추천안 채택)
   - 관련: plan-work/2612-agent-extensions-claude/open-questions.md
-- PD-16 [확정] 아티팩트는 첫 단계에서 파일 내보내기만 한다. 게시는 4단계에서 하고, 가명처리된 내용만 올리며 실제 값이 섞이면 서버가 자동으로 막는다. 게시 대상은 갈아 끼우는 구조로 두고 첫 대상은 그때 정한다.
+- PD-16 [확정] (4단계 게시 부분은 PD-61로 대체) 아티팩트는 첫 단계에서 파일 내보내기만 한다. 게시는 4단계에서 하고, 가명처리된 내용만 올리며 실제 값이 섞이면 서버가 자동으로 막는다. 게시 대상은 갈아 끼우는 구조로 두고 첫 대상은 그때 정한다.
   - 이유: 최소 기능 기준. PD-04의 "사용자가 고르면 게시"는 4단계에서 채운다.
   - 결정: 2026-12-11, 사용자 (Claude 안 open-questions의 추천안 채택)
   - 관련: plan-work/2612-agent-extensions-claude/open-questions.md
@@ -219,6 +219,94 @@
   - 이유: 사용자 결정(Claude 제안 그대로).
   - 결정: 2026-12-11, 사용자
   - 관련: plan-work/2612-agent-extensions-claude/done/261211_P02_extensions-e2e-rework.md
+
+- PD-50 [확정] (기록 시점과 다시 보이기는 PD-54로 구체화) 이미 사용 통계를 켠 설치는 동의를 유지하고, 업데이트 뒤 앱을 열면 "보내는 항목이 늘었다"는 알림을 한 번 보인다. 확장 이벤트는 그 알림을 보인 뒤부터 보낸다. 업데이트 뒤 새로 동의한 설치는 갱신된 문구를 보고 동의했으므로 알림 없이 보낸다.
+  - 이유: 사용자 결정(선택지 C). 다시 동의받는 흐름 없이 알리고, 이름·주소·경로는 어느 경우에도 보내지 않는다.
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/done/261211_P03_extension-usage-events.md
+- PD-51 [확정] 승인 카드 응답(허용·거절)은 이벤트로 세지 않는다. 권한 단계 선택만 센다.
+  - 이유: 브리프 "기능별 사용 여부만". 사용자 결정(Claude 추천).
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/done/261211_P03_extension-usage-events.md
+- PD-52 [확정] `extension_used`는 앱 실행 한 번에 종류·실행기 조합마다 처음 한 번만 보낸다.
+  - 이유: "쓰는가"만 답하고 전송량과 드러나는 사용 패턴을 줄인다. 사용자 결정(Claude 추천).
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/done/261211_P03_extension-usage-events.md
+
+- PD-53 [확정] 확장 사용 이벤트에는 연동 개수(구간 포함)와 동기화 폴더 여부를 넣지 않는다. 종류·경로·실행기·형식·단계처럼 기능을 썼는지만 나타내는 값만 보낸다.
+  - 이유: 브리프 "기능별 사용 여부만"과 양 지표 제외. 독립 검토 지적, 사용자 결정(Claude 추천).
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/done/261211_P03_extension-usage-events.md
+- PD-54 [확정] 늘어난 항목 알림(PD-50)은 오른쪽 아래 알림으로 `[설정 열기] [닫기]`를 두고 저절로 사라지지 않는다. 닫거나 버튼을 눌러야 본 것으로 기록하며, 기록은 설치 단위(동의와 같은 곳)다. 기록 전에 앱을 끄면 다음 실행에 다시 보인다. 기록 전의 새 이벤트는 대기시키지 않고 버린다.
+  - 이유: 전송 범위가 넓어지는 시점을 사용자가 확인한 때로 고정한다. 독립 검토 지적, 사용자 결정(Claude 추천).
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/done/261211_P03_extension-usage-events.md
+- PD-55 [확정] 이벤트 목록 확장은 새 ADR 없이 ADR 0022 본문을 날짜와 함께 고쳐 기록한다(2026-12-10 설정 경로 추가와 같은 방식). 이벤트 목록, 동의 위치(설정 → 앱 정보와 저장 공간, 시작 가이드), 알림, 새 API를 함께 고친다.
+  - 이유: 사용자 결정(Claude 추천).
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/done/261211_P03_extension-usage-events.md
+- PD-56 [확정] 사용 통계 동의 문구와 늘어난 항목 알림 문구(한국어·영어)를 기획 문서의 문구 그대로 확정한다.
+  - 이유: 사용자 결정(Claude 제안 그대로).
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/done/261211_P03_extension-usage-events.md
+
+- PD-57 [확정] 4단계 남은 두 항목 중 결과물 게시(P05)를 먼저 기획하고, React 결과물(P04)은 그 다음에 한다. 대체: PD-61
+  - 이유: 사용자 결정(Claude 추천은 React 먼저였음). 결과물 공유가 먼저 필요하다는 판단.
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/brief-phase4-artifacts.md
+- PD-58 [확정] 결과물 스크립트는 React 결과물과 HTML 결과물 모두 허용한다. 네트워크는 막고, 앱 화면·로그인 토큰·다른 결과물에 닿지 못하게 격리한다. 격리 방식은 P04에서 정한다.
+  - 이유: 사용자 결정(Claude 추천은 React만이었음). 조작형 HTML도 살린다.
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/brief-phase4-artifacts.md
+- PD-59 [확정] React 결과물에는 React와 차트·아이콘·유틸리티 CSS 라이브러리를 설치본에 넣는다. 구체 라이브러리와 버전, 라이선스는 P04에서 후보를 비교해 정한다.
+  - 이유: 대시보드·표·차트형 결과물을 바로 만들 수 있게 한다. 사용자 결정(Claude 추천).
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/brief-phase4-artifacts.md
+- PD-60 [확정] 게시 첫 대상은 후보(claude.ai, GitHub Gist, Google Drive 등)를 조사해 비교표로 고른다. 조사 결과는 `plan-work/inputs/`에 남긴다. (대상 자체는 조사 뒤 PD로 정한다) 대체: PD-61
+  - 이유: 사용자 결정(Claude 추천).
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/brief-phase4-artifacts.md
+
+- PD-61 [확정] 결과물 게시(공유) 기능은 사양에서 뺀다. 클라우드 게시 대상을 붙이지 않고, 결과물은 기기 안 패널과 파일 내보내기(`downloads/`)까지만 한다. 4단계 후속은 React·스크립트 결과물(P04)만 남는다. PD-04·PD-09·PD-16의 게시 부분, PD-57(순서), PD-60(대상 조사 뒤 결정)을 대체한다.
+  - 이유: 사용자 결정 — 클라우드 연동이 너무 무겁다. 게시 대상 조사(`plan-work/inputs/261211_research_artifact-publish-targets_claude.md`)에서 회사 계정 관리자 승인, 대상별 렌더링 차이, 게시 취소 뒤 남는 사본, 국외 저장 문제가 확인됐다.
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/brief-phase4-artifacts.md
+
+- PD-62 [확정] 업데이트 전에 만든 HTML 결과물의 스크립트도 새 결과물과 같은 격리로 자동 실행한다.
+  - 이유: 네트워크·앱 정보 접근은 어느 경우에도 막히고, 추가 조작을 두지 않는다. 사용자 결정(Claude 추천).
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/done/261211_P04_script-artifacts.md
+- PD-63 [확정] 결과물 오류의 고치기 버튼은 오류 이유와 고쳐 달라는 문장을 작성란에 채우고, 보내기는 사용자가 한다(보낼 때는 평소처럼 가명처리).
+  - 이유: 한 번 눌러 요청을 만들되 보내는 내용은 사용자가 확인한다. 사용자 결정(Claude 추천).
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/done/261211_P04_script-artifacts.md
+- PD-64 [확정] React 결과물 라이브러리는 앱이 이미 쓰는 버전의 React 19, Recharts 3(차트), lucide-react(아이콘), Tailwind CSS 4(브라우저 실행용 유틸리티 CSS)와 JSX 변환기로 한다. 늘어나는 설치본 크기가 10 MB를 넘으면 다시 정한다.
+  - 이유: 새 라이선스·의존성을 최소로 한다(변환기와 Tailwind 브라우저 실행용만 새로 들어옴). 사용자 결정(Claude 추천).
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/done/261211_P04_script-artifacts.md
+- PD-65 [확정] React 결과물은 라이브러리를 담은 HTML 한 파일(인터넷 없이 열림)과 JSX 원문으로 내보낸다.
+  - 이유: HTML은 동료에게 보내기(PD-61), JSX는 다른 프로젝트로 옮기기. 사용자 결정(Claude 추천).
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/done/261211_P04_script-artifacts.md
+
+- PD-66 [확정] HTML 결과물은 스크립트가 있어도 지금처럼 원문 그대로 내보낸다(외부 요청 차단 표시를 넣지 않는다). 앱이 만들어 내는 React 결과물의 HTML 한 파일(PD-65)은 라이브러리를 모두 담으므로 외부 요청 차단 표시를 넣는다.
+  - 이유: 사용자 결정(Claude 추천은 차단 표시 넣기였음). 내보낸 원문을 바꾸지 않는다.
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/done/261211_P04_script-artifacts.md
+- PD-67 [확정] 내보낸 결과물 파일에는 지금처럼 실제 값이 들어간다. 가명 내보내기나 추가 안내는 두지 않는다.
+  - 이유: 동료가 읽을 문서라 실제 값이 필요하고, 파일은 기기 안 `downloads/`에 저장되며 보내기는 사용자 판단이다(PD-61). 사용자 결정(Claude 추천).
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/done/261211_P04_script-artifacts.md
+
+- PD-68 [확정] 결과물 스크립트 실행과 격리 방식은 새 ADR 없이 ADR 0035 4항 본문을 날짜와 함께 고쳐 기록한다.
+  - 이유: 사용자 결정(Claude 추천, PD-55와 같은 방식).
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/done/261211_P04_script-artifacts.md
+
+- PD-69 [확정] MCP Apps(외부 연결이 그리는 조작형 화면)는 제품 범위에서 뺀다. 결과물은 실행기가 만든 HTML·React·Markdown·Mermaid·SVG·텍스트와 Office 문서만 그린다.
+  - 이유: 사용자 결정. 에픽 브리프 범위 4번에 있었지만 어느 기획에도 들어가지 않은 채 남아 있었다는 최종 일관성 검토 지적.
+  - 결정: 2026-12-11, 사용자
+  - 관련: plan-work/2612-agent-extensions-claude/brief.md
 
 ## 미정
 
