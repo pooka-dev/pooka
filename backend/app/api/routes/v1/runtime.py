@@ -547,7 +547,11 @@ async def extension_settings(user: CurrentUser, db: DBSession) -> Any:
 async def edit_extension_settings(
     body: ExtensionSettingsUpdate, user: CurrentUser, db: DBWriteSession
 ) -> Any:
-    return await update_extension_settings(db, user.id, body)
+    before = (await read_extension_settings(db, user.id)).default_permission_level
+    updated = await update_extension_settings(db, user.id, body)
+    if body.default_permission_level is not None and body.default_permission_level != before:
+        track("permission_level_set", level=str(body.default_permission_level), scope="default")
+    return updated
 
 
 @router.get("/rooms/{room}/pseudonym-map", response_model=RoomPseudonymMapRead)
@@ -572,7 +576,14 @@ async def edit_cli_preferences(
     conversations: ConversationSvc,
 ) -> Any:
     await _owner(room, user, conversations)
-    return await save_cli_preferences(db, room, choice)
+    previous = await read_cli_preferences(db, room)
+    level_before = previous.permission_level if previous is not None else None
+    if level_before is None:
+        level_before = (await read_extension_settings(db, user.id)).default_permission_level
+    saved = await save_cli_preferences(db, room, choice)
+    if choice.permission_level is not None and choice.permission_level != level_before:
+        track("permission_level_set", level=str(choice.permission_level), scope="chat")
+    return saved
 
 
 def _check_schedule_request(text: str, *, allow_schedule_text: bool = False) -> None:

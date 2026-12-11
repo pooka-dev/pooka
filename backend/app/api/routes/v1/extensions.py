@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.core.exceptions import BadRequestError, NotFoundError
 from app.db.models.installed_extensions import InstalledExtension
 from app.schemas.runtime import ExtensionSettingsUpdate
+from app.services.analytics import track
 from app.services.extensions import (
     connector_names,
     delete_connector_secrets,
@@ -505,6 +506,7 @@ async def add_from_single_box(
     if not added and skipped > 0:
         raise BadRequestError(message="이미 등록된 확장입니다.")
     await db.flush()
+    await _track_added(db, user.id, added, via="single_box")
     return SingleBoxAddResult(added=len(added), skipped=skipped, items=added)
 
 
@@ -531,6 +533,36 @@ def _plugin_preview_summary(preview: Any, *, committed: bool = False) -> dict[st
         "skipped_executables": preview.skipped_executables,
         "committed": committed,
     }
+
+
+async def _track_added(db: Any, user_id: UUID, slugs: list[str], *, via: str) -> None:
+    """Count which kinds an action added (names and addresses are never sent, PD-53)."""
+    if not slugs:
+        return
+    await db.flush()
+    rows = (
+        await db.execute(
+            select(InstalledExtension.kind, InstalledExtension.transport).where(
+                InstalledExtension.user_id == user_id, InstalledExtension.slug.in_(slugs)
+            )
+        )
+    ).all()
+    for kind in sorted({_added_kind(kind, transport) for kind, transport in rows}):
+        track("extension_added", kind=kind, via=via)
+
+
+def _added_kind(kind: str, transport: str | None) -> str:
+    if kind == "connector":
+        return "remote_connector" if transport == "http" else "local_connector"
+    return kind
+
+
+def _track_plugin_import(preview: Any) -> None:
+    """A plugin counts once; only a lone SKILL.md import counts as a skill."""
+    lone_skill = (
+        preview.format == "standalone_skill" and len(preview.skills) == 1 and not preview.connectors
+    )
+    track("extension_added", kind="skill" if lone_skill else "plugin", via="plugin_import")
 
 
 async def _commit_plugin_preview(
@@ -669,6 +701,7 @@ async def import_plugin(
         return _plugin_preview_summary(preview, committed=False)
 
     await _commit_plugin_preview(db, user.id, preview)
+    _track_plugin_import(preview)
     return _plugin_preview_summary(preview, committed=True)
 
 
@@ -771,6 +804,7 @@ async def _enable_items(
             failures[item.slug] = reason
     await save_discovery_failures(db, user_id, failures)
     await db.flush()
+    await _track_added(db, user_id, added, via="discovered")
     return SingleBoxAddResult(
         added=len(added), skipped=0, items=added, failed=len(failed), failures=failed
     )
@@ -1032,6 +1066,7 @@ async def import_plugin_from_folder(
     preview = inspect_plugin_folder(Path(body.folder_path))
     if body.commit:
         await _commit_plugin_preview(db, user.id, preview)
+        _track_plugin_import(preview)
     return _plugin_preview_summary(preview, committed=body.commit)
 
 

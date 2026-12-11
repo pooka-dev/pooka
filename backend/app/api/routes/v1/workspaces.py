@@ -13,6 +13,7 @@ from app.core.exceptions import BadRequestError, NotFoundError
 from app.db.models.artifacts import Artifact, ArtifactVersion
 from app.db.models.conversation import Conversation
 from app.schemas.runtime import ALLOWED_FILES_LIMIT_BYTES, ExtensionSettingsUpdate
+from app.services.analytics import track
 from app.services.chat_workspace import (
     default_workspace_root,
     enforce_files_lru_limit,
@@ -230,6 +231,9 @@ async def update_default_workspace(
                 rel = conv_path.relative_to(old_resolved)
                 conv.workspace_path = str(candidate / rel)
         new_path_str = str(candidate)
+        root_changed = candidate.resolve() != old_root.resolve()
+    else:
+        root_changed = False
 
     updated_ext = await update_extension_settings(
         db,
@@ -239,6 +243,8 @@ async def update_default_workspace(
             files_limit_bytes=body.files_limit_bytes,
         ),
     )
+    if root_changed:
+        track("workspace_folder_chosen", target="default_root")
     new_root = default_workspace_root(updated_ext.default_workspace_path)
     roots = await _user_workspace_paths(db, user.id, new_root)
     protected = await _protected_artifact_paths(db, user.id)
@@ -394,6 +400,11 @@ async def change_chat_workspace(
     conv.workspace_path = str(resolved)
     conv.workspace_is_custom = new_is_custom
     await db.flush()
+    if previous_path is None or Path(previous_path).resolve() != Path(resolved).resolve():
+        track(
+            "workspace_folder_chosen",
+            target="chat_custom" if new_is_custom else "chat_default",
+        )
 
     shared_count = await _count_shared(db, user.id, str(resolved))
     sections = list_workspace_sections(resolved)

@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useActiveRoute } from "@/lib/active-route";
 import { ROUTES } from "@/lib/constants";
 import { SettingsOverlay } from "@/components/settings/settings-overlay";
+import { UsageScopeNotice } from "@/components/settings/usage-scope-notice";
 import { UsagePageViews } from "@/components/settings/usage-statistics";
 import { cn } from "@/lib/utils";
 import { Header } from "./header";
@@ -35,6 +36,7 @@ export function DashboardFrame({ children, commands }: { children: ReactNode; co
     <div data-app-frame data-native-titlebar={nativeTitlebar || undefined}
       className="text-body flex h-dvh min-h-0 min-w-0 flex-col overflow-clip">
       <UsagePageViews />
+      <UsageScopeNotice />
       <WorkspaceGridHost.Provider value={host}>
         <WorkspaceLayoutProvider value={layout}>
           <WorkspacePanesProvider value={panes}>

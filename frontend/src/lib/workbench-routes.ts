@@ -70,6 +70,7 @@ const allowed = {
     "extensions/[a-z0-9-]+/(?:configure|probe|relogin)",
     "runtime/browser-profiles/import",
     "analytics/page-views",
+    "analytics/scope-notice",
     cliLogin,
     "runtime/cli-accounts/claude/login/code",
     "runtime/cli-accounts/(?:codex|claude|agy)/(?:terminal|install)",

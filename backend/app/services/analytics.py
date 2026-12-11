@@ -45,7 +45,42 @@ _EVENTS: dict[str, dict[str, frozenset[str] | type]] = {
     "schedule_created": {
         "kind": frozenset({"web", "reminder", "checklist", "review", "summary", "modify", "other"})
     },
+    "extension_added": {
+        "kind": frozenset({"skill", "local_connector", "remote_connector", "plugin"}),
+        "via": frozenset({"discovered", "single_box", "plugin_import"}),
+    },
+    "extension_used": {
+        "kind": frozenset(
+            {"skill", "bundled_tool", "browser", "local_connector", "remote_connector", "artifact"}
+        ),
+        "engine": frozenset({"claude", "codex", "agy", "anthropic", "openai", "google"}),
+    },
+    "artifact_exported": {
+        "format": frozenset({"md", "html", "mmd", "svg", "docx", "xlsx", "pptx", "txt", "jsx"})
+    },
+    "permission_level_set": {
+        "level": frozenset({"1", "2", "3", "4", "5"}),
+        "scope": frozenset({"default", "chat"}),
+    },
+    "workspace_folder_chosen": {
+        "target": frozenset({"chat_default", "chat_custom", "default_root"}),
+    },
 }
+# Added with consent copy version 2: sent only after the owner saw that copy (PD-50, PD-54).
+_SCOPE_VERSION = 2
+_SCOPE_EVENTS = frozenset(
+    {
+        "extension_added",
+        "extension_used",
+        "artifact_exported",
+        "permission_level_set",
+        "workspace_folder_chosen",
+    }
+)
+# "Was it used" events: the first of each value combination per app run (PD-52, PD-53).
+_ONCE_PER_RUN = frozenset(
+    {"extension_added", "extension_used", "artifact_exported", "workspace_folder_chosen"}
+)
 _UUID = r"[0-9a-fA-F-]{36}"
 _SETTINGS_PAGES = (
     "runtime",
@@ -58,6 +93,7 @@ _SETTINGS_PAGES = (
     "appearance",
     "notifications",
     "slash-commands",
+    "extensions",
 )
 # Only these app pages are counted, as templates. Any other path is not sent.
 _PAGES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
@@ -99,6 +135,9 @@ def page_template(path: str) -> str | None:
 class AnalyticsStatus(BaseModel):
     available: bool
     consent: Consent | None
+    # True when this installation agreed to the earlier, shorter list and has not yet seen the
+    # notice about the added items.
+    scope_notice: bool = False
 
 
 class AnalyticsConsentUpdate(BaseModel):
@@ -214,15 +253,29 @@ class _Sender:
 
 
 _sender = _Sender()
+_sent_once: set[tuple[str, tuple[tuple[str, str], ...]]] = set()
+
+
+def _scope(state: dict[str, Any]) -> int:
+    value = state.get("scope")
+    return value if isinstance(value, int) else 1
 
 
 def track(name: str, **params: Any) -> None:
     """Queue one allowed event when this installation has opted in. Never raises."""
     try:
-        if not available() or _read_state().get("consent") != "granted":
+        if not available():
+            return
+        state = _read_state()
+        if state.get("consent") != "granted":
+            return
+        if name in _SCOPE_EVENTS and _scope(state) < _SCOPE_VERSION:
             return
         if not _valid(name, params):
             logger.warning("Analytics event refused: %s", name)
+            return
+        once_key = (name, tuple(sorted((k, str(v)) for k, v in params.items())))
+        if name in _ONCE_PER_RUN and once_key in _sent_once:
             return
         _sender.put(
             {
@@ -234,6 +287,8 @@ def track(name: str, **params: Any) -> None:
                 },
             }
         )
+        if name in _ONCE_PER_RUN:
+            _sent_once.add(once_key)
     except (OSError, RuntimeError):
         return
 
@@ -257,10 +312,12 @@ class AnalyticsService:
     """The installation's usage-statistics choice. It belongs to the device, not to an account."""
 
     def status(self) -> AnalyticsStatus:
-        consent = _read_state().get("consent")
+        state = _read_state()
+        consent = state.get("consent")
         return AnalyticsStatus(
             available=available(),
             consent=consent if consent in ("granted", "denied") else None,
+            scope_notice=available() and consent == "granted" and _scope(state) < _SCOPE_VERSION,
         )
 
     def set_consent(self, granted: bool) -> AnalyticsStatus:
@@ -270,14 +327,25 @@ class AnalyticsService:
                 "consent": "granted",
                 "client_id": state.get("client_id") or f"{uuid4().int % 10**10}.{int(time.time())}",
                 "decided_at": datetime.now(UTC).isoformat(),
+                # Agreeing now means agreeing to the current copy, which lists every event.
+                "scope": _SCOPE_VERSION,
             }
         else:
             # A new opt-in later starts with a new identifier; queued events are discarded.
             state = {"consent": "denied", "decided_at": datetime.now(UTC).isoformat()}
             _sender.drop()
+            _sent_once.clear()
         _write_state(state)
         if granted:
             track("app_open", app_version=app_version(), platform=_platform())
+        return self.status()
+
+    def acknowledge_scope_notice(self) -> AnalyticsStatus:
+        """Record that the owner saw the notice about the added items (PD-54)."""
+        state = _read_state()
+        if state.get("consent") == "granted" and _scope(state) < _SCOPE_VERSION:
+            state["scope"] = _SCOPE_VERSION
+            _write_state(state)
         return self.status()
 
     def page_view(self, path: str) -> None:

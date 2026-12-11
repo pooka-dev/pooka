@@ -14,7 +14,7 @@
 
 [문서 도구 훅](runtime/use-document-tools.ts)은 `['document-tools', 사용자 ID]`로 30초 동안 결과를 재사용하고 **다시 점검**에서 다시 읽는다. [가명처리 확인 훅](runtime/use-masking-preview.ts)은 변경으로 보내고 `gcTime: 0`이라 입력한 예시를 캐시에 남기지 않는다. [기본 브라우저 훅](desktop/use-monitor-browser.ts)은 저장한 사용자로 인증 스토어를 바꾸고, [Chrome 프로필 훅](runtime/use-chrome-profile.ts)은 Chrome 업무 프로필 창을 연다.
 
-[사용 통계 훅](analytics/use-analytics.ts)은 이 설치의 동의 상태를 `['analytics', 사용자 ID]`로 조회한다. 동의했을 때만 화면 경로가 바뀔 때마다 한 번 보내며, 백엔드가 알려진 경로 템플릿만 남긴다.
+[사용 통계 훅](analytics/use-analytics.ts)은 이 설치의 동의 상태를 `['analytics', 사용자 ID]`로 조회한다. 동의했을 때만 화면 경로가 바뀔 때마다 한 번 보내며, 백엔드가 알려진 경로 템플릿만 남긴다. `scopeNotice`는 늘어난 항목 알림을 본 것으로 기록한다([알림](../components/settings/usage-scope-notice.tsx)).
 
 [장부 훅](documents/editor.ts)은 방·장부별 그리드와 초안을 조회하고, 편집 화면을 닫으면 원문 조회 캐시를 회수한다. 쓰기는 현재 버전과 편집 리비전을 함께 보낸다.
 
