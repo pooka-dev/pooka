@@ -105,15 +105,22 @@ class MetaSplitter:
         return "".join(shown)
 
     def finish(self) -> str:
-        """Release held reply text; a final or unterminated block is kept as meta, never shown."""
+        """Release held reply text; a final topic/summary block is kept as meta, never shown."""
         rest, self._buffer = self._buffer, ""
         if self._state == "text":
             return rest
-        self._content += rest if self._state == "block" else ""
-        if any(parse_meta(self._content)) or not self._meta:
-            self._meta = self._content
-        self._state = "text"
-        return ""
+        if self._state == "block":
+            self._content += rest
+            self._held += rest
+        held, content = self._held, self._content
+        self._state, self._held, self._content = "text", "", ""
+        if any(parse_meta(content)):
+            self._meta = content
+            return ""
+        if not content.strip():
+            return ""
+        # Not a topic/summary block: the model quoted the tag, so the text stays visible.
+        return held
 
     @property
     def meta(self) -> str:

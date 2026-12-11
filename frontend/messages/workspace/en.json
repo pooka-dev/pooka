@@ -2084,7 +2084,6 @@
   "\"{0}\" 연결에 필요한 값을 입력해야 합니다": "Enter required values for {0}",
   "입력한 값은 이 기기의 키체인에 저장하고, 권한에 따라 요청을 이어갑니다.": "Values are stored in this device’s keychain, and POOKA continues this request according to your permission level.",
   "저장하고 계속": "Save and continue",
-  "내 CLI에서 스킬 {0}개와 연결 {1}개를 찾았습니다": "Found {0} skills and {1} connectors in your CLI tools",
   "내 CLI에서 스킬 {0}개를 찾았습니다": "Found {0} skills in your CLI tools",
   "내 CLI에서 연결 {0}개를 찾았습니다": "Found {0} connectors in your CLI tools",
   "POOKA에 연동하면 모든 실행기에서 쓸 수 있습니다. 연결은 권한에 따라 허용을 묻습니다. 원본 파일은 바꾸지 않습니다.": "Enable them in POOKA to use them with every runner. Connectors follow your permission level. Your original files won’t change.",

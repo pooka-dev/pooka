@@ -2,7 +2,6 @@
 
 import asyncio
 import contextvars
-import inspect
 import json
 import logging
 import os
@@ -34,8 +33,8 @@ from app.services.chat_workspace import (
     default_workspace_root,
     ensure_chat_workspace,
     read_chat_context_summary,
+    room_lock,
 )
-from app.services.chat_workspace.manager import _room_lock as _workspace_room_lock
 from app.services.protected_runtime import runner_accounts
 from app.services.protected_runtime.agent_pages import (
     PAGE_APPROVAL_SECONDS,
@@ -175,16 +174,6 @@ async def _stream_local_cli(
 _codex = partial(_stream_local_cli, "codex")
 _claude = partial(_stream_local_cli, "claude")
 _agy = partial(_stream_local_cli, "agy")
-
-
-def _accepts_extra_instructions(fn: Callable[..., Any]) -> bool:
-    try:
-        params = inspect.signature(fn).parameters
-    except (TypeError, ValueError):
-        return False
-    return "extra_instructions" in params or any(
-        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
-    )
 
 
 def _runner(engine: str) -> Callable[..., AsyncGenerator[str | TurnUsage]]:
@@ -478,7 +467,7 @@ def room_running(room: UUID) -> bool:
 
 
 def _release_room(room: UUID) -> None:
-    with _workspace_room_lock(room):
+    with room_lock(room):
         if _RUNNING_ROOMS[room] > 0:
             _RUNNING_ROOMS[room] -= 1
         if _RUNNING_ROOMS[room] <= 0:
@@ -936,11 +925,7 @@ async def stream_cli(
                                     and request.engine in {"claude", "codex"}
                                     else {}
                                 ),
-                                **(
-                                    {"extra_instructions": instructions}
-                                    if _accepts_extra_instructions(runner)
-                                    else {}
-                                ),
+                                extra_instructions=instructions,
                             )
                         elif isinstance(live.channel, ClaudeContinuation):
                             # Live Claude uses host-mediated `can_use_tool` ("manual") at levels 2..5

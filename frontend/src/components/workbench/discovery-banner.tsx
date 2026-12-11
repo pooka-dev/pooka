@@ -9,7 +9,10 @@ import {
   fetchExtensionsCatalog,
 } from "@/api/extensions-catalog";
 import { Button } from "@/components/ui/button";
-import { DiscoveryResultLine } from "@/components/workbench/discovery-result-line";
+import {
+  DiscoveryResultLine,
+  discoveryResultText,
+} from "@/components/workbench/discovery-result-line";
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { useAuthStore } from "@/stores";
 import { useSettingsViewStore } from "@/stores/settings-view-store";
@@ -48,12 +51,23 @@ export function discoveryTitle(ui: WorkspaceText, items: readonly ExtensionItem[
     .filter(([, n]) => n > 0);
   if (counts.length === 1) {
     const [kind, n] = counts[0]!;
-    const one = { skill: "내 CLI에서 스킬 1개를 찾았습니다", connector: "내 CLI에서 연결 1개를 찾았습니다", plugin: "내 CLI에서 플러그인 1개를 찾았습니다" }[kind];
-    const many = { skill: "내 CLI에서 스킬 {0}개를 찾았습니다", connector: "내 CLI에서 연결 {0}개를 찾았습니다", plugin: "내 CLI에서 플러그인 {0}개를 찾았습니다" }[kind];
+    const one = {
+      skill: "내 CLI에서 스킬 1개를 찾았습니다",
+      connector: "내 CLI에서 연결 1개를 찾았습니다",
+      plugin: "내 CLI에서 플러그인 1개를 찾았습니다",
+    }[kind];
+    const many = {
+      skill: "내 CLI에서 스킬 {0}개를 찾았습니다",
+      connector: "내 CLI에서 연결 {0}개를 찾았습니다",
+      plugin: "내 CLI에서 플러그인 {0}개를 찾았습니다",
+    }[kind];
     return n === 1 ? ui(one) : ui(many, [n]);
   }
   if (counts.length === 2 && !counts.some(([kind]) => kind === "plugin")) {
-    return ui("내 CLI에서 {0}와 {1}를 찾았습니다", [kindCount(ui, "skill", counts[0]![1]), kindCount(ui, "connector", counts[1]![1])]);
+    return ui("내 CLI에서 {0}와 {1}를 찾았습니다", [
+      kindCount(ui, "skill", counts[0]![1]),
+      kindCount(ui, "connector", counts[1]![1]),
+    ]);
   }
   const summary = counts.map(([kind, n]) => kindCount(ui, kind, n)).join(" · ");
   return ui("내 CLI에서 확장 {0}개를 찾았습니다 ({1})", [items.length, summary]);
@@ -77,7 +91,12 @@ export function DiscoveryBanner({
   const [autoOff, setAutoOff] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [closed, setClosed] = useState(false);
-  const [result, setResult] = useState<{ added: number; failed: number } | null>(null);
+  const [result, setResult] = useState<{
+    added: number;
+    failed: number;
+    userStarted: boolean;
+  } | null>(null);
+  const userStartedRef = useRef(false);
   const firedRef = useRef(false);
   const containerRef = useRef<HTMLElement>(null);
 
@@ -106,7 +125,13 @@ export function DiscoveryBanner({
     mutationFn: enableAllDiscovered,
     onSuccess: (res) => {
       setClosed(true);
-      if ((res.failed ?? 0) > 0) setResult({ added: res.added, failed: res.failed ?? 0 });
+      if ((res.failed ?? 0) > 0) {
+        setResult({
+          added: res.added,
+          failed: res.failed ?? 0,
+          userStarted: userStartedRef.current,
+        });
+      }
       void queryClient.invalidateQueries({ queryKey: ["workbench", userId, "extensions"] });
       void queryClient.invalidateQueries({ queryKey: ["workbench", userId, "runtime/skills"] });
     },
@@ -176,88 +201,102 @@ export function DiscoveryBanner({
     }
   }, [visible, isPaused, seconds]);
 
+  const announcement = (
+    <p role="status" className="sr-only">
+      {result ? discoveryResultText(ui, result.added, result.failed) : ""}
+    </p>
+  );
+
   if (!visible) {
-    if (!result) return null;
+    if (!result) return announcement;
     return (
-      <DiscoveryResultLine
-        added={result.added}
-        failed={result.failed}
-        onDetails={(invoker) => {
-          setResult(null);
-          openSettings("extensions", invoker, "discovered");
-        }}
-        onClose={() => setResult(null)}
-      />
+      <>
+        {announcement}
+        <DiscoveryResultLine
+          added={result.added}
+          failed={result.failed}
+          focusDetails={result.userStarted}
+          onDetails={(invoker) => {
+            setResult(null);
+            openSettings("extensions", invoker, "discovered");
+          }}
+          onClose={() => setResult(null)}
+        />
+      </>
     );
   }
 
   const title = discoveryTitle(ui, discovered);
 
   return (
-    <section
-      ref={containerRef}
-      aria-label={title}
-      onFocusCapture={() => setFocused(true)}
-      onBlurCapture={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-          setFocused(false);
-        }
-      }}
-      className="border-workspace-divider bg-card rounded-card grid gap-2 border p-3"
-    >
-      <div className="flex items-start gap-2">
-        <Sparkles aria-hidden="true" className="text-primary mt-0.5 size-4 shrink-0" />
-        <div className="min-w-0 flex-1">
-          <p className="text-body font-semibold">{title}</p>
-          <p className="text-meta text-muted-foreground mt-0.5">
-            {ui(
-              "POOKA에 연동하면 모든 실행기에서 쓸 수 있습니다. 연결은 권한에 따라 허용을 묻습니다. 원본 파일은 바꾸지 않습니다.",
-            )}
-          </p>
+    <>
+      {announcement}
+      <section
+        ref={containerRef}
+        aria-label={title}
+        onFocusCapture={() => setFocused(true)}
+        onBlurCapture={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setFocused(false);
+          }
+        }}
+        className="border-workspace-divider bg-card rounded-card grid gap-2 border p-3"
+      >
+        <div className="flex items-start gap-2">
+          <Sparkles aria-hidden="true" className="text-primary mt-0.5 size-4 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <p className="text-body font-semibold">{title}</p>
+            <p className="text-meta text-muted-foreground mt-0.5">
+              {ui(
+                "POOKA에 연동하면 모든 실행기에서 쓸 수 있습니다. 연결은 권한에 따라 허용을 묻습니다. 원본 파일은 바꾸지 않습니다.",
+              )}
+            </p>
+          </div>
         </div>
-      </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-meta text-muted-foreground tabular-nums">
-          {autoOff ? "" : ui("{0}초 후 모두 연동합니다", [seconds])}
-        </span>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button
-            type="button"
-            size="compact"
-            variant="ghost"
-            disabled={dismissMut.isPending}
-            onClick={() => {
-              firedRef.current = true;
-              dismissMut.mutate(discovered.map((d) => d.slug));
-            }}
-          >
-            {ui("나중에")}
-          </Button>
-          <Button
-            type="button"
-            size="compact"
-            variant="outline"
-            onClick={(e) => {
-              setClosed(true);
-              openSettings("extensions", e.currentTarget);
-            }}
-          >
-            {ui("자세히")}
-          </Button>
-          <Button
-            type="button"
-            size="compact"
-            disabled={enableAllMut.isPending}
-            onClick={() => {
-              firedRef.current = true;
-              enableAllMut.mutate();
-            }}
-          >
-            {ui("지금 연동")}
-          </Button>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-meta text-muted-foreground tabular-nums">
+            {autoOff ? "" : ui("{0}초 후 모두 연동합니다", [seconds])}
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              size="compact"
+              variant="ghost"
+              disabled={dismissMut.isPending}
+              onClick={() => {
+                firedRef.current = true;
+                dismissMut.mutate(discovered.map((d) => d.slug));
+              }}
+            >
+              {ui("나중에")}
+            </Button>
+            <Button
+              type="button"
+              size="compact"
+              variant="outline"
+              onClick={(e) => {
+                setClosed(true);
+                openSettings("extensions", e.currentTarget);
+              }}
+            >
+              {ui("자세히")}
+            </Button>
+            <Button
+              type="button"
+              size="compact"
+              disabled={enableAllMut.isPending}
+              onClick={() => {
+                firedRef.current = true;
+                userStartedRef.current = true;
+                enableAllMut.mutate();
+              }}
+            >
+              {ui("지금 연동")}
+            </Button>
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
+    </>
   );
 }

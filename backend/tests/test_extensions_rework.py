@@ -708,3 +708,11 @@ def test_custom_folder_disk_collision_and_nul_byte_guard(tmp_path):
     assert marker["chats"][str(room)]["name"] == f"{DATE}-{room.hex[:5]}"
     assert resolve_section_file(ws, "files", "sub\x00dir", "a.txt") is None
     assert resolve_section_file(ws, "files", "C:/Windows", "a.txt") is None
+
+
+def test_an_unclosed_quoted_tag_stays_visible():
+    splitter = MetaSplitter()
+    text = "답 <pooka-meta> 태그를 쓰면 숨겨집니다"
+    shown = "".join(splitter.feed(ch) for ch in text) + splitter.finish()
+    assert shown == text
+    assert splitter.meta == ""

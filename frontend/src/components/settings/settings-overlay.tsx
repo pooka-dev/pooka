@@ -85,7 +85,9 @@ export function SettingsOverlay() {
       return () => cancelAnimationFrame(frame);
     }
     const timer = window.setTimeout(() => {
-      if (useSettingsViewStore.getState().takeFocusTarget()) focusTitle();
+      if (!useSettingsViewStore.getState().takeFocusTarget()) return;
+      const active = document.activeElement;
+      if (!active || active === document.body || !root.current?.contains(active)) focusTitle();
     }, 1500);
     return () => window.clearTimeout(timer);
   }, [open]);

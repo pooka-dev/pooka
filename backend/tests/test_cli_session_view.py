@@ -280,7 +280,7 @@ async def test_chat_stream_issues_a_run_and_the_feed_shows_pre_restore_text(
 ):
     seen_prompt = {}
 
-    async def reply(binary, cwd, text, effort):
+    async def reply(binary, cwd, text, effort, **_kwargs):
         session_view.run_signal("sent")
         session_view.run_signal("ready")
         seen_prompt["text"] = text
@@ -339,7 +339,7 @@ async def test_chat_stream_issues_a_run_and_the_feed_shows_pre_restore_text(
 async def test_stopping_the_chat_stream_closes_the_feed_as_stopped(sessions, monkeypatch):
     released = asyncio.Event()
 
-    async def reply(binary, cwd, text, effort):
+    async def reply(binary, cwd, text, effort, **_kwargs):
         try:
             yield "첫 줄\n"
             await asyncio.sleep(30)
@@ -363,7 +363,7 @@ async def test_stopping_the_chat_stream_closes_the_feed_as_stopped(sessions, mon
 
 @pytest.mark.anyio
 async def test_save_failure_is_distinct_from_cli_completion(sessions, monkeypatch):
-    async def reply(binary, cwd, text, effort):
+    async def reply(binary, cwd, text, effort, **_kwargs):
         yield "완료"
 
     monkeypatch.setattr(cli, "_claude", reply)
@@ -423,7 +423,7 @@ async def test_events_route_streams_one_owned_attempt(client: AsyncClient, owner
 
 @pytest.mark.anyio
 async def test_a_timeout_while_the_client_is_slow_is_a_failure_not_a_stop(sessions, monkeypatch):
-    async def reply(binary, cwd, text, effort):
+    async def reply(binary, cwd, text, effort, **_kwargs):
         yield "첫 줄\n"
         await asyncio.sleep(5)
         yield "늦은 줄"
@@ -449,7 +449,7 @@ async def test_a_timeout_while_the_client_is_slow_is_a_failure_not_a_stop(sessio
 async def test_stopping_after_the_cli_finished_but_before_saving_saves_nothing(
     sessions, monkeypatch
 ):
-    async def reply(binary, cwd, text, effort):
+    async def reply(binary, cwd, text, effort, **_kwargs):
         yield "완료"
 
     monkeypatch.setattr(cli, "_claude", reply)

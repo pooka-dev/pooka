@@ -626,7 +626,7 @@ async def test_completed_cli_turn_updates_room_recency_and_cannot_revive_a_delet
     )
     sessions = async_sessionmaker(dbengine, expire_on_commit=False)
 
-    async def reply(binary, cwd, text, effort):
+    async def reply(binary, cwd, text, effort, **_kwargs):
         yield "완료"
 
     monkeypatch.setattr(cli, "_claude", reply)
@@ -1609,7 +1609,7 @@ async def test_cli_turn_with_an_altered_token_ends_in_error_and_saves_nothing(
     )
     sessions = async_sessionmaker(dbengine, expire_on_commit=False)
 
-    async def reply(binary, cwd, text, effort):
+    async def reply(binary, cwd, text, effort, **_kwargs):
         altered = re.search(r"\[P1#[0-9a-f]+\]", text)[0].replace("#", " #")
         cut = altered.index("#")
         yield "담당자는 " + altered[:cut]
@@ -1655,7 +1655,7 @@ async def test_cli_turns_of_one_room_share_one_empty_workdir_removed_with_the_ro
     sessions = async_sessionmaker(dbengine, expire_on_commit=False)
     seen: list[str] = []
 
-    async def reply(binary, cwd, text, effort):
+    async def reply(binary, cwd, text, effort, **_kwargs):
         seen.append(cwd)
         assert list(Path(cwd).iterdir()) == []
         Path(cwd, "left-by-cli.txt").write_text("x")
@@ -1769,7 +1769,7 @@ async def test_claude_and_codex_run_in_one_room_at_once_in_one_workdir(tmp_path,
     seen: dict[str, str] = {}
 
     def runner(name):
-        async def reply(binary, cwd, text, effort):
+        async def reply(binary, cwd, text, effort, **_kwargs):
             seen[name] = cwd
             Path(cwd, name + ".txt").write_text("x")
             await both_running.wait()

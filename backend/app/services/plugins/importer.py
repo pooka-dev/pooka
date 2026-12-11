@@ -272,7 +272,7 @@ def inspect_plugin_folder(folder: Path) -> PluginImportPreview:
     total = 0
 
     def _raise_walk_error(exc: OSError) -> None:
-        raise exc
+        raise BadRequestError(message="폴더를 읽을 수 없습니다.") from exc
 
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=_raise_walk_error):
         dirnames[:] = sorted(d for d in dirnames if d not in _SKIPPED_FOLDERS)

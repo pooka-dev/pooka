@@ -42,7 +42,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { DiscoveryResultLine } from "@/components/workbench/discovery-result-line";
+import { DiscoveryResultLine, discoveryResultText } from "@/components/workbench/discovery-result-line";
 import { PERMISSION_LEVELS } from "@/components/workbench/permission-chip";
 import { Notice, WorkbenchStatus, hintClass, sectionClass, selectClass } from "@/components/workbench/shared";
 import { useUpdateExtensionSettings } from "@/domain/runtime/use-extension-settings";
@@ -134,6 +134,9 @@ export function ExtensionsSettings() {
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const previewActionRef = useRef<HTMLButtonElement>(null);
   const inspectSeq = useRef(0);
+  const committingRef = useRef(false);
+  const boxTextRef = useRef(boxText);
+  boxTextRef.current = boxText;
   const discoveredHeadingRef = useRef<HTMLHeadingElement>(null);
 
   const catalogQuery = useQuery({
@@ -272,54 +275,68 @@ export function ExtensionsSettings() {
     boxRef.current?.focus();
   }
 
-  async function handleCommitText() {
-    const shown = preview;
-    if (!shown || committing) return;
+  function beginCommit() {
+    if (committingRef.current) return false;
+    committingRef.current = true;
     setCommitting(true);
     setBoxError(null);
+    return true;
+  }
+
+  function endCommit() {
+    committingRef.current = false;
+    setCommitting(false);
+  }
+
+  async function handleCommitText() {
+    const shown = preview;
+    if (!shown || !beginCommit()) return;
     try {
       const res = await addSingleBox(shown.text);
-      setBoxText("");
+      if (boxTextRef.current === shown.text) setBoxText("");
       setPreview(null);
       if (res.skipped > 0) {
         setAddNotice(ui("{0}개 추가 · {1}개는 이미 있음", [res.added, res.skipped]));
       }
-      if (shown) {
-        const added = new Set(res.items);
-        patchCatalog((catalog) =>
-          withEnabled(
-            catalog,
-            [...shown.result.connectors, ...shown.result.skills]
-              .filter((candidate) => added.has(candidate.slug))
-              .map((candidate) =>
-                placeholderItem({
-                  slug: candidate.slug,
-                  kind: candidate.kind,
-                  name: candidate.name,
-                  transport: candidate.transport,
-                  remote_host: candidate.remote_host,
-                  env_keys: candidate.env_keys,
-                  tool_names: candidate.tools,
-                }),
-              ),
-          ),
-        );
-      }
+      const added = new Set(res.items);
+      patchCatalog((catalog) =>
+        withEnabled(
+          catalog,
+          [...shown.result.connectors, ...shown.result.skills]
+            .filter((candidate) => added.has(candidate.slug))
+            .map((candidate) =>
+              placeholderItem({
+                slug: candidate.slug,
+                kind: candidate.kind,
+                name: candidate.name,
+                transport: candidate.transport,
+                remote_host: candidate.remote_host,
+                env_keys: candidate.env_keys,
+                tool_names: candidate.tools,
+              }),
+            ),
+        ),
+      );
+      boxRef.current?.focus();
       await refresh();
     } catch (err) {
       setBoxError(err instanceof Error ? err.message : ui("이미 등록된 확장입니다."));
     } finally {
-      setCommitting(false);
+      endCommit();
     }
   }
 
   async function handleDropFile(file: File) {
+    const seq = ++inspectSeq.current;
     setBoxError(null);
     setPreview(null);
+    setPluginPreview(null);
     try {
       const summary = await uploadPluginArchive(file, false);
+      if (seq !== inspectSeq.current) return;
       setPluginPreview({ kind: "file", file, summary });
     } catch (err) {
+      if (seq !== inspectSeq.current) return;
       setBoxError(
         err instanceof Error ? err.message : ui("가져올 수 있는 스킬이나 연결이 없습니다."),
       );
@@ -327,19 +344,23 @@ export function ExtensionsSettings() {
   }
 
   async function handlePickPluginFolder() {
+    const seq = ++inspectSeq.current;
     setBoxError(null);
     setPreview(null);
+    setPluginPreview(null);
     let chosen: string | null = null;
     if (hasDesktopFolderBridge()) {
       chosen = await chooseDesktopFolder();
     } else if (typeof window !== "undefined") {
       chosen = window.prompt(ui("플러그인 폴더 선택"))?.trim() || null;
     }
-    if (!chosen) return;
+    if (!chosen || seq !== inspectSeq.current) return;
     try {
       const summary = await importPluginFolder(chosen, false);
+      if (seq !== inspectSeq.current) return;
       setPluginPreview({ kind: "folder", folderPath: chosen, summary });
     } catch (err) {
+      if (seq !== inspectSeq.current) return;
       setBoxError(
         err instanceof Error ? err.message : ui("가져올 수 있는 스킬이나 연결이 없습니다."),
       );
@@ -347,9 +368,7 @@ export function ExtensionsSettings() {
   }
 
   async function handleCommitPlugin() {
-    if (!pluginPreview || committing) return;
-    setCommitting(true);
-    setBoxError(null);
+    if (!pluginPreview || !beginCommit()) return;
     try {
       const committed =
         pluginPreview.kind === "file"
@@ -408,11 +427,12 @@ export function ExtensionsSettings() {
               }),
         ]),
       );
+      boxRef.current?.focus();
       await refresh();
     } catch (err) {
       setBoxError(err instanceof Error ? err.message : ui("이미 등록된 확장입니다."));
     } finally {
-      setCommitting(false);
+      endCommit();
     }
   }
 
@@ -739,10 +759,14 @@ export function ExtensionsSettings() {
         )}
       </p>
 
+      <p role="status" className="sr-only">
+        {enableResult ? discoveryResultText(ui, enableResult.added, enableResult.failed) : ""}
+      </p>
       {enableResult && (
         <DiscoveryResultLine
           added={enableResult.added}
           failed={enableResult.failed}
+          focusDetails
           onDetails={() => {
             setEnableResult(null);
             discoveredHeadingRef.current?.scrollIntoView?.({ block: "start" });

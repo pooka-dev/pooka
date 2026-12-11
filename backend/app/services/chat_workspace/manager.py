@@ -239,6 +239,11 @@ _ROOM_LOCKS: dict[UUID, threading.Lock] = {}
 _ROOM_LOCKS_GUARD = threading.Lock()
 
 
+def room_lock(room: UUID) -> threading.Lock:
+    """The per-chat lock guarding its folder marker and running-reply count."""
+    return _room_lock(room)
+
+
 def _room_lock(room: UUID) -> threading.Lock:
     with _ROOM_LOCKS_GUARD:
         return _ROOM_LOCKS.setdefault(room, threading.Lock())
@@ -511,15 +516,16 @@ def ensure_chat_workspace(
                 fresh = _new_entry(_allocate_base(room, started_at, taken))
                 old_ctx = _legacy_context_file(target, old_name)
                 new_ctx = _context_file(target, fresh["name"])
-                if (
-                    old_ctx is not None
-                    and new_ctx is not None
-                    and old_ctx.is_file()
-                    and not old_ctx.is_symlink()
-                ):
-                    with contextlib.suppress(OSError):
-                        if not new_ctx.exists():
-                            old_ctx.rename(new_ctx)
+                if old_ctx is not None and (old_ctx.is_file() or old_ctx.is_symlink()):
+                    try:
+                        if new_ctx is None or new_ctx.exists() or old_ctx.is_symlink():
+                            raise OSError("summary file cannot be renamed")
+                        old_ctx.rename(new_ctx)
+                    except OSError:
+                        # Keep the old entry so the startup rename retries it (PD-48).
+                        if changed:
+                            _write_marker(target, marker)
+                        return target, fell_back
             if isinstance(entry, dict) and isinstance(entry.get("files"), list):
                 fresh["files"] = list(entry["files"])
             marker["chats"][str(room)] = fresh
@@ -712,6 +718,12 @@ def apply_turn_meta(
     """
     if not workspace.is_dir():
         return workspace
+    # Name checks can call the local NER; run them before taking the chat lock.
+    candidate = (
+        topic_suffix(topic, known_values=known_values, find_names=find_names)
+        if rename and topic
+        else None
+    )
     with _room_lock(room):
         marker = _read_marker(workspace)
         entry = marker["chats"].get(str(room))
@@ -731,17 +743,15 @@ def apply_turn_meta(
                 default_root=default_root,
                 set_topic=True,
             )
-        elif rename and not entry.get("topic_set"):
-            suffix = topic_suffix(topic, known_values=known_values, find_names=find_names)
-            if suffix:
-                workspace = _apply_suffix(
-                    workspace,
-                    room=room,
-                    suffix=suffix,
-                    is_custom=is_custom,
-                    default_root=default_root,
-                    set_topic=True,
-                )
+        elif rename and not entry.get("topic_set") and candidate:
+            workspace = _apply_suffix(
+                workspace,
+                room=room,
+                suffix=candidate,
+                is_custom=is_custom,
+                default_root=default_root,
+                set_topic=True,
+            )
         if summary and summary.strip() and known_values is not None:
             try:
                 write_chat_context_summary(

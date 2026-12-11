@@ -42,7 +42,9 @@ async def wait_legacy_cleanup(timeout: float = 5.0) -> None:
         return
     try:
         await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
-    except (TimeoutError, asyncio.CancelledError, Exception):
+    except asyncio.CancelledError:
+        raise
+    except Exception:
         return
 
 

@@ -202,7 +202,7 @@ describe("Phase 3-4 ExtensionsSettings & DiscoveryBanner", () => {
       expect(screen.getByText("6초 후 모두 연동합니다")).toBeInTheDocument();
 
       act(() => vi.advanceTimersByTime(6000));
-      await waitFor(() => expect(screen.getByText("0개 연동 · 1개 실패")).toBeInTheDocument());
+      await waitFor(() => expect(screen.getAllByText("0개 연동 · 1개 실패")).toHaveLength(2));
       fireEvent.click(screen.getByRole("button", { name: "자세히" }));
       expect(useSettingsViewStore.getState().section).toBe("extensions");
       expect(useSettingsViewStore.getState().focusTarget).toBe("discovered");
@@ -591,5 +591,125 @@ describe("Phase 3-4 ExtensionsSettings & DiscoveryBanner", () => {
         useSettingsViewStore.getState().close();
       });
     }
+  });
+
+  it("commits once on a double click, keeps text typed meanwhile, and returns focus to the box", async () => {
+    const user = userEvent.setup();
+    let finish: (value: { added: number; skipped: number; items: string[] }) => void = () => {};
+    vi.mocked(catalogApi.previewSingleBox).mockResolvedValueOnce({
+      input_kind: "command",
+      connectors: [],
+      skills: [{ slug: "once", kind: "skill", name: "once-skill", env_keys: [], auth_state: "ready", tools: [] }],
+      skipped_hooks: 0,
+      skipped_executables: 0,
+    });
+    vi.mocked(catalogApi.addSingleBox).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    const before = vi.mocked(catalogApi.addSingleBox).mock.calls.length;
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ExtensionsSettings />
+      </QueryClientProvider>,
+    );
+    const box = await screen.findByRole("textbox", { name: /주소, 명령, 설정/ });
+    await user.type(box, "once");
+    await user.click(screen.getByRole("button", { name: "확인" }));
+    const add = await screen.findByRole("button", { name: "추가" });
+    fireEvent.click(add);
+    fireEvent.click(add);
+    expect(vi.mocked(catalogApi.addSingleBox).mock.calls.length).toBe(before + 1);
+    expect(add).toBeDisabled();
+    fireEvent.change(box, { target: { value: "next idea" } });
+    await act(async () => finish({ added: 1, skipped: 0, items: ["once"] }));
+    expect(box).toHaveValue("next idea");
+    await waitFor(() => expect(box).toHaveFocus());
+  });
+
+  it("never shows a late text answer next to a plugin preview", async () => {
+    const user = userEvent.setup();
+    let release: (value: Awaited<ReturnType<typeof catalogApi.previewSingleBox>>) => void = () => {};
+    vi.mocked(catalogApi.previewSingleBox).mockImplementationOnce(
+      () => new Promise((resolve) => (release = resolve)),
+    );
+    vi.mocked(catalogApi.uploadPluginArchive).mockResolvedValueOnce({
+      slug: "kit",
+      name: "late-kit",
+      description: "",
+      format: "claude",
+      skills: [{ slug: "kit-a", name: "kit-a" }],
+      connectors: [],
+      skipped_hooks: 0,
+      skipped_executables: 0,
+      committed: false,
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <ExtensionsSettings />
+      </QueryClientProvider>,
+    );
+    const box = await screen.findByRole("textbox", { name: /주소, 명령, 설정/ });
+    await user.type(box, "text");
+    await user.click(screen.getByRole("button", { name: "확인" }));
+    await user.upload(
+      container.querySelector<HTMLInputElement>('input[type="file"]')!,
+      new File(["zip"], "kit.zip", { type: "application/zip" }),
+    );
+    expect(await screen.findByText(/late-kit/)).toBeInTheDocument();
+    await act(async () =>
+      release({
+        input_kind: "command",
+        connectors: [],
+        skills: [{ slug: "t", kind: "skill", name: "text-skill", env_keys: [], auth_state: "ready", tools: [] }],
+        skipped_hooks: 0,
+        skipped_executables: 0,
+      }),
+    );
+    expect(screen.queryByText(/text-skill/)).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /^(추가|연동)$/ }).filter((b) => b.closest("section[aria-label='추가']"))).toHaveLength(1);
+  });
+
+  it("moves focus to 자세히 and announces the result after a 모두 연동 with failures", async () => {
+    const user = userEvent.setup();
+    vi.mocked(catalogApi.enableAllDiscovered).mockResolvedValueOnce({
+      added: 0,
+      skipped: 0,
+      items: [],
+      failed: 1,
+      failures: [{ slug: "disc-skill-alpha", name: "Alpha Skill", reason: "unreadable" }],
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ExtensionsSettings />
+      </QueryClientProvider>,
+    );
+    const live = screen.getAllByRole("status").find((node) => node.className.includes("sr-only"))!;
+    expect(live).toHaveTextContent("");
+    await user.click(await screen.findByRole("button", { name: "모두 연동" }));
+    await waitFor(() => expect(live).toHaveTextContent("0개 연동 · 1개 실패"));
+    expect(screen.getByRole("button", { name: "자세히" })).toHaveFocus();
+  });
+
+  it("focuses the banner result's 자세히 only when the user started the enable", async () => {
+    const user = userEvent.setup();
+    vi.mocked(catalogApi.enableAllDiscovered).mockResolvedValueOnce({
+      added: 0,
+      skipped: 0,
+      items: [],
+      failed: 1,
+      failures: [{ slug: "disc-skill-alpha", name: "Alpha Skill", reason: "unreadable" }],
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <DiscoveryBanner eligible={true} paused={true} />
+      </QueryClientProvider>,
+    );
+    const live = container.querySelector<HTMLElement>("p[role='status']")!;
+    await user.click(await screen.findByRole("button", { name: "지금 연동" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "자세히" })).toHaveFocus());
+    expect(container.querySelector("p[role='status']")).toBe(live);
+    expect(live).toHaveTextContent("0개 연동 · 1개 실패");
   });
 });
