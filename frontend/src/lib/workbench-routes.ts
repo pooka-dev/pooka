@@ -29,7 +29,7 @@ const allowed = {
     "analytics",
     cliLogin,
     runnerAccounts,
-    "runtime/runner-usage/(?:claude|agy)",
+    "runtime/runner-usage/(?:claude|codex|agy)",
     "runtime/local-model",
     "runtime/token-usage",
     `runtime/rooms/${uuid}/token-usage`,
