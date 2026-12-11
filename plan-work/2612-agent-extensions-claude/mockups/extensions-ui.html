@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>POOKA 확장 기능 목업 — Claude 안</title>
+<style>
+:root{
+  --bg:#181818;--fg:#eeeeee;--card:#212121;--muted:#292929;--muted-fg:#a6a6a6;--accent:#303030;--border:#3c3c3c;
+  --primary:#f0f0f0;--primary-fg:#181818;--ring:#7d9cf0;--link:#8fb0ff;
+  --ok:#5fbf8f;--warn:#e0a85a;--danger:#ef7a7c;--attn:#e0a85a;--brand:#8fb0ff;
+  --sidebar:#1d1d1d;--radius:8px;
+  font-family:"Pretendard Variable",-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;
+}
+:root.light{
+  --bg:oklch(96% 0.005 90);--fg:oklch(15% 0 0);--card:#fff;--muted:oklch(93% 0.005 90);--muted-fg:oklch(45% 0 0);
+  --accent:oklch(93% 0.005 90);--border:oklch(88% 0.005 90);--primary:oklch(15% 0 0);--primary-fg:#fafafa;
+  --ring:#2548a4;--link:#2548a4;--ok:#225e45;--warn:#7a4b11;--danger:#9f2d30;--attn:#7a4b11;--brand:#2548a4;--sidebar:oklch(94% 0.005 90);
+}
+*{box-sizing:border-box}
+body{margin:0;background:#0d0d0d;color:var(--fg);font-size:14px;line-height:1.5;word-break:keep-all}
+:root.light body{background:#d9d6d0}
+/* 도구 막대 */
+.toolbar{position:sticky;top:0;z-index:10;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 16px;background:#111;border-bottom:1px solid #333;color:#ddd}
+:root.light .toolbar{background:#f3f1ec;color:#222;border-color:#ccc}
+.toolbar h1{font-size:14px;margin:0 12px 0 0;font-weight:600}
+.toolbar button{font:inherit;font-size:12px;padding:4px 10px;border-radius:6px;border:1px solid #444;background:transparent;color:inherit;cursor:pointer}
+:root.light .toolbar button{border-color:#bbb}
+.toolbar button.on{background:#ddd;color:#111}
+:root.light .toolbar button.on{background:#222;color:#fff}
+.toolbar .sep{width:1px;height:20px;background:#444;margin:0 4px}
+.toolbar .note{font-size:12px;opacity:.7;margin-left:auto}
+/* 화면 */
+.screens{padding:24px;display:flex;flex-direction:column;gap:40px;align-items:center}
+.screen{width:1280px;max-width:100%}
+.narrow .screen{width:720px}
+.screen>header{display:flex;gap:12px;align-items:baseline;margin-bottom:8px;color:#ccc}
+:root.light .screen>header{color:#333}
+.screen>header b{font-size:15px}
+.screen>header span{font-size:12px;opacity:.75}
+.frame{height:760px;background:var(--bg);color:var(--fg);border-radius:10px;overflow:hidden;display:flex;border:1px solid #333;position:relative}
+:root.light .frame{border-color:#bbb}
+/* 사이드바 */
+.side{width:240px;flex-shrink:0;background:var(--sidebar);border-right:1px solid var(--border);display:flex;flex-direction:column;padding:8px}
+.narrow .side{display:none}
+.side .top{display:flex;justify-content:flex-end;gap:4px;height:32px;align-items:center;padding-left:72px}
+.lights{position:absolute;left:14px;top:14px;display:flex;gap:7px}
+.lights i{width:11px;height:11px;border-radius:50%;background:#ff5f57}.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
+.nav a{display:flex;gap:10px;align-items:center;padding:7px 10px;border-radius:6px;color:var(--fg);text-decoration:none}
+.nav a.cur{background:var(--accent)}
+.side h6{font-size:12px;color:var(--muted-fg);margin:16px 10px 4px;font-weight:500}
+.room{padding:6px 10px;border-radius:6px}.room small{display:block;color:var(--muted-fg);font-size:12px}
+.room.cur{background:var(--accent)}
+.ico{width:16px;height:16px;display:inline-grid;place-items:center;color:var(--muted-fg);font-size:13px}
+.iconbtn{width:28px;height:28px;border-radius:6px;display:inline-grid;place-items:center;color:var(--muted-fg);border:0;background:transparent}
+/* 본문 */
+.main{flex:1;display:flex;min-width:0}
+.chat{flex:1;display:flex;flex-direction:column;min-width:0}
+.chathead{height:40px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--border);font-weight:600}
+.chathead .r{margin-left:auto;display:flex;gap:4px}
+.stream{flex:1;overflow:auto;padding:20px 0}
+.col{max-width:720px;margin:0 auto;padding:0 20px;display:flex;flex-direction:column;gap:14px}
+.msg-user{align-self:flex-end;background:var(--muted);padding:8px 12px;border-radius:12px;max-width:80%}
+.msg-ai{line-height:1.65}
+.meta{color:var(--muted-fg);font-size:12px}
+/* 상태 위젯 */
+.widget{border:1px solid var(--border);background:var(--card);border-radius:var(--radius);padding:10px 12px}
+.widget .who{font-size:12px;color:var(--muted-fg)}
+.widget .st{display:flex;gap:8px;align-items:center;font-weight:600;margin-top:2px}
+.widget .detail{color:var(--muted-fg);font-size:13px;margin-top:2px}
+.widget .acts{display:flex;gap:6px;justify-content:flex-end;margin-top:8px}
+.widget.attn{border-color:color-mix(in srgb,var(--attn) 55%,var(--border));box-shadow:inset 3px 0 0 var(--attn)}
+.widget.ok{box-shadow:inset 3px 0 0 var(--ok)}
+.widget.danger{box-shadow:inset 3px 0 0 var(--danger)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted-fg);display:inline-block}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.danger{background:var(--danger)}.dot.attn{background:var(--attn)}.dot.prog{background:var(--brand)}
+.btn{font:inherit;font-size:13px;height:28px;padding:0 10px;border-radius:6px;border:1px solid var(--border);background:transparent;color:var(--fg);cursor:pointer;white-space:nowrap}
+.btn.primary{background:var(--primary);color:var(--primary-fg);border-color:transparent}
+.btn.decision{height:36px;padding:0 14px}
+.btn.link{border:0;color:var(--link);padding:0 4px}
+.btn:focus-visible,.btn.focus{outline:2px solid var(--ring);outline-offset:2px}
+.badge{font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--border);color:var(--muted-fg);white-space:nowrap}
+.badge.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 50%,transparent)}
+.badge.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 50%,transparent)}
+.badge.danger{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 50%,transparent)}
+.activity{font-size:13px;color:var(--muted-fg);margin-top:6px;display:flex;flex-direction:column;gap:2px;padding-left:4px}
+.activity b{color:var(--fg);font-weight:500}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.codebox{background:var(--muted);border-radius:6px;padding:6px 8px;margin-top:6px;font-family:ui-monospace,Menlo,monospace;font-size:12px;overflow:hidden}
+.real{background:color-mix(in srgb,var(--attn) 22%,transparent);border-radius:3px;padding:0 3px;color:var(--fg)}
+/* 작성란 */
+.composer-zone{padding:0 0 14px}
+.composer{max-width:720px;margin:0 auto;padding:0 20px;display:flex;flex-direction:column;gap:8px}
+.composer .box{border:1px solid var(--border);background:var(--card);border-radius:12px;padding:10px 12px}
+.composer .box .ph{color:var(--muted-fg);min-height:40px}
+.composer .row{display:flex;gap:6px;align-items:center;margin-top:6px}
+.composer .row .r{margin-left:auto;display:flex;gap:6px;align-items:center}
+.chip{display:inline-flex;gap:6px;align-items:center;font-size:12px;border:1px solid var(--border);border-radius:999px;padding:2px 8px;background:var(--muted)}
+.send{width:30px;height:30px;border-radius:50%;background:var(--primary);color:var(--primary-fg);display:grid;place-items:center;font-weight:700}
+/* 오른쪽 패널 */
+.pane{width:460px;flex-shrink:0;border-left:1px solid var(--border);display:flex;flex-direction:column;background:var(--bg)}
+.narrow .main{flex-direction:column}.narrow .pane{width:auto;border-left:0;border-top:1px solid var(--border);height:330px}
+.panehead{height:40px;display:flex;align-items:center;gap:6px;padding:0 8px 0 12px;border-bottom:1px solid var(--border)}
+.panehead .t{font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grip{color:var(--muted-fg);cursor:grab}
+.select{font:inherit;font-size:12px;height:28px;border:1px solid var(--border);border-radius:6px;background:var(--card);color:var(--fg);padding:0 8px;display:inline-flex;align-items:center;gap:4px}
+.panebody{flex:1;overflow:auto;padding:12px}
+.aimade{border:1.5px dashed color-mix(in srgb,var(--muted-fg) 70%,transparent);border-radius:8px;position:relative;padding:22px 14px 14px;height:100%}
+.aimade>.lbl{position:absolute;top:-9px;left:12px;background:var(--bg);font-size:11px;color:var(--muted-fg);padding:0 6px}
+.doc{background:#fff;color:#111;border-radius:4px;padding:28px 30px;font-size:12px;line-height:1.7;height:100%;overflow:hidden}
+.doc h3{margin:0 0 8px;font-size:16px}.doc table{border-collapse:collapse;width:100%;margin-top:8px}.doc td,.doc th{border:1px solid #ccc;padding:3px 6px;font-size:11px}
+.bars{display:flex;gap:10px;align-items:flex-end;height:120px;margin-top:10px;padding:0 6px;border-bottom:1px solid #ccc}
+.bars i{flex:1;background:#4a6fc9;border-radius:3px 3px 0 0}
+.diff{display:grid;grid-template-columns:1fr 1fr;gap:8px;height:100%}
+.diff>div{border:1px solid var(--border);border-radius:6px;overflow:hidden;display:flex;flex-direction:column}
+.diff h5{margin:0;padding:4px 8px;font-size:12px;background:var(--muted);font-weight:500}
+.del{background:color-mix(in srgb,var(--danger) 25%,transparent)}.add{background:color-mix(in srgb,var(--ok) 25%,transparent)}
+.lines{font-family:ui-monospace,Menlo,monospace;font-size:11.5px;padding:6px 8px;line-height:1.7;white-space:pre-wrap}
+/* 대화상자 */
+.scrim{position:absolute;inset:0;background:rgb(0 0 0 / .45);display:grid;place-items:center;z-index:5}
+.dialog{width:420px;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:18px 20px;box-shadow:0 20px 60px rgb(0 0 0 /.4)}
+.dialog h4{margin:0 0 6px;font-size:16px}.dialog p{margin:0;color:var(--muted-fg)}
+.dialog .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.pop{position:absolute;background:var(--card);border:1px solid var(--border);border-radius:10px;box-shadow:0 12px 40px rgb(0 0 0 /.35);z-index:4}
+.pop .it{display:flex;gap:10px;align-items:center;padding:7px 10px;border-radius:6px}
+.pop .it.cur{background:var(--accent)}
+.pop .grp{font-size:11px;color:var(--muted-fg);padding:8px 10px 2px}
+/* 설정 */
+.settings{position:absolute;inset:0;background:var(--bg);display:flex;z-index:3}
+.snav{width:220px;border-right:1px solid var(--border);padding:44px 8px 8px;background:var(--sidebar);flex-shrink:0}
+.narrow .snav{width:170px}
+.snav a{display:flex;gap:10px;align-items:center;padding:7px 10px;border-radius:6px;color:var(--fg);text-decoration:none;font-size:13.5px}
+.snav a.cur{background:var(--accent);font-weight:600}
+.snav a .new{margin-left:auto}
+.sbody{flex:1;overflow:auto;padding:44px 40px}
+.sbody .inner{max-width:760px;margin:0 auto}
+.sbody h2{margin:0 0 4px;font-size:20px}.sbody .lead{color:var(--muted-fg);margin:0 0 18px}
+.sclose{position:absolute;right:14px;top:10px}
+.drop{border:1.5px dashed var(--border);border-radius:10px;padding:12px 14px;display:flex;gap:10px;align-items:center;background:var(--card)}
+.drop.active{border-color:var(--ring)}
+.drop input{flex:1;border:0;background:transparent;color:var(--fg);font:inherit;outline:0}
+.drop .hint{color:var(--muted-fg)}
+.hint-err{color:var(--danger);font-size:12.5px;margin:6px 2px 0}
+.preview{border:1px solid var(--border);border-radius:10px;background:var(--card);margin-top:10px;padding:12px 14px}
+.preview .row1{display:flex;gap:8px;align-items:center}
+.preview .row1 b{font-size:14px}
+.preview .row1 .r{margin-left:auto;display:flex;gap:6px}
+.preview .kv{display:grid;grid-template-columns:120px 1fr;gap:4px 12px;margin-top:8px;font-size:13px}
+.preview .kv dt{color:var(--muted-fg)}.preview .kv dd{margin:0}
+.list{margin-top:22px}
+.list h3{font-size:13px;color:var(--muted-fg);font-weight:600;margin:0 0 6px;display:flex;align-items:center;gap:8px}
+.list h3 .r{margin-left:auto}
+.item{display:flex;gap:10px;align-items:center;padding:9px 12px;border:1px solid var(--border);border-radius:8px;background:var(--card);margin-bottom:6px}
+.item .nm{font-weight:600}.item .sub{color:var(--muted-fg);font-size:12.5px}
+.item .r{margin-left:auto;display:flex;gap:6px;align-items:center}
+.runners{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.narrow .runners{grid-template-columns:1fr 1fr}
+.runner{border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:var(--card)}
+.runner .n{font-weight:600;font-size:13px}.runner .s{font-size:12px;color:var(--muted-fg);margin-top:2px}
+.annot{position:absolute;background:#ffd84d;color:#222;font-size:11.5px;line-height:1.4;padding:4px 7px;border-radius:6px;max-width:220px;box-shadow:0 2px 8px rgb(0 0 0 /.3);z-index:9}
+.annot::before{content:attr(data-n);display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;background:#222;color:#ffd84d;font-weight:700;margin-right:5px;font-size:10px}
+.hideannot .annot{display:none}
+.legend{width:1280px;max-width:100%;color:#ccc;font-size:13px;margin-top:6px}
+.narrow .legend{width:720px}
+:root.light .legend{color:#333}
+.legend ol{margin:4px 0 0;padding-left:20px}
+.empty-hero{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;flex:1;padding:0 20px}
+.empty-hero h2{margin:0;font-size:22px;font-weight:600}
+.tline{display:flex;gap:6px;align-items:center;font-size:13px}
+.strike{text-decoration:line-through;color:var(--muted-fg)}
+.real-v{border-bottom:1.5px dotted var(--brand);position:relative;cursor:help}
+.tip{position:absolute;left:0;bottom:calc(100% + 6px);white-space:nowrap;background:var(--fg);color:var(--bg);font-size:11.5px;padding:4px 8px;border-radius:6px;font-weight:500;z-index:6}
+.tip code{color:inherit}
+.real-v:hover .tip{display:block}
+.real-v .tip.hid{display:none}
+.real-v:hover .tip.hid{display:block}
+.cd{height:4px;border-radius:2px;background:var(--muted);overflow:hidden;margin-top:8px}.cd i{display:block;height:100%;width:60%;background:var(--attn)}
+.lv{display:inline-flex;gap:4px;align-items:center}
+.levels .it{align-items:flex-start}.levels .it b{display:block}
+.switch{width:34px;height:20px;border-radius:999px;background:var(--ok);position:relative;display:inline-block}.switch::after{content:"";position:absolute;right:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff}
+.toast{position:absolute;right:16px;bottom:16px;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px 14px;display:flex;gap:10px;align-items:center;box-shadow:0 10px 30px rgb(0 0 0/.35);z-index:6}
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <h1>POOKA 확장 기능 목업 · Claude 안</h1>
+  <button data-go="all" class="on">모두</button>
+  <span class="sep"></span>
+  <button id="theme">라이트 모드</button>
+  <button id="width">720px 창</button>
+  <button id="annot">설명 숨기기</button>
+  <span class="note">사양: progress/261211_P01_extensions-ui.md · 목업은 정적 HTML이며 실제 화면과 다를 수 있음</span>
+</div>
+<div class="toolbar" id="jump" style="top:45px;font-size:12px;gap:6px"></div>
+
+<main class="screens">
+
+<!-- ===================== M1 ===================== -->
+<section class="screen" id="m1" data-title="M1 동봉 기능 · 도구 활동과 결과물 (F1·F2)">
+<header><b>M1 · 동봉 기능 · 도구 활동과 결과물</b><span>F1, F2 · 장면 S1 · 사용자 입력 0번 (설정 없음)</span></header>
+<div class="frame">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <aside class="side">
+    <div class="top"><button class="iconbtn">✎</button><button class="iconbtn">▤</button></div>
+    <nav class="nav"><a class="cur"><span class="ico">💬</span>대화</a><a><span class="ico">🗄</span>보관함</a><a><span class="ico">🕒</span>예약</a><a><span class="ico">☑</span>확인 필요</a></nav>
+    <h6>최근 대화</h6>
+    <div class="room cur">4분기 공지 요약<small>Claude Code</small></div>
+    <div class="room">너는 뭐야?<small>Claude Code</small></div>
+  </aside>
+  <div class="main">
+    <div class="chat">
+      <div class="chathead">4분기 공지 요약 <span class="badge">Claude Code · Opus</span><div class="r"><button class="iconbtn">⋯</button></div></div>
+      <div class="stream"><div class="col">
+        <div class="msg-user"><span class="chip">📎 4분기_공지.hwp</span><div style="margin-top:6px">요약해서 보고서 docx로 만들어 줘</div></div>
+        <div class="msg-ai">
+          <div class="widget">
+            <div class="who">Claude Code · 방금</div>
+            <div class="st"><span class="dot ok"></span>도구 3개 사용 <button class="btn link" style="margin-left:auto">접기</button></div>
+            <div class="activity">
+              <div>· 스킬 읽음: <b>officecli-docx</b></div>
+              <div>· 첨부 읽음: <b>4분기_공지.hwp</b> <span class="badge">가명처리됨</span></div>
+              <div>· 문서 만듦: <b>4분기_보고서.docx</b> → 결과물 v1</div>
+            </div>
+          </div>
+          <p>공지의 핵심은 세 가지입니다. 일정 변경, 담당자 <span class="real-v">김민지<span class="tip">AI에게는 <code>[P1#a7c2]</code>로 보냈습니다</span></span> 배정, 예산 조정입니다. 보고서를 결과물로 만들었습니다.</p>
+          <div class="widget ok">
+            <div class="who">결과물 · 방금</div>
+            <div class="st"><span class="ico">📄</span>4분기 보고서 <span class="badge">docx</span><span class="badge">v1</span></div>
+            <div class="detail">요약 3절과 일정표 1개</div>
+            <div class="acts"><button class="btn">내보내기</button><button class="btn primary">패널 접기 ▸</button></div>
+          </div>
+        </div>
+      </div></div>
+      <div class="composer-zone"><div class="composer"><div class="box"><div class="ph">답장하기… <span class="mono">/</span>로 스킬 지정</div><div class="row"><button class="iconbtn">＋</button><span class="chip">Claude Code · Opus</span><span class="chip lv">🛡 자동 ▾</span><span class="chip">📁 4분기 공지 요약 ▾</span><div class="r"><span class="send">↑</span></div></div></div></div></div>
+    </div>
+    <div class="pane">
+      <div class="panehead"><span class="grip">⋮⋮</span><span class="t">4분기 보고서</span><span class="select">v1 ▾</span><button class="btn">비교</button><button class="btn">내보내기</button><button class="iconbtn">×</button></div>
+      <div class="panebody"><div class="aimade"><span class="lbl">AI가 만든 화면</span>
+        <div class="doc"><h3>4분기 공지 요약 보고서</h3><p>1. 일정 변경 — 마감일이 12월 20일로 앞당겨졌다.</p><p>2. 담당자 배정 — <span class="real-v"><b>김민지</b><span class="tip hid">AI에게는 <code>[P1#a7c2]</code>로 보냈습니다</span></span> 과장이 총괄한다.</p><p>3. 예산 조정 — 집행 잔액을 1월로 이월한다.</p>
+        <table><tr><th>항목</th><th>기존</th><th>변경</th></tr><tr><td>마감</td><td>12/27</td><td>12/20</td></tr><tr><td>담당</td><td>미정</td><td>김민지</td></tr></table></div>
+      </div></div>
+    </div>
+  </div>
+  <div class="annot" data-n="1" style="left:300px;top:150px">자동 허용된 로컬 도구는 한 묶음 활동 줄로만 보인다. 버튼 없음 (PD-10)</div>
+  <div class="annot" data-n="2" style="left:600px;top:300px">결과물 카드. 수정하면 새 카드 대신 같은 카드가 v2로 바뀐다</div>
+  <div class="annot" data-n="3" style="left:880px;top:100px">패널은 기본으로 열림. 카드 버튼은 "패널 접기 / 패널 열기" 토글 (PD-18)</div>
+  <div class="annot" data-n="4" style="left:1010px;top:300px">실제 값에 점선 밑줄. 마우스를 올리면 AI에게 보낸 가명 표시. 설정에서 끌 수 있음 (PD-20)</div>
+  <div class="annot" data-n="5" style="left:470px;top:690px">권한 칩. 기본 "자동" (PD-19, M13)</div>
+</div>
+</section>
+
+<!-- ===================== M2 ===================== -->
+<section class="screen" id="m2" data-title="M2 결과물 수정과 비교 (F2)">
+<header><b>M2 · 결과물 수정과 비교</b><span>F2 · 장면 S2 · "제목 바꿔 줘" 한 번 → v2, 비교 버튼 1번</span></header>
+<div class="frame">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <aside class="side"><div class="top"></div><nav class="nav"><a class="cur"><span class="ico">💬</span>대화</a><a><span class="ico">🗄</span>보관함</a><a><span class="ico">🕒</span>예약</a></nav><h6>최근 대화</h6><div class="room cur">매출 한 장 요약<small>Codex</small></div></aside>
+  <div class="main">
+    <div class="chat">
+      <div class="chathead">매출 한 장 요약 <span class="badge">Codex · gpt-5.5</span></div>
+      <div class="stream"><div class="col">
+        <div class="msg-user">이 표를 차트가 있는 한 장짜리 HTML로</div>
+        <div class="msg-user">제목을 "4분기 매출"로 바꿔 줘</div>
+        <div class="msg-ai">
+          <div class="widget ok">
+            <div class="who">결과물 · 방금 갱신</div>
+            <div class="st"><span class="ico">🌐</span>매출 요약 <span class="badge">HTML</span><span class="badge ok">v2</span></div>
+            <div class="detail">v2 · 제목을 "4분기 매출"로 바꿈</div>
+            <div class="acts"><button class="btn">내보내기</button><button class="btn primary">패널에서 열기</button></div>
+          </div>
+        </div>
+      </div></div>
+      <div class="composer-zone"><div class="composer"><div class="box"><div>v1으로 되돌려 줘</div><div class="row"><button class="iconbtn">＋</button><span class="chip">Codex · gpt-5.5</span><div class="r"><span class="send">↑</span></div></div></div></div></div>
+    </div>
+    <div class="pane" style="width:560px">
+      <div class="panehead" style="position:relative"><span class="grip">⋮⋮</span><span class="t">매출 요약 · 비교</span><span class="select">v1 ↔ v2 ▾</span><div class="pop" style="top:36px;left:150px;width:270px;padding:6px"><div class="grp">버전</div><div class="it cur"><b>v2</b><span class="meta">제목을 "4분기 매출"로 · 지금</span></div><div class="it"><b>v1</b><span class="meta">처음 만듦 · 3분 전</span></div><div style="padding:6px 8px"><button class="btn" style="width:100%">v1으로 되돌리기 요청</button></div></div><button class="btn primary">비교 끝내기</button><button class="btn">내보내기</button><button class="iconbtn">×</button></div>
+      <div class="panebody"><div class="diff">
+        <div><h5>v1</h5><div class="lines"><span class="del">&lt;h1&gt;매출 요약&lt;/h1&gt;</span>
+&lt;p&gt;분기별 매출 추이&lt;/p&gt;
+&lt;canvas id="chart"&gt;
+&lt;table&gt;…</div></div>
+        <div><h5>v2</h5><div class="lines"><span class="add">&lt;h1&gt;4분기 매출&lt;/h1&gt;</span>
+&lt;p&gt;분기별 매출 추이&lt;/p&gt;
+&lt;canvas id="chart"&gt;
+&lt;table&gt;…</div></div>
+      </div>
+      <div style="margin-top:10px" class="aimade"><span class="lbl">AI가 만든 화면 · v2</span><div class="doc" style="padding:14px 18px"><h3>4분기 매출</h3><div class="bars"><i style="height:40%"></i><i style="height:55%"></i><i style="height:62%"></i><i style="height:88%"></i></div></div></div>
+      </div>
+    </div>
+  </div>
+  <div class="annot" data-n="1" style="left:330px;top:250px">같은 카드가 v2로 바뀌고 변경 요약 한 줄. 카드가 쌓이지 않음</div>
+  <div class="annot" data-n="2" style="left:760px;top:56px">비교: 코드·Markdown은 줄 단위, HTML·SVG는 화면 나란히. Escape로 비교 → 일반 → 닫기</div>
+  <div class="annot" data-n="4" style="left:330px;top:560px">되돌리기 버튼 없음. 요청 문장을 작성란에 채우고 사용자가 보냄 → v3 = v1 내용 (PD-22)</div>
+  <div class="annot" data-n="3" style="left:780px;top:420px">미리보기는 격리(sandbox, connect-src 'none'). 외부 요청 0건</div>
+</div>
+</section>
+
+<!-- ===================== M3 ===================== -->
+<section class="screen" id="m3" data-title="M3 기본 워크스페이스 (F10)">
+<header><b>M3 · 기본 워크스페이스 (설정)</b><span>F10 · 설정 → 앱 정보와 저장 공간 · context / files(밀어내기) / downloads(최종본) (PD-26, PD-27)</span></header>
+<div class="frame">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <div class="settings">
+    <nav class="snav"><a><span class="ico">⚙</span>실행기</a><a><span class="ico">🧩</span>확장</a><a><span class="ico">🌐</span>브라우저</a><a><span class="ico">📄</span>문서 도구</a><a><span class="ico">🛡</span>가명처리 확인</a><a><span class="ico">🎨</span>화면 표시</a><a class="cur"><span class="ico">ℹ</span>앱 정보와 저장 공간</a></nav>
+    <div class="sbody"><div class="inner">
+      <h2>앱 정보와 저장 공간</h2>
+      <p class="lead">POOKA 0.x · 데이터는 이 기기에만 저장합니다.</p>
+      <div class="list"><h3>기본 워크스페이스</h3>
+        <div class="item"><span class="ico">📁</span><div><div class="nm mono">~/pooka</div><div class="sub">모든 대화의 기본값입니다. 대화마다 폴더를 만들고, 채팅의 📁 칩에서 대화별로 다른 폴더를 고를 수 있습니다. 내보낸 최종본은 각 대화의 downloads에 있습니다.</div></div><div class="r"><button class="btn">폴더 열기</button><button class="btn primary">변경</button></div></div>
+        <div class="item" style="display:block">
+          <div style="display:flex;gap:8px;align-items:center"><b>files</b><span class="meta">작업 파일 · 가득 차면 오래 안 쓴 파일부터 자동으로 지웁니다</span><span style="margin-left:auto" class="select">상한 10 GB ▾</span></div>
+          <div class="cd" style="height:8px;margin-top:8px"><i style="width:72%;background:var(--brand)"></i></div>
+          <div class="meta" style="margin-top:4px">7.2 GB / 10 GB</div>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:10px"><b>downloads</b><span class="meta">내보낸 최종본 · 자동으로 지우지 않음</span><span style="margin-left:auto" class="meta">340 MB</span></div>
+        </div>
+      </div>
+      <div class="list"><h3>폴더 구조</h3>
+<div class="codebox" style="line-height:1.7;font-size:12.5px">~/pooka/
+  4분기 공지 요약/          <span class="meta">← 대화 하나 = 폴더 하나 (대화 이름)</span>
+    context/                <span class="meta">← 압축 요약 · 가명 상태 (Markdown)</span>
+    files/                  <span class="meta">← 첨부 원본, 결과물 모든 버전 · 밀어내기</span>
+      4분기_공지.hwp
+      4분기_보고서/v1.docx  v2.docx
+    downloads/              <span class="meta">← 내보낸 최종본만 · 다시 내보내면 덮어씀</span>
+      4분기_보고서.docx
+  매출 한 장 요약/ …</div>
+      </div>
+    </div></div>
+    <button class="btn sclose">설정 닫기 ×</button>
+  </div>
+  <div class="toast"><span class="dot ok"></span>4분기_보고서.docx를 downloads에 저장했습니다 <button class="btn link">폴더 열기</button></div>
+  <div class="annot" data-n="1" style="left:1000px;top:150px">변경 = OS 폴더 선택 → 기존 대화 폴더 이동. iCloud·OneDrive 등 동기화 폴더면 경고 후 확인</div>
+  <div class="annot" data-n="2" style="left:1000px;top:290px">"지금 공간 확보" 버튼 없음. 서버가 알아서 밀어내기. 상한 기본 10 GB, 사용자 변경 (PD-28)</div>
+  <div class="annot" data-n="3" style="left:1000px;top:440px">지우지 않음: downloads, context, 열린 대화 파일, 결과물별 최신 버전</div>
+  <div class="annot" data-n="4" style="left:880px;top:640px">내보내기는 대화상자 없이 그 대화의 downloads로. 같은 결과물은 최종본 하나</div>
+</div>
+</section>
+
+<!-- ===================== M4 ===================== -->
+<section class="screen" id="m4" data-title="M4 새 대화 · 자동 감지 제안 (F3)">
+<header><b>M4 · 새 대화 · 자동 감지 제안</b><span>F3 · 장면 S3 · 입력 0번: 10초 뒤 모두 연동 (PD-23)</span></header>
+<div class="frame">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <aside class="side"><div class="top"><button class="iconbtn">✎</button><button class="iconbtn">▤</button></div><nav class="nav"><a class="cur"><span class="ico">💬</span>대화</a><a><span class="ico">🗄</span>보관함</a><a><span class="ico">🕒</span>예약</a><a><span class="ico">☑</span>확인 필요</a></nav><h6>최근 대화</h6><div class="room">4분기 공지 요약<small>Claude Code</small></div></aside>
+  <div class="main"><div class="chat">
+    <div class="chathead">새 대화</div>
+    <div class="empty-hero">
+      <h2>무엇을 도와드릴까요?</h2>
+      <div style="width:100%;max-width:680px" class="widget attn">
+        <div class="who">POOKA · 앱을 켤 때 확인함</div>
+        <div class="st"><span class="dot attn"></span>내 CLI에서 스킬 4개와 연결 2개를 찾았습니다</div>
+        <div class="detail">POOKA에 연동하면 모든 실행기에서 쓸 수 있습니다. 연결은 호출할 때마다 허용을 묻습니다. 원본 파일은 바꾸지 않습니다.</div>
+        <div class="activity"><div>· 스킬: <b>meeting-notes</b>, <b>weekly-report</b>, <b>contract-check</b> <span class="badge">지침만 사용</span>, <b>press-release</b></div><div>· 연결: <b>github</b> (기기 안), <b>사내 위키</b> (원격 · 로그인 필요)</div></div>
+        <div class="cd"><i></i></div><div class="acts" style="align-items:center"><span class="meta" style="margin-right:auto">4초 후 모두 연동합니다</span><button class="btn">나중에</button><button class="btn">자세히</button><button class="btn primary decision">지금 연동</button></div>
+      </div>
+      <div style="width:100%;max-width:680px" class="composer"><div class="box" style="padding:14px"><div class="ph" style="min-height:60px">무엇이든 물어보세요. 파일을 끌어다 놓아도 됩니다.</div><div class="row"><button class="iconbtn">＋</button><span class="chip">Claude Code · Opus</span><div class="r"><span class="send">↑</span></div></div></div></div>
+    </div>
+  </div></div>
+  <div class="annot" data-n="1" style="left:980px;top:170px">새 대화 화면에서만 표시. 진행 중 대화에는 띄우지 않음</div>
+  <div class="annot" data-n="2" style="left:980px;top:330px">스크립트가 든 스킬은 "지침만 사용" 배지를 달고 연동</div>
+  <div class="annot" data-n="3" style="left:980px;top:420px">로그인이 필요한 연결도 "로그인 필요"로 연동됨. 처음 쓸 때 로그인</div>
+  <div class="annot" data-n="4" style="left:300px;top:470px">"나중에": 카운트다운 취소. 같은 항목으로는 다시 안 뜸. 설정 → 확장의 발견됨에 남음</div>
+  <div class="annot" data-n="5" style="left:980px;top:520px">마우스·초점이 카드에 있으면 멈춤, 벗어나면 10초부터 다시</div>
+</div>
+</section>
+
+<!-- ===================== M5 ===================== -->
+<section class="screen" id="m5" data-title="M5 외부 호출 승인 카드 (F5)">
+<header><b>M5 · 외부 호출 승인 카드</b><span>F5 · 장면 S5 · 버튼 1번 · 작성란 위 (지금 페이지 읽기 카드와 같은 자리)</span></header>
+<div class="frame">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <aside class="side"><div class="top"></div><nav class="nav"><a class="cur"><span class="ico">💬</span>대화</a></nav><h6>최근 대화</h6><div class="room cur">계약 안내 메일<small>Codex</small></div></aside>
+  <div class="main"><div class="chat">
+    <div class="chathead">계약 안내 메일 <span class="badge">Codex · gpt-5.5</span></div>
+    <div class="stream"><div class="col">
+      <div class="msg-user">고객 <code>[P1#a7c2]</code>에게 보낼 4분기 계약 안내 메일 초안을 사내 메일에 저장해 줘</div>
+      <div class="msg-ai meta">초안을 작성했습니다. 사내 메일 연결로 저장을 요청합니다…</div>
+    </div></div>
+    <div class="composer-zone"><div class="composer">
+      <div class="widget attn" role="group" aria-label="연결 사용 허용">
+        <div class="who">Codex · 방금 · 요청 1/3</div>
+        <div class="st"><span class="dot attn"></span>Codex가 "사내 메일" 연결을 쓰려 합니다</div>
+        <div class="detail">메일 초안 저장 · 원격 <span class="mono">mail.example.co.kr</span></div>
+        <div class="codebox" style="font-family:inherit;font-size:13px">
+          <div class="tline"><span class="meta" style="width:70px">받는 사람</span><span class="real">김민지 &lt;kim.minji@example.co.kr&gt;</span></div>
+          <div class="tline"><span class="meta" style="width:70px">제목</span>4분기 계약 안내</div>
+          <div class="tline"><span class="meta" style="width:70px">본문</span><span><span class="real">김민지</span> 과장님, 4분기 계약 조건을 안내드립니다… <button class="btn link">전체 보기</button></span></div>
+        </div>
+        <div class="detail" style="margin-top:6px">실제 값 2개가 들어갑니다. 60초 안에 답하지 않으면 보내지 않습니다. <span class="mono">· 52초</span></div>
+        <div class="acts"><button class="btn focus">거부</button><button class="btn primary">허용</button></div>
+      </div>
+      <div class="box"><div class="ph">답장하기…</div><div class="row"><button class="iconbtn">＋</button><span class="chip">Codex · gpt-5.5</span><div class="r"><span class="send">■</span></div></div></div>
+    </div></div>
+  </div></div>
+  <div class="annot" data-n="1" style="left:980px;top:330px">같은 차례에 3번 부르면 카드는 하나, "1/3"부터 차례로</div>
+  <div class="annot" data-n="2" style="left:980px;top:440px">실제 값은 강조하고 개수 표시. 허용한 뒤에만 실제 값이 나감 (ADR 0033 방식)</div>
+  <div class="annot" data-n="3" style="left:980px;top:560px">카드 첫 포커스는 거부. 카드가 떠도 작성란 포커스는 빼앗지 않음. 묻지 않게 하려면 권한을 올림 (M13)</div>
+</div>
+</section>
+
+<!-- ===================== M6 ===================== -->
+<section class="screen" id="m6" data-title="M6 호출 결과·로그인 필요·실행기 미지원 (F5·예외)">
+<header><b>M6 · 호출 결과, 로그인 필요, 실행기 미지원</b><span>F5 결과 줄 · 예외 상황</span></header>
+<div class="frame">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <aside class="side"><div class="top"></div><nav class="nav"><a class="cur"><span class="ico">💬</span>대화</a></nav></aside>
+  <div class="main"><div class="chat">
+    <div class="chathead">계약 안내 메일 <span class="badge">Codex · gpt-5.5</span></div>
+    <div class="stream"><div class="col">
+      <div class="meta">외부 호출 결과는 한 줄 상태로 남는다</div>
+      <div class="widget ok"><div class="who">사내 메일 · 1/3</div><div class="st"><span class="dot ok"></span>초안 저장함 <span class="badge">결과 가명처리됨</span></div></div>
+      <div class="widget"><div class="who">사내 메일 · 2/3</div><div class="st"><span class="dot"></span>거부해서 보내지 않음</div></div>
+      <div class="widget"><div class="who">사내 메일 · 3/3</div><div class="st"><span class="dot"></span>시간 초과로 보내지 않음</div></div>
+      <div class="widget danger"><div class="who">github · 방금</div><div class="st"><span class="dot danger"></span>연결 응답 없음</div><div class="detail">기기 안 프로그램이 10초 안에 답하지 않았습니다. 다음 호출 때 자동으로 다시 연결합니다.</div></div>
+      <div class="meta" style="margin-top:10px">로그인이 만료된 원격 연결</div>
+      <div class="widget attn"><div class="who">Codex · 방금</div><div class="st"><span class="dot attn"></span>"사내 위키" 연결에 다시 로그인해야 합니다</div><div class="detail">로그인하면 같은 요청을 다시 묻습니다. 로그인 정보는 이 기기의 키체인에 저장합니다.</div><div class="acts"><button class="btn">거부</button><button class="btn primary">로그인</button></div></div>
+    </div></div>
+    <div class="composer-zone"><div class="composer">
+      <div class="widget" style="padding:8px 12px"><div class="st" style="font-weight:500"><span class="dot warn"></span>Claude Code 2.1.331은 확장을 쓸 수 없습니다 · 업데이트 필요 <button class="btn link" style="margin-left:auto">업데이트</button><button class="btn link">다른 실행기로</button></div></div>
+      <div class="box"><div class="ph">답장하기… (글자 대화는 계속할 수 있음)</div><div class="row"><button class="iconbtn">＋</button><span class="chip">Claude Code · Opus</span><div class="r"><span class="send">↑</span></div></div></div>
+    </div></div>
+  </div></div>
+  <div class="annot" data-n="1" style="left:980px;top:120px">결과 본문은 모델에 가기 전에 가명처리 (PD-02)</div>
+  <div class="annot" data-n="2" style="left:980px;top:420px">로그인은 강요하지 않고 필요할 때 카드에서 한 번</div>
+  <div class="annot" data-n="3" style="left:980px;top:600px">점검(PD-14)에 실패한 실행기는 이유 한 줄 + 해결 동작. 대화는 막지 않음</div>
+</div>
+</section>
+
+<!-- ===================== M7 ===================== -->
+<section class="screen" id="m7" data-title="M7 설정 → 확장 (F7)">
+<header><b>M7 · 설정 → 확장</b><span>F7 · 창 전체 설정 · 목록 하나 (발견됨 / 연동됨 / 연동 해제) + 실행기별 지원</span></header>
+<div class="frame">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <div class="settings">
+    <nav class="snav">
+      <a><span class="ico">⚙</span>실행기</a>
+      <a class="cur"><span class="ico">🧩</span>확장 <span class="badge warn new">2</span></a>
+      <a><span class="ico">🌐</span>브라우저</a>
+      <a><span class="ico">📄</span>문서 도구</a>
+      <a><span class="ico">🛡</span>가명처리 확인</a>
+      <a><span class="ico">🎨</span>화면 표시</a>
+      <a><span class="ico">ℹ</span>앱 정보와 저장 공간</a>
+      <a><span class="ico">👤</span>프로필</a>
+      <a><span class="ico">🔑</span>계정</a>
+      <a><span class="ico">/</span>슬래시 명령</a>
+      <a><span class="ico">🔔</span>알림</a>
+    </nav>
+    <div class="sbody"><div class="inner">
+      <h2>확장</h2>
+      <p class="lead">스킬과 연결을 연동하면 모든 실행기에서 씁니다. 연결이 기기 밖으로 보내는 호출은 매번 허용을 묻습니다.</p>
+      <div class="item" style="margin-bottom:12px"><span class="ico">🛡</span><div><div class="nm">권한 기본값</div><div class="sub">새 대화는 이 수준으로 시작합니다. 실제 값을 보내는 호출은 어느 수준에서도 묻습니다.</div></div><div class="r"><span class="select">3 · 자동 ▾</span></div></div>
+      <div class="drop"><span class="ico">＋</span><input placeholder="주소, 명령, 설정 JSON을 붙여 넣거나 ZIP·폴더를 끌어다 놓으세요"><span class="hint">⌘V</span></div>
+      <div class="list"><h3>발견됨 · 2 <span class="r"><button class="btn primary">모두 연동</button></span></h3>
+        <div class="item"><span class="ico">✦</span><div><div class="nm">press-release</div><div class="sub">스킬 · ~/.claude/skills</div></div><div class="r"><button class="btn">연동</button></div></div>
+        <div class="item"><span class="ico">⇄</span><div><div class="nm">github</div><div class="sub">연결 · 기기 안 · <span class="mono">npx @modelcontextprotocol/server-github</span></div></div><div class="r"><button class="btn">연동</button></div></div>
+      </div>
+      <div class="list"><h3>연동됨 · 15</h3>
+        <div class="item"><span class="ico">✦</span><div><div class="nm">officecli-docx 외 동봉 스킬 11개</div><div class="sub">스킬 · 동봉</div></div><div class="r"><span class="badge ok">사용 가능</span><button class="iconbtn">⌄</button></div></div>
+        <div class="item"><span class="ico">⇄</span><div><div class="nm">사내 메일</div><div class="sub">연결 · 원격 · mail.example.co.kr · 도구 6개</div></div><div class="r"><span class="badge ok">연결됨</span><button class="iconbtn">⋯</button></div></div>
+        <div class="item"><span class="ico">⇄</span><div><div class="nm">사내 위키</div><div class="sub">연결 · 원격 · wiki.example.co.kr</div></div><div class="r"><span class="badge warn">로그인 필요</span><button class="btn">로그인</button><button class="iconbtn">⋯</button></div></div>
+        <div class="item"><span class="ico">▣</span><div><div class="nm">보고서 플러그인</div><div class="sub">플러그인 · 스킬 3 · 연결 1</div></div><div class="r"><span class="badge ok">사용 가능</span><button class="iconbtn">⋯</button></div></div>
+        <div class="item"><span class="ico">✦</span><div><div class="nm">meeting-notes</div><div class="sub">스킬 · ~/.claude/skills에서 가져옴</div></div><div class="r"><span class="badge ok">사용 가능</span><button class="iconbtn">⋯</button></div></div>
+      </div>
+      <div class="list"><h3>연동 해제 · 1</h3>
+        <div class="item"><span class="ico">⇄</span><div><div class="nm" style="color:var(--muted-fg)">old-crm</div><div class="sub">연결 · 원격 · 연결 끊김</div></div><div class="r"><button class="btn">연동</button><button class="iconbtn">⋯</button></div></div>
+      </div>
+      <div class="list"><h3>실행기별 지원</h3>
+        <div class="runners">
+          <div class="runner"><div class="n">Claude Code</div><div class="s"><span class="dot warn"></span> 업데이트 필요 · 2.1.331</div></div>
+          <div class="runner"><div class="n">Codex</div><div class="s"><span class="dot ok"></span> 모두 사용</div></div>
+          <div class="runner"><div class="n">Antigravity</div><div class="s"><span class="dot ok"></span> 모두 사용</div></div>
+          <div class="runner"><div class="n">API 키</div><div class="s"><span class="dot ok"></span> 모두 사용</div></div>
+        </div>
+      </div>
+    </div></div>
+    <button class="btn sclose">설정 닫기 ×</button>
+  </div>
+  <div class="annot" data-n="1" style="left:80px;top:96px">새 항목 "확장"을 실행기 바로 다음에 (PD-17 이름 미정)</div>
+  <div class="annot" data-n="2" style="left:1010px;top:170px">추가 칸 하나. 종류를 서버가 판단 (M8·M9)</div>
+  <div class="annot" data-n="3" style="left:1010px;top:330px">동봉 스킬은 처음부터 연동됨. 한 줄로 접어 보임. Archify 없음 (PD-12)</div>
+  <div class="annot" data-n="4" style="left:1010px;top:660px">점검 결과(PD-14) 한 줄. 누르면 실행기 설정의 업데이트로</div>
+</div>
+</section>
+
+<!-- ===================== M8 ===================== -->
+<section class="screen" id="m8" data-title="M8 한 칸 추가 · 원격 주소 / JSON / 오류 (F4)">
+<header><b>M8 · 한 칸 추가: 원격 주소, 설정 JSON, 알 수 없는 입력</b><span>F4 · 장면 S4 · 붙여 넣기 1번 + 버튼 1번</span></header>
+<div class="frame">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <div class="settings">
+    <nav class="snav"><a><span class="ico">⚙</span>실행기</a><a class="cur"><span class="ico">🧩</span>확장</a><a><span class="ico">🌐</span>브라우저</a><a><span class="ico">📄</span>문서 도구</a><a><span class="ico">🛡</span>가명처리 확인</a></nav>
+    <div class="sbody"><div class="inner">
+      <h2>확장</h2>
+      <p class="meta" style="margin:14px 0 6px">① 원격 주소를 붙여 넣음</p>
+      <div class="drop active"><span class="ico">＋</span><input value="https://wiki.example.co.kr/mcp"></div>
+      <div class="preview">
+        <div class="row1"><span class="ico">⇄</span><b>사내 위키</b><span class="badge">원격 연결</span><div class="r"><button class="btn">취소</button><button class="btn primary">로그인하고 추가</button></div></div>
+        <dl class="kv"><dt>할 수 있는 일</dt><dd>문서 검색, 문서 읽기, 문서 만들기, 댓글 달기 외 2개</dd><dt>보내는 곳</dt><dd class="mono">wiki.example.co.kr</dd><dt>허용</dt><dd>호출할 때마다 묻습니다</dd></dl>
+      </div>
+      <p class="meta" style="margin:22px 0 6px">② 설정 JSON을 붙여 넣음</p>
+      <div class="drop"><span class="ico">＋</span><input value='{"mcpServers": {"github": {…}, "filesystem": {…}}}'></div>
+      <div class="preview">
+        <div class="row1"><b>연결 2개</b><div class="r"><button class="btn">취소</button><button class="btn primary">추가</button></div></div>
+        <div class="item" style="margin-top:8px"><span class="ico">⇄</span><div><div class="nm">github</div><div class="sub">기기 안 · <span class="mono">npx @modelcontextprotocol/server-github</span> · 필요한 값: GitHub 토큰</div></div><div class="r"><input class="select" style="width:180px" placeholder="GitHub 토큰 붙여 넣기"></div></div>
+        <div class="item"><span class="ico">⇄</span><div><div class="nm">filesystem</div><div class="sub">기기 안 · 보내는 곳: 알 수 없음 · 호출마다 확인</div></div></div>
+      </div>
+      <p class="meta" style="margin:22px 0 6px">③ 알 수 없는 입력</p>
+      <div class="drop" style="border-color:var(--danger)"><span class="ico">＋</span><input value="사내 위키 연결해 줘"></div>
+      <p class="hint-err">주소, 명령, 설정 JSON, ZIP·폴더 가운데 하나를 넣어 주세요.</p>
+    </div></div>
+    <button class="btn sclose">설정 닫기 ×</button>
+  </div>
+  <div class="annot" data-n="1" style="left:1000px;top:150px">이름·범위·환경 변수 칸 없음. 이름은 서버 정보에서</div>
+  <div class="annot" data-n="2" style="left:1000px;top:270px">로그인이 필요하면 버튼이 "로그인하고 추가"로. 기본 브라우저 → 키체인</div>
+  <div class="annot" data-n="3" style="left:1000px;top:430px">필요한 키가 있을 때만 그 칸 하나를 보임</div>
+</div>
+</section>
+
+<!-- ===================== M9 ===================== -->
+<section class="screen" id="m9" data-title="M9 플러그인 ZIP 가져오기 (F6)">
+<header><b>M9 · 플러그인 ZIP 가져오기</b><span>F6 · 장면 S6 · 끌어다 놓기 1번 + 연동 1번</span></header>
+<div class="frame">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <div class="settings">
+    <nav class="snav"><a><span class="ico">⚙</span>실행기</a><a class="cur"><span class="ico">🧩</span>확장</a><a><span class="ico">🌐</span>브라우저</a></nav>
+    <div class="sbody"><div class="inner">
+      <h2>확장</h2>
+      <div class="drop active" style="justify-content:center;padding:26px;flex-direction:column"><span style="font-size:22px">⇣</span><b>report-kit.zip</b><span class="hint">놓으면 내용을 확인합니다</span></div>
+      <div class="preview">
+        <div class="row1"><span class="ico">▣</span><b>보고서 플러그인</b><span class="badge">Claude 플러그인 형식</span><div class="r"><button class="btn">취소</button><button class="btn primary decision">연동</button></div></div>
+        <dl class="kv">
+          <dt>스킬 3개</dt><dd>weekly-report, kpi-summary, slide-outline</dd>
+          <dt>연결 1개</dt><dd>report-db · 기기 안 · <span class="mono">uvx report-db-mcp</span></dd>
+          <dt>가져오지 않는 것</dt><dd class="strike">훅 2개, 실행 파일 1개 (bin/export.sh)</dd>
+        </dl>
+        <p class="meta" style="margin:8px 0 0">POOKA는 플러그인의 스킬과 연결만 씁니다. 훅과 실행 파일은 실행하지 않습니다.</p>
+      </div>
+    </div></div>
+    <button class="btn sclose">설정 닫기 ×</button>
+  </div>
+  <div class="annot" data-n="1" style="left:1000px;top:110px">ZIP·폴더·Git 주소 (PD-15). 카탈로그 없음</div>
+  <div class="annot" data-n="2" style="left:1000px;top:330px">훅·bin은 가져오지 않음을 그대로 보임 (PD-03)</div>
+  <div class="annot" data-n="3" style="left:1000px;top:250px">기기 안 연결은 실행할 명령을 그대로 보임</div>
+</div>
+</section>
+
+<!-- ===================== M10 ===================== -->
+<section class="screen" id="m10" data-title="M10 작성란 / 스킬 칩 (F8)">
+<header><b>M10 · 작성란 <code>/</code> 스킬 칩</b><span>F8 · 선택 사항. 고르지 않으면 실행기가 알아서 고름</span></header>
+<div class="frame">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <aside class="side"><div class="top"></div><nav class="nav"><a class="cur"><span class="ico">💬</span>대화</a></nav></aside>
+  <div class="main"><div class="chat">
+    <div class="chathead">발표 자료</div>
+    <div class="stream"></div>
+    <div class="composer-zone"><div class="composer" style="position:relative">
+      <div class="pop" style="bottom:120px;left:20px;width:420px;padding:6px">
+        <div class="grp">스킬</div>
+        <div class="it cur"><span class="ico">✦</span><div><b>officecli-pptx</b><div class="meta">PowerPoint 발표 자료 만들기</div></div></div>
+        <div class="it"><span class="ico">✦</span><div><b>officecli-pitch-deck</b><div class="meta">투자 제안 발표 자료</div></div></div>
+        <div class="it"><span class="ico">✦</span><div><b>slide-outline</b> <span class="badge">보고서 플러그인</span><div class="meta">발표 목차 잡기</div></div></div>
+        <div class="grp">명령</div>
+        <div class="it"><span class="ico">/</span><div><b>/summarize</b><div class="meta">대화 요약</div></div></div>
+      </div>
+      <div><span class="chip">✦ officecli-pptx <span class="meta">×</span></span></div>
+      <div class="box"><div><span class="mono">/pp</span><span style="border-left:1.5px solid var(--fg);margin-left:1px"></span></div><div class="row"><button class="iconbtn">＋</button><span class="chip">Claude Code · Opus</span><div class="r"><span class="send">↑</span></div></div></div>
+    </div></div>
+  </div></div>
+  <div class="annot" data-n="1" style="left:760px;top:420px">스킬과 명령을 한 목록에. 지금 CLI 작성란에는 슬래시 팔레트가 없음 → 새로 넣음</div>
+  <div class="annot" data-n="2" style="left:760px;top:600px">고른 스킬은 칩으로. 이번 요청에 꼭 쓰라는 지시가 함께 감</div>
+</div>
+</section>
+
+<!-- ===================== M11 ===================== -->
+<section class="screen" id="m11" data-title="M11 실행기 선택 · 확장 n개 (F9)">
+<header><b>M11 · 실행기 선택</b><span>F9 · 실행기를 바꿔도 연동한 확장과 결과물은 그대로</span></header>
+<div class="frame">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <aside class="side"><div class="top"></div><nav class="nav"><a class="cur"><span class="ico">💬</span>대화</a></nav></aside>
+  <div class="main"><div class="chat">
+    <div class="chathead">매출 한 장 요약</div>
+    <div class="stream"></div>
+    <div class="composer-zone"><div class="composer" style="position:relative">
+      <div class="pop" style="bottom:70px;left:60px;width:380px;padding:6px">
+        <div class="grp">실행기 설정</div>
+        <div class="it cur"><span class="dot ok"></span><div style="flex:1"><b>Codex</b> <span class="meta">gpt-5.5</span></div><span class="badge ok">확장 17개</span></div>
+        <div class="it"><span class="dot ok"></span><div style="flex:1"><b>Antigravity</b></div><span class="badge ok">확장 17개</span></div>
+        <div class="it"><span class="dot ok"></span><div style="flex:1"><b>Anthropic API</b></div><span class="badge ok">확장 17개</span></div>
+        <div class="it"><span class="dot warn"></span><div style="flex:1"><b>Claude Code</b><div class="meta">2.1.331 · 확장을 쓰려면 업데이트</div></div><span class="badge warn">글자만</span></div>
+        <div class="grp">다른 실행기 연결</div>
+        <div class="it"><span class="ico">＋</span>API 키 연결</div>
+      </div>
+      <div class="box"><div class="ph">답장하기…</div><div class="row"><button class="iconbtn">＋</button><span class="chip focus" style="outline:2px solid var(--ring)">Codex · gpt-5.5 ▾</span><div class="r"><span class="send">↑</span></div></div></div>
+    </div></div>
+  </div><div class="pane"><div class="panehead"><span class="t">매출 요약</span><span class="select">v2 ▾</span></div><div class="panebody"><div class="aimade"><span class="lbl">AI가 만든 화면</span><div class="doc" style="padding:14px"><h3>4분기 매출</h3><div class="bars"><i style="height:40%"></i><i style="height:55%"></i><i style="height:62%"></i><i style="height:88%"></i></div></div></div></div></div></div>
+  <div class="annot" data-n="1" style="left:460px;top:330px">실행기마다 "확장 n개" 또는 못 쓰는 이유 한 줄 (PD-14)</div>
+  <div class="annot" data-n="2" style="left:880px;top:420px">실행기를 바꿔도 결과물 v2를 이어서 수정</div>
+</div>
+</section>
+
+<!-- ===================== M12 ===================== -->
+<section class="screen" id="m12" data-title="M12 좁은 창 720px · 결과물 행 (작은 창)">
+<header><b>M12 · 좁은 창 (720px)</b><span>작은 창 확인 · 오른쪽 패널은 채팅 아래 행으로</span></header>
+<div class="frame narrowframe" style="width:720px;margin:0 auto">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <div class="main" style="flex-direction:column">
+    <div class="chat" style="min-height:0">
+      <div class="chathead" style="padding-left:80px">4분기 공지 요약</div>
+      <div class="stream" style="padding:10px 0"><div class="col">
+        <div class="widget"><div class="who">Claude Code · 방금</div><div class="st"><span class="dot ok"></span>도구 3개 사용 <button class="btn link" style="margin-left:auto">펼치기</button></div></div>
+        <div class="widget ok"><div class="who">결과물</div><div class="st">📄 4분기 보고서 <span class="badge">v1</span></div><div class="acts"><button class="btn primary">패널에서 열기 ↓</button></div></div>
+      </div></div>
+    </div>
+    <div class="pane" style="width:auto;border-left:0;border-top:1px solid var(--border);height:300px">
+      <div class="panehead"><span class="grip">⋮⋮</span><span class="t">4분기 보고서</span><span class="select">v1 ▾</span><button class="iconbtn">⇄</button><button class="iconbtn">⇣</button><button class="iconbtn">×</button></div>
+      <div class="panebody"><div class="aimade"><span class="lbl">AI가 만든 화면</span><div class="doc" style="padding:14px"><h3>4분기 공지 요약 보고서</h3><p>1. 일정 변경 …</p></div></div></div>
+    </div>
+    <div class="composer-zone" style="padding-top:8px"><div class="composer"><div class="box"><div class="ph" style="min-height:24px">답장하기…</div></div></div></div>
+  </div>
+  <div class="annot" data-n="1" style="left:430px;top:150px">"패널에서 열기"는 아래 행으로 스크롤</div>
+  <div class="annot" data-n="2" style="left:430px;top:330px">좁으면 비교·내보내기는 아이콘 버튼(이름은 툴팁·접근성 이름)</div>
+</div>
+</section>
+
+<!-- ===================== M13 ===================== -->
+<section class="screen" id="m13" data-title="M13 권한 5단계 (F0)">
+<header><b>M13 · 권한 5단계</b><span>F0 · 기본 자동 · 작성란 칩(이 대화) + 설정 기본값 · 5단계만 확인 대화상자 (PD-19)</span></header>
+<div class="frame">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <aside class="side"><div class="top"></div><nav class="nav"><a class="cur"><span class="ico">💬</span>대화</a></nav><h6>최근 대화</h6><div class="room cur">계약 안내 메일<small>Codex</small></div></aside>
+  <div class="main"><div class="chat">
+    <div class="chathead">계약 안내 메일 <span class="badge">Codex · gpt-5.5</span></div>
+    <div class="stream"></div>
+    <div class="composer-zone"><div class="composer" style="position:relative">
+      <div class="pop levels" style="bottom:70px;left:150px;width:470px;padding:6px">
+        <div class="grp">권한 · 이 대화</div>
+        <div class="it"><span class="ico">1</span><div><b>읽기만</b><span class="meta">읽기만 합니다. 파일을 만들거나 외부로 보내지 않습니다</span></div></div>
+        <div class="it"><span class="ico">2</span><div><b>모두 묻기</b><span class="meta">로컬 도구도 매번 묻습니다</span></div></div>
+        <div class="it cur"><span class="ico">3</span><div><b>자동 <span class="badge ok">기본</span></b><span class="meta">로컬 도구는 자동, 외부 연결은 매번 묻습니다</span></div><span style="margin-left:auto">✓</span></div>
+        <div class="it"><span class="ico">4</span><div><b>신뢰한 연결 자동</b><span class="meta">신뢰로 표시한 연결은 묻지 않습니다 (가명 그대로 보냄)</span></div></div>
+        <div class="it"><span class="ico">5</span><div><b>모두 자동</b><span class="meta">모든 연결을 묻지 않습니다 (가명 그대로 보냄)</span></div></div>
+        <div class="meta" style="padding:6px 10px;border-top:1px solid var(--border);margin-top:4px">🛡 실제 값을 되돌려 보내는 호출은 어느 수준에서도 묻습니다</div>
+      </div>
+      <div class="box"><div class="ph">답장하기…</div><div class="row"><button class="iconbtn">＋</button><span class="chip">Codex · gpt-5.5</span><span class="chip lv" style="outline:2px solid var(--ring)">🛡 자동 ▾</span><div class="r"><span class="send">↑</span></div></div></div>
+    </div></div>
+  </div>
+  <div class="pane"><div class="panehead"><span class="t">5단계를 고를 때</span></div><div class="panebody" style="display:grid;place-items:center">
+    <div class="dialog" style="width:380px"><h4>모두 자동으로 바꿀까요?</h4><p>이 대화에서 모든 연결이 묻지 않고 호출합니다. 가명은 그대로 보내고, 실제 값을 보내는 호출은 계속 묻습니다.</p><div class="acts"><button class="btn decision focus">취소</button><button class="btn primary decision">모두 자동</button></div></div>
+    <div style="margin-top:16px;width:380px"><div class="meta" style="margin-bottom:6px">가명처리 확인 설정에 더하는 스위치 (PD-20)</div><div class="item"><div><div class="nm">가명 미리보기</div><div class="sub">실제 값에 마우스를 올리면 AI에게 보낸 가명을 보입니다</div></div><div class="r"><span class="switch"></span></div></div></div>
+  </div></div>
+  </div>
+  <div class="annot" data-n="1" style="left:640px;top:300px">다른 앱의 권한 모드처럼 5단계. 1·2는 더 엄격, 4·5는 더 느슨</div>
+  <div class="annot" data-n="2" style="left:640px;top:560px">바뀌지 않는 선: 실제 값 복원 전송은 항상 승인 카드</div>
+  <div class="annot" data-n="3" style="left:880px;top:200px">5단계만 확인. 첫 포커스 취소</div>
+  <div class="annot" data-n="4" style="left:300px;top:690px">칩 하나로 CLI 권한 모드까지 정함: 1=읽기 전용, 2=매번 묻기, 3~5=CLI 자동. 권한 우회 모드는 쓰지 않음 (PD-24)</div>
+</div>
+</section>
+
+<!-- ===================== M14 ===================== -->
+<section class="screen" id="m14" data-title="M14 채팅에서 워크스페이스 고르기 (F11)">
+<header><b>M14 · 채팅에서 워크스페이스 고르기</b><span>F11 · 작성란 워크스페이스 칩 · 기본은 고를 필요 없음 · 여러 대화가 함께 쓰면 프로젝트 (PD-31)</span></header>
+<div class="frame">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <aside class="side"><div class="top"><button class="iconbtn">✎</button><button class="iconbtn">▤</button></div><nav class="nav"><a class="cur"><span class="ico">💬</span>대화</a><a><span class="ico">🗄</span>보관함</a><a><span class="ico">🕒</span>예약</a></nav><h6>최근 대화</h6>
+    <div class="room cur">새 대화<small>Claude Code</small></div>
+    <div class="room">임대차 계약 검토<small>Codex · 📁 임대차</small></div>
+    <div class="room">특약 비교<small>Claude Code · 📁 임대차</small></div>
+    <div class="room">4분기 공지 요약<small>Claude Code</small></div>
+  </aside>
+  <div class="main"><div class="chat">
+    <div class="chathead">새 대화</div>
+    <div class="empty-hero">
+      <h2>무엇을 도와드릴까요?</h2>
+      <div style="width:100%;max-width:680px;position:relative" class="composer">
+        <div class="pop" style="top:120px;left:250px;width:400px;padding:6px">
+          <div class="grp">워크스페이스 · 이 대화</div>
+          <div class="it"><span class="ico">📁</span><div style="flex:1"><b>기본 워크스페이스</b> <span class="badge">기본</span><div class="meta mono">~/pooka/새 대화</div></div></div>
+          <div class="grp">최근 워크스페이스</div>
+          <div class="it cur"><span class="ico">📁</span><div style="flex:1"><b>임대차</b><div class="meta mono">~/회사/임대차</div></div><span class="badge">대화 2개</span></div>
+          <div class="it"><span class="ico">📁</span><div style="flex:1"><b>2026 예산</b><div class="meta mono">~/Documents/2026 예산</div></div><span class="badge">대화 1개</span></div>
+          <div style="border-top:1px solid var(--border);margin-top:4px"></div>
+          <div class="it"><span class="ico">＋</span>다른 폴더 고르기…</div>
+          <div class="it"><span class="ico">↗</span>폴더 열기</div>
+        </div>
+        <div class="box" style="padding:14px"><div class="ph" style="min-height:60px">무엇이든 물어보세요. 파일을 끌어다 놓아도 됩니다.</div><div class="row"><button class="iconbtn">＋</button><span class="chip">Claude Code · Opus</span><span class="chip lv">🛡 자동 ▾</span><span class="chip" style="outline:2px solid var(--ring)">📁 새 대화 ▾</span><div class="r"><span class="send">↑</span></div></div></div>
+      </div>
+      <div style="width:100%;max-width:680px;margin-top:240px" class="widget"><div class="who">워크스페이스 · 방금</div><div class="st"><span class="dot ok"></span>워크스페이스를 "임대차"로 바꿨습니다 <button class="btn link" style="margin-left:auto">되돌리기</button></div><div class="detail">이 대화의 context·files·downloads를 옮겼습니다. 폴더의 기존 파일도 고칠 수 있고, 교체 전 원본은 files에 보관합니다.</div></div>
+    </div>
+  </div></div>
+  <div class="annot" data-n="1" style="left:30px;top:180px">같은 워크스페이스 쓰는 대화 옆에 폴더 이름 = 프로젝트</div>
+  <div class="annot" data-n="2" style="left:1010px;top:250px">최근 폴더 + 사용하는 대화 수. 고르면 context/{대화 이름}.md로 대화별 분리, files·downloads 공유</div>
+  <div class="annot" data-n="3" style="left:1010px;top:470px">사용자 파일은 고치기·교체 가능(권한 따름), 교체 전 원본은 files에 백업. 사용자 파일 자체는 밀어내지 않음 (PD-32)</div>
+  <div class="annot" data-n="4" style="left:1010px;top:620px">도중에 바꾸면 이 대화 파일을 옮기고 5초간 되돌리기</div>
+</div>
+</section>
+
+</main>
+
+<script>
+const root=document.documentElement;
+document.getElementById('theme').onclick=e=>{root.classList.toggle('light');e.target.textContent=root.classList.contains('light')?'다크 모드':'라이트 모드'};
+document.getElementById('width').onclick=e=>{document.body.classList.toggle('narrow');e.target.classList.toggle('on')};
+document.getElementById('annot').onclick=e=>{document.body.classList.toggle('hideannot');e.target.textContent=document.body.classList.contains('hideannot')?'설명 보이기':'설명 숨기기'};
+const jump=document.getElementById('jump');
+document.querySelectorAll('.screen').forEach(s=>{const b=document.createElement('button');b.textContent=s.dataset.title;b.onclick=()=>s.scrollIntoView({behavior:'smooth',block:'start'});jump.appendChild(b)});
+</script>
+</body>
+</html>
