@@ -73,13 +73,13 @@ async def test_workspace_write_backs_up_replaced_file_and_restores(tmp_path):
     assert '"replaced": true' in out
     assert existing.read_text(encoding="utf-8") == "v2 updated"
 
-    backups = list((ws / "files" / "backups").iterdir())
+    backups = [p for p in (ws / "files" / "backups").iterdir() if not p.name.startswith(".")]
     assert len(backups) == 1
     assert backups[0].read_text(encoding="utf-8") == "v1 original"
 
     restore_backup_file(ws, backups[0].name, "report.md")
     assert existing.read_text(encoding="utf-8") == "v1 original"
-    assert len(list((ws / "files" / "backups").iterdir())) == 2
+    assert len([p for p in (ws / "files" / "backups").iterdir() if not p.name.startswith(".")]) == 2
 
 
 def test_forbidden_workspace_validation_and_cloud_sync_detection(tmp_path):

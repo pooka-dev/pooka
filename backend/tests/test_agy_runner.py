@@ -75,6 +75,32 @@ async def run(binary: Path, tmp_path: Path, model: str = "gemini-4-neon") -> str
 
 
 @pytest.mark.anyio
+async def test_print_mode_puts_instructions_after_the_notice_and_before_the_turn(
+    tmp_path: Path,
+) -> None:
+    frames = turn(
+        "gemini-4-neon", {"step_type": "agent_response", "text_delta": "네"}, response="네"
+    )
+    binary, record = fake_agy(tmp_path, frames)
+    output = stream_local_cli(
+        "agy",
+        str(binary),
+        str(tmp_path),
+        approved_text="--질문 [P1#ab]",
+        model="gemini-4-neon",
+        effort="low",
+        extra_instructions="답변 끝에 <pooka-meta> 블록을 붙이세요.",
+    )
+    async with aclosing(output) as chunks:
+        assert "".join([chunk async for chunk in chunks]) == "네"
+
+    args = json.loads(record.read_text())
+    assert args[0] == (
+        f"--print={MASKED_VALUE_NOTICE}\n\n답변 끝에 <pooka-meta> 블록을 붙이세요.\n\n--질문 [P1#ab]"
+    )
+
+
+@pytest.mark.anyio
 async def test_a_turn_streams_text_and_refuses_every_tool(tmp_path: Path) -> None:
     frames = turn(
         "gemini-4-neon",

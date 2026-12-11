@@ -8,7 +8,11 @@ from typing import Any
 from uuid import UUID
 
 from app.core.config import settings
-from app.services.chat_workspace import record_chat_owned_file
+from app.services.chat_workspace import (
+    record_backup_origin,
+    record_chat_owned_file,
+    unique_backup_path,
+)
 from app.services.kordoc import kordoc_status
 from app.services.office import resolve_binary
 from app.services.office.guard import safe_workspace_name
@@ -52,15 +56,14 @@ def _safe_relpath(base: Path, rel: str, *, for_write: bool = False) -> Path:
 
 def _backup_existing_file(workspace_root: Path, target: Path) -> Path:
     """Backup an existing file into `files/backups/` before replacing it (F11)."""
+    if (workspace_root / "files").is_symlink() or (
+        workspace_root / "files" / "backups"
+    ).is_symlink():
+        raise ValueError("백업 폴더가 심볼릭 링크라 파일을 바꿀 수 없습니다.")
     backups = workspace_root / "files" / "backups"
     backups.mkdir(parents=True, exist_ok=True)
     ts = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
-    backup_name = f"{target.stem}-{ts}{target.suffix}"
-    dest = backups / backup_name
-    idx = 2
-    while dest.exists():
-        dest = backups / f"{target.stem}-{ts}-{idx}{target.suffix}"
-        idx += 1
+    dest = unique_backup_path(backups, f"{target.stem}-{ts}", target.suffix)
     shutil.copy2(target, dest)
     return dest
 
@@ -157,6 +160,9 @@ def build_builtin_tools(
                     raise ValueError("폴더나 심볼릭 링크는 덮어쓸 수 없습니다.")
                 backup = _backup_existing_file(workspace_dir, target)
                 backup_rel = str(backup.relative_to(workspace_dir))
+                record_backup_origin(
+                    workspace_dir, backup, target.relative_to(workspace_dir.resolve()).as_posix()
+                )
                 replaced = True
             target.parent.mkdir(parents=True, exist_ok=True)
             try:

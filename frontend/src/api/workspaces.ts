@@ -25,6 +25,8 @@ export interface WorkspaceFileEntry {
   dir?: string;
   size: number;
   modified_at: string;
+  /** For a backup: the workspace-relative path it was taken from, when recorded. */
+  original?: string | null;
 }
 
 export interface ChatWorkspaceInfo {

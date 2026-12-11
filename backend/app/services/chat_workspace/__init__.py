@@ -14,6 +14,7 @@ from app.services.chat_workspace.manager import (
     list_workspace_sections,
     move_default_workspace_root,
     read_chat_context_summary,
+    record_backup_origin,
     record_chat_owned_file,
     remove_legacy_chat_folders,
     rename_chat_workspace,
@@ -24,6 +25,7 @@ from app.services.chat_workspace.manager import (
     sanitize_chat_folder_name,
     switch_chat_workspace,
     topic_suffix,
+    unique_backup_path,
     validate_workspace_choice,
     write_chat_context_summary,
 )
@@ -42,6 +44,7 @@ __all__ = [
     "list_workspace_sections",
     "move_default_workspace_root",
     "read_chat_context_summary",
+    "record_backup_origin",
     "record_chat_owned_file",
     "remove_legacy_chat_folders",
     "rename_chat_workspace",
@@ -52,6 +55,7 @@ __all__ = [
     "sanitize_chat_folder_name",
     "switch_chat_workspace",
     "topic_suffix",
+    "unique_backup_path",
     "validate_workspace_choice",
     "write_chat_context_summary",
 ]

@@ -67,6 +67,7 @@ class WorkspaceFileEntry(BaseModel):
     dir: str = ""
     size: int
     modified_at: str
+    original: str | None = None
 
 
 class ChatWorkspaceRead(BaseModel):

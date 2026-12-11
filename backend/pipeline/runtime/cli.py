@@ -444,11 +444,17 @@ async def _agy(
     effort: str,
     model: str,
     on_status: Callable[[CliStatus], None],
+    extra_instructions: str | None = None,
 ) -> AsyncGenerator[str]:
     """One text-only Antigravity CLI turn: every tool is refused and any tool step ends the run."""
-    # Print mode has no system prompt option, so the notice leads the turn text.
+    # Print mode has no system prompt option, so the notice and instructions lead the turn text.
+    lead = (
+        f"{MASKED_VALUE_NOTICE}\n\n{extra_instructions}"
+        if extra_instructions
+        else MASKED_VALUE_NOTICE
+    )
     opts = [
-        f"--print={MASKED_VALUE_NOTICE}\n\n{text}",
+        f"--print={lead}\n\n{text}",
         "--output-format",
         "stream-json",
         "--disable-slash-commands",
@@ -1731,7 +1737,8 @@ async def stream_local_cli(
     """Send caller-approved text and yield validated text deltas via the local process.
 
     ``extra_instructions`` go to the runner's instruction channel (Claude system prompt, Codex
-    developer instructions); Antigravity print mode has none and ignores them.
+    developer instructions); Antigravity print mode has none, so they lead the turn text after
+    the masked-value notice.
 
     The caller owns prompt preparation, authorization, time limits and result storage.
     Close the stream on an interrupted consumer to end the child process.
@@ -1750,7 +1757,15 @@ async def stream_local_cli(
             extra_instructions=extra_instructions,
         )
     elif engine == "agy" and not fast:
-        output = _agy(binary, cwd, approved_text, effort, model, on_status)
+        output = _agy(
+            binary,
+            cwd,
+            approved_text,
+            effort,
+            model,
+            on_status,
+            extra_instructions=extra_instructions,
+        )
     elif engine == "claude" and not fast:
         output = _claude(
             binary,

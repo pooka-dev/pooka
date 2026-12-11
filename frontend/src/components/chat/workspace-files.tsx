@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Download, FileText, RotateCcw } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { fetchChatWorkspace, restoreWorkspaceBackup } from "@/api/workspaces";
+import { backupRestoreTarget } from "@/lib/backup-restore";
 import { useWorkspaceText } from "@/lib/workspace-copy";
 import { Button } from "@/components/ui/button";
 import { roomPath, useWorkbenchData } from "@/components/workbench/shared";
@@ -161,7 +162,10 @@ export function WorkspaceFiles({
                 <ul>
                   {wsBackups.map((bk) => (
                     <li key={`b:${bk.name}`} className="flex items-center justify-between gap-1 px-2 py-1">
-                      <span className="text-meta truncate" title={bk.name}>
+                      <span
+                        className="text-meta truncate"
+                        title={`${bk.name} → ${backupRestoreTarget(bk)}`}
+                      >
                         {bk.name}
                       </span>
                       <Button
@@ -169,13 +173,10 @@ export function WorkspaceFiles({
                         size="compact"
                         variant="ghost"
                         onClick={() => {
-                          const targetName = bk.name.replace(
-                            /(?:-before-restore)?-\d{8}-\d{6}(?:-\d+)?(?=\.[^.]+$|$)/,
-                            "",
-                          );
-                          void restoreWorkspaceBackup(room, bk.name, `files/${targetName}`)
+                          const target = backupRestoreTarget(bk);
+                          void restoreWorkspaceBackup(room, bk.name, target)
                             .then(() => {
-                              setBackupNotice(ui("{0}을 원본으로 복원했습니다", [targetName]));
+                              setBackupNotice(ui("{0}을 원본으로 복원했습니다", [target]));
                               void chatWs.refetch();
                             })
                             .catch((err) =>

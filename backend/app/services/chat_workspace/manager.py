@@ -8,7 +8,7 @@ import re
 import shutil
 import tempfile
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Generator, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -244,6 +244,26 @@ def room_lock(room: UUID) -> threading.Lock:
     return _room_lock(room)
 
 
+_FOLDER_LOCKS: dict[str, threading.RLock] = {}
+
+
+def _folder_lock(folder: Path) -> threading.RLock:
+    """Lock for one folder's `.pooka-chat`: chats sharing a user folder update the same file."""
+    key = str(folder.expanduser().resolve())
+    with _ROOM_LOCKS_GUARD:
+        return _FOLDER_LOCKS.setdefault(key, threading.RLock())
+
+
+@contextlib.contextmanager
+def _folders_lock(*folders: Path | None) -> Generator[None]:
+    """Lock several folders' markers in a fixed order so two moves cannot deadlock."""
+    locks = {str(f.expanduser().resolve()): _folder_lock(f) for f in folders if f is not None}
+    with contextlib.ExitStack() as stack:
+        for key in sorted(locks):
+            stack.enter_context(locks[key])
+        yield
+
+
 def _room_lock(room: UUID) -> threading.Lock:
     with _ROOM_LOCKS_GUARD:
         return _ROOM_LOCKS.setdefault(room, threading.Lock())
@@ -427,7 +447,7 @@ def record_chat_owned_file(workspace: Path, room: UUID, rel_under_files: str) ->
     clean = rel_under_files.strip().replace("\\", "/").lstrip("/")
     if not clean:
         return
-    with _room_lock(room):
+    with _room_lock(room), _folder_lock(workspace):
         marker = _read_marker(workspace)
         chats = marker["chats"]
         entry = chats.get(str(room))
@@ -487,7 +507,7 @@ def ensure_chat_workspace(
     (target / "files").mkdir(parents=True, exist_ok=True)
     (target / "downloads").mkdir(parents=True, exist_ok=True)
 
-    with _room_lock(room):
+    with _room_lock(room), _folder_lock(target):
         marker = _read_marker(target)
         changed = False
         if managed and (not marker.get("managed") or marker.get("format") != NAME_FORMAT_VERSION):
@@ -669,7 +689,7 @@ def rename_chat_workspace(
     if not workspace.is_dir():
         return workspace
     suffix = topic_suffix(new_title, known_values=known_values, find_names=find_names)
-    with _room_lock(room):
+    with _room_lock(room), _folder_lock(workspace):
         if not workspace.is_dir():
             return workspace
         marker = _read_marker(workspace)
@@ -724,7 +744,7 @@ def apply_turn_meta(
         if rename and topic
         else None
     )
-    with _room_lock(room):
+    with _room_lock(room), _folder_lock(workspace):
         marker = _read_marker(workspace)
         entry = marker["chats"].get(str(room))
         if not _is_current_entry(entry):
@@ -763,6 +783,28 @@ def apply_turn_meta(
 
 
 def switch_chat_workspace(
+    *,
+    room: UUID,
+    title: str | None,
+    old_workspace: Path | None,
+    old_is_custom: bool,
+    new_workspace: Path,
+    new_is_custom: bool,
+    started_at: datetime | None = None,
+) -> tuple[Path, bool]:
+    with _room_lock(room), _folders_lock(old_workspace, new_workspace):
+        return _switch_chat_workspace_unlocked(
+            room=room,
+            title=title,
+            old_workspace=old_workspace,
+            old_is_custom=old_is_custom,
+            new_workspace=new_workspace,
+            new_is_custom=new_is_custom,
+            started_at=started_at,
+        )
+
+
+def _switch_chat_workspace_unlocked(
     *,
     room: UUID,
     title: str | None,
@@ -917,6 +959,16 @@ def cleanup_chat_workspace_on_delete(
     room: UUID,
     is_custom: bool,
 ) -> None:
+    with _room_lock(room), _folder_lock(workspace):
+        return _cleanup_chat_workspace_on_delete_unlocked(workspace, room=room, is_custom=is_custom)
+
+
+def _cleanup_chat_workspace_on_delete_unlocked(
+    workspace: Path,
+    *,
+    room: UUID,
+    is_custom: bool,
+) -> None:
     """PD-30 workspace cleanup when a conversation is deleted.
 
     Never deletes ``downloads/`` or user-owned custom folders/files!
@@ -1065,12 +1117,84 @@ def enforce_files_lru_limit(
     )
 
 
+_BACKUP_INDEX = ".pooka-backups.json"
+
+
+def _clean_origin(value: object) -> str | None:
+    if not isinstance(value, str) or not value or len(value) > 1024:
+        return None
+    parts = Path(value).parts
+    if value.startswith("/") or "\\" in value or not parts or ".." in parts:
+        return None
+    return value
+
+
+def _backups_linked(workspace: Path) -> bool:
+    """`files/` or `files/backups/` pointing elsewhere would put backups outside the workspace."""
+    return (workspace / "files").is_symlink() or (workspace / "files" / "backups").is_symlink()
+
+
+def unique_backup_path(backups_dir: Path, stem: str, suffix: str) -> Path:
+    """`{stem}{suffix}` in ``backups_dir``, or `{stem}-N{suffix}` when that name is taken."""
+    dest = backups_dir / f"{stem}{suffix}"
+    idx = 2
+    while dest.exists():
+        dest = backups_dir / f"{stem}-{idx}{suffix}"
+        idx += 1
+    return dest
+
+
+def _read_backup_index(backups_dir: Path) -> dict[str, str]:
+    index = backups_dir / _BACKUP_INDEX
+    if index.is_symlink() or not index.is_file():
+        return {}
+    try:
+        raw = json.loads(index.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {name: origin for name, value in raw.items() if (origin := _clean_origin(value))}
+
+
+def record_backup_origin(workspace: Path, backup: Path, original_rel: str) -> None:
+    """Remember where a backup came from so restoring puts it back there (PD-32).
+
+    Best effort: a backup without an entry restores to `files/{original name}` as before.
+    """
+    origin = _clean_origin(Path(original_rel).as_posix())
+    backups_dir = workspace / "files" / "backups"
+    if origin is None or _backups_linked(workspace):
+        return
+    with _folder_lock(workspace):
+        tmp: str | None = None
+        try:
+            if backup.parent.resolve() != backups_dir.resolve():
+                return
+            data = _read_backup_index(backups_dir)
+            data[backup.name] = origin
+            live = {entry.name for entry in backups_dir.iterdir()}
+            data = {name: value for name, value in data.items() if name in live}
+            fd, tmp = tempfile.mkstemp(prefix=".pooka-backups.", dir=backups_dir)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(data, ensure_ascii=False, indent=2))
+            os.replace(tmp, backups_dir / _BACKUP_INDEX)
+        except OSError:
+            if tmp is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp)
+            logger.warning("Could not record a backup's original location.")
+
+
 def restore_backup_file(workspace: Path, backup_name: str, target_rel: str) -> Path:
     """Restore a backup file from ``files/backups/`` to ``target_rel``, backing up current first."""
+    if _backups_linked(workspace):
+        raise BadRequestError(message="심볼릭 링크 경로에는 복원할 수 없습니다.")
     backups_dir = (workspace / "files" / "backups").resolve()
     backup_path = (backups_dir / Path(backup_name).name).resolve()
     if (
-        backups_dir not in backup_path.parents
+        Path(backup_name).name.startswith(".")
+        or backups_dir not in backup_path.parents
         or not backup_path.is_file()
         or backup_path.is_symlink()
     ):
@@ -1100,8 +1224,11 @@ def restore_backup_file(workspace: Path, backup_name: str, target_rel: str) -> P
         raise BadRequestError(message="워크스페이스 바깥 경로에는 복원할 수 없습니다.")
     if target.is_file():
         ts = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
-        current_backup = backups_dir / f"{target.stem}-before-restore-{ts}{target.suffix}"
+        current_backup = unique_backup_path(
+            backups_dir, f"{target.stem}-before-restore-{ts}", target.suffix
+        )
         shutil.copy2(target, current_backup)
+        record_backup_origin(workspace, current_backup, target.relative_to(ws_res).as_posix())
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(backup_path, target)
     return target
@@ -1137,12 +1264,25 @@ def _section_items(
 
 
 def list_workspace_sections(workspace: Path) -> dict[str, list[dict[str, Any]]]:
-    """List ``files`` (recursive, without backups), ``downloads`` and ``files/backups``."""
+    """List ``files`` (recursive, without backups), ``downloads`` and ``files/backups``.
+
+    Each backup carries ``original``, the workspace-relative path it was taken from, when known.
+    """
     return {
         "files": _section_items(workspace / "files", recursive=True, skip=frozenset({"backups"})),
         "downloads": _section_items(workspace / "downloads", recursive=False),
-        "backups": _section_items(workspace / "files" / "backups", recursive=False),
+        "backups": _backup_items(workspace / "files" / "backups"),
     }
+
+
+def _backup_items(backups_dir: Path) -> list[dict[str, Any]]:
+    if _backups_linked(backups_dir.parent.parent):
+        return []
+    items = _section_items(backups_dir, recursive=False)
+    origins = _read_backup_index(backups_dir)
+    for item in items:
+        item["original"] = origins.get(item["name"])
+    return items
 
 
 def resolve_section_file(
@@ -1250,7 +1390,8 @@ def rename_legacy_entries(folder: Path, *, started_at: dict[str, datetime]) -> t
     """Give pre-PD-37 chat entries in a user-chosen folder a `YYMMDD-hash` name (PD-48).
 
     Renames only POOKA's summary file and the `.pooka-chat` entry name; folder, user files and
-    summary contents stay as they are. Returns ``(renamed, failed)``.
+    summary contents stay as they are. Each entry is updated under its chat lock and then the
+    folder lock (the order every marker writer uses). Returns ``(renamed, failed)``.
     """
     marker_path = folder / _MARKER
     if (
@@ -1264,18 +1405,21 @@ def rename_legacy_entries(folder: Path, *, started_at: dict[str, datetime]) -> t
     if marker.get("managed"):
         return 0, 0
     renamed = failed = 0
-    changed = False
-    for key, entry in list(marker["chats"].items()):
-        if _is_current_entry(entry) or key not in started_at:
+    for key in list(marker["chats"]):
+        if key not in started_at:
             continue
         try:
             room = UUID(key)
         except ValueError:
             continue
-        with _room_lock(room):
+        with _room_lock(room), _folder_lock(folder):
+            current = _read_marker(folder)
+            entry = current["chats"].get(key)
+            if entry is None or _is_current_entry(entry):
+                continue
             old_name = entry.get("name") if isinstance(entry, dict) else None
             taken = [
-                *_other_names(marker, room),
+                *_other_names(current, room),
                 *_context_stems(folder, exclude=old_name if isinstance(old_name, str) else None),
             ]
             base = _allocate_base(room, started_at[key], taken)
@@ -1284,20 +1428,24 @@ def rename_legacy_entries(folder: Path, *, started_at: dict[str, datetime]) -> t
                 fresh["files"] = list(entry["files"])
             old_ctx = _legacy_context_file(folder, old_name)
             new_ctx = _context_file(folder, base)
+            moved = False
             if old_ctx is not None and old_ctx.is_file():
                 try:
                     if old_ctx.is_symlink() or new_ctx is None or new_ctx.exists():
                         raise OSError("summary file name is taken")
                     old_ctx.rename(new_ctx)
+                    moved = True
                 except OSError:
                     failed += 1
                     continue
-            marker["chats"][key] = fresh
+            current["chats"][key] = fresh
+            try:
+                _write_marker(folder, current)
+            except OSError:
+                if moved and old_ctx is not None and new_ctx is not None:
+                    with contextlib.suppress(OSError):
+                        new_ctx.rename(old_ctx)
+                failed += 1
+                continue
             renamed += 1
-            changed = True
-    if changed:
-        try:
-            _write_marker(folder, marker)
-        except OSError:
-            return 0, renamed + failed
     return renamed, failed
