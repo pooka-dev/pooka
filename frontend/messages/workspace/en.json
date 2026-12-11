@@ -2155,5 +2155,17 @@
   "내 CLI에서 연결 1개를 찾았습니다": "Found 1 connector in your CLI tools",
   "내 CLI에서 플러그인 1개를 찾았습니다": "Found 1 plugin in your CLI tools",
   "내 CLI에서 {0}와 {1}를 찾았습니다": "Found {0} and {1} in your CLI tools",
-  "내 CLI에서 확장 {0}개를 찾았습니다 ({1})": "Found {0} extensions in your CLI tools ({1})"
+  "내 CLI에서 확장 {0}개를 찾았습니다 ({1})": "Found {0} extensions in your CLI tools ({1})",
+  "결과물을 준비하는 중…": "Preparing the artifact…",
+  "결과물 실행 중 오류: {0}": "Artifact error: {0}",
+  "지원하지 않는 라이브러리: {0}": "Unsupported library: {0}",
+  "결과물에 기본으로 내보낸 컴포넌트가 하나 있어야 합니다": "The artifact needs exactly one default-exported component",
+  "결과물이 응답하지 않아 멈췄습니다": "The artifact stopped responding and was halted",
+  "결과물 실행 도구를 불러오지 못했습니다": "Couldn't load the artifact runtime",
+  "고쳐 달라고 쓰기": "Ask to fix",
+  "원문 보기": "View source",
+  "실행 화면": "Preview",
+  "다시 실행": "Run again",
+  "결과물 '{0}' v{1}을 고쳐 줘: {2}": "Fix artifact '{0}' v{1}: {2}",
+  "알 수 없는 오류": "Unknown error"
 }
