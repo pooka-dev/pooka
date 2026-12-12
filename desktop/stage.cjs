@@ -37,6 +37,10 @@ if (!fs.existsSync(nodeBin)) throw Error("Run npm ci in desktop first");
 for (const file of [
   ".next/standalone/server.js",
   ".next/required-server-files.json",
+  // Built by frontend/scripts/build-artifact-runtime.mjs as part of `npm run build`.
+  "public/artifact-runtime/runtime.js",
+  "public/artifact-runtime/licenses.txt",
+  "public/artifact-runtime/tailwind.json",
 ]) {
   if (!fs.existsSync(path.join(web, file)))
     throw Error("Run npm run build in frontend first");
